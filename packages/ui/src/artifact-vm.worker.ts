@@ -1,4 +1,5 @@
 import { QJS } from "./artifact-vendor/quickjs-emscripten.global.mjs";
+import { GUEST_DOM } from "./artifact-guest-dom.ts";
 import type { ArtifactDomNode, ArtifactRuntimeEvent } from "./artifact-vm-types";
 
 const MEMORY_LIMIT_BYTES = 16 * 1024 * 1024;
@@ -7,296 +8,14 @@ const MAX_SNAPSHOT_BYTES = 512 * 1024;
 const MAX_PENDING_REQUESTS = 16;
 const MAX_REQUEST_BYTES = 272 * 1024;
 const EXECUTION_LIMIT_MS = 5_000;
+/** Timers and animation frames run at most this often. */
+const MIN_TIMER_MS = 50;
+const MAX_LOGS = 200;
 
 const scope = self as unknown as {
   postMessage(message: unknown): void;
   onmessage: ((event: MessageEvent) => void) | null;
 };
-
-const DOM_SHIM = String.raw`
-(() => {
-  const pending = new Map();
-  const listeners = new Map();
-  let nextRequestId = 0;
-  let nextNodeId = 0;
-  let currentEventId = null;
-  let root = null;
-  const keyFor = (id, type) => id + "\u0000" + type;
-  const request = (method, args) => new Promise((resolve, reject) => {
-    const id = ++nextRequestId;
-    pending.set(id, { resolve, reject });
-    __ff_send(id, method, JSON.stringify(args), currentEventId || "");
-  });
-  class VNode {
-    constructor(data = {}, parent = null) {
-      Object.defineProperty(this, "_nodeId", { value: String(data.id || "n" + (++nextNodeId)), enumerable: false });
-      this.tag = String(data.tag || "div").toLowerCase();
-      this.attrs = Object.assign(Object.create(null), data.attrs || {});
-      this.parentNode = parent;
-      this.children = [];
-      this._text = String(data.text || "");
-      this.nodeType = this.tag === "#text" ? 3 : 1;
-      this.nodeName = this.tag === "#text" ? "#text" : this.tag.toUpperCase();
-      this.tagName = this.nodeType === 1 ? this.nodeName : undefined;
-      this.localName = this.nodeType === 1 ? this.tag : undefined;
-      this.namespaceURI = data.namespaceURI || "http://www.w3.org/1999/xhtml";
-      this._listeners = Object.create(null);
-      this._style = Object.create(null);
-      this._loadStyle(this.attrs.style || "");
-      if (Array.isArray(data.children)) {
-        for (const child of data.children) this.appendChild(new VNode(child, this));
-      } else if (this.nodeType === 1 && this._text) {
-        this.appendChild(new VNode({ tag: "#text", text: this._text }, this));
-        this._text = "";
-      }
-      this.classList = {
-        add: (...names) => this._setClass([...new Set([...this.className.split(/\s+/).filter(Boolean), ...names])]),
-        remove: (...names) => this._setClass(this.className.split(/\s+/).filter(name => name && !names.includes(name))),
-        contains: name => this.className.split(/\s+/).includes(name),
-        toggle: (name, force) => {
-          const exists = this.className.split(/\s+/).includes(name);
-          const add = force === undefined ? !exists : Boolean(force);
-          this.classList[add ? "add" : "remove"](name);
-          return add;
-        },
-      };
-      this.style = new Proxy(this._style, {
-        set: (_target, name, value) => {
-          this._style[name] = String(value);
-          this._saveStyle();
-          return true;
-        },
-      });
-      this.style.setProperty = (name, value) => { this.style[name] = value; };
-      this.style.removeProperty = name => { delete this._style[name]; this._saveStyle(); };
-    }
-    _loadStyle(value) {
-      for (const part of String(value).split(";")) {
-        const index = part.indexOf(":");
-        if (index > 0) this._style[part.slice(0, index).trim()] = part.slice(index + 1).trim();
-      }
-    }
-    _saveStyle() {
-      this.attrs.style = Object.entries(this._style).filter(([, value]) => typeof value === "string")
-        .map(([name, value]) => name.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase()) + ":" + value).join(";");
-    }
-    _setClass(names) { this.attrs.class = [...new Set(names)].join(" "); }
-    get idAttr() { return this.attrs.id || ""; }
-    set idAttr(value) { this.attrs.id = String(value); }
-    get id() { return this.idAttr; }
-    set id(value) { this.idAttr = value; }
-    get className() { return this.attrs.class || ""; }
-    set className(value) { this.attrs.class = String(value); }
-    get value() { return this.attrs.value || ""; }
-    set value(value) { this.attrs.value = String(value); }
-    get checked() { return this.attrs.checked === "true" || this.attrs.checked === ""; }
-    set checked(value) { this.attrs.checked = value ? "true" : "false"; }
-    get childNodes() { return this.children; }
-    get attributes() { return Object.entries(this.attrs).map(([name, value]) => ({ name, value })); }
-    get data() { return this.nodeType === 3 ? this._text : undefined; }
-    set data(value) { if (this.nodeType === 3) this._text = String(value); }
-    get nextSibling() {
-      if (!this.parentNode) return null;
-      const siblings = this.parentNode.children;
-      return siblings[siblings.indexOf(this) + 1] || null;
-    }
-    get childrenElements() { return this.children.filter(child => child.nodeType === 1); }
-    get firstChild() { return this.children[0] || null; }
-    get lastChild() { return this.children[this.children.length - 1] || null; }
-    get textContent() { return this.nodeType === 3 ? this._text : this.children.map(child => child.textContent).join(""); }
-    set textContent(value) {
-      if (this.nodeType === 3) { this._text = String(value); return; }
-      this.children = [];
-      const text = String(value);
-      if (text) this.appendChild(new VNode({ tag: "#text", text }, this));
-    }
-    get innerText() { return this.textContent; }
-    set innerText(value) { this.textContent = value; }
-    get innerHTML() { return this.textContent; }
-    set innerHTML(value) { this.textContent = value; }
-    getAttribute(name) { return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null; }
-    hasAttribute(name) { return Object.hasOwn(this.attrs, name); }
-    setAttribute(name, value) { this.attrs[String(name).toLowerCase()] = String(value); }
-    removeAttribute(name) { delete this.attrs[String(name).toLowerCase()]; }
-    appendChild(child) {
-      if (!(child instanceof VNode)) child = new VNode({ tag: "#text", text: String(child) });
-      if (child.parentNode) child.parentNode.removeChild(child);
-      child.parentNode = this;
-      this.children.push(child);
-      return child;
-    }
-    insertBefore(child, before) {
-      if (child === before) return child;
-      if (!before) return this.appendChild(child);
-      if (child.parentNode) child.parentNode.removeChild(child);
-      const index = this.children.indexOf(before);
-      child.parentNode = this;
-      this.children.splice(index < 0 ? this.children.length : index, 0, child);
-      return child;
-    }
-    removeChild(child) {
-      const index = this.children.indexOf(child);
-      if (index >= 0) this.children.splice(index, 1);
-      child.parentNode = null;
-      return child;
-    }
-    replaceChild(child, old) { this.insertBefore(child, old); this.removeChild(old); return old; }
-    addEventListener(type, callback) {
-      if (typeof callback !== "function") return;
-      const key = keyFor(this._nodeId, String(type));
-      (listeners.get(key) || (listeners.set(key, []), listeners.get(key))).push(callback);
-    }
-    removeEventListener(type, callback) {
-      const key = keyFor(this._nodeId, String(type));
-      listeners.set(key, (listeners.get(key) || []).filter(item => item !== callback));
-    }
-    set onclick(callback) { this.addEventListener("click", callback); }
-    set onchange(callback) { this.addEventListener("change", callback); }
-    set oninput(callback) { this.addEventListener("input", callback); }
-    querySelector(selector) { return find(this, selector, false); }
-    querySelectorAll(selector) { return find(this, selector, true); }
-  }
-  function find(start, selector, all) {
-    const result = [];
-    const test = selector[0] === "#" ? node => node.id === selector.slice(1)
-      : selector[0] === "." ? node => node.classList.contains(selector.slice(1))
-      : node => node.tag === selector.toLowerCase();
-    const walk = node => {
-      for (const child of node.children) {
-        if (child.nodeType === 1 && test(child)) { result.push(child); if (!all) return true; }
-        if (walk(child) && !all) return true;
-      }
-      return false;
-    };
-    walk(start);
-    return all ? result : result[0] || null;
-  }
-  const snapshot = node => {
-    if (++snapshotCount > 20000) throw new Error("Artifact created too many DOM nodes.");
-    const result = { id: node._nodeId, tag: node.tag, attrs: Object.assign({}, node.attrs) };
-    if (node.nodeType === 3) result.text = node._text;
-    else result.children = node.children.map(snapshot);
-    return result;
-  };
-  let snapshotCount = 0;
-  const document = {
-    body: null,
-    documentElement: null,
-    getElementById(id) { return findById(root, String(id)); },
-    querySelector(selector) { return root.querySelector(String(selector)); },
-    querySelectorAll(selector) { return root.querySelectorAll(String(selector)); },
-    createElement(tag) { return new VNode({ tag: String(tag) }); },
-    createElementNS(namespaceURI, tag) { return new VNode({ tag: String(tag), namespaceURI }); },
-    createTextNode(text) { return new VNode({ tag: "#text", text: String(text) }); },
-    addEventListener(type, callback) {
-      const key = keyFor(root._nodeId, String(type));
-      (listeners.get(key) || (listeners.set(key, []), listeners.get(key))).push(callback);
-    },
-  };
-  function findById(node, id) {
-    if (node.id === id) return node;
-    for (const child of node.children) { const result = findById(child, id); if (result) return result; }
-    return null;
-  }
-  function findByHostId(node, id) {
-    if (node._nodeId === id) return node;
-    for (const child of node.children) { const result = findByHostId(child, id); if (result) return result; }
-    return null;
-  }
-  function dispatch(input) {
-    const target = findByHostId(root, String(input.targetId));
-    if (!target) return;
-    if (input.value !== undefined) target.value = input.value;
-    if (input.checked !== undefined) target.checked = input.checked;
-    currentEventId = input.gesture ? String(input.eventId || "") : "";
-    const event = {
-      type: String(input.type), target, currentTarget: target, isTrusted: Boolean(input.gesture),
-      value: input.value, checked: input.checked, key: input.key,
-      defaultPrevented: false, propagationStopped: false,
-      preventDefault() { this.defaultPrevented = true; },
-      stopPropagation() { this.propagationStopped = true; },
-    };
-    let node = target;
-    while (node) {
-      event.currentTarget = node;
-      for (const callback of [...(node._listeners[String(input.type)] || []), ...(listeners.get(keyFor(node._nodeId, String(input.type))) || [])]) callback(event);
-      if (event.propagationStopped) break;
-      node = node.parentNode;
-    }
-    currentEventId = null;
-  }
-  function install(data) {
-    root = new VNode(data);
-    document.body = root;
-    document.documentElement = root;
-  }
-  globalThis.document = document;
-  globalThis.window = globalThis;
-  globalThis.__ff_install = install;
-  globalThis.__ff_dispatch = dispatch;
-  globalThis.__ff_snapshot = () => { snapshotCount = 0; return JSON.stringify(snapshot(root)); };
-  globalThis.__ff_resolve = response => {
-    const request = pending.get(response.id);
-    if (!request) return;
-    pending.delete(response.id);
-    if (response.error) request.reject(Object.assign(new Error(response.error.code || "Artifact request failed"), response.error));
-    else request.resolve(response.result);
-  };
-  const state = {
-    onchange: null,
-    get: () => request("state.get", []).then(value => {
-      if (value && typeof value.revision === "string") stateRevision = value.revision;
-      return value.records;
-    }),
-    append: value => request("state.append", [value]).then(result => {
-      const { revision, ...record } = result;
-      if (typeof revision === "string") stateRevision = revision;
-      return record;
-    }),
-    replace: (values, revision = stateRevision) => request("state.replace", [values, revision]).then(result => {
-      if (result && typeof result.revision === "string") stateRevision = result.revision;
-      return result;
-    }),
-  };
-  globalThis.__ff_stateChanged = () => {
-    if (typeof state.onchange === "function") state.get().then(records => state.onchange(records), () => {});
-  };
-  globalThis.frostflake = {
-    request,
-    state,
-    host: { canWrite: () => request("host.can-write", []) },
-    network: { get: url => request("network.get", [url]) },
-    query: {
-      tasks: args => request("query.tasks", [args || {}]),
-      search: args => request("query.search", [args || {}]),
-      recentNotes: args => request("query.recent-notes", [args || {}]),
-      frequentNotes: args => request("query.frequent-notes", [args || {}]),
-      pinnedNotes: args => request("query.pinned-notes", [args || {}]),
-      selectedNote: args => request("query.selected-note", [args || {}]),
-      dailyNote: args => request("query.daily-note", [args || {}]),
-      dailyNotes: args => request("query.daily-notes", [args || {}]),
-      notePreview: args => request("query.note-preview", [args || {}]),
-      resurfaceNote: args => request("query.resurface-note", [args || {}]),
-      frontmatter: args => request("query.frontmatter", [args || {}]),
-      base: args => request("query.base", [args || {}]),
-      dailyProperties: args => request("query.daily-properties", [args || {}]),
-      csvRows: args => request("query.csv-rows", [args || {}]),
-    },
-    action: {
-      appendDaily: args => request("action.append-daily", [args]),
-      toggleTask: args => request("action.toggle-task", [args]),
-      createFromTemplate: args => request("action.create-from-template", [args]),
-      openNote: args => request("action.open-note", [args]),
-      openDaily: args => request("action.open-daily", [args || {}]),
-      createDaily: args => request("action.create-daily", [args || {}]),
-      captureInbox: args => request("action.capture-inbox", [args]),
-      openTasks: args => request("action.open-tasks", [args || {}]),
-      setDailyProperty: args => request("action.set-daily-property", [args || {}]),
-      upsertCsvRow: args => request("action.upsert-csv-row", [args || {}]),
-    },
-  };
-})();
-`;
 
 type QuickJsHandle = { dispose(): void };
 type QuickJsResult<T> = { value?: T; error?: QuickJsHandle };
@@ -308,7 +27,7 @@ type QuickJsContext = {
   setProp(object: QuickJsHandle, key: string, value: QuickJsHandle): void;
   getString(handle: QuickJsHandle): string;
   dump(handle: QuickJsHandle): unknown;
-  evalCode(code: string): QuickJsResult<QuickJsHandle>;
+  evalCode(code: string, filename?: string): QuickJsResult<QuickJsHandle>;
   dispose(): void;
 };
 type QuickJsRuntime = {
@@ -327,6 +46,11 @@ let deadline = 0;
 let eventId: string | null = null;
 let ready = false;
 const pendingRequests = new Set<number>();
+const timers = new Map<number, ReturnType<typeof setTimeout>>();
+/** Timers stopped by their own turn. */
+const cleared = new Set<number>();
+let logs = 0;
+let lastSnapshot = "";
 
 scope.onmessage = event => {
   const message = event.data as Record<string, unknown>;
@@ -382,12 +106,37 @@ async function start(message: Record<string, unknown>) {
     } finally {
       installBridge.dispose();
     }
-    evalGuest(DOM_SHIM);
+    const define = (name: string, run: (...args: QuickJsHandle[]) => void) => {
+      const handle = guest.newFunction(name, (...args) => { run(...args); return guest.undefined; });
+      try { guest.setProp(guest.global, name, handle); } finally { handle.dispose(); }
+    };
+    define("__ff_log", (level, text) => {
+      if (logs++ < MAX_LOGS) scope.postMessage({ type: "log", level: guest.getString(level), text: guest.getString(text) });
+    });
+    define("__ff_timer", (idHandle, delayHandle, repeatHandle) => {
+      const id = Number(guest.dump(idHandle));
+      const delay = Math.min(2_147_483_647, Math.max(MIN_TIMER_MS, Number(guest.dump(delayHandle)) || 0));
+      const repeat = guest.dump(repeatHandle) === true;
+      const next = () => timers.set(id, setTimeout(() => {
+        timers.delete(id);
+        // Armed again only after this turn, so slow code never piles up.
+        execute(() => evalGuest(`__ff_fire(${id})`), true);
+        if (repeat && ready && !cleared.delete(id)) next();
+      }, delay));
+      next();
+    });
+    define("__ff_untimer", (idHandle) => {
+      const id = Number(guest.dump(idHandle));
+      const timer = timers.get(id);
+      if (timer === undefined) cleared.add(id);
+      else { clearTimeout(timer); timers.delete(id); }
+    });
+    evalGuest(GUEST_DOM);
     const initialDom = message.initialDom as ArtifactDomNode;
     evalGuest(`__ff_install(JSON.parse(${JSON.stringify(JSON.stringify(initialDom))}))`);
     const profileSource = String(message.profileSource || "");
     if (profileSource) evalGuest(profileSource);
-    evalGuest(String(message.source || ""));
+    evalGuest(String(message.source || ""), true);
     flushJobs();
     ready = true;
     emitSnapshot();
@@ -396,23 +145,35 @@ async function start(message: Record<string, unknown>) {
   }
 }
 
-function evalGuest(code: string) {
-  const result = context!.evalCode(code);
-  if (result.error) {
-    const detail = context!.dump(result.error);
-    result.error.dispose();
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
-  }
-  result.value?.dispose();
+/** Runs guest code. Of the artifact's own script the last value is watched, so a failing `load();` at its end is reported. */
+function evalGuest(code: string, own = false) {
+  const guest = context!;
+  const result = own ? guest.evalCode(code, "artifact.js") : guest.evalCode(code);
+  if (result.error) throw guestError(result.error);
+  if (own) {
+    guest.setProp(guest.global, "__ff_last", result.value!);
+    result.value!.dispose();
+    evalGuest("__ff_watch(__ff_last); delete globalThis.__ff_last;");
+  } else result.value?.dispose();
 }
 
-function execute(run: () => void) {
+/** What went wrong in the guest, in words: the kind, the message and the line of the script. */
+function guestError(handle: QuickJsHandle): Error {
+  const guest = context!;
+  const detail = guest.dump(handle) as { name?: string; message?: string; stack?: string } | string;
+  handle.dispose();
+  if (!detail || typeof detail !== "object") return new Error(String(detail));
+  const line = /artifact\.js:(\d+)/.exec(String(detail.stack ?? ""));
+  return new Error(`${detail.name ?? "Error"}: ${detail.message ?? ""}${line ? ` (line ${line[1]} of the script)` : ""}`);
+}
+
+function execute(run: () => void, quiet = false) {
   if (!ready || !context || !runtime) return;
   deadline = Date.now() + EXECUTION_LIMIT_MS;
   try {
     run();
     flushJobs();
-    emitSnapshot();
+    emitSnapshot(quiet);
   } catch (error) {
     fail(error);
   }
@@ -423,32 +184,33 @@ function flushJobs() {
   while (runtime!.hasPendingJob() && jobs < 10_000) {
     const result = runtime!.executePendingJobs(100);
     if (result.error) {
-      const detail = context!.dump(result.error);
-      result.error.dispose();
-      throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+      throw guestError(result.error);
     }
     jobs += result.value ?? 0;
   }
   if (jobs >= 10_000 || Date.now() > deadline) throw Object.assign(new Error("Artifact exceeded its 5 second execution limit."), { code: "timeout" });
 }
 
-function emitSnapshot() {
+/** Sends the drawing. After a timer (`quiet`) only when something changed, and not as the answer to an event. */
+function emitSnapshot(quiet = false) {
   const result = context!.evalCode("__ff_snapshot()");
   if (result.error) {
-    const detail = context!.dump(result.error);
-    result.error.dispose();
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    throw guestError(result.error);
   }
   const json = context!.getString(result.value!);
   result.value!.dispose();
   if (new TextEncoder().encode(json).byteLength > MAX_SNAPSHOT_BYTES) throw new Error("Artifact output exceeded the 512 KB limit.");
+  if (quiet && json === lastSnapshot) return;
+  lastSnapshot = json;
   const tree = JSON.parse(json) as ArtifactDomNode;
-  scope.postMessage({ type: "snapshot", tree });
+  scope.postMessage({ type: "snapshot", tree, quiet });
 }
 
 function fail(error: unknown) {
   const err = error as Error & { code?: string };
   scope.postMessage({ type: "error", code: err.code === "timeout" || Date.now() > deadline ? "timeout" : "runtime", message: err.message || "Artifact failed." });
   ready = false;
+  for (const timer of timers.values()) clearTimeout(timer);
+  timers.clear();
   // The host terminates the worker after receiving this terminal error.
 }

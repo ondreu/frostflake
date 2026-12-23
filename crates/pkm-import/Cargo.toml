@@ -7,14 +7,18 @@ publish = false
 
 [features]
 default = ["native"]
-# `native` keeps the filesystem runner and the `pkm-vault-fs` batch helpers
-# desktop and MCP use. The browser crate turns it off so no filesystem crate
-# reaches wasm; planning itself is pure and shared by both hosts.
-native = ["dep:pkm-vault-fs"]
+# `native` adds reading a folder and writing the new one, for desktop and
+# MCP. The browser crate turns it off; planning is pure and shared.
+native = []
 
 [dependencies]
 flate2 = "1"
-pkm-vault-fs = { path = "../pkm-vault-fs", optional = true }
+pkm-core = { path = "../pkm-core" }
+pkm-objects = { path = "../pkm-objects" }
+pkm-retrieval = { path = "../pkm-retrieval" }
+pkm-syntax = { path = "../pkm-syntax" }
+pkm-template = { path = "../pkm-template" }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+unicode-normalization = "0.1"

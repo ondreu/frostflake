@@ -317,21 +317,33 @@ try {
   assert.ok(emptyNotebook.paths.includes("Templates/Note.md"));
   assert.ok(!emptyNotebook.paths.includes("Notes/Start here.md"));
 
+  // "My own way" imposes nothing: no marker, no types, no folders, and the
+  // Explorer instead of Objects.
+  await page.goto(url);
+  await page.getByRole("button", { name: "New notebook" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("My own notes");
+  assert.equal(await page.getByRole("radio", { name: "Objects" }).isChecked(), true, "objects are recommended");
+  await page.getByRole("radio", { name: "My own way" }).check({ force: true });
+  await page.getByRole("button", { name: "Create notebook" }).click();
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), [], "nothing is written for the person");
+
   // Import surface on web: the wizard opens, states that a local source
   // On the web the wizard offers both pickers, keeps the source read-only and
   // says nothing about a desktop app: the browser host writes into a new vault.
   await page.goto(url);
   await page.getByRole("button", { name: "New notebook" }).waitFor();
   await page.getByRole("button", { name: "Import notes…" }).click();
-  await page.getByRole("heading", { name: "Import notes…" }).waitFor();
+  await page.getByRole("heading", { name: "Import notes" }).waitFor();
   const importText = await page.locator("[data-import-wizard]").textContent();
   assert.doesNotMatch(importText, /UNAVAILABLE|available in the desktop app/);
   await page.getByRole("button", { name: "Choose folder…" }).waitFor();
   await page.getByRole("button", { name: "Choose ZIP…" }).waitFor();
-  assert.equal(await page.getByLabel("Source folder or Notion export ZIP").getAttribute("readonly") !== null, true);
-  await page.getByLabel("New vault name").fill("Imported vault");
-  assert.equal(await page.getByRole("button", { name: "Preview import" }).isDisabled(), true);
-  assert.equal(await page.getByRole("button", { name: "Run import" }).isDisabled(), true);
+  assert.equal(await page.getByRole("radio", { name: "Turn it into objects" }).isChecked(), true);
+  assert.equal(await page.getByRole("radio", { name: "Keep it as it is" }).isChecked(), false);
+  await page.getByLabel("Name of the new notebook").fill("Imported vault");
+  assert.equal(await page.getByRole("button", { name: "Continue" }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Import", exact: true }).count(), 0);
   await page.getByRole("button", { name: "Back" }).click();
   await page.getByRole("button", { name: "New notebook" }).waitFor();
 
@@ -443,7 +455,7 @@ try {
           const primary = create.locator('button.welcome-choice[data-primary="true"]');
           await primary.waitFor();
           assert.equal(await primary.getAttribute("aria-label"), "New notebook", `${name}: primary action`);
-          assert.match(await primary.textContent(), /Start a notebook with typed notes\./, `${name}: plain explanation`);
+          assert.match(await primary.textContent(), /Start fresh, with objects or your own folders\./, `${name}: plain explanation`);
           assert.equal(await create.getByRole("button", { name: "Open a folder", exact: true }).count(), 1, `${name}: secondary action`);
           assert.equal(await create.locator(".welcome-profile, .welcome-slider").count(), 0, `${name}: no presets or sliders`);
           const before = await create.evaluate(() => ({

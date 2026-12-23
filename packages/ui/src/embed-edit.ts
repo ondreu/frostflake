@@ -2,13 +2,24 @@
 // Pure and self-contained, so `node --test` runs it: everything the change does
 // not name (target, label, title, other text) stays as written.
 
-/** A new width (null: back to the original size), or the embed turned into a plain link. */
-export type EmbedChange = { width: number | null } | "link";
+/** The three ways a note shows another file: its name in the text, its content, or a card with its name and first words. */
+export type EmbedShape = "link" | "embed" | "card";
+/** A new width (null: back to the original size), another shape, or a checkbox's new status mark. */
+export type EmbedChange = { width: number | null } | EmbedShape | { mark: string };
+
+/** `card`, or `card: own words`: what stands after the `|` of an embed shown as a card. */
+const CARD = /^\s*card\s*(?::\s?([\s\S]*))?$/;
+
+/** Whether an embed's words ask for a card, and the words it had as a link (null: none). */
+export function cardOf(label: string, target: string): { words: string | null } | null {
+  const found = label === target ? null : CARD.exec(label);
+  return found && { words: found[1] || null };
+}
 
 const SIZE = /^\s*\d+(?:x\d+)?\s*$/;
 
 /**
- * The embed `token` (`![[…]]` or `![…](…)`) with `change` made, or null when it is not an embed.
+ * The embed or wiki link `token` (`![[…]]`, `[[…]]` or `![…](…)`) with `change` made, or null when it is neither.
  * In a Markdown table's cell the table takes every `|` for itself, so there `\|` is the embed's own `|`.
  */
 export function changedEmbed(token: string, change: EmbedChange, inCell = false): string | null {
@@ -25,18 +36,33 @@ function lastPart(text: string): [before: string, last: string] | null {
   return null;
 }
 
+/** `text` cut at its first `|` that is not escaped. */
+function targetAndWords(text: string): [target: string, words: string | null] {
+  const at = /^(?:\\[\s\S]|[^\\|])*/.exec(text)![0].length;
+  return at < text.length ? [text.slice(0, at), text.slice(at + 1)] : [text, null];
+}
+
 function changed(token: string, change: EmbedChange): string | null {
-  const wiki = /^!\[\[([\s\S]*)\]\]$/.exec(token);
+  if (typeof change === "object" && "mark" in change) return /^\[[^\][]\]$/.test(token) ? `[${change.mark}]` : null;
+  const wiki = /^(!?)\[\[([\s\S]*)\]\]$/.exec(token);
   if (wiki) {
-    const cut = lastPart(wiki[1]);
-    const rest = cut && SIZE.test(cut[1]) ? cut[0] : wiki[1];
-    if (change === "link") return `[[${rest}]]`;
+    const cut = wiki[1] ? lastPart(wiki[2]) : null;
+    const rest = cut && SIZE.test(cut[1]) ? cut[0] : wiki[2];
+    if (typeof change === "string") {
+      const [target, own] = targetAndWords(rest);
+      const card = wiki[1] && own !== null ? CARD.exec(own) : null;
+      // `card: words` keeps the words a link had, so the way back finds them.
+      const words = card ? card[1] || null : own;
+      if (change === "card") return `![[${target}|card${words === null ? "" : `: ${words}`}]]`;
+      return `${change === "embed" ? "!" : ""}[[${words === null ? target : `${target}|${words}`}]]`;
+    }
+    if (!wiki[1]) return null;
     if (change.width === null) return `![[${rest}]]`;
     // The parser reads one `|`: words and a size together would no longer be an embed.
     return lastPart(rest) ? null : `![[${rest}|${change.width}]]`;
   }
   const image = /^!\[((?:\\[\s\S]|[^\]\\])*)\](\([\s\S]*\))$/.exec(token);
-  if (!image) return null;
+  if (!image || change === "embed" || change === "card") return null;
   const cut = lastPart(image[1]);
   const alt = cut && SIZE.test(cut[1]) ? cut[0] : image[1];
   if (change === "link") return `[${alt || nameOf(image[2])}]${image[2]}`;

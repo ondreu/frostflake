@@ -613,7 +613,7 @@ function startEscapes(type: BlockType, text: string): Set<number> {
   if (/^(?:#{1,6}(?:\s|$)|[-*+](?:\s|$)|(?:-[ \t]*){3,}$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$|=+\s*$|--+\s*$)/.test(rest)) out.add(at);
   else if ((found = /^(\d{1,9})[.)](?:\s|$)/.exec(rest))) out.add(at + found[1].length);
   else if (/^(?:`{3,}[^`]*$|~{3,})/.test(rest)) for (let i = at; text[i] === rest[0]; i += 1) out.add(i);
-  else if (type === "list_item" && /^\[[ xX]\](?:\s|$)/.test(rest)) out.add(at);
+  else if (type === "list_item" && /^\[[ !#-\/:-Za-z{-~]\](?:\s|$)/.test(rest)) out.add(at);
   return out;
 }
 
@@ -726,7 +726,7 @@ function writeText(w: Writer, block: LiveBlock, fresh: boolean, start = "> "): C
   const code = quote ? codeIn(block.text, began, (at) => at < skipLead ? at === opener ? `\n${start}${fenced.get(at)}` : "" : fenced.get(at) ?? ownRaw(at)) : null;
   // Marks end at a line of a quote's own list: over it they would be read as plain characters. So they would in its code.
   const marks = !code ? block.marks : block.marks.map((key, i) =>
-    isAtomKey(key) ? /^(?:\r?\n|[ \t]*[-*+] (?:\[[ xX]\] )?$)/.test(block.raws?.[i] ?? "") ? ATOM_KEY : key : code.inCode[i] ? "" : key);
+    isAtomKey(key) ? /^(?:\r?\n|[ \t]*[-*+] (?:\[[ !#-\/:-Za-z{-~]\] )?$)/.test(block.raws?.[i] ?? "") ? ATOM_KEY : key : code.inCode[i] ? "" : key);
   const live = { text: block.text, marks };
   const source: Source | null = block.map ? { bytes: block.bytes ?? w.base, map: block.map, foreign: block.bytes !== undefined && block.bytes !== w.base } : null;
   const map: CharMap = block.map ? { ...block.map } : { text: "", marks: [], left: [w.cursor], right: [w.cursor], containers: [] };

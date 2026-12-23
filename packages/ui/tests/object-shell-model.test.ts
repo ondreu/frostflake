@@ -40,7 +40,7 @@ test("Objects lists each type with its count, then the file kinds; templates and
   ];
   const rows = objectRows([note, task, file], paths);
   assert.deepEqual(rows.map((row) => [row.label, row.count]), [
-    ["Notes", 1], ["Task pages", 2], ["Tables", 2], ["Drawings", 1], ["Canvases", 1], ["Views", 2], ["Files", 1],
+    ["Notes", 1], ["Task pages", 2], ["Tables", 2], ["Drawings", 1], ["Canvases", 1], ["Artifacts", 0], ["Views", 2], ["Files", 1],
   ]);
   const files = rows.find((row) => row.id === "files");
   assert.equal(files?.kind === "files" && files.type?.name, "File");
@@ -50,9 +50,9 @@ test("Objects lists each type with its count, then the file kinds; templates and
   assert.deepEqual(loose?.kind === "files" && loose.paths, ["Attachments/a.pdf"]);
 });
 
-test("the New menu offers only typed creation: last used type first, Note by default, then table, drawing and canvas", () => {
+test("the New menu offers only typed creation: last used type first, Note by default, then table, drawing, canvas and artifact", () => {
   const entries = newMenuEntries([person, note, task, file], null, { drawing: true, files: true });
-  assert.deepEqual(entries.map((entry) => entry.label), ["Note", "Person", "Task", "Table", "Drawing", "Canvas"]);
+  assert.deepEqual(entries.map((entry) => entry.label), ["Note", "Person", "Task", "Table", "Drawing", "Canvas", "Artifact"]);
   assert.ok(!entries.some((entry) => /folder/i.test(entry.label)));
   assert.deepEqual(newMenuEntries([person, note, task], "Task", { drawing: false, files: false }).map((entry) => entry.label),
     ["Task", "Person", "Note"]);

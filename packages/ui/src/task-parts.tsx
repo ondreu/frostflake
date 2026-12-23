@@ -13,7 +13,7 @@ import type { TaskActions, TaskChange } from "./task-actions";
 import { NOTICE_EVENT, type TaskNotice } from "./task-actions";
 import {
   GLOBAL_FILTER, PRIORITIES, addDays, bareTag, dateLabel, dayWords, daysFrom, isCancelled, isDone, isOpen, monthDays, monthName, nextSaturday, noteName, plainTitle,
-  priorityLabel, statusChoices, statusInfo, taskKey, taskWords, toggledStatus, waitsFor, weekdayName, withoutTaskWords,
+  isStatusMark, priorityLabel, statusChoices, statusInfo, statusOf, taskKey, taskWords, toggledStatus, waitsFor, weekdayName, withoutTaskWords,
 } from "./tasks-model";
 
 // The parts every task is made of, wherever it stands: its status box, its
@@ -92,11 +92,67 @@ export function StatusButton({ task, canWrite, busy = false, onStatus }: {
         if (held.current) { held.current = false; return; }
         onStatus(toggledStatus(task));
       }}><StatusMark status={task.status} /></button>
-    {menu && <PopMenu at={menu} label={t("tasks.field.status", "Status")} onClose={() => setMenu(null)}
+    {menu && <PopMenu start at={menu} label={t("tasks.field.status", "Status")} onClose={() => setMenu(null)}
       items={statusChoices(task.status).map((status) => ({
         id: `status-${status.id}`, label: status.label, mark: <StatusMark status={status.id} />,
         checked: status.id === statusInfo(task.status).id, run: () => onStatus(status.id),
       }))} />}
+  </>;
+}
+
+/** Every status an ordinary checkbox can have, by the mark it is written with. */
+export function checkboxChoices(mark: string, set: (mark: string) => void): PopItem[] {
+  const now = statusOf(mark);
+  return statusChoices(now).filter(({ symbol }) => isStatusMark(symbol)).map((status) => ({
+    id: `status-${status.id}`, label: status.label, mark: <StatusMark status={status.id} />,
+    checked: status.id === statusInfo(now).id, run: () => set(status.symbol),
+  }));
+}
+
+/** Runs `held` when an element is pressed and held by a finger or a pen; the click that ends it does nothing. */
+export function holdPress(element: HTMLElement, held: () => void): void {
+  let timer: number | undefined;
+  let done = false;
+  const lift = () => window.clearTimeout(timer);
+  element.addEventListener("pointerdown", (event) => {
+    done = false;
+    if (event.pointerType !== "mouse") timer = window.setTimeout(() => { done = true; held(); }, 450);
+  });
+  for (const name of ["pointerup", "pointercancel", "pointerleave"]) element.addEventListener(name, lift);
+  element.addEventListener("click", (event) => { if (done) { done = false; event.preventDefault(); event.stopPropagation(); } });
+}
+
+/** Holding an element with a finger, for menus a mouse opens with its right button. The click that ends it does nothing. */
+export function useHold(held: (box: DOMRect) => void) {
+  const timer = useRef<number | undefined>(undefined);
+  const done = useRef(false);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const lift = () => window.clearTimeout(timer.current);
+  return {
+    onPointerDown: (event: PointerEvent<HTMLElement>) => {
+      done.current = false;
+      if (event.pointerType === "mouse") return;
+      const box = event.currentTarget.getBoundingClientRect();
+      timer.current = window.setTimeout(() => { done.current = true; held(box); }, 450);
+    },
+    onPointerUp: lift, onPointerCancel: lift, onPointerLeave: lift,
+    onClickCapture: (event: MouseEvent<HTMLElement>) => { if (done.current) { done.current = false; event.preventDefault(); event.stopPropagation(); } },
+  };
+}
+
+/** The status box of an ordinary checkbox shown in a callout or an embedded note; `onMark` null only shows it. */
+export function CheckStatus({ mark, name, onMark }: { mark: string; name: string; onMark: ((mark: string) => void) | null }) {
+  const [menu, setMenu] = useState<Box | null>(null);
+  const hold = useHold(setMenu);
+  const { id, kind, label } = statusInfo(statusOf(mark));
+  const said = `${name}: ${label}`;
+  if (!onMark) return <span className="tstatus" role="img" aria-label={said}><StatusMark status={id} /></span>;
+  return <>
+    <button type="button" className="tstatus" role="checkbox" aria-checked={kind === "progress" ? "mixed" : kind === "done"} aria-label={said}
+      title={t("tasks.statusHint", "{status}. Right-click or hold for every status.", { status: label })} {...hold}
+      onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setMenu(boxOf(event.currentTarget)); }}
+      onClick={(event) => { event.stopPropagation(); onMark(kind === "done" ? " " : "x"); }}><StatusMark status={id} /></button>
+    {menu && <PopMenu start at={menu} label={t("tasks.field.status", "Status")} onClose={() => setMenu(null)} items={checkboxChoices(mark, onMark)} />}
   </>;
 }
 
@@ -384,8 +440,10 @@ export function TaskMenuButton({ task, actions, open = false }: { task: VaultTas
 }
 
 /** A task in a note: its name, its chips and its menu. The name is edited in place. */
-export function TaskPanel({ task, actions, canWrite, title, extra, linked = false }: {
+export function TaskPanel({ task, actions, canWrite, setsStatus = canWrite, title, extra, linked = false }: {
   task: VaultTask; actions: TaskActions; canWrite: boolean;
+  /** The status can be set where the rest is only shown: a task in an embedded note. */
+  setsStatus?: boolean;
   /** The words with their links and emphasis drawn. */
   title?: ReactNode;
   /** Words that continue the task on the lines under it. */
@@ -407,7 +465,7 @@ export function TaskPanel({ task, actions, canWrite, title, extra, linked = fals
   return <div className="task-panel" data-task={taskKey(task)} data-object={task.object || undefined} contentEditable={false}
     onContextMenu={(event) => { if (!canWrite || !store) return; event.preventDefault(); event.stopPropagation(); setMenu(pointBox(event.clientX, event.clientY)); }}>
     <div className="task-panel-head">
-      <StatusButton task={task} canWrite={canWrite} onStatus={(status) => void actions.setStatus(task, status)} />
+      <StatusButton task={task} canWrite={canWrite || setsStatus} onStatus={(status) => void actions.setStatus(task, status)} />
       {draft !== null
         ? <input className="task-title" autoFocus aria-label={t("tasks.name", "Task name")} value={draft} onChange={(event) => setDraft(event.currentTarget.value)}
           onBlur={save} onKeyDown={(event) => {

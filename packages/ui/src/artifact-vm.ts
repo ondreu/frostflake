@@ -5,10 +5,13 @@ export const ARTIFACT_VM_SOURCE_MAX_BYTES = 2 * 1024 * 1024;
 export const ARTIFACT_VM_WATCHDOG_MS = 5_000;
 
 export type ArtifactVmError = "too-large" | "timeout" | "runtime" | "worker";
+export type ArtifactLog = { level: "log" | "warn" | "error"; text: string };
 export type ArtifactVmCallbacks = {
   onSnapshot(tree: ArtifactDomNode): void;
   onRequest(request: ArtifactVmRequest): void;
   onError(reason: ArtifactVmError, message?: string): void;
+  /** What the code wrote to its console, and errors that did not stop it. */
+  onLog?(entry: ArtifactLog): void;
 };
 
 export type ArtifactVmOptions = ArtifactVmCallbacks & {
@@ -69,9 +72,12 @@ export function startArtifactVm(source: string, options: ArtifactVmOptions): Art
           initialDom: options.initialDom,
         });
       } else if (message.type === "snapshot") {
-        pendingWork = Math.max(0, pendingWork - 1);
+        if (!message.quiet) pendingWork = Math.max(0, pendingWork - 1);
         if (pendingWork === 0) clearWatchdog();
         options.onSnapshot(message.tree as ArtifactDomNode);
+      } else if (message.type === "log") {
+        const level = message.level === "error" || message.level === "warn" ? message.level : "log";
+        options.onLog?.({ level, text: String(message.text ?? "").slice(0, 1000) });
       } else if (message.type === "request") {
         options.onRequest(message.request as ArtifactVmRequest);
       } else if (message.type === "error") {

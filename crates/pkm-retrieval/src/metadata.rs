@@ -187,7 +187,7 @@ fn code_spans(line: &str) -> Vec<(usize, usize)> {
 
 /// Body lines outside frontmatter and fenced code, with inline code removed
 /// (replaced by spaces so byte offsets stay valid).
-fn prose_lines(source: &str) -> Vec<(usize, String)> {
+pub(crate) fn prose_lines(source: &str) -> Vec<(usize, String)> {
     let from = front::block(source).map_or(
         if source.starts_with('\u{feff}') { 3 } else { 0 },
         |found| found.end(),
@@ -243,7 +243,7 @@ pub fn tags(source: &str) -> Vec<String> {
 }
 
 /// Tags named by the `tags` or `tag` frontmatter keys.
-fn frontmatter_tags(source: &str) -> Vec<String> {
+pub fn frontmatter_tags(source: &str) -> Vec<String> {
     let mut found = Vec::new();
     if let Some(Frontmatter {
         value: Some(Value::Object(object)),
@@ -267,7 +267,7 @@ fn frontmatter_tags(source: &str) -> Vec<String> {
     found
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;

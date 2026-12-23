@@ -44,7 +44,7 @@ try {
   await page.waitForFunction(() => window.pkmSpike?.store);
   await page.locator('[data-open-path="Long.md"]').first().click();
   await page.waitForFunction((count) => document.querySelectorAll(".ProseMirror .wikilink").length === count
-    && document.querySelectorAll(".ProseMirror .block-controls button").length > count, LINKS);
+    && document.querySelectorAll(".ProseMirror .block-controls button").length === count, LINKS); // the title has no handle
   await page.locator(".ProseMirror p").first().click();
   await page.keyboard.press("End");
   await page.waitForTimeout(500);

@@ -2,7 +2,7 @@
 // each one inserts. Self-contained (no imports) so `node --experimental-strip-types`
 // runs the unit tests directly, like edit-map.ts.
 
-export type SlashGroup = "Text" | "Lists" | "Blocks" | "Templates" | "Agents";
+export type SlashGroup = "Text" | "Lists" | "Blocks" | "Dates" | "Templates" | "Agents";
 
 export type SlashItem = {
   id: string;
@@ -14,9 +14,13 @@ export type SlashItem = {
   keywords: string[];
   /** The Markdown written when the item is chosen (code takes a language). */
   insert: string;
+  /** Offered only once something of its name is typed. */
+  named?: boolean;
 };
 
-export const SLASH_GROUPS: SlashGroup[] = ["Text", "Lists", "Blocks", "Templates", "Agents"];
+export const SLASH_GROUPS: SlashGroup[] = ["Text", "Lists", "Blocks", "Dates", "Templates", "Agents"];
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 // Declaration order is the menu order: by group, then top to bottom in it.
 export const SLASH_ITEMS: SlashItem[] = [
@@ -26,6 +30,8 @@ export const SLASH_ITEMS: SlashItem[] = [
     description: "A second-level section heading", keywords: ["heading", "h2"], insert: "## " },
   { id: "h3", label: "Heading 3", group: "Text", icon: "type",
     description: "A third-level section heading", keywords: ["heading", "h3"], insert: "### " },
+  { id: "h4", label: "Heading 4", group: "Text", icon: "type",
+    description: "A fourth-level section heading", keywords: ["heading", "h4"], insert: "#### " },
   { id: "quote", label: "Quote", group: "Text", icon: "panel",
     description: "Set a line apart as a quotation", keywords: ["blockquote", "cite"], insert: "> " },
   { id: "divider", label: "Divider", group: "Text", icon: "dots",
@@ -38,7 +44,7 @@ export const SLASH_ITEMS: SlashItem[] = [
     description: "A task with a date, a priority and a repeat", keywords: ["todo", "done", "new", "create"], insert: "" },
   { id: "checkbox", label: "Checkbox", group: "Lists", icon: "checkbox",
     description: "A plain checkbox in this note", keywords: ["check", "tick", "todo"], insert: "- [ ] " },
-  { id: "code", label: "Code block", group: "Blocks", icon: "file",
+  { id: "code", label: "Code block", group: "Blocks", icon: "code",
     description: "Fenced code with a language", keywords: ["fence", "snippet", "programming"],
     insert: "```\n\n```" },
   { id: "table", label: "Table", group: "Blocks", icon: "table",
@@ -48,13 +54,21 @@ export const SLASH_ITEMS: SlashItem[] = [
     description: "A diagram drawn from Mermaid text", keywords: ["diagram", "flowchart"],
     insert: "```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```" },
   { id: "math", label: "Math block", group: "Blocks", icon: "spark",
-    description: "A display equation", keywords: ["formula", "latex", "equation"], insert: "$$\n\n$$" },
+    description: "A display equation", keywords: ["formula", "latex", "equation"], insert: "$$\n$$" },
   { id: "drawing", label: "Excalidraw drawing", group: "Blocks", icon: "drawing",
     description: "A new drawing in the configured folder", keywords: ["excalidraw", "sketch", "diagram"], insert: "" },
   { id: "canvas", label: "Canvas", group: "Blocks", icon: "canvas",
     description: "A new JSON Canvas whiteboard", keywords: ["canvas", "whiteboard", "board"], insert: "" },
   { id: "base", label: "Base", group: "Blocks", icon: "table",
     description: "Embed a base, or create a new one", keywords: ["bases", "db", "view", "query", "embed"], insert: "" },
+  { id: "today", label: "Today", group: "Dates", icon: "calendar",
+    description: "A link to today's date", keywords: ["date", "now"], insert: "" },
+  { id: "tomorrow", label: "Tomorrow", group: "Dates", icon: "calendar",
+    description: "A link to tomorrow's date", keywords: ["date"], insert: "" },
+  ...[1, 2, 3, 4, 5, 6, 0].map((day): SlashItem => ({ id: WEEKDAYS[day].toLowerCase(), label: WEEKDAYS[day], group: "Dates", icon: "calendar",
+    description: `A link to the next ${WEEKDAYS[day]}`, keywords: ["weekday"], insert: "", named: true })),
+  { id: "date", label: "Date…", group: "Dates", icon: "calendar",
+    description: "A link to a date you choose", keywords: ["day", "calendar", "pick"], insert: "" },
   { id: "template", label: "Insert template", group: "Templates", icon: "file",
     description: "Choose a vault template to insert here", keywords: ["template", "snippet", "boilerplate"], insert: "" },
 ];
@@ -87,7 +101,7 @@ export function setAgentItems(agents: readonly { name: string; label: string; pl
 export function filterItems(query: string, allowWrites = true): SlashItem[] {
   const q = query.trim().toLowerCase();
   const items = allowWrites ? [...SLASH_ITEMS, ...agentItems] : SLASH_ITEMS.filter((item) => !CARD_WRITE_ITEMS.has(item.id));
-  if (q === "") return items.slice();
+  if (q === "") return items.filter((item) => !item.named);
   return items.filter((item) => [item.label, item.id, ...item.keywords]
     .some((value) => value.toLowerCase().includes(q)));
 }
@@ -98,12 +112,40 @@ export function filterLanguages(query: string): string[] {
   return CODE_LANGUAGES.filter((language) => language.includes(q));
 }
 
+/** The day a date item means, as `YYYY-MM-DD`; a weekday is always the next one after `today`. */
+export function itemDay(id: string, today: Date): string | null {
+  const weekday = WEEKDAYS.findIndex((name) => name.toLowerCase() === id);
+  const ahead = id === "today" ? 0 : id === "tomorrow" ? 1 : weekday < 0 ? null : (weekday - today.getDay() + 6) % 7 + 1;
+  if (ahead === null) return null;
+  const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + ahead);
+  return `${String(day.getFullYear()).padStart(4, "0")}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+}
+
+/** Notes whose name or folder contains every word typed after `@`. */
+export function filterMentions(paths: readonly string[], query: string): string[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return paths.filter((path) => /\.md$/i.test(path) && words.every((word) => path.toLowerCase().includes(word))).slice(0, 30);
+}
+
+/** What `@` offers: a new object first, with the typed name, then the notes. `@+` asks for the new object alone. */
+export type MentionRow = { path: string } | { path: null; name: string };
+export function mentionRows(paths: readonly string[], query: string, canCreate: boolean): MentionRow[] {
+  const only = canCreate && query.startsWith("+");
+  const fresh: MentionRow[] = canCreate ? [{ path: null, name: (only ? query.slice(1) : query).trim() }] : [];
+  return only ? fresh : [...fresh, ...filterMentions(paths, query).map((path) => ({ path }))];
+}
+
+/** The row Enter takes at first: a note that was typed for, or else the new object. */
+export function firstMention(rows: readonly MentionRow[], query: string): number {
+  return query && rows[0]?.path === null && rows.length > 1 ? 1 : 0;
+}
+
 /**
  * The Markdown an item writes. A code block puts the chosen language after the
  * backticks; no language gives a plain fence.
  */
 export function insertFor(item: SlashItem, language?: string): string {
-  if (item.id === "template" || item.id === "base" || item.id === "task") return "";
+  if (item.id === "template" || item.id === "base" || item.id === "task" || item.group === "Dates") return "";
   if (item.id !== "code") return item.insert;
   return `\`\`\`${language ?? ""}\n\n\`\`\``;
 }

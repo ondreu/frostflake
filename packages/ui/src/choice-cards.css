@@ -1,0 +1,28 @@
+/* A question answered by picking one card (welcome, import). */
+.choice-cards { min-width: 0; margin: 0; padding: 0; border: 0; }
+.choice-cards legend { padding: 0 0 var(--space-3); font-size: var(--type-ui); font-weight: 550; color: var(--color-text-secondary); }
+.choice-cards-list { display: grid; gap: var(--space-3); }
+.choice-cards label.choice-card {
+  position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--space-4);
+  padding: var(--pad-card); border: 1px solid var(--color-border-strong); border-radius: var(--r-card);
+  background: var(--color-surface); color: var(--color-text); cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-ui), border-color var(--motion-fast) var(--ease-ui);
+}
+.choice-cards label.choice-card:hover { background: var(--color-surface-2); }
+.choice-cards label.choice-card[data-chosen="true"] { border-color: var(--color-accent-ink); background: var(--color-accent-soft); box-shadow: inset 0 0 0 1px var(--color-accent-ink); }
+.choice-card-mark { width: 18px; height: 18px; border: 2px solid var(--color-border-strong); border-radius: 50%; }
+.choice-card[data-chosen="true"] .choice-card-mark { border: 5px solid var(--color-accent-ink); background: var(--color-surface); }
+.choice-card:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.choice-card input[type="radio"] { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+.choice-card > .icon { width: var(--icon-action); height: var(--icon-action); margin-block-start: 1px; color: var(--color-accent-ink); }
+.choice-card-text { display: grid; gap: var(--space-2); min-width: 0; }
+.choice-card-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); font-size: var(--type-subheading); }
+.choice-card-title b { font-weight: 600; }
+.choice-card-badge { padding: 1px var(--space-3); border-radius: var(--pill); background: var(--color-accent-ink); color: var(--color-surface); font-size: 11px; font-weight: 550; }
+.choice-card-detail { font-size: var(--type-ui); font-weight: 400; line-height: 1.45; color: var(--color-text-secondary); }
+/* The other answers step back: smaller, still a full touch target. */
+.choice-cards label.choice-card[data-recommended="false"] { gap: var(--space-3); padding: var(--space-3) var(--pad-card); min-height: 44px; }
+.choice-card[data-recommended="false"] > .icon { width: var(--icon-default); height: var(--icon-default); margin-inline: 2px; }
+.choice-card[data-recommended="false"] .choice-card-text { gap: 0; }
+.choice-card[data-recommended="false"] .choice-card-title { font-size: var(--type-ui); }
+.choice-card[data-recommended="false"] .choice-card-detail { font-size: var(--type-meta); color: var(--color-text-muted); }

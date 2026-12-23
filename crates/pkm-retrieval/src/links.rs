@@ -77,7 +77,7 @@ impl LinkResolver {
         };
         if link.kind == metadata::LinkKind::Markdown {
             let joined = join(folder(source), &link.target)?;
-            return self.by_path.get(&joined.to_lowercase()).cloned();
+            return self.at(&joined);
         }
         let target = with_extension(&link.target);
         if link.target.contains('/') {
@@ -95,26 +95,59 @@ impl LinkResolver {
         }
         let candidates = self.by_stem.get(&stem(&target))?;
         let source_folder = folder(source);
-        candidates
-            .iter()
-            .find(|candidate| folder(candidate) == source_folder)
-            .or_else(|| candidates.first())
+        let pick = |fits: &dyn Fn(&str) -> bool| {
+            let mut fitting = candidates.iter().filter(|candidate| fits(candidate));
+            let first = fitting.next()?;
+            if folder(first) == source_folder {
+                return Some(first.clone());
+            }
+            fitting
+                .find(|candidate| folder(candidate) == source_folder)
+                .or(Some(first))
+                .cloned()
+        };
+        // `photo.png` is that very file before it is the note `photo.png.md`
+        // (a File object is named after its attachment).
+        if link.target.contains('.') {
+            let name = link.target.to_lowercase();
+            let exact = pick(&|candidate: &str| {
+                candidate
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(candidate)
+                    .to_lowercase()
+                    == name
+            });
+            if exact.is_some() {
+                return exact;
+            }
+        }
+        pick(&|_| true)
+    }
+
+    /// The file at a path: as written before one that differs in case.
+    fn at(&self, path: &str) -> Option<String> {
+        self.by_stem
+            .get(&stem(path))
+            .and_then(|named| named.iter().find(|known| *known == path))
+            .or_else(|| self.by_path.get(&path.to_lowercase()))
             .cloned()
     }
 
     /// An exact path or a path suffix such as `folder/doc.docx`, choosing the
     /// shortest match as Obsidian does.
     fn path_match(&self, target: &str) -> Option<String> {
-        let lower = target.to_lowercase();
-        if let Some(path) = self.by_path.get(&lower) {
-            return Some(path.clone());
+        if let Some(path) = self.at(target) {
+            return Some(path);
         }
+        let lower = target.to_lowercase();
+        // A path that ends in the target has its file name, and the notes of
+        // one name are already in the order wanted.
         let suffix = format!("/{lower}");
-        self.by_path
+        self.by_stem
+            .get(&stem(&lower))?
             .iter()
-            .filter(|(candidate, _)| candidate.ends_with(&suffix))
-            .map(|(_, path)| path)
-            .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+            .find(|candidate| candidate.to_lowercase().ends_with(&suffix))
             .cloned()
     }
 }
@@ -173,6 +206,16 @@ pub fn resolve_wikilink(
 #[cfg(test)]
 mod wikilink_tests {
     use super::*;
+
+    #[test]
+    fn a_path_as_written_wins_over_one_in_another_case() {
+        for paths in [["B/Dune.md", "B/dune.md"], ["B/dune.md", "B/Dune.md"]] {
+            for (raw, path) in [("B/Dune", "B/Dune.md"), ("B/dune", "B/dune.md")] {
+                let found = resolve_wikilink(paths.map(str::to_owned), "A.md", raw);
+                assert_eq!(found.unwrap().path, path);
+            }
+        }
+    }
 
     fn paths() -> Vec<String> {
         [
@@ -248,6 +291,41 @@ mod wikilink_tests {
             "Maps/Plant.canvas"
         );
         assert_eq!(target("Daily/2026-12-07.md", "Missing"), None);
+    }
+
+    #[test]
+    fn a_file_name_is_the_file_before_the_note_named_after_it() {
+        let paths = ["Files/photo.png.md", "Attachments/photo.png"].map(str::to_owned);
+        let target = |raw: &str| {
+            resolve_wikilink(paths.clone(), "Notes/Note.md", raw)
+                .unwrap()
+                .path
+        };
+        assert_eq!(target("photo.png"), "Attachments/photo.png");
+        assert_eq!(target("photo.png.md"), "Files/photo.png.md");
+    }
+
+    #[test]
+    fn a_file_note_still_opens_from_its_name_and_its_file_link() {
+        let paths = ["Files/photo.png.md", "Attachments/photo.png"].map(str::to_owned);
+        let target =
+            |source: &str, raw: &str| resolve_wikilink(paths.clone(), source, raw).unwrap().path;
+        assert_eq!(
+            target("Notes/Note.md", "photo.png"),
+            "Attachments/photo.png"
+        );
+        assert_eq!(
+            target("Notes/Note.md", "photo.png.md"),
+            "Files/photo.png.md"
+        );
+        assert_eq!(
+            target("Notes/Note.md", "Files/photo.png.md"),
+            "Files/photo.png.md"
+        );
+        assert_eq!(
+            target("Files/photo.png.md", "Attachments/photo.png"),
+            "Attachments/photo.png"
+        );
     }
 
     #[test]

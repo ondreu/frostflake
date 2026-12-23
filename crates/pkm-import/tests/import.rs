@@ -7,7 +7,9 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use pkm_import::{ImportError, SourceKind, plan_import, probe, run_import};
+use pkm_import::{
+    ImportError, ImportPlan, SourceKind, plan_import, plan_objects, probe, run_import, suggest,
+};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -219,7 +221,7 @@ fn round_trip_preserves_bytes_and_names_every_change() {
     let source = Fixture::new();
     source.write("Poznámka.md", b"---\ntitle: A\n---\r\n# A\r\n");
     source.write("Docs/Same.md", b"First body\n");
-    source.write("Notes/Same.md", b"Second body\n");
+    source.write("Notes/Same.md", b"Second body, see [[Docs/Same]]\n");
     source.write("Notes/Missing target.md", b"See [[No such note]]\n");
     let target = Fixture::new();
     fs::remove_dir_all(target.path()).unwrap();
@@ -245,10 +247,15 @@ fn round_trip_preserves_bytes_and_names_every_change() {
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert!(nested.iter().any(|name| name == "Same 1.md"), "{nested:?}");
+    // Two notes of one name in two folders keep it, and their links.
+    assert!(nested.iter().any(|name| name == "Same.md"), "{nested:?}");
+    assert_eq!(
+        fs::read(destination.join("Notes/Same.md")).unwrap(),
+        b"Second body, see [[Docs/Same]]\n"
+    );
 
     let report = fs::read_to_string(destination.join(&plan.report_path)).unwrap();
-    assert!(report.contains("Same 1.md"), "{report}");
+    assert!(report.contains("Notes/Same.md"), "{report}");
     assert!(report.contains("No such note"), "{report}");
     assert_eq!(tree_hash(source.path()).len(), 4); // the source never changed
 }
@@ -311,17 +318,18 @@ fn a_partial_run_names_every_skipped_item() {
 
     let plan = plan_import(source.path(), &destination).unwrap();
     assert!(
-        plan.skipped.iter().any(|skip| skip.path == "Bad.md"),
-        "{:?}",
-        plan.skipped
-    );
-    assert!(
         plan.skipped.iter().any(|skip| skip.path == ".DS_Store"),
         "{:?}",
         plan.skipped
     );
     let run = run_import(&plan).unwrap();
     assert_eq!(run.notes_written, 2);
+    // A note that is not text is still the person's file.
+    assert_eq!(
+        fs::read(destination.join("Bad.md")).unwrap(),
+        b"\xff\xfe not utf-8\n"
+    );
+    assert_eq!(run.attachments_written, 1);
     let report = fs::read_to_string(destination.join(&plan.report_path)).unwrap();
     assert!(
         report.contains("Bad.md") && report.contains(".DS_Store"),
@@ -335,4 +343,254 @@ fn a_malformed_zip_is_refused() {
     fixture.write("broken.zip", b"not a zip at all");
     let error: ImportError = probe(&fixture.path().join("broken.zip")).err().unwrap();
     assert!(error.to_string().contains("zip"), "{error}");
+}
+
+#[test]
+fn a_file_too_large_to_read_is_copied_from_the_source() {
+    let source = Fixture::new();
+    source.write("Note.md", b"![[film.mp4]]\n");
+    let film = vec![7u8; 11 * 1024 * 1024];
+    source.write("film.mp4", &film);
+    source.write("Huge.md", &film);
+    let target = Fixture::new();
+    let destination = target.path().join("Imported");
+    let plan = plan_import(source.path(), &destination).unwrap();
+    assert_eq!(plan.skipped, []);
+    run_import(&plan).unwrap();
+    assert!(fs::read(destination.join("film.mp4")).unwrap() == film);
+    assert!(fs::read(destination.join("Huge.md")).unwrap() == film);
+}
+
+#[test]
+fn objects_are_written_as_a_copy_and_never_twice() {
+    let source = Fixture::new();
+    source.write(".obsidian/app.json", b"{}");
+    source.write(
+        "Books/Dune.md",
+        b"---\nrating: 5\n---\n[[Emma]] ![[cover.png]]\n",
+    );
+    source.write("Books/Emma.md", b"[Dune](Dune.md)\n");
+    source.write("Loose.md", b"Text\n");
+    source.write("img/cover.png", &vec![1u8; 11 * 1024 * 1024]);
+    let before = tree_hash(source.path());
+    let (_, found) = suggest(source.path()).unwrap();
+    let target = Fixture::new();
+    let destination = target.path().join("Objects");
+    let plan = plan_objects(source.path(), &destination, &found.as_suggested()).unwrap();
+    assert!(!destination.exists(), "a plan writes nothing");
+    let run = run_import(&plan).unwrap();
+    assert_eq!(run.skipped.len(), plan.skipped.len(), "{:?}", run.skipped);
+    assert_eq!(tree_hash(source.path()), before, "the source never changed");
+
+    let written = tree_hash(&destination);
+    let mut expected: Vec<&str> = plan
+        .files
+        .iter()
+        .map(|file| file.destination.as_str())
+        .chain([
+            plan.report_path.as_str(),
+            plan.objects.as_ref().unwrap().changes_path.as_str(),
+        ])
+        .collect();
+    let mut found: Vec<&str> = written.iter().map(|(path, _)| path.as_str()).collect();
+    expected.sort_unstable();
+    found.sort_unstable();
+    assert_eq!(found, expected);
+    assert!(
+        fs::read(destination.join("Attachments/cover.png")).unwrap() == vec![1u8; 11 * 1024 * 1024]
+    );
+
+    // A second run, or one after the source changed, is refused.
+    assert!(run_import(&plan).is_err());
+    source.write("Books/Emma.md", b"changed\n");
+    let other = ImportPlan {
+        destination: target.path().join("Again").to_string_lossy().into_owned(),
+        ..plan
+    };
+    assert!(
+        run_import(&other)
+            .unwrap_err()
+            .to_string()
+            .contains("stale")
+    );
+    assert!(!target.path().join("Again").exists());
+}
+
+#[test]
+fn refuses_a_destination_with_dot_parts() {
+    let root = Fixture::new();
+    let source = root.path().join("s");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("A.md"), "# A\n").unwrap();
+    let cases = [
+        source.join("..").join("s").join("Imported"),
+        root.path()
+            .join("missing")
+            .join("..")
+            .join("s")
+            .join("Imported"),
+    ];
+    for target in cases {
+        let error = plan_import(&source, &target).expect_err("refused");
+        assert!(error.to_string().contains(".."), "{error}");
+        assert!(!source.join("Imported").exists());
+    }
+}
+
+#[test]
+fn apply_refuses_dot_parts_and_a_symlinked_parent_inside_the_source() {
+    let root = Fixture::new();
+    let source = root.path().join("s");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("A.md"), "# A\n").unwrap();
+    let good = root.path().join("good").join("Imported");
+    let plan = plan_import(&source, &good).unwrap();
+    // The same plan pointed at a `..` path is refused on apply, and nothing
+    // is created inside the source.
+    let sneaky = root
+        .path()
+        .join("missing")
+        .join("..")
+        .join("s")
+        .join("Imported");
+    let bad = ImportPlan {
+        destination: sneaky.to_string_lossy().into_owned(),
+        ..plan
+    };
+    let error = run_import(&bad).unwrap_err();
+    assert!(error.to_string().contains(".."), "{error}");
+    assert!(!source.join("Imported").exists());
+    // An existing folder that is not a stopped import is still refused.
+    let taken = root.path().join("taken");
+    fs::create_dir_all(&taken).unwrap();
+    fs::write(taken.join("keep.md"), "keep\n").unwrap();
+    assert!(plan_import(&source, &taken).is_err());
+    assert_eq!(fs::read(taken.join("keep.md")).unwrap(), b"keep\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        // A symlink inside the source may not lead out of it.
+        let outside = root.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, source.join("escape")).unwrap();
+        let error =
+            plan_import(&source, &source.join("escape").join("Imported")).expect_err("refused");
+        assert!(error.to_string().contains("source"), "{error}");
+        assert!(!outside.join("Imported").exists());
+        // A symlinked parent outside the source that points into it is refused.
+        let elsewhere = root.path().join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        symlink(&source, elsewhere.join("into")).unwrap();
+        let error =
+            plan_import(&source, &elsewhere.join("into").join("Imported")).expect_err("refused");
+        assert!(error.to_string().contains("source"), "{error}");
+        assert!(!source.join("Imported").exists());
+    }
+}
+
+#[test]
+fn a_link_that_would_start_resolving_is_named_in_the_plan_and_report() {
+    let source = Fixture::new();
+    source.write("Page 0123456789abcdef0123456789abcdef.md", b"# Page\n");
+    source.write("Other.md", b"See [[Page]].\n");
+    let target = Fixture::new();
+    fs::remove_dir_all(target.path()).unwrap();
+    let destination = target.path().join("Imported");
+    let plan = plan_import(source.path(), &destination).unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    let named = json["link_problems"]
+        .as_array()
+        .expect("named link problems");
+    assert!(
+        named
+            .iter()
+            .any(|line| line.as_str() == Some("Other.md: [[Page]]")),
+        "{named:?}"
+    );
+    let report = pkm_import::planning_pure::finish(&plan, Vec::new()).report_text;
+    assert!(report.contains("Other.md: [[Page]]"), "{report}");
+}
+
+#[test]
+fn a_stopped_import_can_be_finished_without_deleting_anything() {
+    let source = Fixture::new();
+    source.write("One.md", b"# One\n");
+    source.write("Sub/Two.md", b"# Two\n");
+    source.write("Three.md", b"# Three\n");
+    let target = Fixture::new();
+    fs::remove_dir_all(target.path()).unwrap();
+    let destination = target.path().join("Imported");
+    let plan = plan_import(source.path(), &destination).unwrap();
+    // Simulate an import that stopped after the first file and its folder.
+    fs::create_dir_all(destination.join("Sub")).unwrap();
+    let first = plan
+        .files
+        .iter()
+        .find(|file| file.destination == "One.md")
+        .unwrap();
+    fs::write(
+        destination.join(&first.destination),
+        fs::read(source.path().join(&first.source)).unwrap(),
+    )
+    .unwrap();
+    // A retry sees the half-written folder as one that can be finished.
+    let resumed = plan_import(source.path(), &destination).unwrap();
+    assert_eq!(serde_json::to_value(&resumed).unwrap()["resume"], true);
+    let run = run_import(&resumed).unwrap();
+    assert!(run.skipped.is_empty(), "{:?}", run.skipped);
+    assert_eq!(
+        fs::read(destination.join("Sub/Two.md")).unwrap(),
+        b"# Two\n"
+    );
+    assert_eq!(
+        fs::read(destination.join("Three.md")).unwrap(),
+        b"# Three\n"
+    );
+    assert_eq!(fs::read(destination.join("One.md")).unwrap(), b"# One\n");
+    assert!(destination.join(&resumed.report_path).exists());
+}
+
+#[test]
+fn a_stopped_import_with_an_extra_file_is_not_finished_or_deleted() {
+    let source = Fixture::new();
+    source.write("One.md", b"# One\n");
+    source.write("Two.md", b"# Two\n");
+    let target = Fixture::new();
+    fs::remove_dir_all(target.path()).unwrap();
+    let destination = target.path().join("Imported");
+    let plan = plan_import(source.path(), &destination).unwrap();
+    fs::create_dir_all(&destination).unwrap();
+    let first = plan
+        .files
+        .iter()
+        .find(|file| file.destination == "One.md")
+        .unwrap();
+    fs::write(
+        destination.join(&first.destination),
+        fs::read(source.path().join(&first.source)).unwrap(),
+    )
+    .unwrap();
+    fs::write(destination.join("keep.md"), b"keep\n").unwrap();
+    let error = plan_import(source.path(), &destination).unwrap_err();
+    assert!(error.to_string().contains("destination"), "{error}");
+    assert_eq!(fs::read(destination.join("keep.md")).unwrap(), b"keep\n");
+    assert!(!destination.join("Two.md").exists());
+}
+
+#[test]
+fn an_import_stopped_inside_a_file_can_be_finished() {
+    let source = Fixture::new();
+    source.write("One.md", b"# One\n");
+    source.write("Two.md", b"# Two\n");
+    let target = Fixture::new();
+    let destination = target.path().join("Imported");
+    fs::create_dir_all(&destination).unwrap();
+    fs::write(destination.join("One.md"), b"# One\n").unwrap();
+    fs::write(destination.join(".frostflake-import.part"), b"# T").unwrap();
+    let plan = plan_import(source.path(), &destination).unwrap();
+    assert!(plan.resume);
+    let run = run_import(&plan).unwrap();
+    assert!(run.skipped.is_empty(), "{:?}", run.skipped);
+    assert_eq!(fs::read(destination.join("Two.md")).unwrap(), b"# Two\n");
+    assert!(!destination.join(".frostflake-import.part").exists());
 }

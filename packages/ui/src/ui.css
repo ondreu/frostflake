@@ -227,6 +227,7 @@ textarea { min-height: 120px; padding-block: var(--space-3); resize: vertical; }
 .status { margin: 0 var(--space-3); font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
 .notice { margin: 0 0 var(--space-3); font-size: 12px; }
 .note-header { margin: var(--space-5) 0 var(--space-4); }
+.note-file-name { margin: 0; color: var(--color-text-muted); font-size: var(--type-ui); overflow-wrap: anywhere; }
 .note-header h1 { margin: 0; font-size: var(--type-page); line-height: 1.2; letter-spacing: -.03em; font-weight: 650; overflow-wrap: anywhere; color: var(--color-text); }
 .note-tags { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-block-start: var(--space-2); }
 .note-tags .tag { color: var(--color-accent-ink); background: var(--color-accent-soft); }
@@ -368,14 +369,16 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 .u-heading:is(h2) { font-size: var(--type-heading); line-height: 1.25; font-weight: 600; letter-spacing: -.015em; margin: var(--space-6) 0 var(--space-1); }
 .u-heading:is(h3) { font-size: var(--type-subheading); line-height: 1.35; font-weight: 600; margin: var(--space-5) 0 var(--space-1); }
 .u-heading:is(h4, h5, h6) { font-size: var(--type-editor); font-weight: 600; margin: var(--space-4) 0 0; }
-.unit + .unit { margin-top: var(--space-4); }
+.unit + .unit { margin-top: var(--block-gap, var(--space-4)); }
 .unit.k-list_item + .unit.k-list_item { margin-top: 0; }
 .u-heading + .unit { margin-top: var(--space-1); }
 .u-heading { scroll-margin-top: 80px; }
 .u-item { display: flex; gap: var(--space-3); align-items: flex-start; }
 .u-marker { flex: none; min-width: 14px; color: var(--color-accent-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .u-item input[type="checkbox"] {
-  appearance: none; flex: none; width: 16px; height: 16px; min-height: 0; margin: var(--space-3) 0 0; padding: 0;
+  appearance: none; flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0;
+  /* The middle of the first line, whatever the text size and line spacing: `lh` needs the text's own font. */
+  font: inherit; top: calc((1lh - 16px) / 2);
   border: 1.6px solid var(--line-2); border-radius: 6px; background: var(--panel); cursor: pointer; position: relative;
 }
 .u-item input[type="checkbox"]:checked { background: var(--color-accent); border-color: var(--color-accent-strong); }
@@ -383,6 +386,12 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
   content: ""; position: absolute; left: 4px; top: 1px; width: 4.5px; height: 8.5px;
   border: solid var(--color-on-accent); border-width: 0 1.7px 1.7px 0; transform: rotate(42deg);
 }
+.u-item input[type="checkbox"][data-mark] { display: grid; place-items: center; }
+.u-item input[type="checkbox"][data-mark]::after { content: attr(data-mark); font: 700 10px/1 var(--font-ui); color: var(--color-text-muted); }
+.u-item input[type="checkbox"][data-mark="/"] { border-color: var(--color-accent-ink); background: linear-gradient(90deg, var(--color-accent-ink) 50%, transparent 50%); }
+.u-item input[type="checkbox"][data-mark="/"]::after { content: none; }
+.u-item input[type="checkbox"][data-mark="-"] { background: var(--color-surface-3); }
+.u-item input[type="checkbox"][data-mark="-"]::after { content: ""; width: 8px; height: 1.7px; border-radius: 1px; background: var(--color-text-muted); }
 .u-item input[type="checkbox"]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .u-item input[type="checkbox"]:disabled { cursor: default; }
 .u-text.done { color: var(--faint); text-decoration: line-through; text-decoration-color: var(--line-2); }
@@ -996,6 +1005,9 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
   background: transparent; color: inherit; text-align: left; cursor: pointer;
 }
 .slash-item:hover, .slash-item.selected { background: var(--accent-soft); }
+/* The pointer moves the selection; a row that scrolls under it is no second choice. */
+.slash-menu .slash-item:hover:not(.selected) { background: transparent; }
+.slash-hint { flex: none; color: var(--color-text-muted); font-size: 12px; }
 .slash-item.selected { box-shadow: inset 2px 0 var(--color-accent-ink); }
 .slash-icon {
   display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px;
@@ -1026,6 +1038,7 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
 .footnote-backref { color: var(--color-accent-ink); text-decoration: none; margin-left: var(--space-2); }
 .u-math-inline .katex { font-size: 1.05em; }
 .u-math-display { overflow-x: auto; }
+.u-math-display[data-empty] { color: var(--color-text-muted); font-size: var(--type-ui); text-align: center; }
 .u-math-pending { font-family: var(--mono); color: var(--color-text-muted); }
 
 /* The trash view and the explorer delete affordance (iris/trash). */

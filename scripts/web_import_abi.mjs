@@ -13,7 +13,7 @@ assert.equal(WebAssembly.Module.imports(module).length, 0, "the import module mu
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
 for (const name of [
   "pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len",
-  "pkm_import_preview", "pkm_import_prepare", "pkm_import_report",
+  "pkm_import_suggest", "pkm_import_preview", "pkm_import_prepare", "pkm_import_report",
 ]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
@@ -29,11 +29,7 @@ function call(name, inputs) {
   let status;
   const args = allocations.flat();
   try {
-    status = name === "pkm_import_prepare"
-      ? wasm.pkm_import_prepare(args[0], args[1], args[2], args[3], args[4], args[5])
-      : name === "pkm_import_report"
-        ? wasm.pkm_import_report(args[0], args[1], args[2], args[3], args[4], args[5])
-        : wasm.pkm_import_preview(args[0], args[1], args[2], args[3]);
+    status = wasm[name](...args);
   } finally {
     for (const [ptr, len] of allocations) wasm.pkm_free(ptr, len);
   }
@@ -43,7 +39,7 @@ function call(name, inputs) {
   return [status, JSON.parse(new TextDecoder().decode(raw.subarray(4, 4 + len))), raw.subarray(4 + len)];
 }
 
-function manifest(entries, destination = "Imported notes") {
+function manifest(entries, destination = "Imported notes", choices = undefined) {
   const blobParts = [];
   const manifestEntries = entries.map(([path, text]) => {
     const offset = blobParts.reduce((sum, part) => sum + part.length, 0);
@@ -55,7 +51,7 @@ function manifest(entries, destination = "Imported notes") {
   const blob = new Uint8Array(length);
   let at = 0;
   for (const part of blobParts) { blob.set(part, at); at += part.length; }
-  return [encode({ source: "Picked", kind: "folder", destination, entries: manifestEntries }), blob];
+  return [encode({ source: "Picked", kind: "folder", destination, entries: manifestEntries, choices }), blob];
 }
 
 // Preview: the exact Probe / ImportPlan field names as desktop.
@@ -71,7 +67,7 @@ assert.equal(preview.probe.counts.notes, 2);
 assert.equal(preview.probe.counts.attachments, 1);
 assert.equal(preview.plan.destination, "Imported notes");
 assert.equal(preview.plan.report_path, "_Import report.md");
-assert.ok(preview.plan.files.some((file) => file.destination === "Notes/Same 1.md"));
+assert.ok(preview.plan.files.some((file) => file.destination === "Notes/Same.md"), "folders and names stay");
 
 // Prepare: the byte map is length-prefixed, never JSON/base64.
 const [prepManifest, prepBlob] = manifest([["Note.md", "# Note\r\n"]]);
@@ -105,7 +101,7 @@ assert.equal(status, 5);
 
 // Report: the native RunResult shape and the same report text.
 const [writeStatus, run] = call("pkm_import_report", [
-  encode(preview.plan), encode([]), encode(["Note.md"]),
+  encode(preview.plan), encode([]),
 ]);
 assert.equal(writeStatus, 0, JSON.stringify(run));
 assert.equal(run.destination, "Imported notes");
@@ -126,6 +122,7 @@ const declaredEntries = [
   { path: "oversized.md", size: 10 * mib + 1 },
   { path: "oversized.png", size: 10 * mib + 1 },
 ];
+const seen = 3; // the note and both large files are kept, copied by the browser
 for (let at = 0; at < 20; at++) declaredEntries.push({ path: `att-${at}.png`, size: 10 * mib });
 const declaredManifest = encode({
   source: "Picked", kind: "folder", destination: "New vault", entries: declaredEntries,
@@ -133,12 +130,10 @@ const declaredManifest = encode({
 let [hiddenStatus, hiddenPreview] = call("pkm_import_preview", [declaredManifest, new Uint8Array(0)]);
 assert.equal(hiddenStatus, 0, JSON.stringify(hiddenPreview));
 assert.equal(hiddenPreview.probe.kind, "obsidian_vault");
-assert.equal(hiddenPreview.plan.files.length, 20);
+assert.equal(hiddenPreview.plan.files.length, 20 + seen);
 for (const [path, reason] of [
   [".obsidian/app.json", "hidden_or_system"], [".git/HEAD", "hidden_or_system"],
   [".hidden/note.md", "hidden_or_system"], ["Thumbs.db", "hidden_or_system"],
-  ["oversized.md", "too_large"], ["oversized.png", "too_large"],
-  ["att-19.png", "size_limit"],
 ]) {
   assert.ok(hiddenPreview.plan.skipped.some((skip) => skip.path === path && skip.reason === reason),
     `${path} should be ${reason}: ${JSON.stringify(hiddenPreview.plan.skipped)}`);
@@ -147,7 +142,7 @@ const [hiddenPrepStatus, hiddenPrepared] = call("pkm_import_prepare", [
   declaredManifest, new Uint8Array(0), encode(hiddenPreview.plan),
 ]);
 assert.equal(hiddenPrepStatus, 0, JSON.stringify(hiddenPrepared));
-assert.equal(hiddenPrepared.files.length, 20);
+assert.equal(hiddenPrepared.files.length, 20 + seen);
 assert.ok(hiddenPrepared.files.filter((file) => file.kind === "attachment")
   .every((file) => file.bytes_offset === null), "attachment bytes must stay in the browser");
 
@@ -157,5 +152,30 @@ const prefilledUnsafe = encode({
 });
 [status] = call("pkm_import_preview", [prefilledUnsafe, new Uint8Array(0)]);
 assert.equal(status, 5, "a skipped entry path must still be validated");
+
+// Objects: suggestions, a plan from choices, prepared bytes and both reports.
+const books = [
+  ["Books/Dune.md", "---\nauthor: Herbert\nmood: calm\n---\nSand\n"],
+  ["Books/Emma.md", "---\nauthor: Austen\n---\nSee [[Dune]]\n"],
+  ["Books/Ulysses.md", "---\nauthor: Joyce\n---\nDublin\n"],
+];
+const [suggestStatus, suggested] = call("pkm_import_suggest", manifest(books));
+assert.equal(suggestStatus, 0, JSON.stringify(suggested));
+const book = suggested.suggestions.types.find((kind) => kind.name === "Book");
+assert.equal(book?.sure.length, 3, JSON.stringify(suggested));
+const choices = { types: [{ name: "Novel", from: [{ suggestion: book.id }] }], notes: { "Books/Ulysses.md": null } };
+const asObjects = manifest(books, "Objects", choices);
+const [objectStatus, objectPreview] = call("pkm_import_preview", asObjects);
+assert.equal(objectStatus, 0, JSON.stringify(objectPreview));
+const novels = objectPreview.plan.objects.types.find((kind) => kind.name === "Novel");
+assert.equal(novels?.notes, 2, JSON.stringify(objectPreview.plan.objects));
+const [readyStatus, ready, readyBytes] = call("pkm_import_prepare", [...asObjects, encode(objectPreview.plan)]);
+assert.equal(readyStatus, 0, JSON.stringify(ready));
+const dune = ready.files.find((file) => file.source === "Books/Dune.md");
+assert.equal(dune.destination, "Novels/Dune.md");
+assert.match(new TextDecoder().decode(readyBytes.subarray(dune.bytes_offset, dune.bytes_offset + dune.bytes_len)), /mood: calm[\s\S]*Sand/);
+const [objectReportStatus, objectRun] = call("pkm_import_report", [encode(objectPreview.plan), encode([])]);
+assert.equal(objectReportStatus, 0, JSON.stringify(objectRun));
+assert.match(objectRun.changes_text, /Books\/Dune\.md/);
 
 console.log("web_import_abi: import ABI and parity OK");

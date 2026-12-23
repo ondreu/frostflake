@@ -11,7 +11,7 @@ use flate2::read::DeflateDecoder;
 
 use crate::{
     ImportError, Skip,
-    source::{MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES},
+    source::{MAX_FILES, MAX_READ_BYTES, MAX_ZIP_FILE_BYTES},
 };
 
 /// The accepted files, the names used for detection, and the named skips.
@@ -119,7 +119,7 @@ pub fn read_zip_bytes(bytes: &[u8]) -> Result<ZipRead, ImportError> {
         if name.ends_with('/') {
             continue;
         }
-        if unpacked > MAX_FILE_BYTES {
+        if unpacked > MAX_ZIP_FILE_BYTES {
             skip(&name, "too_large", &mut skipped);
             continue;
         }
@@ -127,7 +127,7 @@ pub fn read_zip_bytes(bytes: &[u8]) -> Result<ZipRead, ImportError> {
             skip(&name, "file_limit", &mut skipped);
             continue;
         }
-        if total.saturating_add(unpacked) > MAX_TOTAL_BYTES {
+        if total.saturating_add(unpacked) > MAX_READ_BYTES {
             skip(&name, "size_limit", &mut skipped);
             continue;
         }
@@ -144,12 +144,14 @@ pub fn read_zip_bytes(bytes: &[u8]) -> Result<ZipRead, ImportError> {
             compressed_bytes.to_vec()
         } else {
             let decoder = DeflateDecoder::new(compressed_bytes);
-            let mut out = Vec::with_capacity(unpacked.min(MAX_FILE_BYTES));
+            // The declared size can lie, so the room left is what counts.
+            let room = MAX_ZIP_FILE_BYTES.min(MAX_READ_BYTES - total);
+            let mut out = Vec::with_capacity(unpacked.min(room));
             decoder
-                .take(MAX_FILE_BYTES as u64 + 1)
+                .take(room as u64 + 1)
                 .read_to_end(&mut out)
                 .map_err(|error| ImportError(format!("malformed zip: {error}")))?;
-            if out.len() > MAX_FILE_BYTES {
+            if out.len() > room {
                 skip(&name, "too_large", &mut skipped);
                 continue;
             }

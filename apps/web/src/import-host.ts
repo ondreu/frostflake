@@ -3,15 +3,15 @@
 // a fresh plan has been checked against the preview. All external effects are
 // injectable so the contract runs under `node --test` with a fake store.
 
-import type { ImportHost, Plan, Preview, RunResult, Skip } from "../../../packages/ui/src/import-model.ts";
-import type { Core } from "./core.ts";
+import type { Choices, ImportHost, Plan, Preview, RunResult, Skip, Suggested } from "../../../packages/ui/src/import-model.ts";
+import type { Core, ImportCallName } from "./core.ts";
 import type { VaultList, BrowserVault } from "./vaults.ts";
 import {
-  buildManifest, chooseStoreKind, normalizeDestination, stripRootPath, unpackResult,
+  buildManifest, chooseStoreKind, isRead, MAX_READ_BYTES, normalizeDestination, stripRootPath, unpackResult, type PickEntry,
 } from "./import-source.ts";
 
 export type ImportCall = (
-  name: "pkm_import_preview" | "pkm_import_prepare" | "pkm_import_report",
+  name: ImportCallName,
   inputs: Uint8Array[],
 ) => Promise<[number, Uint8Array]>;
 
@@ -42,7 +42,6 @@ export type WebImportDeps = {
 };
 
 const MAX_ZIP_BYTES = 200 * 1024 * 1024;
-const NOTE = /\.(md|csv)$/i;
 const encoder = new TextEncoder();
 const decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 
@@ -94,6 +93,19 @@ function domPicker(): (zip: boolean) => Promise<PickResult | null> {
   });
 }
 
+/** A few files at a time: each waits on the disk far longer than on the page. */
+async function eachFile<Item>(items: Item[], run: (item: Item, index: number) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(8, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      await run(items[index], index);
+    }
+  }));
+}
+
+type Contents = { zip?: Uint8Array; entries: PickEntry[] };
+
 async function defaultCall(): Promise<ImportCall> {
   const loader = await (await import("./core.ts")).loadImport();
   return (name, inputs) => Promise.resolve(loader.call(name, inputs));
@@ -112,63 +124,59 @@ export function webImportHost(
   const sources = new Map<string, PickResult>();
   const plans = new Map<string, Plan>();
   const lastVault = new Map<string, BrowserVault>();
+  let reading: { source: string; contents: Contents } | null = null;
 
   async function callImport(name: Parameters<ImportCall>[0], inputs: Uint8Array[]) {
     const call = (deps.call ?? (await defaultCall())) as ImportCall;
     return call(name, inputs);
   }
 
-  /// Read-only first pass: the pure planner decides the kept set from a
-  /// metadata-only manifest, so no note is read just to be skipped later.
-  async function keptSources(source: string, destination: string, picked: PickResult) {
-    const entries = picked.files.map((file) => ({
-      path: stripRootPath(file.path, file.name), size: file.size,
-    }));
-    const { manifest, blob } = buildManifest(source, "folder", destination, entries);
-    const [status, raw] = await callImport("pkm_import_preview", [manifest, blob]);
-    const { json } = unpackResult(raw);
-    refuse(status, json);
-    return new Set((json as Preview).plan?.files.map((file) => file.source) ?? []);
+  /** The name as it will be listed, or a refusal in words. */
+  function targetName(destination: string): string {
+    const target = normalizeDestination(destination, vaults.list().map((vault) => vault.name));
+    if (!target) throw new Error("That notebook name is already used or is not a valid name. Choose another name.");
+    return target;
   }
 
-  async function manifestFor(source: string, destination: string) {
+  /** What the picked source holds, read from the browser's files. */
+  async function read(source: string): Promise<Contents> {
     const picked = sources.get(source);
     if (!picked) throw new Error("Choose a folder or ZIP file again.");
-    if (normalizeDestination(destination, vaults.list().map((vault) => vault.name)) !== destination) {
-      throw new Error("That vault name is already used or is not a valid name. Choose another name.");
-    }
+    const tooLarge = "That ZIP is larger than the 200 MiB import limit. Choose a smaller archive.";
     if (picked.zip) {
       const file = picked.files[0];
-      if (file.size > MAX_ZIP_BYTES) {
-        throw new Error("That ZIP is larger than the 200 MiB import limit. Choose a smaller archive.");
-      }
+      if (file.size > MAX_ZIP_BYTES) throw new Error(tooLarge);
       const bytes = new Uint8Array(await file.arrayBuffer());
-      if (bytes.length > MAX_ZIP_BYTES) {
-        throw new Error("That ZIP is larger than the 200 MiB import limit. Choose a smaller archive.");
-      }
-      return buildManifest(source, "zip", destination, [], bytes);
+      if (bytes.length > MAX_ZIP_BYTES) throw new Error(tooLarge);
+      return { zip: bytes, entries: [] };
     }
-    const entries: {
-      path: string; size: number; bytes?: Uint8Array; skip?: string;
-    }[] = [];
-    const kept = await keptSources(source, destination, picked);
-    for (const file of picked.files) {
+    let total = 0;
+    const entries = picked.files.map((file): PickEntry & { read: boolean } => {
       const path = stripRootPath(file.path, file.name);
-      const isNote = NOTE.test(path);
-      if (isNote && kept.has(path)) {
-        try {
-          entries.push({ path, size: file.size, bytes: new Uint8Array(await file.arrayBuffer()) });
-        } catch {
-          entries.push({ path, size: file.size, skip: "unreadable" });
-        }
-      } else {
-        // Skipped paths and attachments stay metadata-only: the pure planner
-        // names them from declared size and the browser reads them only when
-        // `prepare` actually returns them.
-        entries.push({ path, size: file.size });
+      const read = isRead(path, file.size) && total + file.size <= MAX_READ_BYTES;
+      if (read) total += file.size;
+      return { path, size: file.size, read };
+    });
+    await eachFile(picked.files, async (file, index) => {
+      const entry = entries[index];
+      if (!entry.read) return;
+      try {
+        entry.bytes = new Uint8Array(await file.arrayBuffer());
+      } catch {
+        entry.skip = "unreadable";
       }
-    }
-    return buildManifest(source, "folder", destination, entries);
+    });
+    return { entries };
+  }
+
+  /** The same reading serves the suggestions and every preview; a run reads again. */
+  async function contents(source: string): Promise<Contents> {
+    if (reading?.source !== source) reading = { source, contents: await read(source) };
+    return reading.contents;
+  }
+
+  function manifestFor(source: string, destination: string, from: Contents, choices?: Choices) {
+    return buildManifest(source, from.zip ? "zip" : "folder", destination, from.entries, from.zip, choices);
   }
 
   function refuse(status: number, json: unknown): void {
@@ -185,18 +193,27 @@ export function webImportHost(
       if (!picked) return null;
       if (picked.zip) throw new Error("Choose a folder, not a ZIP file.");
       sources.set(picked.label, picked);
+      reading = null;
       return picked.label;
     },
     async pickZip() {
       const picked = await (deps.pick ?? domPicker())(true);
       if (!picked) return null;
       sources.set(picked.label, picked);
+      reading = null;
       return picked.label;
     },
-    async preview(source: string, destination = "") {
-      const target = normalizeDestination(destination, vaults.list().map((vault) => vault.name));
-      if (!target) throw new Error("That vault name is already used or is not a valid name. Choose another name.");
-      const { manifest, blob } = await manifestFor(source, target);
+    async suggest(source: string, destination: string) {
+      const target = targetName(destination);
+      const { manifest, blob } = manifestFor(source, target, await contents(source));
+      const [status, raw] = await callImport("pkm_import_suggest", [manifest, blob]);
+      const { json } = unpackResult(raw);
+      refuse(status, json);
+      return json as Suggested;
+    },
+    async preview(source: string, destination: string, choices?: Choices) {
+      const target = targetName(destination);
+      const { manifest, blob } = manifestFor(source, target, await contents(source), choices);
       const [status, raw] = await callImport("pkm_import_preview", [manifest, blob]);
       const { json } = unpackResult(raw);
       refuse(status, json);
@@ -204,12 +221,12 @@ export function webImportHost(
       if (result.plan) plans.set(`${source}|${target}`, result.plan);
       return result;
     },
-    async run(source: string, destination: string) {
-      const target = normalizeDestination(destination, vaults.list().map((vault) => vault.name));
-      if (!target) throw new Error("That vault name is already used or is not a valid name. Choose another name.");
+    async run(source: string, destination: string, onProgress?: (done: number, total: number) => void) {
+      const target = targetName(destination);
       const expected = plans.get(`${source}|${target}`);
       if (!expected) throw new Error("Preview the source again before running the import.");
-      const { manifest, blob } = await manifestFor(source, target);
+      // Read again: what changed since the preview makes the plan stale.
+      const { manifest, blob } = manifestFor(source, target, await read(source), expected.choices);
       const [status, raw] = await callImport("pkm_import_prepare", [
         manifest, blob, encoder.encode(JSON.stringify(expected)),
       ]);
@@ -235,41 +252,47 @@ export function webImportHost(
         throw new Error("This notebook's storage is not empty. Nothing was written.");
       }
 
-      const written: string[] = [];
-      const skipped: Skip[] = [];
-      const picked = sources.get(source);
-      for (const file of files) {
+      const failures: Skip[] = [];
+      const picked = new Map(sources.get(source)?.files.map((file) => [stripRootPath(file.path, file.name), file]));
+      let done = 0;
+      await eachFile(files, async (file) => {
+        if (done++ % 50 === 0) onProgress?.(done, files.length);
         let bytes: Uint8Array;
         if (file.bytes_offset !== null && file.bytes_offset !== undefined) {
           bytes = prepared.bytes.slice(file.bytes_offset, file.bytes_offset + (file.bytes_len ?? 0));
         } else {
-          const original = picked?.files.find((item) => stripRootPath(item.path, item.name) === file.source);
-          if (!original) {
-            skipped.push({ path: file.destination, reason: "write failed: source file is no longer available" });
-            continue;
+          const original = picked.get(file.source);
+          try {
+            if (!original) throw new Error("source file is no longer available");
+            bytes = new Uint8Array(await original.arrayBuffer());
+          } catch (error) {
+            failures.push({ path: file.destination, reason: `write failed: ${messageOf(error)}` });
+            return;
           }
-          bytes = new Uint8Array(await original.arrayBuffer());
         }
         try {
           await store.writeIf(file.destination, bytes, null);
-          written.push(file.destination);
         } catch (error) {
-          skipped.push({ path: file.destination, reason: `write failed: ${messageOf(error)}` });
+          failures.push({ path: file.destination, reason: `write failed: ${messageOf(error)}` });
         }
-      }
+      });
+      failures.sort((a, b) => (a.path < b.path ? -1 : 1));
+      onProgress?.(files.length, files.length);
 
       const [reportStatus, reportRaw] = await callImport("pkm_import_report", [
         encoder.encode(JSON.stringify(plan)),
-        encoder.encode(JSON.stringify(skipped)),
-        encoder.encode(JSON.stringify(written)),
+        encoder.encode(JSON.stringify(failures)),
       ]);
       const reported = unpackResult(reportRaw);
       refuse(reportStatus, reported.json);
       const outcome = reported.json as RunResult;
       try {
+        if (plan.objects && outcome.changes_text) {
+          await store.writeIf(plan.objects.changes_path, encoder.encode(outcome.changes_text), null);
+        }
         await store.writeIf(outcome.report_path, encoder.encode(outcome.report_text), null);
       } catch {
-        throw new Error("Could not write the import report. The new vault was not added.");
+        throw new Error("Could not write the import report. The new notebook was not added.");
       }
 
       const profile = { preset: "folders" as const, nesting: 1, structure: 2 };
@@ -279,16 +302,17 @@ export function webImportHost(
       } catch (error) {
         const remove = deps.deleteStore ?? (async (k, loc) => (await import("./storage.ts")).deleteStore(k, loc));
         await remove(kind, location);
-        throw new Error(`Could not add the new vault: ${messageOf(error)}`);
+        throw new Error(`Could not add the new notebook: ${messageOf(error)}`);
       }
       if (deps.initializeHearth) deps.initializeHearth(id, false);
       else await (await import("../../../packages/ui/src/hearth-history.ts")).initializeHearthOnDevice(id, false);
       lastVault.set(target, vault);
+      reading = null;
       return outcome;
     },
     async open(destination: string) {
       const vault = lastVault.get(destination);
-      if (!vault) throw new Error("Open the imported vault from the import that created it.");
+      if (!vault) throw new Error("Open the imported notebook from the import that made it.");
       go(`?vault=${vault.id}`);
     },
   };

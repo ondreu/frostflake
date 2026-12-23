@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changedEmbed, clock, pageOf } from "../src/embed-edit.ts";
+import { cardOf, changedEmbed, clock, pageOf } from "../src/embed-edit.ts";
 
 test("a width changes only the width", () => {
   assert.equal(changedEmbed("![[a $1.png]]", { width: 300 }), "![[a $1.png|300]]");
@@ -54,4 +54,33 @@ test("the page a PDF embed asks for", () => {
 
 test("a time in a player", () => {
   assert.deepEqual([0, 75.9, 3661, NaN].map(clock), ["0:00", "1:15", "1:01:01", "–:––"]);
+});
+
+test("a link, an embed and a card turn into each other and keep the link's own words", () => {
+  const to = (token: string, shape: "link" | "embed" | "card", inCell = false) => changedEmbed(token, shape, inCell);
+  assert.equal(to("[[Plan]]", "embed"), "![[Plan]]");
+  assert.equal(to("[[Plan]]", "card"), "![[Plan|card]]");
+  assert.equal(to("![[Plan|card]]", "link"), "[[Plan]]");
+  assert.equal(to("![[Plan|card]]", "embed"), "![[Plan]]");
+  assert.equal(to("[[a/Plan#Part|my plan]]", "card"), "![[a/Plan#Part|card: my plan]]");
+  assert.equal(to("![[a/Plan#Part|card: my plan]]", "link"), "[[a/Plan#Part|my plan]]");
+  assert.equal(to("![[a/Plan#Part|card: my plan]]", "card"), "![[a/Plan#Part|card: my plan]]");
+  assert.equal(to("[[Plan|card]]", "card"), "![[Plan|card: card]]", "a link that says card is not one yet");
+  assert.equal(to("![[a.png|300]]", "card"), "![[a.png|card]]");
+  assert.equal(to("[[Plan\\|my plan]]", "card", true), "![[Plan\\|card: my plan]]");
+  assert.equal(to("![[Plan\\|card: my plan]]", "link", true), "[[Plan\\|my plan]]");
+  assert.equal(to("![Words](a.png)", "card"), null, "a Markdown image has no card");
+  assert.equal(changedEmbed("[[Plan]]", { width: 300 }), null);
+});
+
+test("an embed's words that ask for a card, with the words it had as a link", () => {
+  assert.deepEqual(cardOf("card", "Plan"), { words: null });
+  assert.deepEqual(cardOf("card: my plan", "Plan"), { words: "my plan" });
+  assert.equal(cardOf("card", "card"), null, "![[card]] is a note of that name");
+  assert.equal(cardOf("cards", "Plan"), null);
+});
+
+test("a checkbox's mark changes alone", () => {
+  assert.equal(changedEmbed("[ ]", { mark: "/" }), "[/]");
+  assert.equal(changedEmbed("[link]", { mark: "/" }), null);
 });

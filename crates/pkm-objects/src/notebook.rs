@@ -53,6 +53,8 @@ impl NotebookKind {
         let lower = name.to_ascii_lowercase();
         let folder = if lower.ends_with(".excalidraw.md") || lower.ends_with(".excalidraw") {
             "Drawings"
+        } else if lower.ends_with(".artifact.html") {
+            "Artifacts"
         } else {
             match lower.rsplit_once('.').map(|(_, ext)| ext) {
                 Some("md") => plural.unwrap_or("Notes"),
@@ -120,6 +122,8 @@ mod tests {
             ("sketch.EXCALIDRAW", "Drawings"),
             ("map.canvas", "Canvases"),
             ("view.base", "Views"),
+            ("game.artifact.html", "Artifacts"),
+            ("page.html", "Attachments"),
             ("book.pdf", "Attachments"),
             ("LICENSE", "Attachments"),
         ] {

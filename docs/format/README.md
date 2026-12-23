@@ -350,7 +350,9 @@ and the MCP detection test named in N4.
 `- [ ] …` line and the vault's filter (default `#task`, configurable in
 `.frostflake/tasks.json`) decides which checkboxes count. An empty filter
 makes every checkbox a task. Natural dates and recurrence are parsed by the
-shared core; query blocks read tasks, they do not store results.
+shared core; query blocks read tasks, they do not store results. Any one
+printable ASCII character except a digit and `[ ] \ ^ _ \` "` may stand in the
+box as a status (`[/]` started, `[-]` cancelled); only `x` and `X` mean done.
 
 *Example*: `- [ ] Call the dentist tomorrow 9:30 #task` — one appended line,
 with the note's own line ending.

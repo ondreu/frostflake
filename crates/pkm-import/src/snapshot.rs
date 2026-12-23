@@ -5,7 +5,7 @@
 //! skip reasons and named limits are decided by one implementation. An
 //! unsafe entry path is a refusal, never a skip-and-continue.
 
-use crate::{ImportError, ImportPlan, Probe, Skip, plan, source};
+use crate::{ImportError, ImportPlan, Probe, Skip, objects::Choices, plan, source};
 
 /// Reject absolute, backslash, NUL and traversal/empty segments. The rule is
 /// identical to the one a ZIP name must pass, so a manifest can never name a
@@ -38,7 +38,7 @@ pub fn build_snapshot(
     // `.obsidian/app.json` must still identify an Obsidian vault.
     let mut all_names = names;
     let mut kept = Vec::with_capacity(entries.len());
-    let mut total = 0usize;
+    let mut configs = Vec::new();
     for entry in entries {
         validate_path(&entry.path)?;
         all_names.push(entry.path.clone());
@@ -47,6 +47,11 @@ pub fn build_snapshot(
             .split('/')
             .any(|segment| segment.starts_with('.') || source::system_file(segment))
         {
+            if source::is_config(&entry.path)
+                && let Some(text) = entry.text()
+            {
+                configs.push((entry.path.clone(), text.to_owned()));
+            }
             skipped.push(Skip {
                 path: entry.path,
                 reason: "hidden_or_system".to_owned(),
@@ -67,22 +72,6 @@ pub fn build_snapshot(
             });
             continue;
         }
-        let size = entry.size.max(entry.bytes.len());
-        if size > source::MAX_FILE_BYTES {
-            skipped.push(Skip {
-                path: entry.path,
-                reason: "too_large".to_owned(),
-            });
-            continue;
-        }
-        if total.saturating_add(size) > source::MAX_TOTAL_BYTES {
-            skipped.push(Skip {
-                path: entry.path,
-                reason: "size_limit".to_owned(),
-            });
-            continue;
-        }
-        total += size;
         kept.push(entry);
     }
     let kind = source::detect(&kept, &all_names, zip_source);
@@ -90,13 +79,14 @@ pub fn build_snapshot(
         kind,
         entries: kept,
         skipped,
+        configs,
     })
 }
 
 /// Read-only probe from a snapshot. `source` is the label the user picked.
 pub fn probe_snapshot(source: &str, snapshot: &source::Snapshot) -> Probe {
-    let (plan, _) =
-        plan::build(source, "", snapshot).expect("planning from a validated snapshot cannot fail");
+    let (plan, _) = plan::build(source, "", snapshot, None)
+        .expect("planning from a validated snapshot cannot fail");
     Probe {
         source: plan.source,
         kind: plan.kind,
@@ -107,13 +97,15 @@ pub fn probe_snapshot(source: &str, snapshot: &source::Snapshot) -> Probe {
 }
 
 /// Plan from a snapshot. `destination` is a path label on desktop and the new
-/// vault name on the web; the planner only uses it as an opaque label.
+/// vault name on the web; the planner only uses it as an opaque label. With
+/// `choices` the notes become objects; without, they stay as they are.
 pub fn plan_snapshot(
     source: &str,
     destination: &str,
     snapshot: &source::Snapshot,
+    choices: Option<&Choices>,
 ) -> Result<(ImportPlan, Vec<plan::Prepared>), ImportError> {
-    plan::build(source, destination, snapshot)
+    plan::build(source, destination, snapshot, choices)
 }
 
 /// Re-plan from a fresh snapshot and refuse a stale expected plan. Nothing is
@@ -124,7 +116,7 @@ pub fn rebuild_snapshot(
     snapshot: &source::Snapshot,
     expected: &ImportPlan,
 ) -> Result<(ImportPlan, Vec<plan::Prepared>), ImportError> {
-    let (fresh, prepared) = plan::build(source, destination, snapshot)?;
+    let (fresh, prepared) = plan::build(source, destination, snapshot, expected.choices.as_ref())?;
     if &fresh != expected {
         return Err(ImportError(
             "the plan is stale: probe the source again".to_owned(),

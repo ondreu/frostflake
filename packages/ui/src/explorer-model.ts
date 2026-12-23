@@ -77,7 +77,10 @@ export function renameTitle(value: string, path: string): PlannedTitle {
   if (!title || title.startsWith(".") || /[\\/\u0000-\u001f]/.test(title) || title.length > 120) {
     return { error: t("explorer.invalidName", "Use one plain name (no slashes or dots at the start).") };
   }
-  return { title };
+  // Two endings make the kind (.artifact.html, .excalidraw.md), and both stay.
+  const kind = /\.(artifact)\.html$|\.(excalidraw)\.md$/i.exec(name);
+  const inner = kind && `.${(kind[1] ?? kind[2])}`;
+  return { title: inner && !title.toLowerCase().endsWith(inner.toLowerCase()) ? `${title}${inner}` : title };
 }
 
 /** The last Explorer action is what Undo reverses. The label is shown in the

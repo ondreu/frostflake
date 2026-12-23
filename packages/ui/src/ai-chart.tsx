@@ -6,29 +6,32 @@ import { artifactMarkdown } from "./artifact-markdown";
 import type { NoteHost } from "./host";
 import { t } from "./i18n";
 
-export type CardTo = { host: NoteHost; onOpen: (path: string) => void; onChanged?: (path: string) => void;
+export type CardTo = { host: NoteHost; onOpen: (path: string) => void; onChanged?: (path: string) => void; canWrite?: boolean;
   /** Adds a card to Hearth; absent where Hearth is off or the vault is read-only. */
   onHearth?: (card: { title: string; source: string }) => void };
 
 /** The buttons under a chart or an artifact. */
 export function KeepButtons({ title, source, before = "", to, children }: { title: string; source: string; before?: string; to: CardTo; children?: React.ReactNode }) {
   const [state, setState] = useState<{ path?: string; text?: string; busy?: boolean }>({});
-  async function save() {
+  async function save(file: boolean) {
     setState({ busy: true });
     try {
-      const saved = await to.host.createNote!({ title: title.replace(/[\\/:*?"<>|#^[\]]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "Chart",
-        body: `${before}${artifactMarkdown(title, source).trimStart()}` });
+      const name = title.replace(/[\\/:*?"<>|#^[\]]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || (file ? "Artifact" : "Chart");
+      const saved = file ? await to.host.importAttachment!({ name: `${name}.artifact.html`, folder: "", bytes: new TextEncoder().encode(source) })
+        : await to.host.createNote!({ title: name, body: `${before}${artifactMarkdown(title, source).trimStart()}` });
       setState({ path: saved.path });
       to.onChanged?.(saved.path);
     } catch (error) { setState({ text: (error as Error)?.message ?? String(error) }); }
   }
   return <footer>
-    {to.host.createNote && (state.path
-      ? <button type="button" className="secondary" onClick={() => to.onOpen(state.path!)}>{t("ai.keep.open", "Open the note")}</button>
-      : <button type="button" className="secondary" disabled={state.busy} onClick={() => void save()}>{t("ai.keep.note", "Save as a note")}</button>)}
+    {state.path ? <button type="button" className="secondary" onClick={() => to.onOpen(state.path!)}>{/\.html$/i.test(state.path) ? t("ai.keep.openArtifact", "Open the artifact") : t("ai.keep.open", "Open the note")}</button>
+      : <>
+        {to.host.importAttachment && to.canWrite !== false && <button type="button" className="secondary" disabled={state.busy} onClick={() => void save(true)}>{t("ai.keep.artifact", "Save as an artifact")}</button>}
+        {to.host.createNote && <button type="button" className="secondary" disabled={state.busy} onClick={() => void save(false)}>{t("ai.keep.note", "Save as a note")}</button>}
+      </>}
     {to.onHearth && <button type="button" className="secondary" onClick={() => to.onHearth!({ title, source })}>{t("hearth.library.addToHearth", "Add to Hearth")}</button>}
     {children}
-    {(state.text || state.path) && <small role="status">{state.text ?? t("ai.keep.saved", "Saved as a new note.")}</small>}
+    {(state.text || state.path) && <small role="status">{state.text ?? (/\.html$/i.test(state.path!) ? t("ai.keep.savedArtifact", "Saved as an artifact.") : t("ai.keep.saved", "Saved as a new note."))}</small>}
   </footer>;
 }
 

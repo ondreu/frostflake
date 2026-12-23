@@ -4,6 +4,7 @@ import { attachmentKind, fileBacklinkRows, fileSize, modifiedTime } from "../src
 
 test("an attachment's kind reads as plain words", () => {
   assert.equal(attachmentKind("Pics/Chart.png", { kind: "image", mime: "image/png" }), "PNG image");
+  assert.equal(attachmentKind("Artifacts/Game.artifact.html", { kind: "text", language: "html" }), "Artifact");
   assert.equal(attachmentKind("Paper.pdf", { kind: "pdf" }), "PDF");
   assert.equal(attachmentKind("Talk.mp3", { kind: "media", mime: "audio/mpeg" }), "Audio (MP3)");
   assert.equal(attachmentKind("Clip.webm", { kind: "media", mime: "video/webm" }), "Video (WEBM)");

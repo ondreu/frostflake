@@ -11,6 +11,7 @@ import {
   type Bounds, type ConditionalFormat, type ConditionalOp, type FilterMode, type GridRange, type Position, type Stat,
 } from "./grid-parity";
 import type { TableEdit } from "./host";
+import { cellEdge, followDrag, gapAt, landing } from "./drop-gap";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 
@@ -74,6 +75,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
   const pendingEdit = useRef<Promise<boolean>>(Promise.resolve(true));
   const pendingClipboard = useRef<Promise<void>>(Promise.resolve());
   const lastEdits = useRef<{ at: GridPosition; draft: string; value: string }[]>([]);
+  /** The gap a dragged row or column would land in, counted among the shown ones. */
+  const [dropGap, setDropGap] = useState<{ kind: "row" | "column"; gap: number } | null>(null);
   const filling = useRef<GridRange | null>(null);
   /** The cell under the mouse while it drags a selection. */
   const dragged = useRef<GridPosition | null>(null);
@@ -158,6 +161,50 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
     const failed = () => { restoreDraft(edits); return false; };
     try { pendingEdit.current = Promise.resolve(run()).then(() => true, failed); }
     catch { pendingEdit.current = Promise.resolve(failed()); }
+  }
+  /** The rows on screen, top to bottom, as rows of the sheet. */
+  const rowOrder = viewActive ? shownRows : Array.from({ length: shape.rows }, (_, index) => index);
+  function dropMark(kind: "row" | "column", index: number): string | undefined {
+    if (dropGap?.kind !== kind) return undefined;
+    const edge = kind === "row" ? cellEdge(rowOrder.indexOf(index), rowOrder.length, dropGap.gap) : cellEdge(index, shape.columns, dropGap.gap);
+    return edge ? `${kind}-${edge}` : undefined;
+  }
+  /** Follows a dragged row or column header; it lands where the line is, whatever cell the pointer is over. */
+  function startMove(kind: "row" | "column", from: number) {
+    // The empty rows and columns the Grid adds around the data are no place in it.
+    const last = kind === "row" ? rowOrder.filter((index) => index < rows.length).length : Math.max(0, ...rows.map((each) => each.length));
+    if (from >= (kind === "row" ? rows.length : last)) return;
+    let to: number | null = null;
+    followDrag({
+      over: (x, y) => {
+        const near = scroller.current?.getBoundingClientRect();
+        if (!near || !table.current || x < near.left || x > near.right || y < near.top || y > near.bottom) { to = null; setDropGap(null); return false; }
+        const heads = Array.from(table.current.querySelectorAll(`[data-${kind}-header]`), (each) => {
+          const { left, right, top, bottom } = each.getBoundingClientRect();
+          return kind === "row" ? { start: top, end: bottom } : { start: left, end: right };
+        });
+        let gap = Math.min(last, gapAt(heads, kind === "row" ? y : x));
+        if (kind === "column") to = landing(from, gap);
+        else {
+          // The header row stays first.
+          if (rowOrder[gap] === 0) gap += 1;
+          const place = rowOrder.indexOf(from);
+          const after = landing(place, gap);
+          // A sorted or filtered view shows other neighbours: the row goes next to the one it was dropped on.
+          to = after === null ? null : after < place ? landing(from, rowOrder[gap]) : landing(from, rowOrder[gap - 1] + 1);
+          if (to !== null) to = Math.max(1, to);
+        }
+        setDropGap((shown) => to === null ? null : shown?.kind === kind && shown.gap === gap ? shown : { kind, gap });
+        return true;
+      },
+      drop: () => {
+        if (to === null) return;
+        const target = to;
+        lastEdits.current = [];
+        trackEdit(() => plan?.({ op: kind === "row" ? "move_row" : "move_column", from, to: target }));
+      },
+      end: () => setDropGap(null),
+    });
   }
   /** Cells changed by a rule pass after this edit, in existing editCells batches. */
   function conditionalCells(cells: { at: GridPosition; value: string }[]): { at: GridPosition; value: string }[] {
@@ -824,20 +871,13 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
           <col key={index} style={{ width }} />)}</colgroup>
         <thead><tr><th ref={corner} className="sheet-corner" aria-hidden="true" />
           {Array.from({ length: shape.columns }, (_, index) => <th key={index} className="sheet-letter" scope="col"
-            draggable={canWrite && !!plan} data-column-header={index}
+            draggable={canWrite && !!plan} data-column-header={index} data-drop={dropMark("column", index)}
             onClick={(event) => { if (!(event.target as HTMLElement).closest(".grid-column-resizer")) selectColumn(index); }}
             onDragStart={(event) => {
               if ((event.target as HTMLElement).closest(".grid-column-resizer")) return;
               event.dataTransfer.effectAllowed = "move";
               event.dataTransfer.setData("application/x-frostflake-grid-column", String(index));
-            }}
-            onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-grid-column")) event.preventDefault(); }}
-            onDrop={(event) => {
-              const from = Number(event.dataTransfer.getData("application/x-frostflake-grid-column"));
-              if (!Number.isInteger(from) || from === index || from < 0) return;
-              event.preventDefault(); event.stopPropagation();
-              lastEdits.current = [];
-              trackEdit(() => plan?.({ op: "move_column", from, to: index }));
+              startMove("column", index);
             }}>{columnName(index)}
             <span className="grid-column-resizer" role="separator" tabIndex={0} aria-orientation="vertical"
               aria-label={t("grid.resizeColumn", "Resize column {column}", { column: columnName(index) })}
@@ -874,20 +914,12 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv, handle, render, ed
           </th>)}
         </tr></thead>
         <tbody>
-          {(viewActive ? shownRows : Array.from({ length: shape.rows }, (_, index) => index)).map((rowIndex) => {
+          {rowOrder.map((rowIndex) => {
             const cells = rows[rowIndex] ?? [];
             return <tr key={rowIndex} className={rowIndex === 0 ? "sheet-head" : undefined}>
               <th className="sheet-number" scope="row" draggable={rowIndex > 0 && canWrite && !!plan}
-                data-row-header={rowIndex} onClick={() => selectRow(rowIndex)}
-                onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("application/x-frostflake-grid-row", String(rowIndex)); }}
-                onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-grid-row")) event.preventDefault(); }}
-                onDrop={(event) => {
-                  const from = Number(event.dataTransfer.getData("application/x-frostflake-grid-row"));
-                  if (!Number.isInteger(from) || from < 1 || from === rowIndex || rowIndex < 1) return;
-                  event.preventDefault(); event.stopPropagation();
-                  lastEdits.current = [];
-                  trackEdit(() => plan?.({ op: "move_row", from, to: rowIndex }));
-                }}>{rowIndex + 1}</th>
+                data-row-header={rowIndex} data-drop={dropMark("row", rowIndex)} onClick={() => selectRow(rowIndex)}
+                onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("application/x-frostflake-grid-row", String(rowIndex)); startMove("row", rowIndex); }}>{rowIndex + 1}</th>
               {Array.from({ length: shape.columns }, (_, columnIndex) => {
                 const position = { row: rowIndex, column: columnIndex };
                 const address = gridAddress(position);

@@ -86,6 +86,14 @@ export function statusInfo(status: string): StatusInfo {
     : { id: status, label: t("tasks.status.custom", "Status {mark}", { mark: status }), kind: "custom", symbol: status };
 }
 
+/** The status a mark between a checkbox's brackets stands for. */
+export function statusOf(mark: string): string {
+  return STATUSES.find(({ symbol }) => symbol === mark.toLowerCase())?.id ?? mark;
+}
+
+/** Whether the core reads `- [mark]` as a checkbox (see `is_status_mark` there). */
+export const isStatusMark = (mark: string): boolean => /^[ !#-\/:-Za-z{-~]$/.test(mark);
+
 /** What the status menu offers: the four, and those this vault defines or the task has. */
 export function statusChoices(current?: string): StatusInfo[] {
   const own = vaultStatuses.filter(({ symbol, type }) => type !== "NON_TASK" && !STATUSES.some((status) => status.symbol === symbol)).map(customInfo);

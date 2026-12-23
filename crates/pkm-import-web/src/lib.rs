@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use pkm_import::planning_pure::validate_path;
 use pkm_import::{
     ImportError, ImportPlan, Skip,
+    objects::Choices,
     planning::{Prepared, Snapshot, SourceEntry},
     planning_pure as pure,
 };
@@ -53,6 +54,9 @@ struct Manifest {
     #[serde(default)]
     kind: String,
     entries: Vec<ManifestEntry>,
+    /// What the notes become; without it they stay as they are.
+    #[serde(default)]
+    choices: Option<Choices>,
 }
 
 /// Wrap JSON plus an optional byte blob in the length-prefixed result shape.
@@ -137,29 +141,51 @@ fn snapshot_from(manifest: &Manifest, blob: &[u8]) -> Result<Snapshot, ImportErr
     pure::build_snapshot(entries, skipped, names, false)
 }
 
-/// Read-only preview: the same `Probe` and `ImportPlan` as desktop.
-pub fn preview_request(manifest: &[u8], blob: &[u8]) -> (i32, Vec<u8>) {
-    let result: Result<Vec<u8>, ImportError> = (|| {
-        let manifest = parse_manifest(manifest)?;
-        let snapshot = snapshot_from(&manifest, blob)?;
-        let probe = pure::probe_snapshot(&manifest.source, &snapshot);
-        let (plan, _) = pure::plan_snapshot(&manifest.source, &manifest.destination, &snapshot)?;
-        Ok(packed(
-            serde_json::json!({ "probe": probe, "plan": plan }).to_string(),
-            &[],
-        ))
-    })();
+fn answer(result: Result<Vec<u8>, ImportError>) -> (i32, Vec<u8>) {
     match result {
         Ok(bytes) => (0, bytes),
         Err(error) => refused(&error.to_string()),
     }
 }
 
+/// Read-only: what the source is, and the kinds of thing in its notes.
+pub fn suggest_request(manifest: &[u8], blob: &[u8]) -> (i32, Vec<u8>) {
+    answer((|| {
+        let manifest = parse_manifest(manifest)?;
+        let snapshot = snapshot_from(&manifest, blob)?;
+        let probe = pure::probe_snapshot(&manifest.source, &snapshot);
+        let suggestions = pure::suggest(&snapshot);
+        Ok(packed(
+            serde_json::json!({ "probe": probe, "suggestions": suggestions }).to_string(),
+            &[],
+        ))
+    })())
+}
+
+/// Read-only preview: the same `Probe` and `ImportPlan` as desktop.
+pub fn preview_request(manifest: &[u8], blob: &[u8]) -> (i32, Vec<u8>) {
+    answer((|| {
+        let manifest = parse_manifest(manifest)?;
+        let snapshot = snapshot_from(&manifest, blob)?;
+        let probe = pure::probe_snapshot(&manifest.source, &snapshot);
+        let (plan, _) = pure::plan_snapshot(
+            &manifest.source,
+            &manifest.destination,
+            &snapshot,
+            manifest.choices.as_ref(),
+        )?;
+        Ok(packed(
+            serde_json::json!({ "probe": probe, "plan": plan }).to_string(),
+            &[],
+        ))
+    })())
+}
+
 /// Rebuild from a fresh source and refuse a stale expected plan. Returns the
 /// plan plus a byte map; folder attachments have null offsets because their
 /// bytes stay in the browser's picked `File` objects.
 pub fn prepare_request(manifest: &[u8], blob: &[u8], expected: &[u8]) -> (i32, Vec<u8>) {
-    let result: Result<Vec<u8>, ImportError> = (|| {
+    answer((|| {
         let manifest = parse_manifest(manifest)?;
         let snapshot = snapshot_from(&manifest, blob)?;
         let expected = serde_json::from_slice::<ImportPlan>(expected).map_err(|_| {
@@ -171,22 +197,18 @@ pub fn prepare_request(manifest: &[u8], blob: &[u8], expected: &[u8]) -> (i32, V
             &snapshot,
             &expected,
         )?;
-        let (json, bytes) = pack_prepared(manifest.kind == "zip", &plan, &prepared);
+        let (json, bytes) = pack_prepared(&plan, &prepared);
         Ok(packed(json, &bytes))
-    })();
-    match result {
-        Ok(bytes) => (0, bytes),
-        Err(error) => refused(&error.to_string()),
-    }
+    })())
 }
 
-fn pack_prepared(zip_source: bool, plan: &ImportPlan, prepared: &[Prepared]) -> (String, Vec<u8>) {
+fn pack_prepared(plan: &ImportPlan, prepared: &[Prepared]) -> (String, Vec<u8>) {
     let mut blob = Vec::new();
     let mut files = Vec::with_capacity(prepared.len());
     for item in prepared {
-        // A folder attachment is copied by the browser from its own File;
-        // only notes (and every file of a ZIP) travel through wasm.
-        let offset = if !zip_source && item.file.kind == "attachment" {
+        // A file whose bytes were not sent is copied by the browser from its
+        // own File; what was read (and all of a ZIP) travels through wasm.
+        let offset = if item.copy {
             None
         } else {
             let at = blob.len();
@@ -207,46 +229,17 @@ fn pack_prepared(zip_source: bool, plan: &ImportPlan, prepared: &[Prepared]) -> 
     )
 }
 
-/// Render the report from the plan and the browser's actual write outcome.
-pub fn report_request(plan: &[u8], skipped: &[u8], written: &[u8]) -> (i32, Vec<u8>) {
-    let result: Result<Vec<u8>, ImportError> = (|| {
+/// Render the report from the plan and the files the browser could not write.
+pub fn report_request(plan: &[u8], failures: &[u8]) -> (i32, Vec<u8>) {
+    answer((|| {
         let plan = serde_json::from_slice::<ImportPlan>(plan)
             .map_err(|_| ImportError("invalid import request: the plan is not JSON".to_owned()))?;
-        let mut skipped = serde_json::from_slice::<Vec<Skip>>(skipped).map_err(|_| {
-            ImportError("invalid import request: the skip list is not JSON".to_owned())
+        let failures = serde_json::from_slice::<Vec<Skip>>(failures).map_err(|_| {
+            ImportError("invalid import request: the list of failures is not JSON".to_owned())
         })?;
-        let written = serde_json::from_slice::<Vec<String>>(written).map_err(|_| {
-            ImportError("invalid import request: the written list is not JSON".to_owned())
-        })?;
-        let kind = |path: &str| {
-            plan.files
-                .iter()
-                .find(|file| file.destination == path)
-                .map_or("note", |file| file.kind.as_str())
-        };
-        let notes = written.iter().filter(|path| kind(path) == "note").count();
-        let attachments = written
-            .iter()
-            .filter(|path| kind(path) == "attachment")
-            .count();
-        let mut with_report = written.clone();
-        with_report.push(plan.report_path.clone());
-        skipped.extend(plan.skipped.iter().cloned());
-        let report_text = pure::render_report(&plan, &skipped, notes, attachments, &with_report);
-        let run = pkm_import::RunResult {
-            destination: plan.destination.clone(),
-            notes_written: notes + 1,
-            attachments_written: attachments,
-            skipped,
-            report_path: plan.report_path.clone(),
-            report_text,
-        };
+        let run = pure::finish(&plan, failures);
         Ok(packed(serde_json::json!(run).to_string(), &[]))
-    })();
-    match result {
-        Ok(bytes) => (0, bytes),
-        Err(error) => refused(&error.to_string()),
-    }
+    })())
 }
 
 #[unsafe(no_mangle)]
@@ -274,6 +267,22 @@ pub extern "C" fn pkm_result_ptr() -> *const u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pkm_result_len() -> usize {
     RESULT.with(|result| result.borrow().len())
+}
+
+/// # Safety
+/// `manifest_ptr`/`blob_ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_import_suggest(
+    manifest_ptr: *const u8,
+    manifest_len: usize,
+    blob_ptr: *const u8,
+    blob_len: usize,
+) -> i32 {
+    let (status, bytes) = suggest_request(unsafe { input(manifest_ptr, manifest_len) }, unsafe {
+        input(blob_ptr, blob_len)
+    });
+    set_result(bytes);
+    status
 }
 
 /// # Safety
@@ -313,21 +322,17 @@ pub unsafe extern "C" fn pkm_import_prepare(
 }
 
 /// # Safety
-/// All three pointers must point to `len` readable bytes.
+/// Both pointers must point to `len` readable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pkm_import_report(
     plan_ptr: *const u8,
     plan_len: usize,
-    skipped_ptr: *const u8,
-    skipped_len: usize,
-    written_ptr: *const u8,
-    written_len: usize,
+    failures_ptr: *const u8,
+    failures_len: usize,
 ) -> i32 {
-    let (status, bytes) = report_request(
-        unsafe { input(plan_ptr, plan_len) },
-        unsafe { input(skipped_ptr, skipped_len) },
-        unsafe { input(written_ptr, written_len) },
-    );
+    let (status, bytes) = report_request(unsafe { input(plan_ptr, plan_len) }, unsafe {
+        input(failures_ptr, failures_len)
+    });
     set_result(bytes);
     status
 }

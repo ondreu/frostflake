@@ -9,14 +9,16 @@ import { resolvePath } from "./ai-tools";
 import type { CardTo } from "./ai-chart";
 import { useAiSetup } from "./ai-settings";
 import { CardMarkdown } from "./canvas-card";
+import { isDrawingPath } from "./drawing-model";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 
 const ChartCard = lazy(() => import("./ai-chart"));
 const AiArtifact = lazy(() => import("./ai-artifact"));
+const ArtifactPreview = lazy(() => import("./ai-artifact").then((module) => ({ default: module.ArtifactPreview })));
 
-const noteName = (path: string) => (path.split("/").pop() ?? path).replace(/\.md$/, "");
+const noteName = (path: string) => (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|canvas)$/i, "");
 
 function Diff({ before, after }: { before: string; after: string }) {
   return <div className="ai-diff">
@@ -45,7 +47,9 @@ function ChangeCard({ entry, onOpen, onChanged }: { entry: Extract<Entry, { kind
         <small role="status">{entry.auto && entry.status === "applied" ? t("ai.change.written", "Written") : status[entry.status]}</small>
       </header>
       {open && (isMove ? <p className="ai-change-move">{entry.preview.before} → {entry.preview.after}</p>
+        : entry.page ? <Suspense fallback={null}><ArtifactPreview title={entry.title} source={entry.preview.after} /></Suspense>
         : <Diff before={entry.preview.before} after={entry.preview.after} />)}
+      {entry.problem && <p className="ai-change-note">{t("ai.artifact.problem", "The test run still found: {problem}", { problem: entry.problem })}</p>}
       {entry.note && <p className="ai-change-note">{entry.note}</p>}
       <footer>
         {entry.status === "pending" && <>
@@ -56,8 +60,8 @@ function ChangeCard({ entry, onOpen, onChanged }: { entry: Extract<Entry, { kind
           onClick={() => void undoChange(entry.id, onChanged)}>{t("ai.change.undo", "Undo")}</button>}
         {entry.auto && <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? t("ai.change.hide", "Hide change") : t("ai.change.show", "Show change")}</button>}
-        {(entry.status === "applied" || entry.status === "undone") && !isMove && <button type="button" className="link"
-          onClick={() => onOpen(entry.preview.path)}>{t("ai.change.open", "Open note")}</button>}
+        {(entry.status === "applied" || (entry.status === "undone" && !!entry.preview.before)) && !isMove && <button type="button" className="link"
+          onClick={() => onOpen(entry.preview.path)}>{/\.md$/i.test(entry.preview.path) && !isDrawingPath(entry.preview.path) ? t("ai.change.open", "Open note") : t("ai.change.openFile", "Open")}</button>}
       </footer>
     </article>
   );
@@ -69,26 +73,20 @@ function characters(count: number): string {
 }
 const kilobytes = (bytes: number) => t("ai.share.kb", "{count} KB", { count: Math.max(1, Math.round(bytes / 1000)).toLocaleString("en-US") });
 
-/** Which vault content would leave the device, to which host, and how much; nothing goes until Send. */
+/** Which vault content would leave the device, to which host, and how much; nothing goes until Send. Once decided, the card is gone. */
 function ShareCard({ entry, onOpen }: { entry: Extract<Entry, { kind: "share" }>; onOpen: (path: string) => void }) {
   const { config } = useAiSetup();
   const [always, setAlways] = useState(false);
-  const [open, setOpen] = useState(false);
   const total = entry.items.reduce((sum, item) => sum + item.size, 0);
   const images = entry.items.reduce((sum, item) => sum + (item.image ?? 0), 0);
   const size = [total || !images ? characters(total) : "", images ? kilobytes(images) : ""].filter(Boolean).join(", ");
-  const pending = entry.status === "pending";
-  const title = pending ? t("ai.share.ask", "Send to {host}?", { host: entry.destination })
-    : entry.status === "sent" ? t("ai.share.sent", "Sent to {host}", { host: entry.destination })
-    : t("ai.share.withheld", "Not sent to {host}", { host: entry.destination });
+  const title = t("ai.share.ask", "Send to {host}?", { host: entry.destination });
   return (
-    <article className={`ai-share ${entry.status}`} aria-label={title}>
-      <header><Icon name="shield" /><b>{title}</b><small>{size}</small>
-        {!pending && <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t("ai.share.hide", "Hide") : t("ai.share.what", "What was in it")}</button>}
-      </header>
+    <article className="ai-share pending" aria-label={title}>
+      <header><Icon name="shield" /><b>{title}</b><small>{size}</small></header>
       {entry.previous && <p className="ai-share-note">{t("ai.share.previous",
         "This conversation was sent to {host} until now. The address changed, so what it holds is asked about again.", { host: entry.previous })}</p>}
-      {(pending || open) && <ul>{entry.items.map((item, index) => <li key={index}>
+      <ul>{entry.items.map((item, index) => <li key={index}>
         <span>{item.label}</span>
         {item.paths.slice(0, 6).map((path) => <button key={path} type="button" className="link" onClick={() => onOpen(path)}>{noteName(path)}</button>)}
         {item.paths.length > 6 && <small>+{item.paths.length - 6}</small>}
@@ -96,15 +94,15 @@ function ShareCard({ entry, onOpen }: { entry: Extract<Entry, { kind: "share" }>
         {!!item.missing?.length && <details className="ai-share-missing"><summary>{item.missing.length === 1
           ? t("ai.share.missingOne", "1 note does not fit and is not sent") : t("ai.share.missing", "{count} notes do not fit and are not sent", { count: String(item.missing.length) })}</summary>
           <span>{item.missing.slice(0, 100).map(noteName).join(", ")}{item.missing.length > 100 ? "…" : ""}</span></details>}
-      </li>)}</ul>}
-      {pending && config.shareMode === "chat" && !entry.previous && <p className="ai-share-note">{t("ai.share.once",
-        "After Send, this chat goes on without asking again. Each part it sends is still listed here.")}</p>}
-      {pending && isLocalServer(config.baseUrl) && <label className="ai-check"><input type="checkbox" checked={always} onChange={(event) => setAlways(event.currentTarget.checked)} />
+      </li>)}</ul>
+      {config.shareMode === "chat" && !entry.previous && <p className="ai-share-note">{t("ai.share.onceOnly",
+        "After Send, this chat goes on without asking again.")}</p>}
+      {isLocalServer(config.baseUrl) && <label className="ai-check"><input type="checkbox" checked={always} onChange={(event) => setAlways(event.currentTarget.checked)} />
         <span>{t("ai.share.always", "Always send to this server. It runs on this device.")}</span></label>}
-      {pending && <footer>
+      <footer>
         <button type="button" className="primary" onClick={() => decideShare(entry.id, true, always)}>{t("ai.share.send", "Send")}</button>
         <button type="button" className="secondary" onClick={() => decideShare(entry.id, false)}>{t("ai.share.keep", "Don't send")}</button>
-      </footer>}
+      </footer>
     </article>
   );
 }
@@ -160,11 +158,11 @@ function Message({ entry, ctx, to }: { entry: Entry; ctx: ReturnType<typeof useM
     case "chart":
       return <Suspense fallback={null}><ChartCard chart={entry.chart} to={to} /></Suspense>;
     case "artifact":
-      return <Suspense fallback={null}><AiArtifact title={entry.title} source={entry.source} to={to} /></Suspense>;
+      return <Suspense fallback={null}><AiArtifact title={entry.title} source={entry.source} problem={entry.problem} to={to} /></Suspense>;
     case "change":
       return <ChangeCard entry={entry} onOpen={onOpen} onChanged={onChanged} />;
     case "share":
-      return <ShareCard entry={entry} onOpen={onOpen} />;
+      return entry.status === "pending" ? <ShareCard entry={entry} onOpen={onOpen} /> : null;
     case "error":
       return <p className="ai-error" role="alert">{entry.text}</p>;
   }

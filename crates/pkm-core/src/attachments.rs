@@ -356,6 +356,20 @@ fn validate_folder(folder: &str) -> Result<String, AttachmentError> {
     Ok(folder.to_owned())
 }
 
+/// The name and its ending. `.artifact.html` and `.excalidraw.md` say what a
+/// file is, so a number goes before the whole ending.
+fn split_ending(name: &str) -> Option<(&str, &str)> {
+    for ending in [".artifact.html", ".excalidraw.md"] {
+        let at = name.len().checked_sub(ending.len()).filter(|at| *at > 0);
+        if let Some(at) = at.filter(|at| name.is_char_boundary(*at))
+            && name[at..].eq_ignore_ascii_case(ending)
+        {
+            return Some((&name[..at], &name[at + 1..]));
+        }
+    }
+    name.rsplit_once('.')
+}
+
 /// The unique vault path for `name` in `folder`, given the names already in
 /// use there (file names only): `name`, then `name 1.ext`, `name 2.ext`, ….
 /// A name without an extension gains the suffix at the end. Comparison is
@@ -368,7 +382,7 @@ pub fn unique_attachment_path(folder: &str, name: &str, taken: &[String]) -> Str
     while taken.iter().any(|other| key(other) == key(&candidate)) {
         n += 1;
         let suffix = n.to_string();
-        candidate = match name.rsplit_once('.') {
+        candidate = match split_ending(name) {
             Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => {
                 // Keep the whole segment within the portable length
                 // limit: the suffix must fit too, or the write fails on
@@ -503,6 +517,21 @@ mod tests {
             attachment_folder(Some("Research"), Some("Assets"), Some("N.md")).unwrap(),
             "Research"
         );
+    }
+
+    #[test]
+    fn a_number_goes_before_the_whole_ending() {
+        let taken = vec![
+            "Game.artifact.html".to_owned(),
+            "Map.excalidraw.md".to_owned(),
+        ];
+        for (name, unique) in [
+            ("Game.artifact.html", "A/Game 1.artifact.html"),
+            ("Map.excalidraw.md", "A/Map 1.excalidraw.md"),
+            ("\u{e9}.artifact.html", "A/\u{e9}.artifact.html"),
+        ] {
+            assert_eq!(unique_attachment_path("A", name, &taken), unique);
+        }
     }
 
     #[test]

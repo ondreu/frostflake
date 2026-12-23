@@ -1,8 +1,9 @@
 import { useNotebook } from "./notebook-kind";
-import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { contextLinks, type ContextLink, type ContextLinks } from "./context-links";
 import type { BacklinkContext, FileInfo, FileKind, NoteHost, Properties } from "./host";
 import { t } from "./i18n";
+import { plainContext } from "./plain-context";
 import { Icon } from "./icons";
 import {
   ALL_SECTIONS, isCollapsed, isHidden, linkRequests, loadSections, resolveSections, withCollapsed, type SectionId, type SectionState,
@@ -18,7 +19,7 @@ type Similar = { path: string; score: number }[];
 function nameOf(path: string): { name: string; folder: string } {
   const parts = path.split("/");
   const file = parts.pop() ?? path;
-  return { name: file.replace(/\.excalidraw\.md$|\.(md|csv|canvas|excalidraw)$/i, ""), folder: parts.join(" / ") };
+  return { name: file.replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|csv|canvas|excalidraw)$/i, ""), folder: parts.join(" / ") };
 }
 
 /** One block around a link, with the link's words marked. */
@@ -27,9 +28,10 @@ function Snippet({ context }: { context: BacklinkContext }) {
   const start = Math.max(0, Math.min(context.highlight.utf16_start, text.length));
   const end = Math.max(start, Math.min(context.highlight.utf16_end, text.length));
   const words = useNoteWords();
+  const plain = useMemo(() => plainContext(text, start, end), [text, start, end]);
   if (!text.trim()) return null;
   return <p className="ctx-snippet">
-    {words(text.slice(0, start))}<mark>{text.slice(start, end)}</mark>{words(text.slice(end))}
+    {words(plain.before)}<mark>{plain.hit}</mark>{words(plain.after)}
   </p>;
 }
 

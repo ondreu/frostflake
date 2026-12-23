@@ -9,7 +9,6 @@ import { VaultList } from "../src/vaults.ts";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const LIMIT = 10 * 1024 * 1024;
-const TOTAL = 200 * 1024 * 1024;
 
 type Entry = { path: string; size: number; offset?: number | null; len?: number | null; skip?: string };
 
@@ -18,7 +17,6 @@ type Entry = { path: string; size: number; offset?: number | null; len?: number 
 function keepDecisions(entries: Entry[]) {
   const kept: Entry[] = [];
   const skipped: { path: string; reason: string }[] = [];
-  let total = 0;
   for (const entry of entries) {
     if (entry.skip) { skipped.push({ path: entry.path, reason: entry.skip }); continue; }
     const parts = entry.path.split("/");
@@ -26,9 +24,6 @@ function keepDecisions(entries: Entry[]) {
       skipped.push({ path: entry.path, reason: "hidden_or_system" }); continue;
     }
     if (parts.length - 1 > 32) { skipped.push({ path: entry.path, reason: "too_deep" }); continue; }
-    if (entry.size > LIMIT) { skipped.push({ path: entry.path, reason: "too_large" }); continue; }
-    if (total + entry.size > TOTAL) { skipped.push({ path: entry.path, reason: "size_limit" }); continue; }
-    total += entry.size;
     kept.push(entry);
   }
   return { kept, skipped };
@@ -74,11 +69,11 @@ function fakeCall(options: FixtureOptions, state: { plans: Map<string, unknown> 
     if (name === "pkm_import_report") {
       const plan = JSON.parse(decoder.decode(inputs[0]));
       const skipped = JSON.parse(decoder.decode(inputs[1]));
-      const written = JSON.parse(decoder.decode(inputs[2]));
-      const text = `# Import report\n\n${written.join("\n")}\n${skipped.map((s: { path: string; reason: string }) => `${s.path}: ${s.reason}`).join("\n")}`;
+      const text = `# Import report\n\n${skipped.map((s: { path: string; reason: string }) => `${s.path}: ${s.reason}`).join("\n")}`;
       return [0, pack({
-        destination: plan.destination, notes_written: written.length + 1, attachments_written: 0,
+        destination: plan.destination, notes_written: plan.files.length + 1, attachments_written: 0,
         skipped, report_path: plan.report_path, report_text: text,
+        ...(plan.objects ? { changes_text: "From,To\n" } : {}),
       })];
     }
     const manifest = JSON.parse(decoder.decode(inputs[0]));
@@ -91,7 +86,15 @@ function fakeCall(options: FixtureOptions, state: { plans: Map<string, unknown> 
       counts: { notes: entries.filter((e) => /\.md$/i.test(e.path)).length, attachments: 0, folders: 0, frontmatter: 0, links_resolved: 0, links_broken: 0, skipped: 0 },
       skipped, limits: [], broken_links: [], report_path: "_Import report.md",
       files: filesFrom(kept),
+      ...(manifest.choices ? {
+        choices: manifest.choices,
+        objects: { types: [], plain_notes: 0, added: 0, links_updated: 0, notices: [], changes_path: "Tables/Import changes.csv" },
+      } : {}),
     };
+    if (name === "pkm_import_suggest") {
+      return [0, pack({ probe: { source: manifest.source, kind: plan.kind, counts: plan.counts, skipped, limits: [] },
+        suggestions: { types: [], undecided: [], notes: 1, plain: 1 } })];
+    }
     if (name === "pkm_import_preview") {
       state.plans.set(`${manifest.source}|${manifest.destination}`, plan);
       return [0, pack({ probe: {
@@ -201,7 +204,7 @@ test("a commit collision deletes only this run's new store", async () => {
   } });
   const source = await f.host.pickSource?.();
   await f.host.preview(source!, "Imported notes");
-  await assert.rejects(() => f.host.run(source!, "Imported notes"), /Could not add the new vault/);
+  await assert.rejects(() => f.host.run(source!, "Imported notes"), /Could not add the new notebook/);
   assert.deepEqual(f.deleted, ["opfs:notes-" + "a".repeat(32)]);
 });
 
@@ -260,41 +263,58 @@ function countedFile(path: string, size: number, text: string, reads: Map<string
   };
 }
 
-/// The host must not read a file the planner dropped on declared size alone.
-test("oversized note and attachment declared sizes are never read", async () => {
+/// Only text the planner needs is held in memory; the rest is copied file by file.
+test("large notes and attachments are not read for a preview and are copied by the run", async () => {
   const reads = new Map<string, number>();
   const f = fixture({ pick: {
     label: "MyVault", zip: false,
     files: [
-      countedFile("oversized.md", LIMIT + 1, "x", reads),
-      countedFile("oversized.png", LIMIT + 1, "x", reads),
+      countedFile("large.md", LIMIT + 1, "x", reads),
+      countedFile("large.png", LIMIT + 1, "y", reads),
       countedFile("ok.md", 4, "# Ok", reads),
     ],
   } });
   const source = await f.host.pickSource?.();
-  const preview = await f.host.preview(source!, "Imported notes");
-  assert.ok(preview.plan?.skipped.some((skip) => skip.path === "oversized.md" && skip.reason === "too_large"));
-  assert.ok(preview.plan?.skipped.some((skip) => skip.path === "oversized.png" && skip.reason === "too_large"));
-  assert.equal(reads.get("oversized.md") ?? 0, 0, "oversized note was read in preview");
-  assert.equal(reads.get("oversized.png") ?? 0, 0, "oversized attachment was read in preview");
+  await f.host.preview(source!, "Imported notes");
+  assert.equal(reads.get("large.md") ?? 0, 0, "large note was read in preview");
+  assert.equal(reads.get("large.png") ?? 0, 0, "large attachment was read in preview");
   await f.host.run(source!, "Imported notes");
-  assert.equal(reads.get("oversized.md") ?? 0, 0, "oversized note was read in run");
-  assert.equal(f.writes.has("oversized.md"), false);
-  assert.equal(f.writes.has("oversized.png"), false);
+  assert.equal(decoder.decode(f.writes.get("large.md")!), "x");
+  assert.equal(decoder.decode(f.writes.get("large.png")!), "y");
 });
 
-test("cumulative size skips the over-total file without reading it", async () => {
+test("suggestions and previews share one reading, and a run reads again", async () => {
   const reads = new Map<string, number>();
-  const files: ReturnType<typeof countedFile>[] = [];
-  for (let at = 0; at < 21; at++) files.push(countedFile("att-" + at + ".png", LIMIT, "x", reads));
-  const f = fixture({ pick: { label: "MyVault", zip: false, files } });
+  const f = fixture({ pick: { label: "MyVault", zip: false, files: [countedFile("Note.md", 6, "# Note", reads)] } });
   const source = await f.host.pickSource?.();
-  const preview = await f.host.preview(source!, "Imported notes");
-  assert.equal(preview.plan?.files.length, 20);
-  assert.ok(preview.plan?.skipped.some((skip) => skip.path === "att-20.png" && skip.reason === "size_limit"));
+  await f.host.suggest(source!, "Imported notes");
+  await f.host.preview(source!, "Imported notes", { types: [] });
+  await f.host.preview(source!, "Imported notes", { types: [] });
+  assert.equal(reads.get("Note.md"), 1);
   await f.host.run(source!, "Imported notes");
-  assert.equal(reads.get("att-20.png") ?? 0, 0);
-  assert.equal(f.writes.has("att-20.png"), false);
+  assert.equal(reads.get("Note.md"), 2, "a change after the preview must be seen");
+});
+
+test("a run keeps the previewed choices and writes the table of changes before the report", async () => {
+  const order: string[] = [];
+  const f = fixture({ onWrite: (path) => order.push(path) });
+  const source = await f.host.pickSource?.();
+  const choices = { types: [{ name: "Book", from: [{ suggestion: "Book" }] }] };
+  const preview = await f.host.preview(source!, "Imported notes", choices);
+  assert.deepEqual(preview.plan?.choices, choices);
+  const progress: number[] = [];
+  await f.host.run(source!, "Imported notes", (done, total) => progress.push(done / total));
+  assert.deepEqual(order.slice(-2), ["Tables/Import changes.csv", "_Import report.md"]);
+  assert.equal(progress.at(-1), 1);
+});
+
+test("a taken name is refused before any note is read", async () => {
+  const reads = new Map<string, number>();
+  const f = fixture({ pick: { label: "MyVault", zip: false, files: [countedFile("Note.md", 6, "# Note", reads)] } });
+  f.vaults.create("Notebook", "opfs", { preset: "folders", nesting: 1, structure: 1 });
+  const source = await f.host.pickSource?.();
+  await assert.rejects(() => f.host.suggest(source!, "Notebook"), /already used/);
+  assert.equal(reads.size, 0);
 });
 
 test("hidden picked files are skipped in preview and run and still detect obsidian", async () => {
@@ -363,7 +383,7 @@ test("OPFS unavailable selects indexeddb and cleanup deletes that store on colli
   });
   const source = await f.host.pickSource?.();
   await f.host.preview(source!, "Imported notes");
-  await assert.rejects(() => f.host.run(source!, "Imported notes"), /Could not add the new vault/);
+  await assert.rejects(() => f.host.run(source!, "Imported notes"), /Could not add the new notebook/);
   assert.equal(f.vaults.list().find((vault) => vault.name === "Imported notes")?.store, "indexeddb");
   assert.deepEqual(f.deleted, ["indexeddb:notes-" + "a".repeat(32)]);
 });
