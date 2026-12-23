@@ -68,7 +68,8 @@ export function FileFrame<T extends string>(props: {
   // Nothing has the focus after a tab opened, or after the button that had it went dark (the last Undo): the keys are the page's then.
   const keys = useRef(onKey);
   keys.current = onKey;
-  useEffect(() => {
+  // Before the page is painted: the next key can come as soon as the next file shows.
+  useLayoutEffect(() => {
     const lost = (event: globalThis.KeyboardEvent) => {
       const nobody = event.target === document.body || event.target === document.documentElement;
       if (nobody && page.current?.getClientRects().length && !document.querySelector("dialog:modal")) keys.current(event as unknown as KeyboardEvent);
