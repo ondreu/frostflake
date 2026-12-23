@@ -177,6 +177,13 @@ async def import_smoke(command):
     print("MCP import smoke passed: suggestions, preview, refusals and an approved import")
 
 
+def refusal(content):
+    """A refusal without its sentence, which every refusal has."""
+    content = dict(content)
+    assert content.pop("message", ""), content
+    return content
+
+
 async def smoke(command, root, *, batches=False, recovery=False):
     note = root / "Today.md"
     source = "\ufeff# Today\r\n\r\nRésumé text.\r\n- [ ] [[Research]] [x-import:: preserve]\r\n"
@@ -195,13 +202,15 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "suggest_links", "weekly_review", "complete_task", "restore_kit", "preview_import", "suggest_import_types",
             "list_inbox", "vault_rules", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment", "list_trash", "restore_from_trash",
             "list_versions", "read_version", "recently_deleted",
-            "preview_schema_change", "preview_type_change", "preview_bulk_change"}, tools
+            "preview_schema_change", "preview_type_change", "preview_bulk_change",
+            "move_note", "edit_base", "find_broken_links", "move_done_tasks", "search_by_date"}, tools
         # rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
-                   if tool["name"] not in ("edit_csv_block", "convert_table_to_csv", "convert_csv_block_to_table", "edit_table", "rename_tag", "delete_note", "daily_note", "complete_task", "apply_home_change", "process_inbox", "create_from_template", "insert_template", "restore_from_trash")), tools
+                   if tool["name"] not in ("edit_csv_block", "convert_table_to_csv", "convert_csv_block_to_table", "edit_table", "rename_tag", "delete_note", "daily_note", "complete_task", "apply_home_change", "process_inbox", "create_from_template", "insert_template", "restore_from_trash",
+                                          "move_note", "edit_base", "move_done_tasks")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -431,7 +440,9 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "create_object_type", "create_type_template", "update_object_type", "remove_object_type", "adopt_object_candidate",
                     "set_property_type",
                     "list_versions", "read_version", "recently_deleted", "restore_version",
-                    "preview_schema_change", "preview_type_change", "preview_bulk_change"}
+                    "preview_schema_change", "preview_type_change", "preview_bulk_change",
+                    "create_canvas", "create_base", "edit_base", "move_note", "find_broken_links",
+                    "move_done_tasks", "search_by_date"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object", "create_object_type", "create_type_template", "update_object_type", "rename_object_type", "remove_object_type", "adopt_object_candidate", "set_property_type",
                              "create_drawing", "edit_drawing", "add_task", "edit_task", "convert_task", "explain_change",
@@ -523,7 +534,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         conflict = await client.tool("edit_note", patch)
         assert conflict["isError"] is True, conflict
         current = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
-        assert conflict["structuredContent"] == {
+        assert refusal(conflict["structuredContent"]) == {
             "error": "conflict", "current_revision": current["revision"]
         }, conflict
         assert note.read_bytes() == external.encode()
@@ -551,7 +562,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert sheet.read_bytes() == b'item,price\r\npump,"1,200"\r\nvalve,"say ""hi"", twice"'
         stale = await client.tool("set_cell", {
             "path": sheet.name, "expected_revision": page["revision"], "row": 0, "column": 0, "value": "x"})
-        assert stale["structuredContent"] == {"error": "conflict", "current_revision": cell["revision"]}, stale
+        assert refusal(stale["structuredContent"]) == {"error": "conflict", "current_revision": cell["revision"]}, stale
         sheet.write_bytes(b'a,"unclosed\n')
         broken = await client.tool("read_sheet", {"path": sheet.name})
         assert broken["structuredContent"]["error"] == "invalid_sheet", broken
@@ -592,7 +603,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             b'{"id":"b","type":"link","url":"https://example.com/","x":300,"y":0,"width":100,"height":100} ],'
             b'"edges":[ {"id":"e","fromNode":"a","toNode":"b"} ]}'), canvas.read_bytes()
         stale = await client.tool("change_canvas", changes)
-        assert stale["structuredContent"] == {"error": "conflict", "current_revision": changed["revision"]}, stale
+        assert refusal(stale["structuredContent"]) == {"error": "conflict", "current_revision": changed["revision"]}, stale
         changes["expected_revision"] = changed["revision"]
         changes["ops"] = [{"op": "remove", "id": "b"}, {"op": "connect", "edge": {"id": "e2", "fromNode": "a", "toNode": "b"}}]
         refused = await client.tool("change_canvas", changes)
@@ -701,7 +712,7 @@ async def transaction_smoke(command, root):
         stale = await client.tool("edit_note", {
             "path": path, "expected_revision": revision, "patches": patches})
         assert stale["isError"] is True, stale
-        assert stale["structuredContent"] == {
+        assert refusal(stale["structuredContent"]) == {
             "error": "conflict", "current_revision": edited["structuredContent"]["revision"]
         }, stale
         assert hashlib.sha256(note.read_bytes()).hexdigest() == fixture["expectedSha256"]
@@ -772,7 +783,7 @@ async def batch_smoke(command, root, *, recovery=False):
         assert (await client.tool("apply_batch", batch))["structuredContent"] == original
         changed = {**batch, "items": batch["items"][:1]}
         reused = await client.tool("apply_batch", changed)
-        assert reused["structuredContent"] == {"error": "idempotency_key_reuse"}, reused
+        assert refusal(reused["structuredContent"]) == {"error": "idempotency_key_reuse"}, reused
         page = (await client.tool("search", {"query": "UPDATED résumé review", "limit": 1}))["structuredContent"]
         hit = page["hits"][0]
         assert "Updated" in hit["excerpt"], page
@@ -785,7 +796,7 @@ async def batch_smoke(command, root, *, recovery=False):
         assert daily.read_bytes() == edited.encode()
         daily.write_bytes(edited.replace("Updated", "Another").encode())
         expired = await client.tool("search", {"query": "UPDATED résumé review", "limit": 1, "cursor": cursor})
-        assert expired["structuredContent"] == {"error": "cursor_expired"}, expired
+        assert refusal(expired["structuredContent"]) == {"error": "cursor_expired"}, expired
         assert sorted(path.name for path in root.iterdir()) == ["Résumé Review.md", "Today.md"]
         body = daily.read_bytes()
         current = (await client.tool("read_note", {"path": daily.name}))["structuredContent"]
@@ -979,7 +990,7 @@ async def recovery_smoke(command, root):
             writer.flush()
         args = {"id": record_id, "review_revision": review["review_revision"]}
         stale = await client.tool("acknowledge_recovery", args)
-        assert stale["structuredContent"] == {"error": "recovery_changed"}, stale
+        assert refusal(stale["structuredContent"]) == {"error": "recovery_changed"}, stale
 
     async with connect(command, root, writable=True) as client:
         replay = (await client.tool("apply_batch", batch))["structuredContent"]
