@@ -1522,10 +1522,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileDocumentForward={!busy && historyTarget(activeTab, 1) ? () => { goHistory(1); } : undefined}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
-      mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
+      mobileTitle={searchOn ? SEARCH.label : graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
         : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views")
         : shownAttachment ? isArtifactPath(shownAttachment.path) ? noteName(shownAttachment.path) : baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
-      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
+      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (searchOn ? "deep-search" : graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
       mobilePanels={phonePanels}
       titleBar={titleBar}
       initialSettings={initialSettings}

@@ -76,18 +76,18 @@ try {
   const shortcutText = await hearth.locator(".switcher-shortcut").textContent();
   assert.ok(["Ctrl K", "⌘K", "Ctrl/⌘ K"].includes(shortcutText?.trim() ?? ""), `configured shortcut shown, got ${JSON.stringify(shortcutText)}`);
   await search.fill("Hearth fixture");
-  await hearth.getByRole("option", { name: "Hearth fixture", exact: true }).waitFor();
+  await hearth.locator('[role="option"][title="Hearth fixture.md"]').waitFor();
   assert.deepEqual(await hearth.locator(".hearth-scroll").boundingBox(), before, "results overlay may not reflow the grid");
   // No matches: one clear line, and the Deep search entry carries the query.
   // The query avoids every command label word (matching is per-word), so
   // no command row can mask the state.
   await search.fill("zzqxw-nope-zzqxw");
-  await hearth.getByText(/No file matches/).waitFor();
+  await hearth.getByText(/Nothing matches/).waitFor();
   const deepButton = hearth.getByRole("button", { name: /Deep search for/ });
   await deepButton.waitFor();
   assert.match(await deepButton.textContent(), /zzqxw-nope-zzqxw/);
   await search.fill("Hearth fixture");
-  await hearth.getByRole("option", { name: "Hearth fixture", exact: true }).waitFor();
+  await hearth.locator('[role="option"][title="Hearth fixture.md"]').waitFor();
   // IME: Enter while composing must not submit or navigate. The
   // composition's confirming Enter commits the text (compositionend);
   // only then does a following Enter act — here it collapses to the
@@ -96,7 +96,7 @@ try {
   // search). Assert the mid-composition contract, then re-enter Hearth
   // for the remaining steps.
   await search.fill("Hearth fixture");
-  await hearth.getByRole("option", { name: "Hearth fixture", exact: true }).waitFor();
+  await hearth.locator('[role="option"][title="Hearth fixture.md"]').waitFor();
   await search.evaluate((input) => {
     input.value = "Hearth fixture";
     input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));

@@ -64,6 +64,35 @@ test("a question does not wait for a large vault: it says how far reading is, wi
   assert.equal(index.get("n0.md"), "text 0");
 });
 
+test("the first look asks for names only, and reads what was open lately before the rest", async () => {
+  const { files, looks, store, index, sink } = vault(10);
+  for (let at = 0; at < 600; at += 1) files.set(`n${String(at).padStart(3, "0")}.md`, { text: `text ${at}`, modified: 1 });
+  files.set("t.csv", { text: "x", modified: 1 });
+  const dates = new Map<string, number | null>();
+  const quick = {
+    ...store,
+    list: async () => [...files.keys()],
+    readMany: async (paths: string[]) => (await store.readMany(paths)).map((note) => note && { ...note, modified: files.get(note.path)!.modified }),
+  };
+  const following = follow(quick, (changed: { path: string; source: string | null; modified?: number | null }[], gone) => {
+    sink(changed, gone);
+    for (const { path, modified } of changed) dates.set(path, modified ?? null);
+  }, () => 100_000);
+  await following.ready(5, ["n599.md"]);
+  assert.equal(looks.count, 0, "asking every file for its time takes seconds in a large vault");
+  assert.equal(index.size, 601);
+  while (await following.ready(200)) { /* asked again */ }
+  assert.equal(looks.read[0], "n599.md");
+  assert.equal(dates.get("n000.md"), 1, "a note's time comes with its text");
+  assert.equal(looks.read.length, 600);
+  // The next look asks for the times: it reads no note again, and a file known by name gets its date.
+  following.stale();
+  while (await following.ready(200)) { /* asked again */ }
+  assert.equal(looks.count, 1);
+  assert.equal(looks.read.length, 600);
+  assert.equal(dates.get("t.csv"), 1);
+});
+
 test("a write during a look is in the answer after it", async () => {
   const { files, store, index, sink } = vault(20);
   files.set("a.md", { text: "hut", modified: 1 });
@@ -96,6 +125,9 @@ test("a store tells of its writes, and only of those", async () => {
   await watched.put("a.md", "x");
   assert.equal(wrote, 1);
   assert.equal(watched.name, "v");
+  // A store method replaced later, as a check that makes the browser fail does, is the one that runs.
+  store.files = async () => { throw new Error("gone"); };
+  await assert.rejects(watched.files(), /gone/);
 });
 
 test("many notes come in the order of their paths, each with its own text", async () => {

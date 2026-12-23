@@ -171,17 +171,19 @@ export function noteSearch(store: Source & { name: string; sharedByName?: boolea
 /** `store`, telling `wrote` after every change made through it. */
 export function noticing<T extends object>(store: T, wrote: () => void): T {
   const writes = new Set(["put", "remove", "renameIf", "writeIf", "removeIf", "edit", "withFolders"]);
-  const wrapped = new Map<PropertyKey, unknown>();
+  const wrapped = new Map<PropertyKey, { of: unknown; call: unknown }>();
   return new Proxy(store, {
     get(target, key) {
       const value = Reflect.get(target, key, target) as unknown;
       if (typeof value !== "function") return value;
-      if (!wrapped.has(key)) {
-        wrapped.set(key, writes.has(String(key))
-          ? async (...args: unknown[]) => { try { return await value.apply(target, args) as unknown; } finally { wrote(); } }
-          : value.bind(target));
-      }
-      return wrapped.get(key);
+      const known = wrapped.get(key);
+      // The store itself may be given another method later.
+      if (known?.of === value) return known.call;
+      const call = writes.has(String(key))
+        ? async (...args: unknown[]) => { try { return await value.apply(target, args) as unknown; } finally { wrote(); } }
+        : value.bind(target) as unknown;
+      wrapped.set(key, { of: value, call });
+      return call;
     },
   });
 }

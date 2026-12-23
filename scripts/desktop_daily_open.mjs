@@ -49,7 +49,7 @@ class Window {
   /** Opens a file through the quick switcher; the Explorer folder starts collapsed. */
   async goTo(path) {
     await openSwitcher(this);
-    await this.type(await this.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
+    await this.type(await this.css("dialog.switcher input[aria-label='Find a note']"), `${path}\uE007`);
   }
   async until(script, ...args) {
     for (let attempt = 0; attempt < 120; attempt++) {

@@ -191,12 +191,12 @@ async function openSource(marker) {
       throw new Error("the phone search field could not be filled");
     }
     await waitFor(
-      `[...document.querySelectorAll(".mobile-search-hit, .mobile-search-fallback button")].some((button) => button.textContent.includes("Smoke-note"))`,
+      `[...document.querySelectorAll(".mobile-search-hit")].some((button) => button.textContent.includes("Smoke-note"))`,
       "the seeded note in phone search results",
       60000
     );
     await evaluate(`(() => {
-      const button = [...document.querySelectorAll(".mobile-search-hit, .mobile-search-fallback button")].find(
+      const button = [...document.querySelectorAll(".mobile-search-hit")].find(
         (candidate) => candidate.textContent.includes("Smoke-note")
       );
       button.click();

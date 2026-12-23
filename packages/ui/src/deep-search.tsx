@@ -35,7 +35,7 @@ function Pick({ label, any, value, choices, onChange }: {
   label: string; any: string; value: string; choices: SearchChoice[]; onChange: (value: string) => void;
 }) {
   return <label className="deep-pick" data-on={!!value || undefined}><span>{label}</span>
-    <select value={value} onChange={(event) => onChange(event.currentTarget.value)}>
+    <select aria-label={label} value={value} onChange={(event) => onChange(event.currentTarget.value)}>
       <option value="">{any}</option>
       {value && !choices.some(({ name }) => name === value) && <option value={value}>{value}</option>}
       {choices.map(({ name, notes }) => <option key={name} value={name}>{`${name} (${notes})`}</option>)}
@@ -119,12 +119,12 @@ export function DeepSearch({ host, open, initialQuery = "", active = true, recen
               choices={choices.tags.filter(({ name }) => name.toLowerCase() !== taskTag)} onChange={(tag) => set({ tag })} />
             <Pick label={t("search.folder", "Folder")} any={t("search.anyFolder", "Any folder")} value={filters.folder} choices={choices.folders} onChange={(folder) => set({ folder })} />
             <label className="deep-pick" data-on={!!filters.date || undefined}><span>{t("search.date", "Date")}</span>
-              <select value={filters.date} onChange={(event) => set({ date: event.currentTarget.value as DateChoice })}>
+              <select aria-label={t("search.date", "Date")} value={filters.date} onChange={(event) => set({ date: event.currentTarget.value as DateChoice })}>
                 {DATES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               </select>
             </label>
             {filters.date && <label className="deep-pick" data-on><span>{t("search.dateOf", "Which date")}</span>
-              <select value={filters.of} onChange={(event) => set({ of: event.currentTarget.value as Filters["of"] })}>
+              <select aria-label={t("search.dateOf", "Which date")} value={filters.of} onChange={(event) => set({ of: event.currentTarget.value as Filters["of"] })}>
                 <option value="updated">{t("search.changed", "Changed")}</option>
                 <option value="created">{t("search.created", "Created")}</option>
               </select>

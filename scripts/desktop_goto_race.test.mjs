@@ -79,5 +79,5 @@ test("a single dispatch loses the race (the bug this guards)", () => {
 
 test("goTo still types the exact path into the open switcher", async () => {
   const source = await readFile(join(root, "scripts/desktop_window.mjs"), "utf8");
-  assert.match(source, /async goTo\(path\)[\s\S]*openSwitcher\(this\)[\s\S]*aria-label='File name'[\s\S]*\$\{path\}\\uE007/);
+  assert.match(source, /async goTo\(path\)[\s\S]*openSwitcher\(this\)[\s\S]*aria-label='Find a note'[\s\S]*\$\{path\}\\uE007/);
 });

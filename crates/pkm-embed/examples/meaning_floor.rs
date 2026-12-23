@@ -71,7 +71,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
     }
-    println!("floor spread  answers kept   other notes per question   questions without an answer that show none");
+    println!(
+        "floor spread  answers kept   other notes per question   questions without an answer that show none"
+    );
     for floor in [0.2_f32, 0.25, 0.3, 0.35, 0.4, 0.45] {
         for spread in [0.05, 0.08, 0.1, 0.15] {
             let (mut kept, mut answers, mut others, mut quiet, mut without) = (0, 0, 0, 0, 0);

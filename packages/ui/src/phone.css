@@ -248,3 +248,5 @@
   .phone-shell .phone-doc .artifact-page > .note-header { min-height: 44px; }
   .phone-shell .phone-doc .artifact-page > .note-header h1 { visibility: hidden; }
 }
+/* The top line already names the view. */
+.phone-shell .deep-search > h1 { display: none; }

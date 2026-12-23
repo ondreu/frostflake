@@ -17,7 +17,7 @@ export function FoundNote({ hit, query, where }: { hit: SearchHit; query: string
     <span className="found-head">
       <Icon name={kindIcon(hit.path)} />
       <span className="found-name">{marked(markParts(noteLabel(hit.path), typedWords(query)))}</span>
-      {place && <small className="found-where">{place}</small>}
+      {place && <small className="found-where" title={typeof place === "string" ? place : undefined}>{place}</small>}
     </span>
     {hit.excerpt && <span className="found-text">
       {hit.place === "text" && hit.headings.length > 0 && <small className="found-under">{hit.headings.at(-1)}</small>}

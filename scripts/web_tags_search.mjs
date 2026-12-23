@@ -119,11 +119,14 @@ try {
 
   await navigationDeepSearch(page);
   const search = page.getByRole("region", { name: "Deep search" });
-  await search.getByRole("button", { name: "Semantic", exact: true }).click();
-  await search.getByText("No local model here. Showing keyword results instead.").waitFor();
+  await search.getByRole("button", { name: "Meaning", exact: true }).click();
+  await search.getByRole("region", { name: "Search by meaning" }).waitFor();
+  await search.getByRole("button", { name: "Words and meaning", exact: true }).click();
   await search.getByLabel("Search notes", { exact: true }).fill("crystal");
-  await search.getByRole("button", { name: "Search", exact: true }).click();
-  await search.locator(".deep-search-results button").first().waitFor();
+  await search.locator(".deep-hit").first().waitFor();
+  // The renamed tag filters the search too.
+  await search.getByLabel("Search notes", { exact: true }).fill("#notes/source");
+  await search.locator('.deep-hit[title="Knowledge.md"]').waitFor();
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join("; ")}`);
 
   const evidence = join(root, "test-results", "ui-tags-search");
@@ -152,8 +155,8 @@ try {
         } else {
           await shot.getByRole("button", { name: "Deep search" }).first().click();
           const searchPanel = shot.getByRole("region", { name: "Deep search" });
-          await searchPanel.getByRole("button", { name: "Semantic", exact: true }).click();
-          await searchPanel.locator(".deep-search-mode").waitFor();
+          await searchPanel.getByLabel("Search notes", { exact: true }).fill("crystal");
+          await searchPanel.locator(".deep-hit").first().waitFor();
           await searchPanel.screenshot({ path: join(evidence, `${name}-search.png`), animations: "disabled" });
         }
         await context.close();

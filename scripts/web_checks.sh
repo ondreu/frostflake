@@ -41,6 +41,7 @@ build() {
   node scripts/web_import_abi.mjs apps/web/public/pkm_import.wasm
   node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_tasks.wasm
   node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
+  node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_model.wasm
   node scripts/web_tasks_abi.mjs apps/web/public/pkm_tasks.wasm
   node scripts/web_core_abi.mjs apps/web/public/pkm_web.wasm
   node --experimental-strip-types scripts/preview_parity.mjs apps/web/public/pkm_web.wasm
@@ -84,6 +85,7 @@ rest1() {
   node scripts/web_tasks_probe.mjs
   node scripts/web_long_note_probe.mjs
   node scripts/web_large_search_probe.mjs
+  node scripts/web_search_probe.mjs "$@"
   node scripts/web_large_graph_probe.mjs --notes 1200
   node scripts/web_large_graph_probe.mjs --notes 1200 --phone
 }
