@@ -607,11 +607,7 @@ fn a_rename_to_a_name_used_anywhere_else_is_refused() {
         "by",
         "B.md",
     );
-    taken(
-        &vault(&[holder, ("B.md", "---\nby:\n---\n")]),
-        "by",
-        "B.md",
-    );
+    taken(&vault(&[holder, ("B.md", "---\nby:\n---\n")]), "by", "B.md");
     // Another type, and a further template.
     taken(&vault(&[holder]), "writer", "Templates/Paper.md");
     let story = (
