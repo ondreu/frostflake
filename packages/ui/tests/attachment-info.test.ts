@@ -27,7 +27,7 @@ test("sizes read as bytes, KB, MB and GB", () => {
 });
 
 test("a modification time reads as a local date", () => {
-  const text = modifiedTime(Date.UTC(2026, 11, 21, 12, 0), "en-US");
+  const text = modifiedTime(Date.UTC(2026, 11, 21, 12, 0));
   assert.match(text, /Dec 2[01], 2026/);
   assert.equal(modifiedTime(Number.NaN), "");
 });

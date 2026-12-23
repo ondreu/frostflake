@@ -49,6 +49,12 @@ export function VaultSwitcher({ name, kind, current, host, onOpened, canOfferEdi
     }
   }
 
+  async function leave() {
+    setBusy(true);
+    setError("");
+    try { await host?.showWelcome?.(); } catch (problem) { setError(errorMessage(problem)); setBusy(false); }
+  }
+
   if (!host) return <div className="brand">{badge}</div>;
   return (
     <div className="vault-switcher" ref={box} onKeyDown={(event) => {
@@ -67,6 +73,9 @@ export function VaultSwitcher({ name, kind, current, host, onOpened, canOfferEdi
           aria-current={vault.location === current} onClick={() => void choose(vault.location)}><Icon name="folder" /><span>{vault.name}</span></button>)}
         {host.pickFolder && <button type="button" className="row" disabled={busy} onClick={() => void choose()}>
           <Icon name="plus" /><span>{t("vault.openAnother", "Open another vault…")}</span>
+        </button>}
+        {host.showWelcome && <button type="button" className="row" disabled={busy} onClick={() => void leave()}>
+          <Icon name="home" /><span>{t("vault.welcome", "Welcome screen")}</span>
         </button>}
         {canOfferEditing && <button type="button" className="row" onClick={() => { setOpen(false); openSettings("vault"); }}>
           <Icon name="gear" /><span>{t("vault.editingPermission", "Editing permission")}</span>

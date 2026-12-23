@@ -1,0 +1,2 @@
+[data-ring] { outline-offset: -2px !important; }
+[data-ring="inside-gap"] { box-shadow: inset 0 0 0 4px var(--color-surface) !important; }

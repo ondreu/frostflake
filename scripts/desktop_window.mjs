@@ -1328,7 +1328,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await setValue("input[aria-label='Property 3 key']", "active");
   await setValue("select[aria-label='Property 3 kind']", "checkbox");
   await setValue("select[aria-label='Property 3 default']", "true");
-  await setValue(`${form} input[list]:not([aria-label])`, "user");
+  await setValue(`${form} input:is([list], [data-suggestions]):not([aria-label])`, "user");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add type")));
   await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
   const templatePath = join(objectsVault, TEMPLATE);

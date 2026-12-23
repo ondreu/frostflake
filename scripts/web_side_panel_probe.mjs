@@ -151,8 +151,8 @@ async function gripRange(page) {
 }
 /** Opens a link of the open note beside it, as the link menu's "Open beside" does. */
 async function peekLink(page, target) {
-  await page.evaluate((target) => window.dispatchEvent(new CustomEvent("pkm-menu-link-command",
-    { detail: { command: "openLinkBeside", target } })), target);
+  await page.locator(".doc-scroll button.wikilink", { hasText: target }).first().click({ button: "right" });
+  await page.locator('.app-context-menu [data-menu-command="openLinkBeside"]').click();
   await page.locator(".beside-editor .preview").first().waitFor({ timeout: 20000 });
   await settle(page);
 }

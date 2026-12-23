@@ -5,7 +5,7 @@ import * as menu from "../src/context-menu-model.ts";
 
 const caps = (over: Partial<menu.ExplorerMenuCaps> = {}): menu.ExplorerMenuCaps => ({
   canWrite: true, hasDrawing: true, hasBeside: true, noteCount: 0,
-  hasFolderWrite: false, hasDuplicate: false, ...over,
+  hasFolderWrite: false, hasRename: true, hasTrash: true, ...over,
 });
 
 test("New targets the selected folder, the selected note's folder, then the open note, then root", () => {
@@ -45,27 +45,28 @@ test("inline rename strips only the note's own extension and keeps dotted titles
   assert.match(JSON.stringify(model.renameTitle("../escape", "Notes/Old.md")), /error/);
 });
 
-test("note context menu shows every entry and disables what the host cannot do", () => {
-  const writable = menu.explorerMenuItems("note", caps()).map((entry) => entry.id);
-  assert.deepEqual(writable, ["open", "openBeside", "rename", "duplicate", "copyPath", "delete"]);
-  const readOnly = new Map(menu.explorerMenuItems("note", caps({ canWrite: false, hasBeside: false })).map((e) => [e.id, e.disabled]));
-  assert.equal(readOnly.get("open"), false);
-  assert.equal(readOnly.get("copyPath"), false);
-  assert.equal(readOnly.get("rename"), true);
-  assert.equal(readOnly.get("openBeside"), true);
-  assert.equal(readOnly.get("duplicate"), true);
+const ids = (items: menu.ExplorerMenuItem[]) => items.map((item) => item.id);
+
+test("a file's menu holds only what works: nothing is listed that the host or a read-only vault refuses", () => {
+  assert.deepEqual(ids(menu.explorerMenuItems("note", caps())), ["open", "openBeside", "rename", "copyPath", "delete"]);
+  assert.deepEqual(ids(menu.explorerMenuItems("note", caps({ hasBeside: false }))), ["open", "rename", "copyPath", "delete"]);
+  assert.deepEqual(ids(menu.explorerMenuItems("note", caps({ hasRename: false, hasTrash: false }))), ["open", "openBeside", "copyPath"]);
+  assert.deepEqual(ids(menu.explorerMenuItems("note", caps({ canWrite: false }))), ["open", "openBeside", "copyPath"]);
 });
 
-test("folder and empty menus list their entries; unavailable folder writes are disabled, not hidden", () => {
-  const folder = menu.explorerMenuItems("folder", caps({ noteCount: 3 }));
-  assert.deepEqual(folder.map((e) => e.id), ["newNoteHere", "newFolderHere", "newDrawing", "rename", "delete"]);
-  assert.match(folder.find((e) => e.id === "delete")!.label, /3/);
-  assert.equal(folder.find((e) => e.id === "delete")!.disabled, true);
-  assert.equal(folder.find((e) => e.id === "rename")!.disabled, true);
-  assert.equal(folder.find((e) => e.id === "newNoteHere")!.disabled, false);
-  const enabled = menu.explorerMenuItems("folder", caps({ noteCount: 3, hasFolderWrite: true }));
-  assert.equal(enabled.find((e) => e.id === "rename")!.disabled, false);
-  assert.equal(enabled.find((e) => e.id === "delete")!.disabled, false);
-  assert.deepEqual(menu.explorerMenuItems("empty", caps()).map((e) => e.id), ["newNote", "newFolder", "newDrawing"]);
+test("a folder's and an empty place's menu hold only what works", () => {
+  const whole = menu.explorerMenuItems("folder", caps({ noteCount: 3, hasFolderWrite: true }));
+  assert.deepEqual(ids(whole), ["newNoteHere", "newFolderHere", "newDrawing", "copyPath", "rename", "delete"]);
+  assert.match(whole.find((item) => item.id === "delete")!.label, /3/);
+  assert.deepEqual(ids(menu.explorerMenuItems("folder", caps())), ["newNoteHere", "newFolderHere", "newDrawing", "copyPath"]);
+  assert.deepEqual(ids(menu.explorerMenuItems("folder", caps({ canWrite: false, hasFolderWrite: true }))), ["copyPath"]);
+  assert.deepEqual(ids(menu.explorerMenuItems("empty", caps())), ["newNote", "newFolder", "newDrawing"]);
+  assert.deepEqual(menu.explorerMenuItems("empty", caps({ canWrite: false })), []);
   assert.deepEqual(menu.explorerMenuItems("page", caps()), []);
+});
+
+test("a picture or a PDF offers no rename and no delete: the hosts refuse both", () => {
+  for (const path of ["Plan.md", "Costs.csv", "Books.base", "Map.canvas"]) assert.ok(menu.canRename(path) && menu.canTrash(path), path);
+  for (const path of ["Bed.png", "Scan.pdf", "Bird.mp3"]) assert.ok(!menu.canRename(path) && !menu.canTrash(path), path);
+  assert.deepEqual([menu.canRename("Bed.svg"), menu.canTrash("Bed.svg")], [false, true]);
 });

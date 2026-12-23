@@ -4,6 +4,7 @@
 // form stays exactly as written and shows as a formula.
 
 import type { BaseDefinition, BaseFilter, BaseLayout, BaseProperty, BaseResult, Json, ObjectType } from "./host";
+import { longDate, monthYear, shortDate, weekday } from "./date-format.ts";
 import { t } from "./i18n.ts";
 
 export type ValueKind = BaseProperty["kind"] | "choice" | "file";
@@ -632,17 +633,14 @@ export function monthDays(day: string): string[] {
   return Array.from({ length: daysBetween(start, end) + 1 }, (_, index) => addDays(start, index));
 }
 
-const format = (day: string, options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options }).format(new Date(`${day}T12:00:00Z`));
-export const monthLabel = (day: string): string => format(day, { month: "long", year: "numeric" });
-export const weekdayLabel = (day: string): string => format(day, { weekday: "short" });
-export const longDay = (day: string): string => format(day, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+export const monthLabel = (day: string): string => monthYear(day);
+export const weekdayLabel = (day: string): string => weekday(day, "short");
+export const longDay = (day: string): string => longDate(day);
 
-/** "4 Jan", with the year when it is another one, and the time when there is one. */
+/** The short date, with the year when it is another one, and the time when there is one. */
 export function dateLabel(value: string, today = todayIso()): string {
   const day = value.slice(0, 10);
-  const [year, month, date] = day.split("-").map(Number);
-  const text = `${date} ${format(day, { month: "short" })}${String(year) === today.slice(0, 4) || !month ? "" : ` ${year}`}`;
+  const text = shortDate(day, day.slice(0, 4) !== today.slice(0, 4));
   const time = value.length > 10 ? value.slice(11, 16) : "";
   return time ? `${text}, ${time}` : text;
 }

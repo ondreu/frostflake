@@ -10,6 +10,8 @@
 // them through the host's property patch helper, so every other byte of
 // the note is kept. A move plan names the new path only.
 
+import { todayString } from "./daily-model.ts";
+import { clockTime, shortDate, weekday } from "./date-format.ts";
 import { plainSnippet } from "./display-copy.ts";
 import type { Json, PropertyEdit } from "./host";
 
@@ -326,9 +328,10 @@ export function capturedWhen(created: string, group: DayGroup<unknown>["day"]): 
   if (!day) return "";
   if (group === "today" || group === "yesterday") {
     return /^\d{4}-\d{2}-\d{2}[T ]\d/.test(created)
-      ? new Date(created.replace(" ", "T")).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }) : "";
+      ? clockTime(new Date(created.replace(" ", "T"))) : "";
   }
-  return day.toLocaleDateString("en", group === "week" ? { weekday: "long" } : { day: "numeric", month: "short", year: "numeric" });
+  const date = todayString(day);
+  return group === "week" ? weekday(date) : shortDate(date);
 }
 
 /** The text a byte patch leaves. */

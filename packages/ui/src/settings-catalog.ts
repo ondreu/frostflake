@@ -55,6 +55,8 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "appearance", label: t("settings.background", "Background"), words: "color colour canvas" },
   { page: "appearance", label: t("settings.shadows", "Panel shadows"), words: "elevation depth" },
   { page: "appearance", label: t("settings.spacing", "Spacing"), words: "density compact comfortable" },
+  { page: "appearance", label: t("settings.dates.short", "Short date"), words: "format day month year locale region" },
+  { page: "appearance", label: t("settings.dates.long", "Long date"), words: "format day month year weekday locale region" },
   { page: "appearance", label: t("settings.uiTextSize", "Interface text size"), words: "font zoom bigger smaller" },
   { page: "appearance", label: t("settings.reduceMotion", "Reduce motion"), words: "animation effects accessibility" },
   { page: "workspace", label: t("hearth.settings.home", "Home page"), words: "hearth quick access start" },
@@ -114,6 +116,8 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "privacy", label: t("settings.loadRemote", "Load remote content (images and web embeds)"), words: "internet tracking youtube external" },
   { page: "privacy", label: t("artifactPermissions.askAgain", "Ask again when code changes"), words: "artifact permissions grants" },
   { page: "about", label: t("settings.about.source", "Source code"), words: "github license agpl" },
+  { page: "about", label: t("settings.about.bug", "Report a bug"), words: "github issue problem error help" },
+  { page: "about", label: t("settings.about.feature", "Suggest a feature"), words: "github issue idea request feedback" },
 ];
 
 export type SearchHit = { page: string; pageName: string; label: string; row: boolean };

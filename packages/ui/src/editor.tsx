@@ -1,3 +1,5 @@
+import { appMenu } from "./menu-targets";
+import { canRename } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type Capabilities, type FileKind, type NoteHost, type ObjectType, type PinnedEntry, type Snapshot } from "./host";
@@ -61,7 +63,7 @@ import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
 import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
 import { t } from "./i18n";
-import { readHomeStart, SetCard, useSettings, type SettingsSection } from "./settings";
+import { readHomeStart, useSettings, type SettingsSection } from "./settings";
 import { readPhoneHome, resolveHomeView } from "./home-choice";
 import { Hearth, hearthLabel, hearthSymbol, type HearthSession } from "./hearth";
 import { hearthUsage, recordNoteOpen } from "./hearth-history";
@@ -453,7 +455,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
   const { settings: settingsState } = useSettings();
   /** Shell publishes the live Settings close callback here (N7). */
-  const settingsBridge = useRef<{ close?: () => void }>({});
+  const settingsBridge = useRef<{ open?: () => void; close?: () => void }>({});
   const objects = useObjectTypes(host, filesVersion);
   /** Object notebook (Objects only, typed New, schema in Settings) or folder notebook (Explorer). */
   const notebook = useNotebookKind(host, filesVersion);
@@ -478,7 +480,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const pendingCursor = useRef<number | undefined>(undefined);
   const [creating, setCreating] = useState<{ type: string | null; template?: string } | null>(null);
   /** The rename/move or delete dialog for the open note, or closed. */
-  const [organising, setOrganising] = useState<"rename" | "delete" | null>(null);
+  // Which note is renamed or deleted; its dialog shows over that very note only.
+  const [organising, setOrganising] = useState<{ what: "rename" | "delete"; path: string } | null>(null);
+  /** The note that was read last, also before it is drawn. */
+  const loadedPath = useRef<string | null>(null);
 
   /** Counts the calls for the find bar; 0 is closed. */
   const [finding, setFinding] = useState(0);
@@ -538,20 +543,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         else live.selectTab(target);
       }
     };
-    const onLinkCommand = (event: Event) => {
-      const detail = (event as CustomEvent<{ command: string; target: string }>).detail;
-      if (detail?.command !== "openLinkBeside" || !detail.target) return;
-      const live = menuState.current;
-      if (!live.note) return;
-      void live.host.resolveLink(live.note.path, detail.target).then((found) => {
-        if (found) void live.openBeside(found.path, true);
-      }, () => { /* The renderer's own follow path reports a missing link. */ });
-    };
     window.addEventListener("pkm-tab-command", onTabCommand);
-    window.addEventListener("pkm-menu-link-command", onLinkCommand);
     return () => {
       window.removeEventListener("pkm-tab-command", onTabCommand);
-      window.removeEventListener("pkm-menu-link-command", onLinkCommand);
     };
   }, []);
 
@@ -932,6 +926,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       const current = await readLatest(notePath);
       if (id !== request.current) return;
       setNote(current);
+      loadedPath.current = current.path;
       if (options) recordNoteOpen(vaultKey, current.path);
       setAttachment(null);
       setMissingNote(null);
@@ -1356,7 +1351,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }] : []),
     ...(canWrite && host.moveNote && !isDefinition ? [{
       id: "rename-move", label: t("note.renameMove", "Rename or move…"), icon: "file" as const,
-      onSelect: () => setOrganising("rename"),
+      onSelect: () => setOrganising({ what: "rename", path: note.path }),
     }] : []),
     ...(canWrite && objectShell && !isTemplate && host.previewTypeChange && /\.md$/i.test(note.path) ? [{
       id: "change-type", label: t("objects.changeTypeCommand", "Change type…"), icon: "objects" as const,
@@ -1368,7 +1363,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }] : []),
     ...(canWrite && host.deleteNote && !isDefinition && /\.md$/i.test(note.path) ? [{
       id: "delete-note", label: t("note.deleteTitle", "Delete this note…"), icon: "x" as const,
-      onSelect: () => setOrganising("delete"),
+      onSelect: () => setOrganising({ what: "delete", path: note.path }),
     }] : []),
   ] : shownAttachment ? [
     { id: "links-info", label: linksAndInfo(), icon: "link", onSelect: () => setNoteSheet(true) },
@@ -1480,6 +1475,43 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <TypePanel host={host} types={objects.types} type={editedType} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onRenamed={typeRenamed} onMoved={objectsMoved}
       onRemoved={(next) => { setTypeOpen(null); setSaid(next); }} onOpen={(path) => { if (mobile) setTypeOpen(null); void openPath(path); }} />
   </Suspense>;
+  // What the right-click menu knows of the open vault; always as it is now.
+  useEffect(() => {
+    const show = (id: string) => () => { settingsBridge.current.close?.(); id === "daily" ? openDaily() : selectView(SEARCH); };
+    const organise = (path: string, id: string, what: "rename" | "delete") => () => {
+      const tab = workspace.tabs.find((entry) => entry.id === id);
+      settingsBridge.current.close?.();
+      if (note?.path === path && noteShown) { setOrganising({ what, path }); return; }
+      loadedPath.current = null;
+      // A note that is gone does not open; the dialog must not fall on the one shown before.
+      void (tab ? restoreTab(tab) : openPath(path)).then(() => { if (loadedPath.current === path) setOrganising({ what, path }); });
+    };
+    appMenu.current = {
+      empty: () => {
+        const items = busy ? [] : phoneItems();
+        return [
+          ...(items.length ? [{ id: "new", label: t("menu.new", "New"), icon: "plus" as const, items: items.map(({ id, label, icon, onSelect }) => ({ id: `new-${id}`, label, icon, run: onSelect })) }] : []),
+          ...(dailyEnabled ? [{ id: "today", label: t("menu.today", "Today's note"), icon: "calendar" as const, run: show("daily") }] : []),
+          "-",
+          ...(note && noteShown && /\.md$/i.test(note.path) && !drawing ? [{ id: "find", label: t("find.title", "Find in note"), icon: "search" as const, run: () => setFinding((count) => count + 1) }] : []),
+          { id: "search", label: t("menu.searchVault", "Search the vault"), icon: "search", run: show("search") },
+          { id: "settings", label: t("settings.title", "Settings"), icon: "gear", run: () => settingsBridge.current.open?.() },
+        ];
+      },
+      openBeside: nativeDesktop && !mobile ? (path) => void openBeside(path) : undefined,
+      openLinkBeside: mobile ? undefined : (target) => void host.resolveLink(note?.path ?? "", target).then((found) => {
+        if (found) return openBeside(found.path, true);
+        setStatus(t("link.missing", "There is no note named {target}.", { target }));
+      }).catch((error) => setStatus(errorMessage(error))),
+      tab: ({ id, path }) => {
+        const type = objectShell && objects.types.some((entry) => entry.template === path);
+        const can = canWrite && !busy && canRename(path) && !type && NOTE_LIKE.test(path) && !/\.base$/i.test(path);
+        return { rename: can && host.moveNote ? organise(path, id, "rename") : undefined, remove: can && host.deleteNote && /\.md$/i.test(path) ? organise(path, id, "delete") : undefined };
+      },
+      say: setStatus,
+    };
+  });
+  useEffect(() => () => { appMenu.current = null; }, []);
   const phone: PhoneApp = {
     home: homeView, hearthAvailable, pinned: mobile ? pinnedNotes : undefined,
     add: phoneInbox || phoneItems().length ? () => setCapturing(true) : undefined,
@@ -1720,7 +1752,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
-                      setOrganising("rename");
+                      setOrganising({ what: "rename", path: note.path });
                     }}>{t("note.renameMove", "Rename or move…")}</button>}
                   {canWrite && objectShell && !isTemplate && host.previewTypeChange && /\.md$/i.test(note.path) && <button type="button" className="secondary"
                     data-change-type onClick={(event) => {
@@ -1738,7 +1770,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
-                      setOrganising("delete");
+                      setOrganising({ what: "delete", path: note.path });
                     }}>{t("note.deleteTitle", "Delete this note…")}</button>}
                 </div>
               </details>
@@ -1827,10 +1859,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           id: "objects", name: "Objects", icon: "objects" as const,
           render: () => <>
             {objectShell && !objects.error ? <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
-              <SetCard><TypeSettings host={host} types={objects.types} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onMoved={objectsMoved}
-                onOpen={(path) => { settingsBridge.current.close?.(); void openPath(path); }} /></SetCard></Suspense>
-              : <SetCard><ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
-              onOpenTemplate={(path) => { void openPath(path); }} /></SetCard>}
+              <TypeSettings host={host} types={objects.types} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onMoved={objectsMoved}
+                onOpen={(path) => { settingsBridge.current.close?.(); void openPath(path); }} /></Suspense>
+              : <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
+              onOpenTemplate={(path) => { void openPath(path); }} />}
           </>,
         }] : []),
         ...(host.searchModel ? [{ id: "search", name: t("settings.searchPage", "Search"), icon: "search" as const,
@@ -1911,7 +1943,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               });
             }} /></Suspense>}
           {mobile && editedType && (typePanelOn || !base) && <Popover label={t("objects.editType", "Edit type")} title={t("objects.editType", "Edit type")} sheet onClose={() => setTypeOpen(null)}>{typePanel()}</Popover>}
-          {organising === "rename" && note && canWrite && host.moveNote && (
+          {organising?.what === "rename" && note?.path === organising.path && canWrite && host.moveNote && (
             <RenameMoveDialog host={host} note={note} onClose={() => setOrganising(null)}
               onMoved={(moved, from) => {
                 setOrganising(null);
@@ -1922,7 +1954,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
               }} />
           )}
-          {organising === "delete" && note && canWrite && host.deleteNote && (
+          {organising?.what === "delete" && note?.path === organising.path && canWrite && host.deleteNote && (
             <DeleteNoteDialog host={host} note={note} onClose={() => setOrganising(null)}
               onDeleted={(path, broken, trashPath) => {
                 setOrganising(null);

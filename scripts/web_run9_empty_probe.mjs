@@ -188,7 +188,7 @@ try {
   await writeFile(join(scratch, "Import source", "picture.png"), new Uint8Array([1, 2, 3, 4]));
 
   async function secondImport() {
-    await second.goto(url);
+    await second.goto(`${url}?welcome=1`);
     await second.getByRole("button", { name: "Import notes…" }).click();
     await second.getByRole("heading", { name: "Import notes" }).waitFor();
     const chooser = second.waitForEvent("filechooser");
@@ -208,7 +208,7 @@ try {
     }
     await second.getByRole("button", { name: "Import", exact: true }).click();
     await second.locator("[data-import-run]").waitFor();
-    await second.goto(url);
+    await second.goto(`${url}?welcome=1`);
     await second.getByRole("button", { name: `Delete ${destination}` }).click();
     const confirm = second.getByRole("group", { name: `Delete ${destination}` });
     await confirm.getByRole("button", { name: "Delete" }).click();
@@ -217,7 +217,7 @@ try {
   }
 
   async function secondCreate() {
-    await second.goto(url);
+    await second.goto(`${url}?welcome=1`);
     await second.getByRole("button", { name: "New notebook" }).click();
     await second.getByLabel("Name", { exact: true }).fill("Notes");
     await second.getByRole("button", { name: "Create notebook" }).click();
@@ -228,14 +228,14 @@ try {
   }
 
   async function secondOpen() {
-    await second.goto(url);
+    await second.goto(`${url}?welcome=1`);
     await second.getByRole("region", { name: "Vaults" }).getByRole("button", { name: "Notes", exact: true }).click();
     await second.waitForFunction(() => Boolean(window.pkmSpike?.store));
     assert.equal(new URL(second.url()).searchParams.get("vault"), vaultId);
   }
 
   // Warm-up state: the second tab starts on Welcome with the vault listed.
-  await second.goto(url);
+  await second.goto(`${url}?welcome=1`);
   await second.getByRole("region", { name: "Vaults" }).getByRole("button", { name: "Notes", exact: true }).waitFor();
   await verify(0);
 

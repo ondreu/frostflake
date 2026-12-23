@@ -2,6 +2,7 @@ import { keepUpdated } from "./history";
 import { useEffect, useMemo, useState } from "react";
 import { diffLines, foldUnchanged } from "./conflicts";
 import { FullScreen } from "./fullscreen";
+import { dateTime } from "./date-format.ts";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { t } from "./i18n";
 import { historyRows } from "./note-history-model";
@@ -107,7 +108,7 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
                 setError("");
                 setSelected(row);
               }}>
-              {row.time && <time dateTime={row.time}>{new Date(row.time).toLocaleString()}</time>}
+              {row.time && <time dateTime={row.time}>{dateTime(Date.parse(row.time))}</time>}
               <span>{row.device || t("history.unknownDevice", "Unknown device")}</span>
               <small data-version-source={row.source}>{t("history.size", "{size} bytes", {
                 size: row.change === null ? row.size : `${row.change > 0 ? "+" : ""}${row.change}`,

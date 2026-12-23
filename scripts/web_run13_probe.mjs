@@ -130,10 +130,8 @@ try {
       assert.equal(deletes.length, 0, "no key is advertised twice in one menu");
       assert.ok(rows.every((row) => row.display === "flex"), `menu buttons are rows: ${JSON.stringify(rows)}`);
       assert.equal(new Set(rows.map((row) => row.y)).size, rows.length, "each menu item owns its own row");
-      const dividers = await page.locator(".app-context-menu [data-menu-divider]").evaluateAll((nodes) => nodes.map((node) => node.dataset.menuDivider));
-      assert.ok(dividers.includes("app-editing") && dividers.includes("undo-cut"), `dividers: ${dividers}`);
       const inner = await page.locator(".app-context-menu").innerText();
-      assert.ok(!/UndoRedo/.test(inner) && !/CutCopyPasteSelect all/.test(inner), `glued editing group: ${JSON.stringify(inner)}`);
+      assert.ok(!/Redo|Cut|Paste|Select all/.test(inner), `a tab has no text to edit: ${JSON.stringify(inner)}`);
       await page.screenshot({ path: join(evidence, `tab-menu-1440x900-${theme}.png`), animations: "disabled" });
       await page.keyboard.press("Escape");
     });
@@ -155,7 +153,8 @@ try {
     const undo = rows.find((row) => row.id === "explorerUndo");
     assert.equal(undo?.name, "Undo delete", `named Undo: ${JSON.stringify(undo)}`);
     const inner = await page.locator(".app-context-menu").innerText();
-    assert.ok(/Undo delete\nRedo/.test(inner) && /Cut\nCopy\nPaste\nSelect all/.test(inner), `rows: ${JSON.stringify(inner)}`);
+    assert.ok(/Undo delete/.test(inner) && !/Redo|Cut|Paste|Select all/.test(inner), `rows: ${JSON.stringify(inner)}`);
+    assert.equal(await page.locator(".app-context-menu [data-menu-divider]").count(), 1, "Undo stands apart from what is about the file");
     await page.screenshot({ path: join(evidence, "note-menu-1440x900-light.png"), animations: "disabled" });
     await page.keyboard.press("Escape");
     await page.locator(".trash-undo").click();

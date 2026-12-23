@@ -1,3 +1,4 @@
+import { longDate, shortDate, weekday } from "./date-format.ts";
 import type { CommandError, DailyNoteEntry, DailySettings } from "./host";
 
 // The Daily view's logic, pure and tested: local calendar days as
@@ -8,9 +9,6 @@ import type { CommandError, DailyNoteEntry, DailySettings } from "./host";
 // builds a path.
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
-  "October", "November", "December"];
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** The app settings that configure daily notes (a subset of the app's Settings). */
 export type DailyAppSettings = {
@@ -62,34 +60,15 @@ export function addDays(day: string, count: number): string | null {
   return `${pad(moved.getUTCFullYear(), 4)}-${pad(moved.getUTCMonth() + 1)}-${pad(moved.getUTCDate())}`;
 }
 
-function utcDate(day: string): Date | null {
-  const found = parts(day);
-  if (!found) return null;
-  const date = new Date(Date.UTC(2000, found.month - 1, found.date));
-  date.setUTCFullYear(found.year, found.month - 1, found.date);
-  return date;
-}
-
 /** The full label of a day: "Thursday, December 10, 2026". Anything that is not a day comes back unchanged. */
-export function dayLabel(day: string): string {
-  const date = utcDate(day);
-  if (!date) return day;
-  return `${WEEKDAYS[date.getUTCDay()]}, ${MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}, ${date.getUTCFullYear()}`;
-}
-
-/** The short label of a day for the sidebar: "Dec 10". */
-export function shortDayLabel(day: string): string {
-  const date = utcDate(day);
-  return date ? `${MONTHS[date.getUTCMonth()].slice(0, 3)} ${date.getUTCDate()}` : day;
-}
+export const dayLabel = (day: string): string => longDate(day);
 
 /** The label above a day: "Today", "Yesterday", "Tomorrow", or its weekday and date. */
 export function dayKicker(day: string, today: string): string {
   if (day === today) return "Today";
   if (day === addDays(today, -1)) return "Yesterday";
   if (day === addDays(today, 1)) return "Tomorrow";
-  const date = utcDate(day);
-  return date ? `${WEEKDAYS[date.getUTCDay()]}, ${MONTHS[date.getUTCMonth()].slice(0, 3)} ${date.getUTCDate()}` : day;
+  return isDay(day) ? `${weekday(day)}, ${shortDate(day, false)}` : day;
 }
 
 /** What the Daily view does with a day: open its note, create today's, or offer to create it. */
@@ -114,20 +93,18 @@ export function dailyDayState(
   const found = listed.find((entry) => entry.date === day);
   if (found) return { kind: "exists", path: found.path };
   if (day === today) return { kind: "create-today" };
-  const date = utcDate(day);
-  const label = date
-    ? `${WEEKDAYS[date.getUTCDay()]}, ${MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}`
-    : day;
-  return { kind: "missing", createLabel: `Create ${label}'s note` };
+  return { kind: "missing", createLabel: `Create ${longDate(day, false)}'s note` };
 }
 
 /**
  * The core's daily-notes settings from the app's: surrounding spaces are
  * dropped, an empty folder means the vault root, and an empty template means
- * none. The core validates the rest (`invalid_settings`).
+ * none. The core validates the rest (`invalid_settings`). The settings are
+ * the device's, not a vault's: an object vault offers no template of its own
+ * here, so one chosen for another vault is not used in it either.
  */
-export function dailySettings(settings: DailyAppSettings): DailySettings {
-  const template = settings.dailyTemplate.trim();
+export function dailySettings(settings: DailyAppSettings, objectVault = false): DailySettings {
+  const template = objectVault ? "" : settings.dailyTemplate.trim();
   return {
     folder: settings.dailyFolder.trim(),
     format: settings.dailyFormat.trim(),

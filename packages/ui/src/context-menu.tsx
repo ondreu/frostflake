@@ -1,300 +1,361 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  editingMenuGroups, explorerMenuItems, linkMenuItems, menuPlacement, scrollClosesMenu, tabMenuItems,
-  type ExplorerMenuCaps, type ExplorerMenuItem, type ExplorerMenuKind, type MenuPlacement, type TabMenuCaps,
+  canRename, canTrash, explorerMenuItems, linkMenuItems, menuPlacement, scrollClosesMenu, tabMenuItems, textMenuGroups,
+  type ExplorerMenuCaps, type ExplorerMenuItem, type MenuPlacement,
 } from "./context-menu-model.ts";
 import type { AgentProps } from "./agent-dock";
 import { openAi } from "./ai-open";
 import { useAiVisible, useSkills } from "./ai-view";
-import { linkShapes } from "./link-shapes";
+import { canPaste, copyPicture, pasteInto } from "./menu-clipboard";
+import { appMenu, embedMenus, linkShapes, openMenu, spokenFor, textMenus } from "./menu-targets";
 import { Icon, type IconName } from "./icons";
+import type { PopItem } from "./pop-menu";
 import { SheetMenu, type SheetItem } from "./phone-sheet";
 import { noteLabel } from "./search-view.ts";
 import { t } from "./i18n";
 
-type At = { x: number; y: number };
-type ExplorerRow = { kind: ExplorerMenuKind; path: string };
-type TabTarget = { id: string; path: string; kind: "document" | "view"; total: number; index: number };
-type LinkTarget = { target: string; element: HTMLElement };
+// The app's one right-click menu. What is under the pointer decides what is in
+// it: a link, an embed, a tab, a file, text, a field or an empty place. Each
+// says what it can do (menu-targets.ts); nothing else is listed. Tables in a
+// note, tasks and the canvas have menus of their own and stop the event.
 
-function capsFrom(root: HTMLElement | null, noteCount: number | null): ExplorerMenuCaps {
-  const fallback: ExplorerMenuCaps = {
-    canWrite: false, hasDrawing: false, hasBeside: false,
-    noteCount, hasFolderWrite: root?.dataset.explorerFolderWrite === "true", hasDuplicate: false,
-  };
-  try { return { ...fallback, ...JSON.parse(root?.dataset.explorerCaps ?? "{}"), noteCount }; }
+type Entry = Exclude<PopItem, "-"> & {
+  id: string; shortcut?: string;
+  /** An entry of the Explorer's, which tests and its own handler name so. */
+  explorer?: boolean;
+};
+type Menu = {
+  x: number; y: number;
+  groups: Entry[][];
+  /** Named on the phone, where the menu is a sheet; text keeps the small menu there too. */
+  title?: string;
+  sheet: boolean;
+  /** Where it is drawn: over an open dialog, or over the page. */
+  into: Element;
+  /** What had the focus: it has it again before an entry runs. */
+  focus: HTMLElement | null;
+  /** Text selected in the note under the pointer; null outside a note's text. */
+  selection: string | null;
+};
+
+const ICONS: Record<string, IconName | undefined> = {
+  open: "file", openBeside: "panel", openLink: "link", openLinkBeside: "panel", rename: "type", copyPath: "link", copyLink: "link", delete: "trash",
+  newNoteHere: "file", newNote: "file", newFolderHere: "folder", newFolder: "folder", newDrawing: "drawing", close: "x", reveal: "folder",
+};
+const CONTROLS = "button, summary, label, select, option, a, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [role='slider'], [role='separator'], input[type='checkbox'], input[type='radio'], input[type='range'], input[type='color'], input[type='file']";
+
+const explorerRoot = () => document.querySelector<HTMLElement>("[data-explorer-caps]");
+const copy = (text: string) => () => {
+  void navigator.clipboard?.writeText(text).catch(() => appMenu.current?.say(t("common.copyFailed", "The clipboard could not be written.")));
+};
+const send = (name: string, detail?: object) => () => { window.dispatchEvent(new CustomEvent(name, { detail })); };
+
+function explorerCaps(noteCount: number | null): ExplorerMenuCaps {
+  const fallback: ExplorerMenuCaps = { canWrite: false, hasDrawing: false, hasBeside: false, noteCount, hasFolderWrite: false, hasRename: false, hasTrash: false };
+  try { return { ...fallback, ...JSON.parse(explorerRoot()?.dataset.explorerCaps ?? "{}"), noteCount }; }
   catch { return fallback; }
 }
 
-function tabCapsFrom(root: HTMLElement | null, tab: TabTarget): TabMenuCaps {
-  const caps = capsFrom(root, 0);
-  return {
-    canWrite: caps.canWrite,
-    hasRename: caps.canWrite,
-    hasTrash: caps.canWrite,
-    // Tabs have no pin state today: hide an action that truly does not apply.
-    hasPin: false,
-    othersCount: Math.max(0, tab.total - 1),
-    rightCount: Math.max(0, tab.total - tab.index - 1),
-  };
-}
-
-/** Selecting the row is the Explorer's own path: clicking the row sets its
- *  selection and the open note expands its ancestors. Nothing is written. */
-function revealInExplorer(path: string) {
+/** The file's row in the Explorer, where it can be seen. */
+const explorerRow = (path: string) => {
   const row = document.querySelector<HTMLElement>(`[data-explorer-note="${CSS.escape(path)}"]`);
-  if (row) {
-    row.scrollIntoView({ block: "nearest" });
-    row.click();
-    return;
-  }
-  window.dispatchEvent(new CustomEvent("pkm-explorer-command", {
-    detail: { command: "open", path },
-  }));
+  return row?.offsetParent ? row : null;
+};
+/** Clicking the row is the Explorer's own way to select it; opening the file opens its folders. */
+function reveal(path: string) {
+  const row = explorerRow(path);
+  if (!row) { send("pkm-explorer-command", { command: "open", path })(); return; }
+  row.scrollIntoView({ block: "nearest" });
+  row.click();
 }
 
-const SHEET_ICONS: Record<string, IconName | undefined> = {
-  open: "file", openLink: "link", rename: "type", duplicate: "file", copyPath: "link", copyLink: "link", delete: "trash", newNoteHere: "file", newNote: "file",
-  newFolderHere: "folder", embed: "file", card: "panel", newFolder: "folder", newDrawing: "drawing", close: "x", reveal: "folder",
+function of(items: ExplorerMenuItem[], run: (id: string) => () => void, explorer = false): Entry[] {
+  return items.map((item) => ({ ...item, icon: ICONS[item.id], danger: item.id === "delete", explorer, run: run(item.id) }));
+}
+/** A bar's or a page's own list, split where it has its lines. */
+function groupsOf(items: PopItem[]): Entry[][] {
+  const groups: Entry[][] = [[]];
+  for (const item of items) {
+    if (item === "-") groups.push([]);
+    else if (!item.disabled) groups[groups.length - 1].push({ ...item, id: item.id ?? item.label });
+  }
+  return groups.filter((group) => group.length > 0);
+}
+
+const fieldOf = (target: Element) => {
+  const field = target.closest<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
+  return field && !field.matches(CONTROLS) ? field : null;
 };
+const selectedIn = (field: HTMLInputElement | HTMLTextAreaElement) => {
+  // A number or a date field has no selection to read.
+  try { return field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0); } catch { return ""; }
+};
+const command = (name: string) => () => { document.execCommand(name); };
 
-/** The app's own right-click menu, so the webview never shows a browser menu.
- *  Explorer rows, tabs and links add their entries; other targets keep the
- *  editing entries. */
+function textGroups(target: Element): { groups: Entry[][]; selection: string | null } | null {
+  const field = fieldOf(target);
+  if (field) {
+    if (field.disabled) return { groups: [], selection: null };
+    const selected = selectedIn(field);
+    const here = document.activeElement === field;
+    return {
+      groups: textMenuGroups({ pastes: canPaste(), editable: !field.readOnly, selected: selected !== "", readable: field.type !== "password", hasText: field.value !== "",
+        canUndo: here && !field.readOnly && document.queryCommandEnabled("undo"), canRedo: here && !field.readOnly && document.queryCommandEnabled("redo") })
+        .map((group) => of(group, (id) => id === "paste" ? () => void pasteInto(field) : id === "selectAll" ? () => { field.focus(); field.select(); } : command(id))),
+      selection: field.matches("[data-markdown-source]") ? selected : null,
+    };
+  }
+  const page = target.closest<HTMLElement>(".ProseMirror");
+  const chosen = window.getSelection();
+  const words = chosen && !chosen.isCollapsed ? chosen.toString() : "";
+  const text = page && spokenFor(textMenus, page)?.();
+  if (page && text) {
+    const editable = text.canWrite && page.isContentEditable;
+    const selected = words !== "" && page.contains(chosen!.anchorNode);
+    const groups = textMenuGroups({ pastes: canPaste(), editable, selected, readable: true, canUndo: !!text.undo, canRedo: !!text.redo, hasText: !!page.textContent })
+      .map((group) => of(group, (id) => id === "undo" ? text.undo! : id === "redo" ? text.redo! : id === "paste" ? () => void pasteInto(page)
+        : id === "selectAll" ? editable ? text.selectAll : () => chosen?.selectAllChildren(page) : command(id)));
+    if (editable && selected) groups.push([
+      { id: "format", icon: "type", label: t("menu.format", "Format"), items: ([
+        ["strong", "bold", t("format.bold", "Bold")], ["em", "italic", t("format.italic", "Italic")], ["del", "strike", t("format.strike", "Strikethrough")],
+        ["mark", "highlighter", t("format.highlight", "Highlight")], ["code", "code", t("format.inlineCode", "Inline code")],
+      ] as const).map(([name, icon, label]) => ({ id: name, icon, label, checked: text.active.includes(name), run: () => text.mark(name) })) },
+      ...(text.comment ? [{ id: "comment", icon: "comment" as const, label: t("comments.onSelection", "Comment on selection"), run: text.comment }] : []),
+    ]);
+    return { groups, selection: selected ? words : "" };
+  }
+  // Words of the app itself, or of an answer: they can be copied when they are selected.
+  if (words && chosen!.getRangeAt(0).intersectsNode(target)) return { groups: [of([{ id: "copy", label: t("common.copy", "Copy") }], command)], selection: null };
+  return null;
+}
+
+/** What the menu says about the place under the pointer; null where there is nothing to say. */
+function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "selection"> | null {
+  const sheet = !!document.querySelector(".phone-shell");
+  const chosen = window.getSelection();
+  const copySelected: Entry[][] = chosen && !chosen.isCollapsed && chosen.getRangeAt(0).intersectsNode(target)
+    ? [of([{ id: "copy", label: t("common.copy", "Copy") }], command)] : [];
+
+  const tab = target.closest<HTMLElement>("[data-workspace-tab]");
+  if (tab) {
+    const id = tab.dataset.workspaceTab ?? "", path = tab.dataset.tabPath ?? "";
+    const { rename, remove } = appMenu.current?.tab({ id, path }) ?? {};
+    const explorer = explorerRoot();
+    const items = tabMenuItems(path ? "document" : "view", {
+      hasRename: !!rename, hasTrash: !!remove, hasReveal: !!explorer,
+      othersCount: Math.max(0, Number(tab.dataset.tabTotal ?? 1) - 1),
+      rightCount: Math.max(0, Number(tab.dataset.tabTotal ?? 1) - Number(tab.dataset.tabIndex ?? 0) - 1),
+    });
+    return { title: path || tab.textContent?.trim() || undefined, sheet, selection: null, groups: [of(items, (entry) => {
+      if (entry === "copyPath") return copy(path);
+      if (entry === "reveal") return () => reveal(path);
+      // In the tree where the row can be seen; else in the note's own dialog.
+      if (entry === "rename") return explorerRow(path) ? send("pkm-explorer-command", { command: entry, path }) : rename!;
+      if (entry === "delete") return explorer ? send("pkm-explorer-command", { command: entry, path }) : remove!;
+      return send("pkm-tab-command", { command: entry, id, path });
+    })] };
+  }
+
+  const link = target.closest<HTMLElement>("[data-menu-link], a[href], button.wikilink, button.base-wikilink");
+  if (link && !link.closest("[data-explorer-note]")) {
+    const external = link.matches("a[href]") && !link.dataset.menuLink;
+    const address = link.dataset.menuLink ?? (external ? link.getAttribute("href") : link.getAttribute("title")) ?? "";
+    const beside = appMenu.current?.openLinkBeside;
+    const shapes = (linkShapes.get(link)?.() ?? []).filter((item) => !item.checked).map((item) => ({ ...item, checked: undefined }));
+    if (address) return { title: address, sheet, selection: null, groups: [
+      of(linkMenuItems(external ? "external" : "internal", !!beside && !sheet), (id) => id === "openLink" ? () => link.click()
+        : id === "openLinkBeside" ? () => beside!(address) : copy(address)),
+      ...groupsOf(shapes), ...copySelected,
+    ] };
+  }
+
+  const row = target.closest<HTMLElement>("[data-explorer-note], [data-explorer-folder], [data-explorer-empty]");
+  if (row) {
+    const { explorerNote: note, explorerFolder: folder } = row.dataset;
+    const known = folder === undefined || row.dataset.noteCount === undefined ? NaN : Number(row.dataset.noteCount);
+    const path = note ?? folder ?? "";
+    const items = explorerMenuItems(note !== undefined ? "note" : folder !== undefined ? "folder" : "empty", explorerCaps(Number.isFinite(known) ? known : null))
+      .filter((item) => note === undefined || (item.id === "openBeside" ? !sheet && /\.md$/i.test(path)
+        : item.id === "rename" ? canRename(path) : item.id !== "delete" || canTrash(path)));
+    const undo = explorerRoot()?.dataset.explorerUndoLabel;
+    const groups = [of(items, (id) => send("pkm-explorer-command", { command: id, path }), true),
+      ...(undo ? [[{ id: "explorerUndo", icon: "undo" as const, label: undo, run: send("pkm-explorer-undo") }]] : [])];
+    if (path || items.length || undo) return { title: path || undefined, sheet, selection: null, groups };
+  }
+
+  const file = target.closest<HTMLElement>("[data-open-path]");
+  if (file) {
+    const path = file.dataset.openPath!;
+    const beside = !sheet && /\.md$/i.test(path) ? appMenu.current?.openBeside : undefined;
+    return { title: path, sheet, selection: null, groups: [of([
+      { id: "open", label: t("common.open", "Open") },
+      ...(beside ? [{ id: "openBeside", label: t("explorer.openBeside", "Open beside") }] : []),
+      { id: "copyPath", label: t("common.copyPath", "Copy path") },
+      ...(explorerRoot() ? [{ id: "reveal", label: t("tab.reveal", "Reveal in Explorer") }] : []),
+    ], (id) => id === "open" ? () => file.click() : id === "openBeside" ? () => beside!(path) : id === "reveal" ? () => reveal(path) : copy(path))] };
+  }
+
+  const field = fieldOf(target);
+  if (!field) {
+    const picture = target.closest<HTMLImageElement>("img");
+    const embed = spokenFor(embedMenus, target);
+    // A table or a note shown in the note is text too: words selected in it can be copied.
+    if (embed || picture) return { title: picture?.dataset.name || picture?.alt || undefined, sheet, selection: null, groups: [
+      ...(picture && copyPicture.can(picture) ? [[{ id: "copyImage", icon: "image" as const, label: t("menu.copyImage", "Copy image"),
+        run: () => { copyPicture(picture).catch(() => appMenu.current?.say(t("menu.copyImageFailed", "The image could not be copied."))); } }]] : []),
+      ...copySelected, ...groupsOf(embed?.() ?? []),
+    ] };
+    if (target.closest(CONTROLS)) return null;
+  }
+
+  const text = textGroups(target);
+  if (text) return { ...text, sheet: false };
+  // A dialog or the settings are not an empty place of the vault.
+  if (target.closest("dialog, [popover], [role='dialog'], .settings, .app-context-menu, .pop-menu, .phone-sheet-layer")) return null;
+  const empty = appMenu.current?.empty();
+  return empty ? { sheet, selection: null, groups: groupsOf(empty) } : null;
+}
+
 export function AppContextMenu({ agent }: { agent?: AgentProps } = {}) {
-  const [at, setAt] = useState<At | null>(null);
+  const [menu, setMenu] = useState<Menu | null>(null);
   const [placement, setPlacement] = useState<MenuPlacement | null>(null);
-  /** Counts how often its skills were shown or hidden, to measure it again. */
+  /** Counts how often a part of it was opened or closed, to measure it again. */
   const [grown, setGrown] = useState(0);
-  const menu = useRef<HTMLDivElement>(null);
-  const row = useRef<HTMLElement | null>(null);
-  const explorer = useRef<ExplorerRow | null>(null);
-  const tab = useRef<TabTarget | null>(null);
-  const link = useRef<LinkTarget | null>(null);
-  // Editing Undo means text inside an editor and a named Explorer action
-  // everywhere else; the right-click target decides which one this menu is.
-  const editorFocus = useRef(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
   const openedAt = useRef(0);
-  /** Text selected in the note under the pointer; null outside a note. */
-  const selected = useRef<string | null>(null);
+  const close = () => { setMenu(null); setOpenId(null); };
 
-  // Measure the menu's natural size once per open, before paint, then place it
-  // inside the viewport and above the phone dock. scrollHeight keeps a capped
-  // menu from shrinking the measurement on the next open. The scroll listener
-  // below must ignore scrolling inside the menu itself.
+  // Measure the menu's natural size before paint, then place it inside the
+  // viewport and above the phone dock. scrollHeight keeps a capped menu from
+  // shrinking the measurement.
   useLayoutEffect(() => {
-    if (!at) { setPlacement(null); return; }
-    const rect = menu.current?.getBoundingClientRect();
-    const dock = document.querySelector<HTMLElement>(".phone-dock");
-    const dockRect = dock?.getBoundingClientRect();
-    const inset = dockRect && dockRect.height > 0 && dockRect.top < window.innerHeight
-      ? Math.max(0, window.innerHeight - dockRect.top) + 8 : 0;
-    setPlacement(menuPlacement(at,
-      { width: window.innerWidth, height: window.innerHeight },
-      { width: rect?.width ?? 240, height: Math.max(rect?.height ?? 520, menu.current ? menu.current.scrollHeight + menu.current.offsetHeight - menu.current.clientHeight : 0) }, inset));
-  }, [at, grown]);
+    if (!menu) { setPlacement(null); return; }
+    const element = box.current;
+    const dock = document.querySelector<HTMLElement>(".phone-dock")?.getBoundingClientRect();
+    const inset = dock && dock.height > 0 && dock.top < window.innerHeight ? Math.max(0, window.innerHeight - dock.top) + 8 : 0;
+    const rect = element?.getBoundingClientRect();
+    setPlacement(menuPlacement(menu, { width: window.innerWidth, height: window.innerHeight },
+      { width: rect?.width ?? 240, height: Math.max(rect?.height ?? 520, element ? element.scrollHeight + element.offsetHeight - element.clientHeight : 0) }, inset));
+  }, [menu, grown, openId]);
 
   useEffect(() => {
     const show = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest("dialog") && !target.closest("[data-native-menu]")) return;
-      // A touch drag suppresses the browser's own long-press context menu;
-      // the gesture opens this menu itself on release in place.
-      const explorerRoot = target?.closest<HTMLElement>("[data-explorer-caps]");
-      // Still prevent the browser menu: returning alone leaves Android's own
-      // long-press menu on screen under our drag/gesture menu.
-      // During the hold the browser's own long-press menu must not appear;
-      // after release our synthetic menu and a later native copy are the same
-      // menu, so no time-based suppression is needed.
-      if (explorerRoot?.dataset.touchDrag === "active") { event.preventDefault(); return; }
-      editorFocus.current = !!target?.closest('.ProseMirror, [contenteditable="true"], [contenteditable=""], textarea, input, select, .doc-scroll');
+      // A part with its own menu has answered.
+      if (event.defaultPrevented) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      // Never the browser's or the system's own menu.
       event.preventDefault();
-      row.current = target?.closest<HTMLElement>("[data-open-path]") ?? null;
-      const note = target?.closest<HTMLElement>("[data-explorer-note]");
-      const folder = target?.closest<HTMLElement>("[data-explorer-folder]");
-      const empty = target?.closest<HTMLElement>("[data-explorer-empty]");
-      explorer.current = note ? { kind: "note", path: note.dataset.explorerNote ?? "" }
-        : folder ? { kind: "folder", path: folder.dataset.explorerFolder ?? "" }
-          : empty ? { kind: "empty", path: "" } : null;
-      const tabEl = target?.closest<HTMLElement>("[data-workspace-tab]");
-      tab.current = tabEl ? {
-        id: tabEl.dataset.workspaceTab ?? "",
-        path: tabEl.dataset.tabPath ?? "",
-        kind: tabEl.dataset.tabPath ? "document" : "view",
-        total: Number(tabEl.dataset.tabTotal ?? 1),
-        index: Number(tabEl.dataset.tabIndex ?? 0),
-      } : null;
-      const linkEl = target?.closest<HTMLElement>("[data-menu-link], a[href], button.wikilink, button.base-wikilink");
-      const linkTarget = linkEl?.dataset.menuLink ?? linkEl?.getAttribute("title") ?? linkEl?.getAttribute("href") ?? "";
-      link.current = linkEl && linkTarget ? { target: linkTarget, element: linkEl } : null;
+      // While a row is dragged by touch; the gesture opens the menu itself when it is let go in place.
+      if (target.closest<HTMLElement>("[data-explorer-caps]")?.dataset.touchDrag === "active") return;
+      if (box.current?.contains(target)) return;
+      const found = menuFor(target);
+      setOpenId(null);
+      if (!found || !found.groups.some((group) => group.length)) { setMenu(null); return; }
       openedAt.current = performance.now();
-      const field = target?.closest("textarea");
-      const inNote = !!target?.closest(".ProseMirror, textarea[data-markdown-source]");
-      selected.current = !inNote ? null : field ? field.value.slice(field.selectionStart, field.selectionEnd) : window.getSelection()?.toString() ?? "";
-      setAt({ x: event.clientX, y: event.clientY });
+      let { clientX: x, clientY: y } = event;
+      if (!x && !y) { const at = target.getBoundingClientRect(); [x, y] = [at.left + 8, Math.min(at.bottom, window.innerHeight - 8)]; }
+      const into = target.closest("dialog[open], [popover]:popover-open") ?? document.body;
+      const active = document.activeElement;
+      setMenu({ ...found, sheet: found.sheet && into === document.body, x, y, into,
+        focus: active instanceof HTMLElement && active !== document.body ? active : null });
     };
-    const close = (event: Event) => {
-      if (event instanceof PointerEvent && menu.current?.contains(event.target as Node)) return;
-      if (event.type === "scroll" && menu.current?.contains(event.target as Node)) return;
+    const away = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && box.current?.contains(target)) return;
       // The phone's sheet closes itself: outside tap, swipe, back.
-      if ((event.target as HTMLElement | null)?.closest?.(".phone-sheet-layer")) return;
+      if (target instanceof Element && target.closest(".phone-sheet-layer")) return;
       // Focusing a right-clicked row near the panel's edge scrolls it into
       // view just after the menu opens; that scroll must not close the menu.
       if (event.type === "scroll" && !scrollClosesMenu(openedAt.current, performance.now())) return;
-      setAt(null);
+      setMenu(null);
     };
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setAt(null); };
+    openMenu.current = show;
     window.addEventListener("contextmenu", show);
-    window.addEventListener("pointerdown", close, true);
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
-    window.addEventListener("keydown", key);
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("scroll", away, true);
+    window.addEventListener("resize", away);
     return () => {
+      openMenu.current = null;
       window.removeEventListener("contextmenu", show);
-      window.removeEventListener("pointerdown", close, true);
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
-      window.removeEventListener("keydown", key);
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("scroll", away, true);
+      window.removeEventListener("resize", away);
     };
   }, []);
 
-  if (!at) return null;
-  const run = (command: "undo" | "redo" | "cut" | "copy" | "paste" | "selectAll") => {
-    const selection = window.getSelection();
-    try {
-      if (command === "selectAll") {
-        const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
-        if (active && typeof active.select === "function") active.select();
-        else if (selection) {
-          const range = document.createRange();
-          range.selectNodeContents(document.activeElement ?? document.body);
-          selection.removeAllRanges();
-          selection.addRange(range);
-        }
-      } else if (command === "paste") {
-        void navigator.clipboard?.readText().then((text) => {
-          const field = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
-          if (field && typeof field.setRangeText === "function") {
-            field.setRangeText(text, field.selectionStart ?? field.value.length, field.selectionEnd ?? field.value.length, "end");
-          } else {
-            document.execCommand("insertText", false, text);
-          }
-        }, () => { /* Clipboard permission refused. */ });
-      } else {
-        document.execCommand(command);
-      }
-    } catch { /* The webview may refuse clipboard commands. */ }
-    setAt(null);
+  // The focus stays in the text, so its selection does; the first arrow key takes it into the menu.
+  const small = !!menu && !menu.sheet;
+  const focus = menu?.focus;
+  const shown = !!menu;
+  useEffect(() => {
+    if (!shown || small) return;
+    // The sheet takes Escape itself only while it has the focus.
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setMenu(null); };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [shown, small]);
+  useEffect(() => {
+    if (!small) return;
+    const key = (event: KeyboardEvent) => {
+      const rows = Array.from(box.current?.querySelectorAll<HTMLElement>("button") ?? []);
+      const at = rows.indexOf(document.activeElement as HTMLElement);
+      if (event.key === "Escape" || event.key === "Tab") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (at >= 0) focus?.focus({ preventScroll: true });
+        setMenu(null);
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const next = event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1
+          : event.key === "ArrowDown" ? (at + 1) % rows.length : at <= 0 ? rows.length - 1 : at - 1;
+        rows[next]?.focus();
+      } else if (at < 0 && !["Shift", "Control", "Alt", "Meta"].includes(event.key)) setMenu(null);
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [small, focus]);
+
+  if (!menu) return null;
+  const choose = (run?: () => void) => {
+    close();
+    if (menu.focus?.isConnected && document.activeElement !== menu.focus) menu.focus.focus({ preventScroll: true });
+    run?.();
   };
-  const place = placement ?? menuPlacement(at,
-    { width: window.innerWidth, height: window.innerHeight }, { width: 240, height: 520 });
-  const path = row.current?.dataset.openPath;
-  const target = explorer.current;
-  const root = target ? document.querySelector<HTMLElement>("[data-explorer-caps]") : null;
-  const known = target?.kind === "folder"
-    ? Array.from(document.querySelectorAll<HTMLElement>("[data-explorer-folder]"))
-      .find((element) => element.dataset.explorerFolder === target.path)?.dataset.noteCount
-    : undefined;
-  const count = known === undefined ? null : Number(known);
-  const clickedTab = tab.current;
-  const clickedLink = link.current;
-  const shapes = (clickedLink && linkShapes.get(clickedLink.element)?.().filter((item) => !item.checked)) || [];
-  const entries: ExplorerMenuItem[] = clickedTab ? tabMenuItems(clickedTab.kind, tabCapsFrom(
-    document.querySelector<HTMLElement>("[data-explorer-caps]"), clickedTab))
-    : clickedLink ? [...linkMenuItems(), ...shapes.map(({ id, label }) => ({ id: id!, label, disabled: false }))]
-      : target ? explorerMenuItems(target.kind, capsFrom(root, Number.isFinite(count) ? count : null)) : [];
-  const runEntry = (command: string) => {
-    if (clickedTab) {
-      if (command === "copyPath") void navigator.clipboard?.writeText(clickedTab.path);
-      else if (command === "reveal") revealInExplorer(clickedTab.path);
-      else if (command === "rename" || command === "delete") {
-        window.dispatchEvent(new CustomEvent("pkm-explorer-command", {
-          detail: { command, path: clickedTab.path },
-        }));
-      } else {
-        window.dispatchEvent(new CustomEvent("pkm-tab-command", {
-          detail: { command, id: clickedTab.id, path: clickedTab.path },
-        }));
-      }
-    } else if (clickedLink) {
-      const shape = shapes.find(({ id }) => id === command);
-      if (shape) shape.run!();
-      else if (command === "openLink") clickedLink.element.click();
-      else if (command === "openLinkBeside") {
-        window.dispatchEvent(new CustomEvent("pkm-menu-link-command", {
-          detail: { command, target: clickedLink.target },
-        }));
-      } else if (command === "copyLink") void navigator.clipboard?.writeText(clickedLink.target);
-    } else if (target) {
-      window.dispatchEvent(new CustomEvent("pkm-explorer-command", {
-        detail: { command, path: target.path ?? "" },
-      }));
-    }
-    setAt(null);
-  };
-  // On the phone a row's actions are a bottom sheet named after the row; text keeps the small menu.
-  if (document.querySelector(".phone-shell") && (entries.length > 0 || path)) {
-    const of = target?.path || clickedTab?.path || clickedLink?.target || path || "";
-    const undo = target ? document.querySelector<HTMLElement>("[data-explorer-caps]")?.dataset.explorerUndoLabel : "";
-    const items: SheetItem[] = [
-      ...entries.map((entry): SheetItem => ({ id: entry.id, label: entry.label, icon: SHEET_ICONS[entry.id], hint: entry.hint, disabled: entry.disabled,
-        danger: entry.id === "delete", onSelect: () => runEntry(entry.id) })),
-      ...(!entries.length && path ? [
-        { id: "open", label: t("common.open", "Open"), icon: "file" as const, onSelect: () => { row.current?.click(); setAt(null); } },
-        { id: "copyPath", label: t("common.copyPath", "Copy path"), icon: "link" as const, onSelect: () => { void navigator.clipboard?.writeText(path); setAt(null); } },
-      ] : []),
-      ...(undo ? [{ id: "explorerUndo", label: undo, icon: "undo" as const, onSelect: () => { window.dispatchEvent(new CustomEvent("pkm-explorer-undo")); setAt(null); } }] : []),
-    ].filter((item) => !(item.id === "openBeside" || item.id === "openLinkBeside"));
-    return <SheetMenu title={of ? noteLabel(of) : undefined} label={t("common.contextMenu", "Context menu")} items={items} onClose={() => setAt(null)} />;
+  const label = t("common.contextMenu", "Context menu");
+  if (menu.sheet) {
+    const items = menu.groups.flat().flatMap((entry) => entry.items ? groupsOf(entry.items).flat() : [entry]);
+    return <SheetMenu title={menu.title ? noteLabel(menu.title) : undefined} label={label} onClose={close}
+      items={items.map((entry): SheetItem => ({ id: entry.id, label: entry.label, icon: entry.icon ?? ICONS[entry.id], checked: entry.checked, danger: entry.danger, onSelect: () => choose(entry.run) }))} />;
   }
+  const place = placement ?? menuPlacement(menu, { width: window.innerWidth, height: window.innerHeight }, { width: 240, height: 520 });
+  const button = (entry: Entry) => <Fragment key={entry.id}>
+    <button type="button" role={entry.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={entry.checked} aria-label={entry.label}
+      data-menu-command={entry.id} data-explorer-command={entry.explorer ? entry.id : undefined} aria-keyshortcuts={entry.shortcut}
+      aria-haspopup={entry.items && "menu"} aria-expanded={entry.items && openId === entry.id} className={entry.danger ? "danger" : undefined}
+      onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
+      onClick={() => entry.items ? setOpenId(openId === entry.id ? null : entry.id) : choose(entry.run)}>
+      <span className="menu-entry-label"><span>{entry.label}</span>
+        {entry.shortcut && <kbd className="menu-shortcut">{entry.shortcut}</kbd>}
+        {entry.checked && <Icon name="check" />}
+        {entry.items && <Icon name="chevron" className={openId === entry.id ? "menu-open" : ""} />}</span>
+    </button>
+    {entry.items && openId === entry.id && <div role="group" className="menu-nested" aria-label={entry.label}>{groupsOf(entry.items).flat().map(button)}</div>}
+  </Fragment>;
   return createPortal(
-    <div ref={menu} className="app-context-menu" role="menu" aria-label={t("common.contextMenu", "Context menu")}
+    <div ref={box} className="app-context-menu" role="menu" aria-label={label}
       style={{ left: place.left, top: place.top, maxHeight: place.maxHeight, overflowY: "auto" }}
       onContextMenu={(event) => event.preventDefault()}>
-      {entries.length > 0 && <>
-        {entries.map((entry) => <button key={entry.id} type="button" role="menuitem"
-          data-menu-command={entry.id} data-explorer-command={clickedTab ? undefined : entry.id}
-          aria-label={entry.label} aria-keyshortcuts={entry.shortcut}
-          disabled={entry.disabled}
-          style={entry.hint ? { flexDirection: "column", alignItems: "flex-start", gap: 2,
-            height: "auto", minHeight: "var(--control-height)", paddingBlock: 4 } : undefined}
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => runEntry(entry.id)}>
-          <span className="menu-entry-label"><span>{entry.label}</span>
-            {entry.shortcut && <kbd className="menu-shortcut">{entry.shortcut}</kbd>}</span>
-          {entry.hint && <small className="menu-hint"
-            style={{ display: "block", opacity: 0.75, fontSize: 11, lineHeight: 1.2, whiteSpace: "normal" }}>{entry.hint}</small>}</button>)}
-      </>}
-      {path && !target && !clickedTab && !clickedLink && <>
-        <button type="button" role="menuitem" aria-label={t("common.open", "Open")}
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => { row.current?.click(); setAt(null); }}>{t("common.open", "Open")}</button>
-        <button type="button" role="menuitem" aria-label={t("common.copyPath", "Copy path")}
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => { void navigator.clipboard?.writeText(path); setAt(null); }}>{t("common.copyPath", "Copy path")}</button>
-      </>}
-      <span className="menu-divider" role="separator" data-menu-divider="app-editing" />
-      {editingMenuGroups({
-        undoLabel: editorFocus.current ? "" : document.querySelector<HTMLElement>("[data-explorer-caps]")?.dataset.explorerUndoLabel ?? "",
-        editorFocus: editorFocus.current,
-      }).map((group, index) => <Fragment key={index}>
-        {index > 0 && <span className="menu-divider" role="separator" data-menu-divider="undo-cut" />}
-        {group.map((row) => <button key={row.id} type="button" role="menuitem"
-          data-menu-command={row.id} aria-label={row.label}
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            if (row.id === "explorerUndo") {
-              window.dispatchEvent(new CustomEvent("pkm-explorer-undo"));
-            } else {
-              run(row.id as Parameters<typeof run>[0]);
-            }
-            setAt(null);
-          }}>{row.label}</button>)}
+      {menu.groups.map((group, index) => <Fragment key={index}>
+        {index > 0 && <span className="menu-divider" role="separator" data-menu-divider="" />}
+        {group.map(button)}
       </Fragment>)}
-      {agent && selected.current !== null && /\.md$/i.test(agent.notePath ?? "") && <SkillRows agent={agent} selection={selected.current} onGrow={() => setGrown((count) => count + 1)} onClose={() => setAt(null)} />}
+      {agent && menu.selection !== null && /\.md$/i.test(agent.notePath ?? "") && <SkillRows agent={agent} selection={menu.selection} onGrow={() => setGrown((count) => count + 1)} onClose={close} />}
     </div>,
-    document.body,
+    menu.into,
   );
 }
 

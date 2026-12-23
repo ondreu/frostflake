@@ -83,6 +83,8 @@ rest1() {
   node scripts/web_drawings_probe.mjs "$@"
   node scripts/web_drawings_probe.mjs --store indexeddb "$@"
   node scripts/web_tasks_probe.mjs
+  # Panels, focus rings, menus, dropdowns, dates, About, the day strip and the start.
+  node scripts/web_shell_menus_probe.mjs
   node scripts/web_long_note_probe.mjs
   node scripts/web_large_search_probe.mjs
   node scripts/web_search_probe.mjs "$@"
