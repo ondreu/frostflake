@@ -29,6 +29,19 @@ change: every write goes through the path it used before.
 | Missing file | says so in words | | Edit link | |
 | Note, Base | thin line and name; a long note starts folded | the name opens it | | |
 
+**Link, content, card** (asked for on December 23; the card's syntax is a proposal of that change). Every embed's dots, and the menu of
+every wiki link (right click, long press), offer the other two forms:
+
+| | Written as |
+| --- | --- |
+| Link | `[[Note]]`, `[[Note\|words]]` |
+| Content | `![[Note]]` |
+| Card | `![[Note\|card]]`, `![[Note\|card: words]]` |
+
+A card shows the name and the first words. Other apps read the part after `|`
+as the embed's words and show the note's content. Only that link's own text
+changes.
+
 **Markdown table.** Tab goes to the next cell and from the last one into a new
 row, as Enter already did. The handle above a column and beside a row moves it
 by dragging and opens the menu by a click; a right click, or Shift+F10 in a
@@ -67,7 +80,9 @@ comes near), so it looks the same in every browser. `#page=3` starts there.
   `crates/pkm-syntax/src/unit.rs`). So an image with its own words in that form
   offers no size, rather than losing the words or the picture. `![words](file.png)`
   has room for both.
-- "Show as a link" is taken back with Undo or in the source.
+- A size does not survive becoming a link or a card.
+- A picture written `![words](a.png)` can become a link, but not go back or
+  become a card from there; Undo takes it back.
 - No alignment or text wrapping around images: Markdown has no form for it.
 
 - The link index still reads `![[file.png\|300]]` in a cell as a link to

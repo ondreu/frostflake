@@ -4,6 +4,7 @@
 // browser's own storage only. Every case also checks the stored bytes.
 //   PROBE_DIST      another build to try (a case must fail on one without its fix)
 //   PROBE_CASE      only the cases whose name has one of these texts, parted by commas
+//   PROBE_THEME, PROBE_DESKTOP, PROBE_PHONE, PROBE_DENSITY  "dark", "1280x720", "360x800", "compact"
 //   PROBE_EVIDENCE  where the pictures go
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -17,6 +18,7 @@ const wanted = cases.filter(({ name }) => (process.env.PROBE_CASE ?? "").split("
 assert.ok(wanted.length, "no case has that name");
 const server = await serve();
 const browser = await browserType().launch();
+const size = (text) => { if (!text) return undefined; const [width, height] = text.split("x").map(Number); return { width, height }; };
 const failed = [];
 let next = 0;
 
@@ -25,7 +27,8 @@ async function worker() {
     const { name, phone = false, notes, theme, run } = wanted[index];
     let rig;
     try {
-      rig = await Rig.open(browser, server.url, notes, { phone, theme, scale: process.env.PROBE_SCALE ? Number(process.env.PROBE_SCALE) : 1 });
+      rig = await Rig.open(browser, server.url, notes, { phone, theme: theme ?? process.env.PROBE_THEME, density: process.env.PROBE_DENSITY,
+        viewport: size(phone ? process.env.PROBE_PHONE : process.env.PROBE_DESKTOP), scale: process.env.PROBE_SCALE ? Number(process.env.PROBE_SCALE) : 1 });
       rig.shot = (label) => rig.page.screenshot({ path: join(evidence, `${label}.png`) });
       await run(rig);
       assert.deepEqual(rig.errors, [], "no page errors");
