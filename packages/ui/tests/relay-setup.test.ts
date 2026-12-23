@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { linkCommand, relayCaddySite, relayCompose, relayComposeBesideServer, relayDomain, relayLine, startCommand } from "../src/relay-setup.ts";
+import { linkCommand, relayCaddySite, relayCompose, relayComposeBesideServer, relayDomain, relayLine, startCommand, PUBLIC_RELAY } from "../src/relay-setup.ts";
 
 const deployed = (name: string) => readFileSync(new URL(`../../../deploy/relay/${name}`, import.meta.url), "utf8");
 const withoutHeader = (text: string) => text.slice(text.indexOf("name: "));
@@ -28,5 +28,6 @@ test("each state of the relay says what to do", () => {
   assert.deepEqual(relayLine({ host, state: "connected" }), { tone: "ok", text: "Connected to relay.example.com" });
   assert.equal(relayLine({ host, state: "connecting" }).tone, "busy");
   for (const state of ["refused", "unreachable", "failed"] as const) assert.equal(relayLine({ host, state }).tone, "trouble");
+  assert.doesNotMatch(relayLine({ host: PUBLIC_RELAY, state: "refused" }).text, /link|Print/, "the shared relay has no link");
   assert.match(relayLine({ host: null, state: "failed" }).text, /cannot be read/);
 });

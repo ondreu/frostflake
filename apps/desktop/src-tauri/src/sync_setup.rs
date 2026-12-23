@@ -24,7 +24,7 @@ use pkm_mesh_iroh::{Node, Relay, check_relay};
 use pkm_mesh_native::{
     config::MeshConfig,
     internet::{Internet, RelayState},
-    relay::RelayLink,
+    relay::{PUBLIC_HOST, RelayLink},
     service::{MeshService, RemoveError},
     setup::{self, JoinError, KitDraft, PairingHost, PairingStatus},
     state::MeshState,
@@ -1568,6 +1568,13 @@ pub async fn mesh_set_relay(
             .map_err(|error| not_started(format!("{error:?}")))?
         {
             RelayState::Connected => {}
+            state if link.host() == PUBLIC_HOST => {
+                log_line!("pkm-desktop: mesh: the public relay: {state:?}");
+                return Err(failed(
+                    "relay_unreachable",
+                    "The Frostflake relay does not answer or is full right now. Check the connection, or try again later.",
+                ));
+            }
             RelayState::Refused => {
                 return Err(failed(
                     "relay_refused",
