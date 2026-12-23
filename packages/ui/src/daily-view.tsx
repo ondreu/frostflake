@@ -344,10 +344,6 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host, dailySettingsKey(settings), rulesVersion]);
 
-  // Jump to an exact day (a precise alternative to the strip).
-  const [jump, setJump] = useState("");
-  const [jumpError, setJumpError] = useState("");
-
   // An external vault's own daily convention, offered before the day is
   // opened: under either convention a missing note would be created, so
   // nothing opens (and nothing is created) until the user picks one.
@@ -383,22 +379,17 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
   return (
     <section className="daily-view" aria-label="Daily notes">
       <header className="daily-top">
-        <div className="daily-title">
-          <span className="daily-mark" aria-hidden="true"><Icon name="calendar" /></span>
-          <div>
-            <h2>{outliner ? "Daily notes" : "Daily note"}</h2>
-            <p className="dsub">{outliner ? "Newest first" : dayLabel(day)}</p>
-          </div>
-        </div>
-        <span className="grow" />
+        {outliner
+          ? <div className="daily-title"><h2>Daily notes</h2><p className="dsub">Newest first</p></div>
+          : <h2 className="visually-hidden">Daily note</h2>}
         {!outliner && (
           <>
             <DateStrip day={day} today={today} notedDays={notedDays} onDay={onDay} />
             <button type="button" className="today-pill" aria-label="Today" aria-pressed={day === today}
               onClick={() => onDay(today)}>Today</button>
             <button type="button" className="daily-new-task" aria-label={t("tasks.new", "Add task")}
-              disabled={!canWrite} onClick={() => openTaskDialog()}>
-              <Icon name="plus" />{t("tasks.new", "Add task")}
+              title={t("tasks.new", "Add task")} disabled={!canWrite} onClick={() => openTaskDialog()}>
+              <Icon name="plus" /><span>{t("tasks.new", "Add task")}</span>
             </button>
           </>
         )}
@@ -416,21 +407,6 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
             <button type="button" className="secondary" onClick={() => setConventionDone(true)}>{t("daily.keepMine", "Keep mine")}</button>
           </div>
         </div>
-      )}
-      {!outliner && (
-        <form className="daily-jump" onSubmit={(event) => {
-          event.preventDefault();
-          const target = jump.trim();
-          if (isDay(target)) { setJumpError(""); onDay(target); }
-          else setJumpError(t("daily.notADay", "That is not a day (use YYYY-MM-DD)."));
-        }}>
-          <label>{t("daily.openDay", "Open a day")}
-            <input aria-label={t("daily.openDay", "Open a day")} placeholder="YYYY-MM-DD" inputMode="numeric"
-              value={jump} onChange={(event) => setJump(event.currentTarget.value)} />
-          </label>
-          <button type="submit" className="secondary">{t("daily.go", "Go")}</button>
-          {jumpError && <p role="alert">{jumpError}</p>}
-        </form>
       )}
       <div className="daily-body">
         {awaitingChoice

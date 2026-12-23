@@ -485,8 +485,10 @@ without `listTasks` hides the Tasks view.
 
 One note per day (`Daily/YYYY-MM-DD.md` by default, a template from
 Settings; an object vault keeps its templates in Objects, so there Settings has
-no template row and a path saved before is ignored). The header has a strip of
-days, Today and the Editor/Outliner switch.
+no template row and a path saved before is ignored). The header is one low
+line: the month, a strip of days, Today, Add task and the Editor/Outliner
+switch; in a narrow panel and on the phone the strip has a line of its own. It
+asks for no typed date. The day's name stands once, above its note.
 
 - **What a daily note is.** Usually the note at the folder and file name format
   of this device. Settings → Daily notes can say it for the vault instead, with
