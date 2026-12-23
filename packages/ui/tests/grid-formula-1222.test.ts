@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { followMove, FORMULA_FUNCTIONS, functionHint, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "../src/grid-formula.ts";
+import { closeFormula, followMove, FORMULA_FUNCTIONS, functionHint, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "../src/grid-formula.ts";
 
 test("a copied formula shifts its references, and only them", () => {
   assert.equal(shiftFormula("=A1+B2*2", 1, 1), "=B2+C3*2");
@@ -76,4 +76,11 @@ test("functions are suggested by their first letters, with their arguments", () 
 test("every function the engine knows is suggested, and no other", () => {
   const engine = readFileSync(new URL("../../../crates/pkm-formula/src/eval.rs", import.meta.url), "utf8");
   for (const { name } of FORMULA_FUNCTIONS) assert.match(engine, new RegExp(`"${name}"`), name);
+});
+
+test("brackets left open are closed when a formula is entered", () => {
+  assert.equal(closeFormula("=SUM(B2:B4"), "=SUM(B2:B4)");
+  assert.equal(closeFormula("=ROUND(SUM(B2:B4)*(1+C2"), "=ROUND(SUM(B2:B4)*(1+C2))");
+  assert.equal(closeFormula('=IF(A1="(";1'), '=IF(A1="(";1)', "a bracket in a text is text");
+  for (const same of ["=SUM(B2)", "=B2)", '=CONCAT("a', "SUM(B2", "text ("]) assert.equal(closeFormula(same), same);
 });

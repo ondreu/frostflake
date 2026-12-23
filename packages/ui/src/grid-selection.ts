@@ -50,11 +50,17 @@ export function fillTarget(source: GridRange, to: Position): Position | null {
   return Math.abs(rows) >= Math.abs(columns) ? { row: to.row, column: source.left } : { row: source.top, column: to.column };
 }
 
-/** Whether a pointer at `x`, `y` in a cell of this size is on the outer edge of the selection, where a drag moves it. */
-export function onSelectionEdge(at: Position, range: GridRange, box: { width: number; height: number }, x: number, y: number, slack = 5): boolean {
-  if (!inRange(at, range)) return false;
-  return (at.row === range.top && y <= slack) || (at.row === range.bottom && y >= box.height - slack)
-    || (at.column === range.left && x <= slack) || (at.column === range.right && x >= box.width - slack);
+/**
+ * Where a drag holds the selection when a pointer at `x`, `y` in the cell `at` is on its outline, null anywhere else.
+ * The outline is taken from both sides, so the cell under the pointer may be the one beside the selection.
+ */
+export function selectionGrip(at: Position, range: GridRange, box: { width: number; height: number }, x: number, y: number, slack = 5): Position | null {
+  if (at.row < range.top - 1 || at.row > range.bottom + 1 || at.column < range.left - 1 || at.column > range.right + 1) return null;
+  if ((at.row < range.top && y < box.height - slack) || (at.row > range.bottom && y > slack)
+    || (at.column < range.left && x < box.width - slack) || (at.column > range.right && x > slack)) return null;
+  if (inRange(at, range) && !((at.row === range.top && y <= slack) || (at.row === range.bottom && y >= box.height - slack)
+    || (at.column === range.left && x <= slack) || (at.column === range.right && x >= box.width - slack))) return null;
+  return { row: Math.max(range.top, Math.min(range.bottom, at.row)), column: Math.max(range.left, Math.min(range.right, at.column)) };
 }
 
 export type TotalPlan = {

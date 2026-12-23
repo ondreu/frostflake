@@ -6,9 +6,9 @@ import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { clipboardCells, clipboardHtml, clipboardMarkdown, readGridClipboard } from "./grid-clipboard";
 import { CellBar, closeMenu, csvText, FieldHelp, GridMenu, GridMenuItem, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
 import { GridDialog } from "./grid-dialog";
-import { functionHint, isFormula, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "./grid-formula";
+import { closeFormula, functionHint, isFormula, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "./grid-formula";
 import { GridRow, type RowLook } from "./grid-row";
-import { cellSelection, fillTarget, onSelectionEdge, selectedCells, selectionRange, selectLine, totalPlan, type GridSelection, type TotalPlan } from "./grid-selection";
+import { cellSelection, fillTarget, selectionGrip, selectedCells, selectionRange, selectLine, totalPlan, type GridSelection, type TotalPlan } from "./grid-selection";
 import { fillDownCells, fillSeriesCells } from "./grid-series";
 import {
   applyConditionalFormatting, calculate, columnValues, displayedOrder, escapeCell, formatConditionalRule,
@@ -319,7 +319,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
       setStatus(t("grid.notWritten", "“{value}” was not written to {cell}.", { value: done.value, cell: gridAddress(done.at) }));
       return;
     }
-    const value = csv ? done.value : flattenCellText(done.value);
+    const value = csv ? closeFormula(done.value) : flattenCellText(done.value);
     if (value !== fromStored(rows[done.at.row]?.[done.at.column] ?? "")) writeAt(done.at, value);
   }
   /** Enters what is typed, and says whether anything is still on its way to the file. */
@@ -505,7 +505,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   function commitPopout() {
     if (!popout) return;
     const at = popout.at;
-    const value = csv ? popout.draft : flattenCellText(popout.draft);
+    const value = csv ? closeFormula(popout.draft) : flattenCellText(popout.draft);
     closePopout();
     select(at);
     writeAt(at, value);
@@ -668,7 +668,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     stopDrag.current = () => finish(false);
     onEditing?.(true);
   }
-  function dragMove(event: PointerEvent, from: GridPosition) {
+  /** `from` is the cell of the selection that is held, `pressed` the one under the pointer. */
+  function dragMove(event: PointerEvent, from: GridPosition, pressed = from) {
     const source = block;
     const target = (to: GridPosition) => ({
       row: Math.max(0, Math.min(GRID_MAX_ROWS - 1 - source.bottom + source.top, source.top + to.row - from.row)),
@@ -677,7 +678,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     const landing = ({ row, column }: GridPosition) => ({ top: row, left: column, bottom: row + source.bottom - source.top, right: column + source.right - source.left });
     follow(event, (to) => { const at = target(to); setGoal(landing(at)); reached({ row: landing(at).bottom, column: landing(at).right }); }, (to, clicked) => {
       // A press on the edge without a drag is a click on that cell.
-      if (!to) { if (clicked && event.pointerType === "mouse") select(from); return; }
+      if (!to) { if (clicked && event.pointerType === "mouse") select(pressed); return; }
       const at = target(to);
       const moved = moveCells(rows, source, at, csv);
       if (!moved) return;
@@ -785,8 +786,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     if (on.kind === "cell") {
       const { at } = on;
       if (placing) { putTotal(at); return; }
+      const held = canMove ? gripAt(on.cell, at, event) : null;
       if (event.shiftKey || rangeMode) extendTo(at);
-      else if (!add && canMove && atEdge(on.cell, at, event)) { dragMove(event, at); return; }
+      else if (held && !add) { dragMove(event, held, at); return; }
       else select(at, add ? ranges : []);
       follow(event, extendFrom(event.shiftKey || rangeMode ? active : at), () => undefined);
       return;
@@ -819,9 +821,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     reached(to);
     setSelection((current) => ({ ...current, kind: "cells", active: from, extent: viewActive ? { ...to, row: from.row } : to }));
   };
-  function atEdge(cell: HTMLElement, at: GridPosition, event: { clientX: number; clientY: number }) {
+  function gripAt(cell: HTMLElement, at: GridPosition, event: { clientX: number; clientY: number }) {
     const box = cell.getBoundingClientRect();
-    return onSelectionEdge(at, block, box, event.clientX - box.left, event.clientY - box.top);
+    return selectionGrip(at, block, box, event.clientX - box.left, event.clientY - box.top);
   }
   /** A line that is selected alone moves when it is dragged again. */
   function canReorder(kind: "columns" | "rows", index: number): boolean {
@@ -832,7 +834,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   function pointerMove(event: PointerEvent<HTMLTableElement>) {
     if (event.pointerType !== "mouse" || event.buttons) return;
     const on = target(event);
-    const grab = on?.kind === "cell" ? canMove && !on.handle && atEdge(on.cell, on.at, event)
+    const grab = on?.kind === "cell" ? canMove && !on.handle && !!gripAt(on.cell, on.at, event)
       : on?.kind === "columns" || on?.kind === "rows" ? canReorder(on.kind, on.index) : false;
     event.currentTarget.toggleAttribute("data-grab", grab);
   }

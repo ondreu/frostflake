@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cellSelection, fillTarget, onSelectionEdge, selectedCells, selectionRange, selectLine, totalPlan } from "../src/grid-selection.ts";
+import { cellSelection, fillTarget, selectedCells, selectionGrip, selectionRange, selectLine, totalPlan } from "../src/grid-selection.ts";
 
 const used = { rows: 4, columns: 3 };
 const start = cellSelection({ row: 1, column: 1 });
@@ -26,9 +26,12 @@ test("a fill goes one way only, and the selection's edge is where a move starts"
   assert.deepEqual(fillTarget(block, { row: 0, column: 1 }), { row: 0, column: 1 });
   assert.equal(fillTarget(block, { row: 2, column: 1 }), null);
   const box = { width: 120, height: 32 };
-  assert.equal(onSelectionEdge({ row: 1, column: 1 }, block, box, 60, 2), true);
-  assert.equal(onSelectionEdge({ row: 1, column: 1 }, block, box, 60, 31), false, "an inner edge is not the selection's");
-  assert.equal(onSelectionEdge({ row: 1, column: 2 }, block, box, 1, 1), false);
+  assert.deepEqual(selectionGrip({ row: 1, column: 1 }, block, box, 60, 2), { row: 1, column: 1 });
+  assert.equal(selectionGrip({ row: 1, column: 1 }, block, box, 60, 31), null, "an inner edge is not the selection's");
+  assert.deepEqual(selectionGrip({ row: 0, column: 1 }, block, box, 60, box.height - 2), { row: 1, column: 1 }, "just above the outline");
+  assert.deepEqual(selectionGrip({ row: 2, column: 2 }, block, box, 2, 15), { row: 2, column: 1 }, "just right of it");
+  assert.equal(selectionGrip({ row: 0, column: 1 }, block, box, 60, 10), null, "the cell above, away from it");
+  assert.equal(selectionGrip({ row: 1, column: 3 }, block, box, 1, 1), null, "a cell further on");
 });
 
 test("a total is offered an empty cell, never one of the numbers it adds", () => {

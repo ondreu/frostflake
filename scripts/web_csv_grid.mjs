@@ -160,6 +160,15 @@ await check("a selection is dragged to move it, and asks before it replaces cell
   await page.keyboard.press("Escape");
   await page.mouse.up();
   assert.equal(await source(page), lines(...start), "Escape leaves everything");
+  // The outline is held from its outer side too; a click there still chooses the cell under the pointer.
+  await page.mouse.click(box.x - 3, box.y + box.height / 2);
+  assert.equal(await shown(page), "A3");
+  await cell(page, "B2").click();
+  await cell(page, "B4").click({ modifiers: ["Shift"] });
+  await drag(page, [box.x - 3, box.y + box.height / 2], [to.x + 2, to.y + to.height / 2]);
+  assert.equal(await page.locator("td[data-goal]").count(), 3, "held just outside the outline");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
   await drag(page, [box.x + 2, box.y + box.height / 2], [to.x + 2, to.y + to.height / 2]);
   await page.mouse.up();
   const moved = lines("Item,Qty,Price,Total", "**Pump**,,3,=F2*C2,,2", "Fan,,4,=F3*C3,,3", "\"Desk, oak\",,2,=F4*C4,,10");
@@ -244,9 +253,9 @@ await check("clicks write references while a formula is typed, and functions are
   assert.equal(await input.inputValue(), "=SUM(B2:B4+C3)*C:C");
   for (let i = 0; i < 4; i += 1) await page.keyboard.press("Backspace");
   for (let i = 0; i < 4; i += 1) await page.keyboard.press("Backspace");
-  await page.keyboard.type(")");
+  assert.equal(await input.inputValue(), "=SUM(B2:B4");
   await page.keyboard.press("Enter");
-  await saved(page, lines(...start, "", ",=SUM(B2:B4)"));
+  await saved(page, lines(...start, "", ",=SUM(B2:B4)")); // Enter closes the bracket.
   await page.waitForFunction(() => document.querySelector('[data-grid-cell="B6"]')?.textContent === "15");
   await cell(page, "A6").click();
   await page.keyboard.type("Words, then a click");

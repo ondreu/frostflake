@@ -26,6 +26,19 @@ const TOKEN = /"(?:""|[^"])*"?|\[(?:\]\]|[^\]])*\]?|('(?:''|[^'])*'|[\p{L}][\p{L
 const CELL = /^([A-Za-z]{1,3})([1-9]\d*)$/;
 const COLUMN = /^[A-Za-z]{1,3}$/;
 
+/** The formula with the brackets that are still open closed at its end, as a spreadsheet enters it. */
+export function closeFormula(value: string): string {
+  if (!isFormula(value)) return value;
+  let open = 0;
+  for (const [text] of value.matchAll(TOKEN)) {
+    if (text === "(") open += 1;
+    else if (text === ")") open -= 1;
+    // A bracket too many, or an unfinished text or name: what was meant is not known.
+    if (open < 0 || (text[0] === '"' && !/^"(?:""|[^"])*"$/.test(text)) || (text[0] === "[" && !/^\[(?:\]\]|[^\]])*\]$/.test(text)) || text === "'") return value;
+  }
+  return value + ")".repeat(open);
+}
+
 /** Every reference of a formula, in order. */
 export function formulaReferences(formula: string): FormulaReference[] {
   if (!isFormula(formula)) return [];
