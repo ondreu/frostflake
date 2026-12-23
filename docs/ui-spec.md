@@ -532,7 +532,7 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   The system's locale is the default (`date-format.ts`). They change only what
   is shown, never a file name or a property.
 - **Objects** uses the whole page.
-- **About**: logo, motto, version, source code, "Built with love in the EU",
+- **About**: logo, motto, source code, "Built with love in the EU",
   report a bug, suggest a feature. Links open in the system's browser.
 - **Search** above the pages finds a setting by its name or a related word,
   opens its page, marks the row and focuses its control.
