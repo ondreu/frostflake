@@ -1,8 +1,4 @@
-<img src="assets/brand/frostflake.svg" alt="" width="88">
-
-# Frostflake
-
-**Everything you know, in one calm place that belongs to you.**
+<h1><img src="assets/brand/frostflake-cover-final.svg" alt="Frostflake. Preserve your thoughts. Crystallize your knowledge."></h1>
 
 Notes, tasks, tables, drawings and a daily journal in one fast app, for your
 computer, your phone and your browser. Your notes are plain files on your own
