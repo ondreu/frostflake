@@ -395,6 +395,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [titleCommit, setTitleCommit] = useState<string | null>(null);
   const noteRef = useRef(note);
   noteRef.current = note;
+  /** How often each note was saved in this window. */
+  const saves = useRef(new Map<string, number>());
   /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
   const [draftConflict, setDraftConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [status, setStatus] = useState("");
@@ -426,7 +428,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   useEffect(() => () => window.clearTimeout(taskRefresh.current), []);
   /** A task action wrote `path`: an open note shows it, and lists follow once a burst of writes is over. */
   function taskFileChanged(path: string) {
-    if (openNow.current.includes(path)) void host.readNote(path).then(acceptNote, () => {});
+    if (openNow.current.includes(path)) void readLatest(path).then(acceptNote, () => {});
     window.clearTimeout(taskRefresh.current);
     taskRefresh.current = window.setTimeout(refreshFiles, 60);
   }
@@ -894,7 +896,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const id = options?.request ?? ++request.current;
     setBusy(true);
     try {
-      const current = await host.readNote(notePath);
+      const current = await readLatest(notePath);
       if (id !== request.current) return;
       setNote(current);
       if (options) recordNoteOpen(vaultKey, current.path);
@@ -938,7 +940,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           }
           const saved = await host.editNote({ path: current.path, revision: current.revision, patches });
           await host.clearDraft?.(current.path).catch(() => undefined);
-          if (id === request.current) setNote(saved);
+          // Also when the same note was opened again meanwhile: it shows what the file holds now.
+          acceptNote(saved);
           rememberWorking(host, vaultKey, saved);
           if (outcome.action === "merged") setStatus("Merged with changes made elsewhere.");
         })().catch(() => undefined);
@@ -1106,7 +1109,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setBeside({ path });
     setContextRequest((current) => current + 1);
     try {
-      const snapshot = await host.readNote(path);
+      const snapshot = await readLatest(path);
       if (id !== besideRequest.current) return;
       if (isDrawing(snapshot.source)) { setBeside(null); await openPath(path); }
       else setBeside({ path, note: snapshot });
@@ -1125,7 +1128,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (previous?.path && previous.baseView === undefined) void restoreTab(previous);
   }, []);
 
+  /** The note as it is after every save of this window: one that ended during the read is read again. */
+  async function readLatest(path: string): Promise<Snapshot> {
+    for (let attempt = 0; ; attempt += 1) {
+      const before = saves.current.get(path);
+      const read = await host.readNote(path);
+      if (saves.current.get(path) === before || attempt === 4) return read;
+    }
+  }
+
   function acceptNote(saved: Snapshot) {
+    saves.current.set(saved.path, (saves.current.get(saved.path) ?? 0) + 1);
     setNote((current) => current?.path === saved.path ? saved : current);
     setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
   }

@@ -27,6 +27,7 @@ const { values: options } = parseArgs({
     store: { type: "string", default: "opfs" },
     throttle: { type: "boolean", default: false },
     "burst-only": { type: "boolean", default: false },
+    "twice-only": { type: "boolean", default: false },
     "two-tabs-only": { type: "boolean", default: false },
     "enter-lines-only": { type: "boolean", default: false },
   },
@@ -36,7 +37,7 @@ const browserType = playwright[options.browser];
 assert.ok(browserType, `Unknown browser ${options.browser}`);
 assert.ok(options.store === "opfs" || options.store === "indexeddb", `Unknown store ${options.store}`);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const dist = join(root, "apps/web/dist");
+const dist = process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist");
 const encode = (text) => Buffer.from(text, "utf8");
 const report = { browser: options.browser, store: options.store, checks: [] };
 
@@ -451,6 +452,40 @@ async function shortEnterLines(page) {
   report.checks.push({ case: "short-enter-lines", stored: expected });
 }
 
+// (7) A note with a draft opened twice, as a restored tab and a click do at the start: the second open read
+// the file before the draft was put back, and gets its answer after. The window shows what the file holds.
+async function openedTwice(page) {
+  const path = "Data/Opened twice.md";
+  await putExternal(page, path, encode("Opened twice.\n"));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.evaluate(async (path) => {
+    const { host } = window.pkmSpike;
+    const note = await host.readNote(path);
+    await host.putDraft({ path, baseRevision: note.revision, baseText: note.source, text: "Opened twice. DRAFT\n", time: Date.now() });
+    const { readNote, editNote } = host;
+    let reads = 0;
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    host.readNote = async (asked) => {
+      const read = await readNote.call(host, asked);
+      if (asked === path && ++reads === 2) await wait(1500);
+      return read;
+    };
+    host.editNote = async (request) => { if (request.path === path) await wait(700); return editNote.call(host, request); };
+    window.readsOf = () => reads;
+  }, path);
+  await openNote(page, path);
+  await openNote(page, path);
+  await waitForBytes(page, path, encode("Opened twice. DRAFT\n"), "the draft");
+  await page.waitForTimeout(1800);
+  assert.ok(await page.evaluate(() => window.readsOf()) >= 2, "it was read twice");
+  assert.match(await page.locator(".preview .ProseMirror").textContent(), /Opened twice\. DRAFT/, "the window shows the restored draft");
+  assert.doesNotMatch(await page.locator("body").innerText(), /changed elsewhere/, "and no conflict with itself");
+  report.checks.push({ case: "opened-twice" });
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+}
+
 const { server, url } = await serve();
 let browser;
 try {
@@ -463,6 +498,8 @@ try {
     await twoTabsMerge(page, other);
   } else if (options["enter-lines-only"]) {
     await shortEnterLines(page);
+  } else if (options["twice-only"]) {
+    await openedTwice(page);
   } else if (options["burst-only"]) {
     await typingBurst(page);
   } else {
@@ -472,6 +509,7 @@ try {
     await bytePreservation(page);
     await typingBurst(page);
     await shortEnterLines(page);
+    await openedTwice(page);
   }
   const describe = (errors) => errors.map(String).join("; ");
   assert.deepEqual(page.errors, [], `page one errors: ${describe(page.errors)}`);

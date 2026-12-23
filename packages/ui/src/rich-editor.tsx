@@ -2611,6 +2611,13 @@ class NoteController {
         // the conflict banner against the newest version.
         try {
           const latest = await this.env.host.readNote(snapshot.path);
+          if (latest.source === text) {
+            // The open itself put the same draft back a moment earlier.
+            await this.adopt(latest);
+            this.clearDraft();
+            this.env.clearConflict();
+            return;
+          }
           this.draft = { path: snapshot.path, baseRevision: this.draft?.baseRevision ?? snapshot.revision,
             baseText: this.draft?.baseText ?? snapshot.source, text, time: Date.now() };
           this.env.conflict(text, latest.source);
