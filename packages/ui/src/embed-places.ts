@@ -49,11 +49,19 @@ async function leadsTo(host: Resolver, from: string, place: EmbedPlaceIn): Promi
   return (await host.resolveLink(from, place.target.trim()).catch(() => null))?.path ?? null;
 }
 
+/** Whether a link that leads nowhere named the file that was at `path`: it is deleted, and its marks are saved beside it. */
+function endsAs(path: string, target: string): boolean {
+  const plain = (text: string) => text.normalize("NFC").toLowerCase();
+  return `/${plain(path)}`.endsWith(`/${plain(target.split("#")[0].trim().replace(/^\//, ""))}`);
+}
+
 /** The places of the note `from` that show the picture at `path`, in reading order. */
 export async function placesOf(host: Resolver, from: string, source: string, path: string): Promise<EmbedPlaceIn[]> {
   const own: EmbedPlaceIn[] = [];
   for (const place of embedsIn(source)) {
-    if (namedBy(place) === nameOf(path) && await leadsTo(host, from, place) === path) own.push(place);
+    if (namedBy(place) !== nameOf(path)) continue;
+    const found = await leadsTo(host, from, place);
+    if (found === path || (found === null && place.wiki && endsAs(path, place.target))) own.push(place);
   }
   return own;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { fileMoved, findFile, forgetFiles, isUnsaved, keepFiles, lookAtFiles, askWith, mayLeave, openFile, unsavedFiles, type OpenFile, type Work } from "../src/open-files.ts";
+import { fileMoved, findFile, forgetFiles, isUnsaved, keepFiles, lookAtFiles, askWith, mayLeave, openFile, placeBeside, unsavedFiles, type OpenFile, type Work } from "../src/open-files.ts";
 
 function marked(path: string): { file: OpenFile; log: string[] } {
   const log: string[] = [];
@@ -88,4 +88,18 @@ test("a file changed or deleted elsewhere is noticed, and one that only cannot b
   info = { size: 2, modified: 2 };
   await look();
   assert.equal(file.state.gone, false);
+});
+
+test("the marks of a deleted file never bring its name or its folder back", async () => {
+  const host = (entries: number | null) => ({ listFolder: async () => {
+    if (entries === null) throw { code: "not_found" };
+    return { folder: "", entries: Array(entries).fill({}), next_cursor: null };
+  } }) as never;
+  const edited = "station (edited).png";
+  assert.deepEqual(await placeBeside(host(0), "Files/station.png", edited, false), { name: edited, folder: "Files" });
+  assert.deepEqual(await placeBeside(host(3), "Files/station.png", edited, true), { name: edited, folder: "Files" });
+  assert.deepEqual(await placeBeside(host(3), "Files/Station (edited).png", edited, true), { name: "station (edited) 2.png", folder: "Files" });
+  assert.deepEqual(await placeBeside(host(3), "Files/station (edited) 2.png", edited, true), { name: "station (edited) 3.png", folder: "Files" });
+  for (const gone of [0, null]) assert.deepEqual(await placeBeside(host(gone), "Files/station (edited).png", edited, true), { name: "station (edited) 2.png" });
+  assert.deepEqual(await placeBeside(host(null), "station (edited).png", edited, true), { name: "station (edited) 2.png", folder: "" });
 });

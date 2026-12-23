@@ -1,3 +1,4 @@
+import type { NoteHost } from "./host";
 import type { FileKind } from "./host.ts";
 
 // The pictures and PDFs open in tabs, and the marks on them that no file has
@@ -107,6 +108,24 @@ export const watchFiles = (listener: () => void): (() => void) => {
 };
 /** Changes with every change of an open file. */
 export const filesVersion = (): number => version;
+
+/**
+ * Where the marks of a file at `path` go as another file called `name`: beside
+ * it, unless that is gone. Then neither its own name nor its folder, when that
+ * is gone as well, comes back: deleting them may have been somebody's wish.
+ */
+export async function placeBeside(host: NoteHost, path: string, name: string, gone: boolean): Promise<{ name: string; folder?: string }> {
+  const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+  if (!gone) return { name, folder };
+  const plain = (text: string) => text.normalize("NFC").toLowerCase();
+  const end = /(\.[^.]+)?$/.exec(name)![0], stem = name.slice(0, name.length - end.length);
+  // Its own name, or one the import would count up to: "x.png", "x 1.png", "x 2.png"…
+  const own = plain(path.slice(path.lastIndexOf("/") + 1));
+  const number = own === plain(name) ? 1 : own.startsWith(`${plain(stem)} `) && own.endsWith(plain(end)) ? Number(own.slice(stem.normalize("NFC").length + 1, own.length - end.length)) : NaN;
+  const free = Number.isInteger(number) ? `${stem} ${number + 1}${end}` : name;
+  const there = !folder || await host.listFolder(folder).then((page) => page.entries.length > 0, () => false);
+  return there ? { name: free, folder } : { name: free };
+}
 
 // The one that came last to a name has it: a file moved onto the name of one that is gone.
 // Unsaved marks go before that: they must stay in sight.

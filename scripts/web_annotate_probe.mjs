@@ -970,6 +970,8 @@ async function tabChecks(session) {
     await button(page, "save").click();
     await saved(page);
     const path = `Files/${await page.locator(".file-page header b").textContent()}`;
+    assert.notEqual(path, "Files/station (edited).png", "the deleted file does not come back");
+    assert.equal(await bytesOf(page, "Files/station (edited).png"), null);
     assert.ok(await bytesOf(page, path), path);
     await until("the note", () => textOf(page, "Name.md"), `# Name\n\n![[${path}]]\n`);
     await leaveFile(session);

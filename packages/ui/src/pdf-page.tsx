@@ -9,7 +9,7 @@ import { Held, useHeld } from "./held";
 import { errorMessage, type NoteHost } from "./host";
 import { t } from "./i18n";
 import type { PopItem } from "./pop-menu";
-import type { OpenFile, Work } from "./open-files";
+import { placeBeside, type OpenFile, type Work } from "./open-files";
 import { bubble, countOf, curves, HIGHLIGHT_OPACITY, isSigned, linesOf, NO_MARKS, notesFromShapes, onlyAdded, storageOf, textOf, type Box, type PdfMark, type PdfMarks, type Piece, type Quad } from "./pdf-marks";
 
 // The page of a PDF: read as one long roll, and with Annotate the same with
@@ -397,8 +397,8 @@ class PdfWork implements Work {
       try {
         if (next.sheets.length !== opened.sheets.length || await marksIn(next, marks) !== await marksIn(opened, marks) + countOf(marks) - marks.removed.length) throw wrong();
         if (copy) {
-          const slash = path.lastIndexOf("/");
-          target = (await host.importAttachment!({ bytes, name: nameOf(path).replace(/(\.pdf)?$/i, " (marked).pdf"), folder: path.slice(0, Math.max(0, slash)) })).path;
+          const name = nameOf(path).replace(/(\.pdf)?$/i, " (marked).pdf");
+          target = (await host.importAttachment!({ bytes, ...await placeBeside(host, path, name, file.state.gone) })).path;
           next.revision = (await host.readAttachment!(target)).revision;
         } else next.revision = await host.replaceAttachment!({ path, bytes, expectedRevision: opened.revision! });
       } catch (error) { void next.task.destroy(); throw error; }

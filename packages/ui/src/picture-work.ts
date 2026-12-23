@@ -7,7 +7,7 @@ import type { Notice } from "./file-page";
 import { Held } from "./held";
 import { errorMessage, type AttachmentBytes, type NoteHost } from "./host";
 import { t } from "./i18n";
-import type { OpenFile, Work } from "./open-files";
+import { placeBeside, type OpenFile, type Work } from "./open-files";
 
 export { targetFor } from "./embed-places";
 
@@ -179,7 +179,8 @@ export class PictureWork implements Work {
           this.written(edited.path);
         } else {
           const name = editedName(nameOf(session.edited?.path ?? session.original.path), session.type);
-          const { path } = await host.importAttachment!({ bytes, name, folder: folderOf(session.original.path) });
+          const from = session.edited?.path ?? session.original.path;
+          const { path } = await host.importAttachment!({ bytes, ...await placeBeside(host, from, name, file.state.gone) });
           session.edited = { path, revision: (await host.readAttachment!(path)).revision };
           file.set({ gone: false });
           this.written(path);

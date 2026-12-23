@@ -57,3 +57,19 @@ test("a picture of the same name in another folder is another picture", async ()
   assert.equal(await show(host, 0, 1, "Files/a.png"), null);
   assert.equal(host.writes, 0);
 });
+
+test("a deleted picture's own place follows its marks, one that leads or points elsewhere does not", async () => {
+  // Nothing but the new file is there: the old name leads nowhere.
+  const gone = (source: string, found: string | null = null) => Object.assign(vault(source), {
+    resolveLink: async (_from: string, link: string) => link.includes("(edited)") ? { path: link } : found && { path: found },
+  });
+  for (const written of ["a.png", "Files/a.png"]) {
+    const host = gone(`![[${written}|200]]\n`);
+    assert.ok(await showAt(host as unknown as Host, { from: "Note.md", path: "Files/a.png", nth: 0, of: 1 }, "Files/a (edited).png"));
+    assert.match(host.note.source, /^!\[\[(Files\/)?a \(edited\)\.png\|200\]\]\n$/);
+  }
+  for (const host of [gone("![[Other/a.png]]\n"), gone("![[a.png]]\n", "Other/a.png")]) {
+    assert.equal(await showAt(host as unknown as Host, { from: "Note.md", path: "Files/a.png", nth: 0, of: 1 }, "Files/a (edited).png"), null);
+    assert.equal(host.writes, 0);
+  }
+});
