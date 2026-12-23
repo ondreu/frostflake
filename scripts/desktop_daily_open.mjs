@@ -50,6 +50,8 @@ class Window {
   async goTo(path) {
     await openSwitcher(this);
     await this.type(await this.css("dialog.switcher input[aria-label='Find a note']"), `${path}\uE007`);
+    // Enter opens what the search answers; until then the dialog stays.
+    await this.until("return !document.querySelector('dialog.switcher[open]')");
   }
   async until(script, ...args) {
     for (let attempt = 0; attempt < 120; attempt++) {

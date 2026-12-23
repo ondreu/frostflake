@@ -78,6 +78,8 @@ class Window {
     await this.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
     await this.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='Find a note']\")");
     await this.type(await this.css("dialog.switcher input[aria-label='Find a note']"), `${path}\uE007`);
+    // Enter opens what the search answers; until then the dialog stays.
+    await this.until("return !document.querySelector('dialog.switcher[open]')");
     await this.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", path);
   }
 }

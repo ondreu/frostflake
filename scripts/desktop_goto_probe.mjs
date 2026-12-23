@@ -100,6 +100,8 @@ try {
       await window.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='Find a note']\")");
     }
     await window.type(await window.css("dialog.switcher input[aria-label='Find a note']"), `${NOTE}\uE007`);
+    // Enter opens what the search answers; until then the dialog stays.
+    await window.until("return !document.querySelector('dialog.switcher[open]')");
     await window.until(`return document.querySelector('.doc .note-header')?.dataset.path === ${JSON.stringify(NOTE)}`);
     if (i % 5 === 0 || i === 1) console.log(`  ${i}/${iterations} ok (keydowns=${attempts})`);
   }

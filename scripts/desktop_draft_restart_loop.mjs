@@ -122,6 +122,8 @@ try {
       await window.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
       await window.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='Find a note']\")");
       await window.type(await window.css("dialog.switcher input[aria-label='Find a note']"), `${draftPath}\uE007`);
+      // Enter opens what the search answers; until then the dialog stays.
+      await window.until("return !document.querySelector('dialog.switcher[open]')");
       await window.until(`return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]`, draftPath);
       await window.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
       await previewView(window);
@@ -154,6 +156,8 @@ try {
       await restarted.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
       await restarted.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='Find a note']\")");
       await restarted.type(await restarted.css("dialog.switcher input[aria-label='Find a note']"), `${draftPath}\uE007`);
+      // Enter opens what the search answers; until then the dialog stays.
+      await restarted.until("return !document.querySelector('dialog.switcher[open]')");
       await restarted.until(`return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]`, draftPath);
       await restarted.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
       await previewView(restarted);
