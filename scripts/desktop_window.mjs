@@ -1780,8 +1780,14 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.equal(await readFile(join(sheetsVault, budgetPath), "utf8"), budgetText);
 
   // 2. The XLSX export writes values and formulas outside the vault.
-  await sheets.click(await sheets.css("summary[aria-label='Export']"));
-  await sheets.click(await sheets.button("Export XLSX"));
+  // Beside the panels the Grid is narrow, and Export is a section of its More menu.
+  if (await sheets.run(`return document.querySelector("summary[aria-label='Export']").getClientRects().length > 0`)) {
+    await sheets.click(await sheets.css("summary[aria-label='Export']"));
+  } else {
+    await sheets.click(await sheets.css("summary[aria-label='More']"));
+    await sheets.click(await sheets.find("xpath", "//details[@open]//summary[normalize-space()='Export']"));
+  }
+  await sheets.click(await sheets.find("xpath", "//details[@open]//button[normalize-space()='Export XLSX']"));
   let xlsx = null;
   for (let attempt = 0; attempt < 100 && !xlsx; attempt++) {
     xlsx = await readFile(exportPath).catch(() => null);
