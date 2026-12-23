@@ -134,7 +134,7 @@ const Page = memo(function Page({ document, number, viewport, fit, zoom, scrolle
   const [failed, setFailed] = useState(false);
   const [bare, setBare] = useState<Saved[]>([]);
   useEffect(() => {
-    const watch = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { root: scroller, rootMargin: "80% 0px" });
+    const watch = new IntersectionObserver((entries) => setNear(entries[entries.length - 1].isIntersecting), { root: scroller, rootMargin: "80% 0px" });
     watch.observe(box.current!);
     return () => watch.disconnect();
   }, [scroller]);
@@ -774,15 +774,17 @@ function PageSlot({ live, shape, viewport, children }: {
 }
 
 function PageField({ page, total, onGo }: { page: number; total: number; onGo: (page: number) => void }) {
+  // While it has the focus the number stands still: pages gliding on would change it under the typing.
   const [typed, setTyped] = useState<string | null>(null);
+  const asked = useRef(false);
   const go = () => {
     const wanted = Number(typed);
-    if (typed && Number.isInteger(wanted) && wanted >= 1) onGo(Math.min(wanted, total));
+    if (asked.current && Number.isInteger(wanted) && wanted >= 1) onGo(Math.min(wanted, total));
     setTyped(null);
   };
   return <label className="annotate-at">
-    <input inputMode="numeric" aria-label={t("annotate.page", "Page")} value={typed ?? String(page)} size={String(total).length} onFocus={(event) => event.target.select()}
-      onChange={(event) => setTyped(event.target.value.replace(/\D/g, ""))} onBlur={go} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); go(); event.currentTarget.blur(); } }} />
+    <input inputMode="numeric" aria-label={t("annotate.page", "Page")} value={typed ?? String(page)} size={String(total).length} onFocus={(event) => { asked.current = false; setTyped(event.target.value); event.target.select(); }}
+      onChange={(event) => { asked.current = true; setTyped(event.target.value.replace(/\D/g, "")); }} onBlur={go} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); asked.current = true; event.currentTarget.blur(); } }} />
     <span>{t("annotate.ofPages", "of {total}", { total })}</span>
   </label>;
 }

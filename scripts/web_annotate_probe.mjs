@@ -716,6 +716,15 @@ async function largeChecks(session) {
     assert.ok(opened < 6000 && took < 12000);
   });
   await check("a 200-page PDF scrolls and is marked without drawing every page", async () => {
+    // A busy app hears of a page's coming and going at once, the oldest first.
+    await page.evaluate(() => {
+      const Watch = window.IntersectionObserver;
+      window.IntersectionObserver = class extends Watch {
+        constructor(tell, options) {
+          super(options?.root?.classList?.contains("annotate-stage") ? (entries, own) => tell([{ isIntersecting: !entries.at(-1).isIntersecting }, ...entries], own) : tell, options);
+        }
+      };
+    });
     const began = Date.now();
     await page.locator(".wikilink", { hasText: "long.pdf" }).click();
     await words(page, 1).waitFor({ state: "attached" });
@@ -724,9 +733,30 @@ async function largeChecks(session) {
     const box = await stage.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     const scrolling = await smooth(page, async () => { for (let i = 0; i < 60; i += 1) { await page.mouse.wheel(0, 700); await page.waitForTimeout(16); } });
+    // The pages glide on while the number is typed: it stands still, and leaving it untyped goes nowhere.
     const field = page.locator(".annotate-at input");
-    await field.fill("180");
-    await field.press("Enter");
+    const top = () => stage.evaluate((one) => one.scrollTop);
+    const glide = async () => { const was = await top(); await page.mouse.wheel(0, 7000); await until("the pages move", async () => await top() - was > 5000, true); };
+    await page.waitForTimeout(500);
+    const shown = await field.inputValue();
+    await field.focus();
+    await glide();
+    assert.equal(await field.inputValue(), shown);
+    await page.waitForTimeout(500);
+    const left = await top();
+    await field.blur();
+    assert.equal(await top(), left);
+    await until("the number follows again", async () => await field.inputValue() !== shown, true);
+    const same = await field.inputValue();
+    await field.focus();
+    await glide();
+    await page.keyboard.type(same);
+    await page.keyboard.press("Enter");
+    await until("back at the number it showed", () => field.inputValue(), same);
+    await field.focus();
+    await glide();
+    await page.keyboard.type("180");
+    await page.keyboard.press("Enter");
     await words(page, 180).waitFor({ state: "attached" });
     await page.waitForFunction(() => document.querySelector('[data-page="180"] canvas'));
     assert.ok(await page.locator(".annotate-page canvas").count() <= 6, "only pages near the window hold a picture");
