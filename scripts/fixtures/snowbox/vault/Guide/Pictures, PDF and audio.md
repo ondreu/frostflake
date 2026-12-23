@@ -12,6 +12,9 @@ Pictures, PDFs and audio files sit in the vault like notes. Embed them in a note
 3. Embed a PDF as `![[Assets/ice-core-log.pdf]]`; the first page is shown with **1 of 2** and **Previous page** / **Next page**. Click the page or **Enlarge** for the larger viewer. Start at a page with `![[Assets/ice-core-log.pdf#page=2]]`.
 4. Embed audio as `![[Assets/wind-reading.wav]]`. The player has a play button, a position bar and **Speed** (0.75x to 2x). Video plays with the platform's controls.
 5. A file the platform cannot play stays a normal file link that opens in its own view.
+6. Draw on a picture: hover it and click **Annotate**. Pen, arrow, box, text, highlighter, blur and crop are below the picture. **Save** makes a new file beside the original and shows it in the note; **Back to the original** in the picture's menu brings the original back.
+7. Mark a PDF: click **Annotate**, then highlight words, add a note to a place or draw. **Save** puts the marks into the PDF, so other programs show them too.
+8. Quote a PDF: click a highlight, then **Copy as quote**, and paste it into a note. The link opens that page.
 
 ## Try it now
 

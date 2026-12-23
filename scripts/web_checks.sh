@@ -140,6 +140,7 @@ rest2() {
   node scripts/web_canvas_live_probe.mjs
   node scripts/web_boards_probe.mjs
   node scripts/web_embeds_look_probe.mjs "$@"
+  node scripts/web_annotate_probe.mjs
   node scripts/web_canvas_conflict_probe.mjs --browser chromium "$@"
   node scripts/web_inbox_look_probe.mjs
   node scripts/web_left_panel_probe.mjs

@@ -287,3 +287,22 @@ each entry).
   `[[doc.docx]]` displayed "No file named “doc.docx” yet." while the same file
   opened from the explorer. This is recorded for the coding session, not fixed
   here.
+
+## Annotations (December 23, 2026)
+
+What the person sees is in [ui-spec.md](ui-spec.md) under "Annotations".
+
+- **Writing.** `replaceAttachment` replaces a whole file only while its SHA-256
+  is still the one that was read (`readAttachment`); otherwise it returns the
+  typed `conflict` and writes nothing. The native vault keeps a local snapshot
+  first (`Vault::replace_attachment`).
+- **Pictures.** The marks, the crop and the original's name are stored in the
+  edited file: an `iTXt` chunk in PNG, an `APP9` segment in JPEG. A blurred part
+  is stored as a place, never as the pixels it hides. If the original is moved
+  or missing, the edited picture is the new base and the editor says so.
+- **Blur** keeps the rounded average colours of large blocks. For a secret,
+  cropping it away is stronger.
+- **PDFs.** pdf.js appends the annotations as an incremental update; notes are
+  then turned into standard `/Text` annotations in the appended part only.
+- **Code.** `annotate-open.tsx` is the small part that loads with the app;
+  `annotate-picture.tsx` and `annotate-pdf.tsx` load when an editor opens.

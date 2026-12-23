@@ -158,6 +158,24 @@ event itself (the canvas, tasks).
 - **Images, files and embeds in a note** (user, December 21) show only their
   content at rest, with one bar and one menu for all of them:
   `docs/design/note-embeds.md`.
+- **Annotations** (user, December 23). **Annotate** in the menu, the bar, the
+  large view and the file's own view opens a picture or PDF in a full-window
+  editor, loaded only then. Undo and Redo cover every mark; leaving with
+  unsaved marks asks first. A finger or pen draws, two fingers move and zoom;
+  after a pen was used, fingers only move.
+  - *Picture*: pen, arrow, box, text, highlighter, blur and crop. Save writes
+    `name (edited).png` (or `.jpg`) beside the original, and only the file's
+    name changes in the note. The marks are kept in the edited file, so
+    Annotate has them back; **Back to the original** shows the original again
+    and keeps the edited file. Blur replaces the pixels in the edited file, and
+    the editor says that the original still shows them. SVG is not offered.
+  - *PDF*: highlight, note and drawing, saved into the file as standard
+    annotations after its own bytes. The PDF's text is never edited. A PDF that
+    forbids annotations is refused; a signed one says so first.
+  - **Copy as quote** gives the words and a link to the page,
+    `[[file.pdf#page=3]]`, which opens the PDF there.
+  - A file changed elsewhere since it was opened is not written over: a picture
+    can be saved as another file, a PDF says what happened.
 - **Version history** (user request, December 10). A note's earlier versions
   on every device: a list with time and device, a compare view, and restore
   as a new version. It reads the versions sync already keeps (the server keeps

@@ -851,10 +851,7 @@ mod tests {
         assert_eq!(next, pkm_core::Revision::of(b"%PDF-1.7\nnote"));
         // The replaced bytes are kept in the local versions.
         let kept = vault.note_snapshots("Attachments/a b.pdf");
-        assert_eq!(
-            vault.read_note_snapshot(&kept[0]).unwrap(),
-            b"%PDF-1.7\n"
-        );
+        assert_eq!(vault.read_note_snapshot(&kept[0]).unwrap(), b"%PDF-1.7\n");
 
         // Changed by another program: refused with the revision it has now.
         fs::write(&file, b"%PDF-1.7\nelsewhere").unwrap();
@@ -879,7 +876,11 @@ mod tests {
         assert!(
             fs::read_dir(root.path().join("Attachments"))
                 .unwrap()
-                .all(|entry| !entry.unwrap().file_name().to_string_lossy().starts_with('.'))
+                .all(|entry| !entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with('.'))
         );
     }
 
