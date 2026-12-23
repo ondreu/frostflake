@@ -69,7 +69,9 @@ function show(range: Range) {
 
 const paint = (name: string, ranges: Range[]) => {
   if (typeof Highlight === "undefined" || !CSS.highlights) return;
-  if (ranges.length) CSS.highlights.set(name, new Highlight(...ranges)); else CSS.highlights.delete(name);
+  // The desktop's type library knows the registry, not that it is a map.
+  const painted = CSS.highlights as unknown as Map<string, Highlight>;
+  if (ranges.length) painted.set(name, new Highlight(...ranges)); else painted.delete(name);
 };
 
 export default function FindBar({ again, phone, onClose }: {
