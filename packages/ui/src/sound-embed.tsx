@@ -46,7 +46,7 @@ function SoundRow({ host, path, url, open, onFail }: Props & { url: string; onFa
     </span>
     <small className="sound-time">{clock(at)} / {clock(length)}{speed !== 1 && ` · ${speed}×`}</small>
     <EmbedBar name={name} className="inline" items={[
-      { id: "speed", label: t("sound.speed", "Speed"), items: SPEEDS.map((value) => ({
+      { id: "speed", icon: "clock", label: t("sound.speed", "Speed"), items: SPEEDS.map((value) => ({
         label: `${value}×`, icon: value === speed ? "check" as const : undefined, run: () => setSpeed(value) })) },
       "-", ...items]} />
   </span>;

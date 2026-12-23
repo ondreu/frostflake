@@ -19,7 +19,7 @@
   color: var(--hearth-ink);
 }
 .hearth[data-glacier="true"] {
-  --hearth-canvas: #e8e4de;
+  --hearth-canvas: var(--color-canvas);
   --hearth-surface: #fffaf2;
   --hearth-border: #bcae9e;
   --hearth-boundary: #887464;
@@ -27,7 +27,7 @@
   --hearth-muted: #665244;
   --hearth-ember: #94451e;
   --hearth-on-ember: #fffaf2;
-  --hearth-tint: #e3a15c17;
+  --hearth-tint: #f0964a40;
 }
 .hearth[data-glacier="true"][data-dark="true"] {
   --hearth-canvas: var(--color-canvas);

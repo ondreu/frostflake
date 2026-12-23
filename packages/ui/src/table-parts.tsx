@@ -15,12 +15,12 @@ export type Line = "row" | "column";
 /** A row's menu; `rows` counts the header. */
 export function rowItems(row: number, rows: number, plan: Plan): PopItem[] {
   return [
-    { label: t("grid.insertRowAbove", "Insert row above"), disabled: row === 0, run: plan({ op: "insert_row", row }) },
-    { label: t("grid.insertRowBelow", "Insert row below"), run: plan({ op: "insert_row", row: row + 1 }) },
-    { label: t("grid.moveRowUp", "Move row up"), disabled: row <= 1, run: plan({ op: "move_row", from: row, to: row - 1 }) },
-    { label: t("grid.moveRowDown", "Move row down"), disabled: row === 0 || row >= rows - 1, run: plan({ op: "move_row", from: row, to: row + 1 }) },
+    { icon: "plus", label: t("grid.insertRowAbove", "Insert row above"), disabled: row === 0, run: plan({ op: "insert_row", row }) },
+    { icon: "plus", label: t("grid.insertRowBelow", "Insert row below"), run: plan({ op: "insert_row", row: row + 1 }) },
+    { icon: "arrowUp", label: t("grid.moveRowUp", "Move row up"), disabled: row <= 1, run: plan({ op: "move_row", from: row, to: row - 1 }) },
+    { icon: "arrowDown", label: t("grid.moveRowDown", "Move row down"), disabled: row === 0 || row >= rows - 1, run: plan({ op: "move_row", from: row, to: row + 1 }) },
     "-",
-    { label: t("grid.deleteRow", "Delete row"), danger: true, disabled: row === 0 || row >= rows, run: plan({ op: "delete_row", row }) },
+    { icon: "trash", label: t("grid.deleteRow", "Delete row"), danger: true, disabled: row === 0 || row >= rows, run: plan({ op: "delete_row", row }) },
   ];
 }
 
@@ -29,16 +29,16 @@ export function columnItems(column: number, columns: number, plan: Plan, align?:
   const alignTo = (label: string, alignment: "none" | "left" | "center" | "right"): PopItem => ({ label,
     icon: align === alignment ? "check" : undefined, run: plan({ op: "set_alignment", column, alignment }) });
   return [
-    { label: t("grid.insertColumnLeft", "Insert column left"), run: plan({ op: "insert_column", column }) },
-    { label: t("grid.insertColumnRight", "Insert column right"), run: plan({ op: "insert_column", column: column + 1 }) },
-    { label: t("grid.moveColumnLeft", "Move column left"), disabled: column === 0, run: plan({ op: "move_column", from: column, to: column - 1 }) },
-    { label: t("grid.moveColumnRight", "Move column right"), disabled: column >= columns - 1, run: plan({ op: "move_column", from: column, to: column + 1 }) },
-    ...(align === undefined ? [] : [{ label: t("grid.alignment", "Column alignment"), items: [
+    { icon: "plus", label: t("grid.insertColumnLeft", "Insert column left"), run: plan({ op: "insert_column", column }) },
+    { icon: "plus", label: t("grid.insertColumnRight", "Insert column right"), run: plan({ op: "insert_column", column: column + 1 }) },
+    { icon: "arrowLeft", label: t("grid.moveColumnLeft", "Move column left"), disabled: column === 0, run: plan({ op: "move_column", from: column, to: column - 1 }) },
+    { icon: "arrowRight", label: t("grid.moveColumnRight", "Move column right"), disabled: column >= columns - 1, run: plan({ op: "move_column", from: column, to: column + 1 }) },
+    ...(align === undefined ? [] : [{ icon: "columns" as const, label: t("grid.alignment", "Column alignment"), items: [
       alignTo(t("grid.unsetAlignment", "Default"), "none"), alignTo(t("grid.left", "Left"), "left"),
       alignTo(t("grid.center", "Center"), "center"), alignTo(t("grid.right", "Right"), "right"),
     ] }]),
     "-",
-    { label: t("grid.deleteColumn", "Delete column"), danger: true, disabled: columns <= 1 || column >= columns, run: plan({ op: "delete_column", column }) },
+    { icon: "trash", label: t("grid.deleteColumn", "Delete column"), danger: true, disabled: columns <= 1 || column >= columns, run: plan({ op: "delete_column", column }) },
   ];
 }
 

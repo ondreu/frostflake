@@ -158,12 +158,19 @@ export function newMenuEntries(types: readonly ObjectType[], lastUsed: string | 
     ...(type.templates ?? []).map((template): NewEntry => ({ kind: "type", type: type.name, icon: type.icon, template,
       label: objectFileTitle(template), hint: t("objects.fromTemplate", "{type}, from your template", { type: type.name }) })),
   ]);
-  if (extras.files) entries.push({ kind: "table", label: t("objects.table", "Table"), icon: "table" });
-  if (extras.drawing) entries.push({ kind: "drawing", label: t("objects.drawing", "Drawing"), icon: "drawing" });
-  if (extras.files) entries.push({ kind: "canvas", label: t("objects.canvas", "Canvas"), icon: "canvas" });
-  if (extras.files) entries.push({ kind: "artifact", label: t("objects.artifact", "Artifact"), icon: "artifact", hint: t("objects.artifactHint", "A small interactive page") });
+  entries.push(...newFileEntries(extras, t));
   if (extras.types) entries.push({ kind: "newType", label: t("objects.newTypeTitle", "New type"), icon: "plus", hint: t("objects.newTypeHint", "Your own, for example Recipe") });
   return entries;
+}
+
+/** The files that are no notes: a table, a drawing, a canvas and an artifact. */
+export function newFileEntries(extras: { drawing: boolean; files: boolean }, t: Translate = plain): NewEntry[] {
+  return [
+    ...(extras.files ? [{ kind: "table" as const, label: t("objects.table", "Table"), icon: "table" }] : []),
+    ...(extras.drawing ? [{ kind: "drawing" as const, label: t("objects.drawing", "Drawing"), icon: "drawing" }] : []),
+    ...(extras.files ? [{ kind: "canvas" as const, label: t("objects.canvas", "Canvas"), icon: "canvas" },
+      { kind: "artifact" as const, label: t("objects.artifact", "Artifact"), icon: "artifact", hint: t("objects.artifactHint", "A small interactive page") }] : []),
+  ];
 }
 
 /** The bytes a new table, canvas or artifact starts with; all are created through the File import. */

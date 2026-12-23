@@ -30,6 +30,8 @@ export type LiveBlock = {
   raw?: string;
   /** Code already in the note: where its body is. */
   body?: { start: number; end: number; closed: boolean };
+  /** An empty line the editor made to type on: it is no empty line of the note. */
+  place?: boolean;
 };
 
 /** Where a block went in the new bytes; null when it is an empty paragraph, which has no bytes. */
@@ -95,6 +97,11 @@ class Writer {
 
   put(text: string): void {
     this.putRaw(this.eol === "\n" ? text : text.replace(/\r?\n/g, this.eol));
+  }
+
+  /** Whether what is written so far ends with a line break. */
+  endsLine(): boolean {
+    return this.text ? this.text.endsWith("\n") : this.from > 0 && this.base[this.from - 1] === 0x0a;
   }
 
   /** The base bytes up to `to` are not copied. */
@@ -1129,6 +1136,39 @@ export function isUnwritten(bytes: Uint8Array, block: LiveBlock): boolean {
   return !block.map || leavesNothing(block.bytes ?? bytes, block.map);
 }
 
+/** Where each line of the blank lines `[start, end)` ends; null when something else stands there. */
+function blankLines(bytes: Uint8Array, start: number, end: number): number[] | null {
+  const ends: number[] = [];
+  for (let at = start; at < end; at += 1) {
+    const byte = bytes[at];
+    if (byte === 0x0a) ends.push(at + 1);
+    else if (byte !== 0x20 && byte !== 0x09 && byte !== 0x0d) return null;
+  }
+  return ends;
+}
+
+/**
+ * The empty lines the editor shows between two blocks of the note that follow
+ * each other. The one blank line that parts blocks is not among them.
+ */
+export function emptyLinesBetween(bytes: Uint8Array, above: UnitLike, below: UnitLike): number {
+  return Math.max(0, (blankLines(bytes, endOf(bytes, above), below.start)?.length ?? 0) - 2);
+}
+
+/** Whether the empty lines among `blocks` are those of the note. The ones above the first block and under the last are only places to type. */
+export function emptyLinesAgree(bytes: Uint8Array, blocks: readonly LiveBlock[]): boolean {
+  let above: UnitLike | null = null;
+  let empty = 0;
+  for (const block of blocks) {
+    if (isUnwritten(bytes, block)) { if (!block.place) empty += 1; continue; }
+    if (above && block.unit && emptyLinesBetween(bytes, above, block.unit) !== empty
+      && blankLines(bytes, endOf(bytes, above), block.unit.start)) return false;
+    above = block.unit;
+    empty = 0;
+  }
+  return true;
+}
+
 /** How many line breaks must stand between two blocks. */
 function breaksBetween(prev: LiveBlock, next: LiveBlock): 1 | 2 {
   if (prev.type === "list_item" && next.type === "list_item") return 1;
@@ -1138,9 +1178,10 @@ function breaksBetween(prev: LiveBlock, next: LiveBlock): 1 | 2 {
 /**
  * The patches that make the note hold `blocks`. Blank lines between two blocks
  * that still follow each other stay as they are; new neighbours get one blank
- * line, items of a list none.
+ * line, items of a list none. With `emptyLines` an empty paragraph between two
+ * blocks is one more blank line in the note, and a blank line without one goes.
  */
-export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], blocks: readonly LiveBlock[]): DocumentPlan {
+export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], blocks: readonly LiveBlock[], emptyLines = false): DocumentPlan {
   const w = new Writer(bytes, noteEol(bytes));
   const shown = units.filter((unit) => !HIDDEN.has(unit.kind));
   const top = units.find((unit) => !HIDDEN.has(unit.kind) || unit.kind === "blank")?.start ?? bytes.length;
@@ -1151,8 +1192,22 @@ export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], bloc
   let prev: LiveBlock | null = null;
   /** The base unit whose last bytes were copied last (null: the block before is new, or was cut). */
   let prevUnit: UnitLike | null = null;
+  /** The empty paragraphs since the block before. */
+  let empty = 0;
+  /** Copies the blank lines of the note, as many of them as the blocks show. */
+  const keepGap = (start: number, end: number): void => {
+    const ends = emptyLines ? blankLines(bytes, start, end) : null;
+    const wanted = empty > 0 ? empty + 2 : Math.min(ends?.length ?? 0, 2);
+    if (!ends || ends.length === wanted || ends.length === 0) { w.keep(start, end); return; }
+    const last = ends[Math.min(ends.length, wanted) - 1];
+    w.keep(start, last);
+    w.put("\n".repeat(Math.max(0, wanted - ends.length)));
+    w.drop(ends[ends.length - 1]);
+    w.keep(Math.max(last, ends[ends.length - 1]), end);
+  };
   for (const block of blocks) {
     if (isUnwritten(bytes, block)) {
+      if (emptyLines && prev && !block.place) empty += 1;
       placed.push(null);
       continue;
     }
@@ -1164,26 +1219,28 @@ export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], bloc
     else if (kept && prev && prevUnit && shown[index - 1] === prevUnit && block.lead === null && prev.lead === null) {
       const start = endOf(bytes, prevUnit);
       const gap = decoder.decode(bytes.subarray(start, unit.start));
-      w.keep(start, unit.start);
+      keepGap(start, unit.start);
       // An empty item right under a paragraph would underline it into a heading.
-      if ((prev.type === "paragraph" || prev.type === "quote") && block.type === "list_item" && !block.text.trim() && breaks(gap) < 2 && unit.content_end > unit.content_start) w.put("\n");
+      if ((prev.type === "paragraph" || prev.type === "quote") && block.type === "list_item" && !block.text.trim() && empty === 0 && breaks(gap) < 2 && unit.content_end > unit.content_start) w.put("\n");
     } else if (prev) {
-      const need = breaksBetween(prev, block);
+      const need = empty > 0 ? empty + 2 : breaksBetween(prev, block);
       let done = false;
       if (kept && index > 0) {
         const start = endOf(bytes, shown[index - 1]);
         const gap = decoder.decode(bytes.subarray(start, unit.start));
         // Lines made into one list close up; the gap above a block nobody touched is its own.
         const relisted = need === 1 && !block.clean && breaks(gap) > 1 && (unit.kind !== "list_item" || shown[index - 1].kind !== "list_item");
-        if (start >= w.cursor && breaks(gap) >= need && gap.trim() === "" && !relisted) {
-          w.keep(start, unit.start);
+        if (start >= w.cursor && (breaks(gap) >= need || empty > 0 && breaks(gap) > 0) && gap.trim() === "" && !relisted) {
+          keepGap(start, unit.start);
           done = true;
         }
       }
-      if (!done) w.put("\n".repeat(need));
+      // A quote cut at its code already ends its line.
+      if (!done) w.put("\n".repeat(need - (emptyLines && w.endsLine() ? 1 : 0)));
     } else if (kept) {
       w.drop(unit.start);
     }
+    empty = 0;
     const start = w.at;
     if (block.clean) {
       const delta = w.at - unit!.start;

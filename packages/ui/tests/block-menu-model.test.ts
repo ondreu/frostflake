@@ -6,12 +6,12 @@ const base: BlockFacts = { unitKind: "paragraph", entryKind: "text", hasUp: true
 const ids = (facts: Partial<BlockFacts>) => blockMenu({ ...base, ...facts }).map((entry) => entry.id);
 
 test("a paragraph gets turn into, duplicate, move and delete, and no source", () => {
-  assert.deepEqual(ids({}), ["turnInto", "duplicate", "moveUp", "moveDown", "delete"]);
+  assert.deepEqual(ids({}), ["turnInto", "addLine", "duplicate", "moveUp", "moveDown", "delete"]);
 });
 
 test("headings add Copy link; dividers, quotes and lists never offer source", () => {
   assert.deepEqual(ids({ unitKind: "heading", linkTarget: "Note#Title" }),
-    ["turnInto", "duplicate", "moveUp", "moveDown", "copyLink", "delete"]);
+    ["turnInto", "addLine", "duplicate", "moveUp", "moveDown", "copyLink", "delete"]);
   for (const unitKind of ["rule", "quote", "list_item", "heading", "paragraph"]) {
     assert.ok(!ids({ unitKind, entryKind: unitKind === "rule" ? "atom" : "text" }).includes("editSource"), unitKind);
   }
@@ -41,7 +41,7 @@ test("a callout has no turn into; a code fence does", () => {
 
 test("artifact blocks list heights between source and delete", () => {
   const entries = blockMenu({ ...base, unitKind: "fence", entryKind: "atom", info: "artifact html title=x" });
-  assert.deepEqual(entries.map((e) => e.id), ["duplicate", "moveUp", "moveDown", "editSource", "height", "height", "height", "delete"]);
+  assert.deepEqual(entries.map((e) => e.id), ["addLine", "duplicate", "moveUp", "moveDown", "editSource", "height", "height", "height", "delete"]);
 });
 
 test("the first block cannot move up and the last cannot move down", () => {
@@ -58,6 +58,6 @@ test("infoWithHeight sets, replaces and upgrades legacy fences", () => {
 });
 
 test("text with inline marks offers Clear formatting (removes inline code too)", () => {
-  assert.deepEqual(ids({ marked: true }), ["turnInto", "duplicate", "moveUp", "moveDown", "clearFormatting", "delete"]);
+  assert.deepEqual(ids({ marked: true }), ["turnInto", "addLine", "duplicate", "moveUp", "moveDown", "clearFormatting", "delete"]);
   assert.ok(!ids({ marked: true, unitKind: "table", entryKind: "atom" }).includes("clearFormatting"));
 });

@@ -437,7 +437,10 @@ try {
     assert.ok(box && last && box.y >= 8 && last.y + last.height <= mobile.viewportSize().height,
       `the menu leaves the screen: ${JSON.stringify({ box, last })}`);
     assert.ok(last.height >= 44, `a row is ${last.height}px tall`);
+    // The menu has a history entry, and closing it steps back; a reload before that step is done is aborted.
+    await mobile.evaluate(() => { window.menuStep = new Promise((done) => { window.addEventListener("popstate", () => done(true), { once: true }); setTimeout(done, 2000); }); });
     await mobile.keyboard.press("Escape");
+    await mobile.evaluate(() => window.menuStep);
   });
   for (const theme of ["light", "dark"]) {
     await mobile.evaluate((mode) => {

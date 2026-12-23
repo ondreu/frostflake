@@ -25,7 +25,7 @@ export type BlockFacts = {
 
 export type BlockMenuEntry =
   | { id: "turnInto" }
-  | { id: "duplicate" | "moveUp" | "moveDown" | "copyLink" | "editSource" | "clearFormatting" | "makeTask" | "delete"; disabled?: boolean }
+  | { id: "addLine" | "duplicate" | "moveUp" | "moveDown" | "copyLink" | "editSource" | "clearFormatting" | "makeTask" | "delete"; disabled?: boolean }
   | { id: "height"; value: number };
 
 /** The embed heights offered in the menu of an artifact block. */
@@ -68,6 +68,7 @@ export function blockMenu(facts: BlockFacts): BlockMenuEntry[] {
   const entries: BlockMenuEntry[] = [];
   if (facts.canBeTask) entries.push({ id: "makeTask" });
   if (canTurnInto(facts)) entries.push({ id: "turnInto" });
+  entries.push({ id: "addLine" });
   entries.push({ id: "duplicate" });
   entries.push({ id: "moveUp", disabled: !facts.hasUp });
   entries.push({ id: "moveDown", disabled: !facts.hasDown });

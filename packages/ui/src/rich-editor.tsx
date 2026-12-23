@@ -51,7 +51,7 @@ import {
   ATOM, ATOM_KEY, BLOCK_ID, CLOSING_MARKS, buildPlain, dressed, buildUnit, cellStep, fenceBody, isEmptyDocumentUnits, markKey, shiftMap, tableStep,
   type CharMap, type MarkSpec, type Piece, type Step, type TableOp,
 } from "./edit-map";
-import { UNWRITTEN, isUnwritten, joinMaps, mapPosition, planDocument, sliceMap, type BlockType, type DocumentPlan, type LiveBlock, type Placed } from "./block-writer";
+import { UNWRITTEN, emptyLinesAgree, emptyLinesBetween, isUnwritten, joinMaps, mapPosition, planDocument, sliceMap, type BlockType, type DocumentPlan, type LiveBlock, type Placed } from "./block-writer";
 import {
   PARAGRAPH, attrsFor, blockRule, enterRule, inlineRule, leadFor, linesRule, matchUnits, nextItem, pairRuns, pastedBlocks,
   type BlockAttrs, type EnterRule, type PastedBlock, type TextTarget,
@@ -103,6 +103,8 @@ type Entry = {
   base: Fragment | null;
   /** A new atom's whole Markdown. */
   raw?: string;
+  /** An empty line made to type on after an insert; it is not written while it is empty. */
+  place?: boolean;
 };
 
 type Item = { entry: Entry; node: PMNode };
@@ -687,6 +689,7 @@ type EdgeActions = {
   step: (unit: Unit, plan: BlockPlan, up: Unit | undefined) => void;
   clearMarks: (unit: Unit) => void;
   makeTask: (unit: Unit) => void;
+  addLine: (unit: Unit) => void;
   copyLink: (target: string) => void;
   height: (unit: Unit, info: string, height: number) => void;
   source: (unit: Unit) => void;
@@ -712,7 +715,7 @@ type EdgeProps = {
 const BlockEdge = memo(function BlockEdge({ element, unit, up, down, facts, current, info, source, canSource, actions }: EdgeProps) {
   return createPortal(<div className="block-controls" contentEditable={false}>
     {source || <BlockControls unit={unit} up={up} down={down} facts={facts} current={current}
-      onStep={(plan) => actions().step(unit, plan, up)}
+      onStep={(plan) => actions().step(unit, plan, up)} onAddLine={() => actions().addLine(unit)}
       onClearFormatting={facts.marked ? () => actions().clearMarks(unit) : undefined}
       onMakeTask={facts.canBeTask ? () => actions().makeTask(unit) : undefined}
       onCopyLink={facts.linkTarget ? () => actions().copyLink(facts.linkTarget!) : undefined}
@@ -1141,8 +1144,13 @@ class NoteController {
     const at = this.caretAt();
     if (!at || at.node.textContent !== "$$" || at.entry.kind !== "text") return;
     const { tr } = this.editor.state;
-    if (this.closeLines(tr, at.index, "$$", at.offset)) this.local(tr, true);
+    if (!this.closeLines(tr, at.index, "$$", at.offset)) return;
+    this.closed = this.entries[tr.selection.$from.index(0)];
+    this.local(tr, true);
   }
+
+  /** The place to type under a formula its last `$$` just closed: the Enter that ends that line has nothing left to do. */
+  private closed: Entry | null = null;
 
   private blockShortcut(): boolean {
     const { state } = this.editor;
@@ -1203,7 +1211,7 @@ class NoteController {
     if (event.target instanceof Element && event.target.closest("input, textarea, .block-controls, [data-cell]")) return false;
     if (selection instanceof BlockSelection) {
       const { blocks } = this.capture();
-      const plan = planDocument(this.base.bytes, this.base.units, blocks);
+      const plan = planDocument(this.base.bytes, this.base.units, blocks, true);
       const placed = plan.placed.slice(selection.first, selection.last + 1).filter((each) => each !== null);
       const bytes = encoder.encode(applyPatches(this.base.source, plan.patches));
       data.setData("text/plain", placed.length ? visible(decoder.decode(bytes.subarray(placed[0].start, placed[placed.length - 1].end))) : "");
@@ -1309,7 +1317,7 @@ class NoteController {
     if (last.node.type.name === "textUnit") {
       last.node = last.node.copy(last.node.content.append(Fragment.fromArray(ending ? [schema.text(ending)] : [])).append(rest));
     } else if (rest.size || last.node.type.name === "atomUnit") {
-      const next = { entry: newEntry("text", ""), node: schema.nodes.textUnit.create({ ...PARAGRAPH }, rest) };
+      const next = { entry: { ...newEntry("text", ""), place: true }, node: schema.nodes.textUnit.create({ ...PARAGRAPH }, rest) };
       items.push(next);
       if (last.node.type.name === "atomUnit") caret = { item: next, offset: 0 };
     }
@@ -1331,9 +1339,26 @@ class NoteController {
   }
 
   /** A file dropped from the system into the note: import it and insert its embed at the drop position (WEB-04). */
+  /** Embeds a file of the vault at a place in the note, or at the caret. */
+  dropFile(path: string, at?: number): void {
+    if (!this.env.canWrite) return;
+    if (at !== undefined) {
+      const { state, view } = this.editor;
+      view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(at))));
+    }
+    this.insertFormatted(`![[${path.replace(/\.md$/i, "")}]]`, true);
+  }
+
   private drop(view: EditorView, event: DragEvent): boolean {
     // A block dragged by its handle: the note's own drop moves it.
     if (event.dataTransfer?.types.includes("application/x-frostflake-block")) return true;
+    // A file from the Explorer is shown where it was let go, once. Its path is there as text too, for other apps.
+    const own = event.dataTransfer?.getData("application/x-frostflake-path");
+    if (own) {
+      event.preventDefault();
+      this.dropFile(own, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos);
+      return true;
+    }
     const files = Array.from(event.dataTransfer?.files ?? []);
     if (!files.length) {
       // A dropped link (from a browser or a file manager): insert its text,
@@ -1953,7 +1978,7 @@ class NoteController {
     if (entry.kind === "code") {
       return { type: "code", unit, lead: null, map, text, marks, info: String(node.attrs.info), ...(unit ? { body: fenceBody(base.bytes, unit) } : {}) };
     }
-    return { type: node.attrs.kind as BlockType, unit, lead: unit && map ? lead : lead ?? leadFor(attrsOf(node)), map, text, marks, raws };
+    return { type: node.attrs.kind as BlockType, unit, lead: unit && map ? lead : lead ?? leadFor(attrsOf(node)), map, text, marks, raws, place: entry.place };
   }
 
   /** The document as the byte writer reads it. */
@@ -1964,7 +1989,8 @@ class NoteController {
     const blocks = nodes.map((node, i) => this.live(entries[i], node, base));
     const units = new Set(entries.map((entry) => entry.unit));
     const clean = blocks.every((block) => block.clean || isUnwritten(base.bytes, block) && !block.unit)
-      && base.units.every((unit) => !isShown(unit) || units.has(unit));
+      && base.units.every((unit) => !isShown(unit) || units.has(unit))
+      && emptyLinesAgree(base.bytes, blocks);
     return { entries, nodes, blocks, clean };
   }
 
@@ -1989,6 +2015,7 @@ class NoteController {
       const at = placed[i];
       const node = captured.nodes[i];
       const block = captured.blocks[i];
+      if (at) entry.place = undefined;
       if (!at) {
         Object.assign(entry, { unit: null, map: null, base: null, lead: leadFor(attrsOf(node)) });
         return;
@@ -2032,7 +2059,16 @@ class NoteController {
     const caret = selection.$from.depth === 1 ? { entry: this.entries[selection.$from.index(0)], offset: selection.$from.parentOffset } : null;
     const caretByte = caret && instead.has(caret.entry) ? caretBytes(caret.entry, caret.offset) : undefined;
     for (const op of log) op();
-    const items = this.entries.flatMap((entry) => instead.get(entry) ?? (now.has(entry) ? [{ entry, node: now.get(entry)! }] : []));
+    let items = this.entries.flatMap((entry) => instead.get(entry) ?? (now.has(entry) ? [{ entry, node: now.get(entry)! }] : []));
+    if (instead.size) {
+      // Blocks drawn anew bring the empty lines the note has between them.
+      const made = new Set([...instead.values()].flat().map(({ entry }) => entry));
+      items = items.flatMap((item, i) => {
+        const above = items[i - 1]?.entry, { unit } = item.entry;
+        return above?.unit && unit && (made.has(above) || made.has(item.entry))
+          ? [...Array.from({ length: emptyLinesBetween(bytes, above.unit, unit) }, () => this.emptyLine()), item] : [item];
+      });
+    }
     this.show(items, caretByte);
   }
 
@@ -2054,6 +2090,19 @@ class NoteController {
     // Blocks deleted here and not yet in the note stay deleted.
     const gone = new Set(was.filter((unit) => !mine.has(unit)).map((unit) => matched.get(unit)));
     const claimed = new Map<Unit, Item>();
+    /** Blocks above a place where empty lines were made or taken away here and are not yet in the note. */
+    const respaced = new Set<Unit>();
+    if (old && captured) {
+      let last: Unit | null = null, empty = 0;
+      captured.blocks.forEach((block, i) => {
+        if (isUnwritten(old.bytes, block)) { if (!block.place) empty += 1; return; }
+        const { unit } = this.entries[i];
+        const to = last && matched.get(last);
+        if (to && (!unit || was[was.indexOf(last!) + 1] !== unit || emptyLinesBetween(old.bytes, last!, unit) !== empty)) respaced.add(to);
+        last = unit;
+        empty = 0;
+      });
+    }
     const loose = new Map<Unit | null, Item[]>();
     /** The place to type at the end of the note stays there, whatever moves. */
     const end: Item[] = [];
@@ -2090,21 +2139,36 @@ class NoteController {
     this.log = null;
     this.base = { path: snapshot.path, source: snapshot.source, revision: snapshot.revision, bytes, units };
     const items = [...(loose.get(null) ?? [])];
-    for (const unit of shown) {
+    const caretEntry = this.entries[caretIndex];
+    shown.forEach((unit, i) => {
       if (!gone.has(unit)) items.push(...[claimed.get(unit) ?? this.build(unit, bytes)].filter((item) => item !== null));
-      items.push(...(loose.get(unit) ?? []));
-    }
+      const held = loose.get(unit) ?? [];
+      const below = shown[i + 1];
+      if (!below || gone.has(unit) || gone.has(below) || respaced.has(unit)
+        || held.some(({ node }) => node.attrs.kind !== "paragraph" || node.content.size)) { items.push(...held); return; }
+      // The empty lines are the note's; the one with the caret is not taken from under it, but it is only a place to type then.
+      const count = emptyLinesBetween(bytes, unit, below);
+      const lines = held.filter(({ entry }) => !entry.place);
+      const kept = lines.slice(0, count);
+      const typing = held.find((item) => item.entry === caretEntry && !kept.includes(item));
+      if (typing) typing.entry.place = true;
+      items.push(...kept, ...Array.from({ length: count - kept.length }, () => this.emptyLine()), ...(typing ? [typing] : []));
+    });
     items.push(...end);
     // A note opens with a paragraph to go on in, already there for the first
     // keystroke; an outside change never moves the caret to one.
     const fresh = !old;
     if (this.env.canWrite && (fresh || !items.length)) {
-      items.push({ entry: newEntry("text", ""), node: this.editor.schema.nodes.textUnit.create({ ...PARAGRAPH }) });
+      items.push(this.emptyLine());
     }
     this.show(items, caret, restoreByte !== undefined, fresh);
     if (fresh) this.readyCaret();
     this.settleTasks();
     return lost;
+  }
+
+  private emptyLine(): Item {
+    return { entry: newEntry("text", ""), node: this.editor.schema.nodes.textUnit.create({ ...PARAGRAPH }) };
   }
 
   /** The text of the blocks the note has not got yet. */
@@ -2472,7 +2536,7 @@ class NoteController {
     if (!base) return null;
     try {
       const { blocks, clean } = this.capture();
-      return clean ? base.source : applyPatches(base.source, planDocument(base.bytes, base.units, blocks).patches);
+      return clean ? base.source : applyPatches(base.source, planDocument(base.bytes, base.units, blocks, true).patches);
     } catch {
       return null;
     }
@@ -2760,7 +2824,7 @@ class NoteController {
     const { host } = this.env;
     let plan: DocumentPlan;
     try {
-      plan = planDocument(base.bytes, base.units, captured.blocks);
+      plan = planDocument(base.bytes, base.units, captured.blocks, true);
     } catch (error) {
       this.env.lost(this.unsavedText().join("\n\n"));
       this.env.onStatus(errorMessage(error));
@@ -3623,7 +3687,7 @@ class NoteController {
       if (!typing && first > start && tr.doc.child(first - 1).isTextblock) {
         this.caret(tr, first - 1, tr.doc.child(first - 1).content.size);
       } else {
-        this.insertAt(tr, first, PARAGRAPH, "");
+        this.insertAt(tr, first, PARAGRAPH, "").place = !typing;
         this.caret(tr, first, 0);
       }
     } else this.caret(tr, first, 0);
@@ -3717,11 +3781,40 @@ class NoteController {
     return selection instanceof BlockSelection ? selection.last - selection.first + 1 : 0;
   }
 
-  canMove(): { up: boolean; down: boolean } {
-    const { first, last } = this.range();
+  canMove({ first, last } = this.range()): { up: boolean; down: boolean } {
     const start = this.bodyStart();
-    if (first < start) return { up: false, down: false };
-    return { up: this.entries.slice(start, first).some((entry) => entry.unit), down: this.entries.slice(last + 1).some((entry) => entry.unit) };
+    const written = first >= start && this.entries.slice(first, last + 1).some((entry) => entry.unit);
+    return { up: written && this.entries.slice(start, first).some((entry) => entry.unit), down: written };
+  }
+
+  /** Whether the block at `index` is an empty line of the note: a paragraph with a hidden comment is none, nor is a place to type. */
+  private isEmptyLine(index: number): boolean {
+    const entry = this.entries[index];
+    const node = this.editor.state.doc.maybeChild(index);
+    return !!entry && !!node && !!this.base && !entry.place && entry.kind === "text" && isUnwritten(this.base.bytes, this.live(entry, node, this.base));
+  }
+
+  /** Makes an empty line under the block of `unit` and goes on in it. */
+  addEmptyLine(unit: BlockId): void {
+    const range = this.env.canWrite && this.rangeOf(unit);
+    if (!range) return;
+    const { tr } = this.editor.state;
+    this.insertAt(tr, range.last + 1, PARAGRAPH, "");
+    this.caret(tr, range.last + 1, 0);
+    this.local(tr, true);
+    this.editor.view.focus();
+  }
+
+  /** Whether nothing written stands under the block of `unit`, and what is selected with it. */
+  isLast(unit: BlockId): boolean {
+    const range = this.rangeOf(unit);
+    return !!range && range.first >= this.bodyStart() && !this.entries.slice(range.last + 1).some((entry) => entry.unit);
+  }
+
+  /** Moves the block of `unit`, and what is selected with it, one step. */
+  stepBlock(unit: BlockId, dir: 1 | -1): void {
+    const range = this.rangeOf(unit);
+    if (range) this.moveBlocks(dir, range);
   }
 
   /** Selecting whole blocks without a keyboard or a mouse. */
@@ -3737,12 +3830,30 @@ class NoteController {
     return this.entries.slice(first, last + 1).flatMap((entry) => entry.unit ?? []);
   }
 
-  /** Moves the selected blocks, or the one with the caret, past their neighbour. */
-  moveBlocks(dir: 1 | -1): boolean {
+  /**
+   * Moves the selected blocks, or the one with the caret, past their neighbour:
+   * a block or an empty line. The last block goes lower too, with an empty line above it.
+   */
+  moveBlocks(dir: 1 | -1, { first, last } = this.range()): boolean {
     if (!this.env.canWrite) return false;
-    const { first, last } = this.range();
     const start = this.bodyStart();
     if (first < start) return true;
+    const isLast = !this.entries.slice(last + 1).some((entry) => entry.unit);
+    const passes = dir < 0 ? first > start && this.isEmptyLine(first - 1)
+      : isLast ? this.canMove({ first, last }).down : this.isEmptyLine(last + 1);
+    if (passes) {
+      // The empty line changes sides; under the last block there is none in the note.
+      const { tr } = this.editor.state;
+      if (dir < 0) {
+        this.take(tr, first - 1, first - 1);
+        if (!isLast) this.insertAt(tr, last, PARAGRAPH, "");
+      } else {
+        if (!isLast) this.take(tr, last + 1, last + 1);
+        this.insertAt(tr, first, PARAGRAPH, "");
+      }
+      this.local(tr, true);
+      return true;
+    }
     const moved = this.entries.slice(first, last + 1);
     const rest = (dir < 0 ? this.entries.slice(start, first).reverse() : this.entries.slice(last + 1)).filter((entry) => entry.unit);
     if (!rest.length) return true;
@@ -3862,6 +3973,9 @@ class NoteController {
     if (!at) return false;
     const { index, entry, node, offset } = at;
     const { state } = this.editor;
+    const ended = this.closed === entry && !node.content.size;
+    this.closed = null;
+    if (ended) return true;
     if (entry.kind === "code") {
       this.editor.view.dispatch(state.tr.insertText("\n").scrollIntoView());
       return true;
@@ -3901,6 +4015,8 @@ class NoteController {
     const start = offsetOf(state.doc, index) + 1;
     tr.delete(start + offset, start + node.content.size);
     const made = this.insertAt(tr, index + 1, next.attrs, next.lead, node.content.cut(offset));
+    // Enter on the place to type makes that an empty line, and goes on below it.
+    if (entry.place && !node.content.size) [entry.place, made.place] = [undefined, true];
     this.change(() => {
       const { map } = entry;
       if (!map) return;
@@ -3944,7 +4060,7 @@ class NoteController {
       return;
     }
     tr.replaceWith(start, end, [schema.nodes.atomUnit.create({ kind: "rule" }), schema.nodes.textUnit.create({ ...PARAGRAPH }, rest)]);
-    this.entries.splice(index, 1, { ...newEntry("atom", null), raw: rule.raw }, newEntry("text", ""));
+    this.entries.splice(index, 1, { ...newEntry("atom", null), raw: rule.raw }, { ...newEntry("text", ""), place: true });
     this.caret(tr, index + 1, 0);
   }
 
@@ -3961,7 +4077,7 @@ class NoteController {
     first += rule.from;
     tr.replaceWith(offsetOf(tr.doc, first), offsetOf(tr.doc, index + 1), this.editor.schema.nodes.atomUnit.create({ kind: atomKind(rule.raw), content: mathBlockOf(rule.raw) ?? "" }));
     this.entries.splice(first, index - first + 1, { ...newEntry("atom", null), raw: rule.raw });
-    this.insertAt(tr, first + 1, PARAGRAPH, "");
+    this.insertAt(tr, first + 1, PARAGRAPH, "").place = true;
     this.caret(tr, first + 1, 0);
     return true;
   }
@@ -5306,6 +5422,8 @@ export default function RichEditor(props: PreviewProps) {
   /** A block on its way: shows the line where it would land, and puts it there. */
   const moving = (unit: Unit) => {
     let before: Unit | null | undefined;
+    /** The last block, dropped under its own place: an empty line comes above it. */
+    let lower = false;
     return {
       // Anywhere in the note's pane counts, the margins beside the text too: only the height decides.
       over: (x: number, y: number) => {
@@ -5313,29 +5431,33 @@ export default function RichEditor(props: PreviewProps) {
         const pane = (preview?.closest(".doc-scroll, .phone-tab") ?? preview)?.getBoundingClientRect();
         const now = shownBlocks.current;
         before = undefined;
+        lower = false;
         if (!preview || !pane || !now.length || x < pane.left || x > pane.right || y < pane.top || y > pane.bottom) { setBlockDrop(null); return false; }
         const spans = now.map(({ element }) => { const { top, bottom } = element.getBoundingClientRect(); return { start: top, end: bottom }; });
         const gap = gapAt(spans, y);
         const next = now[gap]?.unit ?? null;
-        if (!controller.movesTo(unit, next)) { setBlockDrop(null); return true; }
+        const last = spans[spans.length - 1];
+        lower = !next && y > last.end + 12 && !controller.movesTo(unit, next) && controller.isLast(unit);
+        if (!lower && !controller.movesTo(unit, next)) { setBlockDrop(null); return true; }
         before = next;
         const own = preview.getBoundingClientRect(), beside = now[Math.min(gap, now.length - 1)].element.getBoundingClientRect();
-        const line = { top: Math.round(gapLine(spans, gap)! - own.top), left: Math.round(beside.left - own.left), width: Math.round(beside.width) };
+        const line = { top: Math.round((lower ? last.end + (last.end - last.start < 40 ? last.end - last.start : 28) : gapLine(spans, gap)!) - own.top), left: Math.round(beside.left - own.left), width: Math.round(beside.width) };
         setBlockDrop((shown) => shown && shown.top === line.top && shown.left === line.left && shown.width === line.width ? shown : line);
         return true;
       },
-      drop: () => { if (before !== undefined) controller.editBlockStructure({ op: "move", units: [unit], before }); },
+      drop: () => { if (lower) controller.stepBlock(unit, 1); else if (before !== undefined) controller.editBlockStructure({ op: "move", units: [unit], before }); },
       end: () => setBlockDrop(null),
     };
   };
   const edge = useRef<EdgeActions>(null!);
   edge.current = {
     step: (unit, plan, up) => {
-      if (plan.op === "move" && controller.selectedWith(unit)) controller.moveBlocks(plan.before && plan.before.start === up?.start ? -1 : 1);
+      if (plan.op === "move") controller.stepBlock(unit, plan.before && plan.before.start === up?.start ? -1 : 1);
       else controller.editBlockStructure(plan);
     },
     clearMarks: (unit) => controller.clearBlockMarks(unit),
     makeTask: (unit) => controller.makeTask(unit),
+    addLine: (unit) => controller.addEmptyLine(unit),
     copyLink: (target) => {
       void navigator.clipboard?.writeText(`[[${target}]]`)
         .then(() => onStatus(t("block.linkCopied", "Link copied.")), () => onStatus(t("block.linkNotCopied", "The link could not be copied.")));
@@ -5399,9 +5521,10 @@ export default function RichEditor(props: PreviewProps) {
       onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-path")) event.preventDefault(); }}
       onDrop={(event) => {
         const path = event.dataTransfer.getData("application/x-frostflake-path");
-        if (!path) return;
+        // In the text the editor has taken it already.
+        if (!path || event.defaultPrevented) return;
         event.preventDefault();
-        controller.insertFormatted(`![[${path}]]`, true);
+        controller.dropFile(path);
       }}>
       {blockDrop && <span className="block-drop-indicator" style={blockDrop} aria-hidden="true" />}
       {conflict && (
@@ -5465,8 +5588,8 @@ export default function RichEditor(props: PreviewProps) {
       </Suspense>}
       {canWrite && blocks.map(({ element, unit, facts, current, info }, index) => (
         <BlockEdge key={`${unit.start}:${unit.hash}`} element={element} unit={unit} up={blocks[index - 1]?.unit}
-          down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
-          facts={{ ...facts, hasUp: index > 0, hasDown: index + 1 < blocks.length }} current={current} info={info}
+          down={blocks[index + 2]?.unit ?? null}
+          facts={{ ...facts, hasUp: index > 0, hasDown: true }} current={current} info={info}
           source={draftBlock?.element === element ? sourceInput : null} canSource={!blockDraft && !!base} actions={edgeActions} />
       ))}
       {blockDraft && (!draftBlock || !canWrite) && sourceInput}

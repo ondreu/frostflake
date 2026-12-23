@@ -545,6 +545,8 @@ pub fn plan_move_links(request: &[u8]) -> (i32, String) {
 #[serde(deny_unknown_fields)]
 struct PlanFolderLinks {
     notes: Vec<NoteSource>,
+    #[serde(default)]
+    canvases: Vec<NoteSource>,
     paths: Vec<String>,
     from: String,
     to: String,
@@ -557,13 +559,15 @@ pub fn plan_folder_links(request: &[u8]) -> (i32, String) {
             r#"{"code":"invalid_request"}"#.into(),
         );
     };
-    let notes = request
-        .notes
-        .into_iter()
-        .map(|note| (note.path, note.source))
-        .collect::<Vec<_>>();
+    let texts = |files: Vec<NoteSource>| {
+        files
+            .into_iter()
+            .map(|file| (file.path, file.source))
+            .collect::<Vec<_>>()
+    };
     let plan = pkm_retrieval::link_update::plan_folder_links(
-        &notes,
+        &texts(request.notes),
+        &texts(request.canvases),
         &request.paths,
         &request.from,
         &request.to,
