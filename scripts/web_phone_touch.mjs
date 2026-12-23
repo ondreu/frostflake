@@ -271,6 +271,26 @@ check("a tap on the handle opens its menu, a swipe over it moves nothing", async
   assert.equal(await read(page, "Blocks.md"), FILES["Blocks.md"]);
 });
 
+check("a finger makes an empty line with + and takes the last block lower", async (page, cdp) => {
+  await openNote(page, "Blocks");
+  const alpha = await gripOf(page, "alpha");
+  await page.touchscreen.tap(alpha.x, alpha.y);
+  const add = page.locator(".block-menu").getByRole("menuitem", { name: "Add an empty line below" });
+  await add.waitFor();
+  await shot(page, "block-menu");
+  await add.tap();
+  const spaced = FILES["Blocks.md"].replace("alpha\n", "alpha\n\n");
+  await becomes(page, "Blocks.md", spaced, "an empty line under alpha");
+  const from = await gripOf(page, "charlie");
+  await finger(cdp, "touchStart", from.x, from.y);
+  await page.waitForTimeout(500);
+  for (let step = 1; step <= 8; step += 1) await finger(cdp, "touchMove", from.x, from.y + step * 8);
+  await page.locator(".block-drop-indicator").waitFor();
+  await shot(page, "last-lower");
+  await finger(cdp, "touchEnd");
+  await becomes(page, "Blocks.md", spaced.replace("\ncharlie", "\n\ncharlie"), "charlie has an empty line above it");
+});
+
 check("Back goes the way it came, then Home, then out", async (page) => {
   await openNote(page, "Linked");
   await page.locator(".phone-doc .preview .wikilink").tap();

@@ -129,10 +129,12 @@ export function textMenuGroups(facts: TextFacts): ExplorerMenuItem[][] {
   ].filter((group) => group.length > 0);
 }
 
-/** Files the hosts can rename: those they plan links for. A picture or a PDF is refused. */
-export const canRename = (path: string): boolean => /\.(md|csv|base|canvas|excalidraw)$/i.test(path);
-/** Files they can move to the Trash: those they can read as text, which the revision check needs. */
-export const canTrash = (path: string): boolean => canRename(path) || /\.(tsv|html|svg|txt|json)$/i.test(path);
+/** Files the hosts move as notes. Any other, such as a picture or a PDF, moves as a folder of one file. */
+export const movesAsNote = (path: string): boolean => /\.(md|csv|base|canvas|excalidraw)$/i.test(path);
+/** What a file's row can do. Without folder writes only a note moves, and only text goes to the Trash. */
+export const canRename = (path: string, hasFolderWrite: boolean): boolean => hasFolderWrite || movesAsNote(path);
+export const canTrash = (path: string, hasFolderWrite: boolean): boolean =>
+  canRename(path, hasFolderWrite) || /\.(tsv|html|svg|txt|json)$/i.test(path);
 
 export function explorerMenuItems(kind: ExplorerMenuKind, caps: ExplorerMenuCaps): ExplorerMenuItem[] {
   const write = caps.canWrite;

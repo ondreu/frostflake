@@ -192,7 +192,9 @@ button.ai-chart-hit.on, button.ai-chart-hit:hover { background: color-mix(in srg
 
 .menu-nested { display: grid; padding-inline-start: var(--space-3); }
 .menu-nested > small { padding: var(--space-2) var(--space-3); color: var(--color-text-muted); font-size: 11px; }
-.app-context-menu .menu-entry-label .icon { width: 14px; height: 14px; }
+.app-context-menu .menu-entry-label .icon { flex: none; width: 16px; height: 16px; color: var(--color-text-muted); }
+.app-context-menu .menu-entry-label .menu-end { width: 14px; height: 14px; }
+.app-context-menu .danger .icon { color: inherit; }
 .app-context-menu .menu-open { transform: rotate(90deg); }
 
 .hearth-create { display: grid; gap: var(--space-4); padding: var(--space-2) var(--pad-dialog) var(--pad-dialog); }

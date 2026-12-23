@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import type { Root } from "react-dom/client";
-import fixture from "../../../scripts/fixtures/web_fixture.json";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts, type ConflictStore } from "../../../packages/ui/src/conflict-review.tsx";
 import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui/src/pending-conflicts.tsx";
@@ -323,29 +322,6 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
   );
 }
 
-/** Synthetic data for trying the app; the notes appear in the file explorer. */
-function SampleData({ store, refresh, busy }: { store: NoteStore; refresh: () => void; busy: boolean }) {
-  const [status, setStatus] = useState("");
-  async function importFixture() {
-    try {
-      for (const [path, text] of Object.entries(fixture.files)) await store.put(path, new TextEncoder().encode(text));
-      refresh();
-      setStatus("Imported the synthetic fixture.");
-    } catch (error) {
-      setStatus(`The fixture could not be stored: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  return (
-    <section className="notes" aria-labelledby="sample-heading">
-      <h2 id="sample-heading" className="cap">Sample notes</h2>
-      <button type="button" className="secondary" disabled={busy} onClick={() => void importFixture()}>
-        Import synthetic fixture
-      </button>
-      <p role="status">{status}</p>
-    </section>
-  );
-}
-
 /** Renders the open vault. The welcome screen and the first paint live in main.tsx. */
 export async function startVaultApp(options: { root: Root; core?: Core; onReady?: () => void }) {
   const root = options.root;
@@ -468,7 +444,6 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
     <SyncedEditor host={host} subtitle={vaultName} initialSettings={joining ? "sync" : undefined} vaultKey={vault?.id ?? directory?.id ?? `spike-${store.kind}`}
       externalVault={!!directory} vaultLocation={directory ? directory.name : vault?.location}
       vaultSwitcher={vault || directory ? webVaultHost(vaults, undefined, core, vault ?? undefined) : undefined}
-      sidebar={legacy !== null ? (context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} /> : undefined}
       status={(context) => (
         <WebSyncPill host={host} note={context.note} open={context.openPath} conflicts={conflicts} />
       )}

@@ -111,3 +111,9 @@ test("an action recorded during an awaited Undo write is not cleared by the old 
   assert.equal(model.undoAfterWrite(newer, old), newer,
     "an action recorded while the first write was awaited survives");
 });
+
+test("undo of a file's receipt says nothing of a folder", () => {
+  assert.equal(model.explorerUndoLabel("folder-delete", true), "Undo delete");
+  assert.equal(model.explorerUndoLabel("folder-rename", true), "Undo rename");
+  assert.deepEqual(model.folderUndoCall("folder-delete", "receipt-8"), { method: "undoFolder", id: "receipt-8" });
+});

@@ -115,10 +115,13 @@ export function NewFromTemplateDialog({ host, folder, onClose, onCreated }: {
   </dialog>;
 }
 
-/** The name is selected on mount: Enter commits, Esc cancels. A refused
- *  write leaves the row open with a plain message beside it. */
-export function ExplorerInlineRow({ value, depth, problem, onCommit, onCancel }: {
+/** The name is selected on mount: Enter or a click elsewhere commits, Esc
+ *  cancels. A refused write leaves the row open with a plain message beside
+ *  it; leaving it then, with nothing changed since, gives the name up. */
+export function ExplorerInlineRow({ value, keeps = false, depth, problem, onCommit, onCancel }: {
   value: string;
+  /** A rename: the name as it was means nothing to do. */
+  keeps?: boolean;
   depth: number;
   problem: string;
   onCommit: (value: string) => void;
@@ -126,6 +129,9 @@ export function ExplorerInlineRow({ value, depth, problem, onCommit, onCancel }:
 }) {
   const [draft, setDraft] = useState(value);
   const input = useRef<HTMLInputElement>(null);
+  /** What was sent last: a name is not sent twice, by Enter and then by leaving. */
+  const sent = useRef<string | null>(null);
+  const commit = (name: string) => { sent.current = name; onCommit(name); };
   useEffect(() => {
     input.current?.focus();
     input.current?.select();
@@ -133,9 +139,15 @@ export function ExplorerInlineRow({ value, depth, problem, onCommit, onCancel }:
   return <div className="tree-inline" style={{ paddingLeft: `calc(var(--row-pad) + ${depth * 14}px)` }}>
     <input ref={input} data-explorer-inline aria-label={t("explorer.inlineName", "Name")} value={draft}
       onChange={(event) => setDraft(event.currentTarget.value)}
+      onBlur={() => {
+        // Another window in front is no click elsewhere: the name waits.
+        if (!document.hasFocus()) return;
+        if (sent.current === draft) { if (problem) onCancel(); return; }
+        if (keeps ? draft.trim() === value : !draft.trim()) onCancel(); else commit(draft);
+      }}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === "Enter") { event.preventDefault(); onCommit(draft); }
+        if (event.key === "Enter") { event.preventDefault(); commit(draft); }
         else if (event.key === "Escape") { event.preventDefault(); onCancel(); }
       }} />
     {problem && <span className="explorer-inline-problem" role="alert">{problem}</span>}

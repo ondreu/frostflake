@@ -417,7 +417,7 @@ await check("right click on a file and a folder: file actions, nothing about tex
   // A picture: its menu holds what the app can do with it, and that works.
   await rightOn(page.locator('[data-explorer-note="bed.svg"]'));
   const picture = await entries();
-  assert.deepEqual(picture, ["Open", "Copy path", "Delete (to Trash)"]);
+  assert.deepEqual(picture, ["Open", "Rename", "Copy path", "Delete (to Trash)"]);
   await command("delete").click();
   await page.locator('[data-explorer-note="bed.svg"]').waitFor({ state: "detached" });
 });

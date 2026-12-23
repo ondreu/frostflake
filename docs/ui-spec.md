@@ -187,6 +187,19 @@ event itself (the canvas, tasks).
   navigation, and a preview or hint for the selected item. Inspiration only;
   nothing is copied.
 
+### Empty lines in a note
+
+An empty line between two blocks is a blank line in the note's file, one for
+one, over the single blank line that parts blocks anyway. It is there again
+when the note is opened, and a note that is only read is never written.
+
+- Enter makes one, and so does "Add an empty line below" (a plus) in the menu
+  of a block's handle.
+- "Move down", Alt+Shift+Down and a drag under the text move the last block
+  lower, with an empty line above it.
+- Empty lines above the first block and under the last one, and the place to
+  type that the editor makes after a new formula or divider, are not written.
+
 ### Context panel
 
 Follows what the document shows (design: `docs/design/side-panel.md`). Its
@@ -415,7 +428,8 @@ days, Today and the Editor/Outliner switch.
   wheel, a drag or a swipe only looks. The month is that of the day in the
   middle. Pressing a day opens it.
 - **Editor** (default): one day.
-- **Outliner** (optional, Settings → Daily notes): every daily note in one
+- **Outliner** (optional, Settings → Daily notes; one toolbar over the column,
+  for the day written in): every daily note in one
   column, newest on top, each day editable in place.
 - **Carry-over** (optional, off by default): unfinished tasks of the last
   daily note are copied into today's note when it is created.
@@ -631,7 +645,9 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
   Trash and Sync.
 - **Explorer**: the tree with Files / Tags / Databases at the bottom. New
   folder, base, drawing and import are in More. A long press opens a row's
-  actions in a sheet. An object notebook shows its types as tiles with counts;
+  actions in a sheet. Every file can be renamed, moved and deleted, a picture
+  or a PDF like a note: links, properties and canvas cards follow it, Undo
+  brings it back, and Trash lists it. An object notebook shows its types as tiles with counts;
   kinds without a file are folded. A type's list has "New <type>" at the bottom.
 - **Note**: the title appears in the top line once it has scrolled away,
   beside the save and sync state. The bottom bar has Back, AI (Search while no

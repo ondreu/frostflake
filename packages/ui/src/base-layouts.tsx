@@ -10,7 +10,7 @@ import { canDragRow } from "./base-write.ts";
 import { useCellSelection } from "./cell-selection";
 import { escapeCell, unescapeCell } from "./grid-parity.ts";
 import { PopMenu, pointBox, type MenuPoint } from "./pop-menu";
-import { cardTitle, plainSnippet } from "./display-copy.ts";
+import { cardTitle, opensHere, plainSnippet } from "./display-copy.ts";
 import type { BaseResult, Json, NoteHost } from "./host";
 import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
@@ -63,7 +63,7 @@ const rowsOf = (result: BaseResult): Row[] => result.groups.flatMap((group) => g
 const keyOf = (key: Json): string => key === null || key === "" ? "" : JSON.stringify(key);
 
 function Title({ row, onOpen }: { row: Row; onOpen: (path: string) => void }) {
-  if (!/\.(md|base|canvas|csv|tsv|pdf|png|jpe?g|gif|webp|svg)$/i.test(row.path)) return <span className="bv-title" title={row.path}>{row.path.split("/").pop()}</span>;
+  if (!opensHere(row.path)) return <span className="bv-title" title={row.path}>{row.path.split("/").pop()}</span>;
   return <button type="button" className="bv-title base-open" title={row.path} onClick={() => onOpen(row.path)}>{rowTitle(row)}</button>;
 }
 

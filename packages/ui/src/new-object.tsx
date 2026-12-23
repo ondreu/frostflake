@@ -14,11 +14,13 @@ import { objectName, templatesOf, typeWord } from "./object-props.ts";
 export const entryId = (entry: NewEntry): string => entry.kind === "type" ? `type:${entry.type}${entry.template ? `:${entry.template}` : ""}` : entry.kind;
 
 /** The V9 type picker, anchored to the New object button on every surface. */
-export function NewObjectButton({ types, plain, disabled, floating = false, onPick, onNote, entries, onEntry }: {
+export function NewObjectButton({ types, plain, disabled, floating = false, onPick, onNote, entries, onEntry, files = [] }: {
   types: ObjectType[]; plain: boolean; disabled?: boolean; floating?: boolean;
   onPick: (type: string) => void; onNote: () => void;
   /** An object notebook's New menu ("New <type>", table, drawing, canvas); replaces `types` and `plain`. */
   entries?: NewEntry[]; onEntry?: (entry: NewEntry) => void;
+  /** A folder notebook: the files that are no notes, after the note and the types. */
+  files?: NewEntry[];
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -33,7 +35,7 @@ export function NewObjectButton({ types, plain, disabled, floating = false, onPi
   // An object notebook has one button and one menu: what to make is the question, not how.
   const asMenu = (floating || !!entries) && hasTypes;
   const label = !asMenu ? direct.label : entries ? t("objects.new", "New") : t("workspace.newObject", "New object");
-  const more = (entries?.length ?? types.length + (plain ? 1 : 0)) > 1;
+  const more = (entries?.length ?? types.length + (plain ? 1 : 0) + files.length) > 1;
 
   function close(restore = false) {
     setOpen(false);
@@ -95,6 +97,11 @@ export function NewObjectButton({ types, plain, disabled, floating = false, onPi
           {plain && !entries && <button type="button" role="menuitem" tabIndex={-1} onClick={() => { close(true); onNote(); }}>
             <Icon name="file" />{t("note.new", "New note")}
           </button>}
+          {!entries && files.map((entry) => (
+            <button key={entryId(entry)} type="button" role="menuitem" tabIndex={-1} data-new-entry={entry.kind} onClick={() => { close(true); onEntry?.(entry); }}>
+              <Icon name={iconFor(entry.icon)} /><span>{entry.label}</span>
+            </button>
+          ))}
         </div>
       )}
     </div>

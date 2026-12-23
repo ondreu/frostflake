@@ -6,6 +6,7 @@ const paths = {
   arrowLeft: "M19 12H5 M11 6l-6 6 6 6",
   arrowRight: "M5 12h14 M13 6l6 6-6 6",
   filter: "M4 5h16l-6 7v5l-4 2v-7z",
+  cut: "M6 3.5l9.5 12.2 M18 3.5L8.5 15.7 M4 17.8a2.6 2.6 0 1 0 5.2 0a2.6 2.6 0 1 0-5.2 0 M14.8 17.8a2.6 2.6 0 1 0 5.2 0a2.6 2.6 0 1 0-5.2 0",
   copy: "M9 8h11v12H9z M15 8V4H4v12h5",
   paste: "M9 5H5v15h14V5h-4 M9 3h6v5H9z",
   upload: "M5 15v5h14v-5 M12 16V4 M7 9l5-5 5 5",
