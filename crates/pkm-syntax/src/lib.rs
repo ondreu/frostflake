@@ -400,6 +400,7 @@ fn options(dialect: Dialect) -> Options<'static> {
         options.extension.footnotes = true;
         options.parse.leave_footnote_definitions = true;
         options.parse.relaxed_tasklist_matching = true;
+        options.parse.tasklist_status_only = true;
         options.parse.escaped_char_spans = true;
     }
     options

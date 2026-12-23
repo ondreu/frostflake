@@ -372,3 +372,24 @@ fn a_very_long_note_is_read_in_seconds() {
     assert!(json.contains("Paragraph 19999") && json.ends_with(r#""aligns":["left","right"]}]"#));
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
+
+#[test]
+fn tasks_and_blocks_agree_on_every_status() {
+    use pkm_syntax::{Kind, parse};
+    let mut marks: Vec<String> = (0x20..0x7f_u8).map(|b| char::from(b).to_string()).collect();
+    marks.extend(["é", "あ", "”", "\u{a0}"].map(str::to_owned));
+    for mark in marks {
+        for source in [
+            format!("- [{mark}] words\n"),
+            format!("1. [{mark}] words\n"),
+            format!("- [{mark}](x) words\n"),
+            format!("- \\[{mark}\\] words\n"),
+            format!("- `[{mark}] words`\n"),
+        ] {
+            let block = blocks(&source)[0].task.is_some();
+            let tree = parse(&source);
+            let task = tree.nodes().any(|id| tree.kind(id) == Kind::TaskMarker);
+            assert_eq!(task, block, "{source:?}");
+        }
+    }
+}

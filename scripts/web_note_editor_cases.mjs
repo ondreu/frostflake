@@ -243,6 +243,26 @@ const slash = [
       assert.ok(text.startsWith("Before.\n\n") && text.trimEnd().endsWith("After."), "the text around it stays");
     },
   },
+  ...[["template", "templates", "Called them."], ["code", "languages", "```"]].flatMap(([word, kind, made]) => ["ArrowRight", "End", "Control+End"].map((key) => ({
+    name: `slash: ${key} while choosing from /${word} takes nothing after it`,
+    notes: { "S.md": "Before.\n\nX After it.\n\nLast.\n", "Templates/Call.md": "Called them.\n" },
+    async run(r) {
+      await r.note("S.md");
+      await r.click(1);
+      await r.press("Home");
+      await r.press("Delete");
+      await r.type(`/${word}`);
+      await r.press("Enter");
+      await r.page.locator(`.slash-menu[data-slash-kind="${kind}"]`).waitFor();
+      await r.press(key);
+      await r.page.locator(".slash-menu").waitFor({ state: "detached" });
+      await r.press("Enter");
+      await r.wait(900);
+      const text = await r.source();
+      assert.ok(!text.includes(made), "nothing is put in once the caret left the query");
+      assert.equal(text.replace(/\s+/g, " ").trim(), `Before. /${word} After it. Last.`, "every word stays");
+    },
+  }))),
   {
     name: "slash: heading 4, by the menu and by Turn into",
     notes: { "S.md": "One.\n\nTwo.\n" },
@@ -507,6 +527,10 @@ const tasks = [
       assert.equal(await r.block(1).locator(".u-text").innerText(), "two");
       await statuses(r, boxes.nth(0), phone);
       await entry(r, "status-in_progress").waitFor();
+      if (!phone) {
+        const [menu, box] = [await r.page.locator(".pop-menu").boundingBox(), await boxes.nth(0).boundingBox()];
+        assert.ok(Math.abs(menu.x - box.x) <= 8, "the menu starts at its checkbox");
+      }
       await r.shot(`checkbox-menu-${phone ? "phone" : "desktop"}`);
       await entry(r, "status-in_progress").click();
       await r.saved("- [/] one\r\n- [/] two\r\n  - [x] three\r\n");

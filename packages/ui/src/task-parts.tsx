@@ -92,7 +92,7 @@ export function StatusButton({ task, canWrite, busy = false, onStatus }: {
         if (held.current) { held.current = false; return; }
         onStatus(toggledStatus(task));
       }}><StatusMark status={task.status} /></button>
-    {menu && <PopMenu at={menu} label={t("tasks.field.status", "Status")} onClose={() => setMenu(null)}
+    {menu && <PopMenu start at={menu} label={t("tasks.field.status", "Status")} onClose={() => setMenu(null)}
       items={statusChoices(task.status).map((status) => ({
         id: `status-${status.id}`, label: status.label, mark: <StatusMark status={status.id} />,
         checked: status.id === statusInfo(task.status).id, run: () => onStatus(status.id),
@@ -152,7 +152,7 @@ export function CheckStatus({ mark, name, onMark }: { mark: string; name: string
       title={t("tasks.statusHint", "{status}. Right-click or hold for every status.", { status: label })} {...hold}
       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setMenu(boxOf(event.currentTarget)); }}
       onClick={(event) => { event.stopPropagation(); onMark(kind === "done" ? " " : "x"); }}><StatusMark status={id} /></button>
-    {menu && <PopMenu at={menu} label={t("tasks.field.status", "Status")} onClose={() => setMenu(null)} items={checkboxChoices(mark, onMark)} />}
+    {menu && <PopMenu start at={menu} label={t("tasks.field.status", "Status")} onClose={() => setMenu(null)} items={checkboxChoices(mark, onMark)} />}
   </>;
 }
 

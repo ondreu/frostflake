@@ -4162,9 +4162,13 @@ class NoteController {
 
   /** Reads "/query" at the caret, or closes the card when it is not there. */
   updateMenu(): void {
-    if (this.menu?.kind === "languages" || this.menu?.kind === "templates") return;
     const { state } = this.editor;
     const sel = state.selection;
+    if (this.menu?.kind === "languages" || this.menu?.kind === "templates") {
+      // A choice replaces "/query" up to the caret: once the caret is elsewhere it would take other text too.
+      if (!sel.empty || sel.from !== this.menu.to) this.closeMenu();
+      return;
+    }
     if (!this.editor.isEditable || !(sel instanceof TextSelection) || !sel.empty
       || sel.$from.depth !== 1 || sel.$from.parent.type.name !== "textUnit") {
       this.closeMenu();
@@ -4282,7 +4286,7 @@ class NoteController {
       const template = (menu.templates ?? [])[menu.selected];
       this.menu = null;
       // The template takes the place of the "/query" that asked for it.
-      if (template) void this.insertTemplateAtCaret(template.path, TextSelection.create(state.doc, menu.from, Math.max(menu.to, sel.from)));
+      if (template) void this.insertTemplateAtCaret(template.path, TextSelection.create(state.doc, menu.from, menu.to));
       else this.env.changed();
       return true;
     }
@@ -4309,7 +4313,7 @@ class NoteController {
     if (menu.kind === "languages") {
       const language = filterLanguages(menu.query)[menu.selected];
       const code = SLASH_ITEMS.find((candidate) => candidate.id === "code");
-      if (language && code) this.insertMarkdown(insertFor(code, language));
+      if (language && code) { this.menu = null; this.insertMarkdownAt(insertFor(code, language), menu.from, menu.to); }
       else this.closeMenu();
       return true;
     }
@@ -5437,7 +5441,7 @@ export default function RichEditor(props: PreviewProps) {
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
           onPick={(index) => controller.pickMenu(index)} />
       )}
-      {boxMenu && <PopMenu at={boxMenu.at} label={t("tasks.field.status", "Status")} onClose={() => setBoxMenu(null)}
+      {boxMenu && <PopMenu start at={boxMenu.at} label={t("tasks.field.status", "Status")} onClose={() => setBoxMenu(null)}
         items={checkboxChoices(boxMenu.mark, boxMenu.set)} />}
       {canWrite && controller.card && <Suspense fallback={null}>
         <InsertCards card={controller.card} host={host} sheet={phone} onDone={(raw, created) => {
