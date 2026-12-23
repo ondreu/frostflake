@@ -14,6 +14,10 @@
 
 use std::{path::Path, process::ExitCode};
 
+/// The open relay's memory limit reads this count.
+#[global_allocator]
+static MEMORY: pkm_relay::Counted = pkm_relay::Counted;
+
 const USAGE: &str =
     "usage: pkm-relay DIR serve HOST LISTEN | serve-open HOST LISTEN | link | new-token";
 
