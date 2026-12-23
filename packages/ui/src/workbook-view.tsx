@@ -6,6 +6,7 @@ import { GRID_MAX_COLUMNS, GRID_MAX_ROWS, planExpandedTable } from "./grid-growt
 import { splitCellComments, unescapeCell, type Position } from "./grid-parity";
 import { appendWorkbookSheets, findWorkbookSheet, followWorkbookSheet, nameImportedSheets, workbookSheetIdentity, workbookSheets,
   type WorkbookRows, type WorkbookSheetIdentity } from "./grid-workbook";
+import { EditMark } from "./edit-mark";
 import { errorMessage, type NoteHost, type Patch, type Snapshot, type TableEdit } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -69,12 +70,8 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   /** What others changed in the open sheet, in order: a cell opened before a step is looked for across it. */
   const steps = useRef<{ before: string[][]; after: string[][] }[]>([]);
   /** How many steps there were when the open cell was opened. */
-  const mark = useRef<number | null>(null);
-  const onEditing = useCallback((editing: boolean) => {
-    if (editing) mark.current ??= steps.current.length;
-    // The write that ends an edit follows at once and still needs its mark.
-    else queueMicrotask(() => { mark.current = null; });
-  }, []);
+  const [mark] = useState(() => new EditMark<number>());
+  const onEditing = useCallback((editing: boolean) => mark.editing(editing, () => steps.current.length), [mark]);
 
   /** The open sheet in a version that did not come from here. */
   function follow(source: string, sheets: Sheet[], selected: WorkbookSheetIdentity): number {

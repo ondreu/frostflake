@@ -320,18 +320,40 @@ async function typedInGrid(page) {
   await page.keyboard.press("Control+a");
   await page.keyboard.type("77");
 }
+/**
+ * Another change of the note that the open app hears of while a cell is open: the note was opened with a draft
+ * that also holds B2 = 99, and the draft store answers only when `arrive` is called.
+ */
+async function lateDraft(page) {
+  await page.evaluate(async (path) => {
+    const { host } = window.pkmSpike;
+    const { source, revision } = await host.readNote(path);
+    await host.putDraft({ path, baseRevision: revision, baseText: source, text: source.replace("**Pump**,2", "**Pump**,99"), time: Date.now() });
+    const { getDraft } = host;
+    const arrived = new Promise((done) => { window.arrive = done; });
+    let asks = 0;
+    // The editor asks first, the open second; only the open puts it back, and the app hears of that.
+    host.getDraft = async (asked) => {
+      if (asked !== path) return getDraft.call(host, asked);
+      if (++asks !== 2) return null;
+      await arrived;
+      return getDraft.call(host, asked);
+    };
+  }, notePath);
+  await open(page, notePath);
+}
+async function arrive(page) {
+  await page.evaluate(() => window.arrive());
+  await page.waitForFunction((path) => window.pkmSpike.host.readNote(path).then(({ source }) => source.includes("**Pump**,99")), notePath);
+  await page.waitForTimeout(500);
+}
 for (const [when, arrives] of [["only in the file", false], ["also in the app", true]]) {
   await check(`in the Grid of a note a cell changed elsewhere is not overwritten by what was typed: ${when}`, desktop, notePath, note, async (page, shot) => {
+    if (arrives) await lateDraft(page);
     await typedInGrid(page);
-    const elsewhere = note.replace("**Pump**,2", "**Pump**,99");
-    if (arrives) {
-      await page.evaluate(async ([path, text]) => {
-        const now = await window.pkmSpike.host.readNote(path);
-        await window.pkmSpike.host.editNote({ path, revision: now.revision, patches: [{ startByte: 0, endByte: new TextEncoder().encode(now.source).length, replacement: text }] });
-        window.dispatchEvent(new Event("focus"));
-      }, [notePath, elsewhere]);
-      await page.waitForTimeout(700);
-    } else await put(page, notePath, elsewhere);
+    if (arrives) await arrive(page);
+    else await put(page, notePath, note.replace("**Pump**,2", "**Pump**,99"));
+    const elsewhere = await source(page, notePath);
     await page.keyboard.press("Enter");
     await page.locator(".workbook-view", { hasText: "B2 changed elsewhere and now holds “99”" }).waitFor();
     assert.equal(await source(page, notePath), elsewhere, "the other change stays");
@@ -343,6 +365,24 @@ for (const [when, arrives] of [["only in the file", false], ["also in the app", 
     await page.waitForTimeout(500);
     assert.equal(await source(page, notePath), elsewhere, "and it stays when the cell is left");
     assert.equal((await cell(page, "B2").innerText()).trim(), "99");
+  });
+}
+for (const [what, path, text, arrives] of [["the Grid of a note, the app knows", notePath, note, true], ["the Grid of a note, only in the file", notePath, note], ["a CSV file", file, lines(...start)]]) {
+  await check(`in the larger editor a cell changed elsewhere is not overwritten: ${what}`, desktop, path, text, async (page) => {
+    if (arrives) await lateDraft(page);
+    if (path === notePath) await typedInGrid(page).then(() => page.keyboard.press("Escape"));
+    await cell(page, "B2").click();
+    await page.locator(".grid-popout-open").click();
+    await page.locator(".grid-popout textarea").fill("77");
+    if (arrives) {
+      await arrive(page);
+      assert.equal((await cell(page, "B2").innerText()).trim(), "99", "the table behind the editor shows the change");
+    } else await put(page, path, text.replace("**Pump**,2", "**Pump**,99"));
+    const elsewhere = await source(page, path);
+    await page.getByRole("button", { name: "Save cell" }).click();
+    await page.locator("body", { hasText: "changed elsewhere" }).waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await source(page, path), elsewhere, "the other change stays");
   });
 }
 await check("in the Grid of a note Enter writes over a cell changed elsewhere only when asked again", desktop, notePath, note, async (page) => {

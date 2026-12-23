@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CellMark } from "./cell-write";
 import { CsvCell, useCellMarkdown, useCellParts } from "./cell-markdown";
 import { unsavedText, useCsvSheet } from "./csv-sheet";
+import { EditMark } from "./edit-mark";
 import { downloadBytes, GridMenuItem, type GridPosition } from "./grid-controls";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { t } from "./i18n";
@@ -27,14 +28,11 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
   const { rows, computed, problem, unsaved, writer } = useCsvSheet({ host, note, blockIndex, onNote, open: editing });
   const inline = useCellMarkdown(host, rows);
   const parts = useCellParts(host, note.path, openPath);
-  /** Taken when a cell was opened: what is typed there is checked against that moment. */
-  const mark = useRef<CellMark | null>(null);
+  const [mark] = useState(() => new EditMark<CellMark>());
   const onEditing = useCallback((next: boolean) => {
-    if (next) mark.current ??= writer.mark();
-    // The write that ends an edit follows at once and still needs its mark.
-    else queueMicrotask(() => { mark.current = null; });
+    mark.editing(next, () => writer.mark());
     setEditing(next);
-  }, [writer]);
+  }, [mark, writer]);
   useEffect(() => {
     let live = true;
     const paths = host.listPaths?.().catch(() => [] as string[]) ?? [];
