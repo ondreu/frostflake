@@ -1622,7 +1622,7 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .ai-history-list li.current, .ai-history-list li:hover { background: var(--color-surface); }
 .ai-history-list li .icobtn { opacity: 0; }
 .ai-history-list li:hover .icobtn, .ai-history-list li:focus-within .icobtn, .ai-workspace.phone .ai-history-list li .icobtn { opacity: 1; }
-.ai-history-item { flex: 1; min-width: 0; justify-content: flex-start; min-height: var(--control-height); padding-inline: var(--space-2); border: 0; background: transparent; box-shadow: none; color: var(--color-text-secondary); font-weight: 450; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.ai-history-item { flex: 1; min-width: 0; justify-content: flex-start; min-height: var(--control-height); padding-inline: var(--space-2); border: 0; background: transparent; box-shadow: none; color: var(--color-text-secondary); font-weight: 450; text-align: start; }
 .ai-history-list .ai-history-item:hover { background: transparent; }
 .ai-history-list li.current .ai-history-item { color: var(--color-text); font-weight: 600; }
 .ai-composer.compact { width: auto; margin: var(--space-2); }

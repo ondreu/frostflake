@@ -344,11 +344,17 @@ mod tests {
     fn every_daily_append_is_a_line_of_its_own() {
         let add = |source: &str, line: &str| {
             let patch = plan_daily_append(source, line).unwrap();
-            assert_eq!((patch.start_byte, patch.end_byte), (source.len(), source.len()));
+            assert_eq!(
+                (patch.start_byte, patch.end_byte),
+                (source.len(), source.len())
+            );
             format!("{source}{}", patch.replacement)
         };
         assert_eq!(add("", "one"), "one\n");
-        assert_eq!(add(&add("Slept well.", "one"), "two"), "Slept well.\n\none\n\ntwo\n");
+        assert_eq!(
+            add(&add("Slept well.", "one"), "two"),
+            "Slept well.\n\none\n\ntwo\n"
+        );
         // Text after a list item would become part of the item.
         assert_eq!(add("- [ ] task\n", "one"), "- [ ] task\n\none\n");
         assert_eq!(add("- a\n", "- b"), "- a\n- b\n");

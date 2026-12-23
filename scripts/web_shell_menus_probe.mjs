@@ -485,8 +485,9 @@ await check("Daily: Editor and Outliner only; the strip goes on by one day and n
   assert.ok(seen >= 4, `smoothly (${seen} places on the way)`);
   await daily.hover();
   await page.mouse.wheel(0, 100);
-  await page.waitForTimeout(700);
-  assert.ok(Math.abs(await left() - from - 2 * day) <= 1.5, "one turn of the wheel is one day");
+  await until(async () => Math.abs(await left() - from - 2 * day) <= 1.5, "one turn of the wheel is one day");
+  await page.waitForTimeout(400);
+  assert.ok(Math.abs(await left() - from - 2 * day) <= 1.5, "one turn of the wheel is one day, not more");
   assert.ok(await daily.evaluate((node) => [...node.querySelectorAll(".ds-mark")].every((mark) => mark.getBoundingClientRect().bottom <= mark.closest("button").getBoundingClientRect().bottom + 0.5)), "the mark of a day with a note is inside its day");
   await shot(page, "daily");
 });
