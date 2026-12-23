@@ -408,6 +408,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setOpenFailure({ message, detail: typeof detail === "string" ? detail : "" });
   };
   const [view, setView] = useState<"preview" | "source">("preview");
+  const viewNow = useRef(view);
+  viewNow.current = view;
   const [filesVersion, setFilesVersion] = useState(0);
   const [pins, setPins] = useState<PinnedEntry[] | null>(null);
   const [pinError, setPinError] = useState("");
@@ -923,21 +925,24 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             if (!host.mergeNotes) return { clean: false } as const;
             return host.mergeNotes(base, ours, theirs).catch(() => ({ clean: false } as const));
           };
+          // Only the draft read above goes: a newer one may have been typed since.
+          const clearStored = async () => {
+            const held = await host.getDraft!(current.path).catch(() => null);
+            if (held && held.time === stored.time && held.text === stored.text) await host.clearDraft?.(current.path).catch(() => undefined);
+          };
           const outcome = await decideDraftAsync(stored, current, merge);
-          if (outcome.action === "saved") {
-            await host.clearDraft?.(current.path).catch(() => undefined);
-            return;
-          }
+          // The note editor puts its draft back itself; here only Source view's banner is prepared.
+          const editing = viewNow.current === "preview" && !isSheet(current.path) && !isCanvas(current.path)
+            && !isDrawingPath(current.path) && !(/\.md$/i.test(current.path) && isDrawing(current.source));
+          if (editing && outcome.action !== "conflict") return;
+          if (outcome.action === "saved") return clearStored();
           if (outcome.action === "conflict") {
             setDraftConflict({ mine: stored.text, theirs: current.source });
             return;
           }
           const text = outcome.action === "merged" ? outcome.text : stored.text;
           const patches = wholeNotePatches(current.source, text);
-          if (patches.length === 0) {
-            await host.clearDraft?.(current.path).catch(() => undefined);
-            return;
-          }
+          if (patches.length === 0) return clearStored();
           const saved = await host.editNote({ path: current.path, revision: current.revision, patches });
           if (id === request.current) acceptNote(saved);
           else {
@@ -945,7 +950,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             saves.current.set(saved.path, (saves.current.get(saved.path) ?? 0) + 1);
             void readLatest(saved.path).then(acceptNote, () => undefined);
           }
-          await host.clearDraft?.(current.path).catch(() => undefined);
+          await clearStored();
           rememberWorking(host, vaultKey, saved);
           if (outcome.action === "merged") setStatus("Merged with changes made elsewhere.");
         })().catch(() => undefined);

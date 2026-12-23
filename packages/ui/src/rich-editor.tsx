@@ -761,6 +761,12 @@ class NoteController {
   private draftQueue = new DraftQueue();
   /** Whether the held draft has landed in the persistent store. */
   private draftStored = false;
+  /**
+   * The note whose stored draft has been decided. Until then the store may
+   * hold the only copy of older unsaved text, so nothing is written over it
+   * or cleared: what is typed meanwhile waits in `draft`.
+   */
+  private decided: string | null = null;
 
   constructor(env: Env) {
     this.env = env;
@@ -2447,6 +2453,7 @@ class NoteController {
     };
     this.draft = draft;
     this.draftStored = false;
+    if (this.decided !== base.path) return;
     // Generation-gated: a save's clear bumps the generation, so this put
     // is dropped if it runs after the save (gate c8). Identity alone was
     // not enough - the put carries its queue generation with it.
@@ -2473,6 +2480,7 @@ class NoteController {
     this.draftStored = false;
     const base = this.base;
     const host = this.env.host;
+    if (base && this.decided !== base.path) return;
     // A successful save/answer drops both copies; the synchronous one must
     // go now, before an unload can restore text the vault already holds.
     if (base) clearCloseDraft(base.path, this.env.vaultKey);
@@ -2504,136 +2512,105 @@ class NoteController {
    * Finds the stored draft for the note being opened and decides it
    * (WEX-01/WEX-02): restore it when the base still matches, merge it
    * when the note moved cleanly, or show the persistent conflict banner
-   * when the edits overlap. Called each time `follow` applies a note.
+   * when the edits overlap. It runs in the write queue, so no save falls
+   * into it.
    */
   async openDraft(snapshot: Snapshot): Promise<void> {
-    const host = this.env.host;
     if (!this.env.canWrite) return;
-    const base = this.base;
-    // A stale second tab's live edits: this editor already holds unsaved
-    // text for the note (typed in this session, or relocated by follow()).
-    // That text IS the draft - its own save path (reload/mergeHeld)
-    // decides merge-vs-banner with the correct held text, and an
-    // openDraft banner/restore over it would duplicate or clobber it.
-    // A fresh load holds nothing of its own (the empty paragraph at its end
-    // has no bytes), so reopening after a crash or reload still
-    // restores/banners.
-    const live = base !== null && base.path === snapshot.path && this.dirty();
-    if (live) return;
-    // A draft already held in memory (the save path's conflict banner, or
-    // a just-restored draft) owns the decision: re-deciding from the
-    // stored snapshot here would overwrite its banner with a possibly
-    // partial mid-typing snapshot.
-    if (this.draft) return;
-    let stored: NoteDraft | null = null;
-    if (host.getDraft) {
-      try {
-        stored = await host.getDraft(snapshot.path);
-      } catch {
-        // The async store may be unavailable; the synchronous close copy
-        // below is still a valid recovery source.
-      }
-    }
-    // V9R-02: a close inside the debounce writes its last-chance copy here.
-    // It is always newer than anything the async queue could have landed
-    // before the unload, and it carries its own base/merge data, so it wins
-    // over an older mid-typing snapshot from the store.
-    const closed = readCloseDraft(snapshot.path, this.env.vaultKey);
-    if (closed) stored = closed;
-    const draft = draftForOpen(stored, snapshot.path);
-    if (!draft) return;
-    if (closed) this.draftStored = true; // the synchronous copy holds it
-    // Tombstone gate (gate c8): a draft written before the last clear was
-    // already saved then; restoring or merging it resurrects old text.
-    // Discard it (clearDraft re-tombstones) and keep the note as-is.
-    if (host.draftTombstone) {
-      const tombstone = await host.draftTombstone(snapshot.path).catch(() => null);
-      if (tombstone && draft.time < tombstone.clearedAt) {
-        this.clearDraft();
-        this.env.clearConflict();
-        return;
-      }
-    }
-    const merge = async (baseText: string, ours: string, theirs: string) => {
-      if (!host.mergeNotes) return { clean: false } as const;
-      try {
-        return await host.mergeNotes(baseText, ours, theirs);
-      } catch {
-        return { clean: false } as const;
-      }
-    };
-    const outcome = await decideDraftAsync(draft, { revision: snapshot.revision, source: snapshot.source }, merge);
-    if (outcome.action === "saved") {
-      this.draft = null;
-      this.clearDraft();
-      this.env.clearConflict();
-      return;
-    }
-    if (outcome.action === "restore") {
-      this.draft = draft;
-      if (draft.text !== snapshot.source) {
-        await this.restoreDraftText(draft.text, snapshot);
-      }
-      return;
-    }
-    if (outcome.action === "merged") {
-      this.draft = { ...draft, text: outcome.text };
-      await this.restoreDraftText(outcome.text, snapshot, MERGED_ELSEWHERE);
-      return;
-    }
-    // Overlap: the draft stays in the store and the banner shows both
-    // versions until Keep mine or Keep theirs answers it. The draft came
-    // FROM the store, so it is stored by definition: the beforeunload
-    // guard must stay silent on reloads while the banner is up.
-    this.draft = draft;
-    this.draftStored = true;
-    this.env.conflict(draft.text, snapshot.source);
+    await this.enqueue(async () => {
+      const { path } = snapshot;
+      if (this.base?.path !== path) return;
+      // What this editor holds itself (typed here, moved by follow(), or shown in the banner) has its own way
+      // to be saved, merged or answered; the store has nothing newer.
+      if (this.decided === path && (this.draft || this.dirty())) return;
+      this.decided = null;
+      await this.restoreDraft(path);
+    });
   }
 
-  /** Puts a restored draft's text into the editor and saves it over `snapshot`. */
-  private async restoreDraftText(text: string, snapshot: Snapshot, notice?: string): Promise<void> {
-    const base = this.base;
-    if (!base || base.path !== snapshot.path) return;
-    // What is typed while this runs is a newer draft: only the restored one is over once the file holds it.
-    const restored = this.draft;
-    const over = () => {
-      if (this.draft === restored && !this.dirty()) this.clearDraft();
-      this.env.clearConflict();
-    };
-    const patches = wholeNotePatches(snapshot.source, text);
-    if (patches.length === 0) {
-      this.clearDraft();
-      return;
-    }
+  /** The unsaved text the last session left for the note, unless a later save already held it. */
+  private async storedDraft(path: string): Promise<NoteDraft | null> {
+    const { host } = this.env;
+    // The async store may be unavailable; the synchronous close copy below is still a valid source.
+    const stored = await host.getDraft?.(path).catch(() => null) ?? null;
+    // V9R-02: a close inside the debounce writes its last-chance copy here.
+    // It is always newer than anything the async queue could have landed
+    // before the unload, so it wins over an older mid-typing snapshot.
+    const draft = draftForOpen(readCloseDraft(path, this.env.vaultKey) ?? stored, path);
+    // Tombstone gate (gate c8): a draft written before the last clear was
+    // already saved then; restoring or merging it resurrects old text.
+    const tombstone = draft && await host.draftTombstone?.(path).catch(() => null);
+    return draft && tombstone && draft.time < tombstone.clearedAt ? null : draft;
+  }
+
+  /**
+   * Writes the stored draft into the file and then follows the file, as after
+   * any change made elsewhere: what was typed meanwhile moves along, is merged,
+   * or stays behind the conflict banner.
+   */
+  private async restoreDraft(path: string): Promise<void> {
+    const { host } = this.env;
+    const draft = await this.storedDraft(path);
+    const merge = async (baseText: string, ours: string, theirs: string) =>
+      await host.mergeNotes?.(baseText, ours, theirs).catch(() => ({ clean: false } as const)) ?? { clean: false } as const;
+    let current: { revision: string; source: string } | null = this.base?.path === path ? this.base : null;
+    let kept = false;
+    let merged = false;
     try {
-      const saved = await this.env.host.editNote({ path: snapshot.path, revision: snapshot.revision, patches });
-      await this.adopt(saved);
-      over();
-      if (notice) this.env.onStatus(notice);
-    } catch (error) {
-      const result = error as { kind?: string } | null;
-      if (result?.kind === "conflict") {
-        // The note moved again while restoring: keep the draft and show
-        // the conflict banner against the newest version.
+      for (let attempt = 0; draft && current; attempt += 1) {
+        const outcome = await decideDraftAsync(draft, current, merge);
+        if (outcome.action === "saved") break;
+        kept = outcome.action === "conflict" || attempt === 4;
+        if (kept) break;
+        const patches = wholeNotePatches(current.source, outcome.action === "merged" ? outcome.text : draft.text);
+        if (patches.length === 0) break;
         try {
-          const latest = await this.env.host.readNote(snapshot.path);
-          if (latest.source === text) {
-            // The open itself put the same draft back a moment earlier.
-            await this.adopt(latest);
-            over();
-            return;
-          }
-          this.draft = { path: snapshot.path, baseRevision: this.draft?.baseRevision ?? snapshot.revision,
-            baseText: this.draft?.baseText ?? snapshot.source, text, time: Date.now() };
-          this.env.conflict(text, latest.source);
-          await this.syncDraftStore();
-        } catch {
-          // The in-memory draft and banner still hold the text.
+          current = await host.editNote({ path, revision: current.revision, patches });
+          merged = outcome.action === "merged";
+          break;
+        } catch (error) {
+          if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
+          // The note moved again: the draft is decided against what it holds now.
+          current = await host.readNote(path);
         }
-        return;
       }
+      if (this.base?.path !== path) return;
+      if (!kept) {
+        // The file holds the stored draft, so the store is free for what was typed meanwhile.
+        this.decided = path;
+        // The copy of a close is read before the store: left here, it would hide a newer draft after a crash.
+        clearCloseDraft(path, this.env.vaultKey);
+        if (this.dirty()) this.writeDraftSoon();
+      }
+      if (current && current.revision !== this.base.revision) await this.reload({});
+    } catch (error) {
+      kept = draft !== null;
       this.env.onStatus(errorMessage(error));
     }
+    if (this.base?.path !== path) return;
+    this.decided = path;
+    if (draft && kept) {
+      if (this.draft || this.dirty()) {
+        clearCloseDraft(path, this.env.vaultKey);
+        this.env.lost(draft.text);
+      } else {
+        // The draft came from the store, so leaving the page loses nothing while the banner is up.
+        this.draft = draft;
+        this.draftStored = true;
+        if (current && current.source !== draft.text) this.env.conflict(draft.text, current.source);
+        return;
+      }
+    }
+    if (this.dirty()) this.writeDraftSoon();
+    else if (this.draft) {
+      const held = this.draft;
+      await this.syncDraftStore();
+      if (this.draft === held) this.draftStored = true;
+    } else if (draft) {
+      this.clearDraft();
+      this.env.clearConflict();
+    }
+    if (merged) this.env.onStatus(MERGED_ELSEWHERE);
   }
 
   /** Persists the in-memory draft again (after a restore raced a newer edit). */
@@ -2676,6 +2653,8 @@ class NoteController {
         await this.adopt(saved);
       }
       this.clearDraft();
+      // More may have been typed since.
+      if (this.dirty()) this.writeDraftSoon();
       this.env.clearConflict();
       this.env.onStatus("Saved your version.");
     } catch (error) {
@@ -2810,6 +2789,7 @@ class NoteController {
       const saved = await host.editNote({ path: latest.path, revision: latest.revision, patches });
       await this.adopt(saved);
       this.clearDraft();
+      if (this.dirty()) this.writeDraftSoon();
       this.env.clearConflict();
       this.env.onStatus(MERGED_ELSEWHERE);
       return true;
