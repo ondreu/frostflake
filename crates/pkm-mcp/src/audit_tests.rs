@@ -418,3 +418,45 @@ async fn preview_batch_says_the_folder_is_missing() {
     assert!(!fixture.root.path().join("Gone").exists());
     assert_eq!(fixture.read("Notes/A.md"), note);
 }
+
+#[tokio::test]
+async fn a_dry_run_refuses_an_unknown_property_kind() {
+    let fixture = Fixture::new(&[("Notes/A.md", "---\nmass: 3\n---\n")]);
+    let mut client = fixture.client(true).await;
+    for dry_run in [true, false] {
+        let value = client
+            .refused(
+                "set_property_type",
+                json!({"property": "mass", "kind": "weight", "dry_run": dry_run}),
+            )
+            .await;
+        assert_eq!(value["error"], "invalid_type", "dry_run {dry_run}");
+        assert!(value["message"].as_str().unwrap().contains("weight"));
+    }
+    let preview = client
+        .ok(
+            "set_property_type",
+            json!({"property": "mass", "kind": "number", "dry_run": true}),
+        )
+        .await;
+    assert_eq!(preview["dry_run"], true);
+    assert!(!fixture.root.path().join(".obsidian/types.json").exists());
+}
+
+#[tokio::test]
+async fn versions_of_an_unknown_note_are_an_error() {
+    let fixture = Fixture::new(&[("Notes/A.md", "a\n")]);
+    let mut client = fixture.client(false).await;
+    let listed = client
+        .ok("list_versions", json!({"path": "Notes/A.md"}))
+        .await;
+    assert_eq!(listed["versions"], json!([]));
+    let code = client
+        .refused_naming(
+            "list_versions",
+            json!({"path": "Notes/Nope.md"}),
+            &["Notes/Nope.md"],
+        )
+        .await;
+    assert_eq!(code, "note_not_found");
+}

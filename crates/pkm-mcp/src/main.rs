@@ -94,6 +94,26 @@ fn agent_error(error: pkm_agents::Error) -> VaultError {
     }
 }
 
+/// Refuses a version list of nothing: with no version kept and no file at
+/// the path, the path is wrong, not a file without history.
+fn known_file(vault: &Vault, path: &str) -> Result<(), VaultError> {
+    match vault.read_note(path) {
+        Err(error)
+            if matches!(
+                error.code(),
+                "note_not_found" | "invalid_note_path" | "not_regular_file"
+            ) =>
+        {
+            Err(refused_as(
+                error.code(),
+                format!("there is no file at {path:?} and no saved version of it"),
+            ))
+        }
+        Err(error @ VaultError::OutOfScope) => Err(error),
+        _ => Ok(()),
+    }
+}
+
 fn heading_missing(heading: &str, path: &str) -> VaultError {
     refused_as(
         "heading_not_found",
@@ -4006,6 +4026,9 @@ impl Server {
         let source = McpHistory(self.sync.clone());
         let result = tokio::task::spawn_blocking(move || {
             let versions = vault.note_versions(&source, &input.path)?;
+            if versions.is_empty() {
+                known_file(&vault, &input.path)?;
+            }
             Ok::<_, VaultError>(json!({ "path": input.path, "versions": versions }))
         })
         .await
@@ -4069,9 +4092,13 @@ impl Server {
             } else {
                 Vec::new()
             };
+            let versions = merge_versions(local, synced);
+            if versions.is_empty() {
+                known_file(&vault, &input.path)?;
+            }
             Ok::<_, VaultError>(json!({
                 "path": input.path,
-                "versions": merge_versions(local, synced),
+                "versions": versions,
             }))
         })
         .await
@@ -5663,6 +5690,8 @@ impl Server {
         let property = input.property.clone();
         let kind = input.kind.clone();
         let result = tokio::task::spawn_blocking(move || {
+            // A dry run refuses what the write would refuse.
+            pkm_vault_fs::check_property_type_kind(kind.as_deref())?;
             let mismatches = kind.as_deref().map(|value| vault.property_type_mismatches(&property, value)).unwrap_or_default();
             if dry_run {
                 return Ok(json!({"property": property, "kind": kind, "mismatches": mismatches, "dry_run": true}));
