@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendWorkbookSheets, editCsvRows, findWorkbookSheet, nameImportedSheets, workbookSheetIdentity, workbookSheets } from "../src/grid-workbook.ts";
+import { appendWorkbookSheets, findWorkbookSheet, followWorkbookSheet, nameImportedSheets, workbookSheetIdentity, workbookSheets } from "../src/grid-workbook.ts";
 import { applyPatch, utf8Length, type Unit, type UnitKind } from "../src/units.ts";
 
 test("workbook sheets follow note order, with duplicate nearest headings numbered", () => {
@@ -63,9 +63,11 @@ test("XLSX imports give colliding sheets new names and keep internal references"
   assert.equal(imported[1].rows[1][0], `=SUM('Costs (2)'!B2:B2)&"Costs!B2"`);
 });
 
-test("inserting and deleting a CSV column handles uneven records", () => {
-  const rows = [["A", "B"], ["1"], ["2", "3", "4"]];
-  const inserted = editCsvRows(rows, { op: "insert_column", column: 1 });
-  assert.deepEqual(inserted, [["A", "", "B"], ["1", ""], ["2", "", "3", "4"]]);
-  assert.deepEqual(editCsvRows(inserted!, { op: "delete_column", column: 1 }), rows);
+test("a sheet changed elsewhere is followed only while every other sheet stands where it stood", () => {
+  const sheet = (start: number, hash: string, kind = "table") => ({ name: "", unit: { kind, start, end: start + 5, hash } }) as unknown as Parameters<typeof followWorkbookSheet>[0][number];
+  const before = [sheet(0, "a"), sheet(10, "b"), sheet(20, "c")];
+  assert.equal(followWorkbookSheet(before, [sheet(0, "a"), sheet(10, "changed"), sheet(25, "c")], 1), 1);
+  assert.equal(followWorkbookSheet(before, [sheet(0, "a"), sheet(10, "changed"), sheet(25, "other")], 1), -1);
+  assert.equal(followWorkbookSheet(before, [sheet(0, "a"), sheet(10, "c")], 1), -1);
+  assert.equal(followWorkbookSheet(before, [sheet(0, "a"), sheet(10, "changed", "fence"), sheet(25, "c")], 1), -1);
 });

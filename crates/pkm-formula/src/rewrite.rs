@@ -42,7 +42,7 @@ pub enum Axis {
 /// For rows, 0 is the first body row (sheet row 2); the header (sheet
 /// row 1) never moves and is never inserted or deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AxisEdit {
+pub enum AxisEdit<'a> {
     /// Insert one line before the line at this index. The index may
     /// equal the line count (append at the end).
     Insert(u32),
@@ -57,9 +57,8 @@ pub enum AxisEdit {
         to: u32,
     },
     /// A permutation: `map[old] = new`. Used by sort, where every line
-    /// moves. The slice must outlive the call (callers leak it or use
-    /// a `Move` chain); see `rewrite_formula_permuted`.
-    Permute(&'static [u32]),
+    /// moves.
+    Permute(&'a [u32]),
 }
 
 const REF: &str = "#REF!";
@@ -100,7 +99,7 @@ pub fn rewrite_formula(formula: &str, edit: AxisEdit, axis: Axis) -> String {
 struct Ctx<'a> {
     formula: &'a str,
     spans: &'a mut Vec<(usize, usize, String)>,
-    edit: AxisEdit,
+    edit: AxisEdit<'a>,
     axis: Axis,
 }
 
@@ -189,16 +188,22 @@ impl Ctx<'_> {
         } else {
             (b_coord, a_coord)
         };
-        let lo_cell = if a_coord <= b_coord { a } else { b };
-        let hi_cell = if a_coord <= b_coord { b } else { a };
-        // Header corners under a row edit never move.
-        let header_row = self.axis == Axis::Row;
-        match self.range_axis(
-            lo_coord,
-            hi_coord,
-            header_row && lo_cell.row == 1,
-            header_row && hi_cell.row == 1,
-        ) {
+        // A corner in the header row never moves under a row edit.
+        if self.axis == Axis::Row && (a.row == 1 || b.row == 1) {
+            let under = if a.row == 1 { b } else { a };
+            if under.row > 1 {
+                let hi = CellRef {
+                    row: self.under_header(under.row - 2),
+                    ..under
+                };
+                let (first2, second2) = if a.row == 1 { (a, hi) } else { (hi, b) };
+                if first2 != a || second2 != b {
+                    self.replace_range(a, b, first2, second2);
+                }
+            }
+            return;
+        }
+        match self.range_axis(lo_coord, hi_coord) {
             RangeOutcome::Unchanged => {}
             RangeOutcome::Ref => self.replace_range_ref(a, b),
             RangeOutcome::New(lo2, hi2) => {
@@ -217,10 +222,19 @@ impl Ctx<'_> {
         }
     }
 
-    fn range_axis(&self, lo: u32, hi: u32, lo_is_header: bool, hi_is_header: bool) -> RangeOutcome {
-        if lo_is_header && hi_is_header {
-            return RangeOutcome::Unchanged;
+    /// The sheet row where a range from the header down to body row `hi` ends
+    /// after the edit; 1 when only the header is left.
+    fn under_header(&self, hi: u32) -> u32 {
+        match self.edit {
+            AxisEdit::Insert(at) if at <= hi => hi + 3,
+            AxisEdit::Delete(at) if at <= hi => hi + 1,
+            AxisEdit::Move { from, to } if from <= hi && to > hi => hi + 1,
+            AxisEdit::Move { from, to } if from > hi && to <= hi => hi + 3,
+            _ => hi + 2,
         }
+    }
+
+    fn range_axis(&self, lo: u32, hi: u32) -> RangeOutcome {
         match self.edit {
             AxisEdit::Insert(at) => {
                 // Lower edge grows in place; upper edge (and beyond)
@@ -233,7 +247,6 @@ impl Ctx<'_> {
                     };
                 }
                 let lo2 = if lo >= at { lo + 1 } else { lo };
-                let _ = lo_is_header;
                 let hi2 = if hi >= at { hi + 1 } else { hi };
                 if lo2 == lo && hi2 == hi {
                     RangeOutcome::Unchanged
@@ -271,32 +284,39 @@ impl Ctx<'_> {
                 }
                 RangeOutcome::Unchanged
             }
-            AxisEdit::Move { .. } => {
-                let lo2 = axis_map_single(self.edit, lo);
-                let hi2 = axis_map_single(self.edit, hi);
-                match (lo2, hi2) {
-                    (Some(x), Some(y)) => {
-                        if x == lo && y == hi {
-                            RangeOutcome::Unchanged
-                        } else {
-                            RangeOutcome::New(x.min(y), x.max(y))
-                        }
-                    }
-                    _ => RangeOutcome::Ref,
+            AxisEdit::Move { from, to } => {
+                if lo == hi {
+                    let new = move_index(lo, from, to);
+                    return RangeOutcome::New(new, new);
+                }
+                // As in a spreadsheet: a line moved within the range stays
+                // in it, one moved out leaves it, and one moved in between
+                // its lines joins it.
+                let inside = |at: u32| lo <= at && at <= hi;
+                match (inside(from), inside(to)) {
+                    (true, true) => RangeOutcome::Unchanged,
+                    (true, false) if to > hi => RangeOutcome::New(lo, hi - 1),
+                    (true, false) => RangeOutcome::New(lo + 1, hi),
+                    (false, _) if from < lo && to >= hi => RangeOutcome::New(lo - 1, hi - 1),
+                    (false, true) if from < lo => RangeOutcome::New(lo - 1, hi),
+                    (false, _) if from > hi && to <= lo => RangeOutcome::New(lo + 1, hi + 1),
+                    (false, true) => RangeOutcome::New(lo, hi + 1),
+                    (false, false) => RangeOutcome::Unchanged,
                 }
             }
             AxisEdit::Permute(map) => {
-                let lo2 = map.get(lo as usize).copied();
-                let hi2 = map.get(hi as usize).copied();
-                match (lo2, hi2) {
-                    (Some(x), Some(y)) => {
-                        if x == lo && y == hi {
-                            RangeOutcome::Unchanged
-                        } else {
-                            RangeOutcome::New(x.min(y), x.max(y))
-                        }
-                    }
-                    _ => RangeOutcome::Ref,
+                // Lines past the table's end stay where they are.
+                let new = |at: u32| map.get(at as usize).copied().unwrap_or(at);
+                let within = lo..=hi.min(map.len().saturating_sub(1) as u32).max(lo);
+                let low = within.clone().map(new).min().unwrap_or(lo);
+                let high = within.map(new).max().unwrap_or(hi).max(new(hi));
+                // The same lines side by side elsewhere are followed. Lines
+                // sorted apart have no range of their own: like a
+                // spreadsheet, the formula keeps naming the same place.
+                if high - low == hi - lo {
+                    RangeOutcome::New(low, high)
+                } else {
+                    RangeOutcome::Unchanged
                 }
             }
         }
@@ -308,7 +328,7 @@ impl Ctx<'_> {
         } else {
             (second, first)
         };
-        match self.range_axis(lo, hi, false, false) {
+        match self.range_axis(lo, hi) {
             RangeOutcome::Unchanged => {}
             RangeOutcome::Ref => self.replace_columns_ref(first, second),
             RangeOutcome::New(lo2, hi2) => {
@@ -411,7 +431,7 @@ fn axis_map_single(edit: AxisEdit, index: u32) -> Option<u32> {
             }
         }
         AxisEdit::Move { from, to } => Some(move_index(index, from, to)),
-        AxisEdit::Permute(map) => map.get(index as usize).copied(),
+        AxisEdit::Permute(map) => Some(map.get(index as usize).copied().unwrap_or(index)),
     }
 }
 
@@ -709,6 +729,81 @@ mod tests {
         assert_eq!(
             rewrite_formula("A2+1", AxisEdit::Insert(0), Axis::Row),
             "A3+1"
+        );
+    }
+
+    #[test]
+    fn a_range_keeps_its_lines_when_one_moves_within_it() {
+        let moved =
+            |from, to, text: &str| rewrite_formula(text, AxisEdit::Move { from, to }, Axis::Row);
+        for (from, to) in [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2)] {
+            assert_eq!(
+                moved(from, to, "SUM(B2:B4)"),
+                "SUM(B2:B4)",
+                "{from} to {to}"
+            );
+        }
+        // Out of it, into it, and past it.
+        assert_eq!(moved(0, 5, "SUM(B2:B4)"), "SUM(B2:B3)");
+        assert_eq!(moved(4, 0, "SUM(B4:B5)"), "SUM(B5:B6)");
+        assert_eq!(moved(3, 0, "SUM(B4:B6)"), "SUM(B5:B6)");
+        assert_eq!(moved(0, 3, "SUM(B4:B6)"), "SUM(B3:B6)");
+        assert_eq!(moved(6, 3, "SUM(B4:B6)"), "SUM(B4:B7)");
+        assert_eq!(moved(0, 6, "SUM(B4:B6)"), "SUM(B3:B5)");
+        let column = AxisEdit::Move { from: 0, to: 1 };
+        assert_eq!(
+            rewrite_formula("SUM(A2:C2)", column, Axis::Column),
+            "SUM(A2:C2)"
+        );
+        assert_eq!(
+            rewrite_formula("SUM(A:C)", column, Axis::Column),
+            "SUM(A:C)"
+        );
+    }
+
+    #[test]
+    fn a_sort_keeps_a_range_over_the_same_lines() {
+        let sorted =
+            |map: &[u32], text: &str| rewrite_formula(text, AxisEdit::Permute(map), Axis::Row);
+        assert_eq!(sorted(&[1, 2, 0], "SUM(B2:B4)"), "SUM(B2:B4)");
+        assert_eq!(sorted(&[2, 0, 1, 3], "SUM(B2:B4)"), "SUM(B2:B4)");
+        // Still side by side, elsewhere.
+        assert_eq!(sorted(&[3, 2, 0, 1], "SUM(B2:B3)"), "SUM(B4:B5)");
+        // Sorted apart: the place stays named, as in a spreadsheet.
+        assert_eq!(sorted(&[0, 3, 1, 2], "SUM(B2:B3)"), "SUM(B2:B3)");
+        // Past the end of the table nothing moves.
+        assert_eq!(sorted(&[1, 0], "SUM(B2:B90)+B40"), "SUM(B2:B90)+B40");
+    }
+
+    #[test]
+    fn a_range_from_the_header_stays_there() {
+        let rows = |edit, text: &str| rewrite_formula(text, edit, Axis::Row);
+        assert_eq!(rows(AxisEdit::Insert(0), "SUM(B1:B4)"), "SUM(B1:B5)");
+        assert_eq!(rows(AxisEdit::Insert(3), "SUM(B1:B4)"), "SUM(B1:B4)");
+        assert_eq!(rows(AxisEdit::Delete(0), "SUM(B1:B4)"), "SUM(B1:B3)");
+        assert_eq!(
+            rows(AxisEdit::Move { from: 0, to: 2 }, "SUM(B1:B4)"),
+            "SUM(B1:B4)"
+        );
+        assert_eq!(
+            rows(AxisEdit::Move { from: 0, to: 5 }, "SUM(B4:B1)"),
+            "SUM(B3:B1)"
+        );
+        assert_eq!(
+            rows(AxisEdit::Permute(&[2, 0, 1]), "SUM(B1:B4)"),
+            "SUM(B1:B4)"
+        );
+        assert_eq!(rows(AxisEdit::Delete(0), "COUNT(B1:B2)"), "COUNT(B1:B1)");
+        // Written from the bottom up, also right under the header.
+        assert_eq!(rows(AxisEdit::Insert(0), "SUM(B2:B1)"), "SUM(B3:B1)");
+        assert_eq!(rows(AxisEdit::Delete(0), "SUM(C2:B1)"), "SUM(C1:B1)");
+        assert_eq!(
+            rows(AxisEdit::Move { from: 0, to: 2 }, "SUM(B2:B1)"),
+            "SUM(B1:B1)"
+        );
+        assert_eq!(
+            rows(AxisEdit::Permute(&[2, 0, 1]), "SUM(B2:B1)"),
+            "SUM(B2:B1)"
         );
     }
 }

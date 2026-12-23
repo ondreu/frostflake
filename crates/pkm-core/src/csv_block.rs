@@ -10,7 +10,9 @@ use std::ops::Range;
 
 use serde::Deserialize;
 
-use crate::sheet::{self, Patch};
+use pkm_formula::rewrite::{Axis, AxisEdit, rewrite_formula};
+
+use crate::sheet::{self, Patch, SheetError};
 
 /// Why a block operation could not be planned.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,9 +224,171 @@ pub enum CsvBlockEdit {
     DeleteRow {
         row: usize,
     },
-    ReplaceRows {
-        rows: Vec<Vec<String>>,
+    /// Many cells as one edit, such as a paste or a moved selection.
+    SetCells {
+        cells: Vec<CellValue>,
     },
+    InsertColumn {
+        column: usize,
+    },
+    DeleteColumn {
+        column: usize,
+    },
+    MoveRow {
+        from: usize,
+        to: usize,
+    },
+    MoveColumn {
+        from: usize,
+        to: usize,
+    },
+    /// The old index of each row in its new place; row 0 stays.
+    SortRows {
+        order: Vec<usize>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CellValue {
+    pub row: usize,
+    pub column: usize,
+    pub value: String,
+}
+
+/// `next` with the references in its formulas following their cells, as a
+/// spreadsheet does. `fresh` is a row this edit wrote: its formulas are new.
+/// Row 0 holds names, never formulas.
+fn follow_cells(
+    next: String,
+    delimiter: char,
+    edit: AxisEdit<'_>,
+    axis: Axis,
+    fresh: Option<usize>,
+) -> Result<String, SheetError> {
+    let changed: Vec<(usize, usize, String)> = sheet::parse_ex(&next, Some(delimiter))?
+        .rows
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|&(row, _)| Some(row) != fresh)
+        .flat_map(|(row, record)| {
+            record
+                .cells
+                .iter()
+                .enumerate()
+                .filter_map(move |(column, cell)| {
+                    let formula = cell.value.strip_prefix('=')?;
+                    let rewritten = rewrite_formula(formula, edit, axis);
+                    (rewritten != formula).then(|| (row, column, format!("={rewritten}")))
+                })
+        })
+        .collect();
+    let cells: Vec<(usize, usize, &str)> = changed
+        .iter()
+        .map(|(row, column, value)| (*row, *column, value.as_str()))
+        .collect();
+    sheet::set_cells(&next, Some(delimiter), &cells)
+}
+
+/// Plans one edit of CSV text: a whole file (its delimiter is detected) or a
+/// block's body. None when nothing changes. References in formulas follow
+/// the cells that rows and columns move.
+pub fn edit_text(
+    text: &str,
+    delimiter: Option<char>,
+    edit: &CsvBlockEdit,
+) -> Result<Option<Patch>, SheetError> {
+    let sheet = sheet::parse_ex(text, delimiter)?;
+    let delimiter = sheet.delimiter;
+    let line = |index: usize| u32::try_from(index).unwrap_or(u32::MAX);
+    // Rows count from the first one under the names.
+    let applied = |patch: Patch| {
+        let mut next = text.to_owned();
+        next.replace_range(patch.start..patch.end, &patch.replacement);
+        next
+    };
+    let (next, change, axis, fresh) = match edit {
+        CsvBlockEdit::SetCell { row, column, value } => {
+            return Ok(sheet.set(text, *row, *column, value));
+        }
+        CsvBlockEdit::SetCells { cells } => {
+            let cells: Vec<(usize, usize, &str)> = cells
+                .iter()
+                .map(|cell| (cell.row, cell.column, cell.value.as_str()))
+                .collect();
+            let next = sheet::set_cells(text, Some(delimiter), &cells)?;
+            return Ok(sheet::between(text, &next));
+        }
+        CsvBlockEdit::InsertRow { row, values } => {
+            let values: Vec<&str> = values.iter().map(String::as_str).collect();
+            let Some(patch) = sheet.insert_row(text, *row, &values) else {
+                return Ok(None);
+            };
+            let at = AxisEdit::Insert(line(row.saturating_sub(1)));
+            (Some(applied(patch)), at, Axis::Row, Some(*row))
+        }
+        CsvBlockEdit::DeleteRow { row } => {
+            let Some(patch) = sheet.delete_row(text, *row) else {
+                return Ok(None);
+            };
+            if *row == 0 {
+                return Ok(Some(patch));
+            }
+            let at = AxisEdit::Delete(line(row - 1));
+            (Some(applied(patch)), at, Axis::Row, None)
+        }
+        CsvBlockEdit::InsertColumn { column } => (
+            Some(sheet.insert_column(text, *column)),
+            AxisEdit::Insert(line(*column)),
+            Axis::Column,
+            None,
+        ),
+        CsvBlockEdit::DeleteColumn { column } => (
+            sheet.delete_column(text, *column),
+            AxisEdit::Delete(line(*column)),
+            Axis::Column,
+            None,
+        ),
+        CsvBlockEdit::MoveColumn { from, to } => (
+            sheet.move_column(text, *from, *to),
+            AxisEdit::Move {
+                from: line(*from),
+                to: line(*to),
+            },
+            Axis::Column,
+            None,
+        ),
+        CsvBlockEdit::MoveRow { from, to } => {
+            if *from == 0 || *to == 0 || *from >= sheet.rows.len() || *to >= sheet.rows.len() {
+                return Ok(None);
+            }
+            let mut order: Vec<usize> = (0..sheet.rows.len()).collect();
+            let moved = order.remove(*from);
+            order.insert(*to, moved);
+            let change = AxisEdit::Move {
+                from: line(from - 1),
+                to: line(to - 1),
+            };
+            (sheet.reorder(text, &order), change, Axis::Row, None)
+        }
+        CsvBlockEdit::SortRows { order } => {
+            let (Some(0), Some(next)) = (order.first(), sheet.reorder(text, order)) else {
+                return Ok(None);
+            };
+            let mut places = vec![0; order.len() - 1];
+            for (new, &old) in order.iter().enumerate().skip(1) {
+                places[old - 1] = line(new - 1);
+            }
+            let next = follow_cells(next, delimiter, AxisEdit::Permute(&places), Axis::Row, None)?;
+            return Ok(sheet::between(text, &next));
+        }
+    };
+    let Some(next) = next else {
+        return Ok(None);
+    };
+    let next = follow_cells(next, delimiter, change, axis, fresh)?;
+    Ok(sheet::between(text, &next))
 }
 
 /// Plans one edit inside a block as a note-level byte patch. `None` when
@@ -237,38 +401,8 @@ pub fn edit(
 ) -> Result<Option<Patch>, CsvBlockError> {
     let block = at(source, index)?;
     let body = &source[block.body.clone()];
-    let sheet = sheet::parse_ex(body, Some(block.delimiter))
+    let patch = edit_text(body, Some(block.delimiter), edit)
         .map_err(|error| CsvBlockError::InvalidSheet(error.to_string()))?;
-    let patch = match edit {
-        CsvBlockEdit::SetCell { row, column, value } => sheet.set(body, *row, *column, value),
-        CsvBlockEdit::InsertRow { row, values } => {
-            let values: Vec<&str> = values.iter().map(String::as_str).collect();
-            sheet.insert_row(body, *row, &values)
-        }
-        CsvBlockEdit::DeleteRow { row } => sheet.delete_row(body, *row),
-        CsvBlockEdit::ReplaceRows { rows } => {
-            let delimiter = block.delimiter.to_string();
-            let replacement: String = rows
-                .iter()
-                .map(|row| {
-                    let record = if row.len() == 1 && row[0].is_empty() {
-                        "\"\"".to_owned()
-                    } else {
-                        row.iter()
-                            .map(|value| sheet::quote(value, block.delimiter))
-                            .collect::<Vec<_>>()
-                            .join(&delimiter)
-                    };
-                    record + block.eol
-                })
-                .collect();
-            Some(Patch {
-                start: 0,
-                end: body.len(),
-                replacement,
-            })
-        }
-    };
     let Some(patch) = patch else {
         return Ok(None);
     };
@@ -306,13 +440,19 @@ pub fn edit(
     }))
 }
 
-/// `edit` as JSON: a byte patch, `null`, or `{"error"}`.
-pub fn edit_json(source: &str, index: usize, request: &str) -> String {
+/// `edit` as JSON: a byte patch, `null`, or `{"error"}`. Without an index the
+/// source is a CSV file of its own.
+pub fn edit_json(source: &str, index: Option<usize>, request: &str) -> String {
     let request_edit: CsvBlockEdit = match serde_json::from_str(request) {
         Ok(edit) => edit,
         Err(_) => return "{\"error\":\"invalid_request\"}".to_owned(),
     };
-    match edit(source, index, &request_edit) {
+    let planned = match index {
+        Some(index) => edit(source, index, &request_edit),
+        None => edit_text(source, None, &request_edit)
+            .map_err(|error| CsvBlockError::InvalidSheet(error.to_string())),
+    };
+    match planned {
         Ok(Some(patch)) => {
             let value = serde_json::json!({
                 "start_byte": patch.start,
@@ -463,6 +603,67 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(body(NOTE, &deleted), NOTE.replace("Pump,\"=2*3\"\r\n", ""));
+    }
+
+    fn after(text: &str, change: &CsvBlockEdit) -> String {
+        edit_text(text, None, change)
+            .unwrap()
+            .map_or_else(|| text.to_owned(), |patch| body(text, &patch))
+    }
+
+    #[test]
+    fn formulas_follow_their_cells_when_rows_and_columns_move() {
+        let csv = "Item;\"Qty\";Sum\r\nPump;2;=B2*10\r\nFan;3;=SUM(B2:B3)\r\n";
+        let insert = CsvBlockEdit::InsertRow {
+            row: 2,
+            values: vec!["New".into(), "7".into(), "=B3".into()],
+        };
+        assert_eq!(
+            after(csv, &insert),
+            "Item;\"Qty\";Sum\r\nPump;2;=B2*10\r\nNew;7;=B3\r\nFan;3;=SUM(B2:B4)\r\n"
+        );
+        assert_eq!(
+            after(csv, &CsvBlockEdit::DeleteRow { row: 1 }),
+            "Item;\"Qty\";Sum\r\nFan;3;=SUM(B2:B2)\r\n"
+        );
+        assert_eq!(
+            after(csv, &CsvBlockEdit::InsertColumn { column: 1 }),
+            "Item;;\"Qty\";Sum\r\nPump;;2;=C2*10\r\nFan;;3;=SUM(C2:C3)\r\n"
+        );
+        assert_eq!(
+            after(csv, &CsvBlockEdit::DeleteColumn { column: 0 }),
+            "\"Qty\";Sum\r\n2;=A2*10\r\n3;=SUM(A2:A3)\r\n"
+        );
+        assert_eq!(
+            after(csv, &CsvBlockEdit::MoveColumn { from: 1, to: 0 }),
+            "\"Qty\";Item;Sum\r\n2;Pump;=A2*10\r\n3;Fan;=SUM(A2:A3)\r\n"
+        );
+        let swapped = "Item;\"Qty\";Sum\r\nFan;3;=SUM(B2:B3)\r\nPump;2;=B3*10\r\n";
+        assert_eq!(
+            after(csv, &CsvBlockEdit::MoveRow { from: 1, to: 2 }),
+            swapped
+        );
+        let sorted = CsvBlockEdit::SortRows {
+            order: vec![0, 2, 1],
+        };
+        assert_eq!(after(csv, &sorted), swapped);
+        for order in [vec![1, 0, 2], vec![0, 1], vec![0, 1, 1], vec![0, 1, 9]] {
+            assert_eq!(after(csv, &CsvBlockEdit::SortRows { order }), csv);
+        }
+    }
+
+    #[test]
+    fn a_file_is_edited_like_a_block() {
+        let cells = r#"{"op":"set_cells","cells":[{"row":1,"column":0,"value":"x"},{"row":1,"column":1,"value":"y,z"}]}"#;
+        let patch: serde_json::Value =
+            serde_json::from_str(&edit_json("a,b\n1,2\n", None, cells)).unwrap();
+        assert_eq!(
+            patch,
+            serde_json::json!({ "start_byte": 4, "end_byte": 7, "replacement": "x,\"y,z\"" })
+        );
+        let closes = r#"{"op":"set_cells","cells":[{"row":1,"column":0,"value":"```"}]}"#;
+        assert!(edit_json("```csv\na\nb\n```\n", Some(0), closes).contains("error"));
+        assert!(!edit_json("a\nb\n", None, closes).contains("error"));
     }
 
     #[test]

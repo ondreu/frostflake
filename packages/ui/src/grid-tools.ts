@@ -21,7 +21,7 @@ export const GRID_TOOLS: readonly GridTool[] = [
   { id: "addColumn", key: "grid.addColumn", english: "Add column", icon: "table" },
   { id: "columnType", key: "grid.columnType", english: "Column type", icon: "type" },
   { id: "formula", key: "grid.formula", english: "Formula", icon: "code" },
-  { id: "freeze", key: "grid.freeze", english: "Freeze first column", icon: "panel" },
+  { id: "freeze", key: "grid.freezePanes", english: "Freeze above and left", icon: "panel" },
   { id: "delete", key: "grid.delete", english: "Delete row or column", icon: "trash" },
   { id: "export", key: "grid.export", english: "Export", icon: "file" },
 ];
