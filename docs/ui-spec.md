@@ -525,6 +525,9 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
 Made for one hand (user, December 22, 2026): everything used often sits at the
 bottom, every menu is a bottom sheet, and Android's back steps out of one
 thing at a time. Android and the mobile web share it. Styles: `phone.css`.
+The Android app draws from edge to edge: the page keeps its controls clear of
+the status bar, the gesture bar and the keyboard, whose sizes the window tells
+it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
 
 - **Dock**: Home, Explorer (Objects in an object notebook), the add button,
   Tasks, Daily. When Tasks or Daily is off, Inbox takes its place. Inbox, AI
@@ -544,10 +547,15 @@ thing at a time. Android and the mobile web share it. Styles: `phone.css`.
   model is set up), add, Links with the backlink count, and More. Under the title
   one chip opens the properties in a sheet; an object shows its type above the
   title and its properties under it.
-  Opening a note with text does not bring up the keyboard; a tap starts writing.
+  Opening a note with text does not bring up the keyboard; a tap starts writing,
+  and the line written in stays above the toolbar and the keyboard. Holding a
+  block's handle lifts the block; it follows the finger, the note scrolls at its
+  edges, and a line shows where it will land. A tap on the handle opens its menu.
 - **Toolbar**: on the keyboard, edge to edge, in place of the bottom bar while
   writing; the same for Preview and Source. Three states: one row, two rows,
-  every tool with its name. Insert, Style and block, and Link open sheets.
+  every tool with its name. Insert, Style and block, and Link open sheets. It
+  slides up with the keyboard and grows and shrinks without a jump; with reduced
+  motion it is there at once.
 - **AI on a note**: a sheet with the note attached; Full screen goes to the AI
   screen and back returns to the note. Changes still ask first.
 - **Search**: the field is on the keyboard and the best result right above it;
@@ -567,10 +575,14 @@ thing at a time. Android and the mobile web share it. Styles: `phone.css`.
   into the capture. In a note, Insert → Take a photo puts it at the caret, in
   Preview and in Source (second toolbar row). If the note cannot take it, it goes to the
   Inbox and the status says so.
-- **Back**: keyboard, then sheet, then the previous note, then the screen the
-  note was opened from, then Home, then out of the app.
+- **Back** (user, December 23): keyboard, then sheet or dialog, then every
+  screen the way it was reached (notes, Search, dock tabs), then Home; one more
+  Back on Home leaves the app. Home in the dock starts over: nothing is behind it.
+  A note chosen in Search takes Search's place.
 - **Graph, Canvas**: full screen. **Settings**: full screen, search and the
-  same groups as a list; each category opens as a nested page with a back button.
+  same groups as a list; each category opens as a nested page with a back button,
+  and Back returns to the list first. The phone has no line width setting: a note
+  always has the whole width.
 
 ## Delivery order
 

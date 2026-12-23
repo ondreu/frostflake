@@ -385,12 +385,11 @@ try {
     await mobile.waitForFunction(() => window.pkmSpike, null, { timeout: 30000 });
     await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
     await mobile.locator('nav[aria-label="Files"]').waitFor();
-    // Dana's history had an older Home state beneath the note: tab switches
-    // replace entries, so bare history.back() fell through to Hearth. The
-    // shell must return to the Explorer screen the note was opened from.
-    await mobile.evaluate(() => {
-      history.pushState({ pkmMobile: { view: "list", panel: null, tab: "home" } }, "");
-    });
+    // Every screen has an entry of its own, so what lies under the note is the
+    // Explorer it was opened from, also after going round by another tab.
+    await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: /^Tasks/ }).click();
+    await mobile.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
+    await mobile.locator('nav[aria-label="Files"]').waitFor();
     await mobile.getByRole("button", { name: "Add", exact: true }).click();
     await mobile.locator(".phone-capture").getByRole("button", { name: "New note", exact: true }).click();
     const noteDialog = mobile.getByRole("dialog", { name: "New note" });

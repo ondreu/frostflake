@@ -1,0 +1,86 @@
+package cz.frostflake.desktop
+
+import android.app.Activity
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.webkit.WebView
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsAnimationCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONObject
+
+/**
+ * `window.FrostflakeShell` for the app's own page (apps/desktop/src/phone-shell.ts).
+ *
+ * The window runs from edge to edge, so the page is told what of it the
+ * status bar, the gesture bar and the keyboard cover, and lays itself out
+ * around them. The keyboard's height is sent once, when it starts to move and
+ * with the time it will take, so the page can move along with it.
+ */
+object ShellBridge {
+    private var page: JavaScriptReplyProxy? = null
+    private var bars = Insets.NONE
+    private var keyboard = 0
+    private var moving = false
+
+    @JvmStatic
+    fun attach(activity: Activity, webView: WebView) {
+        val content = activity.findViewById<View>(android.R.id.content)
+        val density = activity.resources.displayMetrics.density
+        val talks = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        fun tell(ms: Long) {
+            page?.postMessage(JSONObject().put("top", bars.top / density).put("bottom", bars.bottom / density)
+                .put("keyboard", keyboard / density).put("ms", ms).toString())
+        }
+
+        page = null
+        if (talks) {
+            val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
+            WebViewCompat.addWebMessageListener(webView, "FrostflakeShell", origins) { _, message, _, mainFrame, reply ->
+                if (mainFrame) when (JSONObject(message.data ?: "{}").optString("do")) {
+                    "watch" -> { page = reply; tell(0) }
+                    "tick" -> webView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    // As Android itself does with Back on the first screen: the app goes, its unsaved work stays alive.
+                    "leave" -> activity.moveTaskToBack(true)
+                }
+            }
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+            bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            // A WebView that cannot be told keeps clear of it all.
+            if (talks) view.setPadding(bars.left, 0, bars.right, 0)
+            else view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard))
+            if (!moving) tell(0)
+            // The WebView would make room for the keyboard a second time.
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.setWindowInsetsAnimationCallback(content, object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_STOP) {
+            private fun isKeyboard(animation: WindowInsetsAnimationCompat) = animation.typeMask and WindowInsetsCompat.Type.ime() != 0
+
+            override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                if (isKeyboard(animation)) moving = true
+            }
+
+            // By now the insets above are those at the end of the way.
+            override fun onStart(animation: WindowInsetsAnimationCompat, bounds: WindowInsetsAnimationCompat.BoundsCompat): WindowInsetsAnimationCompat.BoundsCompat {
+                if (isKeyboard(animation)) tell(animation.durationMillis)
+                return bounds
+            }
+
+            override fun onProgress(insets: WindowInsetsCompat, running: List<WindowInsetsAnimationCompat>) = insets
+
+            override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                if (!isKeyboard(animation)) return
+                moving = false
+                tell(0)
+            }
+        })
+        ViewCompat.requestApplyInsets(content)
+    }
+}

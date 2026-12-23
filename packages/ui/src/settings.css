@@ -257,7 +257,7 @@
 /* ---------- phone ---------- */
 dialog.phone-settings {
   width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; overflow: hidden;
-  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background: var(--color-surface-2);
+  padding: var(--safe-top) 0 var(--safe-bottom); background: var(--color-surface-2);
 }
 .phone-settings .settings-box { grid-template-columns: minmax(0, 1fr); }
 .phone-settings .set-nav { gap: var(--space-5); padding: var(--space-4) var(--space-5) var(--space-8); border: 0; }

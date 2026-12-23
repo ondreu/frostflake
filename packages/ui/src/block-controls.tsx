@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent } from "react";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { anchorFloating } from "./menu-anchor";
@@ -33,6 +33,8 @@ type Props = {
   onClearFormatting?: () => void;
   onHeight?: (height: number) => void;
   onDrag: (event: DragEvent) => void;
+  /** A finger on the handle: held, it lifts the block. */
+  onTouch: (event: PointerEvent) => void;
 };
 
 /**
@@ -40,7 +42,7 @@ type Props = {
  * always reachable by keyboard) that drags the block and opens a short menu.
  * The menu also provides the full keyboard path for a move.
  */
-export function BlockControls({ unit, up, down, facts, current, onStep, onSource, onCopyLink, onClearFormatting, onMakeTask, onHeight, onDrag }: Props) {
+export function BlockControls({ unit, up, down, facts, current, onStep, onSource, onCopyLink, onClearFormatting, onMakeTask, onHeight, onDrag, onTouch }: Props) {
   const grip = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -79,7 +81,7 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onSource
 
   useEffect(() => {
     if (!open) return;
-    const outside = (event: PointerEvent) => {
+    const outside = (event: globalThis.PointerEvent) => {
       const target = event.target as Node | null;
       if (target && !menu.current?.contains(target) && !grip.current?.contains(target)) close(false);
     };
@@ -131,6 +133,12 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onSource
       <button ref={grip} type="button" className="block-grip" aria-label={t("block.options", "Block options")}
         title={t("block.handle", "Drag to move, click for options")}
         aria-haspopup="menu" aria-expanded={open} draggable="true" onDragStart={onDrag}
+        onPointerDown={(event) => {
+          // The browser's own drag is for a mouse: from a finger it would take the press away from us.
+          const finger = event.pointerType === "touch";
+          event.currentTarget.draggable = !finger;
+          if (finger && !open) onTouch(event);
+        }}
         onClick={() => (open ? close() : setOpen(true))}><Icon name="grip" /></button>
       {open && <div ref={menu} className="block-menu" role="menu" aria-label={t("block.options", "Block options")}
         style={at ? { left: at.left, top: at.top } : { visibility: "hidden" }} onKeyDown={keys}>

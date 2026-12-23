@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Adds quick capture, the share target, the camera for notes and the capture
-# widget to a generated Tauri Android project: copies
+# Adds quick capture, the share target, the camera for notes, the capture
+# widget and the main window's own bridge (its insets, keyboard and Back) to a
+# generated Tauri Android project: copies
 # apps/desktop/src-tauri/android into it and declares its parts in the
 # manifest. Run after `tauri android init`, before the Gradle build, in any
 # order with the other android_*.sh helpers. It is idempotent, and takes out
@@ -46,7 +47,10 @@ text = re.sub(
 main = re.search(r'<activity\b[^>]*android:name="[^"]*MainActivity"[^>]*>', text)
 if not main:
     raise SystemExit("MainActivity activity entry not found in AndroidManifest.xml")
-text = text[:main.end()] + shortcuts + text[main.end():]
+# The page makes room for the keyboard itself (ShellBridge); without this Android may push the whole window up instead.
+entry = re.sub(r'\s*android:windowSoftInputMode="[^"]*"', "", main[0])
+entry = entry[:-1].rstrip() + '\n            android:windowSoftInputMode="adjustResize">'
+text = text[:main.start()] + entry + shortcuts + text[main.end():]
 
 types = "".join(
     f'\n                <data android:mimeType="{kind}" />'
@@ -132,8 +136,10 @@ if "pkm-share" in source:
             source = source.replace(f"import {line}\n", "")
     if re.search(r"[sS]hare|pendingFiles|deliverFiles", source) or source.count("{") != source.count("}"):
         raise SystemExit(unknown)
-if "CaptureBridge.attach" not in source:
-    line = "        CaptureBridge.attach(this, webView)"
+for bridge in ("CaptureBridge", "ShellBridge"):
+    if f"{bridge}.attach" in source:
+        continue
+    line = f"        {bridge}.attach(this, webView)"
     if "super.onWebViewCreate(webView)" in source:
         source = source.replace("super.onWebViewCreate(webView)", "super.onWebViewCreate(webView)\n" + line, 1)
     else:

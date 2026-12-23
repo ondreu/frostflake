@@ -14,6 +14,7 @@ import { DefaultFolderSection } from "../../../packages/ui/src/vault-location";
 import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
 import { collectCaptures, startPhoneNative, watchCaptures } from "./capture";
+import { startPhoneShell } from "./phone-shell";
 import { listenForFileDrop } from "./drop";
 import { appPlatform, closeVault, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo } from "./tauri-vaults";
 import { WindowBar } from "./window-bar";
@@ -162,6 +163,7 @@ void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform
   let vault = current;
   if (platform.mobile) {
     startPhoneNative();
+    startPhoneShell();
     if (!vault) void collectCaptures().catch(() => undefined);
   }
   // Open the most recent vault at launch; the welcome screen is for none.

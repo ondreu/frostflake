@@ -1,0 +1,7 @@
+{
+  "identifier": "phone-back",
+  "description": "Android's Back button, answered by the page.",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": ["core:app:allow-register-listener", "core:app:allow-remove-listener"]
+}

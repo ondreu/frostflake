@@ -45,8 +45,8 @@ export const PAGE_SCOPE: Readonly<Record<string, string>> = {
 };
 export const SCOPE = { device, vault } as const;
 
-/** A setting search can open: its row's title and other words people use for it. */
-export type SettingEntry = { page: string; label: string; words?: string };
+/** A setting search can open: its row's title and other words people use for it. `wide` rows are not on a phone. */
+export type SettingEntry = { page: string; label: string; words?: string; wide?: boolean };
 
 export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "appearance", label: t("settings.theme", "Theme"), words: "dark light mode night system" },
@@ -67,7 +67,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "editor", label: t("settings.blockSpacing", "Block spacing"), words: "paragraph gap margin" },
   { page: "editor", label: t("settings.caretBlink", "Caret blink"), words: "cursor blinking" },
   { page: "editor", label: t("settings.caretMotion", "Caret movement"), words: "cursor smooth animation" },
-  { page: "editor", label: t("settings.lineWidth", "Line width"), words: "column readable full width" },
+  { page: "editor", label: t("settings.lineWidth", "Line width"), words: "column readable full width", wide: true },
   { page: "editor", label: t("properties.placement", "Properties placement"), words: "frontmatter metadata yaml" },
   { page: "editor", label: t("settings.relativeDates", "Relative dates"), words: "today yesterday" },
   { page: "editor", label: t("settings.spellcheck", "Check spelling"), words: "spellcheck dictionary typos" },
@@ -120,7 +120,7 @@ export type SearchHit = { page: string; pageName: string; label: string; row: bo
 export const fold = (text: string) => text.normalize("NFD").replace(/\p{Mn}/gu, "").toLowerCase();
 
 /** Pages and settings matching every typed word; names that match come before other words. */
-export function searchSettings(query: string, pages: readonly { id: string; name: string }[]): SearchHit[] {
+export function searchSettings(query: string, pages: readonly { id: string; name: string }[], phone = false): SearchHit[] {
   const words = fold(query).split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const found: { hit: SearchHit; rank: number }[] = [];
@@ -133,7 +133,7 @@ export function searchSettings(query: string, pages: readonly { id: string; name
   for (const page of pages) {
     consider({ page: page.id, pageName: page.name, label: page.name, row: false }, page.name, "");
     for (const entry of SETTING_ENTRIES) {
-      if (entry.page !== page.id) continue;
+      if (entry.page !== page.id || (phone && entry.wide)) continue;
       consider({ page: page.id, pageName: page.name, label: entry.label, row: true }, entry.label, `${entry.words ?? ""} ${page.name}`);
     }
   }

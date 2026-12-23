@@ -391,7 +391,12 @@ function SettingsDialog({ initial, extra, onClose }: SettingsViewProps & { onClo
     };
   }, []);
   return (
-    <dialog ref={dialog} className="settings phone-settings" aria-label={settingsTitle} onClose={onClose}>
+    <dialog ref={dialog} className="settings phone-settings" aria-label={settingsTitle} onClose={onClose}
+      onCancel={(event) => {
+        // Back, like Escape, first leaves the page it is on.
+        const back = event.target === event.currentTarget && dialog.current?.querySelector<HTMLButtonElement>(".set-back[data-way]");
+        if (back) { event.preventDefault(); back.click(); }
+      }}>
       <SettingsContent initial={initial} extra={extra} onClose={onClose} phone />
     </dialog>
   );
@@ -469,7 +474,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
   ];
   const groups = groupPages(pages);
   const title = (pages.find((item) => item.id === section) ?? pages[0]).name;
-  const hits = searchSettings(query, groups.flatMap((group) => group.pages));
+  const hits = searchSettings(query, groups.flatMap((group) => group.pages), phone);
   const hasVaultPage = pages.some((item) => item.id === "vault");
   const show = (page: string, hit: SearchHit | null = null) => {
     lastCategory.current = page;
@@ -527,7 +532,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
         </nav>
         <section className="set-body" hidden={categories}>
           <div className="set-head">
-            {phone && <button type="button" className="icobtn set-back" aria-label={t("settings.back", "Back to settings sections")}
+            {phone && <button type="button" className="icobtn set-back" data-way={initial === "categories" || undefined} aria-label={t("settings.back", "Back to settings sections")}
               onClick={() => { setFound(null); setSection("categories"); }}><Icon name="chevron" /></button>}
             <div>
               <h2 ref={heading} tabIndex={-1}>{title}</h2>
@@ -542,7 +547,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
             {section === "ai" && <AiSettings />}
             {section === "workspace" && <WorkspacePage>{!hasVaultPage && <SetCard>{importRow}</SetCard>}</WorkspacePage>}
             {section === "appearance" && <AppearancePage />}
-            {section === "editor" && <EditorPage />}
+            {section === "editor" && <EditorPage phone={phone} />}
             {section === "files" && <FilesPage />}
             {section === "inbox" && <InboxPage />}
             {section === "keyboard" && <KeyboardPage />}
@@ -652,7 +657,7 @@ function AppearancePage() {
   </>;
 }
 
-function EditorPage() {
+function EditorPage({ phone }: { phone: boolean }) {
   const { settings, update, lineMode, setLineMode } = useSettings();
   const objects = useNotebook() === "objects";
   const size = t("settings.textSize", "Text size"), font = t("settings.noteFont", "Note font");
@@ -688,7 +693,8 @@ function EditorPage() {
           { value: "loose", label: t("settings.leading.loose", "Loose") },
         ]} />
       </Row>
-      <Row title={width} hint={t("settings.lineWidthHint", "Full width uses the whole panel; that choice is remembered for each vault.")}>
+      {/* A phone always writes across its whole width. */}
+      {!phone && <Row title={width} hint={t("settings.lineWidthHint", "Full width uses the whole panel; that choice is remembered for each vault.")}>
         <div className="set-width">
           <Choice label={t("editor.column", "Writing column")} value={lineMode} onChange={setLineMode} options={[
             { value: "readable", label: t("editor.readable", "Readable") },
@@ -698,7 +704,7 @@ function EditorPage() {
             disabled={lineMode === "full"}
             onChange={(event) => update({ lineWidth: Number(event.currentTarget.value) })} />
         </div>
-      </Row>
+      </Row>}
     </SetCard>
     <SetCard title={t("settings.card.writing", "Writing")}>
       <Row title={placement} hint={t("properties.placementHint", "Choose where to show the note’s properties.")}>

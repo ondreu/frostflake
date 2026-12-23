@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Editor, Extension, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
@@ -57,7 +57,10 @@ import {
   type BlockAttrs, type EnterRule, type PastedBlock, type TextTarget,
 } from "./block-model";
 import { BlockSelection, blockIndexAt } from "./block-selection";
+import { liftBlock } from "./block-lift";
 import { followDrag, gapAt, gapLine } from "./drop-gap";
+import { keyboardHeight } from "./phone-insets";
+import { softEnter } from "./soft-enter";
 import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model";
 import { UndoStack, applyPatches } from "./history";
 import { contentNodes, inlineShortcut, markSpec, plainText, setMark, textAndMarks, toMark, toggleMark, wears } from "./inline-edit";
@@ -687,6 +690,7 @@ type EdgeActions = {
   height: (unit: Unit, info: string, height: number) => void;
   source: (unit: Unit) => void;
   drag: (event: ReactDragEvent, unit: Unit) => void;
+  touch: (event: ReactPointerEvent, unit: Unit, block: HTMLElement) => void;
 };
 
 type EdgeProps = {
@@ -713,7 +717,7 @@ const BlockEdge = memo(function BlockEdge({ element, unit, up, down, facts, curr
       onCopyLink={facts.linkTarget ? () => actions().copyLink(facts.linkTarget!) : undefined}
       onHeight={info !== undefined ? (height) => actions().height(unit, info, height) : undefined}
       onSource={canSource ? () => actions().source(unit) : undefined}
-      onDrag={(event) => actions().drag(event, unit)} />}
+      onDrag={(event) => actions().drag(event, unit)} onTouch={(event) => actions().touch(event, unit, element)} />}
   </div>, element);
 }, (before, after) => shallowSame(before, after, "facts") && shallowSame(before.facts, after.facts));
 
@@ -969,7 +973,7 @@ class NoteController {
     const guard = Extension.create({
       name: "frostflakeGuard",
       addProseMirrorPlugins() {
-        return [ctl.guard()];
+        return [softEnter(), ctl.guard()];
       },
     });
     // #18: token colours are decorations, so the editable code text and its
@@ -5291,6 +5295,31 @@ export default function RichEditor(props: PreviewProps) {
       }}>{t("common.cancel", "Cancel")}</button>
     </div>
   </form>;
+  /** A block on its way: shows the line where it would land, and puts it there. */
+  const moving = (unit: Unit) => {
+    let before: Unit | null | undefined;
+    return {
+      // Anywhere in the note's pane counts, the margins beside the text too: only the height decides.
+      over: (x: number, y: number) => {
+        const preview = root.current;
+        const pane = (preview?.closest(".doc-scroll, .phone-tab") ?? preview)?.getBoundingClientRect();
+        const now = shownBlocks.current;
+        before = undefined;
+        if (!preview || !pane || !now.length || x < pane.left || x > pane.right || y < pane.top || y > pane.bottom) { setBlockDrop(null); return false; }
+        const spans = now.map(({ element }) => { const { top, bottom } = element.getBoundingClientRect(); return { start: top, end: bottom }; });
+        const gap = gapAt(spans, y);
+        const next = now[gap]?.unit ?? null;
+        if (!controller.movesTo(unit, next)) { setBlockDrop(null); return true; }
+        before = next;
+        const own = preview.getBoundingClientRect(), beside = now[Math.min(gap, now.length - 1)].element.getBoundingClientRect();
+        const line = { top: Math.round(gapLine(spans, gap)! - own.top), left: Math.round(beside.left - own.left), width: Math.round(beside.width) };
+        setBlockDrop((shown) => shown && shown.top === line.top && shown.left === line.left && shown.width === line.width ? shown : line);
+        return true;
+      },
+      drop: () => { if (before !== undefined) controller.editBlockStructure({ op: "move", units: [unit], before }); },
+      end: () => setBlockDrop(null),
+    };
+  };
   const edge = useRef<EdgeActions>(null!);
   edge.current = {
     step: (unit, plan, up) => {
@@ -5313,29 +5342,14 @@ export default function RichEditor(props: PreviewProps) {
     drag: (event, unit) => {
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("application/x-frostflake-block", unit.hash);
-      let before: Unit | null | undefined;
-      followDrag({
-        // Anywhere in the note's pane counts, the margins beside the text too: only the height decides.
-        over: (x, y) => {
-          const preview = root.current;
-          const pane = (preview?.closest(".doc-scroll") ?? preview)?.getBoundingClientRect();
-          const now = shownBlocks.current;
-          before = undefined;
-          if (!preview || !pane || !now.length || x < pane.left || x > pane.right || y < pane.top || y > pane.bottom) { setBlockDrop(null); return false; }
-          const spans = now.map(({ element }) => { const { top, bottom } = element.getBoundingClientRect(); return { start: top, end: bottom }; });
-          const gap = gapAt(spans, y);
-          const next = now[gap]?.unit ?? null;
-          if (!controller.movesTo(unit, next)) { setBlockDrop(null); return true; }
-          before = next;
-          const own = preview.getBoundingClientRect(), beside = now[Math.min(gap, now.length - 1)].element.getBoundingClientRect();
-          const line = { top: Math.round(gapLine(spans, gap)! - own.top), left: Math.round(beside.left - own.left), width: Math.round(beside.width) };
-          setBlockDrop((shown) => shown && shown.top === line.top && shown.left === line.left && shown.width === line.width ? shown : line);
-          return true;
-        },
-        drop: () => { if (before !== undefined) controller.editBlockStructure({ op: "move", units: [unit], before }); },
-        end: () => setBlockDrop(null),
-      });
+      followDrag(moving(unit));
     },
+    touch: (event, unit, block) => liftBlock({
+      pointer: event.pointerId, x: event.clientX, y: event.clientY, block,
+      scroller: root.current?.closest<HTMLElement>(".doc-scroll, .phone-tab") ?? null,
+      covered: () => keyboardHeight() + (document.querySelector<HTMLElement>(".phone-tools")?.offsetHeight ?? 0),
+      ...moving(unit),
+    }),
   };
   const edgeActions = useCallback(() => edge.current, []);
   const visibleLost = lost?.path === note.path ? lost.text : null;

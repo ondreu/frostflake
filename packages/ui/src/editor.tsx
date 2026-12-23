@@ -10,7 +10,7 @@ import { BacklinkChip, BacklinkCount, linksAndInfo, NoteSheet } from "./note-she
 import { PhoneAdd } from "./phone-capture";
 import { phoneNative, photoIntoNote } from "./phone-native.ts";
 import { PhoneQuick, type HomeParts } from "./phone-home";
-import type { SheetItem } from "./phone-sheet";
+import { usePhoneLayer, type SheetItem } from "./phone-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
@@ -1307,6 +1307,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return <PhoneQuick parts={parts} vault={vaultTop} status={statusSlot?.(context)} recent={recent} typeOf={switcherType}
       onOpen={(path) => { void openPath(path); if (path === activeTab.path) parts.showNote(); }} />;
   }
+  // A table on the whole screen lies over its note: Back closes it, unless it cannot be saved.
+  usePhoneLayer(mobile && !!activeTab.workbook, () => { void removeTab(activeTab.id); return false; });
+  const noteTab = activeTab.workbook ? workspace.tabs.find((tab) => tab.path === activeTab.path && !tab.workbook) ?? activeTab : activeTab;
   const phonePanels: MobilePanel[] = [
     { id: "search", label: t("search.submit", "Search"), render: (showNote, back) => <MobileSearch host={host} back={back} recent={recent}
       typeOf={switcherType} commands={switcherCommands} open={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
@@ -1502,11 +1505,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileDock={phoneDock}
       mobileHome={(parts) => homeView === "hearth" ? renderHearth(parts) : renderPhoneQuick(parts)}
       phone={phone}
-      mobileDocumentBack={() => {
-        if (!activeTab.workbook) return goHistory(-1);
-        void removeTab(activeTab.id);
-        return true;
-      }}
+      mobileDocStep={noteTab.history?.index ?? 0}
+      mobileDocumentGo={(delta) => !activeTab.workbook && goHistory(delta)}
       mobileDocumentForward={!busy && historyTarget(activeTab, 1) ? () => { goHistory(1); } : undefined}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}

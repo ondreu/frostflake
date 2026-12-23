@@ -45,6 +45,8 @@
   --slate: var(--color-slate); --slate-soft: var(--color-slate-soft);
   --r-panel: var(--radius-panel); --r-card: var(--radius-card); --r-ctrl: var(--radius-control); --pill: var(--radius-pill);
   --shadow: var(--elevation-panel); --shadow-lg: var(--elevation-dialog);
+  /* What the phone's own bars cover. The Android app sets both itself (phone-insets.ts). */
+  --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
   --body-size: var(--type-editor); --line-width: var(--readable-width);
 }
 :root[data-density="compact"] { --control-height: 32px; --row-height: 28px; --control-pad: 8px; --row-pad: 6px; }

@@ -9,8 +9,8 @@ import { writePhoneHome, type HomeView } from "./home-choice";
 import { SIDE_ITEMS, useGlideList } from "./use-glide-list";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
-import { noteBackTarget, type MobileScreen } from "./mobile-back-target.ts";
 import { phoneHistory } from "./phone-history.ts";
+import { HOME, opened, toNote as noteMove, type MobileScreen, type Seen } from "./phone-way.ts";
 import { PhoneTiles, type HomeParts } from "./phone-home";
 import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
 import { PhoneTools, hideKeyboard, useFieldFocus, useKeyboardInset, type PhoneTool } from "./phone-tools";
@@ -57,12 +57,10 @@ export function useIsMobile(): boolean {
   return mobile;
 }
 
-type View = "list" | "note" | "panel";
-/** Where the phone is: a dock tab (list), the open note, or a context panel; `tab` is where back leads from the note. */
-type Nav = { view: View; panel: string | null; tab: string };
+/** Where the phone is: a dock tab (list), the open note, or a context panel. */
+type Nav = MobileScreen;
 type SavedView = { pkmMobile?: Partial<Nav> };
 
-const HOME: Nav = { view: "list", panel: null, tab: "home" };
 const saved = (nav: Nav): SavedView => ({ pkmMobile: nav });
 
 /** What the app hands the phone shell for its one-hand controls. */
@@ -93,8 +91,10 @@ type MobileShellProps = {
   docPath?: string | null;
   home: (parts: HomeParts) => ReactNode;
   phone: PhoneApp;
-  /** Steps back in the open tab's own history; false when it has none. */
-  onDocumentBack?: () => boolean;
+  /** The open document's step in its tab's own history. */
+  docStep?: number;
+  /** Opens the document `delta` steps away in that history; false when it cannot, or not yet. */
+  onDocumentGo?: (delta: number) => boolean;
   onDocumentForward?: () => void;
   /** The explorer. */
   sidebar: ReactNode;
@@ -118,10 +118,10 @@ type OpenSheet = "home" | "homePage" | "explorer" | "note" | "ai" | null;
  * The phone shell, made for one hand: a bottom dock (Home, Explorer, add,
  * Tasks, Daily) under the top-level screens, a bottom bar on the note, and
  * bottom sheets for every menu. Each screen has a history entry, so Android's
- * back closes the keyboard, then a sheet, then goes to the previous note, the
- * screen the note was opened from, Home, and out of the app.
+ * back closes the keyboard, then a sheet, then goes through the screens the way
+ * they came, to Home, and from there out of the app.
  */
-export function MobileShell({ title, docPath, sidebar, children, topRight, home, phone, onDocumentBack, onDocumentForward,
+export function MobileShell({ title, docPath, sidebar, children, topRight, home, phone, docStep = 0, onDocumentGo, onDocumentForward,
   panels = [], dock = [], menu = [], status, explorerLabel, agent }: MobileShellProps) {
   const glide = useGlideList(SIDE_ITEMS);
   const { open: openSettings } = useSettings();
@@ -135,21 +135,23 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   // The latest nav, readable in the same tick as a change (opening a note
   // from a tab fires both the document effect and the tab's own showNote).
   const navRef = useRef<Nav>(HOME);
-  const documentBack = useRef(onDocumentBack);
-  documentBack.current = onDocumentBack;
-  const seenDoc = useRef<string | null>(null);
-  // Where an open note came from; Back leads there whatever entry is under it.
-  const noteOrigin = useRef<MobileScreen | null>(null);
-  // The panel was opened over a note, so choosing a note in it goes back to that screen.
-  const overNote = useRef(false);
+  const seen = useRef<Seen>({ path: null, step: -1, closed: false });
+  const step = useRef(docStep);
+  step.current = docStep;
+  // The step Back is on its way to: the note opens a moment after the screen has changed.
+  const wanted = useRef<{ step: number; asked: boolean } | null>(null);
+  const loading = useRef<number | null>(null);
+  // The note a panel was opened over; choosing that same note goes back to it.
+  const under = useRef<number | undefined>(undefined);
 
   function apply(next: Nav) {
     navRef.current = next;
     setNav(next);
   }
-  function push(next: Nav) {
-    phoneHistory().push(saved(next));
-    apply(next);
+  function push(next: Omit<Nav, "depth">) {
+    const nav = { ...next, depth: navRef.current.depth + 1 };
+    phoneHistory().push(saved(nav));
+    apply(nav);
   }
 
   useEffect(() => {
@@ -157,47 +159,43 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
     const onPop = (event: PopStateEvent) => {
       // A bottom sheet closes first, and leaves the screen as it is.
       if (phoneHistory().handled()) return;
-      const state = (event.state as SavedView | null)?.pkmMobile;
-      const target: Nav = { view: state?.view ?? "list", panel: state?.panel ?? null, tab: state?.tab ?? "home" };
-      if (navRef.current.view === "note" && documentBack.current?.()) {
-        phoneHistory().push(saved(navRef.current));
-        return;
-      }
-      const origin = noteOrigin.current;
-      if (navRef.current.view === "note" && origin) {
-        noteOrigin.current = null;
-        phoneHistory().replace(saved(origin));
-        apply(origin);
-        return;
-      }
-      if (target.view !== "note") noteOrigin.current = null;
-      phoneHistory().replace(saved(target));
+      const target: Nav = { ...HOME, ...(event.state as SavedView | null)?.pkmMobile };
+      phoneHistory().arrived(saved(target), target.depth);
+      if (target.view === "note" && target.doc !== undefined) wanted.current = { step: target.doc, asked: false };
       apply(target);
     };
     window.addEventListener("popstate", onPop);
     return () => { window.removeEventListener("popstate", onPop); detach(); };
   }, []);
 
+  // Opens the note that belongs to the screen Back has reached; again after
+  // each render, because a note that is still loading lets no other in.
+  useEffect(() => {
+    const want = wanted.current;
+    if (!want || navRef.current.view !== "note") return;
+    if (want.step === docStep) { wanted.current = null; return; }
+    if (!want.asked && onDocumentGo?.(want.step - docStep)) { want.asked = true; loading.current = want.step; }
+  });
+
   function toNote() {
-    const current = navRef.current;
-    if (current.view === "note") return;
-    const next: Nav = { view: "note", panel: null, tab: current.tab };
-    if (current.view === "panel" && overNote.current) {
-      // The note's own entry is right under the panel.
-      phoneHistory().drop(saved(next));
-      apply(next);
-      return;
-    }
-    noteOrigin.current = noteBackTarget(current);
-    // A panel gives its entry to the note, so back returns to the list that hosted it.
-    if (current.view === "panel") { phoneHistory().replace(saved(next)); apply(next); }
-    else push(next);
+    const move = noteMove(navRef.current, step.current, under.current);
+    if (move.how === "stay") return;
+    if (move.how === "push") phoneHistory().push(saved(move.screen));
+    else if (move.how === "drop") phoneHistory().drop(saved(move.screen));
+    else phoneHistory().replace(saved(move.screen));
+    apply(move.screen);
   }
   useEffect(() => {
-    if (!docPath || docPath === seenDoc.current) return;
-    seenDoc.current = docPath;
+    const now = opened(seen.current, docPath, docStep);
+    seen.current = now.seen;
+    if (!now.opened) return;
+    // Back asked for this one, even if the person has gone further since.
+    const asked = loading.current === docStep;
+    loading.current = null;
+    if (asked) return;
+    wanted.current = null;
     toNote();
-  }, [docPath]);
+  }, [docPath, docStep]);
   useEffect(() => setScrolled(false), [docPath, nav.view]);
   // A sheet belongs to the screen it was opened on.
   useEffect(() => setSheet(null), [docPath, nav.view, nav.tab, nav.panel]);
@@ -216,24 +214,18 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   function showPanel(id: string) {
     const current = navRef.current;
     if (current.view === "panel" && current.panel === id) return;
-    overNote.current = current.view === "note";
+    under.current = current.view === "note" ? current.doc : undefined;
     push({ view: "panel", panel: id, tab: current.tab });
   }
   function chooseTab(id: string) {
     items.find((item) => item.id === id)?.onSelect?.();
     const current = navRef.current;
     if (current.view === "list" && current.tab === id) return;
-    const next: Nav = { view: "list", panel: null, tab: id };
     if (id === "home") {
-      // Home is the entry under every other tab: step back to it.
-      phoneHistory().drop(saved(next));
-      phoneHistory().replace(saved(next));
-      apply(next);
-    } else if (current.view === "list" && current.tab !== "home") {
-      // Tabs are siblings: back from any of them leads Home, not through all of them.
-      phoneHistory().replace(saved(next));
-      apply(next);
-    } else push(next);
+      // Home is where every way starts: nothing is left behind it to go back to.
+      phoneHistory().home(saved(HOME));
+      apply(HOME);
+    } else push({ view: "list", panel: null, tab: id });
   }
   const go = useRef(chooseTab);
   go.current = chooseTab;
@@ -245,10 +237,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
     ];
     return () => stops.forEach((stop) => stop());
   }, []);
-  const back = () => {
-    if (navRef.current.view === "note" && onDocumentBack?.()) return;
-    window.history.back();
-  };
+  const back = () => window.history.back();
 
   const current = items.find((item) => item.id === tab) ?? items[0];
   const activePanel = panels.find((item) => item.id === nav.panel);
