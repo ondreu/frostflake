@@ -23,6 +23,7 @@ pub mod search;
 pub mod similar;
 pub mod tags;
 pub mod task_api;
+pub mod task_move;
 pub mod task_objects;
 pub mod vector_codec;
 

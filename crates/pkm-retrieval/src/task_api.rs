@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::metadata::{
     self, Task, TaskChanges, TaskEdit, TaskField, dataview_line, priority_of, trailing_block_id,
 };
+use crate::task_move;
 use crate::task_objects;
 
 /// A refusal: a stable code, and words when there is something to say.
@@ -96,6 +97,14 @@ enum Request {
     },
     /// Plans turning a task line into an object.
     Convert { request: Value },
+    /// Plans moving the done tasks of one note to the end of another
+    /// (`archive` is its text): the removals and the append.
+    MoveDone {
+        #[serde(default)]
+        filter: Option<String>,
+        #[serde(default)]
+        archive: String,
+    },
     /// Reads dates, priority and tags out of quickly typed words.
     Quick { text: String, today: String },
     /// One date in words.
@@ -181,6 +190,19 @@ pub fn call(source: &str, request: &str) -> Result<String, TaskError> {
                 "start_byte": start,
                 "end_byte": start,
                 "replacement": replacement,
+            })
+            .to_string())
+        }
+        Request::MoveDone { filter, archive } => {
+            let plan = task_move::plan_move_done(source, filter.as_deref());
+            let (at, text) = task_move::append_moved(&archive, &plan.text);
+            Ok(json!({
+                "removals": plan.removals.iter().map(|(start, end)| json!({
+                    "start_byte": start, "end_byte": end, "replacement": "",
+                })).collect::<Vec<_>>(),
+                "append": { "start_byte": at, "end_byte": at, "replacement": text },
+                "moved": plan.moved,
+                "kept": plan.kept,
             })
             .to_string())
         }
