@@ -576,8 +576,8 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
   Preview and in Source (second toolbar row). If the note cannot take it, it goes to the
   Inbox and the status says so.
 - **Back** (user, December 23): keyboard, then sheet or dialog, then every
-  screen the way it was reached (notes, Search, dock tabs), then Home; one more
-  Back on Home leaves the app. Home in the dock starts over: nothing is behind it.
+  screen the way it was reached (notes, Search, dock tabs), then Home; on Home
+  the app says that another Back leaves it, and one within 2.5 s does. Home in the dock starts over: nothing is behind it.
   A note chosen in Search takes Search's place.
 - **Graph, Canvas**: full screen. **Settings**: full screen, search and the
   same groups as a list; each category opens as a nested page with a back button,

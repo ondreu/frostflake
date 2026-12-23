@@ -2,7 +2,7 @@
 // leaves the app. The rules are pure; scripts/web_phone_touch.mjs walks them in a browser.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cancelDialog } from "../src/phone-back.ts";
+import { cancelDialog, LEAVE_MS, leaveTwice } from "../src/phone-back.ts";
 import { HOME, opened, toNote, type MobileScreen, type Seen } from "../src/phone-way.ts";
 
 const files: MobileScreen = { view: "list", panel: null, tab: "files", depth: 1 };
@@ -53,4 +53,19 @@ test("Back closes a dialog as Escape does, unless it refuses", () => {
   };
   assert.equal(dialog(false), 1);
   assert.equal(dialog(true), 0);
+});
+
+test("on Home the first Back says so, and only a second one soon after leaves", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  const said: boolean[] = [];
+  const back = leaveTwice((shown) => said.push(shown), () => now);
+  assert.equal(back(), false);
+  now += LEAVE_MS + 1;
+  context.mock.timers.tick(LEAVE_MS + 1);
+  assert.deepEqual(said, [true, false], "the note goes away by itself");
+  assert.equal(back(), false, "too late: it starts again");
+  now += 400;
+  assert.equal(back(), true);
+  assert.equal(back(), false, "after coming back to the app it is asked again");
 });
