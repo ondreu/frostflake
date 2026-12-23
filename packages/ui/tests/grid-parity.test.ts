@@ -150,14 +150,14 @@ test("pasting a block past the right or bottom edge writes only cells that exist
 test("keyboard range focus preserves its anchor while plain focus updates both endpoints", () => {
   const grid = readFileSync(new URL("../src/markdown-grid.tsx", import.meta.url), "utf8");
   assert.match(grid, /movingFocus.current = true;[\s\S]*?\.focus\(\);[\s\S]*?movingFocus.current = false;/);
-  assert.match(grid, /onFocus=\{\(event\) => \{\s*if \(event.target === event.currentTarget && !movingFocus.current\) updateSelection\(position, rangeMode\);/);
-  assert.match(grid, /setAt\(next\);[\s\S]*?if \(!extend\) setAnchor\(next\);/);
+  assert.match(grid, /onFocus=\{\(event\) => \{[\s\S]{0,200}!movingFocus\.current[\s\S]{0,300}setSelection\(cellSelection\(at\)\)/);
+  assert.match(grid, /function extendTo[\s\S]*?active: current\.active, extent: next/);
 });
 
 test("a range paste starts at the selection's top-left cell", () => {
   const grid = readFileSync(new URL("../src/markdown-grid.tsx", import.meta.url), "utf8");
-  assert.match(grid, /pasteCells\(target, \{ row: top, column: selection\.left \}/);
-  assert.match(grid, /put\(bounds, selection\.top\)/);
+  assert.match(grid, /pasteCells\(target, \{ row: top, column: block\.left \}/);
+  assert.match(grid, /block\.top \+ pasted\.length\)\), columns: bounds\.columns \}, block\.top\)/);
 });
 
 test("in a sorted or filtered view changes go to the rows shown and to no other", () => {

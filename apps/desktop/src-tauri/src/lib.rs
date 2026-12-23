@@ -4016,7 +4016,8 @@ fn csv_block(source: String, index: usize) -> String {
 
 #[derive(serde::Deserialize)]
 struct CsvBlockEditRequest {
-    index: usize,
+    /// None: the source is a CSV file, not a note.
+    index: Option<usize>,
     edit: pkm_core::csv_block::CsvBlockEdit,
 }
 

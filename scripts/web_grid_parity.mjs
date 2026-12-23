@@ -176,7 +176,7 @@ try {
       const active = () => dialog.getByLabel("Cell reference").textContent();
       for (const [start, keys, at, range] of [
         ["B1", "Control+ArrowDown", "B4", "B4"], ["A2", "Control+ArrowRight", "C2", "C2"],
-        ["B2", "Control+Shift+ArrowDown", "B4", "B2 B3 B4"], ["A2", "End", "C2", "C2"],
+        ["B2", "Control+Shift+ArrowDown", "B2", "B2 B3 B4"], ["A2", "End", "C2", "C2"],
         ["A1", "Control+End", "C4", "C4"], ["C4", "Control+Home", "A1", "A1"],
         ["B3", "Shift+Space", "A3", "A3 B3 C3"], ["B3", "Control+Space", "B1", "B1 B2 B3 B4"],
         ["B2", "Control+a", "A1", "A1 B1 C1 A2 B2 C2 A3 B3 C3 A4 B4 C4"],
@@ -487,7 +487,7 @@ try {
         "| Tool | Count |\r\n| --- | --- |\r\n| Wrench | 5 |\r\n");
       await overwrite(page, path, replacement);
       await field.press("Enter");
-      await dialog.getByText(/sheet changed or could not be found/).waitFor();
+      await dialog.getByText(/B2 changed elsewhere and now holds “5”/).waitFor();
       await page.waitForFunction(() => document.querySelector(".workbook-view .cell-bar input")?.value === "9");
       await page.getByRole("button", { name: /^Close Grid:/ }).click();
       await dialog.getByText(/Could not save your edit/).waitFor();
@@ -621,7 +621,10 @@ try {
       }
       await dialog.getByRole("button", { name: "sum", exact: true }).click();
       assert.match(await dialog.locator(".grid-status").innerText(), /sum: 15/);
-      await dialog.getByRole("button", { name: "Insert total into this cell" }).click();
+      // The numbers added up stay: the total goes into the empty cell the user picks.
+      await dialog.getByRole("button", { name: "Insert total…" }).filter({ visible: true }).click();
+      await dialog.getByText(/^Total 15: choose an empty cell/).waitFor();
+      await grid.locator('[data-grid-cell="B5"]').click();
       const after = await waitSource(page, notePath, (text) => text.includes("15"));
       assert.ok(!after.includes("="), "a one-time calculation is a plain value in the note");
       await grid.locator('[data-grid-cell="A2"]').click();

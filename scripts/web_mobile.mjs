@@ -538,10 +538,10 @@ try {
     await wide.page.screenshot({ path: join(outDir, `wide-${what}.png`) });
   };
   await openFile("Budget.csv");
-  await fills(".sheet-wrap", "table");
-  await wide.page.locator(".sheet-wrap").evaluate((element) => { element.scrollTop = 600; });
-  const heading = await wide.page.locator(".sheet-wrap thead th").first().boundingBox();
-  const wrap = await wide.page.locator(".sheet-wrap").boundingBox();
+  await fills(":has(> .sheet-grid)", "table");
+  await wide.page.locator(":has(> .sheet-grid)").evaluate((element) => { element.scrollTop = 600; });
+  const heading = await wide.page.locator(":has(> .sheet-grid) thead th").first().boundingBox();
+  const wrap = await wide.page.locator(":has(> .sheet-grid)").boundingBox();
   assert.ok(Math.abs(heading.y - wrap.y) < 2, "the column letters stay in view");
   await wide.page.getByRole("button", { name: "Back", exact: true }).first().tap();
   await openFile("Table.md");

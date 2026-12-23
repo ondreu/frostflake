@@ -153,7 +153,7 @@ try {
       }
     }
     await window.until(`return document.querySelector('[role="dialog"][aria-label="Convert table"]') !== null`);
-    await window.click(await window.find("xpath", `//div[@role='dialog'][@aria-label='Convert table']//button[normalize-space()='${choice}']`));
+    await window.click(await window.find("xpath", `//dialog[@aria-label='Convert table']//button[normalize-space()='${choice}']`));
   };
   const blockChoice = "Convert to a CSV block in this note";
   const fileChoice = "Save as a CSV file in attachments";

@@ -270,7 +270,7 @@ try {
       await page.keyboard.press("ArrowDown");
       await page.keyboard.up("Shift");
       await dialog.locator('summary[aria-label="Calculate"]').click();
-      await dialog.locator('button[data-stat="average"]').click();
+      await dialog.locator('button[data-stat="average"]').filter({ visible: true }).click();
       const geo = await page.evaluate(() => {
         const status = document.querySelector(".fullscreen .grid-status") ?? document.querySelector(".grid-status");
         const toolbar = document.querySelector(".fullscreen .grid-toolbar") ?? document.querySelector(".grid-toolbar");

@@ -380,7 +380,8 @@ struct BlockIndex {
 
 #[derive(serde::Deserialize)]
 struct BlockEditRequest {
-    index: usize,
+    /// None: the source is a CSV file, not a note.
+    index: Option<usize>,
     edit: pkm_core::csv_block::CsvBlockEdit,
 }
 

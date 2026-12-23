@@ -115,6 +115,9 @@ tabs), context, and the agent dock under the context panel.
   smooth, slow). Reduced motion always wins. Full width says On or Off.
 - **Table "Grid" button** opens the table in the full-screen grid. It stands in
   the bar at the table's top right; Tab in the last cell adds a row.
+- **One grid** (user, December 23). CSV and Markdown tables open in the same
+  grid, which behaves like Excel: `docs/design/grid-parity.md`. Formulas are in
+  CSV only. A dialog has one primary button.
 - **Images, files and embeds in a note** (user, December 21) show only their
   content at rest, with one bar and one menu for all of them:
   `docs/design/note-embeds.md`.
@@ -576,8 +579,8 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
   Preview and in Source (second toolbar row). If the note cannot take it, it goes to the
   Inbox and the status says so.
 - **Back** (user, December 23): keyboard, then sheet or dialog, then every
-  screen the way it was reached (notes, Search, dock tabs), then Home; one more
-  Back on Home leaves the app. Home in the dock starts over: nothing is behind it.
+  screen the way it was reached (notes, Search, dock tabs), then Home; on Home
+  the app says that another Back leaves it, and one within 2.5 s does. Home in the dock starts over: nothing is behind it.
   A note chosen in Search takes Search's place.
 - **Graph, Canvas**: full screen. **Settings**: full screen, search and the
   same groups as a list; each category opens as a nested page with a back button,

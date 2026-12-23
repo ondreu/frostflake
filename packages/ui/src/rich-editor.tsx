@@ -624,7 +624,7 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       </EmbedPlaceContext.Provider>;
     } else if (kind === "fence" && /^\s*(`{3,}|~{3,})\s*(csv|tsv)\s*(?:\r?\n|$)/i.test(text(unit.start, unit.end))) {
       body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start} unitHash={unit.hash}
-        canWrite={view.canWrite} onStatus={() => {}} onConverted={view.onConverted}
+        canWrite={view.canWrite} onStatus={() => {}} openPath={view.parts.openPath} onConverted={view.onConverted}
         openWorkbook={/^ {0,3}(?:`{3,}|~{3,})\s*csv[ \t]*(?:\r?\n|$)/i.test(text(unit.start, unit.end))
           && view.parts.openWorkbook ? () => view.parts.openWorkbook?.(unit) : undefined} />;
     } else if (BLOCK_KINDS.has(kind)) {
@@ -2635,6 +2635,12 @@ class NoteController {
         }
       }
       if (this.base?.path !== path) return;
+      if (this.editor.isDestroyed) {
+        // Another tab took the editor's place meanwhile, such as the Grid of this note: it still hears of the change.
+        // The store keeps what it holds for the next open.
+        if (current && current.revision !== this.base.revision) this.env.onNote(await host.readNote(path));
+        return;
+      }
       if (!kept) {
         // The file holds the stored draft, so the store is free for what was typed meanwhile.
         this.decided = path;

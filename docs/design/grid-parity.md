@@ -28,9 +28,9 @@ rows and columns to fill it at their current sizes. Scrolling near its right or 
 edge adds columns or rows up to 128 columns and 2,000 rows. These empty cells
 are display space until edited.
 
-On a roomy pane, Clipboard formats, Freeze first column, Range, Cells and
-Import move onto the toolbar. On the widest panes, Edit and Conditional
-formatting have direct toolbar buttons. More exposes the commands on narrower panes.
+On a roomy pane, Clipboard formats, Freeze above and left, Range, Cells and
+Import move onto the toolbar. On the widest panes, Conditional
+formatting has a direct toolbar button. More exposes the commands on narrower panes.
 
 Selection works as in a spreadsheet. Shift+arrows, a mouse drag and Shift+click
 extend the range. Ctrl/Cmd+arrow goes to the end of the filled cells or to the next
@@ -65,6 +65,37 @@ bold, italic, strikethrough and inline code as Excel rich text while preserving
 formulas in CSV sheets. XLSX import restores those styles as Markdown markers
 in CSV text. The workbook's Excel codec loads only when an XLSX action uses
 it, and the web service worker caches the codec after its first request. This section supersedes the older full-screen and workbook rows below.
+
+## One grid, as in Excel (December 23)
+
+A CSV file, a CSV block and a Markdown table open in one grid
+(`markdown-grid.tsx`; `csv-grid.tsx` connects it to a CSV file or block).
+Where this section differs from the ones above, it wins. Formulas stay in CSV only.
+
+- **Typing** shows in the cell and in the bar at once; there is no Edit button.
+  F2 or a double click puts the caret into the text. In a cell that was only
+  selected, an arrow ends typing and moves on. Long text has its own editor at
+  the end of the bar.
+- **Selecting.** A click on a letter, a number or the corner takes the whole
+  line or all data; Shift extends, Ctrl/Cmd adds. The active cell stays where
+  it is while a range grows. Moving and filling need one block.
+- **Moving.** The edge of the selection drags it to another place, on a phone
+  the dot at its top left. When something would be replaced, the grid asks.
+  Formulas that read the cells follow them.
+- **Filling.** The corner handle continues a series; formulas shift.
+- **Writing a formula.** A click or a drag over cells puts in the reference,
+  and the cells it reads are outlined. Functions are suggested with their
+  arguments, and the argument at the caret is bold.
+- **Insert total…** never writes over a number: the user picks an empty cell
+  outside the ones being added. A CSV cell gets `=SUM(…)`, a Markdown cell the value.
+- **Freeze above and left** keeps what is above and left of the active cell.
+- **Undo** takes back one action, also one that wrote many cells. While the file
+  is exactly as the action left it, every byte comes back.
+- A change is not written when the table changed elsewhere meanwhile.
+- Cells show inline Markdown; a formula's value is text.
+- In a note, a CSV table has the handles, menus and keys of a Markdown table.
+
+`scripts/web_csv_grid.mjs` tries each of these in a browser, on desktop and phone.
 
 ## Source and licence (inspiration only)
 
