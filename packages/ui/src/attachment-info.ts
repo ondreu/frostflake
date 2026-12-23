@@ -4,6 +4,7 @@ import { t } from "./i18n.ts";
 
 /** A plain name for an attachment's kind: "PNG image", "PDF", "Audio (MP3)", … */
 export function attachmentKind(path: string, kind: FileKind): string {
+  if (/\.artifact\.html$/i.test(path)) return t("objects.artifact", "Artifact");
   const extension = /\.([^./]+)$/.exec(path)?.[1]?.toUpperCase();
   switch (kind.kind) {
     case "image": return t("panel.kindImage", "{type} image", { type: extension ?? "" }).trim();

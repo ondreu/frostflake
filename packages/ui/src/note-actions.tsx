@@ -10,7 +10,7 @@ import { initialNoteFolder, moveTargetPath } from "./note-actions-model";
 // file only asks and reports, in words a person can act on.
 
 function titleOf(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");
+  return (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");
 }
 
 /** The folders a note can move to: vault root first, then every folder that holds a note. */

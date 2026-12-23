@@ -72,7 +72,7 @@ is not possible** (the no-trace server mode), never in plain text.
 | `packages/ui/src/ai-providers.ts` | Streaming adapters for `/chat/completions` (OpenAI-compatible) and `/v1/messages` (Anthropic, with the browser-access header); one event stream of text, tool calls, done; errors as sentences without the key |
 | `packages/ui/src/ai-tools.ts` | Tools over `NoteHost`: `search_notes`, `read_note`, `list_folder`, `note_links`, `list_tags`, `notes_with_tag`, `list_tasks`; writes `create_note`, `replace_in_note`, `append_to_note`, `move_note` as proposed changes |
 | `packages/ui/src/ai-agent.ts` | The loop: stream, run tools, hold results that carry vault content until the user consents, feed them back (or a "withheld" note), until an answer (step limit 12); the system prompt |
-| `packages/ui/src/ai-chat-store.ts` | Conversations on this device (`pkm-ai-chats`, last 50), shared by dock and workspace; approvals; Undo |
+| `packages/ui/src/ai-chat-store.ts` | Conversations on this device, one list per vault (`pkm-ai-chats:<vault>`), shared by dock and workspace; approvals; Undo |
 | `packages/ui/src/agent-dock.tsx` | Workspace, dock, change cards |
 | `packages/ui/src/ai-settings.tsx` | Settings → AI |
 
@@ -180,6 +180,24 @@ over MCP.
 
 Checks: `packages/ui/tests/ai-workspace.test.ts`, `crates/pkm-agents/tests`,
 and `scripts/web_ai_workspace_probe.mjs`, all with fake providers.
+
+## Chats per vault, vault tools and MCP (December 23)
+
+- **Chats belong to a vault.** Each vault has its own list on the device.
+  Chats from before that stay untouched under the old key and are offered in
+  every vault as "Older chats"; opening one moves it there. Provider, address,
+  model and key can be shared by all vaults or belong to one.
+- **What the chat can do** now matches the MCP server for canvases, drawings,
+  artifacts, objects and tasks (`ai-vault-tools.ts`). They write through the
+  same host as the app, with the same cards, Ask first, conflicts and Undo. A
+  new object type cannot be undone, so it asks in every mode.
+- **MCP** stands beside OpenAI-compatible and Anthropic as a provider: no
+  model runs in the app; Settings shows the setup to paste into one's own
+  client (`ai-mcp.tsx`). `pkm-mcp` is built from source, and a vault kept by
+  the browser cannot be opened by it.
+- **No notes about sending.** The question before sending stays while it waits;
+  nothing about it is left in the chat afterwards.
+- **Small chat**: the whole conversation, the list of chats and New chat.
 
 ## Not yet
 

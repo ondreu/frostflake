@@ -5,6 +5,8 @@
 .ai-msg.user > .ai-chips { justify-content: flex-end; }
 button.ai-attached { font: inherit; font-size: var(--type-meta); box-shadow: none; }
 .ai-composer { position: relative; }
+/* As wide as the message box under it. */
+.ai-not-kept { width: min(100% - 32px, 680px); margin-inline: auto; }
 .ai-composer-foot > small { flex: 1; min-width: 0; }
 .ai-composer .ai-plus > .icobtn { width: 32px; height: 32px; min-height: 32px; }
 .ai-plus { position: relative; flex: none; }
@@ -44,12 +46,11 @@ button.ai-attached { font: inherit; font-size: var(--type-meta); box-shadow: non
 .ai-share-missing summary { cursor: pointer; }
 .ai-share-missing > span { display: block; padding: var(--space-1) 0 0 var(--space-3); }
 .ai-share-query { margin: 0; overflow-wrap: anywhere; font-size: var(--type-ui); }
-.ai-share:not(.pending) ul { display: grid; }
 .ai-share header { flex-wrap: wrap; }
 .ai-share header b { flex: 1 1 auto; }
 .ai-composer-foot .ai-stop { background: none; box-shadow: none; }
 .ai-msg.assistant .canvas-md a[href^="http"] { color: var(--color-accent-ink); text-underline-offset: 2px; }
-.ai-activity a { color: var(--color-accent-ink); text-underline-offset: 2px; overflow-wrap: anywhere; }
+.ai-activity a { color: var(--color-accent-ink); text-underline-offset: 2px; }
 .ai-tick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0; color: var(--color-text-muted); font-size: var(--type-meta); }
 p.ai-tick { justify-content: flex-end; }
 .ai-tick .icon { width: 14px; height: 14px; }
@@ -233,3 +234,8 @@ button.ai-chart-hit.on, button.ai-chart-hit:hover { background: color-mix(in srg
   .phone-shell .ai-note-bar { position: fixed; left: 12px; right: 12px; bottom: calc(88px + env(safe-area-inset-bottom)); width: auto; margin: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .smooth-caret.ai-caret.travel { transition: none; } }
+
+/* An artifact on a change card, before it is a file. */
+.ai-artifact-try { display: grid; gap: var(--space-2); justify-items: start; }
+.ai-artifact-try > .artifact-runner, .ai-artifact-try > .ai-artifact-code { width: 100%; box-sizing: border-box; max-height: 420px; overflow: auto; }
+.ai-artifact-try > small, .ai-artifact-problem { color: var(--color-text-secondary); font-size: var(--type-meta); }

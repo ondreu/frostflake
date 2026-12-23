@@ -29,7 +29,10 @@ export function onOpenAi(listener: (target: AiTarget) => void): () => void {
 }
 
 /** Shows the small chat beside the note: the dock on a computer, the sheet on a phone. */
-export const openAiBeside = () => { window.dispatchEvent(new CustomEvent(BESIDE)); };
+export const openAiBeside = (draft = "") => { wantedDraft = draft; window.dispatchEvent(new CustomEvent(BESIDE)); };
+let wantedDraft = "";
+/** The text to start the message box with, once; the box may only be mounted after the request. */
+export function takeAiDraft(): string { const draft = wantedDraft; wantedDraft = ""; return draft; }
 export function onOpenAiBeside(listener: () => void): () => void {
   window.addEventListener(BESIDE, listener);
   return () => window.removeEventListener(BESIDE, listener);

@@ -4147,13 +4147,21 @@ fn plan_drawing_save(path: String, source: String, scene: String) -> String {
     pkm_excalidraw::host::save_json(&path, &source, &scene)
 }
 
-/// Creates a blank drawing at `path` (`.excalidraw.md` or `.excalidraw`)
+/// Reads or changes a drawing's elements in the agents' compact form (see
+/// `pkm_excalidraw::host::elements_json`); writes nothing.
+#[tauri::command]
+fn drawing_elements(request: String) -> String {
+    pkm_excalidraw::host::elements_json(&request)
+}
+
+/// Creates a drawing, blank or holding `scene` (JSON), at `path` (`.excalidraw.md` or `.excalidraw`)
 /// through the shared batch write, and returns it as `read_note` does. A name
 /// that is taken is `exists`.
 #[tauri::command]
 async fn create_drawing(
     session: tauri::State<'_, Session>,
     path: String,
+    scene: Option<String>,
 ) -> Result<Snapshot, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
@@ -4168,8 +4176,15 @@ async fn create_drawing(
         .notebook_kind()
         .map_err(|error| failed(error.code(), error.to_string()))?
         .file_path(&path, None);
-    let text = pkm_excalidraw::format::new_file(&path, &pkm_excalidraw::format::blank_scene())
-        .map_err(|error| CommandError::Failed {
+    let scene = match scene.filter(|text| !text.trim().is_empty()) {
+        Some(text) => serde_json::from_str(&text).map_err(|error| CommandError::Failed {
+            code: "invalid_json",
+            message: error.to_string(),
+        })?,
+        None => pkm_excalidraw::format::blank_scene(),
+    };
+    let text =
+        pkm_excalidraw::format::new_file(&path, &scene).map_err(|error| CommandError::Failed {
             code: error.code(),
             message: error.to_string(),
         })?;
@@ -5156,6 +5171,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         plan_mermaid_edit,
         read_drawing,
         plan_drawing_save,
+        drawing_elements,
         create_drawing,
         resolve_link,
         query_base,

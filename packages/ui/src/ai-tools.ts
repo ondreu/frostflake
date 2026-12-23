@@ -2,30 +2,17 @@
 // calls the app uses. Every write is a proposed change: it is shown to the
 // user and applied through the revision-checked host write only when the
 // write mode allows it (read-only offers no write tools at all).
-import { undoPatches } from "./history.ts";
 import type { AiWriteMode } from "./ai-config.ts";
 import type { ToolCall, ToolSpec } from "./ai-providers.ts";
 import { chartFrom, type Chart } from "./ai-chart-model.ts";
 import type { NoteHost } from "./host.ts";
 import type { SearchAnswer } from "./ai-research.ts";
+import { ARTIFACT_RULES, checkArtifact, REPAIRS, reportText } from "./ai-artifact-rules.ts";
+import { around, bytes, changeId, needs, patchChange, planReplace, removeCreated, resolvePath, str, type ProposedChange } from "./ai-change.ts";
+import { json, proposeVaultWrite, runVaultRead, taskFacts, VAULT_READS, VAULT_WRITES } from "./ai-vault-tools.ts";
+import type { DailySettings } from "./host.ts";
 
-export type ChangePreview = { path: string; before: string; after: string };
-
-/** Where a change sits in its note, for showing it there: byte offsets in the note as it was read. */
-export type NoteEdit = { path: string; revision: string; startByte: number; endByte: number; removed: string; added: string };
-
-export type ProposedChange = {
-  id: string;
-  /** Set when the change replaces or adds one passage of an existing note. */
-  edit?: NoteEdit;
-  /** One line for the card, e.g. "Edit Projects/Plan.md". */
-  title: string;
-  preview: ChangePreview;
-  /** Applies the change; the returned function reverses it, or null when it cannot be reversed safely. */
-  apply(): Promise<(() => Promise<void>) | null>;
-  /** Whether apply() returns an Undo; changes without one always ask first. */
-  reversible: boolean;
-};
+export { planReplace, resolvePath, type ChangePreview, type NoteEdit, type ProposedChange } from "./ai-change.ts";
 
 export type ChangeDecision = { applied: true; path: string } | { applied: false; reason: string };
 
@@ -35,7 +22,9 @@ export type Approver = (change: ProposedChange) => Promise<ChangeDecision>;
 export type Activity =
   | { kind: "read"; label: string; paths: string[]; links?: { title: string; url: string }[] }
   | { kind: "chart"; chart: Chart }
-  | { kind: "artifact"; title: string; source: string }
+  | { kind: "artifact"; title: string; source: string;
+      /** What the last test run still found, when the repairs did not help. */
+      problem?: string }
   | { kind: "change"; label: string; change: ProposedChange };
 
 export type ToolContext = {
@@ -46,19 +35,16 @@ export type ToolContext = {
   report?: (activity: Activity) => void;
   /** Called after a change was written, so views reload. */
   changed?: (path: string) => void;
+  /** How often this reply had to repair an artifact; one object for the whole reply. */
+  repairs?: { used: number };
+  /** Where a task without a note goes: the Daily view's own settings. */
+  daily?: DailySettings;
+  signal?: AbortSignal;
   /** Web research; absent while it is off or not set up. Both ask the user first when the settings say so. */
   web?: { search(query: string): Promise<SearchAnswer | null>; read(url: string): Promise<{ url: string; title: string; text: string }> };
 };
 
 const READ_LIMIT = 20_000;
-const encoder = new TextEncoder();
-const bytes = (text: string) => encoder.encode(text).length;
-
-let changeSeq = 0;
-const changeId = () => `change-${Date.now().toString(36)}-${(changeSeq++).toString(36)}`;
-
-function str(value: unknown): string { return typeof value === "string" ? value : value == null ? "" : String(value); }
-
 const READ_TOOLS: ToolSpec[] = [
   { name: "search_notes", description: "Full-text and semantic search over the vault. Returns paths, titles and excerpts.",
     parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
@@ -74,8 +60,9 @@ const READ_TOOLS: ToolSpec[] = [
     parameters: { type: "object", properties: { tag: { type: "string" } }, required: ["tag"] } },
   { name: "count_notes_by_day", description: "How many notes last changed on each day of a period, and in which folders. Files do not record when a note was first written.",
     parameters: { type: "object", properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD" } }, required: ["from", "to"] } },
-  { name: "list_tasks", description: "Open tasks across the vault with their notes and due dates.",
+  { name: "list_tasks", description: "Open tasks across the vault with their notes, lines and fields.",
     parameters: { type: "object", properties: { include_done: { type: "boolean" } } } },
+  ...VAULT_READS.map((item) => item.spec),
 ];
 
 const WRITE_TOOLS: ToolSpec[] = [
@@ -93,6 +80,7 @@ const WRITE_TOOLS: ToolSpec[] = [
     parameters: { type: "object", properties: { path: { type: "string" }, text: { type: "string" } }, required: ["path", "text"] } },
   { name: "move_note", description: "Rename or move a note; links to it are updated. The user sees it first.",
     parameters: { type: "object", properties: { path: { type: "string" }, new_path: { type: "string" } }, required: ["path", "new_path"] } },
+  ...VAULT_WRITES.map((item) => item.spec),
 ];
 
 const WEB_TOOLS: ToolSpec[] = [
@@ -114,7 +102,9 @@ const SHOW_TOOLS: ToolSpec[] = [
         }, required: ["label", "value"] } },
       }, required: ["name", "points"] } },
     }, required: ["title", "views"] } },
-  { name: "show_artifact", description: "Show a small self-contained HTML page (its own CSS and script, no network, no external files) in the answer. The user presses Run to start it.",
+  { name: "show_artifact", description: `Show a small interactive page in the answer; it starts by itself. It is test-run first: when the test finds problems you get them instead, and call show_artifact again with the whole corrected page. The page can keep its own small data but reaches no notes here; use create_artifact for one that does.
+Rules:
+${ARTIFACT_RULES}`,
     parameters: { type: "object", properties: { title: { type: "string" }, html: { type: "string" } }, required: ["title", "html"] } },
 ];
 
@@ -125,6 +115,7 @@ const OWN_RESULTS = new Set([...WEB_TOOLS, ...SHOW_TOOLS].map((tool) => tool.nam
 const WRITES_OFF = "Writing is turned off for the AI in Settings. Tell the user what you would change instead.";
 const DECLINED = "The user did not apply this change (declined).";
 // Names no note: the app may have resolved the model's "Hub" to a full path it never saw.
+const REPAIR = "The test run found problems, so the user has not seen it yet. Correct them and call the tool again with the whole page.";
 const APPLIED = "Done: the user applied this change.";
 
 /**
@@ -136,6 +127,8 @@ const APPLIED = "Done: the user applied this change.";
 export function resultCarriesVaultContent(name: string, result: string): boolean {
   // Web pages and "shown" say nothing about the vault.
   if (OWN_RESULTS.has(name)) return false;
+  // A page the model just wrote, tested with made-up data.
+  if (name === "create_artifact" && result.startsWith(REPAIR)) return false;
   if (!WRITE_NAMES.has(name)) return true;
   return !(result === WRITES_OFF || result === DECLINED || result === APPLIED);
 }
@@ -143,72 +136,26 @@ export function resultCarriesVaultContent(name: string, result: string): boolean
 /** The tools offered for a host and write mode. */
 export function toolSpecs(host: NoteHost, mode: AiWriteMode, web = false): ToolSpec[] {
   const others = [...web ? WEB_TOOLS : [], ...SHOW_TOOLS];
-  const reads = READ_TOOLS.filter((tool) =>
+  const missing = new Set([...VAULT_READS, ...VAULT_WRITES].filter((item) => !item.offered(host)).map((item) => item.spec.name));
+  const reads = READ_TOOLS.filter((tool) => !missing.has(tool.name) &&
     (tool.name !== "list_tags" || host.tagTree) && (tool.name !== "notes_with_tag" || host.tagNotes)
     && (tool.name !== "list_tasks" || host.listTasks) && (tool.name !== "count_notes_by_day" || host.noteTimes || host.fileInfo));
   if (mode === "read") return [...reads, ...others];
-  const writes = WRITE_TOOLS.filter((tool) =>
+  const writes = WRITE_TOOLS.filter((tool) => !missing.has(tool.name) &&
     (tool.name !== "create_note" || host.createNote) && (tool.name !== "move_note" || host.moveNote));
   const said = (tool: ToolSpec) => mode === "auto" ? { ...tool, description: tool.description.replace(/ The user sees (it|the change)[^.]*\./, " It is written at once; the user can undo it.") } : tool;
   return [...reads, ...others, ...writes.map(said)];
 }
 
-/** A vault path for what the model named: the path itself, with `.md` added, or a unique note name. */
-export async function resolvePath(host: NoteHost, named: string): Promise<string | null> {
-  const wanted = named.trim().replace(/^\/+/, "").replace(/^\[\[|\]\]$/g, "").split("|")[0].split("#")[0];
-  if (!wanted) return null;
-  const paths = await host.listPaths();
-  const set = new Set(paths);
-  if (set.has(wanted)) return wanted;
-  if (set.has(`${wanted}.md`)) return `${wanted}.md`;
-  const lower = wanted.toLowerCase().replace(/\.md$/, "");
-  const byName = paths.filter((path) => (path.split("/").pop() ?? "").toLowerCase().replace(/\.md$/, "") === lower);
-  if (byName.length === 1) return byName[0];
-  const byPath = paths.filter((path) => path.toLowerCase().replace(/\.md$/, "") === lower);
-  return byPath.length === 1 ? byPath[0] : null;
-}
-
-/** The byte patch that replaces `find` (which must occur exactly once) in `source`. */
-export function planReplace(source: string, find: string, replace: string):
-  { ok: true; startByte: number; endByte: number; index: number } | { ok: false; reason: string } {
-  if (!find) return { ok: false, reason: "`find` is empty." };
-  const first = source.indexOf(find);
-  if (first < 0) return { ok: false, reason: "The passage was not found in the note. Read the note again and quote it exactly." };
-  if (source.indexOf(find, first + 1) >= 0) return { ok: false, reason: "The passage occurs more than once. Quote a longer, unique passage." };
-  const startByte = bytes(source.slice(0, first));
-  return { ok: true, startByte, endByte: startByte + bytes(find), index: first };
-}
-
-/** A few lines around a range, for the change card. */
-function around(source: string, start: number, end: number, lines = 2): string {
-  let from = start;
-  for (let n = 0; n <= lines && from > 0; n++) from = source.lastIndexOf("\n", from - 1) < 0 ? 0 : source.lastIndexOf("\n", from - 1);
-  let to = end;
-  for (let n = 0; n <= lines && to >= 0 && to < source.length; n++) { const next = source.indexOf("\n", to + 1); to = next < 0 ? source.length : next; }
-  return source.slice(from === 0 ? 0 : from + 1, to < 0 ? source.length : to);
-}
-
-function needs(condition: unknown, what: string): asserts condition {
-  if (!condition) throw new Error(what);
-}
-
-/** A change that edits a note with one patch and can be reversed while nobody else changed it. */
-function patchChange(host: NoteHost, path: string, revision: string, source: string,
-  startByte: number, endByte: number, replacement: string, title: string, preview: ChangePreview): ProposedChange {
-  return {
-    id: changeId(), title, preview, reversible: true,
-    edit: { path, revision, startByte, endByte, added: replacement, removed: new TextDecoder().decode(encoder.encode(source).slice(startByte, endByte)) },
-    async apply() {
-      const current = await host.readNote(path);
-      needs(current.revision === revision, `${path} changed since this was proposed; nothing was written.`);
-      const saved = await host.editNote({ path, revision, patches: [{ startByte, endByte, replacement }] });
-      return async () => {
-        const now = await host.readNote(path);
-        needs(now.revision === saved.revision, `${path} changed after the AI edit; undo it in the note's history instead.`);
-        await host.editNote({ path, revision: saved.revision, patches: undoPatches(source, [{ startByte, endByte, replacement }], saved.source) });
-      };
-    },
-  };
+/** Test-runs a page. Problems go back to the model a few times; after that the user gets the page with what is still wrong. */
+async function tested(source: string, context: ToolContext): Promise<{ repair: string } | { repair: null; problem?: string }> {
+  const report = await checkArtifact(source, context.signal);
+  if (!report?.problems.length) return { repair: null };
+  const used = context.repairs ?? { used: 0 };
+  if (used.used >= REPAIRS) return { repair: null, problem: report.problems[0] };
+  used.used++;
+  context.report?.({ kind: "read", label: "Tested the artifact and is repairing it", paths: [] });
+  return { repair: `${REPAIR}\n${reportText(report)}` };
 }
 
 async function proposeWrite(call: ToolCall, context: ToolContext): Promise<ProposedChange> {
@@ -226,14 +173,7 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
         id: changeId(), title: `Create ${path}`, preview: { path, before: "", after: body }, reversible: !!host.deleteNote,
         async apply() {
           const receipt = await host.createNote!({ title, folder: folder || undefined, body });
-          const created = receipt.path;
-          const revision = receipt.revision ?? (await host.readNote(created)).revision;
-          if (!host.deleteNote) return null;
-          return async () => {
-            const now = await host.readNote(created);
-            needs(now.revision === revision, `${created} changed after it was created; delete it yourself if you no longer want it.`);
-            await host.deleteNote!({ path: created, expectedRevision: revision });
-          };
+          return removeCreated(host, receipt.path, receipt.revision ?? (await host.readNote(receipt.path)).revision);
         },
       };
     }
@@ -284,7 +224,7 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
       };
     }
   }
-  throw new Error(`Unknown tool ${call.name}.`);
+  return proposeVaultWrite(call, { host, daily: context.daily });
 }
 
 /** Notes by the day they last changed, from `from` to `to`, in the user's own time zone. */
@@ -317,8 +257,6 @@ async function countByDay(host: NoteHost, from: string, to: string) {
     days: Object.fromEntries(days), folders: Object.fromEntries([...folders].sort((a, b) => b[1] - a[1])) };
 }
 
-function json(value: unknown) { return JSON.stringify(value); }
-
 /** Runs one tool call and returns what the model reads back. Failures become text the model can act on. */
 export async function runTool(call: ToolCall, context: ToolContext): Promise<string> {
   const { host } = context;
@@ -327,6 +265,11 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
     if (WRITE_NAMES.has(call.name)) {
       if (context.mode === "read") return WRITES_OFF;
       const change = await proposeWrite(call, context);
+      if (change.page !== undefined) {
+        const test = await tested(change.page, context);
+        if (test.repair !== null) return test.repair;
+        if (test.problem) change.problem = test.problem;
+      }
       context.report?.({ kind: "change", label: change.title, change });
       const decision = await context.approve(change);
       if (!decision.applied) return decision.reason === "declined" ? DECLINED : `The user did not apply this change (${decision.reason}).`;
@@ -357,8 +300,10 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
       case "show_artifact": {
         const source = str(args.html);
         needs(source.trim() && source.length <= 200_000, "The page is empty or too long.");
-        context.report?.({ kind: "artifact", title: str(args.title).trim() || "Artifact", source });
-        return "Shown to the user, who starts it with Run.";
+        const test = await tested(source, context);
+        if (test.repair !== null) return test.repair;
+        context.report?.({ kind: "artifact", title: str(args.title).trim() || "Artifact", source, ...(test.problem ? { problem: test.problem } : {}) });
+        return test.problem ? `Shown to the user, though the test run still found: ${test.problem} Say so.` : "Tested without problems and shown to the user.";
       }
       case "count_notes_by_day": {
         const counted = await countByDay(host, str(args.from), str(args.to));
@@ -414,10 +359,10 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
         const tasks = await host.listTasks!({ globalFilter: await host.taskFilter?.() || null });
         const shown = tasks.filter((task) => args.include_done || (task.status !== "done" && task.status !== "cancelled")).slice(0, 100);
         context.report?.({ kind: "read", label: "Listed tasks", paths: [] });
-        return json(shown.map((task) => ({ path: task.path, text: task.text, status: task.status, due: task.due })));
+        return json(shown.map(taskFacts));
       }
     }
-    return `There is no tool named ${call.name}.`;
+    return await runVaultRead(call, context) ?? `There is no tool named ${call.name}.`;
   } catch (error) {
     return `Failed: ${(error as Error)?.message ?? String(error)}`;
   }

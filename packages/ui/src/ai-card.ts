@@ -3,27 +3,17 @@
 // with made-up data first and run later under the same permissions as any
 // card that comes from outside.
 import { loadAiKey, noteAiStatus, readAiConfig, readAiKey } from "./ai-config.ts";
+import { ARTIFACT_RULES, checkArtifact, DATA_RULES, reportText } from "./ai-artifact-rules.ts";
 import { streamChat, type ChatTurn } from "./ai-providers.ts";
 
 export const CARD_RULES = `You write one small card for Hearth, the start page of the notes app Frostflake. Answer with one complete HTML document in a single \`\`\`html block and nothing else.
 
 Rules:
-- Start with <!doctype html><meta charset="utf-8"><title>Short title</title><meta name="description" content="One line"> then <main id="card" aria-busy="true">…</main> then one <script>. No external files, no src, no import, no iframe, no <style>, no network unless the user asks for it.
-- The script runs in a small sandbox with a minimal DOM: document.getElementById, document.createElement, setAttribute, removeAttribute, textContent, appendChild, addEventListener ("click", "input", "submit"). No innerHTML, no window, no timers longer than needed, no canvas, no SVG.
-- Build rows with createElement and data-ui parts, which the app styles: list, row, stack, title, meta, lead, empty, actions, chips, chip (button, with aria-pressed), check (button, round tick), link (button), primary (button), field (input or textarea with an id), big, nav, week, day, habit, streak, entry, date, dot, tick, note (button), spacer. data-tone may be done, due, late, on or today.
-- Inline style may use only: color, background-color, border-color, border-radius, border-style, border-width, display, font-size, font-weight, gap, grid-template-columns, height, line-height, margin, max-height, max-width, min-height, min-width, opacity, padding, text-align, vertical-align, white-space, width. Use currentColor, never fixed colors.
-- Start with <h2>Title</h2>. When the first content is there set aria-busy to "false" on #card. Show a short friendly text in a data-ui="empty" element when there is nothing.
-- Read data only with these functions; each returns a promise and the user is asked before the first use:
-  frostflake.query.tasks({ query }) -> [{ token, text, status: "open"|"done"|…, due: "YYYY-MM-DD"|null, priority, note: { token, title } }]; query lines such as "not done", "due before 2026-01-31", "due on or before today", "due after today", "sort by due asc", joined with \\n
-  frostflake.query.recentNotes() / pinnedNotes() / frequentNotes() -> [{ token, title }]
-  frostflake.query.search({ text }) -> [{ token, title, excerpt }]
-  frostflake.query.dailyNote() -> { exists, day, token, title, preview }
-  frostflake.query.dailyNotes({ from, to }) -> [{ day, token }] with YYYY-MM-DD days
-  frostflake.query.notePreview({ token }) -> { title, text }
-  frostflake.query.base({ name, view }) -> { columns: [{ id, name }], rows: [{ name, cells }] }
-- Change data only from a click or submit handler: frostflake.action.toggleTask({ token }), openNote({ token }), openDaily(), openTasks(), appendDaily({ line }), captureInbox({ text }).
-- Keep the user's own small data of the card with frostflake.state.get() -> [records], frostflake.state.append(record). 
-- Wrap calls in try/catch and show the error text in the card. Reload on document.addEventListener("refresh", load) and after an action.
+${ARTIFACT_RULES}
+${DATA_RULES}
+- After <title> add <meta name="description" content="One line">. Use <main id="card" aria-busy="true"> and set aria-busy to "false" when the first content is there. Start with <h2>Title</h2>. Show a short friendly text in a data-ui="empty" element when there is nothing.
+- No network unless the user asks for it.
+- Reload on document.addEventListener("refresh", load) and after an action.
 - Text in the card is in the language of the user's description.`;
 
 /** The HTML in the model's answer, or null. */
@@ -34,17 +24,23 @@ export function cardSource(answer: string): string | null {
   return `${html}\n`;
 }
 
+/** One card from the description. It is test-run with made-up data, and the model repairs what failed, up to twice, before the user sees it. */
 export async function makeCard(turns: ChatTurn[], signal: AbortSignal, onProgress?: (length: number) => void, run?: typeof fetch): Promise<{ source: string; answer: string }> {
   const config = readAiConfig();
   await loadAiKey();
-  let answer = "";
-  for await (const event of streamChat({ config, key: readAiKey(), system: CARD_RULES, turns, tools: [], signal, fetch: run })) {
-    if (event.type === "text") { answer += event.delta; onProgress?.(answer.length); }
+  const history = [...turns];
+  for (let attempt = 0; ; attempt++) {
+    let answer = "";
+    for await (const event of streamChat({ config, key: readAiKey(), system: CARD_RULES, turns: history, tools: [], signal, fetch: run })) {
+      if (event.type === "text") { answer += event.delta; onProgress?.(answer.length); }
+    }
+    noteAiStatus({ answered: Date.now(), problem: undefined }, config);
+    const source = cardSource(answer);
+    if (!source) throw new Error("The model did not answer with a card. Try again, or describe it in other words.");
+    const report = attempt < 2 ? await checkArtifact(source, signal) : null;
+    if (!report?.problems.length) return { source, answer };
+    history.push({ role: "assistant", text: answer }, { role: "user", text: `A test run of this card found problems. Answer with the whole corrected card.\n${reportText(report)}` });
   }
-  noteAiStatus({ answered: Date.now(), problem: undefined }, config);
-  const source = cardSource(answer);
-  if (!source) throw new Error("The model did not answer with a card. Try again, or describe it in other words.");
-  return { source, answer };
 }
 
 const NOTES = ["Winter trip", "Greenhouse", "Reading list", "Garden plan", "Books"];
