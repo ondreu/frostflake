@@ -26,7 +26,7 @@ use pkm_vault_fs::folders::FolderAction;
 use pkm_vault_fs::{
     Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
     DenseState, FileAuditLog, FolderScope, HistorySource, IndexStatus, ListKind, LocalHistory,
-    NoteMetadata, NoteRange, ObjectCreate, PropertyFilter, SearchCriteria, SearchMode, TaskQuery,
+    NoteMetadata, NoteRange, ObjectCreate, PreviewOutcome, PropertyFilter, SearchCriteria, SearchMode, TaskQuery,
     TaskStateFilter, Vault, VaultError, merge_versions,
 };
 use rmcp::{
@@ -450,6 +450,128 @@ fn artifact_preview(
     Ok(
         json!({"placement": placement, "threshold_bytes": ARTIFACT_INLINE_LIMIT, "preview": preview, "batch_request": request, "apply_with": "apply_batch"}),
     )
+}
+
+/// move_note: one batch move, planned by the same preview the apps use and
+/// written through the journal. The inner error is a refusal of the move.
+fn move_one_note(vault: &Arc<Vault>, input: MoveNote) -> Result<Result<Value, Value>, VaultError> {
+    let note_file = |path: &str| path.to_ascii_lowercase().ends_with(".md");
+    for path in [&input.path, &input.new_path] {
+        if !note_file(path) {
+            return Ok(Err(json!({
+                "error": "not_a_note",
+                "message": format!("{path:?} is not a note path: move_note takes .md files."),
+            })));
+        }
+    }
+    let batch_id = input
+        .batch_id
+        .clone()
+        .unwrap_or_else(|| fresh_batch_id("move"));
+    let fingerprint = pkm_vault_fs::batch_fingerprint(&(
+        &input.path,
+        &input.new_path,
+        &input.expected_revision,
+    ))?;
+    // A resend applies the journaled request, not a new plan of the vault
+    // the move has already changed.
+    let sent = if input.batch_id.is_some() && !input.dry_run {
+        vault
+            .inspected_batch(&batch_id)?
+            .and_then(|batch| batch.request)
+    } else {
+        None
+    };
+    let request = match sent {
+        Some(request) => request,
+        None => {
+            let mut request = BatchRequest {
+                batch_id,
+                items: vec![BatchItem {
+                    item_id: "move".into(),
+                    path: input.path.clone(),
+                    operation: BatchOperation::Move {
+                        expected_revision: input.expected_revision.clone(),
+                        new_path: input.new_path.clone(),
+                        link_updates: Vec::new(),
+                    },
+                }],
+                reason: input.reason.clone(),
+                now: None,
+                time_zone: None,
+            };
+            let preview = vault.preview_batch(&request)?;
+            match &only_item(&preview.items)?.outcome {
+                PreviewOutcome::WouldApply { link_updates, .. } => {
+                    if input.dry_run {
+                        return Ok(Ok(json!({
+                            "dry_run": true,
+                            "path": input.path,
+                            "new_path": input.new_path,
+                            "links": link_updates,
+                        })));
+                    }
+                    if let BatchOperation::Move { link_updates: planned, .. } =
+                        &mut request.items[0].operation
+                    {
+                        planned.clone_from(link_updates);
+                    }
+                    request
+                }
+                PreviewOutcome::WouldSkip { .. } => {
+                    return Ok(Ok(json!({
+                        "path": input.path,
+                        "changed": false,
+                        "message": "The note is already at this path.",
+                    })));
+                }
+                PreviewOutcome::Rejected { .. } => {
+                    let mut value = serde_json::to_value(&preview).map_err(io::Error::other)?;
+                    explain_items(&mut value);
+                    let mut item = value["items"][0].take();
+                    item["error"] = item["reason"].clone();
+                    return Ok(Err(item));
+                }
+            }
+        }
+    };
+    let linked: Vec<String> = match request.items.first().map(|item| &item.operation) {
+        Some(BatchOperation::Move { link_updates, .. }) => {
+            let mut paths: Vec<String> =
+                link_updates.iter().map(|update| update.path.clone()).collect();
+            paths.sort();
+            paths.dedup();
+            paths
+        }
+        _ => Vec::new(),
+    };
+    let batch_id = request.batch_id.clone();
+    let applied = vault.apply_batch_with_fingerprint(request, &fingerprint)?;
+    match &only_item(&applied.items)?.outcome {
+        BatchOutcome::Applied { revision, .. } => {
+            let mut value = json!({
+                "path": input.new_path,
+                "old_path": input.path,
+                "revision": revision,
+                "changed": true,
+                "links_updated_in": linked,
+                "batch_id": batch_id,
+            });
+            let mut paths = vec![input.path.clone(), input.new_path.clone()];
+            paths.extend(linked.iter().cloned());
+            if let Some(status) = index_after_write(vault, paths) {
+                value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
+            }
+            Ok(Ok(value))
+        }
+        _ => {
+            let mut value = serde_json::to_value(&applied).map_err(io::Error::other)?;
+            explain_items(&mut value);
+            let mut item = value["items"][0].take();
+            item["error"] = item["reason"].clone();
+            Ok(Err(item))
+        }
+    }
 }
 
 /// Adds to every item of a batch outcome that was not applied a `message`
@@ -1722,6 +1844,27 @@ struct ChangeCanvas {
     /// node, then connect to it). A new node or edge needs an id that no
     /// node or edge has.
     ops: Vec<pkm_core::canvas::Change>,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct MoveNote {
+    /// The note to rename or move, relative to the vault root.
+    path: String,
+    /// Where it goes: a free .md path in a folder that exists. The same
+    /// folder with another name renames the note.
+    new_path: String,
+    /// Revision returned by read_note for the note.
+    expected_revision: String,
+    /// Report the links that would change and write nothing (works without
+    /// --allow-write).
+    #[serde(default)]
+    dry_run: bool,
+    /// An id of your choice for this move; send the same one again to learn
+    /// the outcome after an interrupted reply.
+    batch_id: Option<String>,
     /// Why you make this change, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
     reason: Option<String>,
@@ -5001,6 +5144,41 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Vault batch task failed", None))?;
         self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Rename or move one note and rewrite the links that point at it, as the apps do (the same shared move as an apply_batch move, in one step). The target must be free and its folder must exist; nothing is ever overwritten. A stale expected_revision returns a conflict, and if a linking note changes while the move is planned, nothing is written. If a link cannot be rewritten (for example in a folder this client may not write) the move is refused link_problems. dry_run returns the links that would change and writes nothing. A write needs --allow-write and batch state; the reply lists the files whose links changed.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn move_note(
+        &self,
+        Parameters(input): Parameters<MoveNote>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !input.dry_run && !self.allow_write {
+            return Ok(read_only_refusal());
+        }
+        if !input.dry_run && !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Moves are written through the batch journal; start the server with batch state.",
+            })));
+        }
+        let dry_run = input.dry_run;
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || move_one_note(&vault, input))
+            .await
+            .map_err(|_| ErrorData::internal_error("Note move task failed", None))?;
+        let result = match result {
+            Ok(Ok(value)) => Ok(CallToolResult::structured(value)),
+            Ok(Err(refusal)) => Ok(CallToolResult::structured_error(refusal)),
+            Err(error) => vault_result(Err::<Value, _>(error)),
+        };
+        if dry_run { result } else { self.written(result) }
     }
 
     #[tool(

@@ -547,3 +547,65 @@ async fn create_canvas_writes_cards_and_connections_once() {
         .await;
     assert!(reply["error"].is_object(), "not offered read-only: {reply}");
 }
+
+#[tokio::test]
+async fn move_note_renames_and_rewrites_links_only() {
+    let note = "\u{feff}# Pump\r\n\r\nČerpadlo.\r\n";
+    let linking = "\u{feff}Viz [[Pump|čerpadlo]] a [[Pump#Pump]].\r\n\r\nkonec";
+    let fixture = Fixture::new(&[
+        ("Notes/Pump.md", note),
+        ("Notes/Log.md", linking),
+        ("Notes/Taken.md", "taken\n"),
+        ("Archive/Keep.md", "keep\n"),
+    ]);
+    let mut client = fixture.client(true).await;
+    let arguments = json!({"path": "Notes/Pump.md", "new_path": "Archive/Pump P1.md",
+        "expected_revision": revision(note), "batch_id": "rename-1"});
+
+    let mut dry = arguments.clone();
+    dry["dry_run"] = true.into();
+    let planned = client.ok("move_note", dry).await;
+    assert_eq!(planned["links"].as_array().unwrap().len(), 2);
+    assert_eq!(fixture.read("Notes/Log.md"), linking);
+
+    for (new_path, rev, code, name) in [
+        ("Notes/Taken.md", revision(note), "exists", "Notes/Taken.md"),
+        ("Gone/Pump.md", revision(note), "folder_not_found", "Gone"),
+        ("Archive/Pump.md", STALE.to_owned(), "conflict", "Notes/Pump.md"),
+        ("Archive/Pump.txt", revision(note), "not_a_note", "Pump.txt"),
+    ] {
+        let arguments = json!({"path": "Notes/Pump.md", "new_path": new_path,
+            "expected_revision": rev});
+        assert_eq!(
+            client.refused_naming("move_note", arguments, &[name]).await,
+            code
+        );
+    }
+    assert_eq!(fixture.read("Notes/Pump.md"), note);
+    assert_eq!(fixture.read("Notes/Log.md"), linking);
+    assert_eq!(fixture.read("Notes/Taken.md"), "taken\n");
+
+    let moved = client.ok("move_note", arguments.clone()).await;
+    assert_eq!(moved["path"], "Archive/Pump P1.md");
+    assert_eq!(moved["links_updated_in"], json!(["Notes/Log.md"]));
+    assert_eq!(fixture.read("Archive/Pump P1.md"), note);
+    assert!(!fixture.root.path().join("Notes/Pump.md").exists());
+    let rewritten = fixture.read("Notes/Log.md");
+    assert_eq!(rewritten, linking.replace("[[Pump", "[[Pump P1"));
+
+    // The same request again answers with the first outcome.
+    let again = client.ok("move_note", arguments).await;
+    assert_eq!(again["path"], "Archive/Pump P1.md");
+    assert_eq!(again["revision"], moved["revision"]);
+
+    let mut reader = fixture.client(false).await;
+    let code = reader
+        .refused_naming(
+            "move_note",
+            json!({"path": "Archive/Pump P1.md", "new_path": "Notes/Pump.md",
+                   "expected_revision": revision(note)}),
+            &["--allow-write"],
+        )
+        .await;
+    assert_eq!(code, "read_only");
+}
