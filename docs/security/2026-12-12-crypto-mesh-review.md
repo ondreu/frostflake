@@ -92,7 +92,7 @@ an optional recovery-kit passphrase, and zeroize-on-drop.
   same plain `"invalid wrap"` error as every other failure — no oracle.
 - Status: fixed on this branch. Red/green evidence: with the check
   removed (test kept) the test fails, exit 101; with the check present it
-  passes, exit 0 (Bazzite desktop through `scripts/run_heavy.sh --wait`).
+  passes, exit 0 (the build desktop through `scripts/run_heavy.sh --wait`).
 
 ## CMR-03 — Server rollback/replay of old valid versions
 
@@ -271,7 +271,7 @@ code on this branch; line numbers are on the reviewed tree.
 
 ## Red/green evidence for the fixes
 
-All runs on the Bazzite desktop through `scripts/run_heavy.sh --wait`
+All runs on the build desktop through `scripts/run_heavy.sh --wait`
 (synthetic data only).
 
 - CMR-02: test `an_order_one_ephemeral_point_is_refused_at_unwrap` fails

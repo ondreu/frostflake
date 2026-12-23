@@ -11,9 +11,9 @@ you control, behind TLS.
 
 Status: the source build, first start, setup, device removal, backup, and
 restore steps were run on December 7, 2026 with a release build and synthetic
-data. The Docker/Compose and Caddy path was run end to end on a NAS on
-December 9, 2026 with synthetic data: a rootless-Podman image built on Bazzite,
-transferred to the NAS, browser and native clients paired, exact bytes synced
+data. The Docker/Compose and Caddy path was run end to end on a server host on
+December 9, 2026 with synthetic data: a rootless-Podman image built on the build desktop,
+transferred to the server host, browser and native clients paired, exact bytes synced
 both ways, a rotation completed, and `/v1/about` checked. The native CLI
 `--ca-file` gap noted in the December 9 run was closed on December 9, 2026
 (`pkm-sync-client join` and every other command now accept `--ca-file`,
@@ -67,8 +67,8 @@ allows no browser origin. The guide previously omitted this setting.
 docker compose up -d --build
 ```
 
-If the image is built on another machine (for example a Bazzite host with
-Podman), build it there and transfer the archive; do not build on the NAS:
+If the image is built on another machine (for example a the build host with
+Podman), build it there and transfer the archive; do not build on the server host:
 
 ```sh
 # On the build host:
@@ -82,10 +82,10 @@ The equivalent Docker commands are
 `docker save pkm-sync-server:selfhost | ssh user@nas 'docker load'`, and the
 same tag. The Compose file refers to `rust-pkm-sync-server`, so tag the loaded
 image that way. A Docker Hub pull can stall before the build starts; using a
-cached base image or a local registry is preferable to changing the NAS.
+cached base image or a local registry is preferable to changing the server host.
 Run every `docker compose` command in `deploy/sync-server/`, where `.env` is.
-The server and Caddy share a private network (`172.30.80.0/24`), where
-Caddy has the fixed address `172.30.80.2`. The server trusts only that
+The server and Caddy share a private network (`192.0.2.0/24`), where
+Caddy has the fixed address `192.0.2.2`. The server trusts only that
 address to forward client addresses (`--trusted-proxy`), so rate limits
 apply per device and not to everyone at once. If that subnet is taken on
 your host, change it and Caddy's address together in `compose.yaml`.
@@ -219,7 +219,7 @@ sync.example.home:8443 {
 }
 ```
 
-This is the example used in the NAS run on December 9, 2026. Validate the
+This is the example used in the server host run on December 9, 2026. Validate the
 file with `caddy validate --config Caddyfile` before you start Caddy.
 
 With `tls internal`, devices must trust Caddy's root certificate. Copy
@@ -290,7 +290,7 @@ vault key. A wrong code uses up the invitation.
 
 The native CLI takes the same CA: `pkm-sync-client join` accepts `--ca-file`
 (and falls back to `SSL_CERT_FILE`), so it can pair against Caddy's private CA
-as in section 4. (The December 9 NAS run is the exception: on that revision
+as in section 4. (The December 9 server host run is the exception: on that revision
 `join` had no CA option yet and the run used a temporary local patch. The
 option is in this revision; see "What was checked".)
 
@@ -353,7 +353,7 @@ pkm-sync-server /var/lib/pkm-sync serve 127.0.0.1:8080 --allowed-host sync.examp
 ```
 
 The last line starts the server again; run it in the background or under your
-service manager. With Compose (used in the NAS run), stop the service with
+service manager. With Compose (used in the server host run), stop the service with
 `docker compose stop sync`, run
 `docker compose run --rm --no-deps -T --entrypoint tar sync -czf - -C /data . > sync-data.tar.gz`,
 then `docker compose start sync`.
@@ -468,9 +468,9 @@ Error responses are JSON with an `error` code. The codes and HTTP statuses:
   not trust the server's certificate: give it Caddy's root certificate as its
   CA file, or use a public certificate.
 - **Compose: `mkdir /home/NAME: operation not permitted`.** The account has no
-  home folder, common for NAS service accounts. Run the commands with `HOME`
+  home folder, common for server host service accounts. Run the commands with `HOME`
   set to a writable folder, for example
-  `HOME=/volume1/docker/pkm-sync docker compose ...`.
+  `HOME=<local path> docker compose ...`.
 - **Compose: `the input device is not a TTY`.** Add `-T` after `exec` or `run`.
 
 ## What was checked
@@ -495,9 +495,9 @@ On December 7, 2026, with synthetic data in a private temporary directory:
 - the server logs of every run: only the start line, with no setup code or
   token.
 
-December 9, 2026, NAS self-host run: the image was built on Bazzite with
+December 9, 2026, server host self-host run: the image was built on the build desktop with
 rootless Podman because Docker was not installed there; the base images were
-transferred from the NAS. The image was loaded into Docker on the NAS and run
+transferred from the server host. The image was loaded into Docker on the server host and run
 with Compose and Caddy on ports 18443/18080 (80/443 were occupied). Browser
 claim and kit download, native pairing/join, exact BOM and binary bytes both
 ways, native rotation, browser read/write after rotation, device removal, and
@@ -546,7 +546,7 @@ Encrypt by itself.
    folder on the server and replace `relay.example.com` (two places) with
    your domain.
 2. `docker compose up -d`. The first start builds the program from this
-   repository, which takes minutes, longer on a small NAS.
+   repository, which takes minutes, longer on a small server host.
 3. `docker compose exec relay pkm-relay /data link` prints the link.
 4. Paste the link on **each** of your devices. The app tests it before it
    turns the relay on.

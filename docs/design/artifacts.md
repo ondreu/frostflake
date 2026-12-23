@@ -1081,7 +1081,7 @@ case. Self-hosting means the user (or a provider they chose) serves the
 tiles; Frostflake never hard-codes a third party.
 
 - **Privacy:** tile requests go to a host *the user chose*. A self-hosted
-  server on the user's own NAS/local network sees nothing leave the home.
+  server on the user's own server host/local network sees nothing leave the home.
   A user-configured public vector host still sees `{z}/{x}/{y}` — the same
   leak as raster, just to a chosen endpoint behind a named permission.
 - **Licence:** OSM data is ODbL; attribution ("© OpenStreetMap contributors")

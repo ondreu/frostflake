@@ -111,7 +111,7 @@ On December 5, the runner evaluated five local models on CPU (Intel Xeon at 2.10
 
 ## Answer-level abstention on the held-out set
 
-On December 5, Iris ran an answer step on the held-out set at `4c24aa2`, in her own scratch environment (not on the X13). It used two retrievers, each returning its top five passages: BM25 from `scripts/evaluate_rag.py` and dense snowflake-arctic-embed-xs (ONNX Runtime 1.32.0, one thread). The `pkm-mcp` binary had SHA-256 `f4970506064cf089dda219c0d719d120ee68a77f94613d54cc6bdd2a3990fa70`. All 403 returned citations resolved through `resolve_citation` as `current` with the exact excerpt.
+On December 5, Iris ran an answer step on the held-out set at `4c24aa2`, in her own scratch environment (not on the laptop). It used two retrievers, each returning its top five passages: BM25 from `scripts/evaluate_rag.py` and dense snowflake-arctic-embed-xs (ONNX Runtime 1.32.0, one thread). The `pkm-mcp` binary had SHA-256 `f4970506064cf089dda219c0d719d120ee68a77f94613d54cc6bdd2a3990fa70`. All 403 returned citations resolved through `resolve_citation` as `current` with the exact excerpt.
 
 The answer model was `openai/gpt-4o-mini` at temperature 0 with at most 400 output tokens, one call per query and retriever (90 calls, no errors). The fixed prompt was:
 

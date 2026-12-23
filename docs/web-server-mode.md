@@ -954,7 +954,7 @@ the page or workers: the server's `/heads` page query had no index for
 index also reads each changed-note batch concurrently instead of one worker
 round trip per note.
 
-Measured with `scripts/web_server_large.mjs` on Bazzite, debug server, release
+Measured with `scripts/web_server_large.mjs` on the build desktop, debug server, release
 WASM, Chromium (native baseline / browser ready):
 
 | Notes | origin/main native | origin/main ready | branch native | branch ready |
@@ -990,7 +990,7 @@ The pre-lazy attachment baseline remains unmeasured.
   The full-text search is the same as everywhere.
 - **Browsers (December 9):** Firefox 159.0 and WebKit 27.2 passed every
   scenario of `web_server_mode.mjs` and `web_server_rotation.mjs` on the
-  Bazzite desktop (Iris, `2cad6ec`, `PKM_BROWSER=firefox|webkit`), including
+  the build desktop (Iris, `2cad6ec`, `PKM_BROWSER=firefox|webkit`), including
   logout with `Clear-Site-Data`, bfcache back-navigation without the vault,
   and lazy attachments. One gap: WebKit under Playwright on Linux fails
   `navigator.storage.getDirectory()` with a transient error even on an

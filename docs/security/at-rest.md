@@ -2,7 +2,7 @@
 
 The threat this page is about is a **stolen device**, not a compromised sync
 server. Sync encrypts notes before they leave a device
-([crypto.md](crypto.md)); that does not encrypt the copy that stays on the
+([crypto.md](../crypto.md)); that does not encrypt the copy that stays on the
 device. Frostflake does not add a second layer of file encryption in this step.
 What protects the local copy is the operating system, and how much it protects
 depends on one fact: **were the keys still in memory when the device was
@@ -14,7 +14,7 @@ This is the case OS encryption is good at.
 
 - **Linux:** a LUKS/dm-crypt block device cannot be read without its
   passphrase or key file. The mount is unusable after a shutdown; the disk's
-  bytes are ciphertext. On the Bazzite desktop, `/var/home` is a btrfs
+  bytes are ciphertext. On the build desktop, the home disk is a btrfs
   subvolume on `/dev/mapper/luks-…` with sysfs UUID `CRYPT-LUKS2-…`;
   the read-only detector reports **encrypted** there.
 - **Android:** file-based encryption (FBE) is on by default. Before the first

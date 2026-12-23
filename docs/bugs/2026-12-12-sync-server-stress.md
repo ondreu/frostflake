@@ -129,7 +129,7 @@ numbered sibling converge. Tests pin each behaviour.
   task report).
 - Fixed binaries: seeds 1/2/3 × 240 s re-run (see report for
   outcomes); `cargo test -p pkm-sync -p pkm-sync-server
-  -p pkm-sync-native` green on Bazzite through
+  -p pkm-sync-native` green on the build desktop through
   `scripts/run_heavy.sh`, including the 27 existing engine tests.
 - History/pending assertions beyond byte convergence are covered by
   the engine tests (`list_note_versions` in the rename tests,
