@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { t } from "../src/i18n.ts";
 import {
-  cardTitle, cellParts, lostPhoneGuidance, movedToTrashUndo,
+  cardTitle, cellParts, lostPhoneGuidance, movedToTrashUndo, opensHere,
   phoneSetupHint, planNewFolder, plainSnippet,
 } from "../src/display-copy.ts";
 
@@ -25,6 +25,8 @@ test("a card title is the note name without .md", () => {
   assert.equal(cardTitle("Projects/Atlas.md", "Atlas.md"), "Atlas");
   assert.equal(cardTitle("2026-12-14.md"), "2026-12-14");
   assert.equal(cardTitle("Projects/Atlas.base", "Atlas.base"), "Atlas");
+  assert.equal(cardTitle("Artifacts/Snake.artifact.html"), "Snake");
+  assert.equal(cardTitle("Drawings/Hut plan.excalidraw.md"), "Hut plan");
 });
 
 test("a card snippet is short plain text with frontmatter and code removed", () => {
@@ -72,4 +74,11 @@ test("an Explorer delete shows one Trash status and a plain Undo control", () =>
   assert.equal(typeof copyModule.explorerDeleteNotice, "function");
   assert.equal(copyModule.explorerDeleteNotice(t), "Undo");
   assert.equal(copyModule.movedToTrashUndo(t), "Moved to Trash · Undo", "other delete paths keep their notice");
+});
+
+test("every kind of file with a list of its own opens from it", () => {
+  for (const path of ["Tables/Stock.csv", "Drawings/Hut.excalidraw", "Drawings/Hut.excalidraw.md", "Canvases/Map.canvas", "Artifacts/Snake.artifact.html", "Views/Books.base"]) {
+    assert.ok(opensHere(path), path);
+  }
+  assert.equal(opensHere("Attachments/page.html"), false);
 });

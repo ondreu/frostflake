@@ -1,7 +1,7 @@
 import { Lexer, type Token, type Tokens } from "marked";
 import { flattenCellText } from "./grid";
 import { GRID_MAX_COLUMNS, GRID_MAX_ROWS } from "./grid-growth";
-import { escapeCell, parseTsv } from "./grid-parity";
+import { escapeCell, parseTsv, toTsv, type GridRange } from "./grid-parity";
 
 export function clipboardMarkdown(rows: string[][]): string {
   const [header, ...body] = rows;
@@ -113,4 +113,18 @@ export async function readGridClipboard(clipboard: Clipboard): Promise<string[][
     }
   }
   return clipboardCells(await clipboard.readText());
+}
+
+/** The cells of a block as they are read. */
+export function blockLines(rows: string[][], block: GridRange, read: (stored: string) => string): string[][] {
+  return Array.from({ length: block.bottom - block.top + 1 }, (_, row) =>
+    Array.from({ length: block.right - block.left + 1 }, (_, column) => read(rows[block.top + row]?.[block.left + column] ?? "")));
+}
+
+export async function writeGridClipboard(clipboard: Clipboard, lines: string[][], format: "tsv" | "markdown" | "html" = "tsv", header = false): Promise<void> {
+  if (format !== "html") { await clipboard.writeText(format === "markdown" ? clipboardMarkdown(lines) : toTsv(lines)); return; }
+  await clipboard.write([new ClipboardItem({
+    "text/html": new Blob([clipboardHtml(lines, header)], { type: "text/html" }),
+    "text/plain": new Blob([toTsv(lines)], { type: "text/plain" }),
+  })]);
 }

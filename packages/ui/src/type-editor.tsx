@@ -4,7 +4,7 @@ import { isBlank, toneOf, type ValueKind } from "./base-model.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { Value, ValueEditor } from "./base-values";
 import { DATE_KEYS, missingDates, undated, type Moves } from "./bulk-model.ts";
-import type { Json, NoteHost, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
+import type { BulkChange, Json, NoteHost, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor, TYPE_ICONS } from "./icons";
 import type { Box } from "./menu-anchor.ts";
@@ -12,7 +12,7 @@ import { useIsMobile } from "./mobile";
 import { Toast, type Said } from "./said";
 import { operationProblem, propertyKeyProblem } from "./object-shell-model.ts";
 import {
-  changedObjects, changeSentence, countOf, draftOf, LOOK_ICONS, LOOKS, lookLabel, lookOf, lostValues, objectName, pluralWord, presetValue, withPreset, propertyChanges, propertyChoice, propertyDetail,
+  changedObjects, changeSentence, countOf, draftOf, LOOK_ICONS, LOOKS, lookLabel, lookOf, lostValues, objectName, templatesOf, pluralWord, presetValue, withPreset, propertyChanges, propertyChoice, propertyDetail,
   propertyKey, propertyLabel, typePlural, typeWord, type LostValue, type PropertyDraft, type PropertyLook,
 } from "./object-props.ts";
 import { DEFAULT_FILE_NAME, pluralOf } from "./objects-model";
@@ -321,6 +321,12 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
     if (plural === typePlural(type) || plural === pluralOf(name)) setPlural(next.trim() === type.name ? typePlural(type) : pluralOf(next));
     setName(next);
   };
+  /** What new objects of the type start from; its own template needs no name. */
+  const makeDefault = async (path: string): Promise<Said> => {
+    const change: BulkChange = { action: "default_template", name: type.name, template: path === type.template ? null : path };
+    const { id } = await host.applyBulkChange!(change, (await host.previewBulkChange!(change)).id);
+    return { text: t("objects.didDefault", "A new {type} now starts from {template}.", { type: typeWord(type), template: objectName(path) }), undo: async () => { await host.undoBulkChange!(id); } };
+  };
   const setField = (fields: { icon?: string; file_name?: string }, text: string) => run(async () => {
     const before = { ...(fields.icon ? { icon: type.icon } : {}), ...(fields.file_name ? { file_name: type.file_name } : {}) };
     await updateType(host, type, fields);
@@ -330,7 +336,7 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
     } };
   });
 
-  const templates = [type.template, ...(type.templates ?? [])];
+  const templates = templatesOf(type);
   return <section className="type-panel" aria-label={t("objects.editType", "Edit type")} data-type-panel={type.name}>
     <form className="type-head" onSubmit={(event) => {
       event.preventDefault();
@@ -369,8 +375,10 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
     <h3>{t("objects.templates", "Templates")}</h3>
     <ul className="type-rows">
       {templates.map((path, index) => <li key={path}><button type="button" data-template={path} onClick={() => onOpen(path)}><Icon name="file" /><span>{objectName(path)}</span>
-        {index === 0 && <small>{t("objects.defaultTemplate", "Default")}</small>}<Icon name="chevron" /></button></li>)}
+        {index === 0 && <small>{t("objects.defaultTemplate", "Default")}</small>}{(index === 0 || !bulk) && <Icon name="chevron" />}</button>
+        {index > 0 && bulk && <button type="button" className="type-side" data-make-default={path} disabled={busy} onClick={() => void run(() => makeDefault(path))}>{t("objects.makeDefault", "Make default")}</button>}</li>)}
     </ul>
+    {templates.length > 1 && <p className="bv-faint">{t("objects.templatesHint", "A new {type} starts from the default one. You can choose another when you make it.", { type: typeWord(type) })}</p>}
     {usable && host.createTypeTemplate && <button type="button" className="ghost type-add" data-add-template disabled={busy} onClick={() => setAsking("template")}><Icon name="plus" />{t("objects.addTemplate", "Add a template")}</button>}
 
     {usable && <details className="type-more"><summary>{t("common.more", "More")}</summary>

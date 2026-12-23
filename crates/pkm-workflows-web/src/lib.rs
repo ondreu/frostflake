@@ -559,8 +559,9 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
             from: String,
             to: String,
         },
-        TemplateOf {
-            source: String,
+        FurtherTemplates {
+            notes: Vec<(String, String)>,
+            name: String,
         },
         NewTemplate {
             source: String,
@@ -693,7 +694,11 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
             Request::Retarget { source, from, to } => {
                 json!(plan_link_retarget(&source, &from, &to)?)
             }
-            Request::TemplateOf { source } => json!(pkm_objects::template_of(&source)),
+            Request::FurtherTemplates { notes, name } => {
+                let notes = notes.iter().map(|(path, source)| (&**path, &**source));
+                let (templates, default) = pkm_objects::further_templates(notes, &name);
+                json!({ "templates": templates, "default": default })
+            }
             Request::NewTemplate { source, name } => json!({
                 "file": pkm_objects::template_file_name(&name).ok_or("empty_title")?,
                 "source": pkm_objects::extra_template(&source)?,
@@ -784,9 +789,9 @@ pub fn seed_plan(request: &[u8]) -> (i32, String) {
         pkm_objects::seed::object_seed_plan(
             today,
             request
-                .get("starter_content")
+                .get("guide")
                 .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true),
+                .unwrap_or(false),
         )
     } else {
         pkm_objects::seed::seed_plan(today)

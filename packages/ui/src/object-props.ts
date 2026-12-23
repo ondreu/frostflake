@@ -66,6 +66,13 @@ export const objectListName = (type: ObjectType, translate: typeof t = t): strin
 const lower = (text: string) => /^\p{Lu}\p{Ll}/u.test(text) ? text.charAt(0).toLocaleLowerCase() + text.slice(1) : text;
 /** "6 books", "1 book". */
 export const countOf = (count: number, type: ObjectType): string => `${count} ${lower(count === 1 ? type.name : typePlural(type))}`;
+/** What a new object starts from unless another template is chosen. */
+export const defaultTemplate = (type: ObjectType): string => type.default_template ?? type.template;
+/** Every template of a type, the default one first. */
+export const templatesOf = (type: ObjectType): string[] => {
+  const first = defaultTemplate(type);
+  return [first, ...[type.template, ...(type.templates ?? [])].filter((path) => path !== first)];
+};
 export const typeWord = (type: ObjectType): string => lower(type.name);
 export const pluralWord = (type: ObjectType): string => lower(typePlural(type));
 

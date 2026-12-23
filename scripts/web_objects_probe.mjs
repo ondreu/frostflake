@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { exampleNotebook } from "./example_notes.mjs";
 import { openCreate, toDock } from "./web_phone.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -59,8 +60,8 @@ async function walk(browser, view) {
     await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 30_000 });
     await page.evaluate(async (extra) => {
       const encoder = new TextEncoder();
-      for (const file of [...await window.pkmSpike.core.seedPlan("2026-12-22", true, true), ...extra]) await window.pkmSpike.store.put(file.path, encoder.encode(file.source));
-    }, files);
+      for (const file of extra) await window.pkmSpike.store.put(file.path, encoder.encode(file.source));
+    }, [...await exampleNotebook(page, "2026-12-22"), ...files]);
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 30_000 });
     const snapshot = () => page.evaluate(async () => {

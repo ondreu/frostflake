@@ -159,27 +159,6 @@ try {
     } finally { await context.close(); }
   });
 
-  await check("F12: starter note words are separated", async () => {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    try {
-      const page = await openApp(context);
-      await createNotebook(page);
-      const paths = await page.evaluate(async () => await window.pkmSpike.host.listPaths());
-      const start = paths.find((path) => /Start here\.md$/i.test(path));
-      assert.ok(start, `starter note exists: ${JSON.stringify(paths)}`);
-      await openNote(page, start);
-      await page.locator(".preview").first().waitFor();
-      const first = await page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Welcome to your new vault" }).first().innerText();
-      const second = await page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "New objects start from the templates" }).first().innerText();
-      const text = `${first}\n${second}`;
-      assert.doesNotMatch(text, /edit\s*ordelete/i, "the words must not run together");
-      assert.doesNotMatch(text, /Person,Project/i, "the list must have a space after the comma");
-      assert.match(text, /edit or delete/);
-      assert.match(text, /Person, Project/);
-      await capture(page, "F12_starter_words");
-    } finally { await context.close(); }
-  });
-
   await check("Slash/insert: one-line rows, Excalidraw, Canvas and Mermaid editor", async () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
@@ -296,8 +275,9 @@ try {
     try {
       const page = await openApp(context);
       await createNotebook(page);
-      const paths = await page.evaluate(async () => await window.pkmSpike.host.listPaths());
-      const start = paths.find((path) => /Start here\.md$/i.test(path));
+      const start = "Notes/Start here.md";
+      await page.evaluate((path) => window.pkmSpike.store.put(path, new TextEncoder().encode("# Start here\n\nA line to write under.\n")), start);
+      await page.reload();
       await openNote(page, start);
       const para = page.locator('.preview .unit[data-unit="paragraph"]').first();
       await para.click();

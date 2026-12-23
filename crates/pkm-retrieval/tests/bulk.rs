@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use pkm_objects::join::{Pick, values};
+use pkm_objects::{
+    PropertyKind,
+    join::{Pick, values},
+};
 use pkm_retrieval::bulk::{BulkChange, BulkError, BulkPlan, BulkVault, Selection, plan};
 use serde_json::json;
 
@@ -495,4 +498,296 @@ fn what_leads_nowhere_never_starts_to_show_a_moved_object() {
             ("link_problems", Some("Index.md".into()))
         );
     }
+}
+
+fn rename(key: &str, to: &str) -> BulkChange {
+    BulkChange::RenameProperty {
+        key: key.into(),
+        to: to.into(),
+    }
+}
+
+fn change_kind(key: &str, kind: PropertyKind) -> BulkChange {
+    BulkChange::ChangeKind {
+        key: key.into(),
+        kind,
+        target: None,
+    }
+}
+
+fn notices<'a>(plan: &'a BulkPlan, code: &str) -> Vec<(Option<&'a str>, Option<&'a str>)> {
+    plan.notices
+        .iter()
+        .filter(|notice| notice.code == code)
+        .map(|notice| (notice.path.as_deref(), notice.name.as_deref()))
+        .collect()
+}
+
+#[test]
+fn a_property_gets_another_name_everywhere() {
+    let mut vault = vault(&[
+        (
+            "A.md",
+            "\u{feff}---\r\ntype: Book\r\nauthor: Herbert # him\r\nodd:   1\r\n---\r\nauthor: é\r\n",
+        ),
+        ("Plain.md", "---\n\"author\": [x]\n---\n"),
+        ("None.md", "author: no frontmatter\n"),
+        ("View.md", "```base\nfilters: author == \"x\"\n```\n"),
+        ("Words.md", "The author said so.\n```js\nauthor\n```\n"),
+    ]);
+    vault.registry = Some("{\n  \"author\": \"text\",\n  \"mine\": \"number\"\n}\n".into());
+    vault.bases = vec![(
+        "Books.base".into(),
+        "filters: 'author != \"author\"'\nviews:\n  - type: table\n    name: author\n    groupBy:\n      property: note.author\n      direction: ASC\n    order:\n      - file.name\n      - author\n".into(),
+    )];
+    let made = plan(&vault, &rename("author", "written_by")).unwrap();
+    assert_eq!(made.objects, ["A.md", "Plain.md"]);
+    assert_eq!(notices(&made, "view_in_note"), [(Some("View.md"), None)]);
+    let after = apply(&vault, &made);
+    assert_eq!(
+        after["A.md"],
+        "\u{feff}---\r\ntype: Book\r\nwritten_by: Herbert # him\r\nodd:   1\r\n---\r\nauthor: é\r\n"
+    );
+    assert_eq!(after["Plain.md"], "---\nwritten_by: [x]\n---\n");
+    for same in ["None.md", "View.md", "Words.md", "Templates/Paper.md"] {
+        assert!(made.files.iter().all(|file| file.path != same), "{same}");
+    }
+    let book = pkm_objects::definition_of(&after["Templates/Book.md"]).unwrap();
+    assert_eq!(book.properties[0].key, "written_by");
+    let registry: serde_json::Value = serde_json::from_str(&after[".obsidian/types.json"]).unwrap();
+    assert_eq!(registry, json!({"written_by": "text", "mine": "number"}));
+    assert_eq!(
+        after["Books.base"],
+        "filters: 'written_by != \"author\"'\nviews:\n  - type: table\n    name: author\n    groupBy:\n      property: note.written_by\n      direction: ASC\n    order:\n      - file.name\n      - written_by\n"
+    );
+}
+
+#[test]
+fn a_rename_that_would_lose_or_mix_values_is_refused() {
+    let mut vault = vault(&[
+        ("A.md", "---\ntype: Book\nauthor: a\nby: b\n---\n"),
+        ("B.md", "---\npages: 3\n---\n"),
+        ("Broken.md", "---\nodd: [\n---\n"),
+    ]);
+    let code = |vault: &BulkVault, key: &str, to: &str| refused(vault, &rename(key, to));
+    assert_eq!(
+        code(&vault, "author", "by"),
+        ("property_exists", Some("A.md".into()))
+    );
+    assert_eq!(code(&vault, "nowhere", "by").0, "unknown_property");
+    assert_eq!(code(&vault, "pages", "a b").0, "invalid_property_key");
+    assert_eq!(code(&vault, "pages", "tags").0, "reserved_property");
+    assert_eq!(code(&vault, "type", "kind").0, "reserved_property");
+    assert_eq!(
+        code(&vault, "odd", "even"),
+        ("unreadable_note", Some("Broken.md".into()))
+    );
+    vault.registry = Some("{\"pages\":\"number\",\"when\":\"date\"}".into());
+    assert_eq!(code(&vault, "pages", "when").0, "property_kind_conflict");
+    vault.notes[0].1 = BOOK.replace(
+        "frostflake:\n",
+        "created:\nfrostflake:\n  auto:\n    created: true\n",
+    );
+    assert_eq!(code(&vault, "created", "made").0, "automatic_property");
+}
+
+#[test]
+fn a_rename_to_a_name_used_anywhere_else_is_refused() {
+    let taken = |vault: &BulkVault, to: &str, path: &str| {
+        assert_eq!(
+            refused(vault, &rename("author", to)),
+            ("property_exists", Some(path.into())),
+            "{to}"
+        );
+    };
+    let holder = ("A.md", "---\ntype: Book\nauthor: a\n---\n");
+    // Another note, also one that only names it.
+    taken(
+        &vault(&[holder, ("B.md", "---\nby: b\n---\n")]),
+        "by",
+        "B.md",
+    );
+    taken(&vault(&[holder, ("B.md", "---\nby:\n---\n")]), "by", "B.md");
+    // Another type, and a further template.
+    taken(&vault(&[holder]), "writer", "Templates/Paper.md");
+    let story = (
+        "Templates/Story.md",
+        "---\ntype: Book\nby: x\nfrostflake:\n  template: Book\n---\n",
+    );
+    taken(&vault(&[holder, story]), "by", "Templates/Story.md");
+    // A note that names it but cannot be read may hold it as well.
+    assert_eq!(
+        refused(
+            &vault(&[holder, ("Broken.md", "---\nby: [\n---\n")]),
+            &rename("author", "by")
+        ),
+        ("unreadable_note", Some("Broken.md".into()))
+    );
+    // The word in a text is no property.
+    assert!(
+        plan(
+            &vault(&[holder, ("B.md", "by: b\n")]),
+            &rename("author", "by")
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn values_follow_the_new_kind_or_stay_and_are_named() {
+    let notes = [
+        ("A.md", "---\npages: \"412\" # thick\n---\nx\n"),
+        ("B.md", "---\r\npages: about 300\r\n---\r\n"),
+        ("C.md", "---\npages:\n---\n"),
+        ("D.md", "---\npages: \"007\"\n---\n"),
+        ("E.md", "---\npages:\n  - \"12\"\n---\n"),
+        ("F.md", "---\npages: 9.5\n---\n"),
+    ];
+    let mut vault = vault(&notes);
+    vault.registry = Some("{\"pages\": \"text\"}\n".into());
+    vault.bases = vec![(
+        "V.base".into(),
+        "filters: 'pages == \"412\"'\nviews:\n  - type: table\n    name: x\n".into(),
+    )];
+    let made = plan(&vault, &change_kind("pages", PropertyKind::Number)).unwrap();
+    let after = apply(&vault, &made);
+    assert_eq!(after["A.md"], "---\npages: 412 # thick\n---\nx\n");
+    assert_eq!(after["E.md"], "---\npages: 12\n---\n");
+    for same in ["B.md", "C.md", "D.md", "F.md", "V.base"] {
+        assert!(made.files.iter().all(|file| file.path != same), "{same}");
+    }
+    assert_eq!(
+        notices(&made, "value_kept"),
+        [
+            (Some("B.md"), Some("about 300")),
+            (Some("D.md"), Some("007"))
+        ]
+    );
+    assert_eq!(notices(&made, "view_compares"), [(Some("V.base"), None)]);
+    assert_eq!(after[".obsidian/types.json"], "{\"pages\": \"number\"}\n");
+    assert_eq!(made.objects, ["A.md", "E.md"]);
+}
+
+#[test]
+fn each_kind_takes_what_fits_without_loss() {
+    let to = |value: &str, kind| {
+        let note = format!("---\nv: {value}\n---\n");
+        let vault = vault(&[("A.md", &note)]);
+        let made = plan(&vault, &change_kind("v", kind)).unwrap();
+        let kept = !notices(&made, "value_kept").is_empty();
+        let after = values(&apply(&vault, &made)["A.md"]).unwrap();
+        (!kept).then(|| after["v"].clone())
+    };
+    use PropertyKind::{Checkbox, Date, List, Text};
+    assert_eq!(to("[a, b]", Text), Some(json!("a, b")));
+    assert_eq!(to("[\"Smith, J\", b]", Text), None);
+    assert_eq!(to("412", Text), Some(json!("412")));
+    assert_eq!(to("true", Text), Some(json!("true")));
+    assert_eq!(
+        to("\"[[Smith, J]], b\"", List),
+        Some(json!(["[[Smith, J]]", "b"]))
+    );
+    assert_eq!(to("7", List), Some(json!(["7"])));
+    assert_eq!(to("yes", Checkbox), Some(json!(true)));
+    assert_eq!(to("maybe", Checkbox), None);
+    assert_eq!(to("\"2026-12-24\"", Date), Some(json!("2026-12-24")));
+    assert_eq!(to("soon", Date), None);
+    assert_eq!(to("{a: 1}", Text), None);
+    assert_eq!(to("[]", Text), Some(json!(null)));
+}
+
+#[test]
+fn a_changed_kind_restates_every_definition() {
+    let vault = vault(&[(
+        "Templates/Novel.md",
+        "---\ntype: Book\nstatus: Reading\nfrostflake:\n  template: true\n---\n",
+    )]);
+    let made = plan(&vault, &change_kind("status", PropertyKind::Checkbox)).unwrap();
+    let after = apply(&vault, &made);
+    for path in ["Templates/Book.md", "Templates/Paper.md"] {
+        let definition = pkm_objects::definition_of(&after[path]).unwrap();
+        let status = definition.properties.iter().find(|p| p.key == "status");
+        assert_eq!(status.unwrap().choices, None);
+        assert!(notices(&made, "choices_removed").contains(&(Some(path), None)));
+    }
+    assert_eq!(
+        notices(&made, "preset_cleared"),
+        [(Some("Templates/Novel.md"), None)]
+    );
+    assert!(made.objects.is_empty());
+    // A link needs the type it points at, and only a link has one.
+    let link = |target: Option<&str>| BulkChange::ChangeKind {
+        key: "author".into(),
+        kind: PropertyKind::Link,
+        target: target.map(str::to_owned),
+    };
+    assert_eq!(refused(&vault, &link(None)).0, "missing_link_target");
+    assert_eq!(refused(&vault, &link(Some("Nobody"))).0, "unknown_type");
+    let linked = apply(&vault, &plan(&vault, &link(Some("Paper"))).unwrap());
+    let book = pkm_objects::definition_of(&linked["Templates/Book.md"]).unwrap();
+    assert_eq!(book.properties[0].target.as_deref(), Some("Paper"));
+}
+
+#[test]
+fn a_type_starts_from_the_template_that_was_chosen() {
+    let further = |name: &str| {
+        format!(
+            "---\r\ntype: Book\r\nauthor: {name}\r\nfrostflake:\r\n  template: true\r\n---\r\n{name}\r\n"
+        )
+    };
+    let (novel, essay) = (further("Novel"), further("Essay"));
+    let mut vault = vault(&[
+        ("Templates/Novel.md", &novel),
+        ("Templates/Essay.md", &essay),
+    ]);
+    let choose = |template: Option<&str>| BulkChange::DefaultTemplate {
+        name: "Book".into(),
+        template: template.map(str::to_owned),
+    };
+    let default = |files: &BTreeMap<String, String>| {
+        let notes = files.iter().map(|(path, text)| (&**path, &**text));
+        pkm_objects::further_templates(notes, "Book").1
+    };
+    let mut keep = |template: Option<&str>| {
+        let made = plan(&vault, &choose(template)).unwrap();
+        let after = apply(&vault, &made);
+        for (path, text) in &mut vault.notes {
+            text.clone_from(&after[path]);
+        }
+        after
+    };
+    assert_eq!(
+        default(&keep(Some("Templates/Novel.md"))).as_deref(),
+        Some("Templates/Novel.md")
+    );
+    // Another one takes the mark over; the type's own takes it away.
+    assert_eq!(
+        default(&keep(Some("Templates/Essay.md"))).as_deref(),
+        Some("Templates/Essay.md")
+    );
+    let after = keep(Some("Templates/Book.md"));
+    assert_eq!(default(&after), None);
+    assert_eq!(after["Templates/Novel.md"], novel);
+    assert_eq!(after["Templates/Essay.md"], essay);
+    assert_eq!(
+        refused(&vault, &choose(Some("Templates/Paper.md"))).0,
+        "missing_template"
+    );
+}
+
+#[test]
+fn a_merged_type_brings_no_default_template() {
+    let further = "---\ntype: Paper\nfrostflake:\n  template: true\n  default: true\n---\n";
+    let vault = vault(&[("Templates/Draft.md", further)]);
+    let merge = BulkChange::MergeTypes {
+        from: "Paper".into(),
+        into: "Book".into(),
+        mapping: BTreeMap::new(),
+        add: Vec::new(),
+    };
+    let after = apply(&vault, &plan(&vault, &merge).unwrap());
+    let notes = after.iter().map(|(path, text)| (&**path, &**text));
+    let (all, default) = pkm_objects::further_templates(notes, "Book");
+    assert_eq!(all, ["Templates/Draft.md", "Templates/Paper.md"]);
+    assert_eq!(default, None);
 }

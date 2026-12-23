@@ -263,6 +263,16 @@ pub fn values(source: &str) -> Result<serde_json::Map<String, Value>, &'static s
         .collect())
 }
 
+/// Whether the property holds a mapping, which no kind of property reads.
+pub fn holds_mapping(source: &str, key: &str) -> bool {
+    frontmatter_block(source)
+        .and_then(|(_, _, inner)| read_mapping(inner).ok())
+        .is_some_and(|map| {
+            let value = map.get(&Yaml::String(key.to_owned()));
+            value.is_some_and(|value| value.as_hash().is_some())
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

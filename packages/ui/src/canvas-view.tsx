@@ -363,7 +363,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
       }, (error) => onStatus(errorMessage(error)));
     },
     openPath: (path: string) => calls.current.onOpen(path),
-    editBaseProperty: canWrite ? async (path, edit) => { await writeProperty(cardFiles, path, edit); } : undefined,
+    editBaseProperty: canWrite ? (path, edit) => writeProperty(cardFiles, path, edit) : undefined,
     openTasks: () => calls.current.onOpenTasks?.(),
     onVaultChanged: () => calls.current.onVaultChanged?.(),
   }), [host, cardFiles, note.path, canWrite, refresh, settings.relativeDates, settings.loadRemote]);

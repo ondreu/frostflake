@@ -9,6 +9,7 @@ import {
 } from "./base-layouts";
 import { NewBaseDialog } from "./base-new";
 import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPanel, LayoutPicker, PropertiesPanel, SortPanel, SummarySelect, type Change } from "./base-panels";
+import { noteEdits, type CellEdit } from "./base-cells.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { editorKind, ValueEditor } from "./base-values";
 import { applyPatch, composeBase, createRow, definitionEdit, notePaths, undoSteps, writeProperty, writeView, type UndoStep } from "./base-write.ts";
@@ -18,8 +19,10 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
-import { operationProblem } from "./object-shell-model.ts";
-import { countOf, objectName, pluralWord, typedChoices, objectListName, typeWord } from "./object-props.ts";
+import { fileBaseName, fileBaseSource } from "./file-bases.ts";
+import { useNotebook } from "./notebook-kind";
+import { operationProblem, type FileKind } from "./object-shell-model.ts";
+import { countOf, defaultTemplate, templatesOf, objectName, pluralWord, typedChoices, objectListName, typeWord } from "./object-props.ts";
 import { newBaseFolder } from "./new-base.ts";
 import { useSettings } from "./settings";
 
@@ -27,6 +30,8 @@ export { columnProperty, writeProperty };
 
 const SplitType = lazy(() => import("./bulk-change").then((module) => ({ default: module.SplitType })));
 const MergeObjects = lazy(() => import("./bulk-change").then((module) => ({ default: module.MergeObjects })));
+const RenameProperty = lazy(() => import("./bulk-change").then((module) => ({ default: module.RenameProperty })));
+const ChangeKind = lazy(() => import("./bulk-change").then((module) => ({ default: module.ChangeKind })));
 const ChangeTypeDialog = lazy(() => import("./type-change").then((module) => ({ default: module.ChangeTypeDialog })));
 
 // Bases: notes by their properties, evaluated by the shared core (the same
@@ -34,16 +39,16 @@ const ChangeTypeDialog = lazy(() => import("./type-change").then((module) => ({ 
 // view saves at once, as the smallest patch to one file, and can be undone.
 
 /** Which base is open: a `.base` file, or the automatic base (null). */
-export type BaseTarget = { base: string | null; view: number };
+export type BaseTarget = { base: string | null; view: number; /** The app's own list of one kind of file, until it is saved as a base. */ files?: FileKind };
 
 type Setting = "filter" | "sort" | "group" | "properties" | "layout";
 type Panel = { at?: Box } & (
   | { kind: Setting; back?: boolean } | { kind: "settings" | "more" | "view" | "add" | "find" | "bulk" | "save" | "newBase" | "changeType" | "splitType" | "mergeObjects" }
   | { kind: "column"; id: string; back?: boolean } | { kind: "summary"; id: string }
-  | { kind: "new"; preset: Record<string, Json> }
+  | { kind: "new"; preset: Record<string, Json> } | { kind: "rename" | "kind"; key: string; name: string }
   | { kind: "cell"; row: Row; id: string }
 );
-type Notice = { text: string; undo?: UndoStep[]; /** An undo of more than values. */ revert?: () => Promise<void>; open?: string; problem?: boolean };
+type Notice = { text: string; undo?: UndoStep[]; /** An undo of more than values. */ revert?: () => Promise<void>; open?: string; problem?: boolean; /** Until it is closed: many notes changed at once. */ stays?: boolean };
 /** Changes that are only on screen: the base cannot be saved, or has no file yet. */
 type Draft = { base: string | null; view: number; source: string };
 
@@ -58,10 +63,16 @@ export type ObjectOverview = {
   onMoved?: (moves: ReadonlyMap<string, string>) => void;
 };
 
+/** What one kind of file is called, for a list of them. */
+export type FileOverview = { kind: FileKind; label: string; icon: string; /** Makes one: its button and what it does. */ create?: { label: string; run: () => void } };
+
+/** Properties the app or the format gives a meaning of their own. */
+const FIXED = /^(type|frostflake|tags|aliases|cssclasses)$/;
+
 /** Rows drawn at first; a button shows more. */
 const PAGE = 400;
 
-export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, embedded = false, documentTitle, thisPath, object }: {
+export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, embedded = false, documentTitle, thisPath, object, files, onChanged }: {
   host: NoteHost;
   target: BaseTarget;
   canWrite: boolean;
@@ -70,14 +81,19 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   onOpen: (path: string) => void;
   onTarget: (target: BaseTarget) => void;
   /** Writes through the note that embeds the base, which keeps its own undo. */
-  applyProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
+  applyProperty?: (path: string, edit: PropertyEdit) => Promise<UndoStep | null>;
   embedded?: boolean;
   documentTitle?: ReactNode;
   /** The note the base is embedded in: `this` in its formulas. */
   thisPath?: string;
   /** The overview of one type of object: its own words, controls and way to edit the type. */
   object?: ObjectOverview;
+  /** A list of files, not of notes. */
+  files?: FileOverview;
+  /** Many notes changed at once: whoever shows them reads them again. */
+  onChanged?: () => void;
 }) {
+  const objects = useNotebook() === "objects";
   const { settings } = useSettings();
   const mobile = useIsMobile();
   // A query result is kept together with the target it was requested for.
@@ -102,7 +118,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const template = useRef("");
   const created = useRef<string | null>(null);
 
-  const activeDraft = draft && draft.base === target.base && (draft.base !== null || draft.view === target.view) ? draft : null;
+  /** What is open: a file, the app's own list of a kind of file, or the automatic base (null). */
+  const opened = target.files ? `:${target.files}` : target.base;
+  const own = target.files ? fileBaseSource(target.files) : null;
+  const activeDraft = draft && draft.base === opened && (draft.base !== null || draft.view === target.view) ? draft : null;
   const canPlan = !!host.planBaseViewEdit;
   /** View changes go to the file. */
   const saves = canPlan && canWrite && target.base !== null && !host.cardOnly;
@@ -110,13 +129,14 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   useEffect(() => {
     let live = true;
     const { base, view } = target;
-    const onFile = activeDraft && base === null ? 0 : view;
-    host.queryBase(base, onFile, { ...(activeDraft ? { source: activeDraft.source } : {}), ...(thisPath ? { thisPath } : {}) }).then(
+    const onFile = activeDraft && opened === null ? 0 : view;
+    const source = activeDraft?.source ?? own;
+    host.queryBase(base, onFile, { ...(source !== null ? { source } : {}), ...(thisPath ? { thisPath } : {}) }).then(
       (result) => {
         if (!live) return;
-        setLoaded({ base, view, result });
+        setLoaded({ base: opened, view, result });
         setError("");
-        if (base === null && !activeDraft) setAutoTabs(result.views);
+        if (opened === null && !activeDraft) setAutoTabs(result.views);
         // A new note that the view leaves out must not seem lost.
         if (created.current) {
           const path = created.current;
@@ -129,21 +149,21 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       (problem) => { if (live) { setLoaded(null); setError(errorMessage(problem)); } },
     );
     return () => { live = false; };
-  }, [host, target.base, target.view, refresh, version, activeDraft?.source, thisPath]);
-  useEffect(() => { setSelected(new Set()); setShown(PAGE); }, [target.base, target.view]);
-  useEffect(() => { setQuery(""); setFinding(false); setNotice(null); setPanel(null); setDraft(null); }, [target.base]);
+  }, [host, opened, target.view, refresh, version, activeDraft?.source, thisPath]);
+  useEffect(() => { setSelected(new Set()); setShown(PAGE); }, [opened, target.view]);
+  useEffect(() => { setQuery(""); setFinding(false); setNotice(null); setPanel(null); setDraft(null); }, [opened]);
   useEffect(() => {
     let live = true;
     host.listPropertyTypes?.().then((next) => { if (live) setRegistry(next); }, () => {});
     return () => { live = false; };
-  }, [host, refresh]);
+  }, [host, refresh, version]);
   useEffect(() => {
-    if (!notice || notice.problem) return;
+    if (!notice || notice.problem || notice.stays) return;
     const timer = setTimeout(() => setNotice(null), 12_000);
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const fresh = loaded && loaded.base === target.base && loaded.view === target.view ? loaded.result : null;
+  const fresh = loaded && loaded.base === opened && loaded.view === target.view ? loaded.result : null;
   const choices = useMemo(() => {
     const plain = fresh ? propertyChoices(fresh, registry.types) : [];
     return object && fresh ? typedChoices(plain, object.type, object.types) : plain;
@@ -183,12 +203,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         const step = await inOrder(() => writeView(host, target.base!, edit));
         if (step) setNotice({ text: said, undo: [step] });
       } else {
-        const automatic = target.base === null;
-        const source = activeDraft?.source ?? (automatic ? await composeBase(host, definitionEdit(fresh!)) : await host.readText(target.base!));
+        const automatic = opened === null;
+        const source = activeDraft?.source ?? own ?? (automatic ? await composeBase(host, definitionEdit(fresh!)) : await host.readText(target.base!));
         const next = (await host.planBaseViewEdit!(source, automatic ? { ...edit, view: 0 } : edit)).reduce(applyPatch, source);
         // The evaluator must take it before it replaces what is shown.
         await host.queryBase(target.base, 0, { source: next, ...(thisPath ? { thisPath } : {}) });
-        setDraft({ base: target.base, view: target.view, source: next });
+        setDraft({ base: opened, view: target.view, source: next });
       }
       after?.();
       refreshRows();
@@ -208,24 +228,37 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     const key = columnProperty(id);
     if (!key || !canWrite || !notes.length) return;
     const edit: PropertyEdit = isBlank(value) ? { remove: [key] } : { set: { [key]: value } };
+    await editNotes(notes.map((path) => ({ path, edit })), (steps) => notes.length > 1 ? t("bases.savedMany", "Changed {count} notes.", { count: steps })
+      : t("bases.savedOne", "Saved in “{name}”.", { name: rowTitle({ path: notes[0], cells: [] }) }));
+  }
+
+  /** Writes each note once, says what was not saved, and gives everything that was one Undo. */
+  async function editNotes(edits: { path: string; edit: PropertyEdit }[], said: (notes: number) => string, stays = false): Promise<boolean> {
     const steps: UndoStep[] = [];
     const failed: string[] = [];
     await inOrder(async () => {
-      for (const path of notes) {
+      for (const { path, edit } of edits) {
         try {
-          if (applyProperty) await applyProperty(path, edit);
-          else { const step = await writeProperty(host, path, edit); if (step) steps.push(step); }
+          const step = await (applyProperty ? applyProperty(path, edit) : writeProperty(host, path, edit));
+          if (step) steps.push(step);
         } catch (problem) {
           failed.push(`${rowTitle({ path, cells: [] })}: ${errorMessage(problem)}`);
         }
       }
     });
     if (failed.length) setNotice({ text: t("bases.notSaved", "Not saved – {failed}", { failed: failed.join("; ") }), problem: true, undo: steps.length ? steps : undefined });
-    else if (steps.length) {
-      setNotice({ text: notes.length > 1 ? t("bases.savedMany", "Changed {count} notes.", { count: steps.length })
-        : t("bases.savedOne", "Saved in “{name}”.", { name: rowTitle({ path: notes[0], cells: [] }) }), undo: steps });
-    }
+    else if (steps.length) setNotice({ text: said(steps.length), undo: steps, stays });
     refreshRows();
+    return !failed.length;
+  }
+
+  /** A block of cells that was pasted, filled, cut or cleared; `left` says what of it could not be written. */
+  async function setCells(cells: CellEdit[], left: string): Promise<boolean> {
+    const edits = noteEdits(cells);
+    if (!edits.length) { if (left) setNotice({ text: left, problem: true }); return !left; }
+    return editNotes(edits, (notes) => [cells.length === 1 ? t("bases.savedOne", "Saved in “{name}”.", { name: rowTitle({ path: cells[0].path, cells: [] }) })
+      : notes === 1 ? t("bases.cellsInOne", "Changed {count} cells in 1 note.", { count: cells.length })
+      : t("bases.cellsChanged", "Changed {count} cells in {notes} notes.", { count: cells.length, notes }), left].filter(Boolean).join(" "), true);
   }
 
   async function undo(steps: UndoStep[]) {
@@ -253,7 +286,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     setNotice(null);
     try { await inOrder(work); setNotice({ text: t("bases.undone", "Undone.") }); }
     catch (problem) { setNotice({ text: operationProblem(problem, t), problem: true, revert: work }); }
-    object?.onChanged();
+    (object?.onChanged ?? onChanged)?.();
     refreshRows();
   }
 
@@ -282,16 +315,16 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     {error ? <p className="notice" role="alert">{error}</p> : <p className="instruction" role="status">{t("common.loading", "Loading…")}</p>}
   </section>;
 
-  const views = target.base === null && activeDraft ? autoTabs : fresh.views;
+  const views = opened === null && activeDraft ? autoTabs : fresh.views;
   const view = fresh.views[fresh.view] ?? { name: t("bases.table", "Table"), type: "table", layout: "table" as const };
   const { layout } = view;
   const { definition } = fresh;
   const compact = mobile || embedded;
   const canArrange = canPlan && !host.cardOnly;
-  const canCreate = canWrite && !!host.createNote && !host.cardOnly && !applyProperty;
+  const canCreate = canWrite && !!host.createNote && !host.cardOnly && !applyProperty && !files;
   const newLabel = object ? t("bases.newOfType", "New {type}", { type: typeWord(object.type) }) : newNoteLabel(definition);
   const today = todayIso();
-  const allNotes = fresh.groups.every((group) => group.rows.every((row) => /\.md$/i.test(row.path)));
+  const allNotes = !files && fresh.groups.every((group) => group.rows.every((row) => /\.md$/i.test(row.path)));
   const count = object ? object.elsewhere ? found.total === 1 ? t("objects.onePage", "1 page") : t("objects.pages", "{count} pages", { count: found.total }) : countOf(found.total, object.type) : allNotes ? (found.total === 1 ? t("bases.oneNote", "1 note") : t("bases.notes", "{count} notes", { count: found.total }))
     : (found.total === 1 ? t("bases.oneFile", "1 file") : t("bases.files", "{count} files", { count: found.total }));
   const close = () => { setPanel(null); flush.current = null; };
@@ -308,6 +341,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     onSelect: (path, on) => setSelected((now) => { const next = new Set(now); if (on) next.add(path); else next.delete(path); return next; }),
     onOpen, onEdit: (row, id, element) => setPanel({ kind: "cell", row, id, at: boxOf(element) }),
     onSet: (row, id, value) => void setValues([row.path], id, value),
+    onCells: canWrite && !host.cardOnly ? setCells : undefined,
     onColumn: (id, event) => setPanel({ kind: "column", id, at: at(event) }),
     onResize: (id, width) => void changeOrSay({ view: target.view, columnSize: { [fileColumn(id)]: width } }),
     onSummary: (id, event) => setPanel({ kind: "summary", id, at: at(event) }),
@@ -325,6 +359,24 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     { kind: "properties", icon: "columns", label: t("bases.properties", "Properties"), count: 0, detail: t("bases.shownCount", "{count} shown", { count: fresh.columns.length }) },
   ];
 
+  /** Keeps the changed list of a kind of file as the base of its name, which the left panel opens from then on. */
+  async function saveFiles() {
+    try {
+      const made = await host.createBaseFile!({ path: `${fileBaseName(target.files!)}.base`, source: activeDraft?.source ?? own! });
+      setDraft(null);
+      onChanged?.();
+      onTarget({ base: made.path, view: target.view });
+    } catch (problem) { setNotice({ text: errorMessage(problem), problem: true }); }
+  }
+  /** What can be done with a property in every note, where bulk changes work. */
+  function forAll(id: string) {
+    const key = columnProperty(id);
+    const choice = choices.find((item) => sameColumn(item.id, id));
+    if (!key || FIXED.test(key) || !objects || embedded || !canWrite || !host.previewBulkChange || object?.type.properties.find((item) => item.key === key)?.auto) return undefined;
+    const name = choice?.name ?? key;
+    return { rename: () => setPanel({ kind: "rename", key, name }), kind: () => setPanel({ kind: "kind", key, name }) };
+  }
+
   function pickTab(index: number) {
     if (index !== target.view) onTarget({ ...target, view: index });
   }
@@ -339,14 +391,17 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       {!embedded && <header className="bv-top">
         {object ? <><span className="bv-tile" aria-hidden="true"><Icon name={iconFor(object.type.icon)} /></span>
           <div className="bv-named"><h1 className="base-title">{objectListName(object.type, t)}</h1><span className="bv-faint bv-total"><span role="status">{count}</span>{object.elsewhere && <> · <button type="button" className="bv-elsewhere" data-elsewhere onClick={object.elsewhere.open}>{object.elsewhere.label}</button></>}</span></div></>
+          : files ? <><span className="bv-tile" aria-hidden="true"><Icon name={iconFor(files.icon)} /></span>
+            <div className="bv-named"><h1 className="base-title">{files.label}</h1><span className="bv-faint bv-total" role="status">{count}</span></div></>
           : documentTitle ?? <h1 className="base-title">{target.base?.split("/").pop()?.replace(/\.base$/i, "") ?? t("bases.allNotes", "All notes")}</h1>}
-        {!object && <span className="bv-faint bv-total" role="status">{count}</span>}
+        {!object && !files && <span className="bv-faint bv-total" role="status">{count}</span>}
         <span className="grow" />
         {find}
         {mobile && canArrange && <button type="button" className="icobtn" data-active={filterCount > 0 || undefined} aria-label={t("bases.settings", "View settings")} onClick={(event) => setPanel({ kind: "settings", at: at(event) })}><Icon name="filter" /></button>}
         <button type="button" className="icobtn" aria-label={t("bases.options", "Base options")} title={t("bases.options", "Base options")} onClick={(event) => setPanel({ kind: "more", at: at(event) })}><Icon name="dots" /></button>
         {object?.onEditType && <button type="button" className={mobile ? "icobtn" : "ghost bv-edit-type"} data-edit-type aria-pressed={object.editing} aria-label={t("objects.editType", "Edit type")} onClick={object.onEditType}><Icon name="gear" />{!mobile && t("objects.editType", "Edit type")}</button>}
         {canCreate && !(object && mobile) && <button type="button" className="primary bv-new" onClick={(event) => setPanel({ kind: "new", preset: {}, at: at(event) })}><Icon name="plus" />{newLabel}</button>}
+        {files?.create && canWrite && !mobile && <button type="button" className="primary bv-new" data-new-file={files.kind} onClick={files.create.run}><Icon name="plus" />{files.create.label}</button>}
       </header>}
       <div className="bv-tabs">
         <div className="bv-tablist" role="tablist" aria-label={t("bases.views", "Views")} onKeyDown={(event) => {
@@ -361,7 +416,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         }}>
           {views.map((item, index) => {
             const active = index === target.view;
-            const menu = active && canArrange && !embedded && target.base !== null;
+            const menu = active && canArrange && !embedded && opened !== null;
             return <button key={index} type="button" role="tab" aria-selected={active} tabIndex={active ? 0 : -1} title={menu ? t("bases.viewOptions", "Click again for this view’s options") : undefined}
               aria-haspopup={menu ? "dialog" : undefined} ref={active ? (element) => { if (element && mobile) element.scrollIntoView({ block: "nearest", inline: "nearest" }); } : undefined}
               onClick={(event) => menu ? setPanel({ kind: "view", at: at(event) }) : pickTab(index)}>
@@ -369,7 +424,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
               {menu && <Icon name="chevron" className="bv-caret" />}</button>;
           })}
         </div>
-        {canArrange && !embedded && target.base !== null && <button type="button" className="icobtn" aria-label={t("bases.addView", "Add a view")} title={t("bases.addView", "Add a view")}
+        {canArrange && !embedded && opened !== null && <button type="button" className="icobtn" aria-label={t("bases.addView", "Add a view")} title={t("bases.addView", "Add a view")}
           onClick={(event) => setPanel({ kind: "add", at: at(event) })}><Icon name="plus" /></button>}
         {embedded && <><span className="grow" />{find}
           {canArrange && <button type="button" className="icobtn" aria-label={t("bases.settings", "View settings")} onClick={(event) => setPanel({ kind: "settings", at: at(event) })}><Icon name="filter" /></button>}</>}
@@ -385,7 +440,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         onKeyDown={(event) => { if (event.key === "Escape") { setFinding(false); setQuery(""); findButton.current?.focus(); } }} /></div>}
       {activeDraft && <p className="bv-bar" role="status"><span>{target.base === null
         ? t("bases.draftAuto", "These changes are only on this screen.") : t("bases.draftReadOnly", "This base is read-only, so these changes last only until you leave it.")}</span>
-        {target.base === null && canWrite && host.createBaseFile && <button type="button" className="secondary" onClick={(event) => setPanel({ kind: "save", at: at(event) })}>{t("bases.saveAsBase", "Save as a base")}</button>}
+        {target.files && canWrite && host.createBaseFile && <button type="button" className="secondary" data-save-files onClick={() => void saveFiles()}>{t("bases.keepChanges", "Keep them")}</button>}
+        {opened === null && canWrite && host.createBaseFile && <button type="button" className="secondary" onClick={(event) => setPanel({ kind: "save", at: at(event) })}>{t("bases.saveAsBase", "Save as a base")}</button>}
         <button type="button" className="ghost" onClick={() => setDraft(null)}>{t("bases.discard", "Discard")}</button></p>}
       {selected.size > 0 && <p className="bv-bar" role="status"><span>{t("bases.selectedCount", "{count} selected", { count: selected.size })}</span>
         <button type="button" className="secondary" onClick={(event) => setPanel({ kind: "bulk", at: at(event) })}>{t("bases.setPropertyOn", "Set a property…")}</button>
@@ -399,7 +455,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
 
       {fresh.total === 0 && layout !== "board" && layout !== "calendar" ? <div className="bv-empty">
         {object && !filterCount && <><Icon name={iconFor(object.type.icon)} className="bv-empty-icon" /><p><strong>{t("objects.noneYet", "No {types} yet", { types: pluralWord(object.type) })}</strong></p></>}
-        <p>{object && !filterCount ? t("objects.noneHint", "The first one shows up here, with its properties beside it.") : filterCount || definition.baseFilters ? t("bases.noMatch", "No notes match the filters.") : t("bases.noNotes", "No notes here yet.")}</p>
+        <p>{object && !filterCount ? t("objects.noneHint", "The first one shows up here, with its properties beside it.") : files && !filterCount ? t("objects.noneOfKind", "Nothing here yet.") : filterCount || definition.baseFilters ? t("bases.noMatch", "No notes match the filters.") : t("bases.noNotes", "No notes here yet.")}</p>
         {canCreate && !(object && mobile) && <button type="button" className="secondary" onClick={(event) => setPanel({ kind: "new", preset: {}, at: at(event) })}><Icon name="plus" />{newLabel}</button>}</div>
         : found.total === 0 && query ? <div className="bv-empty"><p>{t("bases.nothingFound", "Nothing here matches “{query}”.", { query })}</p></div>
         : layout === "list" || (object && mobile && layout === "table") ? <ListLayout {...layoutProps} />
@@ -421,7 +477,9 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   function renderPanel(open: Panel): ReactNode {
     if (open.kind === "changeType") return <Suspense fallback={null}><ChangeTypeDialog host={host} types={object!.types} paths={notePaths([...selected])} onClose={close}
       onChanged={({ text, undo: run }) => { close(); setSelected(new Set()); setNotice({ text, revert: run }); object!.onChanged(); refreshRows(); }} /></Suspense>;
-    const bulkDone = ({ text, undo: run }: { text: string; undo?: () => Promise<void> }) => { close(); setSelected(new Set()); setNotice({ text, revert: run }); object!.onChanged(); refreshRows(); };
+    const bulkDone = ({ text, undo: run }: { text: string; undo?: () => Promise<void> }) => { close(); setSelected(new Set()); setNotice({ text, revert: run, stays: true }); (object?.onChanged ?? onChanged)?.(); refreshRows(); };
+    if (open.kind === "rename") return <Suspense fallback={null}><RenameProperty host={host} propertyKey={open.key} name={open.name} onClose={close} onDone={bulkDone} /></Suspense>;
+    if (open.kind === "kind") return <Suspense fallback={null}><ChangeKind host={host} propertyKey={open.key} name={open.name} onClose={close} onDone={bulkDone} /></Suspense>;
     if (open.kind === "splitType") return <Suspense fallback={null}><SplitType host={host} type={object!.type} paths={notePaths([...selected])} onMoved={object!.onMoved} onClose={close} onDone={bulkDone} /></Suspense>;
     if (open.kind === "mergeObjects") return <Suspense fallback={null}><MergeObjects host={host} types={object!.types} paths={notePaths([...selected])} onClose={close}
       onDone={(said, { keep, other }) => { object!.onMoved?.(new Map([[other, keep]])); bulkDone(said); }} /></Suspense>;
@@ -446,7 +504,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         } catch (problem) { return errorMessage(problem); }
       } : undefined} onColumn={(id) => setPanel({ kind: "column", id, at: open.at })} />);
       case "column": return pop(choices.find((choice) => sameColumn(choice.id, open.id))?.name ?? open.id, <ColumnPanel {...shared} id={open.id} onDone={close}
-        onFilter={() => setPanel({ kind: "filter", at: open.at })} />);
+        onFilter={() => setPanel({ kind: "filter", at: open.at })} onAll={forAll(open.id)} />);
       case "summary": {
         const kind = choices.find((choice) => sameColumn(choice.id, open.id))?.kind ?? "text";
         return pop(t("bases.summary", "Summary"), <div className="bv-form"><SummarySelect kind={kind} custom={definition.customSummaries}
@@ -471,7 +529,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           onClick={() => { close(); void changeOrSay({ view: target.view, op: "delete" }, () => onTarget({ ...target, view: Math.max(0, target.view - 1) }), t("bases.viewDeleted", "View “{name}” deleted.", { name: view.name })); }} />}
       </ViewMenu>);
       case "more": return pop(t("bases.options", "Base options"), <div className="bv-menu">
-        {target.base === null && canWrite && canPlan && host.createBaseFile && <MenuItem icon="file" label={t("bases.saveAsBase", "Save as a base")} onClick={() => setPanel({ kind: "save", at: open.at })} />}
+        {opened === null && canWrite && canPlan && host.createBaseFile && <MenuItem icon="file" label={t("bases.saveAsBase", "Save as a base")} onClick={() => setPanel({ kind: "save", at: open.at })} />}
         {host.createBaseFile && canPlan && canWrite && <div data-new-base><MenuItem icon="plus" label={t("bases.newBase", "New base")} onClick={() => setPanel({ kind: "newBase" })} /></div>}
         {mobile && canWrite && <MenuItem icon="tasks" label={t("bases.selectAll", "Select every note here")} onClick={() => { close(); setSelected(new Set(found!.groups.flatMap((group) => group.rows.map((row) => row.path)))); }} />}
         <MenuItem icon="table" label={t("bases.copyTable", "Copy as a table")} onClick={() => { close(); navigator.clipboard.writeText(markdownTable(found!)).then(
@@ -505,9 +563,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           } catch (problem) { return errorMessage(problem); }
         }}>
           {!!object?.type.templates?.length && <label className="bv-line"><span className="bv-faint">{t("objects.startFrom", "Start from")}</span>
-            <select data-new-template defaultValue="" onChange={(event) => { template.current = event.currentTarget.value; }}>
-              <option value="">{t("objects.defaultTemplate", "Default")}</option>
-              {object.type.templates.map((path) => <option key={path} value={path}>{objectName(path)}</option>)}</select></label>}
+            <select data-new-template defaultValue={defaultTemplate(object.type)} onChange={(event) => { template.current = event.currentTarget.value; }}>
+              {templatesOf(object.type).map((path) => <option key={path} value={path}>{objectName(path)}{path === defaultTemplate(object.type) ? ` · ${t("objects.defaultTemplate", "Default")}` : ""}</option>)}</select></label>}
           {facts.length > 0 && <p className="bv-faint">{facts.join(" · ")}</p>}
           {plan.unmet.length > 0 && <p className="bv-faint">{t("bases.unmet", "It will show here once it also meets: {conditions}", { conditions: plan.unmet.map((node) => filterLabel(node, choices)).join("; ") })}</p>}
         </NameForm>, { title: newLabel });

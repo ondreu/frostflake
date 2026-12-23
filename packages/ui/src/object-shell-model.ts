@@ -7,7 +7,7 @@
 // properties through the host and apply the plans through its methods.
 
 import type { Json, NotebookKind, ObjectProperty, ObjectType, TypeChangeMode } from "./host";
-import { objectListName, typeHint } from "./object-props.ts";
+import { objectListName, templatesOf, typeHint } from "./object-props.ts";
 
 type Translate = (key: string, fallback: string, values?: Record<string, string | number>) => string;
 const plain: Translate = (_key, fallback, values) =>
@@ -73,6 +73,18 @@ export function objectsOfType(type: ObjectType, paths: readonly string[]): strin
     && /\.md$/i.test(path) && !/\.excalidraw\.md$/i.test(path) && path !== type.template);
 }
 
+/** What a kind of file is called, and its sign. */
+export function fileKindLabel(kind: FileKind, t: Translate = plain): { label: string; icon: string } {
+  switch (kind) {
+    case "tables": return { label: t("objects.tables", "Tables"), icon: "table" };
+    case "drawings": return { label: t("objects.drawings", "Drawings"), icon: "drawing" };
+    case "canvases": return { label: t("objects.canvases", "Canvases"), icon: "canvas" };
+    case "artifacts": return { label: t("objects.artifacts", "Artifacts"), icon: "artifact" };
+    case "views": return { label: t("objects.views", "Views"), icon: "objects" };
+    case "files": return { label: t("objects.files", "Files"), icon: "file" };
+  }
+}
+
 /**
  * One row per type (name, count, icon), then Tables, Drawings, Canvases,
  * Artifacts, Views and Files. The built-in File type is the Files row (its wrappers are
@@ -92,12 +104,12 @@ export function objectRows(types: readonly ObjectType[], paths: readonly string[
   const files = fileType ? objectsOfType(fileType, visible)
     : visible.filter((path) => fileKindOf(path) === "attachment");
   rows.push(
-    { kind: "files", id: "tables", label: t("objects.tables", "Tables"), icon: "table", count: of("tables").length, paths: of("tables") },
-    { kind: "files", id: "drawings", label: t("objects.drawings", "Drawings"), icon: "drawing", count: of("drawings").length, paths: of("drawings") },
-    { kind: "files", id: "canvases", label: t("objects.canvases", "Canvases"), icon: "canvas", count: of("canvases").length, paths: of("canvases") },
-    { kind: "files", id: "artifacts", label: t("objects.artifacts", "Artifacts"), icon: "artifact", count: of("artifacts").length, paths: of("artifacts") },
-    { kind: "files", id: "views", label: t("objects.views", "Views"), icon: "objects", count: of("views").length, paths: of("views") },
-    { kind: "files", id: "files", label: t("objects.files", "Files"), icon: "file", count: files.length,
+    { kind: "files", id: "tables", ...fileKindLabel("tables", t), count: of("tables").length, paths: of("tables") },
+    { kind: "files", id: "drawings", ...fileKindLabel("drawings", t), count: of("drawings").length, paths: of("drawings") },
+    { kind: "files", id: "canvases", ...fileKindLabel("canvases", t), count: of("canvases").length, paths: of("canvases") },
+    { kind: "files", id: "artifacts", ...fileKindLabel("artifacts", t), count: of("artifacts").length, paths: of("artifacts") },
+    { kind: "files", id: "views", ...fileKindLabel("views", t), count: of("views").length, paths: of("views") },
+    { kind: "files", id: "files", ...fileKindLabel("files", t), count: files.length,
       paths: [...files].sort(byName), ...(fileType ? { type: fileType } : {}) },
   );
   return rows;
@@ -155,8 +167,8 @@ export function newMenuEntries(types: readonly ObjectType[], lastUsed: string | 
   const rank = (type: ObjectType) => type === first ? -2 : APP_TYPES.indexOf(type.name);
   const entries: NewEntry[] = [...usable].sort((a, b) => rank(a) - rank(b)).flatMap((type): NewEntry[] => [
     { kind: "type", type: type.name, icon: type.icon, label: type.name, hint: typeHint(type) },
-    ...(type.templates ?? []).map((template): NewEntry => ({ kind: "type", type: type.name, icon: type.icon, template,
-      label: objectFileTitle(template), hint: t("objects.fromTemplate", "{type}, from your template", { type: type.name }) })),
+    ...templatesOf(type).slice(1).map((template): NewEntry => ({ kind: "type", type: type.name, icon: type.icon, template,
+      label: template === type.template ? t("objects.basicTemplate", "{type}, basic", { type: type.name }) : objectFileTitle(template), hint: t("objects.fromTemplate", "{type}, from your template", { type: type.name }) })),
   ]);
   entries.push(...newFileEntries(extras, t));
   if (extras.types) entries.push({ kind: "newType", label: t("objects.newTypeTitle", "New type"), icon: "plus", hint: t("objects.newTypeHint", "Your own, for example Recipe") });

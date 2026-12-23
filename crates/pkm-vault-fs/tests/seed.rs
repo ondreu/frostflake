@@ -143,6 +143,57 @@ fn every_seeded_note_parses_and_its_links_resolve() {
     }
 }
 
+#[test]
+fn every_page_of_the_guide_reads_and_leads_somewhere() {
+    let fixture = tempfile::tempdir().unwrap();
+    let vault = create_vault(fixture.path());
+    vault.seed_object_notebook(true).unwrap();
+    let files = fixture.path();
+    let mut paths = Vec::new();
+    for folder in fs::read_dir(files).unwrap() {
+        let folder = folder.unwrap().file_name().into_string().unwrap();
+        if folder.starts_with('.') {
+            continue;
+        }
+        for file in fs::read_dir(files.join(&folder)).unwrap() {
+            let name = file.unwrap().file_name().into_string().unwrap();
+            paths.push(format!("{folder}/{name}"));
+        }
+    }
+    // The left panel shows where to start.
+    let pinned = fs::read_to_string(files.join(".frostflake/pinned.json")).unwrap();
+    assert!(pinned.contains("Notes/Start here.md"), "{pinned}");
+    assert!(paths.iter().any(|path| path == "Notes/Start here.md"));
+    for path in &paths {
+        if !path.ends_with(".md") || path.starts_with("Templates/") {
+            continue;
+        }
+        let text = fs::read_to_string(files.join(path)).unwrap();
+        assert!(!text.contains("{{TODAY}}"), "{path}");
+        assert!(pkm_objects::join::values(&text).is_ok(), "{path}");
+        for link in markdown_links(&text.replace("`[[`", "")) {
+            let found = paths
+                .iter()
+                .any(|path| *path == link || *path == format!("{link}.md"));
+            assert!(found, "{path}: {link} leads nowhere");
+        }
+    }
+    let types = vault.object_types().unwrap();
+    let book = types.get("Book").unwrap();
+    assert_eq!(book.templates, ["Templates/Reading notes.md"]);
+    for (base, total) in [("Books", 2), ("People", 2), ("Files", 1), ("Daily", 1)] {
+        let base = format!("Views/{base}.base");
+        let shown = vault.query_base(Some(&base), 0, 0, 0).unwrap();
+        assert_eq!(shown.total, total, "{base}");
+    }
+    let drawing = "Drawings/Garden plan.excalidraw.md";
+    let source = fs::read_to_string(files.join(drawing)).unwrap();
+    let scene = source.split("```json\n").nth(1).unwrap();
+    let scene = scene.split("\n```").next().unwrap();
+    let scene: serde_json::Value = serde_json::from_str(scene).unwrap();
+    assert_eq!(scene["elements"].as_array().unwrap().len(), 6);
+}
+
 fn markdown_links(text: &str) -> Vec<String> {
     let mut links = Vec::new();
     let mut rest = text;

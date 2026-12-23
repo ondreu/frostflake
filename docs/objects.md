@@ -15,8 +15,10 @@ the app.
 
 The vault reads `.frostflake/notebook.json` with `{"version":1,"kind":"objects"}`
 to identify an object notebook. Without the marker it opens as a folder
-notebook. New object notebooks install the marker and definitions with or
-without sample notes. The type's plural names its object folder and the base
+notebook. A new object notebook holds the marker, the definitions, their views
+and the home cards, and no note. The Guide notebook on the welcome screen adds
+pages that show how the app works, with made-up objects and a few files of
+every kind (`crates/pkm-objects/src/guide/`). The type's plural names its object folder and the base
 at `Views/<Plural>.base`. Tables, drawings and canvases go in `Tables/`,
 `Drawings/` and `Canvases/`. Other files go in `Attachments/` with a
 `File` note in `Files/` linking to the attachment. Quick capture creates
@@ -76,7 +78,7 @@ Code: `pkm-objects/src/dates.rs`, `pkm-vault-fs/src/edit_sessions.rs`,
 
 ## Bulk changes
 
-Four changes reach many files at once, with the same preview, apply and undo
+Seven changes reach many files at once, with the same preview, apply and undo
 as a schema change (`pkm-retrieval/src/bulk.rs` plans, the host writes):
 
 | `action` | What it does |
@@ -85,6 +87,9 @@ as a schema change (`pkm-retrieval/src/bulk.rs` plans, the host writes):
 | `split_type` | Makes a new type with the same properties from the objects chosen by `paths`, `tag`, `property` and value, or `folder` |
 | `merge_types` | Objects of `from` become objects of `into`. `mapping` says where each property goes, `add` which are added to `into`; the rest stays in the notes. The template of `from` stays as a further template |
 | `merge_objects` | The text of `other` goes under the text of `keep`, lists are joined, links lead to `keep`, and `other` goes to the trash. Every property that differs is listed until `choices` says `keep` or `other` |
+| `rename_property` | The property `key` is called `to` in every note, template, type and saved view, and in the property registry. The change is refused when any note, template or type already has a property called `to` |
+| `change_kind` | The property holds another kind in the whole vault. A value that reads the same as the new kind is written that way; one that does not fit stays as it is written and is named in the preview |
+| `default_template` | Another template of `type` is the one a new object starts from. The type's own template stays the definition |
 
 - The preview names every file with its revision and exact edits, and whatever
   a person should know (`notices`). Nothing is written until it is applied by

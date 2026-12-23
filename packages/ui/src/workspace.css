@@ -611,8 +611,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .quiet-welcome .welcome-card :is(h1, h2) { margin: 0; font-size: var(--type-subheading); line-height: 1.25; }
 .welcome-back { justify-self: start; padding-inline-start: 0; }
 .welcome-back .icon { transform: rotate(180deg); }
-.quiet-welcome label.welcome-starter { display: flex; flex-direction: row; align-items: center; gap: var(--space-3); min-height: 44px; }
-.quiet-welcome .welcome-starter input { flex: none; width: 18px; height: 18px; min-height: 0; padding: 0; accent-color: var(--color-accent-ink); }
 @media (prefers-reduced-motion: reduce) { .welcome-snow { display: none; } .welcome-home, .quiet-welcome .welcome-card { animation: none; } }
 :root[data-motion="reduce"] .welcome-snow { display: none; }
 .vault-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }

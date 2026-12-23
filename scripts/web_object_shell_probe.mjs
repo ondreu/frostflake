@@ -17,6 +17,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
+import { exampleNotebook } from "./example_notes.mjs";
 import { openCreate, openPhoneSettings, openScreen, toDock } from "./web_phone.mjs";
 import { fileURLToPath } from "node:url";
 
@@ -76,11 +77,10 @@ async function open(context, kind, files) {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${origin}/?store=${kind}`);
   await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 30_000 });
-  await page.evaluate(async ({ files, objects, day }) => {
+  await page.evaluate(async (plan) => {
     const encoder = new TextEncoder();
-    const plan = objects ? await window.pkmSpike.core.seedPlan(day, true, true) : [];
-    for (const file of [...plan, ...files]) await window.pkmSpike.store.put(file.path, encoder.encode(file.source));
-  }, { files: files.extra, objects: files.objects, day: today });
+    for (const file of plan) await window.pkmSpike.store.put(file.path, encoder.encode(file.source));
+  }, [...files.objects ? await exampleNotebook(page, today) : [], ...files.extra]);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 30_000 });
   return { page, errors };
@@ -179,12 +179,12 @@ async function objectNotebook(browser, kind, viewport, theme) {
       await page.locator(".phone-doc .phone-pill").getByRole("button", { name: "Back" }).click();
       await page.getByRole("navigation", { name: "Objects" }).locator('[data-object-row="type:Task"]').waitFor();
     }
-    // A file kind lists its files in the panel, with a way back.
+    // A kind of file opens its list like a type does.
     await showObjects(page, phone);
     await page.locator('details[data-fold="files"] > summary').click();
     await page.getByRole("navigation", { name: "Objects" }).locator('[data-object-row="views"]').click();
-    await page.getByRole("navigation", { name: "Objects" }).locator('button[data-open-path="Views/Tasks.base"]').waitFor();
-    await page.getByRole("navigation", { name: "Objects" }).getByRole("button", { name: "All objects" }).click();
+    await page.locator('.base-view [data-path="Views/Tasks.base"]').first().waitFor();
+    await showObjects(page, phone);
 
     // 2. New is a list of types, each with a line about it: create a Task.
     const before = new Set(await taskPaths());

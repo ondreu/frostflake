@@ -54,8 +54,15 @@ export function withoutCreated(plan: BulkPlan): number {
 
 const LISTED = 5;
 
+/** A value as the notes hold it, short enough for a sentence. */
+function plainValue(json: string | undefined): string {
+  let text = json ?? "";
+  try { const value: unknown = JSON.parse(text); text = Array.isArray(value) ? value.join(", ") : typeof value === "object" ? text : String(value); } catch { /* shown as it is */ }
+  return text.length > 24 ? `${text.slice(0, 24)}…` : text;
+}
+
 /** What a person should know before agreeing, in plain sentences. */
-export function noticeSentences(plan: BulkPlan, from: string, t: Translate): string[] {
+export function noticeSentences(plan: BulkPlan, from: string, t: Translate, action?: BulkChange["action"]): string[] {
   const by = new Map<string, { path?: string; name?: string }[]>();
   for (const notice of plan.notices) by.set(notice.code, [...(by.get(notice.code) ?? []), notice]);
   const list = (items: string[]) => {
@@ -68,9 +75,15 @@ export function noticeSentences(plan: BulkPlan, from: string, t: Translate): str
   if (by.has("only_in_notes")) said.push(t("bulk.onlyInNotes", "Stays written in the notes only: {names}.", { names: names("only_in_notes", propertyLabel) }));
   const renamed = by.get("renamed") ?? [];
   if (renamed.length) said.push(t("bulk.renamed", "Another object has the same name, so these get a new one: {names}.", { names: list(renamed.map((notice) => `${objectName(notice.path ?? "")} → ${notice.name ?? ""}`)) }));
-  if (by.has("value_kept")) said.push(t("bulk.valueKept", "A value does not fit its new property and stays under its old name in: {names}.", { names: paths("value_kept") }));
+  if (by.has("value_kept")) said.push(action === "change_kind"
+    ? t("bulk.valueUnfit", "These do not fit and stay as they are written: {names}.", { names: list(by.get("value_kept")!.map((notice) => `${objectName(notice.path ?? "")} (${plainValue(notice.name)})`)) })
+    : t("bulk.valueKept", "A value does not fit its new property and stays under its old name in: {names}.", { names: paths("value_kept") }));
+  if (by.has("preset_cleared")) said.push(t("bulk.presetCleared", "What new objects start with does not fit and is emptied in: {names}.", { names: paths("preset_cleared") }));
+  if (by.has("choices_removed")) said.push(t("bulk.choicesRemoved", "The list of options goes, because only text can have one: {names}.", { names: paths("choices_removed") }));
+  if (by.has("view_compares")) said.push(t("bulk.viewCompares", "These lists filter by {from} and may show something else: {names}.", { from, names: paths("view_compares") }));
+  if (by.has("view_not_changed")) said.push(t("bulk.viewNotChanged", "These lists are written in a way that cannot be changed safely and still ask for {from}: {names}.", { from, names: paths("view_not_changed") }));
   if (by.has("links_stay")) said.push(t("bulk.linksStay", "These properties still link to {from} only: {names}.", { from, names: names("links_stay") }));
-  if (by.has("view_in_note")) said.push(t("bulk.viewInNote", "A view written in these notes asks for {from} and has to be changed by hand: {names}.", { from, names: paths("view_in_note") }));
+  if (by.has("view_in_note")) said.push(action === "change_kind" ? t("bulk.viewInNoteCheck", "A view written in these notes uses {from}. Check it: {names}.", { from, names: paths("view_in_note") }) : t("bulk.viewInNote", "A view written in these notes asks for {from} and has to be changed by hand: {names}.", { from, names: paths("view_in_note") }));
   if (by.has("same_heading")) said.push(t("bulk.sameHeading", "Both have the heading {names}. A link to it will open the first one.", { names: names("same_heading") }));
   if (by.has("not_read")) said.push(t("bulk.notRead", "Could not be read as text and is left alone: {names}.", { names: paths("not_read") }));
   return said;
@@ -97,6 +110,12 @@ export function bulkProblem(error: unknown, t: Translate): string {
     case "open_code_block": return t("bulk.openCode", "A code block in “{name}” has no end, so the texts cannot be joined. Close it first. Nothing was changed.", { name });
     case "link_problems": return t("bulk.linkProblem", "A link in “{name}” cannot be redirected safely. Nothing was changed.", { name });
     case "property_kind_conflict": return t("bulk.kindConflict", "The property {name} already means something else in this notebook. Rename that one first. Nothing was changed.", { name: propertyLabel(failure.related_path ?? "") });
+    case "property_exists": return t("bulk.propertyExists", "“{name}” already has a property of that name. Choose another name. Nothing was changed.", { name });
+    case "reserved_property": case "automatic_property": return t("bulk.fixedProperty", "Frostflake uses {name} itself, so it stays as it is. Nothing was changed.", { name: propertyLabel(failure.related_path ?? "") });
+    case "unknown_property": return t("bulk.unknownProperty", "No note has the property {name} any more. Nothing was changed.", { name: propertyLabel(failure.related_path ?? "") });
+    case "invalid_property_key": return t("objects.keyChars", "Use letters, numbers, spaces, - or _ in a property name.");
+    case "missing_link_target": return t("bulk.linkTarget", "Choose the type it links to.");
+    case "missing_template": return t("bulk.templateGone", "This template is not there any more. Nothing was changed.");
     default: return operationProblem(error, t);
   }
 }

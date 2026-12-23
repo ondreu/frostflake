@@ -1,7 +1,7 @@
 // What is selected in the grid, as a spreadsheet does it: one active cell that
 // stays while Shift or a drag moves the other corner, whole columns and rows,
 // and further blocks added with Ctrl. No React here, so `node --test` runs it.
-import { inRange, normalizeRange, rangeCells, usedBounds, type Bounds, type GridRange, type Position } from "./grid-parity.ts";
+import { inRange, jumpEdge, jumpFocus, moveFocus, normalizeRange, rangeCells, usedBounds, type Bounds, type GridRange, type Position } from "./grid-parity.ts";
 
 export type SelectionKind = "cells" | "columns" | "rows" | "all";
 export type GridSelection = {
@@ -92,4 +92,23 @@ export function totalPlan(rows: string[][], selection: GridSelection): TotalPlan
     if (across) offer.column += 1; else offer.row += 1;
   }
   return { ranges, offer };
+}
+
+/** Where a key leads from `at`: one cell, to the end of the filled ones with Ctrl, or a page. `limit` is how far it may go. */
+export function travelCells(rows: string[][], at: Position, key: string, { shift, ctrl, page }: { shift: boolean; ctrl: boolean; page: number }, limit: Bounds): Position | null {
+  if (ctrl && (key === "Home" || key === "End")) return jumpFocus(key, usedBounds(rows));
+  if (key === "End") return { row: at.row, column: usedBounds(rows).columns - 1 };
+  if (key === "PageUp" || key === "PageDown") {
+    return { row: Math.max(0, Math.min(limit.rows - 1, at.row + Math.max(1, page) * (key === "PageUp" ? -1 : 1))), column: at.column };
+  }
+  return (ctrl ? jumpEdge(rows, at, key) : null) ?? moveFocus(at, key, { shift }, limit);
+}
+
+/** What is pasted, repeated over a larger selection that it fits into a whole number of times. */
+export function tilePasted(pasted: string[][], block: GridRange): string[][] {
+  const [rows, columns] = [block.bottom - block.top + 1, block.right - block.left + 1];
+  const width = pasted[0]?.length ?? 0;
+  if (!width || pasted.some((line) => line.length !== width) || rows % pasted.length || columns % width
+    || (rows === pasted.length && columns === width)) return pasted;
+  return Array.from({ length: rows }, (_, row) => Array.from({ length: columns }, (_, column) => pasted[row % pasted.length][column % width]));
 }

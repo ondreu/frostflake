@@ -16,6 +16,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { exampleNotebook } from "./example_notes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dist = join(root, "apps/web/dist");
@@ -75,7 +76,7 @@ async function run(browser, kind) {
       for (const file of plan) await window.pkmSpike.store.put(file.path, new TextEncoder().encode(file.source));
       for (const file of extra) await window.pkmSpike.store.put(file.path, new Uint8Array(file.bytes));
       void day;
-    }, { plan: await page.evaluate((day) => window.pkmSpike.core.seedPlan(day, true, true), today), extra, day: today });
+    }, { plan: await exampleNotebook(page, today), extra, day: today });
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 30_000 });
     const stored = await page.evaluate(() => window.pkmSpike.store.list());
@@ -108,6 +109,9 @@ async function run(browser, kind) {
       await page.screenshot({ path: join(shots, `${kind}-${opened.length}-${label.replace(/[^\w.-]+/g, "_")}.png`) });
     };
 
+    // A type with important properties starts as a table, any other as cards.
+    const view = "table.bv-table, .bv-cards";
+
     // 1. Every object type opens its base view; its rows open the objects.
     const typeRows = await nav.locator("[data-object-row^='type:']").evaluateAll((items) => items.map((item) => item.dataset.objectRow));
     for (const row of typeRows) {
@@ -115,7 +119,7 @@ async function run(browser, kind) {
       // A type without an object yet waits in a fold.
       if (!await target.isVisible()) await nav.locator('details[data-fold]', { has: page.locator(`[data-object-row="${row}"]`) }).locator("summary").click();
       await target.click();
-      await check(`type ${row}`, "table.bv-table");
+      await check(`type ${row}`, view);
       await page.waitForFunction(() => document.querySelectorAll("button.base-open").length > 0, null, { timeout: 5000 }).catch(() => undefined);
       const titles = page.locator("button.base-open");
       if (await titles.count()) {
@@ -124,27 +128,30 @@ async function run(browser, kind) {
       }
     }
 
-    // 2. Tables, drawings, canvases and Views drill into a file list. The
+    // 2. Tables, drawings, canvases and Views open a list in the main area. The
     // built-in File type is the Files row: it opens the File base view, whose
     // rows are the File wrappers around binary attachments.
     for (const kindRow of ["tables", "drawings", "canvases", "views"]) {
       const kindTarget = nav.locator(`[data-object-row="${kindRow}"]`);
       if (!await kindTarget.isVisible()) await nav.locator('details[data-fold]', { has: page.locator(`[data-object-row="${kindRow}"]`) }).locator("summary").click();
       await nav.locator(`[data-object-row="${kindRow}"]`).click();
-      try { await nav.locator("button[data-open-path]").first().waitFor({ timeout: 6000 }); }
-      catch { throw new Error(`${kind} ${kindRow}: no rows; nav="${(await nav.innerText()).slice(0, 600)}"`); }
-      const paths = await nav.locator("button[data-open-path]").evaluateAll((items) => items.map((item) => item.dataset.openPath));
+      const names = page.locator(".base-view button.base-open");
+      await check(kindRow, view);
+      try { await names.first().waitFor({ timeout: 6000 }); }
+      catch { throw new Error(`${kind} ${kindRow}: no rows; body="${(await page.locator("body").innerText()).slice(0, 600)}"`); }
+      const paths = await names.evaluateAll((items) => items.map((item) => item.getAttribute("title")));
       assert.ok(paths.length > 0, `${kind} ${kindRow}: files listed`);
       for (const path of paths) {
-        await nav.locator(`button[data-open-path="${path}"]`).click();
-        await check(`${kindRow} ${path}`, kindRow === "views" ? "table.bv-table" : ".doc-scroll, .note-header");
+        await page.locator(`.base-view button.base-open[title="${path}"]`).click();
+        await check(`${kindRow} ${path}`, kindRow === "views" ? view : ".doc-scroll, .note-header");
+        await nav.locator(`[data-object-row="${kindRow}"]`).click();
+        await names.first().waitFor({ timeout: 6000 });
       }
-      await nav.getByRole("button", { name: "All objects" }).click();
     }
     await nav.locator('[data-object-row="files"]').click();
-    await check("files base", "table.bv-table");
-    await page.locator('tr[data-path="Files/pixel.png.md"] button.base-open').first().waitFor({ timeout: 8000 });
-    const wrappers = await page.locator('tr[data-path^="Files/"] button.base-open').evaluateAll((items) => items.map((item) => item.getAttribute("title")));
+    await check("files base", view);
+    await page.locator('[data-path="Files/pixel.png.md"] button.base-open').first().waitFor({ timeout: 8000 });
+    const wrappers = await page.locator('[data-path^="Files/"] button.base-open').evaluateAll((items) => items.map((item) => item.getAttribute("title")));
     assert.ok(wrappers.length >= 2, `${kind}: expected both File wrappers in the Files base, got ${JSON.stringify(wrappers)}`);
     for (const wrapper of wrappers) {
       await page.locator(`button.base-open[title="${wrapper}"]`).click();

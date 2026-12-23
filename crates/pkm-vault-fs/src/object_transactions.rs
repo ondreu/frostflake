@@ -863,7 +863,14 @@ impl Vault {
         };
         let merges_objects = matches!(change, BulkChange::MergeObjects { .. });
         let vault = BulkVault {
-            canvases: if matches!(change, BulkChange::AddDates { .. }) {
+            // These leave every file where it is.
+            canvases: if matches!(
+                change,
+                BulkChange::AddDates { .. }
+                    | BulkChange::RenameProperty { .. }
+                    | BulkChange::ChangeKind { .. }
+                    | BulkChange::DefaultTemplate { .. }
+            ) {
                 Vec::new()
             } else {
                 read(".canvas")?

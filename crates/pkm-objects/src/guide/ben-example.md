@@ -1,0 +1,12 @@
+---
+type: Person
+organization: Example Studio
+roles: [Gardener, Writer]
+met:
+active: true
+created:
+updated:
+---
+# Ben Example
+
+A made-up person who wrote [[Books/The Slow Garden]].

@@ -428,3 +428,69 @@ fn starting_over_with_another_type_keeps_the_dates_of_the_object() {
     assert!(text.contains("\r\nupdated:\r\n"), "{text}");
     assert!(!text.contains("mood"), "{text}");
 }
+
+#[test]
+fn a_type_with_nothing_for_a_column_starts_as_cards() {
+    let set = pkm_objects::object_notebook_types();
+    let first = |name: &str| {
+        let base = pkm_objects::plan_type_base(set.get(name).unwrap());
+        base.lines()
+            .find_map(|line| line.strip_prefix("  - type: ").map(str::to_owned))
+            .unwrap()
+    };
+    // Daily has only the dates the app keeps; a Book has an author.
+    assert_eq!(first("Daily"), "cards");
+    assert_eq!(first("File"), "cards");
+    assert_eq!(first("Book"), "table");
+    let mut tagged = set.get("Daily").unwrap().clone();
+    tagged.properties.push(pkm_objects::Property {
+        key: "tags".into(),
+        kind: pkm_objects::PropertyKind::List,
+        ..Default::default()
+    });
+    assert!(pkm_objects::plan_type_base(&tagged).contains("  - type: cards\n"));
+}
+
+#[test]
+fn a_new_notebook_has_no_pages_and_the_guide_has_every_kind() {
+    let paths = |guide| -> Vec<String> {
+        pkm_objects::seed::object_seed_plan("2026-12-22", guide)
+            .into_iter()
+            .map(|file| file.path)
+            .collect()
+    };
+    for path in paths(false) {
+        assert!(
+            path.starts_with('.') || path.starts_with("Templates/") || path.starts_with("Views/"),
+            "{path} is a page in a new notebook"
+        );
+    }
+    let guide = paths(true);
+    let mut kinds: Vec<&str> = guide
+        .iter()
+        .filter(|path| !path.starts_with('.'))
+        .filter_map(|path| path.split_once('/').map(|(folder, _)| folder))
+        .collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    let wanted = [
+        "Artifacts",
+        "Attachments",
+        "Books",
+        "Canvases",
+        "Daily",
+        "Drawings",
+        "Files",
+        "Ideas",
+        "Inbox",
+        "Meetings",
+        "Notes",
+        "People",
+        "Projects",
+        "Tables",
+        "Tasks",
+        "Templates",
+        "Views",
+    ];
+    assert_eq!(kinds, wanted);
+}

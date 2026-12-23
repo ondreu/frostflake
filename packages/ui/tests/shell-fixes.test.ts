@@ -49,9 +49,9 @@ test("the editable title commits on Enter or blur and cancels on Escape", () => 
   assert.match(editor, /withDrawingSaved\(path,[\s\S]*?host\.moveNote!\(path, [^\n]*\.revision, target\)/);
 });
 
-test("welcome presents two choices without button hints", () => {
+test("welcome presents three choices without button hints: a new notebook, a folder and the Guide", () => {
   const view = source("welcome.tsx");
-  assert.equal((view.match(/<WelcomeChoice\b/g) ?? []).length, 2);
+  assert.equal((view.match(/<WelcomeChoice\b/g) ?? []).length, 3);
   assert.doesNotMatch(view, /welcome-hint|welcome.slogan|WELCOME_COPY.footer/);
 });
 
@@ -75,4 +75,27 @@ test("PDF and audio share the in-app attachment renderer", () => {
 test("desktop object-notebook harness retries WebKit's shader-cache cleanup", () => {
   const harness = readFileSync(new URL("../../../apps/desktop/src-tauri/tests/object-notebook.mjs", import.meta.url), "utf8");
   assert.match(harness, /rm\(workspace, \{[^}]*maxRetries: [1-9]/, "WebKit can still be writing its shader cache when the session closes");
+});
+
+test("a list of files is a place Back returns to", async () => {
+  const { navigateTab, historyTarget } = await import("../src/workspace-navigation.ts");
+  const file = (path: string) => ({ id: `file:${path}`, path, label: path, icon: "file" as const });
+  const list = (files: "canvases" | "tables") => ({ id: `files:${files}`, files, label: files, icon: "table" as const });
+  const inbox = { id: "inbox", label: "Inbox", icon: "inbox" as const };
+  let workspace = navigateTab({ tabs: [inbox, file("A.md")], active: "file:A.md" }, list("canvases"));
+  assert.deepEqual(workspace.tabs.map((tab) => tab.id), ["inbox", "files:canvases"], "the list opens in the tab, not in the Inbox beside it");
+  workspace = navigateTab(workspace, file("Map.canvas"));
+  assert.equal(historyTarget(workspace.tabs[1], -1)?.files, "canvases");
+  workspace = navigateTab(workspace, historyTarget(workspace.tabs[1], -1)!, 1);
+  assert.equal(workspace.tabs[1].files, "canvases");
+  assert.equal(historyTarget(workspace.tabs[1], -1)?.path, "A.md");
+  // One list after another: each is its own step.
+  workspace = navigateTab(workspace, list("tables"));
+  assert.equal(historyTarget(workspace.tabs[1], -1)?.files, "canvases");
+  // The same list again, in another view, is no new step.
+  workspace = navigateTab(workspace, { ...list("tables"), baseView: 1 });
+  assert.equal(historyTarget(workspace.tabs[1], -1)?.files, "canvases");
+  assert.equal(workspace.tabs[1].baseView, 1);
+  // From a start page with no place of its own, an open list is shown instead of opened twice.
+  assert.equal(navigateTab({ tabs: [inbox, list("tables")], active: "inbox" }, list("tables")).active, "files:tables");
 });
