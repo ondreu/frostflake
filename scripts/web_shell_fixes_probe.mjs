@@ -369,7 +369,7 @@ Tasks: ${await tasks.innerText()}`);
           const paths = await page.evaluate(() => window.pkmSpike.store.list());
           const wrapper = paths.includes("Moved PDF wrapper.md") ? "Moved PDF wrapper" : "PDF Wrapper";
           await chooseFile(page, wrapper, `${wrapper}.md`);
-          const canvas = page.locator(".file-object-preview canvas");
+          const canvas = page.locator(".file-object-preview canvas[data-pdf-page]"); // drawn, not only there
           await canvas.waitFor();
           assert.equal(await canvas.evaluate((surface) => surface.getContext("2d").getImageData(40, 60, 1, 1).data[0]), 0);
           await chooseFile(page, "Audio Wrapper", "Audio Wrapper.md");
