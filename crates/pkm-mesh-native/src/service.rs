@@ -608,7 +608,7 @@ impl MeshService {
         if let Some((socket, to)) = &self.announce {
             let tag = discovery::tag(&self.vault_id, discovery::hour_now());
             let datagram = discovery::encode(self.instance, &tag, self.listening.port());
-            if let Err(error) = socket.send_to(&datagram, to) {
+            if let Err(error) = discovery::send(socket, &datagram, *to) {
                 self.log(&format!("announce failed: {error}"));
             }
         }
