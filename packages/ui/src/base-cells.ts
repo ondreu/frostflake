@@ -3,11 +3,29 @@
 import { cellText, isBlank, kindOfValue, type ValueKind } from "./base-model.ts";
 import type { Json, PropertyEdit } from "./host";
 
-/** A value as text that reads back as the same value: links keep their brackets, dates their digits. */
-export function copyText(value: Json | undefined): string {
+/**
+ * A value as text that a property of this kind reads back as the same value: links keep their brackets, dates their
+ * digits. A list is its entries between commas; one that would not come back so, as with a comma in an entry, is JSON.
+ */
+export function copyText(value: Json | undefined, kind: ValueKind): string {
   if (isBlank(value)) return "";
-  if (Array.isArray(value)) return value.map(copyText).join(", ");
+  const list = Array.isArray(value) ? value : kind === "list" && typeof value === "string" ? [value] : null;
+  if (list) {
+    const text = list.map((entry) => typeof entry === "string" ? entry : JSON.stringify(entry)).join(", ");
+    // A table cell takes `\\|` for `|`, so neither form holds one.
+    if (!text.includes("\\|") && JSON.stringify(cellValue(kind, text)) === JSON.stringify(list)) return text;
+    return JSON.stringify(list).replaceAll("|", "\\u007c").replace(/^\[\[/, "[ [");
+  }
   return typeof value === "string" ? value : cellText(value);
+}
+
+/** A list as `copyText` writes it when commas are not enough; `[[` begins a link. */
+function jsonList(text: string): Json[] | undefined {
+  if (!/^\[(?!\[)/.test(text)) return undefined;
+  try {
+    const list = JSON.parse(text) as Json;
+    return Array.isArray(list) ? list : undefined;
+  } catch { return undefined; }
 }
 
 /** Entries between commas; one inside `[[ ]]` belongs to the link. */
@@ -38,15 +56,15 @@ export function cellValue(kind: ValueKind, text: string): Json | undefined {
       return Number.isFinite(number) ? number : undefined;
     }
     case "checkbox": return YES.test(plain) ? true : NO.test(plain) ? false : undefined;
-    case "date": return dayFrom(plain.slice(0, /^\d{4}-\d{2}-\d{2}[T ]\d/.test(plain) ? 10 : undefined)) ?? undefined;
+    case "date": return dayFrom(plain) ?? undefined;
     case "datetime": {
       const at = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2})?(.*))?$/.exec(plain);
       const day = at ? dayFrom(at[1]) : dayFrom(plain);
       return day ? at?.[2] ? `${day}T${at[2]}${at[3] ?? ":00"}${at[4] ?? ""}` : day : undefined;
     }
-    case "list": return entries(plain);
-    case "tags": return entries(plain).map((item) => item.replace(/^#/, "")).filter(Boolean);
-    case "link": return plain.includes("[[") ? entries(plain).length > 1 ? entries(plain) : plain : `[[${plain}]]`;
+    case "list": return jsonList(plain) ?? entries(plain);
+    case "tags": return jsonList(plain) ?? entries(plain).map((item) => item.replace(/^#/, "")).filter(Boolean);
+    case "link": return jsonList(plain) ?? (plain.includes("[[") ? entries(plain).length > 1 ? entries(plain) : plain : `[[${plain}]]`);
     case "file": return undefined;
     default: return text;
   }
@@ -69,8 +87,8 @@ export function noteEdits(cells: CellEdit[]): { path: string; edit: PropertyEdit
   });
 }
 
-/** Whether a value copied from one property may go to another as it is: not read from its text again. */
-export const keepsValue = (value: Json, kind: ValueKind): boolean => {
+/** Whether a value copied from one property, of the kind `from`, may go to another as it is: not read from its text again. */
+export const keepsValue = (value: Json, kind: ValueKind, from?: ValueKind): boolean => {
   const own = kindOfValue(value);
-  return own === kind || (own === "list" && (kind === "tags" || kind === "list"));
+  return own === kind || (own === "list" && (kind === "tags" || kind === "list" || kind === from));
 };

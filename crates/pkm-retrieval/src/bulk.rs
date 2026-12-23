@@ -748,11 +748,9 @@ impl<'a> Planner<'a> {
         if holding.is_empty() && known.is_none() && !declared(key) {
             return Err(at("unknown_property", key));
         }
-        // Two properties never become one without anybody being asked.
-        if let Some((path, _, _)) = holding
-            .iter()
-            .find(|(_, source, _)| join::values(source).is_ok_and(|values| values.contains_key(to)))
-        {
+        // Two properties never become one without anybody being asked, also
+        // when no note has both. Templates, and so types, are among the notes.
+        if let Some((path, _, _)) = self.holding(to)?.first() {
             return Err(at("property_exists", path));
         }
         let target = self.registered(to)?;

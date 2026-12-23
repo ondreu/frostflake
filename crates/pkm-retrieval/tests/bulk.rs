@@ -592,6 +592,38 @@ fn a_rename_that_would_lose_or_mix_values_is_refused() {
 }
 
 #[test]
+fn a_rename_to_a_name_in_use_elsewhere_is_refused() {
+    let change = rename("author", "by");
+    let held = |path: &'static str, source: &'static str| {
+        let vault = vault(&[("A.md", "---\nauthor: a\n---\n"), (path, source)]);
+        refused(&vault, &change)
+    };
+    let exists = |path: &str| ("property_exists", Some(path.to_owned()));
+    assert_eq!(held("B.md", "---\nby: b\n---\n"), exists("B.md"));
+    assert_eq!(held("B.md", "---\nby:\n---\n"), exists("B.md"));
+    // The definition of a type, and a further template of one.
+    assert_eq!(
+        held(
+            "Templates/Song.md",
+            "---\ntype: Song\nby:\nfrostflake:\n  plural: Songs\n---\n"
+        ),
+        exists("Templates/Song.md")
+    );
+    assert_eq!(
+        held(
+            "Templates/Novel.md",
+            "---\ntype: Book\nby:\nfrostflake:\n  template: true\n---\n"
+        ),
+        exists("Templates/Novel.md")
+    );
+    // Nobody can tell what a note holds that cannot be read.
+    assert_eq!(
+        held("B.md", "---\nby: [\n---\n"),
+        ("unreadable_note", Some("B.md".into()))
+    );
+}
+
+#[test]
 fn values_follow_the_new_kind_or_stay_and_are_named() {
     let notes = [
         ("A.md", "---\npages: \"412\" # thick\n---\nx\n"),

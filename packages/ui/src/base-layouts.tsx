@@ -158,17 +158,17 @@ export function TableLayout(props: LayoutProps) {
   const summary = (id: string) => result.summaries.find((item) => sameColumn(item.column, id));
   // The rows as they stand on the screen, one under another over all open groups.
   const lines = useMemo(() => result.groups.flatMap((group) => (isFolded(group.key) ? [] : group.rows)), [result, isFolded]);
-  const texts = useMemo(() => lines.map((row) => row.cells.map((value, index) => index === nameAt ? rowTitle(row) : escapeCell(copyText(value)))), [lines, nameAt]);
+  const texts = useMemo(() => lines.map((row) => row.cells.map((value, index) => index === nameAt ? rowTitle(row) : escapeCell(copyText(value, kinds[index])))), [lines, nameAt, kinds.join()]);
   const starts = result.groups.map((_, index) => result.groups.slice(0, index).reduce((sum, group) => sum + (isFolded(group.key) ? 0 : group.rows.length), 0));
   /** What was copied here, by its text: it goes back as the value it was, not read from text again. */
-  const kept = useRef(new Map<string, Json>());
+  const kept = useRef(new Map<string, { value: Json; from: ValueKind }>());
   const table = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ place: { row: number; column: number }; at: MenuPoint } | null>(null);
   const keep = (range: { top: number; bottom: number; left: number; right: number }) => {
     kept.current = new Map();
     for (let row = range.top; row <= range.bottom; row += 1) for (let column = range.left; column <= range.right; column += 1) {
       const value = lines[row]?.cells[column];
-      if (column !== nameAt && !isBlank(value)) kept.current.set(copyText(value), value!);
+      if (column !== nameAt && !isBlank(value)) kept.current.set(copyText(value, kinds[column]), { value: value!, from: kinds[column] });
     }
   };
   const picked = useCellSelection({ rows: texts, columns: result.columns.length, canWrite: canWrite && !!props.onCells, tells: true, order: `${lines.map((row) => row.path).join("\n")}\n${result.columns.map((column) => column.id).join("\n")}`,
@@ -187,7 +187,7 @@ export function TableLayout(props: LayoutProps) {
         if (!key || !canEdit(row, column.id, now)) { if (act !== "clear" || !isBlank(now)) fixed.push(column.name); continue; }
         const text = unescapeCell(stored);
         const own = kept.current.get(text);
-        const value = own !== undefined && act !== "clear" && keepsValue(own, kinds[at.column]) ? own : cellValue(kinds[at.column], text);
+        const value = own && act !== "clear" && keepsValue(own.value, kinds[at.column], own.from) ? own.value : cellValue(kinds[at.column], text);
         if (value === undefined) { unread.push(column.name); continue; }
         if (JSON.stringify(isBlank(value) ? null : value) !== JSON.stringify(isBlank(now) ? null : now)) edits.push({ path: row.path, key, value });
       }

@@ -49,6 +49,11 @@ const files = [
   { path: "Notes/Tables.md", source: page0 },
   { path: "Books/Elm.md", source: "---\ntype: Book\nstatus: To read\nrating: 1\n---\n# Elm\n\nBeside it:\n\n![[Shelf.base]]\n\nEnd.\n" },
   { path: "Tables/Stock.csv", source: sheet },
+  { path: "Lists/A.md", source: "---\npeople:\n  - Smith, J\n---\n" },
+  { path: "Lists/B.md", source: "---\npeople:\n  - Smith\n  - J\n---\n" },
+  { path: "Lists/C.md", source: "---\npeople:\n  - x\n---\n" },
+  { path: "Lists/D.md", source: "---\npeople:\n  - y\n---\n" },
+  { path: "Views/Lists.base", source: "views:\n  - type: table\n    name: Lists\n    filters: 'file.folder == \"Lists\"'\n    order:\n      - file.name\n      - people\n    sort:\n      - property: file.name\n        direction: ASC\n" },
   { path: "Canvases/Map.canvas", source: JSON.stringify({ nodes: [{ id: "a", type: "text", text: "# Beds", x: 0, y: 0, width: 240, height: 120 }, { id: "b", type: "text", text: "Path", x: 340, y: 60, width: 200, height: 100, color: "4" }], edges: [{ id: "e", fromNode: "a", toNode: "b" }] }) },
 ];
 
@@ -418,6 +423,17 @@ async function walk(browser, view) {
       await shot("base-in-note");
       await toast.locator("[data-undo]").click();
       await until("Undo in the note and beside it", async () => JSON.stringify(await snapshot()) === JSON.stringify(rest));
+
+      // 7. A comma in a list entry stays in it, also beside the two entries it reads like.
+      await openRow("views");
+      await page.locator('.base-view [data-path="Views/Lists.base"]').getByText("Lists", { exact: true }).first().click();
+      const people = (title) => page.locator(`.bv-table tr[data-path="Lists/${title}.md"] [data-column-cell="people"]`);
+      await select(people("A"), people("B"));
+      await page.keyboard.press("Control+c");
+      await page.locator(".cell-tools", { hasText: /Copied/ }).waitFor();
+      await select(people("C"), people("D"));
+      await page.keyboard.press("Control+v");
+      await until("the two lists", async () => (await text("Lists/C.md")).includes('\npeople: ["Smith, J"]\n') && (await text("Lists/D.md")).includes("\npeople: [Smith, J]\n"));
     }
     assert.deepEqual(errors, [], `${label}: no errors`);
     console.log(`${label}: passed`);
