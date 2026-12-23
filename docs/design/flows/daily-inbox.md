@@ -277,10 +277,10 @@ existing template surfaces.
    already does) and then opens today. No note is created before the
    choice. On a read-only-vault open the notice still shows (reading
    is allowed); creating still refuses with `read_only`.
-2. **Moving between days.** Previous/Today/Next stay. Added: a date
-   field in the Daily header ("Open a day…", a `YYYY-MM-DD` input with
-   Go) that opens that exact day — one step, no manufactured
-   intermediates beyond the target day itself. Opening the Daily view
+2. **Moving between days.** The strip of days with its arrows, and
+   Today. The typed date ("Open a day…") was removed on 2026-12-23: the
+   head is one low line, and a far day opens from search or the Explorer.
+   Opening the Daily view
    by any shortcut (sidebar, dock) always lands on today (unchanged
    behaviour, now also after midnight rollover: `useToday` already
    updates the day label; the view follows it when the user presses

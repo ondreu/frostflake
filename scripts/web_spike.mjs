@@ -2862,7 +2862,7 @@ async function daily(kind, url) {
     const editor = page.locator(`.daily-editor[data-date="${today.iso}"]`);
     await editor.waitFor();
     assert.equal(await editor.locator("h1").textContent(), today.label);
-    assert.equal(await page.locator(".daily-top .dsub").textContent(), today.label);
+    assert.equal(await page.locator(".daily-editor h1").first().textContent(), today.label);
     assert.equal(await row.getAttribute("aria-current"), "true");
     const card = page.locator('.ctx-card[aria-label="Daily note"]');
     await card.waitFor();
@@ -2889,7 +2889,7 @@ async function daily(kind, url) {
     const nav = page.getByRole("group", { name: "Dates" });
     await page.locator(`.date-strip button[data-date="${yesterday.iso}"]`).click();
     await page.getByText(/no note for/, { exact: false }).waitFor();
-    assert.equal(await page.locator(".daily-top .dsub").textContent(), yesterday.label);
+    assert.ok((await page.locator(".daily-problem").textContent()).includes(yesterday.label), "the offer names the day");
     assert.equal(await page.getByRole("button", { name: "Today", exact: true }).getAttribute("aria-pressed"), "false");
     assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${today.iso}.md`].sort(),
       "browsing yesterday created nothing");

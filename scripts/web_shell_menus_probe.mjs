@@ -508,6 +508,18 @@ await check("Daily: Editor and Outliner only; the strip goes on by one day and n
   const daily = page.locator(".date-strip").first();
   await daily.waitFor();
   assert.equal(await page.getByRole("button", { name: "Outline", exact: true }).or(page.getByRole("tab", { name: "Outline", exact: true })).or(page.getByRole("radio", { name: "Outline", exact: true })).count(), 0);
+  // The head of Daily is low, asks for no typed date, and cuts no day at an edge.
+  for (const width of [1280, 1700, 900]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.waitForTimeout(300);
+    const head = await page.evaluate(() => {
+      const strip = document.querySelector(".date-strip"), box = strip.getBoundingClientRect(), whole = [...strip.children].map((day) => day.getBoundingClientRect());
+      return { height: document.querySelector(".daily-top").getBoundingClientRect().height, inputs: document.querySelectorAll(".daily-top input, .daily-jump").length,
+        cut: whole.filter((day) => day.right > box.left + 8 && day.left < box.right - 8 && (day.left < box.left - 1 || day.right > box.right + 1)).length };
+    });
+    assert.ok(head.height <= 100 && !head.inputs && !head.cut, `Daily's head at ${width}: ${JSON.stringify(head)}`);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
   assert.match(await page.locator(".date-strip-month").innerText(), /^[A-Z][a-z]+ \d{4}$/);
   await page.waitForTimeout(500);
   const left = () => daily.evaluate((node) => node.scrollLeft);

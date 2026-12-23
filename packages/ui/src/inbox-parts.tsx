@@ -59,7 +59,8 @@ export function InboxDays<T extends { path: string; created: string }>({ items, 
 
 /** Where a capture came from, in words; nothing for one written in the app. */
 function sourceName(source: string): string {
-  if (!source || source === "app") return "";
+  // `inbox: true` and a capture without a source only say that it is one.
+  if (!source || ["app", "true", "capture"].includes(source)) return "";
   return source === "agent" ? t("inbox.fromAgent", "From an agent") : source === "mobile" ? t("inbox.fromPhone", "From the phone")
     : source === "webclip" ? t("inbox.fromWeb", "From the web") : t("inbox.from", "From {source}", { source });
 }
