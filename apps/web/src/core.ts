@@ -46,6 +46,7 @@ type Exports = {
   pkm_canvas_changes(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_drawing_read(pathPtr: number, pathLen: number, sourcePtr: number, sourceLen: number): number;
   pkm_drawing_save(pathPtr: number, pathLen: number, sourcePtr: number, sourceLen: number, scenePtr: number, sceneLen: number): number;
+  pkm_drawing_elements(ptr: number, len: number): number;
   pkm_drawing_new(pathPtr: number, pathLen: number, scenePtr: number, sceneLen: number): number;
   pkm_resolve_link(ptr: number, len: number): number;
   pkm_plan_move_links(ptr: number, len: number): number;
@@ -125,7 +126,7 @@ export type TemplateInsertRequest = {
 /** The insert plan: byte patches for the target and the final caret byte. */
 export type TemplateInsertPlan = { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
 
-import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, FileBacklinks, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, Unit, BrokenLink } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, DrawingElements, DrawingElementsRequest, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, FileBacklinks, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, Unit, BrokenLink } from "../../../packages/ui/src/host.ts";
 
 /** Content hashes of the built `public/*.wasm` files, injected by vite.config.ts. */
 declare const __FF_WASM_VERSIONS__: Record<string, string> | undefined;
@@ -247,6 +248,8 @@ export type Core = {
   drawingSave(path: string, source: string, scene: string): Patch | null;
   /** The file text of a new drawing at `path` (an empty `scene` means a blank drawing); throws `{kind, code, message}`. */
   drawingNew(path: string, scene: string): string;
+  /** A drawing's elements in compact form, after `ops` when there are any; throws `{kind, code, message}`. */
+  drawingElements(request: DrawingElementsRequest): DrawingElements;
   resolveLink(paths: string[], source: string, target: string): LinkTarget | null;
   /**
    * The link edits keeping every link meaning the same file after `from`
@@ -1331,6 +1334,15 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       }
       return output.text as string;
     },
+    drawingElements({ scene, ops, seed }) {
+      const request = JSON.stringify({ scene: scene ? JSON.parse(scene) : undefined, ops, seed, now_ms: Date.now() });
+      const status = withInputs([new TextEncoder().encode(request)], ([ptr, len]) => wasm.pkm_drawing_elements(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) {
+        throw { kind: "failed", code: output?.error ?? "invalid_request", message: output?.message ?? "The drawing could not be changed." };
+      }
+      return { scene: JSON.stringify(output.scene), elements: output.elements } as DrawingElements;
+    },
     fileKind(path, head) {
       const inputs = [new TextEncoder().encode(path), head];
       const status = withInputs(inputs, ([pp, pl, hp, hl]) => wasm.pkm_file_kind(pp, pl, hp, hl));
@@ -1499,10 +1511,13 @@ type ImportExports = {
   pkm_free(ptr: number, len: number): void;
   pkm_result_ptr(): number;
   pkm_result_len(): number;
+  pkm_import_suggest(a: number, b: number, c: number, d: number): number;
   pkm_import_preview(a: number, b: number, c: number, d: number): number;
   pkm_import_prepare(a: number, b: number, c: number, d: number, e: number, f: number): number;
-  pkm_import_report(a: number, b: number, c: number, d: number, e: number, f: number): number;
+  pkm_import_report(a: number, b: number, c: number, d: number): number;
 };
+
+export type ImportCallName = "pkm_import_suggest" | "pkm_import_preview" | "pkm_import_prepare" | "pkm_import_report";
 
 let importModule: Promise<ImportExports> | null = null;
 
@@ -1513,7 +1528,7 @@ let importModule: Promise<ImportExports> | null = null;
  * through JSON or base64.
  */
 export function loadImport(url = wasmUrl("pkm_import.wasm")): Promise<{
-  call(name: "pkm_import_preview" | "pkm_import_prepare" | "pkm_import_report", inputs: Uint8Array[]): [number, Uint8Array];
+  call(name: ImportCallName, inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   importModule ??= (async () => {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -1531,9 +1546,7 @@ export function loadImport(url = wasmUrl("pkm_import.wasm")): Promise<{
       try {
         status = name === "pkm_import_prepare"
           ? iwasm.pkm_import_prepare(args[0], args[1], args[2], args[3], args[4], args[5])
-          : name === "pkm_import_report"
-            ? iwasm.pkm_import_report(args[0], args[1], args[2], args[3], args[4], args[5])
-            : iwasm.pkm_import_preview(args[0], args[1], args[2], args[3]);
+          : iwasm[name](args[0], args[1], args[2], args[3]);
       } finally {
         for (const [ptr, len] of allocations) iwasm.pkm_free(ptr, len);
       }

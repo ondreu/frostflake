@@ -190,22 +190,23 @@ try {
   async function secondImport() {
     await second.goto(url);
     await second.getByRole("button", { name: "Import notes…" }).click();
-    await second.getByRole("heading", { name: "Import notes…" }).waitFor();
+    await second.getByRole("heading", { name: "Import notes" }).waitFor();
     const chooser = second.waitForEvent("filechooser");
     await second.getByRole("button", { name: "Choose folder…" }).click();
     await (await chooser).setFiles(join(scratch, "Import source"));
     // Every fifth import deliberately targets the first notebook's name:
     // the app must refuse instead of writing over an existing vault.
     const destination = counts.import % 5 === 4 ? "Notes" : `Imported ${steps}`;
-    await second.getByLabel("New vault name").fill(destination);
-    await second.getByRole("button", { name: "Preview import" }).click();
+    await second.getByLabel("Name of the new notebook").fill(destination);
+    await second.getByRole("radio", { name: "Keep it as it is" }).check({ force: true });
+    await second.getByRole("button", { name: "Continue" }).click();
     await second.waitForFunction(() => document.querySelector("[data-import-summary]") || document.querySelector("[role=alert]"));
     if (await second.getByRole("alert").count()) {
       assert.match(destination, /^Notes$/, `step ${steps}: preview refused ${destination}: ${await second.getByRole("alert").textContent()}`);
       await second.getByRole("button", { name: "Back" }).click();
       return;
     }
-    await second.getByRole("button", { name: "Run import" }).click();
+    await second.getByRole("button", { name: "Import", exact: true }).click();
     await second.locator("[data-import-run]").waitFor();
     await second.goto(url);
     await second.getByRole("button", { name: `Delete ${destination}` }).click();

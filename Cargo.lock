@@ -3883,10 +3883,15 @@ name = "pkm-import"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "pkm-vault-fs",
+ "pkm-core",
+ "pkm-objects",
+ "pkm-retrieval",
+ "pkm-syntax",
+ "pkm-template",
  "schemars",
  "serde",
  "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -4911,6 +4916,7 @@ dependencies = [
  "tracing",
  "unicode-general-category",
  "unicode-normalization",
+ "url",
  "uuid",
 ]
 

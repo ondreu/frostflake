@@ -4,9 +4,10 @@ import { lazy, Suspense, useEffect, useId, useRef, useState, type KeyboardEvent 
 import { askAgent } from "./ai-agents";
 import { attachmentKey, attachmentName, imageAttachment, type Attachment } from "./ai-attachments";
 import type { AttachKind } from "./ai-attach";
-import { currentConversation, sendMessage, stopChat } from "./ai-chat-store";
+import { chatVault, currentConversation, sendMessage, stopChat } from "./ai-chat-store";
 import { shareModeNow } from "./ai-config";
 import { agentLine } from "./ai-files";
+import { onOpenAiBeside, takeAiDraft } from "./ai-open";
 import { setWho, useChat, useSkills, useWho } from "./ai-view";
 import { useAiSetup } from "./ai-settings";
 import { useAgents } from "./agent-lines";
@@ -15,6 +16,7 @@ import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import { t } from "./i18n";
 import { SheetMenu } from "./phone-sheet";
+import { useDailySettings } from "./ai-daily";
 import type { Skill } from "./ai-skills";
 
 const AttachPicker = lazy(() => import("./ai-attach"));
@@ -33,7 +35,8 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
   const skills = useSkills(host);
   const who = useWho();
   const conversation = currentConversation();
-  const key = who.agent ? `agent:${who.agent}:${who.chat ?? "new"}` : conversation ? `chat:${conversation.id}` : "new";
+  const daily = useDailySettings();
+  const key = `${chatVault()}|${who.agent ? `agent:${who.agent}:${who.chat ?? "new"}` : conversation ? `chat:${conversation.id}` : "new"}`;
   const [draft, setDraftState] = useState<Draft>(() => drafts.get(key) ?? EMPTY);
   const setDraft = (patch: Partial<Draft>) => {
     const next = { ...(drafts.get(key) ?? EMPTY), ...patch };
@@ -41,6 +44,11 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
     setDraftState(next);
   };
   useEffect(() => { setDraftState(drafts.get(key) ?? EMPTY); }, [key]);
+  useEffect(() => {
+    const take = () => { const wanted = takeAiDraft(); if (!wanted) return; if (!drafts.get(key)?.text) setDraft({ text: wanted }); box.current?.focus(); };
+    take();
+    return onOpenAiBeside(take);
+  }, [key]);
   const { text, attachments, skill } = draft;
   const [skipNote, setSkipNote] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -98,7 +106,7 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
       return;
     }
     setDraft(EMPTY);
-    await sendMessage({ host, text, note, attachments, skill, changed: onChanged });
+    await sendMessage({ host, text, note, attachments, skill, daily, changed: onChanged });
   }
 
   function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {

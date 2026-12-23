@@ -43,6 +43,15 @@ export function sourceDraftKey(notePath: string): string {
   return `${notePath}\u0000source`;
 }
 
+/**
+ * Key of a draft that waits for the user's answer: its text overlaps what
+ * the file holds now. It has its own place, so neither a save nor a newer
+ * draft of the same note takes it away before it is answered.
+ */
+export function unansweredDraftKey(notePath: string): string {
+  return `${notePath}\u0000unanswered`;
+}
+
 /** Packs a Source-view replacement into the host's `NoteDraft` record. */
 export function makeSourceDraft(
   notePath: string,

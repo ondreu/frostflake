@@ -724,6 +724,10 @@ export type Comment = {
 /** A drawing read by the shared core: its file form and its scene (Excalidraw JSON, as text). */
 export type DrawingData = { kind: "markdown" | "json"; compressed: boolean; scene: string };
 
+/** Element changes in the compact form MCP's drawing tools take, applied to `scene` (a blank one without it). */
+export type DrawingElementsRequest = { scene?: string; ops?: Json[]; seed?: string };
+export type DrawingElements = { scene: string; elements: Json[] };
+
 /** Complete vault-relative destination for a move or rename. */
 export type FolderAction =
   | { kind: "move"; path: string; new_path: string }
@@ -1318,8 +1322,10 @@ export interface NoteHost {
   readDrawing(path: string, source: string): Promise<DrawingData>;
   /** The one patch that saves `scene` (JSON text) into the drawing, touching only its text-element and drawing parts, or null when nothing changes. Throws like readDrawing. */
   planDrawingSave(path: string, source: string, scene: string): Promise<Patch | null>;
-  /** Creates a new, blank drawing at `path` through the shared write path. Optional: hosts without writes leave it out. Throws {kind:"failed", code:"exists"} when the path is taken, read_only without writes. */
-  createDrawing?(path: string): Promise<Snapshot>;
+  /** A drawing's elements in compact form, after the changes when there are any; writes nothing. All changes apply or none. Throws like readDrawing, or with the agent error's code. */
+  drawingElements?(request: DrawingElementsRequest): Promise<DrawingElements>;
+  /** Creates a new drawing at `path` through the shared write path, blank or holding `scene`. Optional: hosts without writes leave it out. Throws {kind:"failed", code:"exists"} when the path is taken, read_only without writes. */
+  createDrawing?(path: string, scene?: string): Promise<Snapshot>;
   /**
    * The one patch that applies `changes` in order (each sees the ones
    * before it): card edits, moves (a group with what lies inside it), and

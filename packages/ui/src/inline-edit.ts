@@ -6,7 +6,7 @@ import { inlineRule } from "./block-model";
 import { ATOM, atomKey, markKey, type CharMap, type MarkSpec, type Piece } from "./edit-map";
 import type { FormatMark } from "./format-bar";
 import type { Inline } from "./units";
-import { codeSpanAt, expandToCodeSpans, hasCode, planMark } from "./inline-format-model";
+import { NOT_IN_CODE, codeSpanAt, expandToCodeSpans, hasCode, markRanges, planMark } from "./inline-format-model";
 
 export function markSpec(mark: PMMark): MarkSpec {
   return { type: mark.type.name as MarkSpec["type"], href: mark.attrs.href as string | undefined };
@@ -84,14 +84,31 @@ export function inlineShortcut(state: EditorState): Transaction | null {
 
 /** Whether all the text between two positions has a mark; space alone does not count. */
 export function wears(doc: PMNode, from: number, to: number, name: string): boolean {
-  let every = true;
-  let any = false;
+  const found: boolean[] = [];
   doc.nodesBetween(from, to, (node, pos) => {
-    if (!node.isInline || (node.isText && !node.text!.slice(Math.max(0, from - pos), to - pos).trim())) return;
-    any = true;
-    if (!node.marks.some((mark) => mark.type.name === name)) every = false;
+    if (!node.isTextblock) return;
+    const start = pos + 1;
+    const { text, marks } = textAndMarks(node);
+    const [first, last] = [Math.max(0, from - start), Math.min(text.length, to - start)];
+    if (text.slice(first, last).trim()) found.push(markRanges(marks, text, name, first, last).off);
+    return false;
   });
-  return any && every;
+  return found.length > 0 && found.every(Boolean);
+}
+
+/** Puts a mark on a range of one block's text, never on code (`NOT_IN_CODE`), and never such a mark under new code; or takes it off. */
+export function setMark(tr: Transaction, from: number, to: number, name: FormatMark, off: boolean): Transaction {
+  const $from = tr.doc.resolve(from);
+  const start = $from.start();
+  const { marks } = $from.doc.type.schema;
+  if (off) return tr.removeMark(from, to, marks[name]);
+  const { text, marks: keys } = textAndMarks($from.parent);
+  const plan = markRanges(keys, text, name, from - start, to - start);
+  for (const range of plan.off ? [] : plan.ranges) {
+    if (name === "code") for (const other of NOT_IN_CODE) tr.removeMark(start + range.from, start + range.to, marks[other]);
+    tr.addMark(start + range.from, start + range.to, marks[name].create());
+  }
+  return tr;
 }
 
 /** Puts a mark on the selected text of one block, or takes it off when all of it has it; at a bare caret, for what is typed next. */
@@ -105,10 +122,15 @@ export function toggleMark(state: EditorState, name: FormatMark): Transaction | 
   if (plan.kind === "none") return null;
   const tr = state.tr;
   if (plan.kind === "stored") {
-    return mark.isInSet(state.storedMarks ?? selection.$from.marks()) ? tr.removeStoredMark(mark) : tr.addStoredMark(mark.create());
+    const now = state.storedMarks ?? selection.$from.marks();
+    if (mark.isInSet(now)) return tr.removeStoredMark(mark);
+    if (NOT_IN_CODE.includes(name) && schema.marks.code.isInSet(now)) return null;
+    if (name === "code") for (const other of NOT_IN_CODE) tr.removeStoredMark(schema.marks[other]);
+    return tr.addStoredMark(mark.create());
   }
   const [from, to] = [start + plan.from, start + plan.to];
-  return wears(state.doc, from, to, name) ? tr.removeMark(from, to, mark) : tr.addMark(from, to, mark.create());
+  setMark(tr, from, to, name, wears(state.doc, from, to, name));
+  return tr.docChanged ? tr : null;
 }
 
 /** Removes every mark from the selected text of one block, or the code span at the caret. */

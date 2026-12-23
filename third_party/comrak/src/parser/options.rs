@@ -919,6 +919,11 @@ pub struct Parse<'c> {
     #[cfg_attr(feature = "bon", builder(default))]
     pub relaxed_tasklist_matching: bool,
 
+    /// PKM: with `relaxed_tasklist_matching`, only a printable ASCII character
+    /// that is no digit and starts no link, footnote or escape is a symbol.
+    #[cfg_attr(feature = "bon", builder(default))]
+    pub tasklist_status_only: bool,
+
     /// Whether tasklist items can be parsed in table cells. At present, the
     /// tasklist item must be the only content in the cell. Both tables and
     /// tasklists much be enabled for this to work.

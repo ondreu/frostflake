@@ -104,7 +104,7 @@ export function highlightMarkdownSource(source: string): SourceToken[] {
       push(eol, "text");
       return;
     }
-    const prefix = /^(\s*(?:>\s?)+)?(\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?/.exec(body);
+    const prefix = /^(\s*(?:>\s?)+)?(\s*(?:[-*+]|\d+[.)])\s+(?:\[[ !#-\/:-Za-z{-~]\]\s+)?)?/.exec(body);
     const quote = prefix?.[1] ?? "";
     const list = prefix?.[2] ?? "";
     push(quote, "quote-mark");

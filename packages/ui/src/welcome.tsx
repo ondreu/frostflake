@@ -5,6 +5,7 @@ import { t } from "./i18n";
 import { WELCOME_COPY } from "./welcome-copy.ts";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
+import { ChoiceCards, type ChoiceCard } from "./choice-cards";
 import { useSettings } from "./settings";
 import hexafold from "../../../assets/brand/frostflake.svg?raw";
 
@@ -28,6 +29,8 @@ export type KnownVault = {
 };
 
 export type VaultIntent = "create" | "join";
+/** What a new notebook is: typed objects, or an empty folder the person arranges. */
+export type NotebookStyle = "objects" | "folders";
 
 export interface VaultHost {
   listVaults(): Promise<KnownVault[]>;
@@ -45,7 +48,7 @@ export interface VaultHost {
   setDefaultFolder?(folder: string): Promise<void>;
   /** Creates a vault in `folder` (missing or empty; the name without a picker) and opens it. */
   createVault(folder: string, name: string,
-    options?: { intent: VaultIntent; starterContent: boolean }): Promise<void>;
+    options?: { intent: VaultIntent; starterContent: boolean; style?: NotebookStyle }): Promise<void>;
   /** Copies an explicitly selected Hearth card into another known app vault. */
   copyHearthArtifact?(cardId: string, targetId: string, fileName: string): Promise<void>;
   /** Opens a known vault, or any other folder read-only. */
@@ -68,12 +71,19 @@ export interface VaultHost {
 const createLabel = WELCOME_COPY.newNotebook;
 const joinLabel = WELCOME_COPY.join;
 
+const NOTEBOOK_STYLES: ChoiceCard<NotebookStyle>[] = [
+  { value: "objects", icon: "objects", label: WELCOME_COPY.objects, detail: WELCOME_COPY.objectsDescription,
+    recommended: true },
+  { value: "folders", icon: "folder", label: WELCOME_COPY.ownWay, detail: WELCOME_COPY.ownWayDescription },
+];
+
 function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; intent: VaultIntent; onCancel: () => void; onDone: () => void }) {
   const joining = intent === "join";
   const [parent, setParent] = useState<string | null>(null);
   const [defaultFolder, setDefaultFolder] = useState<string | null>(null);
   const [name, setName] = useState(t("welcome.defaultName", "Notes"));
   const [starterContent, setStarterContent] = useState(true);
+  const [style, setStyle] = useState<NotebookStyle>("objects");
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
 
@@ -105,7 +115,7 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
     setMessage("");
     host.onProgress?.("creating");
     try {
-      await host.createVault(folder, name.trim(), { intent, starterContent: !joining && starterContent });
+      await host.createVault(folder, name.trim(), { intent, style, starterContent: !joining && style === "objects" && starterContent });
       onDone();
     } catch (error) {
       host.onProgress?.("error");
@@ -134,7 +144,9 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
           {defaultFolder && !folder && <output className="welcome-default">{defaultFolder}</output>}
         </div>
       ) : null}
-      {!joining && <label className="welcome-starter">
+      {!joining && <ChoiceCards legend={t("welcome.style", "How do you want to keep your notes?")} name="notebook-style"
+        value={style} onChange={setStyle} disabled={working} options={NOTEBOOK_STYLES} />}
+      {!joining && style === "objects" && <label className="welcome-starter">
         <input type="checkbox" checked={starterContent} disabled={working} onChange={(event) => setStarterContent(event.currentTarget.checked)} />
         {t("welcome.includeStarterContent", "Include starter notes for your notebook")}
       </label>}

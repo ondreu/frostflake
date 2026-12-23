@@ -303,15 +303,15 @@ try {
           assert.equal(back.empty, null, `${label}: no empty state when a note links here`);
           const row = page.locator('[data-panel-section="backlinks"] .ctx-backlink');
           assert.equal(await row.locator(".ctx-backlink-title").innerText(), "Report");
-          assert.equal(await row.locator(".ctx-snippet").innerText(), "The trend ![[Chart.png|300]] keeps rising.");
-          assert.equal(await row.locator(".ctx-snippet mark").innerText(), "![[Chart.png|300]]", `${label}: the embed is marked`);
+          assert.equal(await row.locator(".ctx-snippet").innerText(), "The trend Chart.png keeps rising.");
+          assert.equal(await row.locator(".ctx-snippet mark").innerText(), "Chart.png", `${label}: the embed is marked`);
           assert.equal(await page.getByRole("button", { name: "Customise panel…" }).count(), 0,
             `${label}: an attachment's panel offers no customising`);
           await openFile("Loose.txt");
           const loose = await panel(page);
           assert.match(section(loose, "info").body, /KindText/);
           assert.equal(section(loose, "backlinks").count, "1", `${label}: Index links the text file`);
-          assert.match(section(loose, "backlinks").body, /Index.*Raw numbers live in \[\[Loose\.txt\]\] for now\./);
+          assert.match(section(loose, "backlinks").body, /Index.*Raw numbers live in Loose\.txt for now\./);
           await openFile("Never.txt");
           const never = await panel(page);
           assert.equal(section(never, "backlinks").count, "0");
@@ -554,7 +554,7 @@ try {
           await settle(page);
           const ids = await sheet.locator("[data-panel-section]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-panel-section")));
           assert.deepEqual(ids, ["backlinks", "info"], `${label}: the attachment sheet has Backlinks and Info`);
-          assert.equal(await sheet.locator(".ctx-snippet mark").innerText(), "![[Chart.png|300]]");
+          assert.equal(await sheet.locator(".ctx-snippet mark").innerText(), "Chart.png");
           assert.match(await sheet.locator('[data-panel-section="info"]').innerText(), /70 bytes/);
           await shot(page, "phone-attachment");
           await sheet.locator(".ctx-backlink-title", { hasText: "Report" }).click();

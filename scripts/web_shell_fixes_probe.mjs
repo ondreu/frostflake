@@ -145,7 +145,7 @@ try {
           await choices.last().waitFor();
           assert.equal(await choices.count(), 2);
           assert.deepEqual(await choices.locator("small").allTextContents(),
-            ["Start a notebook with typed notes.", "Open an existing Markdown folder."]);
+            ["Start fresh, with objects or your own folders.", "Open an existing Markdown folder."]);
           assert.equal(await page.locator(".welcome-head p, .quiet-welcome footer, .welcome-hint").count(), 0);
         });
 

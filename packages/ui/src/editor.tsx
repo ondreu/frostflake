@@ -24,11 +24,11 @@ import { typeNameOf, typeWord } from "./object-props.ts";
 import { TypeChip } from "./object-chip";
 import { Popover } from "./base-popover";
 import { Toast, type Said } from "./said";
-import { newFileSeed, newMenuEntries, objectTypeLabel, type NewEntry } from "./object-shell-model.ts";
+import { isArtifactPath, newFileSeed, newMenuEntries, objectTypeLabel, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { ExternalFile, ImageView, MediaAttachment, TextView, baseName, hasMediaViewer } from "./attachments";
-import { ArtifactRuntimeContext, ArtifactView, clearArtifactSession } from "./artifact-view";
+import { ArtifactRuntimeContext, clearArtifactSession } from "./artifact-view";
 import type { GridHandle } from "./markdown-grid";
 import type { WorkbookLocation } from "./workbook-view";
 import { isSheet } from "./grid";
@@ -43,7 +43,7 @@ import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading, firstTitleHeading, titleRenameTarget } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell } from "./shell";
-import { decideDraftAsync } from "./draft-store";
+import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
 import { wholeNotePatches } from "./units";
 import { ConflictBanner } from "./conflict-banner";
 
@@ -55,7 +55,7 @@ function rememberWorking(host: NoteHost, vaultKey: string | undefined, note: Sna
 import { AgentWorkspace, type AgentProps } from "./agent-dock";
 import { onOpenAi, openAi, openAiBeside } from "./ai-open";
 import { loadSkills } from "./ai-skills";
-import { runSkill, useAiVisible } from "./ai-view";
+import { runSkill, useAiVault, useAiVisible } from "./ai-view";
 import { sendToHearth } from "./hearth-pending";
 import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
@@ -136,10 +136,14 @@ export type EditorProps = {
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
 // The canvas editor is its own chunk, loaded when a canvas opens.
 const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ default: module.CanvasView })));
+const ArtifactPage = lazy(() => import("./artifact-page"));
 const WorkbookView = lazy(() => import("./workbook-view"));
 const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ default: module.DrawingEditor })));
 const loadSourceEditor = () => import("./source-highlight-view");
 const SourceEditor = lazy(loadSourceEditor);
+const FindBar = lazy(() => import("./find-bar"));
+/** The text Ctrl+F looks through, when the open view has one (see `findRoot` in find-bar). */
+const hasFindText = () => Array.from(document.querySelectorAll(".doc-scroll:not([hidden]) :is(.source-layer, .preview .ProseMirror)")).some((node) => node.getClientRects().length > 0);
 // The object notebook's dialogs (schema, type change, its Inbox) load on demand.
 const TypePanel = lazy(() => import("./type-editor").then((module) => ({ default: module.TypePanel })));
 const TypeSettings = lazy(() => import("./type-editor").then((module) => ({ default: module.TypeSettings })));
@@ -200,17 +204,18 @@ const TRASH: Tab = { id: "trash", label: t("trash.title", "Trash"), icon: "trash
 const workspaceKey = (vaultKey: string) => `frostflake.workspace.${vaultKey}`;
 
 function fileTab(path: string, icon: IconName, baseView?: number): Tab {
+  if (icon === "file" && isArtifactPath(path)) icon = "artifact";
   return { id: `file:${path}`, label: icon === "file" && !NOTE_LIKE.test(path) ? baseName(path) : noteName(path), path, icon, baseView };
 }
 
 /** The kind of an open document, as the side panel names it. */
 function kindOf(path: string): string {
   return isCanvas(path) ? t("panel.kindCanvas", "Canvas") : isSheet(path) ? t("panel.kindTable", "Table")
-    : isDrawingPath(path) ? t("panel.kindDrawing", "Drawing") : t("panel.kindNote", "Note");
+    : isArtifactPath(path) ? t("objects.artifact", "Artifact") : isDrawingPath(path) ? t("panel.kindDrawing", "Drawing") : t("panel.kindNote", "Note");
 }
 
 function noteName(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");
+  return (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");
 }
 
 function retargetWorkspace(workspace: Workspace, from: string, to: string): Workspace {
@@ -276,7 +281,7 @@ function DocumentTitle({ name, onRename }: {
   </span>;
 }
 
-function DocHeader({ path, name, hideName = false, source, onRename, chip }: { chip?: ReactNode; path: string; name: string; hideName?: boolean; source?: string; onRename?: (name: string) => Promise<void> }) {
+function DocHeader({ path, name, hideName = false, fileName = false, source, onRename, chip }: { chip?: ReactNode; path: string; name: string; hideName?: boolean; fileName?: boolean; source?: string; onRename?: (name: string) => Promise<void> }) {
   const tags = source ? tagsOf(source) : [];
   return (
     <header className="note-header" data-path={path}>
@@ -287,9 +292,9 @@ function DocHeader({ path, name, hideName = false, source, onRename, chip }: { c
           ))}
         </p>
       ))}
-      {/* The body's title heading is the one title: no second file-name line. */}
+      {/* The body's title heading is the one title. A file named otherwise says its name in small, never as a second title. */}
       {hideName
-        ? null
+        ? fileName && <p className="note-file-name"><DocumentTitle key={path} name={name} onRename={onRename} /></p>
         : <h1><DocumentTitle key={path} name={name} onRename={onRename} /></h1>}
       {tags.length > 0 && <div className="note-tags" aria-label="Tags">
         {tags.map((tag) => <span className="tag" key={tag}>#{tag}</span>)}
@@ -302,11 +307,13 @@ function LineWidthControl() {
   const { lineMode, setLineMode } = useSettings();
   const label = t("editor.fullWidth", "Full width");
   return <button type="button" className="secondary" aria-pressed={lineMode === "full"}
-    onClick={() => setLineMode(lineMode === "full" ? "readable" : "full")}><Icon name="square" />{label}</button>;
+    onClick={() => setLineMode(lineMode === "full" ? "readable" : "full")}><Icon name={lineMode === "full" ? "check" : "square"} />{label}
+    <span className="option-state" aria-hidden="true">{lineMode === "full" ? t("common.on", "On") : t("common.off", "Off")}</span></button>;
 }
 
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
   sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onCaptures, onFileDrop, syncChanges }: EditorProps) {
+  useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null);
   const mobile = useIsMobile();
   const panelId = useId();
   const hearthSession = useRef<{ key: string | undefined; state: HearthSession }>({ key: vaultKey, state: { cards: new Map() } });
@@ -395,6 +402,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [titleCommit, setTitleCommit] = useState<string | null>(null);
   const noteRef = useRef(note);
   noteRef.current = note;
+  /** How often each note was saved in this window. */
+  const saves = useRef(new Map<string, number>());
   /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
   const [draftConflict, setDraftConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [status, setStatus] = useState("");
@@ -406,6 +415,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setOpenFailure({ message, detail: typeof detail === "string" ? detail : "" });
   };
   const [view, setView] = useState<"preview" | "source">("preview");
+  const viewNow = useRef(view);
+  viewNow.current = view;
   const [filesVersion, setFilesVersion] = useState(0);
   const [pins, setPins] = useState<PinnedEntry[] | null>(null);
   const [pinError, setPinError] = useState("");
@@ -426,7 +437,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   useEffect(() => () => window.clearTimeout(taskRefresh.current), []);
   /** A task action wrote `path`: an open note shows it, and lists follow once a burst of writes is over. */
   function taskFileChanged(path: string) {
-    if (openNow.current.includes(path)) void host.readNote(path).then(acceptNote, () => {});
+    if (openNow.current.includes(path)) void readLatest(path).then(acceptNote, () => {});
     window.clearTimeout(taskRefresh.current);
     taskRefresh.current = window.setTimeout(refreshFiles, 60);
   }
@@ -467,8 +478,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The rename/move or delete dialog for the open note, or closed. */
   const [organising, setOrganising] = useState<"rename" | "delete" | null>(null);
 
+  /** Counts the calls for the find bar; 0 is closed. */
+  const [finding, setFinding] = useState(0);
+  const closeFind = useCallback(() => setFinding(0), []);
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key.toLowerCase() === "f" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.defaultPrevented
+        && hasFindText() && !document.querySelector("dialog:modal, [aria-modal='true']")) {
+        event.preventDefault();
+        setFinding((count) => count + 1);
+        return;
+      }
       if (isQuickSwitcherShortcut(event)) {
         event.preventDefault();
         setSwitching(true);
@@ -622,6 +642,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   if (canWrite && host.createDrawing) switcherCommands.push(
     { id: "new-drawing", label: "New drawing", icon: "drawing", run: () => void newDrawingIn(settingsState.excalidrawFolder || "Excalidraw") },
   );
+  if (canWrite && host.importAttachment) switcherCommands.push(
+    { id: "new-artifact", label: t("objects.newArtifact", "New artifact"), icon: "artifact", run: () => void newFileObject("artifact") },
+  );
   if (canWrite && objectShell && host.importAttachment) switcherCommands.push(
     { id: "new-table", label: t("objects.newTable", "New table"), icon: "table", run: () => void newFileObject("table") },
     { id: "new-canvas", label: t("objects.newCanvas", "New canvas"), icon: "canvas", run: () => void newFileObject("canvas") },
@@ -650,13 +673,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
   }
 
-  /** A new table or canvas in an object notebook: created like a dropped file, in its own folder. */
-  async function newFileObject(kind: "table" | "canvas") {
+  /** A new table, canvas or artifact: created like a dropped file; an object notebook puts it in its own folder. */
+  async function newFileObject(kind: "table" | "canvas" | "artifact") {
     if (!host.importAttachment) return;
     try {
       const seed = newFileSeed(kind);
       const created = await host.importAttachment({ bytes: new TextEncoder().encode(seed.text), name: seed.name });
-      await objectCreated(created.path, kind === "table" ? t("objects.tableCreated", "Table created.") : t("objects.canvasCreated", "Canvas created."));
+      await objectCreated(created.path, kind === "table" ? t("objects.tableCreated", "Table created.") : kind === "artifact" ? t("objects.artifactCreated", "Artifact created.") : t("objects.canvasCreated", "Canvas created."));
     } catch (error) {
       setStatus(errorMessage(error));
     }
@@ -852,9 +875,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (!host.moveNote || !canWrite || busy || blockDrafts[path]?.length) {
       throw new Error(t("note.renamePending", "Finish editing this file before renaming it."));
     }
-    const compound = /\.excalidraw\.md$/i.test(path);
-    const entered = compound ? title.trim().replace(/(?:\.excalidraw)?\.md$/i, "").replace(/\.excalidraw$/i, "") : title;
-    const filename = compound && entered ? `${entered}.excalidraw` : entered;
+    // Two endings make the kind, and both stay: .excalidraw.md and .artifact.html.
+    const compound = /\.(excalidraw)\.md$|\.(artifact)\.html$/i.exec(path);
+    const entered = compound ? title.trim().replace(/(?:\.excalidraw)?\.md$|(?:\.artifact)?\.html$/i, "").replace(/\.(excalidraw|artifact)$/i, "") : title;
+    const filename = compound && entered ? `${entered}.${(compound[1] ?? compound[2]).toLowerCase()}` : entered;
     const target = moveTargetPath(path, initialNoteFolder(path), filename);
     if (!target) throw new Error(t("note.invalidTitle", "Enter a valid file name."));
     if (target === path) return;
@@ -898,7 +922,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const id = options?.request ?? ++request.current;
     setBusy(true);
     try {
-      const current = await host.readNote(notePath);
+      const current = await readLatest(notePath);
       if (id !== request.current) return;
       setNote(current);
       if (options) recordNoteOpen(vaultKey, current.path);
@@ -925,24 +949,32 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             if (!host.mergeNotes) return { clean: false } as const;
             return host.mergeNotes(base, ours, theirs).catch(() => ({ clean: false } as const));
           };
+          // Only the draft read above goes: a newer one may have been typed since.
+          const clearStored = async () => {
+            const held = await host.getDraft!(current.path).catch(() => null);
+            if (held && held.time === stored.time && held.text === stored.text) await host.clearDraft?.(current.path).catch(() => undefined);
+          };
           const outcome = await decideDraftAsync(stored, current, merge);
-          if (outcome.action === "saved") {
-            await host.clearDraft?.(current.path).catch(() => undefined);
-            return;
-          }
+          // The note editor puts its draft back itself; here only Source view's banner is prepared.
+          const editing = viewNow.current === "preview" && !isSheet(current.path) && !isCanvas(current.path)
+            && !isDrawingPath(current.path) && !(/\.md$/i.test(current.path) && isDrawing(current.source));
+          if (editing && outcome.action !== "conflict") return;
+          if (outcome.action === "saved") return clearStored();
           if (outcome.action === "conflict") {
             setDraftConflict({ mine: stored.text, theirs: current.source });
             return;
           }
           const text = outcome.action === "merged" ? outcome.text : stored.text;
           const patches = wholeNotePatches(current.source, text);
-          if (patches.length === 0) {
-            await host.clearDraft?.(current.path).catch(() => undefined);
-            return;
-          }
+          if (patches.length === 0) return clearStored();
           const saved = await host.editNote({ path: current.path, revision: current.revision, patches });
-          await host.clearDraft?.(current.path).catch(() => undefined);
-          if (id === request.current) setNote(saved);
+          if (id === request.current) acceptNote(saved);
+          else {
+            // Opened again meanwhile: that open may have read the file before this save, or after a later one.
+            saves.current.set(saved.path, (saves.current.get(saved.path) ?? 0) + 1);
+            void readLatest(saved.path).then(acceptNote, () => undefined);
+          }
+          await clearStored();
           rememberWorking(host, vaultKey, saved);
           if (outcome.action === "merged") setStatus("Merged with changes made elsewhere.");
         })().catch(() => undefined);
@@ -1110,7 +1142,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setBeside({ path });
     setContextRequest((current) => current + 1);
     try {
-      const snapshot = await host.readNote(path);
+      const snapshot = await readLatest(path);
       if (id !== besideRequest.current) return;
       if (isDrawing(snapshot.source)) { setBeside(null); await openPath(path); }
       else setBeside({ path, note: snapshot });
@@ -1129,7 +1161,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (previous?.path && previous.baseView === undefined) void restoreTab(previous);
   }, []);
 
+  /** The note as it is after every save of this window: one that ended during the read is read again. */
+  async function readLatest(path: string): Promise<Snapshot> {
+    for (let attempt = 0; ; attempt += 1) {
+      const before = saves.current.get(path);
+      const read = await host.readNote(path);
+      if (saves.current.get(path) === before || attempt === 4) return read;
+    }
+  }
+
   function acceptNote(saved: Snapshot) {
+    saves.current.set(saved.path, (saves.current.get(saved.path) ?? 0) + 1);
     setNote((current) => current?.path === saved.path ? saved : current);
     setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
   }
@@ -1148,11 +1190,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     void restoreTab(open);
   }
 
-  // In Preview, a first H1 that repeats the file name is the title itself:
-  // the separate page heading would show the same words twice.
+  // In Preview, a first H1 is the note's title, whatever the file is called:
+  // a page heading above it would be a second title.
   const titleInBody = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing
-    && (firstBlockIsTitleHeading(note.source, noteName(note.path))
-      || ((titled === note.path || titleCommit === note.path) && firstTitleHeading(note.source) !== null));
+    && firstTitleHeading(note.source) !== null;
+  // The file is named otherwise, and no rename to the title is on its way.
+  const ownFileName = titleInBody && titled !== note.path && titleCommit !== note.path
+    && !firstBlockIsTitleHeading(note.source, noteName(note.path));
   // A note shown with its title as the first H1 is tracked for renames.
   useEffect(() => {
     if (!note || !canWrite || !host.moveNote || view !== "preview" || !/\.md$/i.test(note.path)
@@ -1195,7 +1239,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The side panel names what it inspects. */
   const panelTitle = graphOn ? GRAPH.label : tasksOn ? t("panel.tasks", "Tasks") : inboxOn ? t("panel.inbox", "Inbox")
     : dailyOn ? t("panel.daily", "Daily") : trashOn ? TRASH.label : hearthOn ? HEARTH.label : quickOn ? QUICK.label
-    : base ? t("panel.base", "Base") : shownAttachment ? t("panel.attachment", "Attachment")
+    : base ? t("panel.base", "Base") : shownAttachment ? isArtifactPath(shownAttachment.path) ? t("objects.artifact", "Artifact") : t("panel.attachment", "Attachment")
     : noteShown && note ? kindOf(note.path) : t("panel.details", "Details");
   /** What the AI chat sees of the app: the note last open, opening notes, and reloading after its changes. */
   const agentProps: AgentProps = {
@@ -1292,6 +1336,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const previewLabel = note ? (isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview") : "Preview";
   const phoneMenu: MobileMenuItem[] = phoneNote ? [
     { id: "links-info", label: linksAndInfo(), icon: "link", onSelect: () => setNoteSheet(true) },
+    ...(/\.md$/i.test(note.path) && !drawing ? [{ id: "find", label: t("find.title", "Find in note"), icon: "search" as const, onSelect: () => setFinding((count) => count + 1) }] : []),
     { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
     { id: "view-source", label: "Source", icon: "type", checked: view === "source", onSelect: () => setView("source") },
     ...(host.listLocalVersions || host.listNoteVersions ? [{
@@ -1471,7 +1516,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileStatus={base ? "" : status}
       mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
         : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views")
-        : shownAttachment ? baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
+        : shownAttachment ? isArtifactPath(shownAttachment.path) ? noteName(shownAttachment.path) : baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
       mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
       mobilePanels={phonePanels}
       titleBar={titleBar}
@@ -1593,7 +1638,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 <button key={recentPath} type="button" className="row" title={recentPath} data-open-path={recentPath}
                   aria-current={recentPath === (shownAttachment?.path ?? note?.path)} disabled={busy}
                   onClick={(event) => chooseFile(recentPath, event.ctrlKey)}>
-                  <Icon name="file" /><span>{noteName(recentPath)}</span>
+                  <Icon name={isArtifactPath(recentPath) ? "artifact" : "file"} /><span>{noteName(recentPath)}</span>
                 </button>
               ))}
             </section>
@@ -1652,6 +1697,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     }}>{t("editor.source", "Source")}</button>
                   </div>
                   <LineWidthControl />
+                  {/\.md$/i.test(note.path) && !drawing && <button type="button" className="secondary" onClick={(event) => {
+                    const options = event.currentTarget.closest("details");
+                    if (options) options.open = false;
+                    setFinding((count) => count + 1);
+                  }}><Icon name="search" />{t("find.title", "Find in note")}</button>}
                   {host.listNoteVersions && host.readNoteVersion && <button type="button" className="secondary"
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
@@ -1783,6 +1833,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
           <TaskDialog quick={(done) => <QuickAdd autoFocus roomy onAdded={done} />} />
           <TaskToast />
+          {finding > 0 && note && <Suspense fallback={null}><FindBar again={finding} phone={mobile} onClose={closeFind} /></Suspense>}
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
             onCreatedReceipt={(receipt) => { pendingCursor.current = receipt.cursor_byte; }}
@@ -1957,13 +2008,19 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       </details>}
       {shownAttachment && (
         <section className="att-view" key={shownAttachment.path}>
-          <DocHeader path={shownAttachment.path} name={baseName(shownAttachment.path)} />
+          {!isArtifactPath(shownAttachment.path) && <DocHeader path={shownAttachment.path} name={baseName(shownAttachment.path)} />}
           {shownAttachment.kind.kind === "image" && (
             <ImageView host={host} path={shownAttachment.path} mime={shownAttachment.kind.mime} />
           )}
           {shownAttachment.kind.kind === "text" && (
-            /\.artifact\.html$/i.test(shownAttachment.path)
-              ? <ArtifactView host={host} path={shownAttachment.path} selection={{ kind: "file" }} />
+            isArtifactPath(shownAttachment.path)
+              ? <Suspense fallback={<p role="status">{t("artifact.loading", "Loading artifact…")}</p>}>
+                <ArtifactPage host={host} path={shownAttachment.path} canWrite={canWrite}
+                  title={<DocumentTitle key={shownAttachment.path} name={noteName(shownAttachment.path)}
+                    onRename={canWrite && host.moveNote ? (name) => renameTitle(shownAttachment.path, name) : undefined} />}
+                  onOpenNote={(next) => openPath(next)} onOpenTasks={() => selectView(TASKS)} onChanged={refreshFiles}
+                  onAskAi={aiVisible ? () => openAiBeside(t("artifact.askDraft", "Change the artifact [[{name}]]: ", { name: noteName(shownAttachment.path) })) : undefined} />
+              </Suspense>
               : <TextView host={host} path={shownAttachment.path} language={shownAttachment.kind.language} />
           )}
           {shownAttachment.kind.kind !== "image" && shownAttachment.kind.kind !== "text" && (
@@ -1986,7 +2043,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <section onBlur={(event) => {
           if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
-          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody || (isTemplate && !!noteType && view === "preview" && firstTitleHeading(note.source) !== null)} source={note.source}
+          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} source={note.source}
             chip={noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
               onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
               onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />}
@@ -2045,15 +2102,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     const patches = wholeNotePatches(latest.source, draftConflict.mine);
                     if (patches.length > 0) {
                       const saved = await host.editNote({ path: note.path, revision: latest.revision, patches });
-                      setNote(saved);
+                      acceptNote(saved);
                     }
                     await host.clearDraft?.(note.path).catch(() => undefined);
+                    await host.clearDraft?.(unansweredDraftKey(note.path)).catch(() => undefined);
                     setDraftConflict(null);
                     setStatus("Saved your version.");
                   })()}>Keep mine</button>
                   <button type="button" className="secondary" onClick={() => void (async () => {
                     if (!note) return;
                     await host.clearDraft?.(note.path).catch(() => undefined);
+                    await host.clearDraft?.(unansweredDraftKey(note.path)).catch(() => undefined);
                     setDraftConflict(null);
                     setStatus("Kept the latest version; your draft was discarded.");
                   })()}>Keep theirs</button>

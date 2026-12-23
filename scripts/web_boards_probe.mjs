@@ -83,14 +83,15 @@ async function open({ phone = false, dark = false, settings, seed = files, scale
     CanvasRenderingContext2D.prototype.clearRect = function (...args) { if (this.canvas.className === "graph-canvas") window.names = []; return clearRect.apply(this, args); };
     CanvasRenderingContext2D.prototype.fillText = function (text, ...args) { if (this.canvas.className === "graph-canvas" && this.globalAlpha > 0.05) window.names.push(text); return fillText.call(this, text, ...args); };
   });
+  // Before the app starts: written later, its own first save may replace them.
+  if (settings) await context.addInitScript((chosen) => localStorage.setItem("pkm-settings", JSON.stringify(chosen)), settings);
   const page = await context.newPage();
   page.on("pageerror", (error) => failures.push(`page error: ${error.message}`));
   await page.goto(url);
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });
-  await page.evaluate(async ([entries, chosen]) => {
-    if (chosen) localStorage.setItem("pkm-settings", JSON.stringify(chosen));
+  await page.evaluate(async (entries) => {
     await Promise.all(Object.entries(entries).map(([path, text]) => window.pkmSpike.store.put(path, new TextEncoder().encode(text))));
-  }, [seed, settings]);
+  }, seed);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });
   return page;

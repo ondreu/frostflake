@@ -2330,7 +2330,8 @@ async fn switch_to(
     Ok(info)
 }
 
-/// Creates a new object notebook, or an empty local destination for joining.
+/// Creates a new object notebook, or an empty one: for joining a synced
+/// notebook, or (`folders`) for a person who arranges their own folders.
 #[tauri::command]
 async fn create_vault(
     session: tauri::State<'_, Session>,
@@ -2338,6 +2339,7 @@ async fn create_vault(
     folder: String,
     name: String,
     starter_content: Option<bool>,
+    folders: Option<bool>,
     joining: Option<bool>,
 ) -> Result<VaultInfo, CommandError> {
     let path = new_vault_path(&config, &folder)?;
@@ -2346,7 +2348,7 @@ async fn create_vault(
         return Err(failed("invalid_name", "Give the vault a name."));
     }
     vaults::prepare_new(&path).map_err(|error| failed("invalid_folder", error.to_string()))?;
-    if !joining.unwrap_or(false) {
+    if !joining.unwrap_or(false) && !folders.unwrap_or(false) {
         let seeded_path = path.clone();
         tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
             let vault = Vault::open(&seeded_path)
@@ -2429,6 +2431,26 @@ async fn open_vault(
     #[cfg(not(mobile))]
     let kind = VaultKind::External;
     switch_to(&session, &config, path, &name, kind).await
+}
+
+/// Opens the notebook an import just made. It is the app's own copy, so it
+/// opens for editing; any other folder goes through [`open_vault`].
+#[tauri::command]
+async fn open_imported(
+    session: tauri::State<'_, Session>,
+    config: tauri::State<'_, AppConfig>,
+    imports: tauri::State<'_, imports::Imports>,
+    folder: String,
+) -> Result<VaultInfo, CommandError> {
+    if !imports.made(Path::new(&folder)) {
+        return Err(failed(
+            "not_imported",
+            "Open the imported notebook from the import that made it.",
+        ));
+    }
+    let path = opened_vault_path(&config, &folder)?;
+    let name = vaults::folder_name(&path);
+    switch_to(&session, &config, path, &name, VaultKind::App).await
 }
 
 /// Closes the open vault for the welcome screen: sync for it stops first
@@ -4148,13 +4170,21 @@ fn plan_drawing_save(path: String, source: String, scene: String) -> String {
     pkm_excalidraw::host::save_json(&path, &source, &scene)
 }
 
-/// Creates a blank drawing at `path` (`.excalidraw.md` or `.excalidraw`)
+/// Reads or changes a drawing's elements in the agents' compact form (see
+/// `pkm_excalidraw::host::elements_json`); writes nothing.
+#[tauri::command]
+fn drawing_elements(request: String) -> String {
+    pkm_excalidraw::host::elements_json(&request)
+}
+
+/// Creates a drawing, blank or holding `scene` (JSON), at `path` (`.excalidraw.md` or `.excalidraw`)
 /// through the shared batch write, and returns it as `read_note` does. A name
 /// that is taken is `exists`.
 #[tauri::command]
 async fn create_drawing(
     session: tauri::State<'_, Session>,
     path: String,
+    scene: Option<String>,
 ) -> Result<Snapshot, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
@@ -4169,8 +4199,15 @@ async fn create_drawing(
         .notebook_kind()
         .map_err(|error| failed(error.code(), error.to_string()))?
         .file_path(&path, None);
-    let text = pkm_excalidraw::format::new_file(&path, &pkm_excalidraw::format::blank_scene())
-        .map_err(|error| CommandError::Failed {
+    let scene = match scene.filter(|text| !text.trim().is_empty()) {
+        Some(text) => serde_json::from_str(&text).map_err(|error| CommandError::Failed {
+            code: "invalid_json",
+            message: error.to_string(),
+        })?,
+        None => pkm_excalidraw::format::blank_scene(),
+    };
+    let text =
+        pkm_excalidraw::format::new_file(&path, &scene).map_err(|error| CommandError::Failed {
             code: error.code(),
             message: error.to_string(),
         })?;
@@ -4972,10 +5009,13 @@ mod open_url_tests {
 }
 
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    let builder = builder.manage(imports::Imports::default());
     builder.invoke_handler(tauri::generate_handler![
         open_url,
+        imports::suggest_import,
         imports::preview_import,
         imports::run_import,
+        open_imported,
         current_vault,
         vault_at_rest,
         tag_tree,
@@ -5157,6 +5197,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         plan_mermaid_edit,
         read_drawing,
         plan_drawing_save,
+        drawing_elements,
         create_drawing,
         resolve_link,
         query_base,

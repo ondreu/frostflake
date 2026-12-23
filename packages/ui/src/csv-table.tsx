@@ -126,7 +126,7 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu:
       title={computed !== null ? t("csv.formula", "{formula} – edit it in the Grid", { formula: raw(at) }) : undefined}
       tabIndex={canWrite ? 0 : undefined} aria-label={canWrite ? t("csv.editCell", "Edit {cell}: {value}", { cell: label, value: computed ?? raw(at) }) : undefined}
       data-marked={menu && (menu.row === at.row) !== (menu.column === at.column) && (menu.row === undefined || menu.column === undefined) ? "" : undefined}
-      data-drop={drag.target(at.row, at.column)} {...(canWrite && at.row < rows!.length ? drag.over(at.row, at.column) : {})}
+      data-drop={drag.target(at.row, at.column, Math.min(shown, rows!.length), width)}
       onClick={canWrite ? (event) => { if (!(event.target as HTMLElement).closest("a, button, summary, details")) start(); } : undefined}
       onContextMenu={canWrite && at.row < rows!.length ? (event) => {
         event.preventDefault(); event.stopPropagation();

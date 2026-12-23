@@ -18,13 +18,14 @@ import { MermaidDialog, type MermaidResult } from "./mermaid-editor";
 import { mermaidFenceIndex, mermaidSourcePatch, sameText } from "./mermaid-editor-model";
 import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
 import { createDrawing, drawingNameFor } from "./drawing-model";
-import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft } from "./draft-store";
-import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
+import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft, unansweredDraftKey } from "./draft-store";
+import { dateLink, displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { addedBySave, undoPatches } from "./history";
 import { TaskActions, nextKeptText, sameTask, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
-import { TaskObjectBar, TaskPanel, useTaskStore, type TaskStore } from "./task-parts";
+import { PopMenu, type MenuPoint } from "./pop-menu";
+import { TaskObjectBar, checkboxChoices, holdPress, TaskPanel, useTaskStore, type TaskStore } from "./task-parts";
 import { batchNodeViews } from "./node-view-batch";
-import { attachTasks, continuation, foldCompletion, localDate, soleLink } from "./tasks-model";
+import { attachTasks, continuation, foldCompletion, isStatusMark, localDate, soleLink, statusInfo, statusOf } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { calloutSource } from "./callouts";
 import { BlockControls } from "./block-controls";
@@ -43,7 +44,7 @@ import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
 import { BlockBody, CalloutBlock, InlineAtomView, InlineView, SoleLinkContext, TableGrid, type PartsContext } from "./preview-parts";
 import { CsvFenceView } from "./sheet";
-import { changedEmbed, type EmbedChange } from "./embed-edit";
+import { cardOf, changedEmbed, type EmbedChange } from "./embed-edit";
 import { EmbedActionsContext, EmbedPlaceContext, type EmbedActions, type EmbedPlace } from "./embed-frame";
 import { cellEmbed, embedAddress, embedAt, exactEmbed, type EmbedSpot } from "./embed-spot";
 import {
@@ -56,15 +57,20 @@ import {
   type BlockAttrs, type EnterRule, type PastedBlock, type TextTarget,
 } from "./block-model";
 import { BlockSelection, blockIndexAt } from "./block-selection";
+import { followDrag, gapAt, gapLine } from "./drop-gap";
+import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model";
 import { UndoStack, applyPatches } from "./history";
-import { contentNodes, inlineShortcut, markSpec, plainText, textAndMarks, toMark, toggleMark, wears } from "./inline-edit";
+import { contentNodes, inlineShortcut, markSpec, plainText, setMark, textAndMarks, toMark, toggleMark, wears } from "./inline-edit";
 import { CellEditor, type CellTools } from "./cell-editor";
 import type { Anchor, PreviewProps } from "./preview";
 import { fenceKind } from "./fence-info";
-import SlashMenuView, { filterMentions, type SlashMenuState } from "./slash-menu-view";
+import SlashMenuView, { type SlashMenuState } from "./slash-menu-view";
+import type { InsertCard } from "./insert-cards";
+import { mathBody, withMathBody } from "./math-source";
+import { MathSpan } from "./math";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
-  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, insertFor, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
+  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
 } from "./slash-menu";
 import { createNewBase } from "./new-base";
 import { chatState, subscribeChat } from "./ai-chat-store";
@@ -72,6 +78,7 @@ import { agentsView, refreshAgents } from "./ai-agents";
 import { openAi } from "./ai-open";
 
 const AiInNote = lazy(() => import("./ai-in-note"));
+const InsertCards = lazy(() => import("./insert-cards"));
 const AgentLines = lazy(() => import("./agent-lines"));
 
 // The live-preview editor. The note's units become a ProseMirror document with
@@ -146,6 +153,10 @@ type Env = {
   createEmbedAsset?: (kind: "drawing" | "canvas") => Promise<string | null>;
   /** The Insert block's Mermaid item opens the visual editor, not only a fence. */
   onMermaidInserted?: (index: number) => void;
+  /** Opens a block's own text for editing: a formula just inserted, or one that was clicked. */
+  onEditSource?: (unit: Unit) => void;
+  /** Offers every status for an ordinary checkbox. */
+  onCheckboxMenu?: (at: MenuPoint, mark: string, set: (mark: string) => void) => void;
   /** A drawing made from the Insert block menu opens at once. */
   onDrawingInserted?: (path: string) => void;
   /** The document or the entries changed: redraw. */
@@ -246,14 +257,14 @@ function holds(map: CharMap, unit: Unit): boolean {
 
 /** The editor's facts about a text node, without what is only drawn. */
 function attrsOf(node: PMNode): BlockAttrs {
-  const { kind, level, checked, marker, ordered } = node.attrs;
-  return { kind, level, checked, marker, ordered };
+  const { kind, level, checked, mark, marker, ordered } = node.attrs;
+  return { kind, level, checked, marker, ordered, ...(mark && { mark }) };
 }
 
 /** Whether the note's block reads as the one in the editor; `map` tells what was left out of the bytes. */
 function alike(read: PMNode, live: PMNode, map: CharMap | null): boolean {
   if (read.type !== live.type) return false;
-  for (const key of ["kind", "level", "checked", "ordered", "info"]) if (read.attrs[key] !== live.attrs[key]) return false;
+  for (const key of ["kind", "level", "checked", "mark", "ordered", "info"]) if (read.attrs[key] !== live.attrs[key]) return false;
   const a = textAndMarks(read);
   const b = textAndMarks(live);
   const shown = Array.from(b.text, (_char) => _char).length ? Array.from({ length: b.text.length }, (_unused, i) => i)
@@ -325,6 +336,11 @@ class TextUnitView implements NodeView {
         const box = document.createElement("input");
         box.type = "checkbox";
         box.addEventListener("change", () => this.toggle(box));
+        // Every other status: the right mouse button, the menu key, or holding the box.
+        const offer = () => ctl.env.onCheckboxMenu?.(box.getBoundingClientRect(), String(this.node.attrs.mark || (this.node.attrs.checked ? "x" : " ")),
+          (mark) => ctl.setCheckboxAt(this.getPos(), mark));
+        box.addEventListener("contextmenu", (event) => { event.preventDefault(); event.stopPropagation(); if (ctl.env.canWrite) offer(); });
+        holdPress(box, offer);
         this.box = box;
         wrap.append(box);
         ctl.boxes.add(box);
@@ -359,12 +375,15 @@ class TextUnitView implements NodeView {
     const checked = attrs.checked === true;
     if (this.box) {
       this.box.checked = checked;
+      this.box.indeterminate = attrs.mark === "/";
+      if (attrs.mark) this.box.dataset.mark = attrs.mark; else delete this.box.dataset.mark;
       this.box.disabled = !this.ctl.env.canWrite;
       this.box.setAttribute("aria-label", checked ? "Done; reopen the task" : "Mark the task done");
+      this.box.title = attrs.mark ? statusInfo(statusOf(attrs.mark)).label : "";
     }
     if (this.marker) this.marker.textContent = attrs.ordered
       ? String(attrs.displayMarker || attrs.marker || "1.") : "•";
-    if (this.textSpan) this.textSpan.className = checked ? "u-text done" : "u-text";
+    if (this.textSpan) this.textSpan.className = checked || attrs.mark === "-" ? "u-text done" : "u-text";
   }
 
   private toggle(box: HTMLInputElement): void {
@@ -451,7 +470,7 @@ class DisplayUnitView implements NodeView {
   readonly dom: HTMLElement;
   private node: PMNode;
 
-  constructor(node: PMNode) {
+  constructor(node: PMNode, open: () => void) {
     this.node = node;
     const kind = String(node.attrs.kind);
     const outer = document.createElement("div");
@@ -487,20 +506,33 @@ class DisplayUnitView implements NodeView {
       definition.append(label, body, back);
       outer.append(definition);
     } else {
-      const tex = String(node.attrs.content ?? "");
       const box = document.createElement("div");
       box.className = "u-math-display";
-      box.textContent = tex;
-      void renderMathHtml(tex, true).then((html) => { if (html) box.innerHTML = html; });
+      box.title = t("math.editHint", "Double-click to edit the formula");
+      // One click moves nothing on the page (user, December 22).
+      box.addEventListener("dblclick", open);
       outer.append(box);
     }
     this.dom = outer;
+    this.drawMath();
   }
 
   update(node: PMNode): boolean {
-    if (node.type !== this.node.type || node.attrs.kind !== this.node.attrs.kind) return false;
+    const { attrs } = this.node;
+    if (node.type !== this.node.type || node.attrs.kind !== attrs.kind) return false;
+    if (attrs.kind !== "math_block" && JSON.stringify([attrs.id, attrs.body]) !== JSON.stringify([node.attrs.id, node.attrs.body])) return false;
     this.node = node;
+    if (node.attrs.content !== attrs.content) this.drawMath();
     return true;
+  }
+
+  private drawMath(): void {
+    const box = this.dom.querySelector<HTMLElement>(":scope > .u-math-display");
+    if (!box) return;
+    const tex = String(this.node.attrs.content ?? "");
+    box.toggleAttribute("data-empty", !tex);
+    box.textContent = tex || t("math.empty", "Empty formula");
+    if (tex) void renderMathHtml(tex, true).then((html) => { if (html && this.node.attrs.content === tex) box.innerHTML = html; });
   }
 
   ignoreMutation(): boolean {
@@ -612,7 +644,7 @@ function InlineAtomNode({ node, getPos }: ReactNodeViewProps) {
   const inline = node.attrs.node as Inline;
   const latest = useRef(state);
   latest.current = state;
-  const embed = inline.t === "image" || inline.t === "embed";
+  const embed = inline.t === "image" || inline.t === "embed" || (inline.t === "wikilink" && !inline.target.startsWith("#"));
   const canWrite = state?.canWrite ?? false;
   /** What the embed's bar may do to its text; the same object while the note may be written. */
   const actions = useMemo<EmbedActions | null>(() => {
@@ -638,7 +670,10 @@ function embedActions(embed: Inline, change: (change: EmbedChange) => Promise<bo
   return {
     // `![[file|words]]` has no room for a size as well (see changedEmbed).
     resize: embed.t === "embed" && embed.label !== embed.target ? null : (width) => change({ width }),
-    asLink: () => void change("link"),
+    shape: embed.t === "wikilink" ? "link" : embed.t === "embed" && cardOf(embed.label, embed.target) ? "card" : "embed",
+    shapes: embed.t === "image" ? ["link"] : ["link", "embed", "card"],
+    become: (shape) => void change(shape),
+    setMark: (mark) => void change({ mark }),
     editSource,
   };
 }
@@ -652,7 +687,6 @@ type EdgeActions = {
   height: (unit: Unit, info: string, height: number) => void;
   source: (unit: Unit) => void;
   drag: (event: ReactDragEvent, unit: Unit) => void;
-  dragEnd: () => void;
 };
 
 type EdgeProps = {
@@ -663,7 +697,6 @@ type EdgeProps = {
   facts: BlockFacts;
   current: string | undefined;
   info: string | undefined;
-  drop: "before" | "after" | null;
   /** The block's Markdown, open for editing. */
   source: ReactNode;
   canSource: boolean;
@@ -671,9 +704,8 @@ type EdgeProps = {
 };
 
 /** The grip and menu beside a block. Only those whose block changed are drawn again while the user types. */
-const BlockEdge = memo(function BlockEdge({ element, unit, up, down, facts, current, info, drop, source, canSource, actions }: EdgeProps) {
+const BlockEdge = memo(function BlockEdge({ element, unit, up, down, facts, current, info, source, canSource, actions }: EdgeProps) {
   return createPortal(<div className="block-controls" contentEditable={false}>
-    {drop && <span className={drop === "before" ? "block-drop-indicator" : "block-drop-indicator after"} aria-hidden="true" />}
     {source || <BlockControls unit={unit} up={up} down={down} facts={facts} current={current}
       onStep={(plan) => actions().step(unit, plan, up)}
       onClearFormatting={facts.marked ? () => actions().clearMarks(unit) : undefined}
@@ -681,7 +713,7 @@ const BlockEdge = memo(function BlockEdge({ element, unit, up, down, facts, curr
       onCopyLink={facts.linkTarget ? () => actions().copyLink(facts.linkTarget!) : undefined}
       onHeight={info !== undefined ? (height) => actions().height(unit, info, height) : undefined}
       onSource={canSource ? () => actions().source(unit) : undefined}
-      onDrag={(event) => actions().drag(event, unit)} onDragEnd={() => actions().dragEnd()} />}
+      onDrag={(event) => actions().drag(event, unit)} />}
   </div>, element);
 }, (before, after) => shallowSame(before, after, "facts") && shallowSame(before.facts, after.facts));
 
@@ -761,6 +793,14 @@ class NoteController {
   private draftQueue = new DraftQueue();
   /** Whether the held draft has landed in the persistent store. */
   private draftStored = false;
+  /**
+   * The note whose stored draft has been decided. Until then the store may
+   * hold the only copy of older unsaved text, so nothing is written over it
+   * or cleared: what is typed meanwhile waits in `draft`.
+   */
+  private decided: string | null = null;
+  /** The draft in the banner that also waits under `unansweredDraftKey`. */
+  private unanswered: NoteDraft | null = null;
 
   constructor(env: Env) {
     this.env = env;
@@ -831,6 +871,8 @@ class NoteController {
           kind: { default: "paragraph", rendered: false },
           level: { default: 0, rendered: false },
           checked: { default: null, rendered: false },
+          /** The status between the box's brackets when it is neither empty nor done. */
+          mark: { default: "", rendered: false },
           marker: { default: "", rendered: false },
           displayMarker: { default: "", rendered: false },
           ordered: { default: false, rendered: false },
@@ -868,7 +910,10 @@ class NoteController {
       renderHTML: ({ node }) => ["div", { "data-unit": node.attrs.kind }],
       addNodeView() {
         return (props) => ["footnote_definition", "math_block"].includes(String(props.node.attrs.kind))
-          ? new DisplayUnitView(props.node)
+          ? new DisplayUnitView(props.node, () => {
+            const unit = ctl.unitAt(props.getPos());
+            if (unit && ctl.env.canWrite) ctl.env.onEditSource?.(unit);
+          })
           : atomNodeView(props);
       },
     });
@@ -996,7 +1041,8 @@ class NoteController {
         createSelectionBetween: (view, $anchor, $head) => {
           const a = blockIndexAt($anchor);
           const h = blockIndexAt($head, $head.pos > $anchor.pos ? -1 : 1);
-          return a === h ? null : new BlockSelection(view.state.doc, a, h);
+          const start = this.bodyStart();
+          return a === h ? null : new BlockSelection(view.state.doc, Math.max(start, a), Math.max(start, h));
         },
         decorations: (state) => {
           const { selection, doc } = state;
@@ -1249,7 +1295,7 @@ class NoteController {
         items.push({ entry: newEntry("code", null), node: schema.nodes.codeUnit.create({ info: each.info }, each.text ? [schema.text(each.text)] : []) });
       } else {
         const raw = each.type === "code" ? `\`\`\`${each.info}\n${each.text}\n\`\`\`` : each.raw;
-        items.push({ entry: { ...newEntry("atom", null), raw }, node: schema.nodes.atomUnit.create({ kind: each.type === "code" ? "fence" : atomKind(raw) }) });
+        items.push({ entry: { ...newEntry("atom", null), raw }, node: schema.nodes.atomUnit.create({ kind: each.type === "code" ? "fence" : atomKind(raw), content: mathBlockOf(raw) ?? "" }) });
       }
     }
     const last = items[items.length - 1];
@@ -1397,6 +1443,7 @@ class NoteController {
       });
       const saved = await this.env.host.readNote(base.path);
       await this.follow(saved);
+      this.env.onNote(saved);
       const pos = positionAt(this.editor.state.doc, this.entries, receipt.cursor_byte, encoder.encode(saved.source));
       if (pos !== null) {
         this.editor.view.dispatch(this.editor.state.tr.setSelection(Selection.near(this.editor.state.doc.resolve(pos))));
@@ -1495,12 +1542,11 @@ class NoteController {
     const { state, view } = this.editor;
     const { selection, schema } = state;
     if (!this.env.canWrite) return;
-    const mark = schema.marks[name];
     if (selection instanceof BlockSelection) {
       const texts = this.textRanges(selection);
       const off = texts.every(([from, to]) => wears(this.editor.state.doc, from, to, name));
       const tr = state.tr;
-      for (const [from, to] of texts) { if (off) tr.removeMark(from, to, mark); else tr.addMark(from, to, mark.create()); }
+      for (const [from, to] of texts) setMark(tr, from, to, name, off);
       this.local(tr, true);
       return;
     }
@@ -1604,20 +1650,27 @@ class NoteController {
     return { start, end, revision: base.revision };
   }
 
+  /** The comment chosen in the list, by its anchor's first byte: its words are marked until the next click or key. */
+  focusedComment: number | null = null;
+  private paintedFocus: number | null = null;
+
   paintComments(items: Comment[], revision: string) {
     const base = this.base;
     if (!base || base.revision !== revision || this.editor.isDestroyed) return;
     const { state, view } = this.editor;
+    const focused = this.focusedComment;
     const decorations = items.flatMap((item) => {
       if (item.anchor_start_byte === null || item.anchor_end_byte === null) return [];
       const start = positionAt(state.doc, this.entries, item.anchor_start_byte, base.bytes);
       const end = positionAt(state.doc, this.entries, item.anchor_end_byte, base.bytes);
       return start !== null && end !== null && start < end
-        ? [Decoration.inline(start, end, { class: "comment-range", "data-comment-at": String(item.anchor_start_byte) })] : [];
+        ? [Decoration.inline(start, end, { class: item.anchor_start_byte === focused ? "comment-range focused" : "comment-range", "data-comment-at": String(item.anchor_start_byte) })] : [];
     });
     const current = commentsKey.getState(state)?.find() ?? [];
     if (current.length === decorations.length &&
-      current.every((item, index) => item.from === decorations[index].from && item.to === decorations[index].to)) return;
+      current.every((item, index) => item.from === decorations[index].from && item.to === decorations[index].to)
+      && focused === this.paintedFocus) return;
+    this.paintedFocus = focused;
     const next = DecorationSet.create(state.doc, decorations);
     view.dispatch(state.tr.setMeta(commentsKey, next).setMeta("frostflake", "local").setMeta("addToHistory", false));
   }
@@ -1865,7 +1918,7 @@ class NoteController {
         ? /^\s*(\d+[.)]|[-*+])/.exec(visibleOf(bytes, unit.start, unit.content_start))?.[1] ?? "-"
         : "";
       const node = schema.nodes.textUnit.create({
-        kind: unit.kind, level: unit.level, checked: unit.task?.checked ?? null, marker, ordered: unit.ordered,
+        kind: unit.kind, level: unit.level, checked: unit.task?.checked ?? null, mark: unit.task && !/[ x]/i.test(unit.task.mark) ? unit.task.mark : "", marker, ordered: unit.ordered,
       }, contentNodes(schema, pieces, map, (start, end) => visibleRaw(bytes, start, end)));
       return { node, entry: { kind: "text", unit, lead: null, map, base: node.content } };
     }
@@ -2446,6 +2499,7 @@ class NoteController {
     };
     this.draft = draft;
     this.draftStored = false;
+    if (this.decided !== base.path) return;
     // Generation-gated: a save's clear bumps the generation, so this put
     // is dropped if it runs after the save (gate c8). Identity alone was
     // not enough - the put carries its queue generation with it.
@@ -2472,6 +2526,7 @@ class NoteController {
     this.draftStored = false;
     const base = this.base;
     const host = this.env.host;
+    if (base && this.decided !== base.path) return;
     // A successful save/answer drops both copies; the synchronous one must
     // go now, before an unload can restore text the vault already holds.
     if (base) clearCloseDraft(base.path, this.env.vaultKey);
@@ -2503,125 +2558,126 @@ class NoteController {
    * Finds the stored draft for the note being opened and decides it
    * (WEX-01/WEX-02): restore it when the base still matches, merge it
    * when the note moved cleanly, or show the persistent conflict banner
-   * when the edits overlap. Called each time `follow` applies a note.
+   * when the edits overlap. It runs in the write queue, so no save falls
+   * into it.
    */
   async openDraft(snapshot: Snapshot): Promise<void> {
-    const host = this.env.host;
     if (!this.env.canWrite) return;
-    const base = this.base;
-    // A stale second tab's live edits: this editor already holds unsaved
-    // text for the note (typed in this session, or relocated by follow()).
-    // That text IS the draft - its own save path (reload/mergeHeld)
-    // decides merge-vs-banner with the correct held text, and an
-    // openDraft banner/restore over it would duplicate or clobber it.
-    // A fresh load holds nothing of its own (the empty paragraph at its end
-    // has no bytes), so reopening after a crash or reload still
-    // restores/banners.
-    const live = base !== null && base.path === snapshot.path && this.dirty();
-    if (live) return;
-    // A draft already held in memory (the save path's conflict banner, or
-    // a just-restored draft) owns the decision: re-deciding from the
-    // stored snapshot here would overwrite its banner with a possibly
-    // partial mid-typing snapshot.
-    if (this.draft) return;
-    let stored: NoteDraft | null = null;
-    if (host.getDraft) {
-      try {
-        stored = await host.getDraft(snapshot.path);
-      } catch {
-        // The async store may be unavailable; the synchronous close copy
-        // below is still a valid recovery source.
-      }
-    }
-    // V9R-02: a close inside the debounce writes its last-chance copy here.
-    // It is always newer than anything the async queue could have landed
-    // before the unload, and it carries its own base/merge data, so it wins
-    // over an older mid-typing snapshot from the store.
-    const closed = readCloseDraft(snapshot.path, this.env.vaultKey);
-    if (closed) stored = closed;
-    const draft = draftForOpen(stored, snapshot.path);
-    if (!draft) return;
-    if (closed) this.draftStored = true; // the synchronous copy holds it
-    // Tombstone gate (gate c8): a draft written before the last clear was
-    // already saved then; restoring or merging it resurrects old text.
-    // Discard it (clearDraft re-tombstones) and keep the note as-is.
-    if (host.draftTombstone) {
-      const tombstone = await host.draftTombstone(snapshot.path).catch(() => null);
-      if (tombstone && draft.time < tombstone.clearedAt) {
-        this.clearDraft();
-        this.env.clearConflict();
-        return;
-      }
-    }
-    const merge = async (baseText: string, ours: string, theirs: string) => {
-      if (!host.mergeNotes) return { clean: false } as const;
-      try {
-        return await host.mergeNotes(baseText, ours, theirs);
-      } catch {
-        return { clean: false } as const;
-      }
-    };
-    const outcome = await decideDraftAsync(draft, { revision: snapshot.revision, source: snapshot.source }, merge);
-    if (outcome.action === "saved") {
-      this.draft = null;
-      this.clearDraft();
-      this.env.clearConflict();
-      return;
-    }
-    if (outcome.action === "restore") {
-      this.draft = draft;
-      if (draft.text !== snapshot.source) {
-        await this.restoreDraftText(draft.text, snapshot);
-      }
-      return;
-    }
-    if (outcome.action === "merged") {
-      this.draft = { ...draft, text: outcome.text };
-      await this.restoreDraftText(outcome.text, snapshot, MERGED_ELSEWHERE);
-      return;
-    }
-    // Overlap: the draft stays in the store and the banner shows both
-    // versions until Keep mine or Keep theirs answers it. The draft came
-    // FROM the store, so it is stored by definition: the beforeunload
-    // guard must stay silent on reloads while the banner is up.
-    this.draft = draft;
-    this.draftStored = true;
-    this.env.conflict(draft.text, snapshot.source);
+    await this.enqueue(async () => {
+      const { path } = snapshot;
+      if (this.base?.path !== path) return;
+      // What this editor holds itself (typed here, moved by follow(), or shown in the banner) has its own way
+      // to be saved, merged or answered; the store has nothing newer.
+      if (this.decided === path && (this.draft || this.dirty())) return;
+      this.decided = null;
+      await this.restoreDraft(path);
+    });
   }
 
-  /** Puts a restored draft's text into the editor and saves it over `snapshot`. */
-  private async restoreDraftText(text: string, snapshot: Snapshot, notice?: string): Promise<void> {
-    const base = this.base;
-    if (!base || base.path !== snapshot.path) return;
-    const patches = wholeNotePatches(snapshot.source, text);
-    if (patches.length === 0) {
-      this.clearDraft();
-      return;
-    }
+  /** The unsaved text the last session left for the note, unless a later save already held it. */
+  private async storedDraft(path: string): Promise<NoteDraft | null> {
+    const { host } = this.env;
+    // The async store may be unavailable; the synchronous close copy below is still a valid source.
+    const stored = await host.getDraft?.(path).catch(() => null) ?? null;
+    // V9R-02: a close inside the debounce writes its last-chance copy here.
+    // It is always newer than anything the async queue could have landed
+    // before the unload, so it wins over an older mid-typing snapshot.
+    const draft = draftForOpen(readCloseDraft(path, this.env.vaultKey) ?? stored, path);
+    // Tombstone gate (gate c8): a draft written before the last clear was
+    // already saved then; restoring or merging it resurrects old text.
+    const tombstone = draft && await host.draftTombstone?.(path).catch(() => null);
+    if (draft && !(tombstone && draft.time < tombstone.clearedAt)) return draft;
+    const waiting = await host.getDraft?.(unansweredDraftKey(path)).catch(() => null);
+    return waiting ? { ...waiting, path } : null;
+  }
+
+  /** Drops the draft that waited for an answer, unless another one waits there by now. */
+  private async forgetUnanswered(draft: NoteDraft): Promise<void> {
+    const { host } = this.env;
+    const key = unansweredDraftKey(draft.path);
+    const waiting = await host.getDraft?.(key).catch(() => null);
+    if (waiting?.text === draft.text) await host.clearDraft?.(key).catch(() => undefined);
+  }
+
+  /**
+   * Writes the stored draft into the file and then follows the file, as after
+   * any change made elsewhere: what was typed meanwhile moves along, is merged,
+   * or stays behind the conflict banner.
+   */
+  private async restoreDraft(path: string): Promise<void> {
+    const { host } = this.env;
+    const draft = await this.storedDraft(path);
+    const merge = async (baseText: string, ours: string, theirs: string) =>
+      await host.mergeNotes?.(baseText, ours, theirs).catch(() => ({ clean: false } as const)) ?? { clean: false } as const;
+    let current: { revision: string; source: string } | null = this.base?.path === path ? this.base : null;
+    let kept = false;
+    let merged = false;
     try {
-      const saved = await this.env.host.editNote({ path: snapshot.path, revision: snapshot.revision, patches });
-      await this.adopt(saved);
-      this.clearDraft();
-      this.env.clearConflict();
-      if (notice) this.env.onStatus(notice);
-    } catch (error) {
-      const result = error as { kind?: string } | null;
-      if (result?.kind === "conflict") {
-        // The note moved again while restoring: keep the draft and show
-        // the conflict banner against the newest version.
+      for (let attempt = 0; draft && current; attempt += 1) {
+        const outcome = await decideDraftAsync(draft, current, merge);
+        if (outcome.action === "saved") break;
+        kept = outcome.action === "conflict" || attempt === 4;
+        if (kept) break;
+        const patches = wholeNotePatches(current.source, outcome.action === "merged" ? outcome.text : draft.text);
+        if (patches.length === 0) break;
         try {
-          const latest = await this.env.host.readNote(snapshot.path);
-          this.draft = { path: snapshot.path, baseRevision: this.draft?.baseRevision ?? snapshot.revision,
-            baseText: this.draft?.baseText ?? snapshot.source, text, time: Date.now() };
-          this.env.conflict(text, latest.source);
-          await this.syncDraftStore();
-        } catch {
-          // The in-memory draft and banner still hold the text.
+          current = await host.editNote({ path, revision: current.revision, patches });
+          merged = outcome.action === "merged";
+          break;
+        } catch (error) {
+          if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
+          // The note moved again: the draft is decided against what it holds now.
+          current = await host.readNote(path);
         }
+      }
+      if (this.base?.path !== path) return;
+      if (this.editor.isDestroyed) {
+        // Another tab took the editor's place meanwhile, such as the Grid of this note: it still hears of the change.
+        // The store keeps what it holds for the next open.
+        if (current && current.revision !== this.base.revision) this.env.onNote(await host.readNote(path));
         return;
       }
+      if (!kept) {
+        // The file holds the stored draft, so the store is free for what was typed meanwhile.
+        this.decided = path;
+        // The copy of a close is read before the store: left here, it would hide a newer draft after a crash.
+        clearCloseDraft(path, this.env.vaultKey);
+        if (this.dirty()) this.writeDraftSoon();
+        if (draft) await this.forgetUnanswered(draft);
+      } else if (draft && !await host.getDraft?.(unansweredDraftKey(path))) await host.putDraft?.({ ...draft, path: unansweredDraftKey(path) });
+      if (this.base?.path !== path) return;
+      if (current && current.revision !== this.base.revision) await this.reload({});
+      // The reload may have saved what was typed meanwhile: the banner shows what the file holds after it.
+      if (kept) current = await host.readNote(path);
+    } catch (error) {
+      kept = draft !== null;
       this.env.onStatus(errorMessage(error));
     }
+    if (this.base?.path !== path) return;
+    this.decided = path;
+    if (draft && kept) {
+      if (this.draft || this.dirty()) {
+        clearCloseDraft(path, this.env.vaultKey);
+        this.env.lost(draft.text);
+      } else {
+        // The draft came from the store, so leaving the page loses nothing while the banner is up.
+        this.draft = draft;
+        this.unanswered = draft;
+        this.draftStored = true;
+        if (current && current.source !== draft.text) this.env.conflict(draft.text, current.source);
+        return;
+      }
+    }
+    if (this.dirty()) this.writeDraftSoon();
+    else if (this.draft) {
+      const held = this.draft;
+      await this.syncDraftStore();
+      if (this.draft === held) this.draftStored = true;
+    } else if (draft) {
+      this.clearDraft();
+      this.env.clearConflict();
+    }
+    if (merged) this.env.onStatus(MERGED_ELSEWHERE);
   }
 
   /** Persists the in-memory draft again (after a restore raced a newer edit). */
@@ -2643,43 +2699,51 @@ class NoteController {
 
   /**
    * Answers the persistent conflict banner (WEX-01): Keep mine writes the
-   * held draft over the latest file as one revision-checked edit; Keep
-   * theirs discards the draft. Both clear the banner and the store.
+   * draft in the banner over the latest file as one revision-checked edit;
+   * Keep theirs discards that draft. What was typed since the banner came up
+   * is no part of the answer: it goes on as an open edit.
    */
   async answerConflict(choice: "mine" | "theirs"): Promise<void> {
-    const draft = this.draft;
-    const base = this.base;
-    if (!draft || !base || draft.path !== base.path) return;
-    if (choice === "theirs") {
-      this.clearDraft();
-      this.env.clearConflict();
-      this.env.onStatus("Kept the latest version; your draft was discarded.");
-      return;
-    }
-    try {
-      const latest = await this.env.host.readNote(base.path);
-      const patches = wholeNotePatches(latest.source, draft.text);
-      if (patches.length > 0) {
-        const saved = await this.env.host.editNote({ path: base.path, revision: latest.revision, patches });
-        await this.adopt(saved);
-      }
-      this.clearDraft();
-      this.env.clearConflict();
-      this.env.onStatus("Saved your version.");
-    } catch (error) {
-      const result = error as { kind?: string } | null;
-      if (result?.kind === "conflict") {
-        // The note moved again: keep the draft, re-banner against it.
-        try {
-          const latest = await this.env.host.readNote(base.path);
-          this.env.conflict(draft.text, latest.source);
-        } catch {
-          // The in-memory draft still holds the text.
-        }
+    await this.enqueue(async () => {
+      const draft = this.unanswered ?? this.draft;
+      const base = this.base;
+      if (!draft || !base || draft.path !== base.path) return;
+      const answered = async () => {
+        if (this.draft === draft) this.clearDraft();
+        this.env.clearConflict();
+        if (this.unanswered !== draft) return;
+        this.unanswered = null;
+        await this.forgetUnanswered(draft);
+      };
+      if (choice === "theirs") {
+        await answered();
+        this.env.onStatus("Kept the latest version; your draft was discarded.");
         return;
       }
-      this.env.onStatus(errorMessage(error));
-    }
+      try {
+        const latest = await this.env.host.readNote(base.path);
+        const patches = wholeNotePatches(latest.source, draft.text);
+        if (patches.length > 0) await this.env.host.editNote({ path: base.path, revision: latest.revision, patches });
+        await answered();
+        this.env.onStatus("Saved your version.");
+      } catch (error) {
+        const result = error as { kind?: string } | null;
+        if (result?.kind === "conflict") {
+          // The note moved again: keep the draft, re-banner against it.
+          try {
+            const latest = await this.env.host.readNote(base.path);
+            this.env.conflict(draft.text, latest.source);
+          } catch {
+            // The in-memory draft still holds the text.
+          }
+          return;
+        }
+        this.env.onStatus(errorMessage(error));
+        return;
+      }
+      if (this.base?.path === base.path) await this.reload({});
+      if (this.dirty()) this.writeDraftSoon();
+    });
   }
 
   /** Saves the open edits as one write of byte patches; see the save contract in plan.md. */
@@ -2738,6 +2802,8 @@ class NoteController {
     if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
     this.env.onStatus("Saved.");
     // The saved text is the vault's now: the persistent draft goes, unless more was typed since.
+    // One that waits for an answer stays, and openDraft shows it again.
+    this.unanswered = null;
     this.clearDraft();
     if (this.dirty()) this.writeDraftSoon();
     this.env.clearConflict();
@@ -2798,6 +2864,7 @@ class NoteController {
       const saved = await host.editNote({ path: latest.path, revision: latest.revision, patches });
       await this.adopt(saved);
       this.clearDraft();
+      if (this.dirty()) this.writeDraftSoon();
       this.env.clearConflict();
       this.env.onStatus(MERGED_ELSEWHERE);
       return true;
@@ -2813,6 +2880,7 @@ class NoteController {
       path: base.path, baseRevision: base.revision, baseText: base.source, text: held, time: Date.now(),
     };
     this.draftStored = false;
+    this.unanswered = null;
     this.env.conflict(held, latest.source);
     void this.syncDraftStore().then(() => {
       if (this.draft?.text === held) this.draftStored = true;
@@ -2876,6 +2944,18 @@ class NoteController {
   }
 
   /** Ticks or unticks the task of the list item at a node position. */
+  /** Writes one status mark into an ordinary checkbox, and nothing else. */
+  setCheckboxAt(pos: number | undefined, mark: string): void {
+    if (pos === undefined || !this.env.canWrite || !isStatusMark(mark)) return;
+    const entry = this.entries[this.editor.state.doc.resolve(pos).index(0)];
+    void this.enqueue(async () => {
+      await this.save();
+      const task = entry?.unit?.task;
+      if (!this.base || !task || task.mark === mark) return;
+      await this.commitPatches([{ startByte: task.offset, endByte: task.offset + 1, replacement: mark }], CONFLICT_TASK);
+    });
+  }
+
   toggleTaskAt(pos: number | undefined): void {
     if (pos === undefined || !this.env.canWrite) return;
     const entry = this.entries[this.editor.state.doc.resolve(pos).index(0)];
@@ -3502,8 +3582,22 @@ class NoteController {
       : new BlockSelection(tr.doc, index, index));
   }
 
+  /**
+   * Where the text starts: after the note's title, the level-1 heading it opens
+   * with. The title is typed in like any text, but it is no block among others:
+   * selecting, moving and deleting blocks all begin below it.
+   */
+  bodyStart(): number {
+    const first = this.editor.state.doc.firstChild;
+    return !this.env.host.cardOnly && first?.attrs.kind === "heading" && first.attrs.level === 1 ? 1 : 0;
+  }
+
   private selectBlocks(first: number, last: number): void {
     const { state, view } = this.editor;
+    const start = this.bodyStart();
+    if (state.doc.childCount <= start) return;
+    first = Math.max(first, start);
+    last = Math.max(last, start);
     view.dispatch(state.tr.setSelection(new BlockSelection(state.doc, first, last)).setMeta("frostflake", "local").scrollIntoView());
   }
 
@@ -3516,11 +3610,12 @@ class NoteController {
       return;
     }
     const { first, last } = selection;
+    const start = this.bodyStart();
     const tr = state.tr;
     this.take(tr, first, last);
     const next = tr.doc.maybeChild(first);
     if (typing || !next?.isTextblock) {
-      if (!typing && first > 0 && tr.doc.child(first - 1).isTextblock) {
+      if (!typing && first > start && tr.doc.child(first - 1).isTextblock) {
         this.caret(tr, first - 1, tr.doc.child(first - 1).content.size);
       } else {
         this.insertAt(tr, first, PARAGRAPH, "");
@@ -3563,27 +3658,43 @@ class NoteController {
   editBlockStructure(plan: BlockPlan): void {
     if (!this.env.canWrite) return;
     const range = this.rangeOf(plan.op === "transform" ? plan.unit : plan.units[0]);
-    if (!range) return;
+    const start = this.bodyStart();
+    if (!range || (plan.op !== "transform" && range.first < start)) return;
     if (plan.op === "transform") this.transform(range, plan.kind);
     else if (plan.op === "delete") this.removeRange(range);
     else if (plan.op === "duplicate") this.plan(() => ({ op: "duplicate", units: this.unitsIn(range) }));
-    else {
-      const before = plan.before && this.entries.find((entry) => entry.unit?.start === plan.before!.start && entry.unit.hash === plan.before!.hash);
+    else if (this.movesTo(plan.units[0], plan.before)) {
+      const before = this.entries[this.indexOf(plan.before)];
       const moved = this.entries.slice(range.first, range.last + 1);
-      // Between the selected blocks there is nowhere to go to.
-      const at = before ? this.entries.indexOf(before) : this.entries.length;
-      if (at >= range.first && at <= range.last + 1) return;
       this.plan(() => ({ op: "move", units: moved.flatMap((entry) => entry.unit ?? []), before: before?.unit ?? null }));
     }
   }
 
+  /** The place of a block, or past the last one for none. */
+  private indexOf(unit: BlockId | null): number {
+    const at = unit ? this.entries.findIndex((entry) => entry.unit?.start === unit.start && entry.unit.hash === unit.hash) : -1;
+    return at < 0 ? this.entries.length : at;
+  }
+
+  /** Whether moving `unit`, and what is selected with it, in front of `before` (null: to the end) changes anything. */
+  movesTo(unit: BlockId, before: BlockId | null): boolean {
+    const range = this.rangeOf(unit);
+    if (!range || range.first < this.bodyStart()) return false;
+    const at = this.indexOf(before);
+    if (at < this.bodyStart()) return false;
+    // Between the selected blocks there is nowhere to go to, and the empty place to type at the end is no block to pass.
+    return at < range.first || this.entries.slice(range.last + 1, at).some((entry) => entry.unit);
+  }
+
   private removeRange(range: { first: number; last: number }): void {
     const { state } = this.editor;
+    const start = this.bodyStart();
+    if (range.last < start) return;
     const tr = state.tr;
-    this.take(tr, range.first, range.last);
-    if (!tr.doc.childCount) this.insertAt(tr, 0, PARAGRAPH, "");
+    this.take(tr, Math.max(start, range.first), range.last);
+    if (tr.doc.childCount <= start) this.insertAt(tr, start, PARAGRAPH, "");
     const near = Math.min(range.first, tr.doc.childCount - 1);
-    if (state.selection instanceof BlockSelection) this.caret(tr, tr.doc.child(near).isTextblock ? near : Math.max(0, near - 1), 0);
+    if (state.selection instanceof BlockSelection) this.caret(tr, tr.doc.child(near).isTextblock ? near : Math.max(start, near - 1), 0);
     this.local(tr, true);
   }
 
@@ -3592,7 +3703,7 @@ class NoteController {
     if (!this.env.canWrite) return;
     const range = this.range();
     if (action === "delete") this.removeRange(range);
-    else this.plan(() => ({ op: "duplicate", units: this.unitsIn(range) }));
+    else if (range.last >= this.bodyStart()) this.plan(() => ({ op: "duplicate", units: this.unitsIn(range) }));
   }
 
   /** How many whole blocks are selected. */
@@ -3603,7 +3714,9 @@ class NoteController {
 
   canMove(): { up: boolean; down: boolean } {
     const { first, last } = this.range();
-    return { up: this.entries.slice(0, first).some((entry) => entry.unit), down: this.entries.slice(last + 1).some((entry) => entry.unit) };
+    const start = this.bodyStart();
+    if (first < start) return { up: false, down: false };
+    return { up: this.entries.slice(start, first).some((entry) => entry.unit), down: this.entries.slice(last + 1).some((entry) => entry.unit) };
   }
 
   /** Selecting whole blocks without a keyboard or a mouse. */
@@ -3623,8 +3736,10 @@ class NoteController {
   moveBlocks(dir: 1 | -1): boolean {
     if (!this.env.canWrite) return false;
     const { first, last } = this.range();
+    const start = this.bodyStart();
+    if (first < start) return true;
     const moved = this.entries.slice(first, last + 1);
-    const rest = (dir < 0 ? this.entries.slice(0, first).reverse() : this.entries.slice(last + 1)).filter((entry) => entry.unit);
+    const rest = (dir < 0 ? this.entries.slice(start, first).reverse() : this.entries.slice(last + 1)).filter((entry) => entry.unit);
     if (!rest.length) return true;
     this.plan(() => ({ op: "move", units: moved.flatMap((entry) => entry.unit ?? []), before: (dir < 0 ? rest[0] : rest[1])?.unit ?? null }));
     return true;
@@ -3767,7 +3882,7 @@ class NoteController {
     if (offset === 0 && node.content.size) {
       // The text keeps its block; the new one goes above it.
       const above = attrs.kind === "list_item"
-        ? { attrs: { ...attrs, checked: attrs.checked === null ? null : false }, lead: this.leadOf(index).replace(/\[[xX]\]/, "[ ]") }
+        ? { attrs: { ...attrs, checked: attrs.checked === null ? null : false }, lead: this.leadOf(index).replace(/\[[^\][]\]/, "[ ]") }
         : { attrs: PARAGRAPH, lead: "" };
       this.insertAt(tr, index, above.attrs, above.lead);
       this.caret(tr, index + 1, 0);
@@ -3802,7 +3917,7 @@ class NoteController {
     if (!this.editor.isEditable) return false;
     if (!at || at.entry.kind !== "text" || at.node.attrs.kind === "heading") return this.enter();
     const { kind } = at.node.attrs;
-    const indent = kind === "quote" ? "> " : kind === "list_item" ? " ".repeat(this.leadOf(at.index).replace(/\[[ xX]\]\s*$/, "").length)
+    const indent = kind === "quote" ? "> " : kind === "list_item" ? " ".repeat(this.leadOf(at.index).replace(/\[[^\][]\]\s*$/, "").length)
       : kind === "list_paragraph" ? this.leadOf(at.index) : "";
     const { state } = this.editor;
     const br = this.editor.schema.nodes.inlineAtom.create({ node: { t: "br" }, raw: `  \n${indent}` });
@@ -3839,7 +3954,7 @@ class NoteController {
     const rule = linesRule(lines);
     if (!rule || lines.slice(rule.from).some((line) => line.includes(ATOM))) return false;
     first += rule.from;
-    tr.replaceWith(offsetOf(tr.doc, first), offsetOf(tr.doc, index + 1), this.editor.schema.nodes.atomUnit.create({ kind: atomKind(rule.raw) }));
+    tr.replaceWith(offsetOf(tr.doc, first), offsetOf(tr.doc, index + 1), this.editor.schema.nodes.atomUnit.create({ kind: atomKind(rule.raw), content: mathBlockOf(rule.raw) ?? "" }));
     this.entries.splice(first, index - first + 1, { ...newEntry("atom", null), raw: rule.raw });
     this.insertAt(tr, first + 1, PARAGRAPH, "");
     this.caret(tr, first + 1, 0);
@@ -3889,6 +4004,8 @@ class NoteController {
       const tr = this.lines(index, index);
       if (this.indentItems(tr, index, index, -1)) { this.local(tr, true); return true; }
     }
+    // The title keeps being the title until it is empty.
+    if (index < this.bodyStart() && node.content.size) return true;
     if (kind !== "paragraph") {
       this.toParagraph(index);
       return true;
@@ -4017,7 +4134,7 @@ class NoteController {
     return changed;
   }
 
-  /** Ctrl+A: the text of the block first, then the whole note. */
+  /** Ctrl+A: the text of the block first, then all blocks of the note. */
   private selectAll(): boolean {
     const { state, view } = this.editor;
     const { selection, doc } = state;
@@ -4047,7 +4164,7 @@ class NoteController {
     const { state, view } = this.editor;
     const { selection } = state;
     if (!(selection instanceof BlockSelection)) return false;
-    view.dispatch(state.tr.setSelection(new BlockSelection(state.doc, selection.anchorBlock, selection.headBlock + dir))
+    view.dispatch(state.tr.setSelection(new BlockSelection(state.doc, selection.anchorBlock, Math.max(this.bodyStart(), selection.headBlock + dir)))
       .setMeta("frostflake", "local").scrollIntoView());
     return true;
   }
@@ -4075,9 +4192,13 @@ class NoteController {
 
   /** Reads "/query" at the caret, or closes the card when it is not there. */
   updateMenu(): void {
-    if (this.menu?.kind === "languages" || this.menu?.kind === "templates") return;
     const { state } = this.editor;
     const sel = state.selection;
+    if (this.menu?.kind === "languages" || this.menu?.kind === "templates") {
+      // A choice replaces "/query" up to the caret: once the caret is elsewhere it would take other text too.
+      if (!sel.empty || sel.from !== this.menu.to) this.closeMenu();
+      return;
+    }
     if (!this.editor.isEditable || !(sel instanceof TextSelection) || !sel.empty
       || sel.$from.depth !== 1 || sel.$from.parent.type.name !== "textUnit") {
       this.closeMenu();
@@ -4095,7 +4216,10 @@ class NoteController {
         this.mentionPaths = [];
         void this.env.host.listPaths().then((paths) => {
           this.mentionPaths = paths.filter((path) => /\.md$/i.test(path));
-          if (this.menu?.kind === "mentions") this.menu = { ...this.menu, paths: this.mentionPaths };
+          const menu = this.menu;
+          if (menu?.kind === "mentions") {
+            this.menu = { ...menu, paths: this.mentionPaths, selected: firstMention(mentionRows(this.mentionPaths, menu.query, !!menu.canCreate), menu.query) };
+          }
           this.env.changed();
         }, () => { /* leave the menu empty */ });
       }
@@ -4105,7 +4229,9 @@ class NoteController {
       const same = previous?.kind === "mentions" && previous.from === from && previous.query === mention.query;
       this.menu = {
         kind: "mentions", paths: this.mentionPaths, from, to: sel.from, query: mention.query,
-        selected: same ? previous.selected : 0, x: coords.left, y: coords.bottom + 6,
+        canCreate: this.canCreateNotes(),
+        selected: same ? previous.selected : firstMention(mentionRows(this.mentionPaths, mention.query, this.canCreateNotes()), mention.query),
+        x: coords.left, y: coords.bottom + 6,
       };
       this.env.changed();
       return;
@@ -4146,7 +4272,7 @@ class NoteController {
     const length = menu.kind === "items" ? filterItems(menu.query, !this.env.host.cardOnly).length
       : menu.kind === "templates" ? (menu.templates ?? []).length
       : menu.kind === "bases" ? (menu.bases ?? []).length
-      : menu.kind === "mentions" ? filterMentions(menu.paths ?? [], menu.query).length
+      : menu.kind === "mentions" ? mentionRows(menu.paths ?? [], menu.query, !!menu.canCreate).length
         : filterLanguages(menu.query).length;
     if (length > 0) {
       this.menu = { ...menu, selected: moveIndex(menu.selected, delta, length) };
@@ -4189,7 +4315,8 @@ class NoteController {
       if (this.env.host.cardOnly) { this.closeMenu(); return true; }
       const template = (menu.templates ?? [])[menu.selected];
       this.menu = null;
-      if (template) void this.insertTemplateAtCaret(template.path);
+      // The template takes the place of the "/query" that asked for it.
+      if (template) void this.insertTemplateAtCaret(template.path, TextSelection.create(state.doc, menu.from, menu.to));
       else this.env.changed();
       return true;
     }
@@ -4216,14 +4343,16 @@ class NoteController {
     if (menu.kind === "languages") {
       const language = filterLanguages(menu.query)[menu.selected];
       const code = SLASH_ITEMS.find((candidate) => candidate.id === "code");
-      if (language && code) this.insertMarkdown(insertFor(code, language));
+      if (language && code) { this.menu = null; this.insertMarkdownAt(insertFor(code, language), menu.from, menu.to); }
       else this.closeMenu();
       return true;
     }
     if (menu.kind === "mentions") {
-      const path = filterMentions(menu.paths ?? [], menu.query)[menu.selected];
+      const row = mentionRows(menu.paths ?? [], menu.query, !!menu.canCreate)[menu.selected];
       this.menu = null;
-      if (!path) { this.env.changed(); return true; }
+      if (!row) { this.env.changed(); return true; }
+      if (row.path === null) { this.openCard("object", row.name, menu); return true; }
+      const { path } = row;
       const label = path.replace(/\.md$/i, "");
       this.noteLink(`[[${label}]]`, menu.from, menu.to);
       return true;
@@ -4232,6 +4361,13 @@ class NoteController {
     if (this.env.host.cardOnly && item && CARD_WRITE_ITEMS.has(item.id)) { this.closeMenu(); return true; }
     if (!item) {
       this.closeMenu();
+      return true;
+    }
+    if (item.id === "date") { this.openCard("date", "", menu); return true; }
+    const day = itemDay(item.id, new Date());
+    if (day) {
+      this.menu = null;
+      this.noteLink(`[[${day}]]`, menu.from, menu.to);
       return true;
     }
     if (item.id === "task") {
@@ -4299,7 +4435,50 @@ class NoteController {
     const at = this.mermaidIndexAt(sel.$from.index(0));
     this.insertMarkdown(insertFor(item));
     if (item.id === "mermaid") this.env.onMermaidInserted?.(at);
+    if (item.id === "math") void this.flush().then(() => {
+      const unit = this.entries.slice(sel.$from.index(0)).find((entry) => entry.unit && entry.kind === "atom")?.unit;
+      if (unit && this.base && mathBlockOf(visibleRaw(this.base.bytes, unit.start, unit.end)) === "") this.env.onEditSource?.(unit);
+    });
     return true;
+  }
+
+  private canCreateNotes(): boolean {
+    const { host, canWrite } = this.env;
+    return canWrite && !host.cardOnly && !!(host.createNote || (host.createObject && host.objectTypes));
+  }
+
+  /** The card that asks for a day or a new object; its link goes where the query stood. */
+  card: (InsertCard & { at: number }) | null = null;
+  private openCard(kind: InsertCard["kind"], name: string, menu: MenuState): void {
+    this.menu = null;
+    // The focus goes to the card: the place for the link must outlast that.
+    this.awaitingTask = true;
+    this.card = { kind, name, x: menu.x, y: menu.y, at: menu.from };
+    this.editor.view.dispatch(this.editor.state.tr.delete(menu.from, menu.to));
+    this.env.changed();
+  }
+
+  /** A note was made from here: `@` and the file list know it at once. */
+  noteCreated(): void {
+    this.mentionPaths = null;
+    this.env.onFilesImported?.();
+  }
+
+  /** The card answered with a link, or was closed without one. */
+  closeCard(raw: string | null): void {
+    const { card } = this;
+    if (!card) return;
+    this.card = null;
+    this.awaitingTask = false;
+    this.env.changed();
+    if (this.editor.isDestroyed) return;
+    const { doc } = this.editor.state;
+    const at = card.at <= doc.content.size && doc.resolve(card.at).depth === 1 ? card.at : this.editor.state.selection.from;
+    if (raw && this.env.canWrite) {
+      this.noteLink(raw, at, at);
+      this.editor.view.dispatch(this.editor.state.tr.setSelection(Selection.near(this.editor.state.doc.resolve(at + 1), -1)).setMeta("frostflake", "local"));
+    } else void this.flush();
+    this.editor.view.focus();
   }
 
   /** How many diagrams the note holds above its `index`th block. */
@@ -4357,6 +4536,12 @@ class NoteController {
     window.clearTimeout(this.timer);
     void this.flush().then(() => this.editor.destroy());
   }
+}
+
+/** The Markdown an open block source stands for; a formula left as it was keeps its bytes. */
+function blockSourceOf({ raw, value, math }: { raw: string; value: string; math?: boolean }): string {
+  const was = visible(raw);
+  return !math ? value : value === mathBody(was) ? was : withMathBody(was, value);
 }
 
 /** The raw text `start..end` of the note bytes (line endings kept). */
@@ -4457,6 +4642,10 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
 /** A quiet 2 px caret that glides between positions instead of blinking harshly. */
 function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<HTMLDivElement | null> }) {
   const [at, setAt] = useState<{ left: number; top: number; height: number } | null>(null);
+  // A caret that has just moved starts its blink anew, lit: another name for the same animation does that.
+  const turn = useRef({ place: "", odd: false });
+  const place = at ? `${at.left} ${at.top}` : "";
+  if (turn.current.place !== place) turn.current = { place, odd: !turn.current.odd };
   useEffect(() => {
     let frame = 0;
     const update = () => {
@@ -4493,7 +4682,7 @@ function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<H
     };
   }, [editor, root]);
   if (!at) return null;
-  return <span className="smooth-caret" aria-hidden="true"
+  return <span className={turn.current.odd ? "smooth-caret odd" : "smooth-caret"} aria-hidden="true"
     style={{ transform: `translate(${at.left}px, ${at.top}px)`, height: at.height }} />;
 }
 
@@ -4549,7 +4738,7 @@ export default function RichEditor(props: PreviewProps) {
     const sheet = commentSheetRef.current;
     if (sheet && !sheet.contains(document.activeElement)) sheet.focus();
   }, [commentSheet]);
-  const [blockDraft, setBlockDraft] = useState<{ unit: Unit; raw: string; value: string } | null>(null);
+  const [blockDraft, setBlockDraft] = useState<{ unit: Unit; raw: string; value: string; math?: boolean } | null>(null);
   const pendingBlockSource = useRef(blockDraft);
   pendingBlockSource.current = blockDraft;
   const [blockSaving, setBlockSaving] = useState(false);
@@ -4557,9 +4746,10 @@ export default function RichEditor(props: PreviewProps) {
   const [mermaidVisual, setMermaidVisual] = useState<{ index: number; before: number; pending: boolean } | null>(null);
   const blockWrite = useRef<Promise<boolean> | null>(null);
   const sourceTrigger = useRef<HTMLElement | null>(null);
-  const draggedBlock = useRef<Unit | null>(null);
-  const [blockDropAt, setBlockDropAt] = useState<Unit | null>(null);
-  const [blockDropBefore, setBlockDropBefore] = useState(true);
+  const [boxMenu, setBoxMenu] = useState<{ at: MenuPoint; mark: string; set: (mark: string) => void } | null>(null);
+  const shownBlocks = useRef<{ unit: Unit; element: HTMLElement }[]>([]);
+  /** The line where dragged blocks land, in the note's own box. */
+  const [blockDrop, setBlockDrop] = useState<{ top: number; left: number; width: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   /** The last jump shown, so later redraws (after edits) do not jump again. */
   const jumped = useRef<number | null>(null);
@@ -4577,6 +4767,8 @@ export default function RichEditor(props: PreviewProps) {
       // editor, so it reads the diagram the user just inserted.
       setMermaidVisual({ index, before: mermaidFenceIndex(base?.source ?? "", Infinity), pending: true });
     },
+    onEditSource: (unit) => openBlockSource(unit),
+    onCheckboxMenu: (at, mark, set) => setBoxMenu({ at, mark, set }),
     onDrawingInserted: (path) => openPath(path),
     createEmbedAsset: async (kind) => {
       if (!canWrite) return null;
@@ -4642,7 +4834,7 @@ export default function RichEditor(props: PreviewProps) {
     if (!blockDraft || blockWrite.current || !canWrite) return;
     setBlockSaving(true);
     setBlockProblem(false);
-    const write = controller.editBlockSource(blockDraft.unit, blockDraft.raw, blockDraft.value);
+    const write = controller.editBlockSource(blockDraft.unit, blockDraft.raw, blockSourceOf(blockDraft));
     blockWrite.current = write;
     void write.then((ok) => {
       blockWrite.current = null;
@@ -4656,6 +4848,12 @@ export default function RichEditor(props: PreviewProps) {
   async function follow(target: string) {
     try {
       const found = await host.resolveLink(note.path, target);
+      // A day that has no note yet gets one, in the place the daily notes go.
+      const day = found ? null : dateLink(target.split("#")[0]);
+      if (day && host.dailyNote && canWrite && !host.cardOnly) {
+        openPath((await host.dailyNote(day, dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, ...settings }))).path);
+        return;
+      }
       if (!found) {
         onStatus(`No file named “${target.split("#")[0] || target}” yet.`);
         return;
@@ -4756,8 +4954,8 @@ export default function RichEditor(props: PreviewProps) {
       window.removeEventListener("pagehide", save);
       document.removeEventListener("visibilitychange", hidden);
       const draft = pendingBlockSource.current;
-      if (draft && draft.value !== visible(draft.raw)) {
-        const write = blockWrite.current ?? controller.editBlockSource(draft.unit, draft.raw, draft.value);
+      if (draft && blockSourceOf(draft) !== visible(draft.raw)) {
+        const write = blockWrite.current ?? controller.editBlockSource(draft.unit, draft.raw, blockSourceOf(draft));
         void write.then((ok) => { if (!ok) onAbandonedBlockDraft?.(note.path, draft.value); });
       }
       controller.dispose();
@@ -4809,7 +5007,9 @@ export default function RichEditor(props: PreviewProps) {
     const raw = visibleRaw(current.bytes, unit.start, unit.end);
     sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setBlockProblem(false);
-    setBlockDraft({ unit, raw, value: visible(raw) });
+    // A formula is edited without its $$ marks.
+    const formula = mathBody(visible(raw));
+    setBlockDraft(formula === null ? { unit, raw, value: visible(raw) } : { unit, raw, value: formula, math: true });
   };
   const view = useMemo<ViewState>(() => ({
     units: base?.units ?? [],
@@ -4964,10 +5164,34 @@ export default function RichEditor(props: PreviewProps) {
     const element = controller.domAt(controller.indexAtByte(fallback));
     return element ? element.getBoundingClientRect().top - origin : null;
   };
+  const latestComments = useRef(comments);
+  latestComments.current = comments;
   const shownComments = comments?.revision === note.revision ? comments.items : null;
   const jumpTo = (comment: Comment) => {
     const position = comment.anchor_start_byte ?? comment.block_start_byte;
     const element = controller.domAt(controller.indexAtByte(position));
+    if (comments && comment.anchor_start_byte !== null) {
+      controller.focusedComment = comment.anchor_start_byte;
+      controller.paintComments(comments.items, comments.revision);
+      const words = root.current?.querySelector(".comment-range.focused");
+      if (words) {
+        words.scrollIntoView({ block: "center" });
+        const done = () => {
+          window.removeEventListener("pointerdown", done, true);
+          window.removeEventListener("keydown", done, true);
+          controller.focusedComment = null;
+          controller.paintComments(latestComments.current?.items ?? [], latestComments.current?.revision ?? "");
+        };
+        // Not the press that chose it, which may still be under way.
+        window.setTimeout(() => {
+          window.addEventListener("pointerdown", done, true);
+          window.addEventListener("keydown", done, true);
+        }, 0);
+        return;
+      }
+      controller.focusedComment = null;
+    }
+    // Words the page cannot mark, such as a table's: the block they are in.
     element?.scrollIntoView({ block: "center" });
     if (element) {
       element.classList.add("anchored");
@@ -5019,14 +5243,15 @@ export default function RichEditor(props: PreviewProps) {
   const blocks = controller.entries.flatMap((entry, index) => {
     const node = drawn[index];
     const element = node?.matches(".unit") ? node : node?.querySelector<HTMLElement>(".unit");
-    if (!entry.unit || !element) return [];
+    // The title is no block of the text: it has no handle and nothing goes above it.
+    if (!entry.unit || !element || index < controller.bodyStart()) return [];
     const pm = controller.editor.state.doc.maybeChild(index);
     const nodeKind = String(pm?.attrs.kind ?? "");
     const info = entry.unit.kind === "fence" && base ? fenceBody(base.bytes, entry.unit).info : undefined;
     const heading = entry.unit.kind === "heading" ? (pm?.textContent ?? "").trim() : "";
     const facts: BlockFacts = {
       unitKind: entry.unit.kind, entryKind: entry.kind, info, callout: nodeKind === "callout",
-      hasUp: index > 0, hasDown: index + 1 < controller.entries.length,
+      hasUp: index > controller.bodyStart(), hasDown: index + 1 < controller.entries.length,
       marked: pm?.type.name === "textUnit" && isMarked(pm),
       linkTarget: heading ? `${noteTitle(note.path)}#${heading}` : null,
       task: nodeKind === "task", canBeTask: !!store && !entry.unit.vaultTask && !!entry.unit.task && !host.cardOnly,
@@ -5039,6 +5264,7 @@ export default function RichEditor(props: PreviewProps) {
     } else if (entry.kind === "code") current = "codeFence";
     return [{ unit: entry.unit, element, facts, current, info }];
   });
+  shownBlocks.current = blocks;
   const agentBlocks = !base || !host.aiFiles || host.cardOnly ? [] : blocks.flatMap(({ unit, element, current }) => {
     if (current !== "paragraph") return [];
     const text = visibleRaw(base.bytes, unit.start, unit.end).trim();
@@ -5055,7 +5281,10 @@ export default function RichEditor(props: PreviewProps) {
       event.stopPropagation();
       finishBlockSource();
     }}>
-    <textarea aria-label={t("block.sourceMarkdown", "Block Markdown")} autoFocus value={blockDraft.value}
+    {blockDraft.math && (blockDraft.value.trim() ? <MathSpan tex={blockDraft.value} display />
+      : <div className="u-math-display" data-empty>{t("math.empty", "Empty formula")}</div>)}
+    <textarea aria-label={blockDraft.math ? t("math.formula", "Formula in LaTeX") : t("block.sourceMarkdown", "Block Markdown")} autoFocus
+      placeholder={blockDraft.math ? "E = mc^2" : undefined} value={blockDraft.value}
       readOnly={!canWrite || blockSaving} spellCheck={false} rows={Math.min(14, Math.max(3, blockDraft.value.split("\n").length))}
       onChange={(event) => setBlockDraft({ ...blockDraft, value: event.currentTarget.value })} />
     {blockProblem && <p role="alert">{t("block.keepSource", "The source could not be saved. You can copy or keep editing your draft.")}</p>}
@@ -5088,13 +5317,30 @@ export default function RichEditor(props: PreviewProps) {
     },
     source: (unit) => openBlockSource(unit),
     drag: (event, unit) => {
-      draggedBlock.current = unit;
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("application/x-frostflake-block", unit.hash);
-    },
-    dragEnd: () => {
-      draggedBlock.current = null;
-      setBlockDropAt(null);
+      let before: Unit | null | undefined;
+      followDrag({
+        // Anywhere in the note's pane counts, the margins beside the text too: only the height decides.
+        over: (x, y) => {
+          const preview = root.current;
+          const pane = (preview?.closest(".doc-scroll") ?? preview)?.getBoundingClientRect();
+          const now = shownBlocks.current;
+          before = undefined;
+          if (!preview || !pane || !now.length || x < pane.left || x > pane.right || y < pane.top || y > pane.bottom) { setBlockDrop(null); return false; }
+          const spans = now.map(({ element }) => { const { top, bottom } = element.getBoundingClientRect(); return { start: top, end: bottom }; });
+          const gap = gapAt(spans, y);
+          const next = now[gap]?.unit ?? null;
+          if (!controller.movesTo(unit, next)) { setBlockDrop(null); return true; }
+          before = next;
+          const own = preview.getBoundingClientRect(), beside = now[Math.min(gap, now.length - 1)].element.getBoundingClientRect();
+          const line = { top: Math.round(gapLine(spans, gap)! - own.top), left: Math.round(beside.left - own.left), width: Math.round(beside.width) };
+          setBlockDrop((shown) => shown && shown.top === line.top && shown.left === line.left && shown.width === line.width ? shown : line);
+          return true;
+        },
+        drop: () => { if (before !== undefined) controller.editBlockStructure({ op: "move", units: [unit], before }); },
+        end: () => setBlockDrop(null),
+      });
     },
   };
   const edgeActions = useCallback(() => edge.current, []);
@@ -5126,40 +5372,14 @@ export default function RichEditor(props: PreviewProps) {
 
   return (
     <div className={hasComments && !phone ? "preview has-comments" : "preview"} ref={root} onPointerDown={(event) => controller.clickBelow(event)}
-      onDragOver={(event) => {
-        if (!draggedBlock.current) {
-          if (event.dataTransfer.types.includes("application/x-frostflake-path")) event.preventDefault();
-          return;
-        }
-        if (!(event.target instanceof globalThis.Node)) return;
-        const target = blocks.find(({ element }) => element.contains(event.target as globalThis.Node));
-        if (!target || target.unit === draggedBlock.current) return;
+      onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-path")) event.preventDefault(); }}
+      onDrop={(event) => {
+        const path = event.dataTransfer.getData("application/x-frostflake-path");
+        if (!path) return;
         event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-        const rect = target.element.getBoundingClientRect();
-        setBlockDropBefore(event.clientY < rect.top + rect.height / 2);
-        setBlockDropAt(target.unit);
-      }} onDrop={(event) => {
-        const unit = draggedBlock.current;
-        draggedBlock.current = null;
-        setBlockDropAt(null);
-        if (!unit) {
-          const path = event.dataTransfer.getData("application/x-frostflake-path");
-          if (path) {
-            event.preventDefault();
-            controller.insertFormatted(`![[${path}]]`, true);
-          }
-          return;
-        }
-        if (!(event.target instanceof globalThis.Node)) return;
-        const target = blocks.find(({ element }) => element.contains(event.target as globalThis.Node));
-        if (!target || target.unit === unit) return;
-        event.preventDefault();
-        const rect = target.element.getBoundingClientRect();
-        const index = blocks.indexOf(target);
-        const before = event.clientY < rect.top + rect.height / 2 ? target.unit : blocks[index + 1]?.unit ?? null;
-        if (before !== unit) controller.editBlockStructure({ op: "move", units: [unit], before });
+        controller.insertFormatted(`![[${path}]]`, true);
       }}>
+      {blockDrop && <span className="block-drop-indicator" style={blockDrop} aria-hidden="true" />}
       {conflict && (
         <div className="banner draft-conflict" role="alert">
           <p>This part of the note changed elsewhere, so your edit was not saved. Your text is kept below until you choose.</p>
@@ -5223,7 +5443,6 @@ export default function RichEditor(props: PreviewProps) {
         <BlockEdge key={`${unit.start}:${unit.hash}`} element={element} unit={unit} up={blocks[index - 1]?.unit}
           down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
           facts={{ ...facts, hasUp: index > 0, hasDown: index + 1 < blocks.length }} current={current} info={info}
-          drop={unit !== blockDropAt ? null : blockDropBefore ? "before" : "after"}
           source={draftBlock?.element === element ? sourceInput : null} canSource={!blockDraft && !!base} actions={edgeActions} />
       ))}
       {blockDraft && (!draftBlock || !canWrite) && sourceInput}
@@ -5255,6 +5474,14 @@ export default function RichEditor(props: PreviewProps) {
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
           onPick={(index) => controller.pickMenu(index)} />
       )}
+      {boxMenu && <PopMenu start at={boxMenu.at} label={t("tasks.field.status", "Status")} onClose={() => setBoxMenu(null)}
+        items={checkboxChoices(boxMenu.mark, boxMenu.set)} />}
+      {canWrite && controller.card && <Suspense fallback={null}>
+        <InsertCards card={controller.card} host={host} sheet={phone} onDone={(raw, created) => {
+          controller.closeCard(raw);
+          if (created) controller.noteCreated();
+        }} />
+      </Suspense>}
       {empty && !canWrite && <p className="instruction">This note is empty.</p>}
       {mermaidVisual && !mermaidVisual.pending && <MermaidDialog start
         onClose={() => setMermaidVisual(null)} api={{

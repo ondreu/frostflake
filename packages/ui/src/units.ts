@@ -19,7 +19,7 @@ export type Unit = {
   content_end: number;
   level: number;
   ordered: boolean;
-  task: { offset: number; checked: boolean } | null;
+  task: { offset: number; checked: boolean; mark: string } | null;
   hash: string;
   /** Inline spans from the tree, byte ranges into the note. */
   inline: Inline[];
@@ -52,7 +52,7 @@ export function visible(raw: string): string {
 
 /** The task marker a line already carries, or null when it is not a task. */
 export function taskMarkerOf(rawPrefix: string): string | null {
-  return /^([ \t]*[-*+][ \t]+\[[ xX]\][ \t]*)/.exec(rawPrefix)?.[1] ?? null;
+  return /^([ \t]*[-*+][ \t]+\[[ !#-\/:-Za-z{-~]\][ \t]*)/.exec(rawPrefix)?.[1] ?? null;
 }
 
 /**
@@ -63,7 +63,7 @@ export function taskMarkerOf(rawPrefix: string): string | null {
  */
 export function stripDuplicateTaskMarker(rawPrefix: string, text: string): string {
   if (!taskMarkerOf(rawPrefix)) return text;
-  const typed = /^([ \t]*[-*+][ \t]+\[[ xX]\][ \t]+)/.exec(text)?.[1];
+  const typed = /^([ \t]*[-*+][ \t]+\[[ !#-\/:-Za-z{-~]\][ \t]+)/.exec(text)?.[1];
   return typed ? text.slice(typed.length) : text;
 }
 

@@ -1,6 +1,6 @@
-// Conversations with the AI, kept on this device (never in the vault). The
-// dock and the workspace read the same store, so a chat started in one
-// continues in the other.
+// Conversations with the AI, kept on this device (never in the vault), a list
+// for each vault. The dock and the workspace read the same store, so a chat
+// started in one continues in the other.
 import {
   addressOf, destinationOf, loadAiKey, noteAiStatus, readAiConfig, readAiKey, redactKey, shareModeNow, writeAiConfig,
 } from "./ai-config.ts";
@@ -11,7 +11,7 @@ import { ProviderError, streamChat, type ChatTurn } from "./ai-providers.ts";
 import { readPage, searchHost, searchReady, searchWeb, urlsIn } from "./ai-research.ts";
 import { resultCarriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
 import { announceWriting, cancelWriting } from "./ai-writing.ts";
-import type { NoteHost } from "./host.ts";
+import type { DailySettings, NoteHost } from "./host.ts";
 
 export type ChangeStatus = "pending" | "applying" | "applied" | "declined" | "undone" | "failed";
 
@@ -26,8 +26,10 @@ export type Entry =
   | { kind: "activity"; id: string; label: string; paths: string[]; links?: { title: string; url: string }[] }
   | { kind: "search"; id: string; query: string; destination: string; status: "pending" | "allowed" | "declined" }
   | { kind: "chart"; id: string; chart: Chart }
-  | { kind: "artifact"; id: string; title: string; source: string }
+  | { kind: "artifact"; id: string; title: string; source: string; problem?: string }
   | { kind: "change"; id: string; title: string; preview: ChangePreview; status: ChangeStatus; note?: string; canUndo?: boolean;
+    /** The preview is an artifact's page, and what its test run still found. */
+    page?: boolean; problem?: string;
     /** Written without asking, as the settings say. */
     auto?: boolean }
   | { kind: "share"; id: string; destination: string; items: ShareItem[]; status: ShareStatus; previous?: string;
@@ -53,36 +55,59 @@ export type ChatState = {
   running: boolean;
 };
 
+/** Chats from before each vault had its own list. Nothing says which vault they belong to, so they wait here until the user takes them into one. */
 const STORE_KEY = "pkm-ai-chats";
-const KEEP = 50;
+const storeKey = (vault: string) => vault ? `${STORE_KEY}:${vault}` : STORE_KEY;
+/** The open vault; "" while none is named (tests, a page without a vault). */
+let active = "";
 
 let seq = 0;
 const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
 
-function load(): ChatState {
-  try {
-    const saved = JSON.parse(globalThis.localStorage?.getItem(STORE_KEY) ?? "null");
-    if (saved && Array.isArray(saved.conversations)) {
-      const conversations: Conversation[] = saved.conversations.map((conversation: Conversation) => ({
-        ...conversation,
-        // A change left waiting when the app closed was never written.
-        entries: conversation.entries.map((entry) => entry.kind === "change" && (entry.status === "pending" || entry.status === "applying")
-          ? { ...entry, status: "declined" as const, note: "Not applied: the app was closed first.", canUndo: false }
-          : entry.kind === "change" ? { ...entry, canUndo: false }
-          // Content waiting for consent when the app closed was never sent.
-          : entry.kind === "share" && entry.status === "pending" ? { ...entry, status: "withheld" as const }
-          : entry.kind === "search" && entry.status === "pending" ? { ...entry, status: "declined" as const }
-          : entry.kind === "assistant" ? { ...entry, streaming: false } : entry),
-      }));
-      return { conversations, currentId: saved.currentId ?? conversations[0]?.id ?? null, running: false };
-    }
-  } catch { /* unreadable: start empty */ }
-  return { conversations: [], currentId: null, running: false };
+function settled(conversation: Conversation): Conversation {
+  return {
+    ...conversation,
+    // A change left waiting when the app closed was never written.
+    entries: conversation.entries.map((entry) => entry.kind === "change" && (entry.status === "pending" || entry.status === "applying")
+      ? { ...entry, status: "declined" as const, note: "Not applied: the app was closed first.", canUndo: false }
+      : entry.kind === "change" ? { ...entry, canUndo: false }
+      // Content waiting for consent when the app closed was never sent.
+      : entry.kind === "share" && entry.status === "pending" ? { ...entry, status: "withheld" as const }
+      : entry.kind === "search" && entry.status === "pending" ? { ...entry, status: "declined" as const }
+      : entry.kind === "assistant" ? { ...entry, streaming: false } : entry),
+  };
 }
 
-let state: ChatState | null = null;
+type Kept = { conversations: Conversation[]; currentId: string | null };
+function readKept(key: string): Kept {
+  try { return parseKept(globalThis.localStorage?.getItem(key)); } catch { return parseKept(null); }
+}
+function parseKept(raw: string | null | undefined): Kept {
+  try {
+    const saved = JSON.parse(raw ?? "null");
+    if (saved && Array.isArray(saved.conversations)) return { conversations: saved.conversations.filter((item: Conversation) => item?.id && Array.isArray(item.entries)), currentId: saved.currentId ?? null };
+  } catch { /* unreadable: start empty */ }
+  return { conversations: [], currentId: null };
+}
+
+/** Each vault's list as this window last read or wrote it, to see what another window did since. */
+const seen = new Map<string, string | null>();
+/** Vaults whose newest chats did not fit into the browser's storage. */
+const full = new Set<string>();
+const rawList = (vault: string) => { try { return globalThis.localStorage?.getItem(storeKey(vault)) ?? null; } catch { return null; } };
+
+function load(vault: string): ChatState {
+  seen.set(vault, rawList(vault));
+  const saved = readKept(storeKey(vault));
+  return { conversations: saved.conversations.map(settled), currentId: saved.currentId ?? saved.conversations[0]?.id ?? null, running: false };
+}
+
+const states = new Map<string, ChatState>();
+/** Chats deleted here: another window's copy of the list must not bring them back. */
+const deleted = new Set<string>();
 const listeners = new Set<() => void>();
-let controller: AbortController | null = null;
+/** The reply being written in each vault. */
+const controllers = new Map<string, AbortController>();
 /** Live change objects and their resolvers, by entry id; they do not survive a reload. */
 const live = new Map<string, { change: ProposedChange; resolve?: (decision: ChangeDecision) => void; undo?: () => Promise<void> }>();
 /** Consent questions waiting for the user, by entry id. */
@@ -90,9 +115,57 @@ const shares = new Map<string, (send: boolean) => void>();
 /** Web searches waiting for the user, by entry id. */
 const searches = new Map<string, (allow: boolean) => void>();
 
-export function chatState(): ChatState {
-  if (!state) state = load();
+export function chatState(vault = active): ChatState {
+  let state = states.get(vault);
+  if (!state) states.set(vault, state = load(vault));
   return state;
+}
+
+/**
+ * Shows the chats of this vault. A reply still being written in the vault
+ * that was open stops there: it can no longer ask, send or write.
+ */
+export function setChatVault(vault: string | null | undefined) {
+  const next = vault ?? "";
+  if (next === active) return;
+  controllers.get(active)?.abort();
+  active = next;
+}
+/** Tells every view about another vault's list; apart from setChatVault, which runs while the page is drawn. */
+export const announceChatVault = () => listeners.forEach((listener) => listener());
+export const chatVault = () => active;
+
+let older: { raw: string | null; list: Conversation[] } | null = null;
+/** Chats from before the lists were apart, newest first; none while no vault is named. */
+export function olderChats(): Conversation[] {
+  let raw: string | null = null;
+  try { raw = active ? globalThis.localStorage?.getItem(STORE_KEY) ?? null : null; } catch { raw = null; }
+  if (older?.raw !== raw || !older) older = { raw, list: raw ? readKept(STORE_KEY).conversations.filter((item) => item.entries.length) : [] };
+  return older.list;
+}
+
+/**
+ * Moves older chats into this vault. They leave the old list only after this
+ * vault's list was written and read back whole, so a full or failing storage
+ * loses nothing. Returns whether they are here now.
+ */
+export function takeOlderChats(ids: readonly string[]): boolean {
+  const wanted = olderChats().filter((item) => ids.includes(item.id));
+  if (!active || !wanted.length || chatState().running) return false;
+  const current = chatState();
+  const list = withOthers(active, current.conversations);
+  const have = new Set(list.map((item) => item.id));
+  const next = { ...current, conversations: [...list, ...wanted.filter((item) => !have.has(item.id)).map(settled)].sort((a, b) => b.updated - a.updated) };
+  try {
+    write(active, next.conversations, next.currentId);
+    const written = new Set(readKept(storeKey(active)).conversations.map((item) => item.id));
+    if (!wanted.every((item) => written.has(item.id))) return false;
+    const left = readKept(STORE_KEY);
+    globalThis.localStorage.setItem(STORE_KEY, JSON.stringify({ ...left, conversations: left.conversations.filter((item) => !ids.includes(item.id)) }));
+  } catch { return false; }
+  states.set(active, next);
+  announceChatVault();
+  return true;
 }
 
 /** What is kept on the device: images stay out, only their names are kept. */
@@ -102,21 +175,59 @@ function kept(conversation: Conversation): Conversation {
       ? { ...turn, images: turn.images.map(({ name, mime }) => ({ name, mime })) } : turn) } : conversation;
 }
 
-function persist() {
-  const all = chatState().conversations.filter((conversation) => conversation.entries.length);
-  // When the browser's storage is full, the oldest conversations make room.
-  for (let count = Math.min(KEEP, all.length); ; count = Math.floor(count / 2)) {
-    try {
-      globalThis.localStorage?.setItem(STORE_KEY, JSON.stringify({ conversations: all.slice(0, count).map(kept), currentId: chatState().currentId }));
-      return;
-    } catch { if (count < 2) return; /* the chat still works for this session */ }
-  }
+function write(vault: string, conversations: Conversation[], currentId: string | null) {
+  const raw = JSON.stringify({ conversations: conversations.filter((item) => item.entries.length).map(kept), currentId });
+  globalThis.localStorage?.setItem(storeKey(vault), raw);
+  seen.set(vault, raw);
+  full.delete(vault);
 }
 
-function set(next: ChatState, save = true) {
-  state = next;
-  if (save) persist();
-  listeners.forEach((listener) => listener());
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** What the model is sent, with the consent it was given under: these belong together. */
+const context = ({ turns, address, shared, consent, links }: Conversation) => ({ turns, address, shared, consent, links });
+
+/** One chat that two windows wrote to since `base`: every message of both stays. The model goes on from this window's exchange, unless only the other one went on. */
+function joined(mine: Conversation, theirs: Conversation, base: Conversation | undefined): Conversation {
+  const own = new Map(mine.entries.map((entry) => [entry.id, entry]));
+  const before = new Map(base?.entries.map((entry) => [entry.id, entry]));
+  const there = new Set(theirs.entries.map((entry) => entry.id));
+  const entries = theirs.entries.map((entry) => {
+    const here = own.get(entry.id);
+    return here && !same(here, before.get(entry.id)) ? here : entry;
+  });
+  const newer = base && same(context(kept(mine)), context(base)) ? theirs : mine;
+  return { ...mine, ...context(newer), updated: Math.max(mine.updated, theirs.updated), entries: [...entries, ...mine.entries.filter((entry) => !there.has(entry.id))] };
+}
+
+/** This window's chats with what another window wrote to the same vault since. */
+function withOthers(vault: string, mine: Conversation[]): Conversation[] {
+  const raw = rawList(vault);
+  if (raw === null || raw === (seen.get(vault) ?? null)) return mine;
+  const base = new Map(parseKept(seen.get(vault)).conversations.map((item) => [item.id, settled(item)]));
+  const theirs = new Map(parseKept(raw).conversations.filter((item) => !deleted.has(item.id)).map((item) => [item.id, settled(item)]));
+  const all = mine.map((item) => {
+    const other = theirs.get(item.id);
+    theirs.delete(item.id);
+    return other ? joined(item, other, base.get(item.id)) : item;
+  });
+  return theirs.size ? [...all, ...theirs.values()].sort((a, b) => b.updated - a.updated) : all;
+}
+
+function persist(vault: string) {
+  const state = chatState(vault);
+  const conversations = withOthers(vault, state.conversations);
+  if (conversations !== state.conversations) states.set(vault, { ...state, conversations });
+  // Without room nothing kept is given up for the new: the stored list stays, and the user is told.
+  try { write(vault, conversations, state.currentId); } catch { full.add(vault); }
+}
+
+/** Whether the last change to this vault's chats could not be kept on the device. */
+export const chatsNotKept = () => full.has(active);
+
+function set(next: ChatState, save = true, vault = active) {
+  states.set(vault, next);
+  if (save) persist(vault);
+  if (vault === active) listeners.forEach((listener) => listener());
 }
 
 export function subscribeChat(listener: () => void): () => void {
@@ -124,14 +235,32 @@ export function subscribeChat(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function currentConversation(): Conversation | null {
-  const { conversations, currentId } = chatState();
+export function currentConversation(vault = active): Conversation | null {
+  const { conversations, currentId } = chatState(vault);
   return conversations.find((conversation) => conversation.id === currentId) ?? null;
 }
 
+/** The vault whose list holds this conversation. */
+function homeOf(id: string): string {
+  if (chatState().conversations.some((conversation) => conversation.id === id)) return active;
+  for (const [vault, state] of states) if (state.conversations.some((conversation) => conversation.id === id)) return vault;
+  return active;
+}
+
 function update(id: string, change: (conversation: Conversation) => Conversation, save = true) {
-  const current = chatState();
-  set({ ...current, conversations: current.conversations.map((conversation) => conversation.id === id ? change(conversation) : conversation) }, save);
+  const vault = homeOf(id);
+  const current = chatState(vault);
+  set({ ...current, conversations: current.conversations.map((conversation) => conversation.id === id ? change(conversation) : conversation) }, save, vault);
+}
+
+const conversationOf = (id: string) => chatState(homeOf(id)).conversations.find((conversation) => conversation.id === id);
+/** The conversation with this entry, whichever vault is open now. */
+function withEntry(entryId: string): Conversation | undefined {
+  chatState();
+  for (const state of states.values()) {
+    const found = state.conversations.find((conversation) => conversation.entries.some((entry) => entry.id === entryId));
+    if (found) return found;
+  }
 }
 
 function patchEntry(conversationId: string, entryId: string, change: Partial<Entry>, save = true) {
@@ -157,17 +286,18 @@ export function deleteChat(id: string) {
   if (chatState().running && chatState().currentId === id) return;
   const current = chatState();
   const conversations = current.conversations.filter((conversation) => conversation.id !== id);
+  deleted.add(id);
   set({ ...current, conversations, currentId: current.currentId === id ? null : current.currentId });
 }
 
 export function stopChat() {
-  controller?.abort();
+  controllers.get(active)?.abort();
 }
 
 /** The user's answer on a proposed change. */
 export async function decideChange(entryId: string, apply: boolean) {
   const item = live.get(entryId);
-  const conversation = chatState().conversations.find((candidate) => candidate.entries.some((entry) => entry.id === entryId));
+  const conversation = withEntry(entryId);
   if (!item?.resolve || !conversation) return;
   const resolve = item.resolve;
   item.resolve = undefined;
@@ -182,7 +312,8 @@ export async function decideChange(entryId: string, apply: boolean) {
   try {
     const undo = await item.change.apply();
     item.undo = undo ?? undefined;
-    patchEntry(conversation.id, entryId, { status: "applied", canUndo: !!undo });
+    // The host may have chosen another free name or folder than the card proposed.
+    patchEntry(conversation.id, entryId, { status: "applied", canUndo: !!undo, preview: { ...item.change.preview } });
     resolve({ applied: true, path: item.change.preview.path });
   } catch (error) {
     cancelWriting(entryId);
@@ -199,7 +330,7 @@ export function changeOf(entryId: string): ProposedChange | null {
 /** The user's answer on sending vault content to the model. `always` stops asking for this one address. */
 export function decideShare(entryId: string, send: boolean, always = false) {
   const resolve = shares.get(entryId);
-  const conversation = chatState().conversations.find((candidate) => candidate.entries.some((entry) => entry.id === entryId));
+  const conversation = withEntry(entryId);
   if (!resolve || !conversation) return;
   shares.delete(entryId);
   patchEntry(conversation.id, entryId, { status: send ? "sent" : "withheld" });
@@ -215,7 +346,7 @@ const sending = new Map<string, string>();
 /** The user's answer on one web search. */
 export function decideSearch(entryId: string, allow: boolean) {
   const resolve = searches.get(entryId);
-  const conversation = chatState().conversations.find((candidate) => candidate.entries.some((entry) => entry.id === entryId));
+  const conversation = withEntry(entryId);
   if (!resolve || !conversation) return;
   searches.delete(entryId);
   patchEntry(conversation.id, entryId, { status: allow ? "allowed" : "declined" });
@@ -232,7 +363,7 @@ const addEntry = (id: string, entry: Entry, save = true) => update(id, (current)
 async function askShare(conversationId: string, address: string, items: ShareItem[], signal: AbortSignal, previous?: string): Promise<boolean> {
   const entryId = newId("s");
   const mode = shareModeNow({ ...readAiConfig(), baseUrl: address });
-  const conversation = () => chatState().conversations.find((candidate) => candidate.id === conversationId);
+  const conversation = () => conversationOf(conversationId);
   const auto = !signal.aborted && (mode === "never" || (mode === "chat" && conversation()?.consent === address));
   addEntry(conversationId, { kind: "share", id: entryId, destination: destinationOf(address), items, status: auto ? "sent" : "pending",
     ...(auto ? { auto } : {}), ...(previous ? { previous } : {}) });
@@ -255,7 +386,7 @@ function sharedIn(conversation: Conversation): ShareItem[] {
 
 export async function undoChange(entryId: string, changed?: (path: string) => void) {
   const item = live.get(entryId);
-  const conversation = chatState().conversations.find((candidate) => candidate.entries.some((entry) => entry.id === entryId));
+  const conversation = withEntry(entryId);
   if (!item?.undo || !conversation) return;
   const undo = item.undo;
   item.undo = undefined;
@@ -276,6 +407,8 @@ export type SendOptions = {
   /** The open note, sent along with the message. */
   note?: { path: string; source: string } | null;
   attachments?: Attachment[];
+  /** The Daily view's settings, for a new task without a note. */
+  daily?: DailySettings;
   /** A saved instruction to run; `text` is what the user added to it. */
   skill?: { name: string; instruction: string } | null;
   /** Called after a change was written (or undone). */
@@ -289,26 +422,34 @@ export async function sendMessage(options: SendOptions) {
   const typed = options.text.trim();
   const text = skill ? [`Follow my saved instruction “${skill.name}”:`, skill.instruction.trim(), typed].filter(Boolean).join("\n\n") : typed;
   if (!text || chatState().running) return;
+  const vault = active;
   const config = readAiConfig();
   await loadAiKey();
+  // Another vault, or another message, came first.
+  if (active !== vault || chatState(vault).running) return;
   const key = readAiKey();
-  let conversation = currentConversation();
+  let conversation = currentConversation(vault);
   if (!conversation) {
     conversation = { id: newId("chat"), title: titleFrom(skill ? [skill.name, typed].filter(Boolean).join(": ") : typed), updated: Date.now(), entries: [], turns: [] };
-    set({ ...chatState(), conversations: [conversation, ...chatState().conversations], currentId: conversation.id });
+    set({ ...chatState(vault), conversations: [conversation, ...chatState(vault).conversations], currentId: conversation.id }, true, vault);
   }
   const id = conversation.id;
   const userEntry: Entry = { kind: "user", id: newId("u"), text: typed || skill!.name, ...(options.note ? { attached: options.note.path } : {}),
     ...(attachments.length ? { attachments: attachments.map(attachmentName) } : {}), ...(skill ? { skill: skill.name } : {}) };
   update(id, (current) => ({ ...current, updated: Date.now(), entries: [...current.entries, userEntry],
     links: [...new Set([...current.links ?? [], ...urlsIn(text)])] }));
-  set({ ...chatState(), running: true }, false);
-  controller = new AbortController();
+  set({ ...chatState(vault), running: true }, false, vault);
+  const controller = new AbortController();
+  controllers.set(vault, controller);
   const signal = controller.signal;
+  const finish = () => {
+    controllers.delete(vault);
+    set({ ...chatState(vault), running: false }, true, vault);
+  };
   // Earlier vault content goes to a new address only with a new yes; a no keeps
   // the earlier exchange (replies quoting notes included) away from it.
   const address = addressOf(config.baseUrl);
-  const before = currentConversation();
+  const before = conversationOf(id);
   const earlier = before ? sharedIn(before) : [];
   if (before && before.address !== address && earlier.length) {
     const previous = before.address ? destinationOf(before.address) : "another address";
@@ -321,8 +462,7 @@ export async function sendMessage(options: SendOptions) {
   if (options.note || attachments.length) {
     try { prepared = await prepareAttachments(options.host, attachments, options.note); } catch (error) {
       addEntry(id, { kind: "error", id: newId("e"), text: (error as Error)?.message ?? String(error) });
-      controller = null;
-      set({ ...chatState(), running: false });
+      finish();
       return;
     }
     if (prepared.items.length && !await askShare(id, address, prepared.items, signal)) {
@@ -331,21 +471,21 @@ export async function sendMessage(options: SendOptions) {
     }
   }
   if (signal.aborted) {
-    controller = null;
     update(id, (current) => ({ ...current, entries: [...current.entries, { kind: "error", id: newId("e"), text: "Stopped." }] }));
-    set({ ...chatState(), running: false });
+    finish();
     return;
   }
   const userTurn: ChatTurn = { role: "user", text: [...prepared.documents, text].join("\n\n"), ...(prepared.images.length ? { images: prepared.images } : {}) };
   update(id, (current) => ({ ...current, turns: [...current.turns, userTurn] }));
   /** What each tool call read, for the consent card. */
   const reads = new Map<string, { label: string; paths: string[] }>();
+  const repairs = { used: 0 };
   const tools = toolSpecs(options.host, config.writeMode, searchReady(config));
   const system = systemPrompt(config.writeMode, options.today ?? new Date().toISOString().slice(0, 10), tools);
   let assistantId: string | null = null;
   let answered = false;
   try {
-    const turns = (currentConversation()?.turns ?? [userTurn]);
+    const turns = (conversationOf(id)?.turns ?? [userTurn]);
     await runAgent({
       turns, signal,
       step: (history, stepSignal) => streamChat({ config, key, system, turns: history, tools, signal: stepSignal, fetch: options.fetch }),
@@ -378,7 +518,7 @@ export async function sendMessage(options: SendOptions) {
         label: reads.get(call.id)?.label ?? `Result of ${call.name.replace(/_/g, " ")}`, paths: reads.get(call.id)?.paths ?? [], size: result.length,
       })), signal),
       runTool: (call) => runTool(call, {
-        host: options.host, mode: config.writeMode, changed: options.changed,
+        host: options.host, mode: config.writeMode, changed: options.changed, repairs, daily: options.daily, signal,
         ...(searchReady(config) ? { web: {
           async search(query) {
             const entryId = newId("w");
@@ -386,7 +526,8 @@ export async function sendMessage(options: SendOptions) {
             addEntry(id, { kind: "search", id: entryId, query, destination: searchHost(config), status: free ? "allowed" : "pending" });
             const allowed = free || await new Promise<boolean>((resolve) => {
               searches.set(entryId, resolve);
-              signal.addEventListener("abort", () => decideSearch(entryId, false), { once: true });
+              if (signal.aborted) decideSearch(entryId, false);
+              else signal.addEventListener("abort", () => decideSearch(entryId, false), { once: true });
             });
             if (!allowed) return null;
             const found = await searchWeb(query, config, { signal, fetch: options.fetch });
@@ -394,7 +535,7 @@ export async function sendMessage(options: SendOptions) {
             return found;
           },
           read: (url) => readPage(options.host, url,
-            new Set(chatState().conversations.find((candidate) => candidate.id === id)?.links ?? []), config, { signal, fetch: options.fetch }),
+            new Set(conversationOf(id)?.links ?? []), config, { signal, fetch: options.fetch }),
         } } : {}),
         report(activity) {
           if (activity.kind === "change") reads.set(call.id, { label: `Outcome of “${activity.label}”`, paths: [activity.change.preview.path] });
@@ -405,7 +546,7 @@ export async function sendMessage(options: SendOptions) {
               ...(activity.links ? { links: activity.links } : {}) }, false);
           }
           if (activity.kind === "chart") addEntry(id, { kind: "chart", id: newId("g"), chart: activity.chart });
-          if (activity.kind === "artifact") addEntry(id, { kind: "artifact", id: newId("h"), title: activity.title, source: activity.source });
+          if (activity.kind === "artifact") addEntry(id, { kind: "artifact", id: newId("h"), title: activity.title, source: activity.source, ...(activity.problem ? { problem: activity.problem } : {}) });
         },
         approve(change) {
           // Written only when the user presses Apply, unless they chose "Write
@@ -413,11 +554,13 @@ export async function sendMessage(options: SendOptions) {
           const entryId = newId("c");
           const auto = config.writeMode === "auto" && readAiConfig().writeMode === "auto" && change.reversible && !signal.aborted;
           update(id, (current) => ({ ...current, entries: [...current.entries,
-            { kind: "change", id: entryId, title: change.title, preview: change.preview, status: "pending", ...(auto ? { auto } : {}) }] }));
+            { kind: "change", id: entryId, title: change.title, preview: change.preview, status: "pending", ...(auto ? { auto } : {}),
+              ...(change.page !== undefined && !change.preview.before ? { page: true } : {}), ...(change.problem ? { problem: change.problem } : {}) }] }));
           return new Promise<ChangeDecision>((resolve) => {
             live.set(entryId, { change, resolve });
             if (auto) { void decideChange(entryId, true); return; }
             const onAbort = () => { if (live.get(entryId)?.resolve) void decideChange(entryId, false); };
+            if (signal.aborted) { onAbort(); return; }
             signal.addEventListener("abort", onAbort, { once: true });
           });
         },
@@ -440,14 +583,16 @@ export async function sendMessage(options: SendOptions) {
       } else addEntry(id, { kind: "error", id: newId("e"), text: `The message had an image. If ${config.model} cannot read images, send it again without one.` });
     }
   } finally {
-    controller = null;
-    set({ ...chatState(), running: false });
+    finish();
   }
 }
 
 /** For tests: what a reload leaves, only what was kept on the device. */
 export function reloadChatStore() {
-  state = null;
+  states.clear();
+  seen.clear();
+  full.clear();
+  older = null;
   live.clear();
   shares.clear();
   searches.clear();
@@ -455,7 +600,13 @@ export function reloadChatStore() {
 
 /** For tests: forget everything in memory. */
 export function resetChatStore() {
-  state = { conversations: [], currentId: null, running: false };
+  states.clear();
+  seen.clear();
+  full.clear();
+  deleted.clear();
+  older = null;
+  active = "";
+  states.set("", { conversations: [], currentId: null, running: false });
   live.clear();
   shares.clear();
   searches.clear();

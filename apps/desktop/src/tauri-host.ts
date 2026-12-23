@@ -3,7 +3,7 @@ import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPla
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
+import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { taskFailure, taskMethods, type TaskCall } from "../../../packages/ui/src/task-api.ts";
 import { GLOBAL_FILTER, withoutTaskTag } from "../../../packages/ui/src/tasks-model.ts";
@@ -561,7 +561,14 @@ export const tauriHost: NoteHost = {
     if (plan && "error" in plan) throw { kind: "failed", code: plan.error, message: plan.message };
     return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } : null;
   },
-  createDrawing: (path) => invoke<Snapshot>("create_drawing", { path }),
+  async drawingElements({ scene, ops, seed }) {
+    const result = JSON.parse(await invoke<string>("drawing_elements", {
+      request: JSON.stringify({ scene: scene ? JSON.parse(scene) : undefined, ops, seed, now_ms: Date.now() }),
+    })) as { scene: unknown; elements: DrawingElements["elements"] } | { error: string; message: string };
+    if ("error" in result) throw { kind: "failed", code: result.error, message: result.message };
+    return { scene: JSON.stringify(result.scene), elements: result.elements };
+  },
+  createDrawing: (path, scene) => invoke<Snapshot>("create_drawing", { path, scene }),
   async planCellEdit(source, row, column, value) {
     const plan = JSON.parse(await invoke<string>("plan_cell_edit", { source, row, column, value }));
     if (plan?.error) throw { message: plan.error };

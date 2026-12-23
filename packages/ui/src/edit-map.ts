@@ -592,7 +592,7 @@ function quotedLines(bytes: Uint8Array, unit: UnitLike): QuotedLine[] {
     if (own.fence && after === null && !closesFence(quoteLine(fence!).words, words)) own.fence = false;
     if (!code && !own.fence) {
       let rest = words;
-      for (let list; (list = /^([ \t]*)[-*+] (?:\[([ xX])\] )?/.exec(rest));) {
+      for (let list; (list = /^([ \t]*)[-*+] (?:\[([ !#-\/:-Za-z{-~])\] )?/.exec(rest));) {
         own.sign += "\u00a0".repeat(list[1].length) + (list[2] === undefined ? "• " : list[2] === " " ? "☐ " : "☑ ");
         const inner = quoteLine(` ${rest.slice(list[0].length)}`);
         own.text += list[0].length + Math.max(0, inner.prefix.length - 1);
@@ -986,7 +986,7 @@ export function shiftMap(map: CharMap, delta: number): CharMap {
  * box becomes unchecked (`[ ]`). Separators are kept as they were.
  */
 export function continuation(prefix: string): string {
-  const match = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)(?:\[[ xX]\]([ \t]*))?/.exec(prefix);
+  const match = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)(?:\[[ !#-\/:-Za-z{-~]\]([ \t]*))?/.exec(prefix);
   if (!match) return "- ";
   const [, indent, marker, separator, afterTask] = match;
   const digits = /^\d+/.exec(marker);

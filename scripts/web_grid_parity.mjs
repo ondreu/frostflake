@@ -487,7 +487,7 @@ try {
         "| Tool | Count |\r\n| --- | --- |\r\n| Wrench | 5 |\r\n");
       await overwrite(page, path, replacement);
       await field.press("Enter");
-      await dialog.getByText(/sheet changed or could not be found/).waitFor();
+      await dialog.getByText(/B2 changed elsewhere and now holds “5”/).waitFor();
       await page.waitForFunction(() => document.querySelector(".workbook-view .cell-bar input")?.value === "9");
       await page.getByRole("button", { name: /^Close Grid:/ }).click();
       await dialog.getByText(/Could not save your edit/).waitFor();

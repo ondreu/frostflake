@@ -71,6 +71,15 @@ fn has_md_extension(target: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
+/// Where the title of a Markdown link target starts: a quote after a space.
+fn title_start(target: &str) -> Option<usize> {
+    target
+        .char_indices()
+        .zip(target.chars().skip(1))
+        .find(|((_, space), next)| space.is_whitespace() && matches!(next, '"' | '\'' | '('))
+        .map(|((at, _), _)| at)
+}
+
 /// The byte range of the note part of a link's target, relative to the
 /// source: what follows `[[` up to `#`, `|`, or `]]`, or what lies inside
 /// `(...)` (or `<...>`) up to `#`. Surrounding spaces stay outside the range.
@@ -91,12 +100,15 @@ fn target_span(source: &str, link: &Link) -> Option<(usize, usize, bool)> {
             let trimmed = inner.trim();
             if let Some(angled) = trimmed
                 .strip_prefix('<')
-                .and_then(|value| value.strip_suffix('>'))
+                .and_then(|value| value.split_once('>'))
+                .map(|(target, _)| target)
             {
                 let end = angled.find('#').unwrap_or(angled.len());
                 (open + leading + 1, open + leading + 1 + end, true)
             } else {
-                let end = trimmed.find('#').unwrap_or(trimmed.len());
+                // A title after the target (`(A.md "Title")`) is not part of it.
+                let end = title_start(trimmed).unwrap_or(trimmed.len());
+                let end = trimmed[..end].find('#').unwrap_or(end);
                 (open + leading, open + leading + end, false)
             }
         }
@@ -293,12 +305,28 @@ fn plan_mapped_links(
             .map(&moved)
             .collect::<std::collections::BTreeSet<_>>(),
     );
+    mapped_links(
+        notes,
+        MOVABLE_EXTENSIONS,
+        &|path, link| before.resolve(path, link),
+        &after,
+        &moved,
+    )
+}
+
+fn mapped_links(
+    notes: &[(&str, &str, &[Link])],
+    extensions: &[&str],
+    before: &dyn Fn(&str, &Link) -> Option<String>,
+    after: &LinkResolver,
+    moved: &dyn Fn(&str) -> String,
+) -> LinkPlan {
     let mut plan = LinkPlan::default();
     for &(path, source, links) in notes {
         let new_path = moved(path);
         for link in links {
-            let old_target = before.resolve(path, link);
-            let expected = old_target.as_deref().map(&moved);
+            let old_target = before(path, link);
+            let expected = old_target.as_deref().map(moved);
             let actual = after.resolve(&new_path, link);
             if actual == expected {
                 continue;
@@ -330,7 +358,7 @@ fn plan_mapped_links(
                         &source[link.start_byte..start],
                         &source[end..link.end_byte]
                     );
-                    metadata::links_to(&text, MOVABLE_EXTENSIONS)
+                    metadata::links_to(&text, extensions)
                         .first()
                         .is_some_and(|parsed| {
                             parsed.end_byte == text.len()
@@ -355,6 +383,248 @@ fn plan_mapped_links(
         }
     }
     plan
+}
+
+/// A whole tree being rearranged at once, as an import does.
+pub struct TreeMove<'a> {
+    /// Notes and their text at their paths before the move.
+    pub notes: &'a [(&'a str, &'a str)],
+    /// Canvases and their JSON.
+    pub canvases: &'a [(&'a str, &'a str)],
+    /// Every other file.
+    pub files: &'a [String],
+    /// Files that only exist afterwards (templates, views, File notes).
+    pub added: &'a [String],
+    pub moved: &'a dyn Fn(&str) -> String,
+}
+
+/// The edits of a [`TreeMove`], and the links that lead nowhere in it.
+#[derive(Debug, Default)]
+pub struct TreeLinks {
+    pub plan: LinkPlan,
+    /// Links that resolve once the edits are made.
+    pub resolved: usize,
+    /// Each link that led nowhere before and is left as written:
+    /// (path of the note before the move, target).
+    pub broken: Vec<(String, String)>,
+}
+
+/// Every `[[...]]` in `text`, wherever it stands: frontmatter values, canvas
+/// cards and drawings hold links that prose rules do not see.
+fn raw_wikilinks(text: &str, offset: usize) -> Vec<Link> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(open) = text[at..].find("[[").map(|open| at + open) {
+        let Some(close) = text[open..].find("]]").map(|close| open + close) else {
+            break;
+        };
+        let inner = &text[open + 2..close];
+        if inner.contains(['\n', '[']) || inner.trim().is_empty() {
+            at = open + 1;
+            while !text.is_char_boundary(at) {
+                at += 1;
+            }
+            continue;
+        }
+        let target = pkm_syntax::query::split_alias(inner).0;
+        let target = target.split('#').next().unwrap_or(target).trim();
+        found.push(Link {
+            kind: LinkKind::Wikilink,
+            target: target.to_owned(),
+            heading: None,
+            block: None,
+            alias: None,
+            start_byte: offset + open,
+            end_byte: offset + close + 2,
+        });
+        at = close + 2;
+    }
+    found
+}
+
+/// Relative targets of HTML tags and of link reference definitions, as
+/// (start, end) byte ranges in prose.
+fn other_targets(source: &str) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    for (start, line) in metadata::prose_lines(source) {
+        let mut at = 0;
+        while let Some(next) = ["src=", "href="]
+            .iter()
+            .filter_map(|name| line[at..].find(name).map(|found| at + found + name.len()))
+            .min()
+        {
+            at = next;
+            if let Some(quote) = line[at..]
+                .chars()
+                .next()
+                .filter(|c| matches!(c, '"' | '\''))
+                && let Some(end) = line[at + 1..].find(quote)
+            {
+                found.push((start + at + 1, start + at + 1 + end));
+                at += end + 2;
+            }
+        }
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('[')
+            && !trimmed.starts_with("[^")
+            && let Some(colon) = trimmed.find("]:")
+        {
+            let after = &trimmed[colon + 2..];
+            let lead = after.len() - after.trim_start().len();
+            let target = after.trim_start();
+            let from = start + (line.len() - trimmed.len()) + colon + 2 + lead;
+            let (skip, end) = match target.strip_prefix('<') {
+                Some(angled) => (1, angled.find('>').unwrap_or(0)),
+                None => (0, target.find(char::is_whitespace).unwrap_or(target.len())),
+            };
+            found.push((from + skip, from + skip + end));
+        }
+    }
+    found
+}
+
+/// Plans every link of a tree that is rearranged at once: links in prose and
+/// frontmatter, embeds, Markdown links and images to any file, HTML targets,
+/// and the cards of canvases. Links are read as Obsidian reads them, so a
+/// Markdown link that names a note without its folder also counts.
+pub fn plan_tree_links(tree: &TreeMove<'_>) -> TreeLinks {
+    let moved = tree.moved;
+    let before_paths: Vec<&str> = tree
+        .notes
+        .iter()
+        .chain(tree.canvases)
+        .map(|(path, _)| *path)
+        .chain(tree.files.iter().map(String::as_str))
+        .collect();
+    let before = LinkResolver::new(before_paths.iter().map(|path| (*path).to_owned()));
+    let after = LinkResolver::new(
+        before_paths
+            .iter()
+            .map(|path| moved(path))
+            .chain(tree.added.iter().cloned()),
+    );
+    // The file as written wins over one that differs only in case.
+    let exact: std::collections::HashSet<&str> = before_paths.iter().copied().collect();
+    let folded: std::collections::HashMap<String, &str> = before_paths
+        .iter()
+        .map(|path| (path.to_lowercase(), *path))
+        .collect();
+    let known = |path: &str| {
+        exact
+            .get(path)
+            .or_else(|| folded.get(&path.to_lowercase()))
+            .copied()
+    };
+    let extensions: std::collections::BTreeSet<String> = before_paths
+        .iter()
+        .filter_map(|path| Path::new(path).extension()?.to_str())
+        .map(str::to_lowercase)
+        .chain(["md".to_owned()])
+        .collect();
+    let extensions: Vec<&str> = extensions.iter().map(String::as_str).collect();
+    let find = |path: &str, link: &Link| -> Option<String> {
+        before.resolve(path, link).or_else(|| {
+            let beside = join(folder(path), &link.target)?;
+            [beside.clone(), format!("{beside}.md")]
+                .iter()
+                .find_map(|path| known(path))
+                .map(str::to_owned)
+                .or_else(|| {
+                    let mut wiki = link.clone();
+                    wiki.kind = LinkKind::Wikilink;
+                    before.resolve(path, &wiki)
+                })
+        })
+    };
+
+    let mut result = TreeLinks::default();
+    let mut found: Vec<(&str, &str, Vec<Link>)> = Vec::new();
+    for &(path, source) in tree.notes {
+        let links = if path.to_ascii_lowercase().ends_with(".excalidraw.md") {
+            raw_wikilinks(source, 0)
+        } else {
+            let mut links = metadata::frontmatter(source).map_or_else(Vec::new, |block| {
+                raw_wikilinks(&source[block.start_byte..block.end_byte], block.start_byte)
+            });
+            links.extend(metadata::links_to(source, &extensions));
+            links
+        };
+        found.push((path, source, links));
+    }
+    for &(path, source) in tree.canvases {
+        found.push((path, source, raw_wikilinks(source, 0)));
+    }
+    for (path, _, links) in &found {
+        for link in links {
+            if link.target.is_empty() || find(path, link).is_some() {
+                result.resolved += 1;
+            } else {
+                result
+                    .broken
+                    .push(((*path).to_owned(), link.target.clone()));
+            }
+        }
+    }
+    let borrowed: Vec<(&str, &str, &[Link])> = found
+        .iter()
+        .map(|(path, source, links)| (*path, *source, links.as_slice()))
+        .collect();
+    result.plan = mapped_links(&borrowed, &extensions, &find, &after, moved);
+
+    let mut push = |path: &str, start: usize, end: usize, removed: &str, inserted: String| {
+        if removed != inserted {
+            result.plan.edits.push(LinkEdit {
+                path: moved(path),
+                start_byte: start,
+                end_byte: end,
+                removed: removed.to_owned(),
+                inserted,
+            });
+        }
+    };
+    for &(path, source) in tree.notes {
+        for (start, end) in other_targets(source) {
+            let raw = &source[start..end];
+            let raw = &raw[..raw.find('#').unwrap_or(raw.len())];
+            if raw.is_empty() || raw.contains("://") || raw.starts_with("mailto:") {
+                continue;
+            }
+            let Some(old) =
+                join(folder(path), &metadata::percent_decode(raw)).and_then(|file| known(&file))
+            else {
+                continue;
+            };
+            let to = moved(old);
+            let new_path = moved(path);
+            let new_folder = folder(&new_path);
+            if join(new_folder, &metadata::percent_decode(raw)).as_deref() == Some(&to) {
+                continue;
+            }
+            let inserted = encode_markdown(&relative_to(new_folder, &to));
+            push(path, start, start + raw.len(), raw, inserted);
+        }
+    }
+    for &(path, source) in tree.canvases {
+        for card in pkm_core::canvas::file_references(source).unwrap_or_default() {
+            if let Some(old) = known(&card.file) {
+                let to = moved(old);
+                if to != card.file {
+                    push(
+                        path,
+                        card.start,
+                        card.end,
+                        &source[card.start..card.end],
+                        pkm_core::canvas::file_value(&to),
+                    );
+                }
+            }
+        }
+    }
+    result
+        .plan
+        .edits
+        .sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
+    result
 }
 
 /// A visible, portable folder path, shared with the browser host.

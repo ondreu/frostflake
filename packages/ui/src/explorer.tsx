@@ -1,3 +1,4 @@
+import { unansweredDraftKey } from "./draft-store";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import "./explorer-conventional.css";
 import { errorMessage, type FolderAction, type FolderEntry, type FolderPlan, type FolderReceipt, type NoteHost,
@@ -15,7 +16,7 @@ import { knownNoteCount, explorerUndoLabel, failedListing, nextListing, retryBro
 import type { ExplorerMenuCaps } from "./context-menu-model.ts";
 import { ExplorerInlineRow, FolderConfirmDialog, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
 import type { NotebookKind } from "./host";
-import { panelModes, resolvePanelMode, type PanelMode } from "./object-shell-model.ts";
+import { isArtifactPath, panelModes, resolvePanelMode, type PanelMode } from "./object-shell-model.ts";
 
 // Objects (object notebooks) and Databases (folder notebooks) load on demand.
 const NewBaseDialog = lazy(() => import("./base-new").then((module) => ({ default: module.NewBaseDialog })));
@@ -390,7 +391,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     const held = new Map<string, NoteDraft>();
     if (!host.getDraft) return held;
     try {
-      for (const path of paths) {
+      for (const path of paths.flatMap((path) => [path, unansweredDraftKey(path)])) {
         const draft = await host.getDraft(path);
         if (draft) {
           if (!host.putDraft) throw new Error("no draft store");
@@ -407,7 +408,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 
   async function moveDrafts(held: Map<string, NoteDraft>, moves: { from: string; to: string }[]) {
     if (!host.putDraft || !host.clearDraft) return;
-    for (const { from, to } of moves) {
+    for (const { from, to } of moves.flatMap(({ from, to }) => [{ from, to }, { from: unansweredDraftKey(from), to: unansweredDraftKey(to) }])) {
       const draft = held.get(from);
       if (!draft) continue;
       try {
@@ -764,8 +765,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               }}>
               <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table"
                 : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing"
-                  : /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(entry.name) ? "image" : "file"} />
-              <span>{entry.kind === "drawing" ? drawingName(entry.name) : entry.name.replace(/\.(md|base|csv|canvas)$/i, "")}</span>
+                  : isArtifactPath(entry.name) ? "artifact" : /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(entry.name) ? "image" : "file"} />
+              <span>{entry.kind === "drawing" ? drawingName(entry.name) : entry.name.replace(/\.artifact\.html$|\.(md|base|csv|canvas)$/i, "")}</span>
             </button>
           </li>;
         })}
@@ -838,7 +839,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 }
 
 function inlineTitle(name: string): string {
-  return name.replace(/\.excalidraw\.md$|(\.(md|base|csv|canvas|excalidraw))$/i, "");
+  return name.replace(/\.excalidraw\.md$|\.artifact\.html$|(\.(md|base|csv|canvas|excalidraw))$/i, "");
 }
 
 export type ExplorerMode = PanelMode;

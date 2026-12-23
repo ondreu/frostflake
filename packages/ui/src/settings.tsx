@@ -46,7 +46,13 @@ export type Settings = {
   lineWidth: number;
   /** The typeface of note text; code keeps the monospaced one. */
   noteFont: "sans" | "serif" | "mono";
+  /** Between the lines of one block. */
   lineSpacing: "tight" | "normal" | "loose";
+  /** Between one block and the next. */
+  blockSpacing: "tight" | "normal" | "loose";
+  caretBlink: "off" | "soft" | "sharp";
+  /** How the caret goes to its next place. */
+  caretMotion: "instant" | "smooth" | "slow";
   /** Off turns the browser's or system's spell checking off; on leaves it as it is. */
   spellcheck: boolean;
   /** Less movement in the app, also when the device does not ask for it. */
@@ -89,7 +95,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mode: "system", theme: "default", lightTheme: "", darkTheme: "", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 15, lineWidth: 760,
   density: "compact", uiSize: 13, welcomeSnow: true, propertyPlacement: "side", objectProperties: "below",
   home: "hearth", hearthAmbient: true,
-  noteFont: "sans", lineSpacing: "normal", spellcheck: true, reduceMotion: false,
+  noteFont: "sans", lineSpacing: "normal", blockSpacing: "normal", caretBlink: "soft", caretMotion: "smooth", spellcheck: true, reduceMotion: false,
   canvasWheel: "scroll",
   loadRemote: true,
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
@@ -106,6 +112,7 @@ const KEY = "pkm-settings";
 const NOTE_FONTS: Record<string, string> = {
   serif: 'Charter, "Iowan Old Style", Georgia, "Noto Serif", "Liberation Serif", serif', mono: "var(--font-mono)",
 };
+const BLOCK_SPACING: Record<string, string> = { tight: "var(--space-2)", loose: "var(--space-7)" };
 const LINE_SPACING: Record<string, string> = { tight: "1.5", loose: "1.95" };
 
 // `defaults` sits between the built-in defaults and the saved values: a host
@@ -196,9 +203,12 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
     for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
     root.style.setProperty("--type-ui", `${settings.uiSize}px`);
     // The defaults come from tokens.css; only another choice overrides them.
-    const font = NOTE_FONTS[settings.noteFont], leading = LINE_SPACING[settings.lineSpacing];
+    const font = NOTE_FONTS[settings.noteFont], leading = LINE_SPACING[settings.lineSpacing], gap = BLOCK_SPACING[settings.blockSpacing];
     if (font) root.style.setProperty("--font-editor", font); else root.style.removeProperty("--font-editor");
     if (leading) root.style.setProperty("--leading-editor", leading); else root.style.removeProperty("--leading-editor");
+    if (gap) root.style.setProperty("--block-gap", gap); else root.style.removeProperty("--block-gap");
+    root.dataset.caretBlink = settings.caretBlink;
+    root.dataset.caretMotion = settings.caretMotion;
     if (settings.spellcheck) root.removeAttribute("spellcheck"); else root.setAttribute("spellcheck", "false");
     if (settings.reduceMotion) root.dataset.motion = "reduce"; else delete root.dataset.motion;
     applied.current = Object.keys(vars);
@@ -467,9 +477,9 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     setSection(page);
     if (hit) setQuery("");
   };
-  const importRow = <Row title={t("import.settingsTitle", "Import notes…")} hint={t("import.settingsHint", "Preview a folder or Notion export before writing into one new folder. The source is never changed.")}>
+  const importRow = <Row title={t("import.settingsTitle", "Import notes…")} hint={t("import.settingsHint", "Copy a folder or a Notion export into a new notebook, as it is or as objects. You see everything first, and the original is never changed.")}>
     <button type="button" className="secondary" data-settings-import onClick={() => setImporting(true)}>
-      {t("import.open", "Open import wizard")}
+      {t("import.open", "Import notes")}
     </button>
   </Row>;
   return (
@@ -647,6 +657,7 @@ function EditorPage() {
   const objects = useNotebook() === "objects";
   const size = t("settings.textSize", "Text size"), font = t("settings.noteFont", "Note font");
   const leading = t("settings.lineSpacing", "Line spacing"), width = t("settings.lineWidth", "Line width");
+  const gap = t("settings.blockSpacing", "Block spacing"), blink = t("settings.caretBlink", "Caret blink"), glide = t("settings.caretMotion", "Caret movement");
   const placement = t("properties.placement", "Properties placement");
   const dates = t("settings.relativeDates", "Relative dates"), spelling = t("settings.spellcheck", "Check spelling");
   const wheel = t("settings.canvasWheel", "Mouse wheel on a canvas");
@@ -665,6 +676,13 @@ function EditorPage() {
       </Row>
       <Row title={leading}>
         <Choice label={leading} value={settings.lineSpacing} onChange={(lineSpacing) => update({ lineSpacing })} options={[
+          { value: "tight", label: t("settings.leading.tight", "Tight") },
+          { value: "normal", label: t("settings.leading.normal", "Normal") },
+          { value: "loose", label: t("settings.leading.loose", "Loose") },
+        ]} />
+      </Row>
+      <Row title={gap} hint={t("settings.blockSpacingHint", "The room between paragraphs, headings and other blocks.")}>
+        <Choice label={gap} value={settings.blockSpacing} onChange={(blockSpacing) => update({ blockSpacing })} options={[
           { value: "tight", label: t("settings.leading.tight", "Tight") },
           { value: "normal", label: t("settings.leading.normal", "Normal") },
           { value: "loose", label: t("settings.leading.loose", "Loose") },
@@ -690,6 +708,20 @@ function EditorPage() {
             { value: "below", label: t("properties.below", "Below title") },
             { value: "hidden", label: t("properties.hidden", "Hidden") },
           ]} />
+      </Row>
+      <Row title={blink}>
+        <Choice label={blink} value={settings.caretBlink} onChange={(caretBlink) => update({ caretBlink })} options={[
+          { value: "off", label: t("settings.caret.off", "Off") },
+          { value: "soft", label: t("settings.caret.soft", "Soft") },
+          { value: "sharp", label: t("settings.caret.sharp", "Sharp") },
+        ]} />
+      </Row>
+      <Row title={glide} hint={t("settings.caretMotionHint", "Reduced motion always moves the caret at once.")}>
+        <Choice label={glide} value={settings.caretMotion} onChange={(caretMotion) => update({ caretMotion })} options={[
+          { value: "instant", label: t("settings.caret.instant", "Instant") },
+          { value: "smooth", label: t("settings.caret.smooth", "Smooth") },
+          { value: "slow", label: t("settings.caret.slow", "Slow") },
+        ]} />
       </Row>
       <Row title={dates} hint={t("settings.relativeDatesHint", "Show date links such as [[2026-12-05]] as Today, Yesterday, or 3 days ago. The note keeps the date.")}>
         <Toggle label={dates} on={settings.relativeDates} onChange={(relativeDates) => update({ relativeDates })} />

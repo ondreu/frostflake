@@ -76,11 +76,11 @@ pub fn seed_plan(today: &str) -> Vec<SeedFile> {
     files
 }
 
-/// The kinds of the starting properties. A template holds an empty date like
+/// The kinds of the types' properties. A template holds an empty date like
 /// an empty text, so without this a new Book's `finished` reads as text.
-fn kind_registry() -> String {
+fn kind_registry(types: &[crate::ObjectType]) -> String {
     let mut text: Option<String> = None;
-    for kind in crate::object_notebook_types().types() {
+    for kind in types {
         for property in &kind.properties {
             let word = crate::schema::property_kind_registry_word(property.kind);
             if word != "text" {
@@ -95,27 +95,32 @@ fn kind_registry() -> String {
     text.unwrap_or_else(|| "{}\n".into())
 }
 
-/// The object notebook's mandatory marker and, when selected, starter files.
-pub fn object_seed_plan(today: &str, starter_content: bool) -> Vec<SeedFile> {
-    use crate::notebook::{NOTEBOOK_PATH, NotebookKind, OBJECT_NOTEBOOK_MARKER};
+/// What makes a folder an object notebook of `types`: the marker, each
+/// type's template and view, and the kinds of their properties. A type that
+/// is still the built-in one keeps its shipped template.
+pub fn object_notebook_files(types: &[crate::ObjectType]) -> Vec<SeedFile> {
+    use crate::notebook::{NOTEBOOK_PATH, OBJECT_NOTEBOOK_MARKER};
+    let built_in = crate::object_notebook_types();
     let mut files = vec![SeedFile {
         path: NOTEBOOK_PATH.into(),
         bytes: OBJECT_NOTEBOOK_MARKER.as_bytes().to_vec(),
     }];
-    for kind in crate::object_notebook_types().types() {
-        let template = match kind.name.as_str() {
-            "Daily" => crate::generated_template(kind)
+    for kind in types {
+        let shipped = (built_in.get(&kind.name) == Some(kind))
+            .then(|| crate::default_template(&kind.name))
+            .flatten();
+        let template = match (kind.name.as_str(), shipped) {
+            (_, Some(text)) => text.to_owned(),
+            ("Daily", None) => crate::generated_template(kind)
                 .replace("# {{title}}\n", "# {{date}}\n\n## Tasks\n\n"),
-            _ => crate::default_template(&kind.name)
-                .map(str::to_owned)
-                .unwrap_or_else(|| crate::generated_template(kind)),
+            _ => crate::generated_template(kind),
         };
         files.push(SeedFile {
             path: kind.template.clone(),
             bytes: template.into_bytes(),
         });
         let mut base = crate::plan_type_base(kind);
-        if kind.name == "Book" {
+        if kind.name == "Book" && shipped.is_some() {
             base.push_str(READ_THIS_YEAR);
         }
         files.push(SeedFile {
@@ -125,8 +130,15 @@ pub fn object_seed_plan(today: &str, starter_content: bool) -> Vec<SeedFile> {
     }
     files.push(SeedFile {
         path: ".obsidian/types.json".into(),
-        bytes: kind_registry().into_bytes(),
+        bytes: kind_registry(types).into_bytes(),
     });
+    files
+}
+
+/// The object notebook's mandatory marker and, when selected, starter files.
+pub fn object_seed_plan(today: &str, starter_content: bool) -> Vec<SeedFile> {
+    use crate::notebook::NotebookKind;
+    let mut files = object_notebook_files(crate::object_notebook_types().types());
     if starter_content {
         for mut file in seed_plan(today) {
             let path = file.path.as_str();

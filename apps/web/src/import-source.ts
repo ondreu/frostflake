@@ -3,6 +3,8 @@
 // are validated with the same rule as a ZIP name before a wasm call, so the
 // planner never sees an unsafe destination path.
 
+import type { Choices } from "../../../packages/ui/src/import-model.ts";
+
 export type PickEntry = { path: string; size: number; bytes?: Uint8Array; skip?: string };
 
 /** `webkitRelativePath` includes the picked root; strip exactly that one segment. */
@@ -22,12 +24,25 @@ export function safeRelative(path: string): boolean {
     && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
-const NOTE = /\.(md|csv)$/i;
+/** Larger notes are copied as they are, like the core's MAX_NOTE_BYTES. */
+export const MAX_NOTE_BYTES = 10 * 1024 * 1024;
+/** Text held in memory for planning, like the core's MAX_READ_BYTES. */
+export const MAX_READ_BYTES = 512 * 1024 * 1024;
+
+const READ = /\.(md|csv|canvas|base)$/i;
+const SETTINGS = /^\.obsidian\/(daily-notes|templates|types|plugins\/(periodic-notes|templater-obsidian)\/data)\.json$/;
+
+/** Whether the planner reads this file's text; every other file is only copied. */
+export function isRead(path: string, size: number): boolean {
+  if (size > MAX_NOTE_BYTES) return false;
+  if (path.split("/").some((part) => part.startsWith("."))) return SETTINGS.test(path);
+  return READ.test(path);
+}
 
 /**
  * Build the length-prefixed-safe manifest and the concatenated note blob.
  * Every path is checked first; an unsafe source is a refusal, never a skip.
- * Attachment bytes stay in the browser and are not copied into wasm.
+ * Files without bytes stay in the browser; the core plans them by name.
  */
 export function buildManifest(
   source: string,
@@ -35,18 +50,20 @@ export function buildManifest(
   destination: string,
   entries: PickEntry[],
   rawBlob?: Uint8Array,
+  choices?: Choices,
 ): { manifest: Uint8Array; blob: Uint8Array } {
   for (const entry of entries) {
     if (!safeRelative(entry.path)) throw new Error(`Unsafe source path: ${entry.path}. Choose the folder again.`);
   }
   const blobParts: Uint8Array[] = [];
+  let length = 0;
   const manifestEntries = entries.map((entry) => {
-    const isNote = NOTE.test(entry.path);
     let offset: number | null = null;
     let len: number | null = null;
-    if (isNote && entry.bytes && !entry.skip) {
-      offset = blobParts.reduce((sum, part) => sum + part.length, 0);
+    if (entry.bytes && !entry.skip) {
+      offset = length;
       len = entry.bytes.length;
+      length += len;
       blobParts.push(entry.bytes);
     }
     return {
@@ -57,14 +74,13 @@ export function buildManifest(
       ...(entry.skip ? { skip: entry.skip } : {}),
     };
   });
-  const length = blobParts.reduce((sum, part) => sum + part.length, 0);
   const blob = rawBlob ?? new Uint8Array(length);
   if (!rawBlob) {
     let at = 0;
     for (const part of blobParts) { blob.set(part, at); at += part.length; }
   }
   const manifest = new TextEncoder().encode(JSON.stringify({
-    source, kind, destination, entries: manifestEntries,
+    source, kind, destination, entries: manifestEntries, ...(choices ? { choices } : {}),
   }));
   return { manifest, blob };
 }

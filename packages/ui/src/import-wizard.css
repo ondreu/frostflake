@@ -1,0 +1,54 @@
+/* Bringing notes in: where from, what they are, what will happen. */
+.quiet-welcome-content:has(.import-wizard[data-step="types"], .import-wizard[data-step="preview"]) { width: min(100%, 640px); }
+.import-wizard { display: grid; gap: var(--space-5); }
+.import-wizard .instruction { margin: 0; }
+.import-source { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.import-source output { flex: 1 1 100%; overflow-wrap: anywhere; font-weight: 550; }
+.import-types { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.import-type { min-width: 0; border: 1px solid var(--color-border-strong); border-radius: var(--r-card); background: var(--color-surface); }
+.import-type[data-on="false"] { border-style: dashed; background: transparent; }
+.import-type-head { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: start; gap: var(--space-3); padding: var(--pad-card); }
+.import-type-head > .icon { width: var(--icon-action); height: var(--icon-action); margin-block-start: 1px; color: var(--color-accent-ink); }
+.import-type[data-on="false"] .import-type-head > .icon { color: var(--color-text-muted); }
+.import-wizard input[type="checkbox"] { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent-ink); }
+.import-type-check { position: relative; display: grid; place-items: center; }
+/* The box is small; what answers a finger is not. */
+.import-type-check input { position: relative; z-index: 1; }
+.import-type-check::after { position: absolute; inset: -12px; content: ""; }
+.import-type-text { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.import-type-text b { font-size: var(--type-subheading); font-weight: 600; }
+.import-type-text b span { margin-inline-start: var(--space-2); font-size: var(--type-ui); font-weight: 400; color: var(--color-text-secondary); }
+.import-type-text p { margin: 0; font-size: var(--type-ui); line-height: 1.45; color: var(--color-text-secondary); }
+.import-type-text .import-examples { font-size: var(--type-meta); color: var(--color-text-muted); }
+.import-type-head > button { min-height: 44px; margin-block: calc(-1 * var(--space-3)); }
+.import-type-edit { display: grid; gap: var(--space-5); padding: var(--pad-card); border-top: 1px solid var(--color-border); }
+.import-type-edit h3, .import-wizard h3 { margin: 0; font-size: var(--type-ui); font-weight: 600; }
+.import-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-4); }
+.import-pair label { display: grid; gap: var(--space-2); min-width: 0; }
+.import-wizard :is(input:not([type="checkbox"], [type="radio"]), select) { width: 100%; min-width: 0; min-height: 44px; }
+.import-section { display: grid; gap: var(--space-3); min-width: 0; }
+.import-properties { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.import-properties li { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) minmax(110px, auto); align-items: center; gap: var(--space-3); }
+.import-properties li > span { min-width: 0; overflow-wrap: anywhere; font-size: var(--type-ui); }
+.import-properties small { display: block; color: var(--color-text-muted); }
+.import-check { display: flex; align-items: center; gap: var(--space-3); min-height: 44px; }
+.import-wizard label.import-check { display: flex; flex-direction: row; font-weight: 400; }
+.import-lines { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; font-size: var(--type-ui); }
+.import-lines li { min-width: 0; overflow-wrap: anywhere; color: var(--color-text-secondary); }
+.import-notes li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); }
+.import-undecided li { grid-template-columns: minmax(0, 1fr) minmax(130px, 200px); }
+.import-totals { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.import-totals li { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: var(--space-3) var(--space-4); border-radius: var(--r-card); background: var(--color-surface-2); font-size: var(--type-ui); overflow-wrap: anywhere; }
+.import-totals .icon { flex: none; color: var(--color-accent-ink); }
+.import-wizard details { min-width: 0; border-top: 1px solid var(--color-border); }
+.import-wizard summary { padding-block: var(--space-4); line-height: 20px; font-size: var(--type-ui); font-weight: 550; cursor: pointer; }
+.import-wizard details > :not(summary) { margin-block-end: var(--space-4); }
+.import-wizard progress { width: 100%; accent-color: var(--color-accent-ink); }
+.import-wizard .welcome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+@media (max-width: 600px) {
+  .import-type-head { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .import-type-head > .icon { display: none; }
+  .import-properties li { grid-template-columns: auto minmax(0, 1fr); padding-block-end: var(--space-3); border-bottom: 1px solid var(--color-border); }
+  .import-properties li > :is(input:not([type="checkbox"]), select) { grid-column: 2; }
+  .import-undecided li { grid-template-columns: minmax(0, 1fr); padding-block-end: var(--space-3); }
+}

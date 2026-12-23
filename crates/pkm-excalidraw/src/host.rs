@@ -70,6 +70,45 @@ pub fn new_json(path: &str, scene_json: &str) -> String {
     }
 }
 
+/// Reads or changes a drawing's elements in the compact form agents use (the
+/// same one MCP's drawing tools take): the request is `{"scene"?, "ops"?,
+/// "seed"?, "now_ms"?}`, and the result `{"scene", "elements"}`. Without a
+/// scene the ops start from a blank one; without ops nothing changes. The
+/// ops apply in order, all or none.
+pub fn elements_json(request: &str) -> String {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Request {
+        scene: Option<Value>,
+        #[serde(default)]
+        ops: Vec<crate::agent::EditOp>,
+        #[serde(default)]
+        seed: String,
+        #[serde(default)]
+        now_ms: i64,
+    }
+    let failed =
+        |code: &str, message: String| json!({ "error": code, "message": message }).to_string();
+    let request: Request = match serde_json::from_str(request) {
+        Ok(request) => request,
+        Err(error) => return failed("invalid_request", error.to_string()),
+    };
+    let mut scene = request.scene.unwrap_or_else(format::blank_scene);
+    let context = crate::agent::Context {
+        seed: request.seed,
+        now_ms: request.now_ms,
+    };
+    if !request.ops.is_empty()
+        && let Err(error) = crate::agent::apply(&mut scene, &request.ops, &context)
+    {
+        return failed(error.code(), error.to_string());
+    }
+    match crate::agent::list(&scene) {
+        Ok(elements) => json!({ "scene": scene, "elements": elements }).to_string(),
+        Err(error) => failed(error.code(), error.to_string()),
+    }
+}
+
 fn parse_scene(scene_json: &str) -> Result<Value, DrawingError> {
     serde_json::from_str(scene_json).map_err(|error| DrawingError::InvalidJson(error.to_string()))
 }
@@ -90,4 +129,41 @@ fn kind_name(kind: DrawingKind) -> &'static str {
 
 fn error_json(error: &DrawingError) -> String {
     json!({ "error": error.code(), "message": error.to_string() }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elements_are_added_changed_and_listed_all_or_none() {
+        let made: Value = serde_json::from_str(&elements_json(
+            r#"{"seed":"a","now_ms":1,"ops":[
+                {"op":"add","element":{"id":"one","type":"rectangle","x":0,"y":0,"text":"Start"}},
+                {"op":"add","element":{"id":"two","type":"ellipse","x":300,"y":0}},
+                {"op":"add","element":{"id":"arrow","type":"arrow","start":"one","end":"two"}}]}"#,
+        ))
+        .unwrap();
+        let elements = made["elements"].as_array().unwrap();
+        assert!(
+            elements
+                .iter()
+                .any(|e| e["id"] == "one" && e["text"] == "Start")
+        );
+        assert!(
+            elements
+                .iter()
+                .any(|e| e["id"] == "arrow" && e["end"] == "two")
+        );
+
+        let read = json!({ "scene": made["scene"] }).to_string();
+        let same: Value = serde_json::from_str(&elements_json(&read)).unwrap();
+        assert_eq!(same["scene"], made["scene"]);
+
+        let bad = json!({ "scene": made["scene"], "ops": [
+            { "op": "delete", "id": "one" }, { "op": "delete", "id": "gone" }] });
+        let failed: Value = serde_json::from_str(&elements_json(&bad.to_string())).unwrap();
+        assert_eq!(failed["error"], "element_not_found");
+        assert!(failed.get("scene").is_none());
+    }
 }

@@ -36,7 +36,7 @@ test("habit tracker CSV starter declares a fixed CSV path and keyed columns", ()
 });
 
 test("guest camelCase bridge names map to the vault capabilities", () => {
-  const worker = readFileSync(new URL("../src/artifact-vm.worker.ts", import.meta.url), "utf8");
+  const worker = readFileSync(new URL("../src/artifact-guest-dom.ts", import.meta.url), "utf8");
   for (const [call, request] of [
     ["dailyProperties: args => request(\"query.daily-properties\"", "dailyProperties"],
     ["setDailyProperty: args => request(\"action.set-daily-property\"", "setDailyProperty"],

@@ -36,7 +36,7 @@ export function resolvePanelMode(stored: string | null, modes: PanelMode[]): Pan
 
 // ---------- Objects rows ----------
 
-export type FileKind = "tables" | "drawings" | "canvases" | "views" | "files";
+export type FileKind = "tables" | "drawings" | "canvases" | "artifacts" | "views" | "files";
 
 export type ObjectRow =
   /** `label` names several of them, as a person says it: Books, People. */
@@ -49,12 +49,16 @@ const HIDDEN = /(^|\/)\./;
 /** Types with their own place in the app: Tasks, Daily and the Inbox. */
 export const APP_TYPES = ["Task", "Daily", "Inbox item"];
 
+/** An artifact: an interactive page kept as its own file. */
+export const isArtifactPath = (path: string) => /\.artifact\.html$/i.test(path);
+
 /** The file kind of a vault path in an object notebook, or null for a typed note or a template. */
 export function fileKindOf(path: string): Exclude<FileKind, "files"> | "attachment" | null {
   if (TEMPLATES.test(path) || HIDDEN.test(path)) return null;
   if (/\.(csv|tsv)$/i.test(path)) return "tables";
   if (/\.excalidraw(\.md)?$/i.test(path)) return "drawings";
   if (/\.canvas$/i.test(path)) return "canvases";
+  if (isArtifactPath(path)) return "artifacts";
   if (/\.base$/i.test(path)) return "views";
   if (/\.md$/i.test(path)) return null;
   return "attachment";
@@ -71,7 +75,7 @@ export function objectsOfType(type: ObjectType, paths: readonly string[]): strin
 
 /**
  * One row per type (name, count, icon), then Tables, Drawings, Canvases,
- * Views and Files. The built-in File type is the Files row (its wrappers are
+ * Artifacts, Views and Files. The built-in File type is the Files row (its wrappers are
  * the File objects); the Templates folder is never counted or listed.
  */
 export function objectRows(types: readonly ObjectType[], paths: readonly string[], t: Translate = plain): ObjectRow[] {
@@ -91,6 +95,7 @@ export function objectRows(types: readonly ObjectType[], paths: readonly string[
     { kind: "files", id: "tables", label: t("objects.tables", "Tables"), icon: "table", count: of("tables").length, paths: of("tables") },
     { kind: "files", id: "drawings", label: t("objects.drawings", "Drawings"), icon: "drawing", count: of("drawings").length, paths: of("drawings") },
     { kind: "files", id: "canvases", label: t("objects.canvases", "Canvases"), icon: "canvas", count: of("canvases").length, paths: of("canvases") },
+    { kind: "files", id: "artifacts", label: t("objects.artifacts", "Artifacts"), icon: "artifact", count: of("artifacts").length, paths: of("artifacts") },
     { kind: "files", id: "views", label: t("objects.views", "Views"), icon: "objects", count: of("views").length, paths: of("views") },
     { kind: "files", id: "files", label: t("objects.files", "Files"), icon: "file", count: files.length,
       paths: [...files].sort(byName), ...(fileType ? { type: fileType } : {}) },
@@ -108,7 +113,7 @@ function byName(a: string, b: string): number {
 
 /** A row's display name: the file name without the extensions the kind implies. */
 export function objectFileTitle(path: string): string {
-  return fileName(path).replace(/\.excalidraw\.md$|\.(md|csv|tsv|canvas|base|excalidraw)$/i, "");
+  return fileName(path).replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|csv|tsv|canvas|base|excalidraw)$/i, "");
 }
 
 /**
@@ -122,6 +127,7 @@ export function objectTypeLabel(path: string, types: readonly ObjectType[], t: T
   if (kind === "tables") return t("objects.table", "Table");
   if (kind === "drawings") return t("objects.drawing", "Drawing");
   if (kind === "canvases") return t("objects.canvas", "Canvas");
+  if (kind === "artifacts") return t("objects.artifact", "Artifact");
   if (kind === "views") return types.some((type) => type.base === path) ? t("objects.allOfType", "All of a type") : t("objects.view", "View");
   if (kind === "attachment") return t("objects.file", "File");
   const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
@@ -134,12 +140,12 @@ export type NewEntry =
   | { kind: "type"; type: string; icon: string; label: string; hint: string;
       /** Starts from another template of the type. */
       template?: string }
-  | { kind: "table" | "drawing" | "canvas" | "newType"; label: string; icon: string; hint?: string };
+  | { kind: "table" | "drawing" | "canvas" | "artifact" | "newType"; label: string; icon: string; hint?: string };
 
 /**
  * The New menu of an object notebook: every type with a line about what it
  * holds, the last used first (else Note), each followed by its further
- * templates; then a table, a drawing, a canvas and a new type. The types the
+ * templates; then a table, a drawing, a canvas, an artifact and a new type. The types the
  * app has its own place for come last. File objects come from importing one.
  */
 export function newMenuEntries(types: readonly ObjectType[], lastUsed: string | null, extras: { drawing: boolean; files: boolean; types?: boolean },
@@ -155,16 +161,36 @@ export function newMenuEntries(types: readonly ObjectType[], lastUsed: string | 
   if (extras.files) entries.push({ kind: "table", label: t("objects.table", "Table"), icon: "table" });
   if (extras.drawing) entries.push({ kind: "drawing", label: t("objects.drawing", "Drawing"), icon: "drawing" });
   if (extras.files) entries.push({ kind: "canvas", label: t("objects.canvas", "Canvas"), icon: "canvas" });
+  if (extras.files) entries.push({ kind: "artifact", label: t("objects.artifact", "Artifact"), icon: "artifact", hint: t("objects.artifactHint", "A small interactive page") });
   if (extras.types) entries.push({ kind: "newType", label: t("objects.newTypeTitle", "New type"), icon: "plus", hint: t("objects.newTypeHint", "Your own, for example Recipe") });
   return entries;
 }
 
-/** The bytes a new table or canvas starts with; both are created through the File import. */
-export function newFileSeed(kind: "table" | "canvas"): { name: string; text: string } {
+/** The bytes a new table, canvas or artifact starts with; all are created through the File import. */
+export function newFileSeed(kind: "table" | "canvas" | "artifact"): { name: string; text: string } {
+  if (kind === "artifact") return { name: "New artifact.artifact.html", text: NEW_ARTIFACT };
   return kind === "table"
     ? { name: "New table.csv", text: "Name,Notes\n,\n" }
     : { name: "New canvas.canvas", text: "{\"nodes\":[],\"edges\":[]}\n" };
 }
+
+/** A small working page to start from. */
+const NEW_ARTIFACT = `<!doctype html>
+<meta charset="utf-8">
+<title>New artifact</title>
+<main id="app">
+  <h2>New artifact</h2>
+  <p data-ui="lead">Ask AI to build something here, or write the page yourself with Edit code.</p>
+  <div data-ui="actions"><button data-ui="primary" id="count">Count: 0</button></div>
+</main>
+<script>
+  let count = 0;
+  document.querySelector("#count").addEventListener("click", (event) => {
+    count += 1;
+    event.target.textContent = "Count: " + count;
+  });
+</script>
+`;
 
 // ---------- Databases (folder notebooks) ----------
 

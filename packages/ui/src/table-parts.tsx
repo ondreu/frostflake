@@ -1,5 +1,6 @@
-import { useRef, useState, type DragEvent } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { cellEdge, followDrag, gapAt, landing, type Span } from "./drop-gap";
 import type { TableEdit } from "./host";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
@@ -48,39 +49,43 @@ export function lineItems(at: { row?: number; column?: number }, size: { rows: n
     ...(at.column !== undefined ? columnItems(at.column, size.columns, plan, align) : [])];
 }
 
-/** Dragging a handle moves its row or column; only what was picked up in this table can land in it. */
+/** Dragging a handle moves its row or column: the line, and then what is dropped, go to the gap nearest to the pointer. */
 export function useLineDrag(plan: (edit: TableEdit) => void) {
-  const dragging = useRef<{ kind: Line; from: number } | null>(null);
-  const [drop, setDrop] = useState<{ kind: Line; to: number } | null>(null);
-  const place = (row: number, column: number) => {
-    const from = dragging.current;
-    // The names stay on top.
-    return !from || (from.kind === "row" && row === 0) ? null : { ...from, to: from.kind === "row" ? row : column };
-  };
+  const [drop, setDrop] = useState<{ kind: Line; gap: number } | null>(null);
+  const latest = useRef(plan);
+  latest.current = plan;
   return {
-    /** The kind of line that would land on this cell. */
-    target: (row: number, column: number): Line | undefined =>
-      drop && (drop.kind === "row" ? drop.to === row : drop.to === column) ? drop.kind : undefined,
-    pick: (kind: Line, from: number) => { dragging.current = { kind, from }; },
-    release: () => { dragging.current = null; setDrop(null); },
-    over: (row: number, column: number) => ({
-      onDragOver: (event: DragEvent) => {
-        const next = place(row, column);
-        if (!next) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (drop?.kind !== next.kind || drop.to !== next.to) setDrop({ kind: next.kind, to: next.to });
-      },
-      onDrop: (event: DragEvent) => {
-        const next = place(row, column);
-        if (!next) return;
-        event.preventDefault();
-        event.stopPropagation();
-        dragging.current = null;
-        setDrop(null);
-        if (next.from !== next.to) plan({ op: next.kind === "row" ? "move_row" : "move_column", from: next.from, to: next.to });
-      },
-    }),
+    /** The edge of this cell that wears the line of the drop. */
+    target: (row: number, column: number, rows: number, columns: number): string | undefined => {
+      const edge = drop && (drop.kind === "row" ? cellEdge(row, rows, drop.gap) : cellEdge(column, columns, drop.gap));
+      return drop && edge ? `${drop.kind}-${edge}` : undefined;
+    },
+    pick: (kind: Line, from: number, handle: Element) => {
+      const table = handle.closest("table");
+      if (!table) return;
+      let to: number | null = null;
+      followDrag({
+        over: (x, y) => {
+          const near = table.getBoundingClientRect();
+          // The handles stand on the table's edge, so the pointer may be a little outside it.
+          if (!table.isConnected || x < near.left - 48 || x > near.right + 48 || y < near.top - 48 || y > near.bottom + 48) { to = null; setDrop(null); return false; }
+          const items = Array.from<HTMLElement, Span>(kind === "row"
+            // A new line that is not in the file yet is no place to go to.
+            ? Array.from(table.rows).filter((row) => row.rowIndex === 0 || row.querySelector(".table-row-handle")) : table.rows[0].cells, (each) => {
+            const { left, right, top, bottom } = each.getBoundingClientRect();
+            return kind === "row" ? { start: top, end: bottom } : { start: left, end: right };
+          });
+          const nearest = gapAt(items, kind === "row" ? y : x);
+          // The names stay on top.
+          const gap = kind === "row" ? Math.max(1, nearest) : nearest;
+          to = landing(from, gap);
+          setDrop((shown) => to === null ? null : shown?.kind === kind && shown.gap === gap ? shown : { kind, gap });
+          return true;
+        },
+        drop: () => { if (to !== null) latest.current({ op: kind === "row" ? "move_row" : "move_column", from, to }); },
+        end: () => setDrop(null),
+      });
+    },
   };
 }
 
@@ -96,11 +101,10 @@ export function LineHandle({ kind, index, open, drag, onMenu }: {
       onClick={(event) => { event.preventDefault(); event.stopPropagation(); onMenu(event.currentTarget.getBoundingClientRect()); }}
       onDragStart={(event) => {
         event.stopPropagation();
-        drag.pick(kind, index);
+        drag.pick(kind, index, event.currentTarget);
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData("application/x-frostflake-table", label);
-      }}
-      onDragEnd={drag.release} />
+      }} />
   </span>;
 }
 

@@ -459,6 +459,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
       if (to instanceof HTMLElement && to.matches(FIELD) && root.current?.contains(to)) return;
       // The window lost the focus, not the field: what could not be written waits in it.
       if (draftNow.current?.failed && document.activeElement === event.currentTarget) return;
+      // What could not be written waits in its cell until another cell is chosen: a click on Close or on another
+      // tab must not take it along.
+      if (draftNow.current?.failed && !scroller.current?.contains(event.relatedTarget)) return;
       commitDraft();
     },
     onKeyDown: fieldKey,
@@ -523,14 +526,17 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     writeStored(at, nextRaw, t("grid.cf.applied", "Conditional formatting applied."));
   }
   async function flush() {
-    if (draftNow.current?.failed) return false;
+    const stay = () => {
+      setStatus(t("grid.saveBeforeLeaving", "Could not save your edit. Review it before leaving this sheet."));
+      return false;
+    };
+    if (draftNow.current?.failed) return stay();
     if (popout) commitPopout();
     else commitDraft();
     await pendingClipboard.current;
     if (await pendingEdit.current) return true;
     restoreDraft(lastEdits.current);
-    setStatus(t("grid.saveBeforeLeaving", "Could not save your edit. Review it before leaving this sheet."));
-    return false;
+    return stay();
   }
   useImperativeHandle(handle, () => ({ flush }));
   function requestConversion() {

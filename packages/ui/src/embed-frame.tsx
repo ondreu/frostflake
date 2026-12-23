@@ -4,6 +4,7 @@ import { errorMessage, type NoteHost } from "./host";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { PopMenu, type MenuPoint, type PopItem } from "./pop-menu";
+import type { EmbedShape } from "./embed-edit";
 import type { Inline } from "./units";
 
 // What every embed in a note shares: nothing around the content at rest, one
@@ -14,7 +15,12 @@ import type { Inline } from "./units";
 export type EmbedActions = {
   /** Writes a width into the embed; null is the original size. False when it was not saved. Null where its text has no room for one. */
   resize: ((width: number | null) => Promise<boolean>) | null;
-  asLink: () => void;
+  shape: EmbedShape;
+  /** The shapes its text can take; a Markdown image is an embed or a link. */
+  shapes: EmbedShape[];
+  become: (shape: EmbedShape) => void;
+  /** Writes a checkbox's status mark, where the place is a checkbox. */
+  setMark: (mark: string) => void;
   editSource: () => void;
 };
 export const EmbedActionsContext = createContext<EmbedActions | null>(null);
@@ -49,6 +55,17 @@ export function EmbedBar({ name, buttons = [], items, className = "" }: {
   </span>;
 }
 
+/** Link, embed or card: one choice of three, on every link to a file and on every embed. */
+export function shapeItems(actions: EmbedActions): Exclude<PopItem, "-">[] {
+  const all: Record<EmbedShape, { icon: IconName; label: string }> = {
+    link: { icon: "link", label: t("embed.asLink", "Show as a link") },
+    embed: { icon: "file", label: t("embed.asEmbed", "Show the content") },
+    card: { icon: "panel", label: t("embed.asCard", "Show as a card") },
+  };
+  return actions.shapes.map((shape) => ({ id: shape, ...all[shape], checked: shape === actions.shape,
+    run: () => { if (shape !== actions.shape) actions.become(shape); } }));
+}
+
 /** The menu entries every file has, and what went wrong with the last one. */
 export function useFileItems(host: NoteHost, path: string, open: (path: string) => void): { items: PopItem[]; problem: string | null; external: () => void } {
   const actions = useContext(EmbedActionsContext);
@@ -63,7 +80,7 @@ export function useFileItems(host: NoteHost, path: string, open: (path: string) 
     { id: "external", icon: "external", label: host.openExternalLabel, run: external },
   ];
   if (host.revealInFolder) items.push({ id: "reveal", icon: "folder", label: t("embed.reveal", "Show in folder"), run: run(() => host.revealInFolder!(path)) });
-  if (actions) items.push("-", { id: "link", icon: "link", label: t("embed.asLink", "Show as a link"), run: actions.asLink });
+  if (actions) items.push("-", ...shapeItems(actions));
   return { items, problem, external };
 }
 
@@ -158,8 +175,15 @@ export function MediaFrame({ name, width, buttons, items, children }: {
   </span>;
 }
 
+/** An embed that draws no bar of its own (a note, a base, a drawing, an artifact), with the bar every embed has. */
+export function FramedEmbed({ host, path, open, children }: { host: NoteHost; path: string; open: (path: string) => void; children: ReactNode }) {
+  const { items } = useFileItems(host, path, open);
+  const writable = useContext(EmbedActionsContext) !== null;
+  return <div className="embed-framed">{children}{writable && <EmbedBar name={baseName(path)} items={items} />}</div>;
+}
+
 /** One line for a file: what it is, its name, its size, and what to do with it. */
-export function FileRow({ host, path, open, inApp = false, note, children }: {
+export function FileRow({ host, path, open, inApp = false, note, title, children }: {
   host: NoteHost;
   path: string;
   open: (path: string) => void;
@@ -167,6 +191,8 @@ export function FileRow({ host, path, open, inApp = false, note, children }: {
   inApp?: boolean;
   /** Why the file is not shown in the note itself. */
   note?: string;
+  /** What stands for the file's name: a note's title, or the link's own words. */
+  title?: string;
   children?: ReactNode;
 }) {
   const name = baseName(path);
@@ -182,7 +208,7 @@ export function FileRow({ host, path, open, inApp = false, note, children }: {
   return <span className="file-row" contentEditable={false} data-file-row={path}>
     <span className="file-tag" aria-hidden="true">{extensionOf(path)}</span>
     <span className="file-text">
-      <button type="button" className="file-name" title={path} onClick={() => open(path)}>{name}</button>
+      <button type="button" className="file-name" title={path} onClick={() => open(path)}>{title ?? name}</button>
       {children ?? <small role={problem ? "alert" : undefined}>{detail}</small>}
     </span>
     <button type="button" className="icobtn" aria-label={inApp ? t("embed.openNamed", "Open {name}", { name }) : `${host.openExternalLabel}: ${name}`}

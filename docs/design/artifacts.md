@@ -28,10 +28,27 @@ execution time, memory, and stack size. This implements the isolation goals
 of the frame proposal below without executing artifact code in a WebView
 frame, where a tight loop could prevent the host from stopping it.
 
-Inline classic scripts and the common virtual DOM operations used by plain
-HTML and the bundled Preact+htm profile are supported. Native browser APIs
-such as Canvas, arbitrary stylesheets, browser navigation, external scripts,
-and DOM APIs outside the virtual document surface require separate support.
+Inline classic scripts and the virtual DOM operations used by plain HTML and
+the bundled Preact+htm profile are supported (`artifact-guest-dom.ts`),
+including `innerHTML`, `querySelector`, `classList`, `dataset`, events that
+bubble, timers, animation frames and inline SVG. Canvas, `<style>` blocks,
+browser navigation, external scripts and other DOM APIs are not. What a page
+may use is written once, in `ai-artifact-rules.ts`, and both the chat and
+Hearth's card maker give that text to the model.
+
+**Test run (December 23).** Before the user sees an artifact the AI made, the
+app runs it in this same sandbox off-screen, with made-up vault data, and
+presses its buttons (`ai-artifact-check.tsx`). Errors with their line, logs,
+elements and styles the sandbox drops, and the measured layout at 640 and 360
+px (empty, cut off, sideways scroll, weak contrast) go back to the model. It
+may repair three times in one reply; what is still wrong after that is shown
+with the artifact. The layout is measured, not a picture: no screenshot is
+taken or sent.
+
+**Artifact as an object (December 23).** A `.artifact.html` file is its own
+object type with a row, a New menu entry and the folder `Artifacts/`. It opens
+on the whole panel (`artifact-page.tsx`), with its code one press away; saving
+code is checked against the version it was opened from.
 A legacy bare HTML fence still uses the static sandboxed preview.
 The broker supports CORS-enabled HTTPS GET requests to approved exact hosts.
 It omits credentials and referrers, refuses redirects and app origins, and

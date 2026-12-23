@@ -6,7 +6,8 @@
 // no-trace server mode blocks storage), it stays in memory only; it is never
 // written in plain text.
 
-export type AiProviderKind = "openai" | "anthropic";
+/** "mcp": the user's own AI client works with the vault through MCP; the chat here has no model then. */
+export type AiProviderKind = "openai" | "anthropic" | "mcp";
 
 /**
  * Read-only offers no write tools; confirm shows each change and writes it
@@ -21,6 +22,8 @@ export type AiSearcher = "basic" | "tavily" | "exa" | "searxng" | "anthropic";
 
 export type AiConfig = {
   provider: AiProviderKind;
+  /** Whose address and model are kept while the user's own client is chosen. */
+  lastProvider: "openai" | "anthropic";
   /** OpenAI-compatible: the URL that ends before `/chat/completions` (for example a local server's `/v1`). Anthropic: the API origin. */
   baseUrl: string;
   /** Exactly as the provider names it; the app suggests none. */
@@ -40,7 +43,7 @@ export type AiConfig = {
 };
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
-  provider: "openai", baseUrl: "", model: "", writeMode: "confirm", attachOpenNote: true,
+  provider: "openai", lastProvider: "openai", baseUrl: "", model: "", writeMode: "confirm", attachOpenNote: true,
   shareMode: "each", shareAddress: "", searchMode: "ask", searcher: "basic", searchUrl: "", showTyping: true,
 };
 
@@ -48,10 +51,51 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
 export const PROVIDER_URLS: Record<AiProviderKind, string> = {
   openai: "http://localhost:11434/v1",
   anthropic: "https://api.anthropic.com",
+  mcp: "",
 };
 
 const CONFIG_KEY = "pkm-ai";
 const EVENT = "pkm-ai-config";
+
+// The provider and its key serve every vault of this device unless a vault
+// has its own: then its settings are kept under `pkm-ai:<vault>` and its key
+// under a record of its own, and the shared ones are neither read nor changed.
+let vault = "";
+const ownKey = (id: string) => `${CONFIG_KEY}:${id}`;
+
+/** The open vault, by the key its device state is kept under. */
+export function setAiVault(id: string | null | undefined) {
+  vault = id ?? "";
+}
+
+/** The vault whose own settings are in use, or "" for the ones all vaults share. */
+function scope(store: Storage | null = storage()): string {
+  try { return vault && store?.getItem(ownKey(vault)) != null ? vault : ""; } catch { return ""; }
+}
+
+/** Whether the open vault uses the provider and key every vault shares. */
+export const aiShared = () => scope() === "";
+
+/**
+ * Gives the open vault a provider and key of its own, or returns it to the
+ * shared ones. An own setup starts from the shared address and model, without
+ * a key, and asks before it sends, searches or writes. Going back forgets this
+ * vault's own address and keys.
+ */
+export async function shareAi(shared: boolean, store: Storage | null = storage()) {
+  if (!vault || shared === (scope(store) === "")) return;
+  const id = vault;
+  if (shared) {
+    await Promise.all([writeAiKey("", true, "provider"), writeAiKey("", true, "search")]);
+    store?.removeItem(ownKey(id));
+  } else {
+    const now = readAiConfig(store);
+    store?.setItem(ownKey(id), JSON.stringify(normalise({ ...now, shareMode: "each", shareAddress: "",
+      writeMode: now.writeMode === "read" ? "read" : "confirm", searchMode: now.searchMode === "off" ? "off" : "ask" })));
+    await loadAiKey();
+  }
+  changed();
+}
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -62,7 +106,8 @@ function storage(): Storage | null {
 function normalise(value: unknown): AiConfig {
   const saved = value && typeof value === "object" ? value as Partial<AiConfig> : {};
   return {
-    provider: saved.provider === "anthropic" ? "anthropic" : "openai",
+    provider: one(saved.provider, ["openai", "anthropic", "mcp"], "openai"),
+    lastProvider: one(saved.lastProvider, ["openai", "anthropic"], "openai"),
     baseUrl: typeof saved.baseUrl === "string" ? saved.baseUrl.trim() : "",
     model: typeof saved.model === "string" ? saved.model.trim() : "",
     // Anything unknown reads as the careful choice.
@@ -124,16 +169,31 @@ export function presetOf(config: AiConfig): AiPreset | null {
   }) ?? null;
 }
 
+/** What choosing a provider changes. The address and model of a provider stay while the user's own client is chosen. */
+export function providerPatch(provider: AiProviderKind, config: AiConfig): Partial<AiConfig> {
+  const last = config.provider === "mcp" ? config.lastProvider : config.provider;
+  if (provider === "mcp") return { provider, lastProvider: last };
+  if (provider === last) return { provider };
+  return { provider, baseUrl: config.baseUrl && config.baseUrl !== PROVIDER_URLS[last] ? config.baseUrl : PROVIDER_URLS[provider], model: "" };
+}
+
 let cached: { raw: string | null; config: AiConfig } | null = null;
+const configKey = (store: Storage | null) => { const own = scope(store); return own ? ownKey(own) : CONFIG_KEY; };
 
 export function readAiConfig(store: Storage | null = storage()): AiConfig {
   let raw: string | null = null;
-  try { raw = store?.getItem(CONFIG_KEY) ?? null; } catch { raw = null; }
+  try { raw = store?.getItem(configKey(store)) ?? null; } catch { raw = null; }
   if (cached && cached.raw === raw) return cached.config;
   let parsed: unknown = null;
   try { parsed = raw ? JSON.parse(raw) : null; } catch { parsed = null; }
   cached = { raw, config: normalise(parsed) };
   return cached.config;
+}
+
+/** Tells every view that another vault's settings are in use now. */
+export function announceAiVault() {
+  changed();
+  void loadAiKey();
 }
 
 function changed() {
@@ -142,7 +202,7 @@ function changed() {
 
 export function writeAiConfig(next: Partial<AiConfig>, store: Storage | null = storage()) {
   const config = normalise({ ...readAiConfig(store), ...next });
-  try { store?.setItem(CONFIG_KEY, JSON.stringify(config)); } catch { /* storage full or blocked */ }
+  try { store?.setItem(configKey(store), JSON.stringify(config)); } catch { /* storage full or blocked */ }
   changed();
 }
 
@@ -172,7 +232,7 @@ export type AiKeyName = "provider" | "search";
  * itself. This keeps the key out of plain-text storage, backups and disk
  * images; code running in this page could still decrypt it.
  */
-export function encryptedVault(records: SecretRecords, subtle: SubtleCrypto = globalThis.crypto.subtle, name: AiKeyName = "provider"): KeyVault {
+export function encryptedVault(records: SecretRecords, subtle: SubtleCrypto = globalThis.crypto.subtle, name: string = "provider"): KeyVault {
   const RECORD = `${name}-key`;
   return {
     async load() {
@@ -218,12 +278,14 @@ async function indexedRecords(): Promise<SecretRecords | null> {
 }
 
 type KeyState = { vault: KeyVault | null; key: string; remembered: boolean };
-let vaultSource: ((name: AiKeyName) => Promise<KeyVault | null>) = async (name) => {
+/** A key by its name, and by its vault where the vault has its own. */
+const slot = (name: AiKeyName) => { const own = scope(); return own ? `${name}@${own}` : name; };
+let vaultSource: ((slot: string) => Promise<KeyVault | null>) = async (name) => {
   const records = await indexedRecords();
   return records ? encryptedVault(records, undefined, name) : null;
 };
-let keyStates: Partial<Record<AiKeyName, KeyState>> = {};
-let loading: Partial<Record<AiKeyName, Promise<void>>> = {};
+let keyStates: Partial<Record<string, KeyState>> = {};
+let loading: Partial<Record<string, Promise<void>>> = {};
 
 /**
  * Keeps the key in memory only and never tries IndexedDB: for the no-trace
@@ -234,30 +296,31 @@ export function keepAiKeyInMemory() {
 }
 
 /** For tests: where keys are remembered (null: nowhere), and a fresh start. */
-export function setKeyVault(vault: KeyVault | null) {
-  vaultSource = async (name) => name === "provider" ? vault : null;
+export function setKeyVault(keys: KeyVault | null) {
+  vaultSource = async (name) => name === "provider" ? keys : null;
   keyStates = {};
   loading = {};
 }
 
 /** Loads a remembered key once; later calls wait for the same load. */
 export function loadAiKey(name: AiKeyName = "provider"): Promise<void> {
-  if (keyStates[name]) return Promise.resolve();
-  return loading[name] ??= (async () => {
+  const at = slot(name);
+  if (keyStates[at]) return Promise.resolve();
+  return loading[at] ??= (async () => {
     let vault: KeyVault | null = null;
     let key = "";
     try {
-      vault = await vaultSource(name);
+      vault = await vaultSource(at);
       key = (await vault?.load()) ?? "";
     } catch { key = ""; }
-    keyStates[name] = { vault, key, remembered: !!key };
+    keyStates[at] = { vault, key, remembered: !!key };
     changed();
   })();
 }
 
 /** The key, for the request headers only. Never render it. Empty until loadAiKey has finished. */
 export function readAiKey(name: AiKeyName = "provider"): string {
-  return keyStates[name]?.key ?? "";
+  return keyStates[slot(name)]?.key ?? "";
 }
 
 export function hasAiKey(name: AiKeyName = "provider"): boolean {
@@ -266,18 +329,19 @@ export function hasAiKey(name: AiKeyName = "provider"): boolean {
 
 /** Whether a saved key is remembered on this device (encrypted) or kept for this tab only. */
 export function aiKeyRemembered(name: AiKeyName = "provider"): boolean {
-  return !!keyStates[name]?.remembered;
+  return !!keyStates[slot(name)]?.remembered;
 }
 
 /** Where this device can remember a key. */
 export function aiKeyStorage(name: AiKeyName = "provider"): KeyStorage {
-  return keyStates[name]?.vault ? "encrypted" : "memory";
+  return keyStates[slot(name)]?.vault ? "encrypted" : "memory";
 }
 
 /** Sets the key for this tab and, when `remember` is set and the device allows it, encrypted on this device. Empty removes it. */
 export async function writeAiKey(key: string, remember = true, name: AiKeyName = "provider") {
+  const at = slot(name);
   await loadAiKey(name);
-  const state = keyStates[name]!;
+  const state = keyStates[at]!;
   state.key = key;
   state.remembered = false;
   try {
@@ -308,14 +372,14 @@ export function noteAiStatus(patch: Partial<AiStatus>, config: AiConfig = readAi
 
 /** Whether a chat can be attempted: an address and a model, and a key where the provider always needs one. */
 export function aiReady(config: AiConfig, hasKey: boolean): boolean {
-  if (!config.baseUrl || !config.model) return false;
+  if (config.provider === "mcp" || !config.baseUrl || !config.model) return false;
   return config.provider !== "anthropic" || hasKey;
 }
 
 /** Subscribes to config and key changes in this tab and others. */
 export function subscribeAiConfig(listener: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === CONFIG_KEY || event.key === null) listener();
+    if (event.key === null || event.key === CONFIG_KEY || event.key.startsWith(`${CONFIG_KEY}:`)) listener();
   };
   globalThis.addEventListener?.(EVENT, listener);
   globalThis.addEventListener?.("storage", onStorage);
