@@ -4,8 +4,8 @@
 
 export type MobileScreen = {
   view: "list" | "note" | "panel"; panel: string | null; tab: string;
-  /** On a note: which step of the open tab's own history it is, so Back opens that note again. */
-  doc?: number;
+  /** On a note: its path, so Back opens that note again. */
+  doc?: string;
   /** How many screens lie under this one; Home has none. */
   depth: number;
 };
@@ -19,23 +19,23 @@ export type Move = { how: "stay" | "push" | "replace" | "drop"; screen: MobileSc
  * chosen in it, so Back returns to the screen the panel was opened from; the
  * note that is already under the panel is stepped back to.
  */
-export function toNote(now: MobileScreen, doc: number, under: number | undefined): Move {
+export function toNote(now: MobileScreen, doc: string, under: string | undefined): Move {
   const screen = (depth: number): MobileScreen => ({ view: "note", panel: null, tab: now.tab, doc, depth });
   if (now.view === "note") return now.doc === doc ? { how: "stay", screen: now } : { how: "push", screen: screen(now.depth + 1) };
   if (now.view === "list") return { how: "push", screen: screen(now.depth + 1) };
   return under === doc ? { how: "drop", screen: screen(now.depth - 1) } : { how: "replace", screen: screen(now.depth) };
 }
 
-/** What the open document was last: its path and its step in the tab's history. */
-export type Seen = { path: string | null; step: number; closed: boolean };
+/** What the open document was last: its path, and which tab and step of that tab's history it is in. */
+export type Seen = { path: string | null; place: string; closed: boolean };
 
 /**
- * Whether the document changed because another one was opened. A rename gives
- * the open note a new path at the same step, and opens nothing.
+ * What happened to the open document: another one was opened, or it was
+ * renamed. A rename gives it a new path in the same place, and opens nothing.
  */
-export function opened(seen: Seen, path: string | null | undefined, step: number): { seen: Seen; opened: boolean } {
-  if (!path) return { seen: { ...seen, closed: seen.path !== null }, opened: false };
-  const next = { path, step, closed: false };
-  if (seen.path === null) return { seen: next, opened: true };
-  return { seen: next, opened: seen.closed ? seen.path !== path : seen.step !== step };
+export function opened(seen: Seen, path: string | null | undefined, place: string): { seen: Seen; what: "same" | "opened" | "renamed" } {
+  if (!path) return { seen: { ...seen, closed: seen.path !== null }, what: "same" };
+  const next = { path, place, closed: false };
+  if (seen.path === path) return { seen: next, what: "same" };
+  return { seen: next, what: seen.path !== null && !seen.closed && seen.place === place ? "renamed" : "opened" };
 }

@@ -41,6 +41,7 @@ const FILES = {
   "Enter.md": "# Enter\n\nfirst\n\n- item\n\nlast\n",
   "Long.md": long,
   "Blocks.md": "# Blocks\n\nalpha\n\nbravo\n\ncharlie\n",
+  "Plan.md": "# Plan\n\n- [ ] Pack the bag #task\n",
   "Linked.md": "# Linked\n\nGo to [[Blocks]].\n",
 };
 const browser = await chromium.launch();
@@ -286,6 +287,18 @@ check("Back goes the way it came, then Home, then out", async (page) => {
   for (const name of ["Tasks", "Explorer", "Home"]) { await page.goBack(); await tab(name); }
   await page.goBack();
   assert.ok(!page.url().startsWith("http://127.0.0.1") || await page.evaluate(() => !document.querySelector(".phone-shell")), `one more Back leaves, not ${page.url()}`);
+});
+
+check("Back returns to the tab a note was opened from, in one step", async (page) => {
+  await openNote(page, "Linked");
+  await openScreen(page, "Tasks");
+  const task = page.locator(".phone-tab .trow", { hasText: "Pack the bag" });
+  await task.locator(".ttl").tap();
+  await page.getByRole("button", { name: "Open in Plan" }).tap();
+  await page.locator('.phone-doc .note-header[data-path="Plan.md"]').waitFor({ state: "attached" });
+  await page.waitForTimeout(300);
+  await page.goBack();
+  await page.locator('.phone-dock button[aria-current="page"]', { hasText: "Tasks" }).waitFor();
 });
 
 check("Hearth keeps clear of the status bar", async (page) => {

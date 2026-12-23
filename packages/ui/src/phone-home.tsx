@@ -4,7 +4,7 @@ import { Icon, type IconName } from "./icons";
 import { noteLabel } from "./phone-search";
 
 /** What the phone shell puts on whichever home page is chosen. */
-export type HomeParts = { showNote: () => void; tiles: ReactNode; menu: ReactNode; pinned: ReactNode };
+export type HomeParts = { showNote: (path?: string) => void; tiles: ReactNode; menu: ReactNode; pinned: ReactNode };
 
 /** Quick access on the phone: the way to the other screens, pinned notes, and the notes opened last. */
 export function PhoneQuick({ parts, vault, status, recent, typeOf, onOpen }: {

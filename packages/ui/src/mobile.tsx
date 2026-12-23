@@ -20,7 +20,7 @@ import { listEdit, wrapEdit, type TextEdit } from "./source-tools-model.ts";
 export { MobileSearch } from "./phone-search";
 
 /** A full-screen context view in the phone shell. */
-export type MobilePanel = { id: string; label: string; render: (showNote: () => void, back: () => void) => ReactNode };
+export type MobilePanel = { id: string; label: string; render: (showNote: (path?: string) => void, back: () => void) => ReactNode };
 
 /**
  * One top-level screen. Home, the explorer and AI are built in; the app adds the
@@ -35,8 +35,8 @@ export type MobileDockItem = {
   visible?: boolean;
   /** A count shown on the item, when above zero. */
   badge?: number;
-  /** The screen. `showNote` switches to the open note (after opening one from here). */
-  render: (screen: { showNote: () => void }) => ReactNode;
+  /** The screen. `showNote` switches to the open note; given the path that is being opened, only if it is open already. */
+  render: (screen: { showNote: (path?: string) => void }) => ReactNode;
   /** Runs when the item is chosen, for example to reload its data. */
   onSelect?: () => void;
 };
@@ -91,10 +91,10 @@ type MobileShellProps = {
   docPath?: string | null;
   home: (parts: HomeParts) => ReactNode;
   phone: PhoneApp;
-  /** The open document's step in its tab's own history. */
-  docStep?: number;
-  /** Opens the document `delta` steps away in that history; false when it cannot, or not yet. */
-  onDocumentGo?: (delta: number) => boolean;
+  /** The tab the open document is in and its step in that tab's history: a rename keeps both. */
+  docPlace?: string;
+  /** Opens a document the person has been on before; false when it cannot yet. */
+  onDocumentReturn?: (path: string) => boolean;
   onDocumentForward?: () => void;
   /** The explorer. */
   sidebar: ReactNode;
@@ -121,7 +121,7 @@ type OpenSheet = "home" | "homePage" | "explorer" | "note" | "ai" | null;
  * back closes the keyboard, then a sheet, then goes through the screens the way
  * they came, to Home, and from there out of the app.
  */
-export function MobileShell({ title, docPath, sidebar, children, topRight, home, phone, docStep = 0, onDocumentGo, onDocumentForward,
+export function MobileShell({ title, docPath, sidebar, children, topRight, home, phone, docPlace = "", onDocumentReturn, onDocumentForward,
   panels = [], dock = [], menu = [], status, explorerLabel, agent }: MobileShellProps) {
   const glide = useGlideList(SIDE_ITEMS);
   const { open: openSettings } = useSettings();
@@ -135,14 +135,16 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   // The latest nav, readable in the same tick as a change (opening a note
   // from a tab fires both the document effect and the tab's own showNote).
   const navRef = useRef<Nav>(HOME);
-  const seen = useRef<Seen>({ path: null, step: -1, closed: false });
-  const step = useRef(docStep);
-  step.current = docStep;
-  // The step Back is on its way to: the note opens a moment after the screen has changed.
-  const wanted = useRef<{ step: number; asked: boolean } | null>(null);
-  const loading = useRef<number | null>(null);
+  const seen = useRef<Seen>({ path: null, place: "", closed: false });
+  const doc = useRef(docPath);
+  doc.current = docPath;
+  // The note Back is on its way to: it opens a moment after the screen has changed.
+  const wanted = useRef<{ path: string; asked: boolean } | null>(null);
+  const loading = useRef<string | null>(null);
+  // Notes renamed since a screen was left, by the path that screen still has.
+  const renamed = useRef(new Map<string, string>());
   // The note a panel was opened over; choosing that same note goes back to it.
-  const under = useRef<number | undefined>(undefined);
+  const under = useRef<string | undefined>(undefined);
 
   function apply(next: Nav) {
     navRef.current = next;
@@ -161,7 +163,8 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
       if (phoneHistory().handled()) return;
       const target: Nav = { ...HOME, ...(event.state as SavedView | null)?.pkmMobile };
       phoneHistory().arrived(saved(target), target.depth);
-      if (target.view === "note" && target.doc !== undefined) wanted.current = { step: target.doc, asked: false };
+      while (target.doc !== undefined && renamed.current.has(target.doc)) target.doc = renamed.current.get(target.doc);
+      wanted.current = target.view === "note" && target.doc !== undefined ? { path: target.doc, asked: false } : null;
       apply(target);
     };
     window.addEventListener("popstate", onPop);
@@ -173,12 +176,14 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   useEffect(() => {
     const want = wanted.current;
     if (!want || navRef.current.view !== "note") return;
-    if (want.step === docStep) { wanted.current = null; return; }
-    if (!want.asked && onDocumentGo?.(want.step - docStep)) { want.asked = true; loading.current = want.step; }
+    if (want.path === docPath) { wanted.current = null; return; }
+    if (!want.asked && onDocumentReturn?.(want.path)) { want.asked = true; loading.current = want.path; }
   });
 
-  function toNote() {
-    const move = noteMove(navRef.current, step.current, under.current);
+  function toNote(path = doc.current) {
+    // Another one is being opened: it makes the step itself once it is there.
+    if (!path || path !== doc.current) return;
+    const move = noteMove(navRef.current, doc.current, under.current);
     if (move.how === "stay") return;
     if (move.how === "push") phoneHistory().push(saved(move.screen));
     else if (move.how === "drop") phoneHistory().drop(saved(move.screen));
@@ -186,16 +191,27 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
     apply(move.screen);
   }
   useEffect(() => {
-    const now = opened(seen.current, docPath, docStep);
+    const before = seen.current.path;
+    const now = opened(seen.current, docPath, docPlace);
     seen.current = now.seen;
-    if (!now.opened) return;
+    if (now.what === "renamed") {
+      // The name may have been another note's before.
+      renamed.current.delete(docPath!);
+      renamed.current.set(before!, docPath!);
+      if (navRef.current.view === "note") {
+        const next = { ...navRef.current, doc: docPath! };
+        phoneHistory().replace(saved(next));
+        apply(next);
+      }
+    }
+    if (now.what !== "opened") return;
     // Back asked for this one, even if the person has gone further since.
-    const asked = loading.current === docStep;
+    const asked = loading.current === docPath;
     loading.current = null;
     if (asked) return;
     wanted.current = null;
     toNote();
-  }, [docPath, docStep]);
+  }, [docPath, docPlace]);
   useEffect(() => setScrolled(false), [docPath, nav.view]);
   // A sheet belongs to the screen it was opened on.
   useEffect(() => setSheet(null), [docPath, nav.view, nav.tab, nav.panel]);
