@@ -2,55 +2,71 @@
 
 # Frostflake
 
-A notes app for people who want to keep their notes. Your vault is a folder of
-plain Markdown files, readable without Frostflake and compatible with Obsidian.
-It works offline, on Linux, Windows, Android and in the browser, and syncs
-end-to-end encrypted.
+**Everything you know, in one calm place that belongs to you.**
+
+Notes, tasks, tables, drawings and a daily journal in one fast app, for your
+computer, your phone and your browser. Your notes are plain files on your own
+disk. No account, no subscription, no lock-in.
 
 > **Alpha software.** Frostflake changes every day and has rough edges. Keep a
 > backup of any vault you open with it. What to expect is in
 > [Known limitations](docs/releases/known-limitations.md).
 
+![A trip with its properties and tasks, and the notes that link to it](docs/images/note.webp)
+
+## Why Frostflake
+
+- **It is complete.** Tasks, databases, spreadsheets, canvas, drawings, PDF
+  notes and sync are part of the app and made to work together. You do not
+  assemble it from plugins and hope they survive the next update.
+- **It feels like a modern editor and keeps plain files.** You see the finished
+  page, never the markup. Underneath is a readable Markdown file that will
+  still open in twenty years, with or without Frostflake.
+- **Folders or objects, your choice.** Keep notes in folders, or give them types
+  such as Book, Person or Trip and see them as a table, board or calendar.
+  Either way they stay files, not rows in somebody's database.
+- **It is careful with your words.** An edit changes only the part you
+  touched. Deleted notes wait in the Trash and earlier versions are kept on
+  the device. When two devices change the same note, the changes are merged,
+  and if that is not possible, Frostflake asks instead of guessing.
+- **Private sync, without a service.** Notes are encrypted before they leave
+  your device. They travel straight between your devices or through a small
+  server of your own.
+- **AI that asks first.** Connect the model you like, or none. It shows you
+  every change before it is made, unless you decide otherwise.
+
+<table>
+  <tr>
+    <td><img src="docs/images/books.webp" alt="Books on a board, by reading status"></td>
+    <td><img src="docs/images/hearth.webp" alt="Hearth, the home page, with cards for tasks, notes, a quick note and today"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/graph.webp" alt="The graph of linked notes"></td>
+    <td align="center"><img src="docs/images/phone.webp" alt="The daily note on a phone" width="210"></td>
+  </tr>
+</table>
+
 ## Features
 
-- **Write.** A block editor that shows the result, not Markdown: tables,
-  callouts, math, diagrams, embeds, comments, properties. The source is one
-  click away.
-- **Organise.** Folders, nested tags, links and backlinks, a graph, a canvas,
-  daily notes, an Inbox for quick captures.
-- **Objects, if you like them.** Give notes a type (Book, Person, Project) with
-  its own properties and template, and see them as a table, board, calendar,
-  gallery or timeline.
-- **Tasks.** Checkboxes with dates, priorities and repeats, anywhere in your
-  notes, collected in a list, a board or a matrix.
-- **Tables that count.** CSV sheets work like a spreadsheet, with formulas and
-  Excel export.
-- **Drawings, pictures and PDFs.** Excalidraw drawings, and pen, highlight,
-  text and blur on pictures and PDFs. A picture's original is never changed.
-- **Search.** One search over names, text, tags and properties; search by
+- **Editor.** Blocks you can drag, tables, callouts, math, diagrams, embeds,
+  comments and properties. The source is one click away.
+- **Links.** Backlinks, a graph, and similar notes found for you.
+- **Objects.** Types with their own properties and template, shown as a table,
+  list, cards, board, gallery, calendar or timeline.
+- **Tasks.** Write them in any note, with dates, priorities and repeats, and see
+  them all as a list, a board or a matrix.
+- **Daily notes and Inbox.** A page for every day, and one place for quick
+  captures that you sort later by your own rules.
+- **Spreadsheets.** Tables with formulas, filters and Excel export.
+- **Canvas and drawings.** Lay notes out on an endless board, or sketch by hand.
+- **Pictures and PDFs.** Draw, highlight, write and blur. The original of a
+  picture is never changed.
+- **Search.** One search over names, text, tags and properties. Search by
   meaning runs on your own device.
-- **Import** from Obsidian, Notion, Bear or any folder of Markdown.
-- **Hearth.** A home page made of small cards, which you or an AI can build.
-
-## Your notes stay yours
-
-- Every edit changes only the bytes it has to. The rest of the file stays as
-  it was, also when another program edits the same vault.
-- Deleted notes go to a Trash folder, and earlier versions are kept on the
-  device.
-- Notes are encrypted before they leave your device. A sync server stores only
-  ciphertext; it still sees sizes, times and the number of files. Notes on your
-  own disk are not encrypted by Frostflake
-  ([details](docs/security/at-rest.md)).
-- No account and no telemetry.
-
-## AI, on your terms
-
-Frostflake works without any AI. If you want one, connect your own model or an
-agent such as Claude Code. It asks before it changes a note, unless you decide
-otherwise. An [MCP server](crates/pkm-mcp) gives other agents the same careful
-access to the vault, limited to the folders you choose; the
-[file-format contract](docs/format/README.md) tells them how the files work.
+- **Hearth.** A home page made of cards, which you or an AI can build.
+- **Looks.** Light and dark, and more than thirty colour themes.
+- **Import.** Bring a folder of Markdown or an export from another app. You see
+  a preview first, and an honest list of what could not be carried over.
 
 ## Platforms
 
@@ -61,20 +77,27 @@ access to the vault, limited to the folders you choose; the
 | Sync through your own server | ✓ | ✓ | ✓ | ✓ |
 | Sync from device to device | ✓ | ✓ | ✓ | – |
 | AI with your own model | ✓ | ✓ | ✓ | ✓ |
-| Agents on your computer (Claude Code, MCP) | ✓ | ✓ | – | – |
+| Agents on your computer | ✓ | ✓ | – | – |
 
 [Nightly builds](https://github.com/ondreu/frostflake/releases/tag/nightly) are
 ready to download; see [how to install them](docs/nightly.md).
 
-## Sync
+## Agents
+
+The [MCP server](crates/pkm-mcp) gives an agent the same careful access to your
+notes, limited to the folders you choose. The
+[file-format contract](docs/format/README.md) explains how the files work.
+
+## Sync and security
 
 - **Between your devices**, directly on the same network, or through your own
   relay.
 - **Through your own server**, with a small container: see
   [self-hosting](docs/self-hosting.md).
 
-Edits made on two devices are merged; where that is not possible, Frostflake
-asks and keeps both. How it works: [sync](docs/sync.md),
+A sync server stores only encrypted data; it still sees sizes, times and the
+number of files. Notes on your own disk are not encrypted by Frostflake
+([details](docs/security/at-rest.md)). How it works: [sync](docs/sync.md),
 [device to device](docs/p2p.md), [cryptography](docs/crypto.md).
 
 The cryptography uses established libraries, but nobody outside the project has

@@ -15,6 +15,7 @@ change log and not a promise that a vault is safe: keep a backup.
 - **macOS and iOS** are not available.
 - **Web.** A folder on the disk opens only in Chrome and Edge; other browsers
   keep the vault in their own storage. Safari is little tested.
+  A folder opened from the disk keeps no earlier versions on the device.
 - **Sync** has had no outside security audit
   ([open points](../crypto.md)). Direct sync beyond the local network needs
   your own relay and is new. Some edits of the same words on two devices still
