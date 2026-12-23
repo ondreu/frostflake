@@ -165,7 +165,7 @@ async function journey(name, viewport, phone, colorScheme) {
   await card("daily-note").getByPlaceholder("Add a line to today").fill("Bought bread");
   await page.keyboard.press("Enter");
   await card("daily-note").getByText("Added to today’s note.").waitFor().catch(async (error) => { throw new Error(`${name}: ${await card("daily-note").innerText()} / ${await toast.innerText()}`, { cause: error }); });
-  assert.equal(await read(`Daily/${day(0)}.md`), "Slept well.\nBought bread\n");
+  assert.equal(await read(`Daily/${day(0)}.md`), "Slept well.\n\nBought bread\n");
   await toast.getByRole("button", { name: "Undo" }).click();
   await toast.getByText("Undone.").waitFor();
   assert.deepEqual(await vault(), before, `${name}: Undo removes the line`);

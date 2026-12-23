@@ -1,3 +1,5 @@
+import { appMenu } from "./menu-targets";
+import { canRename } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type Capabilities, type FileKind, type NoteHost, type ObjectType, type PinnedEntry, type Snapshot } from "./host";
@@ -61,7 +63,7 @@ import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
 import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
 import { t } from "./i18n";
-import { readHomeStart, SetCard, useSettings, type SettingsSection } from "./settings";
+import { readHomeStart, useSettings, type SettingsSection } from "./settings";
 import { readPhoneHome, resolveHomeView } from "./home-choice";
 import { Hearth, hearthLabel, hearthSymbol, type HearthSession } from "./hearth";
 import { hearthUsage, recordNoteOpen } from "./hearth-history";
@@ -451,7 +453,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
   const { settings: settingsState } = useSettings();
   /** Shell publishes the live Settings close callback here (N7). */
-  const settingsBridge = useRef<{ close?: () => void }>({});
+  const settingsBridge = useRef<{ open?: () => void; close?: () => void }>({});
   const objects = useObjectTypes(host, filesVersion);
   /** Object notebook (Objects only, typed New, schema in Settings) or folder notebook (Explorer). */
   const notebook = useNotebookKind(host, filesVersion);
@@ -532,20 +534,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         else live.selectTab(target);
       }
     };
-    const onLinkCommand = (event: Event) => {
-      const detail = (event as CustomEvent<{ command: string; target: string }>).detail;
-      if (detail?.command !== "openLinkBeside" || !detail.target) return;
-      const live = menuState.current;
-      if (!live.note) return;
-      void live.host.resolveLink(live.note.path, detail.target).then((found) => {
-        if (found) void live.openBeside(found.path, true);
-      }, () => { /* The renderer's own follow path reports a missing link. */ });
-    };
     window.addEventListener("pkm-tab-command", onTabCommand);
-    window.addEventListener("pkm-menu-link-command", onLinkCommand);
     return () => {
       window.removeEventListener("pkm-tab-command", onTabCommand);
-      window.removeEventListener("pkm-menu-link-command", onLinkCommand);
     };
   }, []);
 
@@ -1468,6 +1459,40 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <TypePanel host={host} types={objects.types} type={editedType} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onRenamed={typeRenamed} onMoved={objectsMoved}
       onRemoved={(next) => { setTypeOpen(null); setSaid(next); }} onOpen={(path) => { if (mobile) setTypeOpen(null); void openPath(path); }} />
   </Suspense>;
+  // What the right-click menu knows of the open vault; always as it is now.
+  useEffect(() => {
+    const show = (id: string) => () => { settingsBridge.current.close?.(); id === "daily" ? openDaily() : selectView(SEARCH); };
+    const organise = (path: string, id: string, what: "rename" | "delete") => () => {
+      const tab = workspace.tabs.find((entry) => entry.id === id);
+      settingsBridge.current.close?.();
+      void (note?.path === path && noteShown ? Promise.resolve() : tab ? restoreTab(tab) : openPath(path)).then(() => setOrganising(what));
+    };
+    appMenu.current = {
+      empty: () => {
+        const items = busy ? [] : phoneItems();
+        return [
+          ...(items.length ? [{ id: "new", label: t("menu.new", "New"), icon: "plus" as const, items: items.map(({ id, label, icon, onSelect }) => ({ id: `new-${id}`, label, icon, run: onSelect })) }] : []),
+          ...(dailyEnabled ? [{ id: "today", label: t("menu.today", "Today's note"), icon: "calendar" as const, run: show("daily") }] : []),
+          "-",
+          ...(note && noteShown && /\.md$/i.test(note.path) && !drawing ? [{ id: "find", label: t("find.title", "Find in note"), icon: "search" as const, run: () => setFinding((count) => count + 1) }] : []),
+          { id: "search", label: t("menu.searchVault", "Search the vault"), icon: "search", run: show("search") },
+          { id: "settings", label: t("settings.title", "Settings"), icon: "gear", run: () => settingsBridge.current.open?.() },
+        ];
+      },
+      openBeside: nativeDesktop && !mobile ? (path) => void openBeside(path) : undefined,
+      openLinkBeside: mobile ? undefined : (target) => void host.resolveLink(note?.path ?? "", target).then((found) => {
+        if (found) return openBeside(found.path, true);
+        setStatus(t("link.missing", "There is no note named {target}.", { target }));
+      }).catch((error) => setStatus(errorMessage(error))),
+      tab: ({ id, path }) => {
+        const type = objectShell && objects.types.some((entry) => entry.template === path);
+        const can = canWrite && !busy && canRename(path) && !type;
+        return { rename: can && host.moveNote ? organise(path, id, "rename") : undefined, remove: can && host.deleteNote && /\.md$/i.test(path) ? organise(path, id, "delete") : undefined };
+      },
+      say: setStatus,
+    };
+  });
+  useEffect(() => () => { appMenu.current = null; }, []);
   const phone: PhoneApp = {
     home: homeView, hearthAvailable, pinned: mobile ? pinnedNotes : undefined,
     add: phoneInbox || phoneItems().length ? () => setCapturing(true) : undefined,
@@ -1815,10 +1840,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           id: "objects", name: "Objects", icon: "objects" as const,
           render: () => <>
             {objectShell && !objects.error ? <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
-              <SetCard><TypeSettings host={host} types={objects.types} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onMoved={objectsMoved}
-                onOpen={(path) => { settingsBridge.current.close?.(); void openPath(path); }} /></SetCard></Suspense>
-              : <SetCard><ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
-              onOpenTemplate={(path) => { void openPath(path); }} /></SetCard>}
+              <TypeSettings host={host} types={objects.types} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onMoved={objectsMoved}
+                onOpen={(path) => { settingsBridge.current.close?.(); void openPath(path); }} /></Suspense>
+              : <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
+              onOpenTemplate={(path) => { void openPath(path); }} />}
           </>,
         }] : []),
         ...(settings?.(context) ?? []),

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { boxOf } from "./base-popover";
-import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model.ts";
+import { useDailySettings } from "./ai-daily";
 import type { VaultTask } from "./host.ts";
 import { t } from "./i18n.ts";
 import { Icon } from "./icons";
@@ -54,6 +54,7 @@ export function TaskDialog({ quick }: {
   const [field, setField] = useState<{ id: TaskField; at: Box } | null>(null);
   const [paths, setPaths] = useState<string[]>([]);
   const { settings } = useSettings();
+  const daily = useDailySettings();
   usePhoneLayer(request !== null, () => close());
 
   useEffect(() => {
@@ -133,7 +134,7 @@ export function TaskDialog({ quick }: {
     }
     const target = draft.target.trim();
     const receipt = await store!.host.addTask!(text, target ? notePath(target) : undefined,
-      dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, ...settings }), details);
+      daily, details);
     close();
     window.dispatchEvent(new CustomEvent(TASKS_CHANGED_EVENT, { detail: { path: receipt.path } }));
     taskNotice({ text: addedTo(receipt.path, !target) });

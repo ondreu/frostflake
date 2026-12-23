@@ -15,7 +15,7 @@ import {
   inboxGroups, inboxNotes, patchedText, planProcess, type InboxGroup, type InboxNote,
   type ProcessingMode,
 } from "./inbox-model";
-import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model";
+import { useDailySettings } from "./ai-daily";
 import { useSettings } from "./settings";
 
 // The Inbox view: the vault's captures (notes with an `inbox` source that
@@ -314,6 +314,7 @@ export function InboxDetails({ host, note, canWrite, onOpen, onProcessed, onClos
   onClose?: () => void;
 }) {
   const { settings } = useSettings();
+  const daily = useDailySettings();
   const [pending, setPending] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [folder, setFolder] = useState("");
@@ -351,7 +352,7 @@ export function InboxDetails({ host, note, canWrite, onOpen, onProcessed, onClos
       if (!text) throw { kind: "failed", code: "empty_capture_body", message: "This capture has no line to turn into a task." };
       // Capture-to-task is a UI daily write: it passes the settings the
       // Daily view uses, never the vault's detected convention silently.
-      const effective = dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, ...settings });
+      const effective = daily;
       if (host.turnCaptureIntoTask) {
         const current = await host.readNote(note.path);
         return host.turnCaptureIntoTask(note.path, current.revision, undefined, effective);

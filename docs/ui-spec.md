@@ -50,6 +50,34 @@ comes from the design, not from explanatory text everywhere:
 Four separate rounded panels with 8px gaps and a minimal draggable title strip: sidebar, document (with
 tabs), context, and the agent dock under the context panel.
 
+- **Side panels** open and close in one movement: the column and its content
+  together, and at once when the system or Settings asks for less motion.
+- **The start.** Every platform opens the last vault. "Welcome screen" in the
+  vault switcher leads to the welcome screen (`?welcome=1` on the web).
+- **Focus rings** are drawn whole: where a scrolling box would cut one, it is
+  drawn inside the control (`focus-rings.ts`).
+- **Dropdowns** are native controls with a list in the theme's colours
+  (`themed-lists.ts`), a bottom sheet on the phone. A new `<select>` or
+  `<datalist>` gets it without any code.
+
+### Menus of the right button and of a long press
+
+One menu, `context-menu.tsx`; what it lists comes from what is under the
+pointer, and only what works there is listed. Nothing is greyed out.
+
+| Place | Entries |
+| --- | --- |
+| Text | Undo, Redo, Cut, Copy, Paste, Select all, as far as each applies; in a note also the formatting of the selected text |
+| Link | Open, Open beside, Copy; how the link is shown (link, content, card) |
+| Image or embed | Copy image, and what its own bar offers |
+| Table | The table's own menu |
+| File or folder in the Explorer | Open, Rename, Copy path, Delete. Rename is there for notes, tables, bases, canvases and drawings; Delete for files the app can read as text |
+| Tab | Close, Close others, Close to the right, Copy path, Reveal, Rename, Delete |
+| Empty place | New, Today's note, Find in note, Search the vault, Settings |
+
+A part with a menu of its own registers it in `menu-targets.ts` or answers the
+event itself (the canvas, tasks).
+
 ### Sidebar
 
 | Control | Function |
@@ -334,15 +362,16 @@ without `listTasks` hides the Tasks view.
 ### Daily
 
 One note per day (`Daily/YYYY-MM-DD.md` by default, a template from
-Settings). The header has a scrollable date strip, Today and the Editor/Outline/Outliner switch.
+Settings; an object vault keeps its templates in Objects, so there Settings has
+no template row and a path saved before is ignored). The header has a strip of
+days, Today and the Editor/Outliner switch.
 
+- **The strip** shows whole days with the month and year above them. An arrow
+  moves it by one day with a glide; a drag or swipe follows the pointer. The
+  month is that of the day in the middle. A day is opened by pressing it.
 - **Editor** (default): one day.
-- **Outline**: a block outliner over the open note's Markdown list, with
-  folding, indent/outdent, move up/down, zoom and inline editing that writes
-  byte patches confined to the edited lines (`outliner-model.ts`).
 - **Outliner** (optional, Settings → Daily notes): every daily note in one
-  column, newest on top, each day editable in place. This is the "chain of
-  daily notes"; it is separate from the block Outline above.
+  column, newest on top, each day editable in place.
 - **Carry-over** (optional, off by default): unfinished tasks of the last
   daily note are copied into today's note when it is created.
 
@@ -495,6 +524,12 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
 - **Cards and rows.** Related settings share a titled card. A row has a name, a
   hint only where the choice needs one, and its control. Each page, or each
   card where they differ, says whether it applies to this device or this vault.
+- **Dates** (Appearance): a short and a long form, each shown as an example.
+  The system's locale is the default (`date-format.ts`). They change only what
+  is shown, never a file name or a property.
+- **Objects** uses the whole page.
+- **About**: logo, motto, version, source code, "Built with love in the EU",
+  report a bug, suggest a feature. Links open in the system's browser.
 - **Search** above the pages finds a setting by its name or a related word,
   opens its page, marks the row and focuses its control.
 - **Color scheme** is a grid of small pictures in its own scrolling box, with a

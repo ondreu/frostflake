@@ -94,6 +94,47 @@ struct PlatformInfo {
     /// True when the window manager kept native chrome: the UI must hide its
     /// own title strip rather than draw a second bar over the native one.
     native_window_chrome: bool,
+    /// The locale the system writes dates in, as it names it; none where the
+    /// webview's own is right.
+    date_locale: Option<String>,
+}
+
+/// The locale for dates by the POSIX order: `LC_ALL`, `LC_TIME`, `LANG`; an
+/// empty value counts as unset. A webview only knows the language of
+/// messages, which is often another one.
+fn date_locale(variable: impl Fn(&str) -> Option<String>) -> Option<String> {
+    ["LC_ALL", "LC_TIME", "LANG"]
+        .into_iter()
+        .find_map(|name| variable(name).filter(|value| !value.is_empty()))
+}
+
+#[cfg(test)]
+mod date_locale_tests {
+    use super::date_locale;
+
+    #[test]
+    fn dates_follow_the_time_locale_not_the_language() {
+        let with = |set: &'static [(&str, &str)]| {
+            date_locale(|name| {
+                set.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            })
+        };
+        assert_eq!(
+            with(&[("LANG", "en_US.UTF-8"), ("LC_TIME", "cs_CZ.UTF-8")]).as_deref(),
+            Some("cs_CZ.UTF-8")
+        );
+        assert_eq!(
+            with(&[("LANG", "en_US.UTF-8"), ("LC_TIME", "")]).as_deref(),
+            Some("en_US.UTF-8")
+        );
+        assert_eq!(
+            with(&[("LC_TIME", "cs_CZ.UTF-8"), ("LC_ALL", "de_DE")]).as_deref(),
+            Some("de_DE")
+        );
+        assert_eq!(with(&[]), None);
+    }
 }
 
 /// Set during setup, before the webview loads; read by `platform_info`.
@@ -2097,6 +2138,7 @@ fn platform_info() -> PlatformInfo {
         mobile: cfg!(mobile),
         folder_picker: cfg!(not(mobile)),
         native_window_chrome: NATIVE_WINDOW_CHROME.load(std::sync::atomic::Ordering::SeqCst),
+        date_locale: date_locale(|name| std::env::var(name).ok()),
     }
 }
 
@@ -5007,10 +5049,30 @@ mod open_url_tests {
     }
 }
 
+/// Pastes where the cursor stands, as Ctrl+V does: the menu's "Paste". The page
+/// itself may not read the clipboard, because a page it embeds could then too.
+/// False where the webview has no such command; the page asks for it instead.
+#[tauri::command]
+fn paste(window: tauri::WebviewWindow) -> bool {
+    #[cfg(target_os = "linux")]
+    return window
+        .with_webview(|webview| {
+            use webkit2gtk::WebViewExt;
+            webview.inner().execute_editing_command("Paste");
+        })
+        .is_ok();
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        false
+    }
+}
+
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     let builder = builder.manage(imports::Imports::default());
     builder.invoke_handler(tauri::generate_handler![
         open_url,
+        paste,
         imports::suggest_import,
         imports::preview_import,
         imports::run_import,

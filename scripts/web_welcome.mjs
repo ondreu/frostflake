@@ -72,6 +72,8 @@ try {
   // 1. A fresh browser shows the welcome screen. Chromium can open a folder
   // through the File System Access API; other browsers say why they cannot.
   const canPick = options.browser === "chromium";
+  // Once there is a vault the app opens it at once; this is the welcome screen's own address.
+  const welcome = `${url}?welcome=1`;
   await page.goto(url);
   await page.getByRole("button", { name: "New notebook" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Open a folder" }).count(), canPick ? 1 : 0);
@@ -101,7 +103,7 @@ try {
         return dir;
       };
     });
-    await page.goto(url);
+    await page.goto(welcome);
     await page.getByRole("button", { name: "Open a folder" }).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("dir"));
     await page.waitForFunction(() => typeof window.pkmSpike?.host?.capabilities === "function");
@@ -132,7 +134,7 @@ try {
       const root = await navigator.storage.getDirectory();
       await root.removeEntry("external-fixture", { recursive: true });
     });
-    await page.goto(url);
+    await page.goto(welcome);
   }
 
   // 2. Creating a vault opens it in a store of its own; a note written there
@@ -245,7 +247,7 @@ try {
   // 8. A Welcome notebook is an object notebook: New is a typed menu (Note first),
   // picking a type writes the note through the host, and there is no untyped
   // "New note" or Markdown template picker.
-  await page.goto(url);
+  await page.goto(welcome);
   await page.getByRole("button", { name: "New notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Scratch");
   await page.getByRole("checkbox", { name: "Include starter notes for your notebook" }).uncheck();
@@ -290,7 +292,7 @@ try {
   assert.equal(await page.getByRole("dialog", { name: "New note" }).count(), 0, "no untyped New note dialog");
 
   // 9. Join makes a local copy only after confirmation and enters the real pairing form.
-  await page.goto(url);
+  await page.goto(welcome);
   await page.getByRole("button", { name: "Join a synced notebook", exact: true }).click();
   assert.deepEqual((await vaultList()).map(({ name }) => name).sort(), ["Garden", "Scratch"]);
   await page.getByLabel("Name", { exact: true }).fill("Paired notes");
@@ -301,7 +303,7 @@ try {
   assert.equal(new URL(page.url()).searchParams.has("setup"), false, "the one-time join entry is consumed");
 
   // 10. Object notebooks retain their marker when starter notes are off.
-  await page.goto(url);
+  await page.goto(welcome);
   await page.getByRole("button", { name: "New notebook" }).click();
   await page.getByLabel("Name").fill("Notebook without starters");
   await page.getByLabel("Include starter notes for your notebook").uncheck();
@@ -319,7 +321,7 @@ try {
 
   // "My own way" imposes nothing: no marker, no types, no folders, and the
   // Explorer instead of Objects.
-  await page.goto(url);
+  await page.goto(welcome);
   await page.getByRole("button", { name: "New notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("My own notes");
   assert.equal(await page.getByRole("radio", { name: "Objects" }).isChecked(), true, "objects are recommended");
@@ -331,7 +333,7 @@ try {
   // Import surface on web: the wizard opens, states that a local source
   // On the web the wizard offers both pickers, keeps the source read-only and
   // says nothing about a desktop app: the browser host writes into a new vault.
-  await page.goto(url);
+  await page.goto(welcome);
   await page.getByRole("button", { name: "New notebook" }).waitFor();
   await page.getByRole("button", { name: "Import notes…" }).click();
   await page.getByRole("heading", { name: "Import notes" }).waitFor();
@@ -351,7 +353,7 @@ try {
   // nothing jumps from one to the next, also with recent vaults below.
   for (const [width, height] of [[1440, 900], [1180, 560], [412, 915], [360, 560]]) {
     await page.setViewportSize({ width, height });
-    await page.goto(url);
+    await page.goto(welcome);
     await recent.getByRole("listitem").first().waitFor();
     const place = (selector) => page.locator(selector).first().evaluate((node) => {
       const { x, y, width } = node.getBoundingClientRect();
@@ -451,7 +453,7 @@ try {
               }
             }).observe(document, { subtree: true, childList: true, attributes: true });
           });
-          await create.goto(url);
+          await create.goto(welcome);
           const primary = create.locator('button.welcome-choice[data-primary="true"]');
           await primary.waitFor();
           assert.equal(await primary.getAttribute("aria-label"), "New notebook", `${name}: primary action`);
@@ -504,7 +506,7 @@ try {
           open.on("request", (request) => {
             if (!openClicked && /\.wasm($|\?)/.test(request.url())) openEarlyWasm.push(request.url().split("/").pop());
           });
-          await open.goto(url);
+          await open.goto(welcome);
           const secondary = open.getByRole("button", { name: "Open a folder", exact: true });
           await secondary.waitFor();
           assert.equal(await secondary.getAttribute("data-primary"), null, `${name}: open is secondary`);
@@ -559,7 +561,7 @@ try {
           await app.addInitScript(({ theme, density }) => {
             localStorage.setItem("pkm-settings", JSON.stringify({ mode: theme, density }));
           }, { theme, density });
-          await app.goto(url);
+          await app.goto(welcome);
           const createButton = app.getByRole("button", { name: "New notebook", exact: true });
           await createButton.waitFor();
           const v9 = await sample.newPage();

@@ -96,16 +96,34 @@ pub fn plan_daily_append(source: &str, line: &str) -> Result<Patch, ArtifactErro
     } else {
         "\n"
     };
-    let prefix = if source.is_empty() || source.ends_with('\n') {
-        ""
-    } else {
-        eol
-    };
+    let last = source.lines().next_back().unwrap_or_default();
+    let ended = source.is_empty() || source.ends_with('\n');
+    // Markdown joins a line to the paragraph or list item right above it, so
+    // a line of its own needs an empty line there. An item after an item is
+    // the same list.
+    let apart = !last.trim().is_empty() && !(is_list_item(last) && is_list_item(line));
+    let prefix = format!(
+        "{}{}",
+        if ended { "" } else { eol },
+        if apart { eol } else { "" }
+    );
     Ok(Patch {
         start_byte: source.len(),
         end_byte: source.len(),
         replacement: format!("{prefix}{line}{eol}"),
     })
+}
+
+/// Whether a line starts a bulleted or numbered list item.
+fn is_list_item(line: &str) -> bool {
+    let line = line.trim_start();
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    let rest = match digits {
+        0 => line.strip_prefix(['-', '*', '+']),
+        1..=9 => line[digits..].strip_prefix(['.', ')']),
+        _ => None,
+    };
+    rest.is_some_and(|rest| rest.starts_with([' ', '\t']))
 }
 
 impl From<StateError> for ArtifactError {
@@ -323,10 +341,27 @@ mod tests {
     }
 
     #[test]
+    fn every_daily_append_is_a_line_of_its_own() {
+        let add = |source: &str, line: &str| {
+            let patch = plan_daily_append(source, line).unwrap();
+            assert_eq!((patch.start_byte, patch.end_byte), (source.len(), source.len()));
+            format!("{source}{}", patch.replacement)
+        };
+        assert_eq!(add("", "one"), "one\n");
+        assert_eq!(add(&add("Slept well.", "one"), "two"), "Slept well.\n\none\n\ntwo\n");
+        // Text after a list item would become part of the item.
+        assert_eq!(add("- [ ] task\n", "one"), "- [ ] task\n\none\n");
+        assert_eq!(add("- a\n", "- b"), "- a\n- b\n");
+        assert_eq!(add("1. a\n", "2. b"), "1. a\n2. b\n");
+        assert_eq!(add("# Day\n\n", "one"), "# Day\n\none\n");
+        assert_eq!(add("a\r\n", "one"), "a\r\n\r\none\r\n");
+    }
+
+    #[test]
     fn daily_append_preserves_crlf_and_rejects_multiline_input() {
         let patch = plan_daily_append("first\r\n", "- [ ] second").unwrap();
         assert_eq!(patch.start_byte, 7);
-        assert_eq!(patch.replacement, "- [ ] second\r\n");
+        assert_eq!(patch.replacement, "\r\n- [ ] second\r\n");
         assert_eq!(
             plan_daily_append("first", "bad\nline"),
             Err(ArtifactError::InvalidLine)

@@ -18,7 +18,7 @@ import type { HearthCard } from "./hearth-types";
 import { getHearthTemplate, hearthSourceWithoutState, isTrustedHearthTemplate, normalizeHearthTemplateSource } from "./hearth-templates";
 import { hearthTemplateMayAutorun } from "./hearth-autorun";
 import { builtInMay } from "./hearth-builtin-access";
-import { useSettings } from "./settings";
+import { useDailySettings } from "./ai-daily";
 import { FullScreen } from "./fullscreen";
 import { errorMessage, type Json, type NoteHost } from "./host";
 import { t } from "./i18n";
@@ -151,9 +151,9 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   profileOverride?: "plain" | "preact-htm";
 }) {
   const { vaultKey, recent, refresh } = useContext(ArtifactRuntimeContext);
-  const { settings } = useSettings();
-  const settingsRef = useRef(settings);
-  settingsRef.current = settings;
+  const daily = useDailySettings();
+  const dailyRef = useRef(daily);
+  dailyRef.current = daily;
   const title = titleOverride || fence?.title || t("artifact.html", "HTML artifact");
   const at = selection?.kind === "inline" ? selection.fenceStartByte : null;
   const target = useMemo<ArtifactSelection>(() => at === null ? { kind: "file" } : { kind: "inline", fenceStartByte: at }, [at]);
@@ -342,13 +342,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       return callback();
     },
     onVaultChanged: () => bridgeInputs.current.onVaultChanged?.(),
-    dailySettings: () => {
-      const currentSettings = settingsRef.current;
-      return {
-        folder: currentSettings.dailyFolder, format: currentSettings.dailyFormat,
-        template: currentSettings.dailyTemplate || null, carryOver: currentSettings.dailyCarryOver,
-      };
-    },
+    dailySettings: () => dailyRef.current,
     onUndoAvailable: (undoAction, name) => {
       if (bridgeInputs.current.onUndo) bridgeInputs.current.onUndo(undoAction, name);
       else setUndo(() => undoAction);

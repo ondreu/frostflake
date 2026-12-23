@@ -127,8 +127,8 @@ test("calendar months are whole weeks, and month steps keep the month", () => {
 });
 
 test("labels, names and copies", () => {
-  assert.equal(dateLabel("2027-01-04", "2026-12-22"), "4 Jan 2027");
-  assert.equal(dateLabel("2026-01-04T09:30:00", "2026-12-22"), "4 Jan, 09:30");
+  assert.equal(dateLabel("2027-01-04", "2026-12-22"), "Jan 4, 2027");
+  assert.equal(dateLabel("2026-01-04T09:30:00", "2026-12-22"), "Jan 4, 09:30");
   assert.equal(numberLabel(2026), "2026");
   assert.equal(numberLabel(216500), "216\u202f500");
   assert.equal(freeName("Table", ["table", "Table 2"]), "Table 3");

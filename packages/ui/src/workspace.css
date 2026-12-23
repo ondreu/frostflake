@@ -105,7 +105,6 @@
 .side-top, .side-bottom, .side-foot { flex: none; }
 .side-foot { justify-content: space-between; width: 100%; }
 .create-row { flex-wrap: wrap; }
-.create-row > .new-object-row { flex: 1 1 118px; min-width: 0; margin: 0; }
 .create-row > .grow { display: none; }
 .create-row .new-object-split { width: 100%; }
 .create-row .new-obj { min-width: 0; padding-inline: var(--space-3); }

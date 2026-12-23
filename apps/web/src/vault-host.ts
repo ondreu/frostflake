@@ -9,6 +9,7 @@ import type { Core } from "./core.ts";
 import { deleteStore, opfsUnavailableReason, openStore } from "./storage.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
 import { requestPersistence } from "./persistence.ts";
+import { WELCOME_URL } from "./boot-choice.ts";
 import {
   directoryById, directoryPickerSupported, directoryUnavailableMessage, pickDirectory,
 } from "./directory-fs.ts";
@@ -84,6 +85,7 @@ export function webVaultHost(
       list.touch(vault.id);
       go(vaultUrl(vault));
     },
+    showWelcome: () => go(WELCOME_URL),
     async forgetVault(location) {
       const vault = byLocation(location);
       await deleteStore(vault.store, vault.location);

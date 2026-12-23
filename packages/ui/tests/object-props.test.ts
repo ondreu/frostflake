@@ -124,12 +124,12 @@ test("links from a property show on the other object, apart from plain mentions"
 
 test("dates in a warning or a choice read as everywhere else", () => {
   const year = new Date().getFullYear();
-  assert.equal(shownValue(`${year}-06-30`), "30 Jun");
-  assert.equal(shownValue("1965-08-01"), "1 Aug 1965");
-  assert.equal(shownValue(`${year}-06-30T10:15:00+02:00`), "30 Jun, 10:15");
-  assert.equal(shownValue(["1965-08-01", "x"]), "1 Aug 1965, x");
+  assert.equal(shownValue(`${year}-06-30`), "Jun 30");
+  assert.equal(shownValue("1965-08-01"), "Aug 1, 1965");
+  assert.equal(shownValue(`${year}-06-30T10:15:00+02:00`), "Jun 30, 10:15");
+  assert.equal(shownValue(["1965-08-01", "x"]), "Aug 1, 1965, x");
   for (const text of ["2026-13-01", "2026-02-30", "2026-06-30 or so", "2026-06-30Tea"]) assert.equal(shownValue(text), text);
-  assert.deepEqual(shownPair(`${year}-06-30`, "Herbert"), ["30 Jun", "Herbert"]);
+  assert.deepEqual(shownPair(`${year}-06-30`, "Herbert"), ["Jun 30", "Herbert"]);
   // Two values that would look the same are shown as written.
   const [one, two] = [`${year}-06-30T10:15:01Z`, `${year}-06-30T10:15:09Z`];
   assert.deepEqual(shownPair(one, two), [one, two]);

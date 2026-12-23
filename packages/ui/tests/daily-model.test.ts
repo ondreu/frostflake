@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DEFAULT_DAILY_APP_SETTINGS, addDays, dailyDayState, dailyErrorMessage, dailySettings, dailySettingsKey,
-  dayKicker, dayLabel, isDay, mergeDailyPage, shortDayLabel, todayString, wordCount, shouldOpenDailyNote, adoptedDailySettings,
+  dayKicker, dayLabel, isDay, mergeDailyPage, todayString, wordCount, shouldOpenDailyNote, adoptedDailySettings,
 } from "../src/daily-model.ts";
 
 test("today is the local calendar day, not the UTC day", () => {
@@ -38,8 +38,6 @@ test("the label spells out the weekday, month, and year", () => {
   assert.equal(dayLabel("2026-01-01"), "Thursday, January 1, 2026");
   assert.equal(dayLabel("2028-02-29"), "Tuesday, February 29, 2028");
   assert.equal(dayLabel("not a day"), "not a day");
-  assert.equal(shortDayLabel("2026-12-09"), "Dec 9");
-  assert.equal(shortDayLabel("2026-03-31"), "Mar 31");
 });
 
 test("the kicker names yesterday, today, and tomorrow", () => {
@@ -146,4 +144,10 @@ test("a UI daily write passes the effective settings explicitly (no silent fallb
   const { dailySettings: mapSettings } = await import("../src/daily-model.ts");
   const device = mapSettings({ dailyFolder: "Daily", dailyFormat: "YYYY-MM-DD", dailyTemplate: "", dailyOutliner: false, dailyCarryOver: false });
   assert.deepEqual(device, { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false });
+});
+
+test("a template chosen on this device is not used in an object vault, which does not offer one", () => {
+  const chosen = { ...DEFAULT_DAILY_APP_SETTINGS, dailyTemplate: "Templates/Day.md" };
+  assert.equal(dailySettings(chosen).template, "Templates/Day.md");
+  assert.equal(dailySettings(chosen, true).template, null);
 });

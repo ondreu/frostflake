@@ -18,7 +18,7 @@ import { MediaEmbed } from "./sound-embed";
 import { PictureViewer, picturesAround } from "./media-viewer";
 import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
 import { cardOf, pageOf } from "./embed-edit";
-import { linkShapes } from "./link-shapes";
+import { linkShapes } from "./menu-targets";
 import { plainSnippet } from "./display-copy";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
 import type { FileKind, NoteHost, PropertyEdit, Snapshot, TableEdit, Unit } from "./host";
