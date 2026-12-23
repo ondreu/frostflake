@@ -1816,11 +1816,9 @@ impl Vault {
                 block.kind == BlockKind::Heading
                     && heading_text(block).eq_ignore_ascii_case(heading)
             })
-            .ok_or_else(|| {
-                VaultError::Io(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "no heading with this text in the note",
-                ))
+            .ok_or_else(|| VaultError::Attachment {
+                code: "heading_not_found",
+                message: format!("{path} has no heading {heading:?}"),
             })?;
         let level = all[start_block].level;
         let mut end = source.len();

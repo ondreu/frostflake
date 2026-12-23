@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod audit_tests;
+mod errors;
 mod http;
 mod mesh;
 
@@ -30,9 +33,10 @@ use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
-        CallToolResult, Implementation, ListResourcesResult, PaginatedRequestParams,
-        ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
-        ResourceContents, ServerCapabilities, ServerConfig,
+        CallToolRequestParams, CallToolResponse, CallToolResult, Implementation,
+        ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams,
+        ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ServerCapabilities,
+        ServerConfig,
     },
     service::RequestContext,
     tool, tool_handler, tool_router,
@@ -86,7 +90,37 @@ fn chat_scope_error() -> CallToolResult {
 fn agent_error(error: pkm_agents::Error) -> VaultError {
     match error {
         pkm_agents::Error::Vault(error) => error,
-        other => VaultError::Io(io::Error::other(other.to_string())),
+        other => refused_as(other.code(), other.to_string()),
+    }
+}
+
+fn heading_missing(heading: &str, path: &str) -> VaultError {
+    refused_as(
+        "heading_not_found",
+        format!("{path} has no heading {heading:?}"),
+    )
+}
+
+fn csv_block_refusal(error: pkm_core::csv_block::CsvBlockError) -> VaultError {
+    refused_as(error.code(), error.to_string())
+}
+
+fn no_such_table(source: &str, index: usize, path: &str) -> Value {
+    let count = pkm_core::table::table_ranges(source).len();
+    json!({
+        "error": "table_not_found",
+        "message": format!(
+            "{path} has {count} Markdown tables, so there is none at table_index {index} \
+             (indexes start at 0)"
+        ),
+    })
+}
+
+/// A refusal with its own code and words.
+fn refused_as(code: &'static str, message: impl Into<String>) -> VaultError {
+    VaultError::Attachment {
+        code,
+        message: message.into(),
     }
 }
 
@@ -620,13 +654,17 @@ fn plan_home_change(vault: &Vault, request: &HomeChangeRequest) -> Result<HomePl
 struct ReadNote {
     /// Path to a Markdown file relative to the vault root.
     path: String,
-    /// Return only the whole lines overlapping this UTF-8 byte offset and
-    /// end_byte instead of the full source. The revision still covers the
-    /// whole note.
+    /// Return the text from this UTF-8 byte offset instead of the full
+    /// source: the whole lines overlapping start_byte and end_byte, or with
+    /// no end_byte as many whole lines from here on as fit in max_bytes.
+    /// The revision still covers the whole note.
     start_byte: Option<usize>,
     end_byte: Option<usize>,
     /// Extra lines before and after the range (default 0, at most 20).
     context_lines: Option<usize>,
+    /// The most bytes of text one call returns (default 65536, from 16 to
+    /// 262144).
+    max_bytes: Option<usize>,
     /// Add parsed frontmatter (raw text kept when YAML fails), normalized
     /// tags, and outgoing links resolved to vault paths.
     include_metadata: Option<bool>,
@@ -1951,9 +1989,18 @@ struct ApplyBulkChange {
 /// How many paths of a bulk change an answer lists; the counts are complete.
 const BULK_LISTED: usize = 50;
 
-fn bulk_change(value: serde_json::Value) -> Result<pkm_vault_fs::BulkChange, ErrorData> {
-    serde_json::from_value(value)
-        .map_err(|error| ErrorData::invalid_params(format!("Invalid bulk change: {error}"), None))
+/// A structured argument the tool takes as free JSON, or the refusal that
+/// names the argument and what in it could not be read.
+fn json_argument<T: serde::de::DeserializeOwned>(
+    name: &str,
+    value: serde_json::Value,
+) -> Result<T, CallToolResult> {
+    serde_json::from_value(value).map_err(|error| {
+        CallToolResult::structured_error(json!({
+            "error": "invalid_request",
+            "message": format!("{name} could not be read: {error}"),
+        }))
+    })
 }
 
 fn bulk_receipt(receipt: pkm_vault_fs::ObjectOperationReceipt) -> serde_json::Value {
@@ -2343,6 +2390,54 @@ fn default_keep() -> usize {
     3
 }
 
+/// The most bytes of a note one read_note returns, when the caller names no
+/// other limit, and the bounds of the limit it may name.
+const READ_BYTES: usize = 64 * 1024;
+const READ_BYTES_LEAST: usize = 16;
+const READ_BYTES_MOST: usize = 256 * 1024;
+
+/// Turns a whole read into the part that was asked for, or that fits in
+/// `limit` bytes, and says how to read on. A part is given as `range`, never
+/// as `source`, so nothing mistakes it for the whole note.
+fn limit_read(snapshot: &mut NoteSnapshot, input: &ReadNote, limit: usize) {
+    let Some(source) = snapshot.source.take() else {
+        return;
+    };
+    let ranged = input.start_byte.is_some() || input.end_byte.is_some();
+    if !ranged && source.len() <= limit {
+        snapshot.source = Some(source);
+        return;
+    }
+    let part = pkm_vault_fs::read_window(
+        &source,
+        input.start_byte.unwrap_or(0),
+        input.end_byte,
+        input.context_lines.unwrap_or(0).min(20),
+        limit,
+    );
+    // What was asked for: up to end_byte, else to the end of the note.
+    let wanted = input.end_byte.map_or(source.len(), |end| end.min(source.len()));
+    let truncated = part.end < wanted;
+    snapshot.total_bytes = Some(source.len());
+    snapshot.truncated = Some(truncated);
+    if part.end < source.len() {
+        snapshot.next_start_byte = Some(part.end);
+        snapshot.read_on = Some(format!(
+            "This is bytes {} to {} of {}. Read on with read_note, the same path and \
+             start_byte {}; offsets count bytes of the whole note and revision covers all of it.",
+            part.start,
+            part.end,
+            source.len(),
+            part.end,
+        ));
+    }
+    snapshot.range = Some(NoteRange {
+        start_byte: part.start,
+        end_byte: part.end,
+        text: source[part].to_owned(),
+    });
+}
+
 #[derive(Serialize)]
 struct NoteSnapshot {
     path: String,
@@ -2351,6 +2446,17 @@ struct NoteSnapshot {
     source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     range: Option<NoteRange>,
+    /// A read of part of a note: the whole note's length in bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_bytes: Option<usize>,
+    /// The limit left some of what was asked for out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_start_byte: Option<usize>,
+    /// How to read on, in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_on: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     metadata: Option<NoteMetadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2369,6 +2475,10 @@ impl NoteSnapshot {
             revision: note.revision().to_string(),
             source: Some(note.into_source()),
             range: None,
+            total_bytes: None,
+            truncated: None,
+            next_start_byte: None,
+            read_on: None,
             metadata: None,
             backlinks: None,
             recovery_id: None,
@@ -2764,7 +2874,15 @@ impl Server {
             let (id, events) = chats
                 .iter()
                 .find(|(id, _)| *id == input.chat)
-                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+                .ok_or_else(|| {
+                    refused_as(
+                        "chat_not_found",
+                        format!(
+                            "there is no conversation with the chat id {:?}; list_chats gives the ids",
+                            input.chat
+                        ),
+                    )
+                })?;
             let state = ai_files::state_of(events).map(|(message, state)| {
                 json!({"message": message.id, "agent": message.event.agent, "state": state})
             });
@@ -2804,7 +2922,15 @@ impl Server {
                             && !event.event.stop
                     })
                 })
-                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+                .ok_or_else(|| {
+                    refused_as(
+                        "message_not_found",
+                        format!(
+                            "the conversation {:?} has no message {:?} from the user to answer",
+                            input.chat, input.message
+                        ),
+                    )
+                })?;
             let state = match input.state {
                 ReplyState::Working => ai_files::State::Working,
                 ReplyState::NeedsYou => ai_files::State::NeedsYou,
@@ -3131,7 +3257,7 @@ impl Server {
                         input.heading.as_deref().expect("validated heading"),
                     )
                     .ok_or_else(|| {
-                        std::io::Error::new(std::io::ErrorKind::NotFound, "heading_not_found")
+                        heading_missing(input.heading.as_deref().unwrap_or_default(), note_path)
                     })?;
                     let replacement = insert_text(note.source(), at, &format!("![[{path}]]"));
                     items.push(BatchItem {
@@ -3147,20 +3273,20 @@ impl Server {
                 }
             } else {
                 let note_path = input.note_path.as_deref().ok_or_else(|| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "inline placement requires note_path and heading",
+                    refused_as(
+                        "invalid_request",
+                        "an inline artifact needs note_path and heading",
                     )
                 })?;
                 let note = vault.read_note(note_path)?;
                 let at = heading_section_end(
                     note.source(),
                     input.heading.as_deref().ok_or_else(|| {
-                        std::io::Error::new(std::io::ErrorKind::InvalidInput, "heading_required")
+                        refused_as("heading_required", "give the heading to put the artifact under")
                     })?,
                 )
                 .ok_or_else(|| {
-                    std::io::Error::new(std::io::ErrorKind::NotFound, "heading_not_found")
+                    heading_missing(input.heading.as_deref().unwrap_or_default(), note_path)
                 })?;
                 let fence = artifact_fence(&input.title, &input.content);
                 items.push(BatchItem {
@@ -3238,12 +3364,18 @@ impl Server {
                 (0, note.source().len(), replacement, "file")
             } else {
                 let Some(fence_start) = input.fence_start_byte else {
-                    return Err(VaultError::InvalidNotePath);
+                    return Err(refused_as(
+                        "fence_selector_required",
+                        "give fence_start_byte, the byte offset of the artifact's opening fence",
+                    ));
                 };
                 let fence = pkm_core::artifact::locate_inline(note.source(), fence_start)
-                    .map_err(|_| VaultError::InvalidNotePath)?;
+                    .map_err(VaultError::Artifact)?;
                 if closes_existing_fence(note.source(), fence.fence_start_byte, &input.content) {
-                    return Err(VaultError::InvalidNotePath);
+                    return Err(refused_as(
+                        "unsafe_replacement",
+                        "the content holds a line that would end the artifact's code fence",
+                    ));
                 }
                 let current_body = &note.source()[fence.body_start_byte..fence.body_end_byte];
                 let replacement = preserve_artifact_state(current_body, &input.content)
@@ -3260,7 +3392,11 @@ impl Server {
                         .as_deref()
                         .filter(|path| path.to_ascii_lowercase().ends_with(".artifact.html"))
                     else {
-                        return Err(VaultError::InvalidNotePath);
+                        return Err(refused_as(
+                            "artifact_path_required",
+                            "the content is too large to stay in the note; give new_file_path, \
+                             ending in .artifact.html",
+                        ));
                     };
                     items.push(BatchItem {
                         item_id: "create-artifact-file".into(),
@@ -3339,9 +3475,8 @@ impl Server {
                 });
             }
             let note = vault.read_note(&input.note_path)?;
-            let at = heading_section_end(note.source(), &input.heading).ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::NotFound, "heading_not_found")
-            })?;
+            let at = heading_section_end(note.source(), &input.heading)
+                .ok_or_else(|| heading_missing(&input.heading, &input.note_path))?;
             let (body, placement) = if artifact.source().len() <= ARTIFACT_INLINE_LIMIT {
                 (
                     artifact_fence(&input.artifact_path, artifact.source()),
@@ -3591,12 +3726,21 @@ impl Server {
                 json!({"error": "no_sync"}),
             ));
         };
-        let notice = service.status().restore_notice.ok_or_else(|| {
-            ErrorData::internal_error("there is no pending restore decision", None)
-        })?;
-        let decision = service.confirm_restore(&notice).map_err(|error| {
-            ErrorData::internal_error(format!("the restore could not be confirmed: {error}"), None)
-        })?;
+        let Some(notice) = service.status().restore_notice else {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "no_pending_restore",
+                "message": "There is no restored server waiting for a decision.",
+            })));
+        };
+        let decision = match service.confirm_restore(&notice) {
+            Ok(decision) => decision,
+            Err(error) => {
+                return vault_result(Err::<Value, _>(refused_as(
+                    "restore_failed",
+                    format!("the restore could not be confirmed: {error}"),
+                )));
+            }
+        };
         Ok(CallToolResult::structured(json!({
             "confirmed": true,
             "old_sequence": decision.old_sequence,
@@ -3616,9 +3760,17 @@ impl Server {
         Parameters(input): Parameters<RestoreKit>,
     ) -> Result<CallToolResult, ErrorData> {
         let passphrase = match input.passphrase_file.as_deref() {
-            Some(path) => read_private(Path::new(path)).map_err(|_| {
-                ErrorData::internal_error("the passphrase file could not be read", None)
-            })?,
+            Some(path) => match read_private(Path::new(path)) {
+                Ok(passphrase) => passphrase,
+                // The message holds neither the file's path nor its content.
+                Err(_) => {
+                    return Ok(CallToolResult::structured_error(json!({
+                        "error": "passphrase_file_unreadable",
+                        "message": "The passphrase_file could not be read; it must be a regular \
+                                    file that only its owner can read (0600).",
+                    })));
+                }
+            },
             None => String::new(),
         };
         match kit_fingerprint(&input.words, &passphrase) {
@@ -3725,10 +3877,13 @@ impl Server {
             exit.as_str(),
             "adopt_mine" | "adopt_theirs" | "adopt_merged" | "keep_both" | "discard" | "later"
         ) {
-            return vault_result(Err::<Value, _>(VaultError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "unknown exit; use adopt_mine, adopt_theirs, adopt_merged, keep_both, discard, or later",
-            ))));
+            return vault_result(Err::<Value, _>(refused_as(
+                "invalid_exit",
+                format!(
+                    "unknown exit {exit:?}; use adopt_mine, adopt_theirs, adopt_merged, \
+                     keep_both, discard, or later"
+                ),
+            )));
         }
         let vault = Arc::clone(&self.vault);
         let sync = self.sync.clone();
@@ -4117,21 +4272,21 @@ impl Server {
                 "keep_other" => pkm_core::merge::ConflictChoice::KeepOther,
                 "keep_both" => pkm_core::merge::ConflictChoice::KeepBoth,
                 other => {
-                    return Err(VaultError::Io(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
+                    return Err(refused_as(
+                        "invalid_choice",
                         format!(
                             "unknown choice {other:?}; use keep_shown, keep_other, or keep_both"
                         ),
-                    )));
+                    ));
                 }
             };
             let done = match &sync {
                 Some(Replica::Server(service)) => service
                     .resolve_pending(&input.path, choice)
-                    .map_err(|error| VaultError::Io(std::io::Error::other(error.to_string())))?,
+                    .map_err(|error| refused_as("resolve_failed", error.to_string()))?,
                 Some(Replica::Mesh(service)) => service
                     .resolve_pending(&input.path, choice)
-                    .map_err(|error| VaultError::Io(std::io::Error::other(error)))?,
+                    .map_err(|error| refused_as("resolve_failed", error.to_string()))?,
                 None => false,
             };
             Ok::<_, VaultError>(
@@ -4197,7 +4352,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read the exact Markdown source and revision of an existing vault note (or the raw text of a .csv sheet, which read_sheet reads as rows and cells, of a .canvas file, JSON Canvas 1.0, or of a .base file, whose revision an apply_batch move of the base expects; a base is read whole, without a range, metadata, or backlinks). Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks (each with its block context: the surrounding sentence, the link highlight in UTF-16 and byte offsets, and the block byte range).",
+        description = "Read the exact Markdown source and revision of an existing vault note (or the raw text of a .csv sheet, which read_sheet reads as rows and cells, of a .canvas file, JSON Canvas 1.0, or of a .base file, whose revision an apply_batch move of the base expects; a base has no metadata or backlinks). One call returns at most max_bytes of text (default 65536): a longer file comes back without source, as range (start_byte, end_byte, text) with truncated, total_bytes, next_start_byte and read_on, which says how to get the next part; parts end on a line or character boundary. Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision always covers the whole file, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks (each with its block context: the surrounding sentence, the link highlight in UTF-16 and byte offsets, and the block byte range).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_note(
@@ -4206,29 +4361,21 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            let path = input.path;
+            let path = input.path.clone();
             let base = std::path::Path::new(&path)
                 .extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("base"));
-            let mut snapshot = match (input.start_byte, input.end_byte) {
-                (None, None) if base => {
-                    NoteSnapshot::new(path.clone(), vault.read_base_source(&path)?)
-                }
-                (None, None) => NoteSnapshot::new(path.clone(), vault.read_note(&path)?),
-                (start, end) => {
-                    let start = start.unwrap_or(0);
-                    let (note, range) = vault.read_range(
-                        &path,
-                        start,
-                        end.unwrap_or(start),
-                        input.context_lines.unwrap_or(0).min(20),
-                    )?;
-                    let mut snapshot = NoteSnapshot::new(path.clone(), note);
-                    snapshot.source = None;
-                    snapshot.range = Some(range);
-                    snapshot
-                }
+            let note = if base {
+                vault.read_base_source(&path)?
+            } else {
+                vault.read_note(&path)?
             };
+            let limit = input
+                .max_bytes
+                .unwrap_or(READ_BYTES)
+                .clamp(READ_BYTES_LEAST, READ_BYTES_MOST);
+            let mut snapshot = NoteSnapshot::new(path.clone(), note);
+            limit_read(&mut snapshot, &input, limit);
             if input.include_metadata == Some(true) {
                 snapshot.metadata = Some(vault.note_metadata(&path)?);
             }
@@ -5932,7 +6079,7 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || {
             let note = vault.read_note(&input.path)?;
             pkm_core::csv_block::csv_block_json(note.source(), input.index)
-                .map_err(|error| pkm_vault_fs::VaultError::Io(io::Error::other(error.to_string())))
+                .map_err(csv_block_refusal)
                 .map(|json| serde_json::from_str::<serde_json::Value>(&json).unwrap_or_default())
         })
         .await
@@ -5971,10 +6118,8 @@ impl Server {
         let reason = input.reason;
         let outcome = tokio::task::spawn_blocking(move || {
             let note = vault.read_note(&path)?;
-            let patch =
-                pkm_core::csv_block::edit(note.source(), input.index, &edit).map_err(|error| {
-                    pkm_vault_fs::VaultError::Io(io::Error::other(error.to_string()))
-                })?;
+            let patch = pkm_core::csv_block::edit(note.source(), input.index, &edit)
+                .map_err(csv_block_refusal)?;
             write_csv_patch(&vault, &path, revision, patch, dry_run, reason.as_deref())
         })
         .await
@@ -6016,9 +6161,10 @@ impl Server {
         };
         let target = input.target.clone().unwrap_or_else(|| "block".to_owned());
         if target != "block" && target != "file" {
-            return Ok(CallToolResult::structured_error(
-                json!({"error": "invalid_request"}),
-            ));
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": format!("target is block or file, not {target:?}."),
+            })));
         }
         let dry_run = input.dry_run.unwrap_or(false);
         if !dry_run && !self.allow_write {
@@ -6046,12 +6192,18 @@ impl Server {
             let range = match choice {
                 TableChoice::Index(index) => match pkm_core::table::table_ranges(source).get(index) {
                     Some(range) => range.clone(),
-                    None => return Ok(Err(json!({"error": "table_not_found"}))),
+                    None => return Ok(Err(no_such_table(source, index, &path))),
                 },
                 TableChoice::Range(start, end) => start..end,
             };
             let fence = pkm_core::csv_block::table_to_block(source, range.start, range.end, &info)
-                .map_err(|error| pkm_vault_fs::VaultError::Io(io::Error::other(error)))?
+                .map_err(|error| {
+                    // The planner's words; its code comes from the same parser.
+                    let code = pkm_core::table::table_to_csv(source, range.clone())
+                        .err()
+                        .map_or("invalid_request", |error| error.code());
+                    refused_as(code, error)
+                })?
                 .replacement;
             let fenced = fence.trim_end_matches(['\r', '\n']);
             let csv = fenced.split('\n').skip(1).take_while(|line| !line.starts_with("```") && !line.starts_with("~~~"))
@@ -6134,9 +6286,8 @@ impl Server {
         let reason = input.reason;
         let outcome = tokio::task::spawn_blocking(move || {
             let note = vault.read_note(&path)?;
-            let patch = pkm_core::csv_block::block_to_table(note.source(), input.index).map_err(
-                |error| pkm_vault_fs::VaultError::Io(io::Error::other(error.to_string())),
-            )?;
+            let patch = pkm_core::csv_block::block_to_table(note.source(), input.index)
+                .map_err(csv_block_refusal)?;
             write_csv_patch(
                 &vault,
                 &path,
@@ -6288,7 +6439,7 @@ impl Server {
                     TableChoice::Index(index) => {
                         match pkm_core::table::table_ranges(source).get(index) {
                             Some(range) => range.clone(),
-                            None => return Ok(Err(json!({"error": "table_not_found"}))),
+                            None => return Ok(Err(no_such_table(source, index, &path))),
                         }
                     }
                     TableChoice::Range(start, end) => start..end,
@@ -6500,8 +6651,10 @@ impl Server {
         &self,
         Parameters(input): Parameters<PreviewSchemaChange>,
     ) -> Result<CallToolResult, ErrorData> {
-        let change = serde_json::from_value(input.change)
-            .map_err(|_| ErrorData::invalid_params("Invalid object notebook change", None))?;
+        let change = match json_argument("change", input.change) {
+            Ok(change) => change,
+            Err(refused) => return Ok(refused),
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault.preview_schema_change(&input.type_name, &change)
@@ -6524,8 +6677,10 @@ impl Server {
                 json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
             ));
         }
-        let change = serde_json::from_value(input.change)
-            .map_err(|_| ErrorData::invalid_params("Invalid object notebook change", None))?;
+        let change = match json_argument("change", input.change) {
+            Ok(change) => change,
+            Err(refused) => return Ok(refused),
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault.apply_schema_change(&input.type_name, &change, &input.id)
@@ -6563,8 +6718,10 @@ impl Server {
         &self,
         Parameters(input): Parameters<PreviewTypeChange>,
     ) -> Result<CallToolResult, ErrorData> {
-        let mode = serde_json::from_value(input.mode)
-            .map_err(|_| ErrorData::invalid_params("Invalid object notebook mode", None))?;
+        let mode = match json_argument("mode", input.mode) {
+            Ok(mode) => mode,
+            Err(refused) => return Ok(refused),
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault.preview_type_change(&input.path, &input.new_type, &mode)
@@ -6587,8 +6744,10 @@ impl Server {
                 json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
             ));
         }
-        let mode = serde_json::from_value(input.mode)
-            .map_err(|_| ErrorData::invalid_params("Invalid object notebook mode", None))?;
+        let mode = match json_argument("mode", input.mode) {
+            Ok(mode) => mode,
+            Err(refused) => return Ok(refused),
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault.apply_type_change(&input.path, &input.new_type, &mode, &input.id)
@@ -6626,7 +6785,10 @@ impl Server {
         &self,
         Parameters(input): Parameters<PreviewBulkChange>,
     ) -> Result<CallToolResult, ErrorData> {
-        let change = bulk_change(input.change)?;
+        let change: pkm_vault_fs::BulkChange = match json_argument("change", input.change) {
+            Ok(change) => change,
+            Err(refused) => return Ok(refused),
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             let plan = vault.preview_bulk_change(&change)?;
@@ -6679,7 +6841,10 @@ impl Server {
                 json!({"error":"approval_required","message":"Show the user the preview and ask before applying."}),
             ));
         }
-        let change = bulk_change(input.change)?;
+        let change: pkm_vault_fs::BulkChange = match json_argument("change", input.change) {
+            Ok(change) => change,
+            Err(refused) => return Ok(refused),
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault
@@ -7640,6 +7805,28 @@ impl ServerHandler for Server {
         )
         .with_server_info(Implementation::new("pkm-mcp", "0.1.0"))
         .with_instructions(MCP_INSTRUCTIONS.to_owned())
+    }
+
+    /// Every call goes through here so that a refusal always carries words
+    /// and names what the call named (see [`errors`]).
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let arguments = request.arguments.clone().unwrap_or_default();
+        let schema = self
+            .tool_router
+            .get(&request.name)
+            .map(|tool| Arc::clone(&tool.input_schema));
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        let response = self.tool_router.call(call).await?;
+        Ok(errors::explain(
+            response,
+            &arguments,
+            schema.as_deref(),
+            self.vault.root_path(),
+        ))
     }
 
     async fn list_resources(
@@ -8735,7 +8922,7 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
         Err(VaultError::InvalidTaskQuery(message)) => {
             json!({"error": "invalid_task_query", "message": message})
         }
-        Err(error) => json!({"error": error.code()}),
+        Err(error) => json!({"error": error.code(), "message": error.to_string()}),
     };
     Ok(CallToolResult::structured_error(error))
 }

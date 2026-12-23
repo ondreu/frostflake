@@ -1,6 +1,7 @@
 //! Structured views of a note: frontmatter, tags, resolved links, backlinks,
 //! and line-aligned byte ranges. Everything is read-only and derived.
 
+use std::ops::Range;
 use serde::Serialize;
 
 use pkm_retrieval::backlink_context::BacklinkContext;
@@ -164,34 +165,92 @@ impl Vault {
     ) -> Result<(pkm_core::Note, NoteRange), VaultError> {
         let note = self.read_note(path)?;
         let source = note.source();
-        let end = end.min(source.len()).max(start.min(source.len()));
-        let start = start.min(end);
-        let mut line_starts = vec![0];
-        line_starts.extend(
-            source
-                .match_indices('\n')
-                .map(|(index, _)| index + 1)
-                .filter(|index| *index < source.len()),
-        );
-        let first = line_starts
-            .partition_point(|line| *line <= start)
-            .saturating_sub(1);
-        let last = line_starts
-            .partition_point(|line| *line < end.max(start.saturating_add(1)))
-            .saturating_sub(1);
-        let first = first.saturating_sub(context_lines);
-        let last = last
-            .saturating_add(context_lines)
-            .min(line_starts.len() - 1);
-        let range_start = line_starts[first];
-        let range_end = line_starts.get(last + 1).copied().unwrap_or(source.len());
+        let lines = line_range(source, start, end, context_lines);
         let range = NoteRange {
-            start_byte: range_start,
-            end_byte: range_end,
-            text: source[range_start..range_end].to_owned(),
+            start_byte: lines.start,
+            end_byte: lines.end,
+            text: source[lines].to_owned(),
         };
         Ok((note, range))
     }
+}
+
+/// The whole lines that overlap `start..end`, with `context_lines` more on
+/// each side. Offsets past the end are clamped.
+fn line_range(source: &str, start: usize, end: usize, context_lines: usize) -> Range<usize> {
+    let end = end.min(source.len()).max(start.min(source.len()));
+    let start = start.min(end);
+    let mut line_starts = vec![0];
+    line_starts.extend(
+        source
+            .match_indices('\n')
+            .map(|(index, _)| index + 1)
+            .filter(|index| *index < source.len()),
+    );
+    let first = line_starts
+        .partition_point(|line| *line <= start)
+        .saturating_sub(1);
+    let last = line_starts
+        .partition_point(|line| *line < end.max(start.saturating_add(1)))
+        .saturating_sub(1);
+    let first = first.saturating_sub(context_lines);
+    let last = last
+        .saturating_add(context_lines)
+        .min(line_starts.len() - 1);
+    line_starts[first]..line_starts.get(last + 1).copied().unwrap_or(source.len())
+}
+
+/// The part of `source` one read of at most `limit` bytes returns.
+///
+/// `start..end` gives the whole lines that overlap it, with `context_lines`
+/// on each side, when those fit. With no `end`, or when they do not fit, the
+/// read goes on from the line of `start` for as many whole lines as fit; only
+/// a line longer than the limit is cut, on a character boundary. A part that
+/// does not reach the end of what was asked always ends after `start`, so
+/// reading on from its end makes progress. A `limit` under 4 counts as 4,
+/// the longest character.
+pub fn read_window(
+    source: &str,
+    start: usize,
+    end: Option<usize>,
+    context_lines: usize,
+    limit: usize,
+) -> Range<usize> {
+    let limit = limit.max(4);
+    let start = start.min(source.len());
+    let asked = end.map(|end| line_range(source, start, end, context_lines));
+    if let Some(asked) = &asked
+        && asked.len() <= limit
+    {
+        return asked.clone();
+    }
+    let floor = |mut at: usize| {
+        while !source.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    };
+    let cut = |from: usize| {
+        let most = from.saturating_add(limit);
+        if most >= source.len() {
+            return source.len();
+        }
+        let most = floor(most);
+        source[from..most]
+            .rfind('\n')
+            .map_or(most, |newline| from + newline + 1)
+    };
+    // Lines before `start` are context only while reading on stays possible.
+    let context = if asked.is_some() { 0 } else { context_lines };
+    let mut from = if start == source.len() {
+        start
+    } else {
+        line_range(source, start, start, context).start
+    };
+    if cut(from) <= start {
+        from = floor(start);
+    }
+    from..cut(from)
 }
 
 #[cfg(test)]

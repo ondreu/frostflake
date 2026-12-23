@@ -1,0 +1,386 @@
+//! Calls made through the protocol, as a client makes them: what a refusal
+//! says, how a long note is read, and the tools that came with the audit.
+
+use super::*;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf};
+
+/// A client on the other end of an in-memory pipe.
+struct Client {
+    lines: tokio::io::Lines<BufReader<ReadHalf<DuplexStream>>>,
+    write: WriteHalf<DuplexStream>,
+    next: u64,
+}
+
+impl Client {
+    async fn connect(server: Server) -> Self {
+        let (near, far) = tokio::io::duplex(1 << 20);
+        tokio::spawn(async move {
+            let running = server.serve(tokio::io::split(far)).await.unwrap();
+            let _ = running.waiting().await;
+        });
+        let (read, write) = tokio::io::split(near);
+        let mut client = Self {
+            lines: BufReader::new(read).lines(),
+            write,
+            next: 0,
+        };
+        client
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "test", "version": "0"},
+                }),
+            )
+            .await;
+        client
+            .send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .await;
+        client
+    }
+
+    async fn send(&mut self, value: Value) {
+        let mut line = value.to_string();
+        line.push('\n');
+        self.write.write_all(line.as_bytes()).await.unwrap();
+    }
+
+    async fn request(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        let id = self.next;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            .await;
+        loop {
+            let line = self.lines.next_line().await.unwrap().expect("a reply");
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            if reply["id"] == id {
+                return reply;
+            }
+        }
+    }
+
+    /// The structured result of a call that worked.
+    async fn ok(&mut self, tool: &str, arguments: Value) -> Value {
+        let reply = self
+            .request("tools/call", json!({"name": tool, "arguments": arguments}))
+            .await;
+        let result = &reply["result"];
+        assert_ne!(result["isError"], true, "{tool}: {reply}");
+        result["structuredContent"].clone()
+    }
+
+    /// The `error` and `message` of a call that was refused.
+    async fn refused(&mut self, tool: &str, arguments: Value) -> Value {
+        let reply = self
+            .request("tools/call", json!({"name": tool, "arguments": arguments}))
+            .await;
+        let result = &reply["result"];
+        assert_eq!(result["isError"], true, "{tool}: {reply}");
+        let value = result["structuredContent"].clone();
+        assert!(value["error"].is_string(), "{tool}: {reply}");
+        assert!(
+            value["message"]
+                .as_str()
+                .is_some_and(|message| message.len() > 10),
+            "{tool} says nothing in words: {reply}"
+        );
+        value
+    }
+
+    /// The code of a refusal whose message holds every one of `names`.
+    async fn refused_naming(&mut self, tool: &str, arguments: Value, names: &[&str]) -> String {
+        let value = self.refused(tool, arguments).await;
+        let message = value["message"].as_str().unwrap();
+        for name in names {
+            assert!(
+                message.contains(name),
+                "{tool} does not name {name:?}: {message}"
+            );
+        }
+        value["error"].as_str().unwrap().to_owned()
+    }
+}
+
+/// A synthetic vault with a batch journal, and a server that may write it.
+struct Fixture {
+    root: tempfile::TempDir,
+    state: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let fixture = Self {
+            root: tempfile::tempdir().unwrap(),
+            state: tempfile::tempdir().unwrap(),
+        };
+        for (path, text) in files {
+            fixture.write(path, text);
+        }
+        fixture
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, path: &str) -> String {
+        std::fs::read_to_string(self.root.path().join(path)).unwrap()
+    }
+
+    fn vault(&self) -> Vault {
+        Vault::open_with_batch_state(self.root.path(), self.state.path()).unwrap()
+    }
+
+    fn server(&self, allow_write: bool) -> Server {
+        Server::new(self.vault(), allow_write, None, None)
+    }
+
+    async fn client(&self, allow_write: bool) -> Client {
+        Client::connect(self.server(allow_write)).await
+    }
+}
+
+fn revision(text: &str) -> String {
+    Note::from_source(text.to_owned()).revision().to_string()
+}
+
+const STALE: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+#[tokio::test]
+async fn refusals_say_what_is_wrong_and_name_it() {
+    let note = "# Kočka\r\n\r\ntext\r\n\r\n| a | b |\r\n| - | - |\r\n| 1 | 2 |\r\n";
+    let fixture = Fixture::new(&[
+        ("Notes/A.md", note),
+        ("Notes/C.artifact.html", "<!DOCTYPE html>\n<p>chart</p>\n"),
+    ]);
+    let mut client = fixture.client(true).await;
+    let rev = revision(note);
+
+    let code = client
+        .refused_naming("read_note", json!({"path": "Notes/Missing.md"}), &["Notes/Missing.md"])
+        .await;
+    assert_eq!(code, "note_not_found");
+
+    let code = client
+        .refused_naming("read_csv_block", json!({"path": "Notes/A.md", "index": 4}), &["4", "Notes/A.md"])
+        .await;
+    assert_eq!(code, "csv_block_not_found");
+    for (tool, arguments) in [
+        (
+            "edit_csv_block",
+            json!({"path": "Notes/A.md", "expected_revision": rev, "index": 4,
+                   "edit": {"op": "delete_row", "row": 1}}),
+        ),
+        (
+            "convert_csv_block_to_table",
+            json!({"path": "Notes/A.md", "expected_revision": rev, "index": 4}),
+        ),
+    ] {
+        let code = client.refused_naming(tool, arguments, &["4", "Notes/A.md"]).await;
+        assert_eq!(code, "csv_block_not_found", "{tool}");
+    }
+
+    for (tool, arguments) in [
+        (
+            "edit_table",
+            json!({"path": "Notes/A.md", "expected_revision": rev, "table_index": 7,
+                   "op": "delete_row", "row": 1}),
+        ),
+        (
+            "convert_table_to_csv",
+            json!({"path": "Notes/A.md", "expected_revision": rev, "table_index": 7}),
+        ),
+    ] {
+        let code = client
+            .refused_naming(tool, arguments, &["table_index 7", "Notes/A.md", "1 Markdown table"])
+            .await;
+        assert_eq!(code, "table_not_found", "{tool}");
+    }
+    let code = client
+        .refused_naming(
+            "edit_table",
+            json!({"path": "Notes/A.md", "expected_revision": rev, "table_index": 0,
+                   "op": "set_cell", "row": 9, "column": 0, "value": "x"}),
+            &["Notes/A.md", "row: 9"],
+        )
+        .await;
+    assert_eq!(code, "out_of_range");
+
+    let code = client
+        .refused_naming("read_chat", json!({"chat": "nobody"}), &["nobody"])
+        .await;
+    assert_eq!(code, "chat_not_found");
+    let code = client
+        .refused_naming(
+            "embed_artifact",
+            json!({"artifact_path": "Notes/C.artifact.html", "note_path": "Notes/A.md",
+                   "heading": "Nowhere", "batch_id": "b1", "expected_revision": rev}),
+            &["Nowhere", "Notes/A.md"],
+        )
+        .await;
+    assert_eq!(code, "heading_not_found");
+    let code = client
+        .refused_naming(
+            "extract_section",
+            json!({"path": "Notes/A.md", "heading": "Nowhere", "new_path": "Notes/B.md",
+                   "dry_run": true}),
+            &["Nowhere", "Notes/A.md"],
+        )
+        .await;
+    assert_eq!(code, "heading_not_found");
+    // Offered only with sync, so asked for directly.
+    let exit = fixture
+        .server(true)
+        .propose_conflict_exit(Parameters(
+            serde_json::from_value(json!({"path": "Notes/A.md", "exit": "maybe"})).unwrap(),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(exit["error"], "invalid_exit");
+    assert!(exit["message"].as_str().unwrap().contains("maybe"));
+
+    // A bare code from the tool still arrives with words.
+    let code = client
+        .refused_naming(
+            "edit_csv_block",
+            json!({"path": "Notes/A.md", "expected_revision": "abc", "index": 0,
+                   "edit": {"op": "delete_row", "row": 1}}),
+            &["Notes/A.md", "64"],
+        )
+        .await;
+    assert_eq!(code, "invalid_revision");
+    let value = client
+        .refused(
+            "edit_note",
+            json!({"path": "Notes/A.md", "expected_revision": STALE,
+                   "start_byte": 0, "end_byte": 0, "replacement": "x"}),
+        )
+        .await;
+    assert_eq!(value["error"], "conflict");
+    assert_eq!(value["current_revision"], rev.as_str());
+    assert!(value["message"].as_str().unwrap().contains("Notes/A.md"));
+
+    // Arguments that do not fit the input name the field.
+    let code = client
+        .refused_naming(
+            "read_note",
+            json!({"path": "Notes/A.md", "start_byte": "ten"}),
+            &["start_byte"],
+        )
+        .await;
+    assert_eq!(code, "invalid_request");
+    let code = client.refused_naming("read_note", json!({}), &["path"]).await;
+    assert_eq!(code, "invalid_request");
+    let code = client
+        .refused_naming(
+            "preview_bulk_change",
+            json!({"change": {"action": "nonsense"}}),
+            &["change", "nonsense"],
+        )
+        .await;
+    assert_eq!(code, "invalid_request");
+    let code = client
+        .refused_naming("restore_kit", json!({"words": "x", "passphrase_file": "/no/such/file"}), &["passphrase_file"])
+        .await;
+    assert_eq!(code, "passphrase_file_unreadable");
+
+    assert_eq!(fixture.read("Notes/A.md"), note, "a refusal writes nothing");
+}
+
+#[tokio::test]
+async fn a_refusal_never_carries_the_vaults_place_on_this_machine() {
+    let fixture = Fixture::new(&[("Notes/A.md", "a\n")]);
+    let mut client = fixture.client(true).await;
+    let outside = fixture.root.path().join("Notes/A.md");
+    let outside = outside.to_str().unwrap();
+    for (tool, arguments) in [
+        ("read_note", json!({"path": outside})),
+        ("list_notes", json!({"folder": outside})),
+        ("read_csv_block", json!({"path": outside, "index": 0})),
+    ] {
+        let value = client.refused(tool, arguments).await;
+        let message = value["message"].as_str().unwrap();
+        assert!(
+            !message.contains(fixture.root.path().to_str().unwrap()),
+            "{tool}: {message}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_long_note_is_read_in_parts() {
+    let line = "Žluťoučký kůň úpěl ďábelské ódy.\r\n";
+    let long = "é".repeat(400);
+    let note = format!("\u{feff}# Long\r\n{}{long}\r\n{}", line.repeat(20), line.repeat(20));
+    let fixture = Fixture::new(&[("Notes/Long.md", &note), ("Notes/Short.md", "short\n")]);
+    let mut client = fixture.client(false).await;
+
+    let whole = client.ok("read_note", json!({"path": "Notes/Short.md"})).await;
+    assert_eq!(whole["source"], "short\n");
+    assert!(whole.get("truncated").is_none() && whole.get("range").is_none());
+
+    let mut text = String::new();
+    let mut start = 0;
+    for _ in 0..100 {
+        let mut arguments = json!({"path": "Notes/Long.md", "max_bytes": 101});
+        if start > 0 {
+            arguments["start_byte"] = start.into();
+        }
+        let part = client.ok("read_note", arguments).await;
+        assert!(part.get("source").is_none(), "a part is not the source");
+        assert_eq!(part["revision"], revision(&note).as_str());
+        assert_eq!(part["total_bytes"], note.len());
+        let range = &part["range"];
+        assert_eq!(range["start_byte"], start);
+        let piece = range["text"].as_str().unwrap();
+        assert!(piece.len() <= 101 && !piece.is_empty());
+        text.push_str(piece);
+        match part["next_start_byte"].as_u64() {
+            Some(next) => {
+                assert!(
+                    part["read_on"]
+                        .as_str()
+                        .unwrap()
+                        .contains(&format!("start_byte {next}"))
+                );
+                assert_eq!(part["truncated"], true);
+                start = next as usize;
+            }
+            None => {
+                assert_eq!(part["truncated"], false);
+                break;
+            }
+        }
+    }
+    assert_eq!(text, note, "the parts are the note");
+
+    // A range that fits comes as its lines; one that does not starts there.
+    let at = note.find("kůň").unwrap();
+    let part = client
+        .ok("read_note", json!({"path": "Notes/Long.md", "start_byte": at, "end_byte": at + 1}))
+        .await;
+    assert_eq!(part["range"]["text"], line);
+    assert_eq!(part["truncated"], false);
+    let inside = note.find(&long).unwrap() + 601;
+    let part = client
+        .ok(
+            "read_note",
+            json!({"path": "Notes/Long.md", "start_byte": inside, "end_byte": inside + 2,
+                   "max_bytes": 16}),
+        )
+        .await;
+    let from = part["range"]["start_byte"].as_u64().unwrap() as usize;
+    assert!(from <= inside && inside < part["range"]["end_byte"].as_u64().unwrap() as usize);
+
+    // Without max_bytes a huge note is still limited.
+    let huge = "x\n".repeat(100_000);
+    fixture.write("Notes/Huge.md", &huge);
+    let part = client.ok("read_note", json!({"path": "Notes/Huge.md"})).await;
+    assert_eq!(part["next_start_byte"], 65536);
+    assert!(part.get("source").is_none());
+}
