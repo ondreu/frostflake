@@ -193,6 +193,9 @@ const noCore: Core = {
   drawingSave() {
     throw new Error("the sync worker does not edit notes");
   },
+  drawingElements() {
+    throw new Error("the sync worker reads no drawings");
+  },
   drawingNew() {
     throw new Error("the sync worker does not create notes");
   },

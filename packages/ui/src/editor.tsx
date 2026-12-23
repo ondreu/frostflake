@@ -24,11 +24,11 @@ import { typeNameOf, typeWord } from "./object-props.ts";
 import { TypeChip } from "./object-chip";
 import { Popover } from "./base-popover";
 import { Toast, type Said } from "./said";
-import { newFileSeed, newMenuEntries, objectTypeLabel, type NewEntry } from "./object-shell-model.ts";
+import { isArtifactPath, newFileSeed, newMenuEntries, objectTypeLabel, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { ExternalFile, ImageView, MediaAttachment, TextView, baseName, hasMediaViewer } from "./attachments";
-import { ArtifactRuntimeContext, ArtifactView, clearArtifactSession } from "./artifact-view";
+import { ArtifactRuntimeContext, clearArtifactSession } from "./artifact-view";
 import type { GridHandle } from "./markdown-grid";
 import type { WorkbookLocation } from "./workbook-view";
 import { isSheet } from "./grid";
@@ -55,7 +55,7 @@ function rememberWorking(host: NoteHost, vaultKey: string | undefined, note: Sna
 import { AgentWorkspace, type AgentProps } from "./agent-dock";
 import { onOpenAi, openAi, openAiBeside } from "./ai-open";
 import { loadSkills } from "./ai-skills";
-import { runSkill, useAiVisible } from "./ai-view";
+import { runSkill, useAiVault, useAiVisible } from "./ai-view";
 import { sendToHearth } from "./hearth-pending";
 import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
@@ -136,6 +136,7 @@ export type EditorProps = {
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
 // The canvas editor is its own chunk, loaded when a canvas opens.
 const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ default: module.CanvasView })));
+const ArtifactPage = lazy(() => import("./artifact-page"));
 const WorkbookView = lazy(() => import("./workbook-view"));
 const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ default: module.DrawingEditor })));
 const loadSourceEditor = () => import("./source-highlight-view");
@@ -199,17 +200,18 @@ const TRASH: Tab = { id: "trash", label: t("trash.title", "Trash"), icon: "trash
 const workspaceKey = (vaultKey: string) => `frostflake.workspace.${vaultKey}`;
 
 function fileTab(path: string, icon: IconName, baseView?: number): Tab {
+  if (icon === "file" && isArtifactPath(path)) icon = "artifact";
   return { id: `file:${path}`, label: icon === "file" && !NOTE_LIKE.test(path) ? baseName(path) : noteName(path), path, icon, baseView };
 }
 
 /** The kind of an open document, as the side panel names it. */
 function kindOf(path: string): string {
   return isCanvas(path) ? t("panel.kindCanvas", "Canvas") : isSheet(path) ? t("panel.kindTable", "Table")
-    : isDrawingPath(path) ? t("panel.kindDrawing", "Drawing") : t("panel.kindNote", "Note");
+    : isArtifactPath(path) ? t("objects.artifact", "Artifact") : isDrawingPath(path) ? t("panel.kindDrawing", "Drawing") : t("panel.kindNote", "Note");
 }
 
 function noteName(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");
+  return (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");
 }
 
 function retargetWorkspace(workspace: Workspace, from: string, to: string): Workspace {
@@ -306,6 +308,7 @@ function LineWidthControl() {
 
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
   sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onCaptures, onFileDrop, syncChanges }: EditorProps) {
+  useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null);
   const mobile = useIsMobile();
   const panelId = useId();
   const hearthSession = useRef<{ key: string | undefined; state: HearthSession }>({ key: vaultKey, state: { cards: new Map() } });
@@ -616,6 +619,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   if (canWrite && host.createDrawing) switcherCommands.push(
     { id: "new-drawing", label: "New drawing", icon: "drawing", run: () => void newDrawingIn(settingsState.excalidrawFolder || "Excalidraw") },
   );
+  if (canWrite && host.importAttachment) switcherCommands.push(
+    { id: "new-artifact", label: t("objects.newArtifact", "New artifact"), icon: "artifact", run: () => void newFileObject("artifact") },
+  );
   if (canWrite && objectShell && host.importAttachment) switcherCommands.push(
     { id: "new-table", label: t("objects.newTable", "New table"), icon: "table", run: () => void newFileObject("table") },
     { id: "new-canvas", label: t("objects.newCanvas", "New canvas"), icon: "canvas", run: () => void newFileObject("canvas") },
@@ -641,13 +647,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
   }
 
-  /** A new table or canvas in an object notebook: created like a dropped file, in its own folder. */
-  async function newFileObject(kind: "table" | "canvas") {
+  /** A new table, canvas or artifact: created like a dropped file; an object notebook puts it in its own folder. */
+  async function newFileObject(kind: "table" | "canvas" | "artifact") {
     if (!host.importAttachment) return;
     try {
       const seed = newFileSeed(kind);
       const created = await host.importAttachment({ bytes: new TextEncoder().encode(seed.text), name: seed.name });
-      await objectCreated(created.path, kind === "table" ? t("objects.tableCreated", "Table created.") : t("objects.canvasCreated", "Canvas created."));
+      await objectCreated(created.path, kind === "table" ? t("objects.tableCreated", "Table created.") : kind === "artifact" ? t("objects.artifactCreated", "Artifact created.") : t("objects.canvasCreated", "Canvas created."));
     } catch (error) {
       setStatus(errorMessage(error));
     }
@@ -843,9 +849,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (!host.moveNote || !canWrite || busy || blockDrafts[path]?.length) {
       throw new Error(t("note.renamePending", "Finish editing this file before renaming it."));
     }
-    const compound = /\.excalidraw\.md$/i.test(path);
-    const entered = compound ? title.trim().replace(/(?:\.excalidraw)?\.md$/i, "").replace(/\.excalidraw$/i, "") : title;
-    const filename = compound && entered ? `${entered}.excalidraw` : entered;
+    // Two endings make the kind, and both stay: .excalidraw.md and .artifact.html.
+    const compound = /\.(excalidraw)\.md$|\.(artifact)\.html$/i.exec(path);
+    const entered = compound ? title.trim().replace(/(?:\.excalidraw)?\.md$|(?:\.artifact)?\.html$/i, "").replace(/\.(excalidraw|artifact)$/i, "") : title;
+    const filename = compound && entered ? `${entered}.${(compound[1] ?? compound[2]).toLowerCase()}` : entered;
     const target = moveTargetPath(path, initialNoteFolder(path), filename);
     if (!target) throw new Error(t("note.invalidTitle", "Enter a valid file name."));
     if (target === path) return;
@@ -1186,7 +1193,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The side panel names what it inspects. */
   const panelTitle = graphOn ? GRAPH.label : tasksOn ? t("panel.tasks", "Tasks") : inboxOn ? t("panel.inbox", "Inbox")
     : dailyOn ? t("panel.daily", "Daily") : trashOn ? TRASH.label : hearthOn ? HEARTH.label : quickOn ? QUICK.label
-    : base ? t("panel.base", "Base") : shownAttachment ? t("panel.attachment", "Attachment")
+    : base ? t("panel.base", "Base") : shownAttachment ? isArtifactPath(shownAttachment.path) ? t("objects.artifact", "Artifact") : t("panel.attachment", "Attachment")
     : noteShown && note ? kindOf(note.path) : t("panel.details", "Details");
   /** What the AI chat sees of the app: the note last open, opening notes, and reloading after its changes. */
   const agentProps: AgentProps = {
@@ -1446,7 +1453,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileStatus={base ? "" : status}
       mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
         : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views")
-        : shownAttachment ? baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
+        : shownAttachment ? isArtifactPath(shownAttachment.path) ? noteName(shownAttachment.path) : baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
       mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
       mobilePanels={phonePanels}
       titleBar={titleBar}
@@ -1568,7 +1575,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 <button key={recentPath} type="button" className="row" title={recentPath} data-open-path={recentPath}
                   aria-current={recentPath === (shownAttachment?.path ?? note?.path)} disabled={busy}
                   onClick={(event) => chooseFile(recentPath, event.ctrlKey)}>
-                  <Icon name="file" /><span>{noteName(recentPath)}</span>
+                  <Icon name={isArtifactPath(recentPath) ? "artifact" : "file"} /><span>{noteName(recentPath)}</span>
                 </button>
               ))}
             </section>
@@ -1909,13 +1916,19 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       </details>}
       {shownAttachment && (
         <section className="att-view" key={shownAttachment.path}>
-          <DocHeader path={shownAttachment.path} name={baseName(shownAttachment.path)} />
+          {!isArtifactPath(shownAttachment.path) && <DocHeader path={shownAttachment.path} name={baseName(shownAttachment.path)} />}
           {shownAttachment.kind.kind === "image" && (
             <ImageView host={host} path={shownAttachment.path} mime={shownAttachment.kind.mime} />
           )}
           {shownAttachment.kind.kind === "text" && (
-            /\.artifact\.html$/i.test(shownAttachment.path)
-              ? <ArtifactView host={host} path={shownAttachment.path} selection={{ kind: "file" }} />
+            isArtifactPath(shownAttachment.path)
+              ? <Suspense fallback={<p role="status">{t("artifact.loading", "Loading artifact…")}</p>}>
+                <ArtifactPage host={host} path={shownAttachment.path} canWrite={canWrite}
+                  title={<DocumentTitle key={shownAttachment.path} name={noteName(shownAttachment.path)}
+                    onRename={canWrite && host.moveNote ? (name) => renameTitle(shownAttachment.path, name) : undefined} />}
+                  onOpenNote={(next) => openPath(next)} onOpenTasks={() => selectView(TASKS)} onChanged={refreshFiles}
+                  onAskAi={aiVisible ? () => openAiBeside(t("artifact.askDraft", "Change the artifact [[{name}]]: ", { name: noteName(shownAttachment.path) })) : undefined} />
+              </Suspense>
               : <TextView host={host} path={shownAttachment.path} language={shownAttachment.kind.language} />
           )}
           {shownAttachment.kind.kind !== "image" && shownAttachment.kind.kind !== "text" && (

@@ -7,7 +7,7 @@ import { markParts, phoneHits } from "./phone-search-model.ts";
 import { matchCommands, type SwitcherCommand } from "./switcher";
 
 export function noteLabel(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1).replace(/\.excalidraw\.md$|\.(md|csv|base|canvas|excalidraw)$/i, "");
+  return path.slice(path.lastIndexOf("/") + 1).replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|csv|base|canvas|excalidraw)$/i, "");
 }
 const folderOf = (path: string) => path.split("/").slice(0, -1).join("/");
 const kindIcon = (path: string) => /\.(base|csv)$/i.test(path) ? "table" as const : "file" as const;

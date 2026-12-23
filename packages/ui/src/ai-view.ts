@@ -1,11 +1,11 @@
 // Who answers in the chat right now, whether the AI shows in the app at all,
 // and running a skill from anywhere.
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 import { askAgent } from "./ai-agents.ts";
-import { chatState, newChat, sendMessage, subscribeChat } from "./ai-chat-store.ts";
+import { announceChatVault, chatState, chatVault, newChat, sendMessage, setChatVault, subscribeChat } from "./ai-chat-store.ts";
 import type { Skill } from "./ai-skills.ts";
 import { skillsOf, subscribeSkills } from "./ai-skills.ts";
-import { hasAiKey, aiReady, readAiConfig } from "./ai-config.ts";
+import { announceAiVault, hasAiKey, aiReady, readAiConfig, setAiVault } from "./ai-config.ts";
 import { useAiSetup } from "./ai-settings";
 import { useAgents } from "./agent-lines";
 import type { NoteHost } from "./host";
@@ -24,7 +24,27 @@ export function setWho(next: Who) {
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 export const useWho = () => useSyncExternalStore(subscribe, whoNow, whoNow);
 
-export const useChat = () => useSyncExternalStore(subscribeChat, chatState, chatState);
+let place: string | null = null;
+/** The open vault's folder on this computer, or null where the browser keeps it. */
+export const vaultFolder = () => place;
+
+/** Chats, who answers and the AI settings follow the open vault, from its first drawing on. */
+export function useAiVault(vaultKey: string | null | undefined, folder: string | null = null) {
+  place = folder;
+  const vault = vaultKey ?? "";
+  if (chatVault() !== vault) {
+    setChatVault(vault);
+    setAiVault(vault);
+    who = { agent: null, chat: null };
+  }
+  useLayoutEffect(() => {
+    announceAiVault();
+    announceChatVault();
+    listeners.forEach((listener) => listener());
+  }, [vault]);
+}
+
+export const useChat = () => useSyncExternalStore(subscribeChat, () => chatState(), () => chatState());
 
 /** The AI shows when a model or an agent can answer, or when there are conversations to read. */
 export function useAiVisible(host: NoteHost | undefined): boolean {

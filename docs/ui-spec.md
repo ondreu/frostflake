@@ -185,6 +185,9 @@ the default; Settings → AI lets the user choose Ask once or Don't ask. The
 workspace also has Skills, Connections and Agent work, and an agent such as
 Claude Code can be the one who answers. Nothing of AI shows in the app until a
 model or an agent is set up, except in Settings and the command switcher.
+Chats are kept per vault; older ones wait under "Older chats" until moved. The
+small chat shows the whole conversation, with the list and New chat in its bar.
+The chat list is 280 px wide, cuts long names and never scrolls sideways.
 Design: [ai-workspace.md](design/ai-workspace.md).
 
 ## Views

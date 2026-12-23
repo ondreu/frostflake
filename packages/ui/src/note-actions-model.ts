@@ -6,6 +6,8 @@
 /** The note's extension, dot included, as the browser and desktop hosts keep it. */
 function extensionOf(path: string): string {
   const name = path.slice(path.lastIndexOf("/") + 1);
+  const kind = /\.(?:artifact\.html|excalidraw\.md)$/i.exec(name);
+  if (kind) return kind[0];
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(dot) : ".md";
 }

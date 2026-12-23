@@ -304,7 +304,7 @@ try {
         await ws.locator(".ai-thread-head").getByRole("button", { name: "New chat" }).click();
         await send(ws, "Rename the heading");
         await consent(ws, "Don't send", label);
-        await ws.locator(".ai-share.withheld").getByText("Not sent to ai.probe.test").waitFor();
+        await ws.locator(".ai-share").waitFor({ state: "detached" });
         const card = ws.locator(".ai-change").filter({ hasText: "Edit Hub.md" });
         await card.waitFor({ timeout: 10000 });
         assert.doesNotMatch(log[log.length - 1].body, /<note path=/, `${label}: Don't send keeps the open note on this device`);

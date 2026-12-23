@@ -90,7 +90,7 @@ export function ArtifactRunner({
     observer.observe(container.current);
     return () => observer.disconnect();
   }, []);
-  const [failure, setFailure] = useState(false);
+  const [failure, setFailure] = useState<string | false>(false);
   const vm = useRef<ReturnType<typeof startArtifactVm> | null>(null);
   const request = useRef(onRequest);
   const heartbeatCallback = useRef(onHeartbeat);
@@ -147,7 +147,7 @@ export function ArtifactRunner({
           if (settled || !artifactBusy(tree)) settle();
           else setSnapshot((previous) => previous ?? tree);
         },
-        onError: () => { if (live) setFailure(true); stop(); },
+        onError: (_reason, message) => { if (live) setFailure(message || "Artifact failed."); stop(); },
         onRequest: (message) => {
           if (!live) return;
           const event = authorizedEvent.current;
@@ -172,7 +172,7 @@ export function ArtifactRunner({
           );
         },
       });
-    }).catch(() => { if (live) setFailure(true); stop(); });
+    }).catch((error: unknown) => { if (live) setFailure((error as Error)?.message || "Artifact failed."); stop(); });
     return stop;
   }, [source, profile, running, near, tooLarge, attempt, active]);
 
@@ -209,7 +209,8 @@ export function ArtifactRunner({
 
   return <section ref={container} className="artifact-runner" aria-label={title}>
     {tooLarge && <p role="status">{t("artifact.tooLarge", "Artifact source exceeds the 2 MB limit.")}</p>}
-    {failure && <p role="alert">{t("artifact.executionStopped", "The artifact stopped. You can try running it again.")}</p>}
+    {failure && <p role="alert">{t("artifact.executionStopped", "The artifact stopped. You can try running it again.")}{" "}
+      <small className="artifact-problem">{failure.slice(0, 300)}</small></p>}
     {!tooLarge && (!running || failure) && <button type="button" className="secondary" onClick={() => {
       void Promise.resolve(onRun?.() ?? true).then((allowed) => {
         if (!allowed) return;
@@ -217,7 +218,7 @@ export function ArtifactRunner({
         setRunning(true);
       });
     }}>{t("artifact.run", "Run artifact")}</button>}
-    {running && !failure && !tooLarge && <div className={className} style={{ maxHeight: height, overflow: "auto" }} inert={stale && snapshot !== null || undefined}>
+    {running && !failure && !tooLarge && <div className={className} style={{ maxHeight: height, overflow: "auto", position: "relative", isolation: "isolate" }} inert={stale && snapshot !== null || undefined}>
       {snapshot ? artifactDomElements(snapshot, send) : <p role="status" className="artifact-starting">{t("artifact.starting", "Loading card…")}</p>}
     </div>}
   </section>;

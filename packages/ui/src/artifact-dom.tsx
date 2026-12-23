@@ -10,22 +10,39 @@ export type ArtifactDomEvent = {
 };
 
 const TAGS = new Set((
-  "article aside blockquote br button caption code dd details div dl dt em fieldset figcaption figure footer " +
-  "h1 h2 h3 h4 h5 h6 header hr img input label legend li main mark meter ol option output p pre progress " +
-  "s section select small span strong sub summary sup table tbody td textarea tfoot th thead time tr ul"
+  "a abbr address article aside b blockquote br button caption cite code col colgroup dd details dfn div dl dt em fieldset figcaption figure footer form " +
+  "h1 h2 h3 h4 h5 h6 header hr i img input kbd label legend li main mark menu meter nav ol optgroup option output p pre progress q " +
+  "s samp search section select small span strong sub summary sup table tbody td textarea tfoot th thead time tr u ul var"
 ).split(" "));
-const DROP_CONTENT = new Set(["script", "style", "template", "iframe", "object", "embed", "audio", "video", "head", "title", "svg", "math"]);
+/** Shown as another element: a form sends nothing by itself, and a link leads nowhere. */
+const SHOWN_AS: Record<string, string> = { form: "div", a: "span", search: "div" };
+/** Drawing inside <svg>: shapes and text with fixed attributes; no links, images, scripts or references. */
+const SVG_TAGS: Record<string, string> = { svg: "svg", g: "g", path: "path", rect: "rect", circle: "circle", ellipse: "ellipse", line: "line", polyline: "polyline", polygon: "polygon", text: "text", tspan: "tspan" };
+const SVG_ATTRS: Record<string, string> = {
+  viewbox: "viewBox", preserveaspectratio: "preserveAspectRatio", width: "width", height: "height", x: "x", y: "y", x1: "x1", y1: "y1", x2: "x2", y2: "y2", dx: "dx", dy: "dy",
+  d: "d", points: "points", cx: "cx", cy: "cy", r: "r", rx: "rx", ry: "ry", transform: "transform", fill: "fill", "fill-opacity": "fillOpacity", "fill-rule": "fillRule", stroke: "stroke",
+  "stroke-width": "strokeWidth", "stroke-linecap": "strokeLinecap", "stroke-linejoin": "strokeLinejoin", "stroke-dasharray": "strokeDasharray", "stroke-dashoffset": "strokeDashoffset",
+  "stroke-opacity": "strokeOpacity", opacity: "opacity", "text-anchor": "textAnchor", "dominant-baseline": "dominantBaseline", "font-size": "fontSize", "font-weight": "fontWeight",
+};
+const DROP_CONTENT = new Set(["script", "style", "template", "iframe", "object", "embed", "audio", "video", "canvas", "head", "title", "math"]);
 const MAX_NODES = 2500;
 const MAX_DEPTH = 48;
 const MAX_TEXT = 256 * 1024;
-const VOID = new Set(["br", "hr", "img", "input"]);
-const INPUT_TYPES = new Set(["checkbox", "number", "radio", "range", "search", "text"]);
+const VOID = new Set(["br", "col", "hr", "img", "input"]);
+const INPUT_TYPES = new Set(["checkbox", "color", "date", "email", "month", "number", "radio", "range", "search", "tel", "text", "time", "url", "week"]);
+const SIDES = ["", "-top", "-right", "-bottom", "-left", "-inline", "-inline-start", "-inline-end", "-block", "-block-start", "-block-end"];
 const STYLES = new Set([
-  "color", "background-color", "border-color", "border-radius", "border-style", "border-width",
-  "display", "font-size", "font-weight", "gap", "grid-template-columns", "height", "line-height",
-  "margin", "max-height", "max-width", "min-height", "min-width", "opacity", "padding",
-  "text-align", "vertical-align", "white-space", "width",
+  ...("color background background-color opacity border-radius border-top-left-radius border-top-right-radius border-bottom-left-radius border-bottom-right-radius border-collapse border-spacing box-shadow " +
+  "display visibility position top right bottom left inset z-index float clear box-sizing width height min-width min-height max-width max-height aspect-ratio overflow overflow-x overflow-y " +
+  "flex flex-grow flex-shrink flex-basis flex-direction flex-wrap flex-flow order align-items align-content align-self justify-content justify-items justify-self place-content place-items place-self " +
+  "gap row-gap column-gap grid grid-template grid-template-columns grid-template-rows grid-template-areas grid-column grid-column-start grid-column-end grid-row grid-row-start grid-row-end grid-area " +
+  "grid-auto-flow grid-auto-columns grid-auto-rows columns column-count table-layout vertical-align " +
+  "font-size font-weight font-style font-family font-variant-numeric line-height letter-spacing text-align text-decoration text-transform text-overflow text-indent white-space word-break overflow-wrap hyphens " +
+  "list-style list-style-type cursor user-select object-fit transform transform-origin transition fill stroke stroke-width accent-color").split(" "),
+  ...SIDES.flatMap((side) => [`margin${side}`, `padding${side}`, `border${side}`, `border${side}-color`, `border${side}-style`, `border${side}-width`]),
 ]);
+/** Nothing may leave the artifact's own box. */
+const POSITIONS = new Set(["static", "relative", "absolute", "sticky"]);
 
 /**
  * The parts an artifact may name with `data-ui`. The host styles them with the
@@ -71,11 +88,14 @@ export function artifactFields(tree: unknown): { nodeId: string; name: string; v
  */
 function GuestField({ tag, value, fieldProps, onEdit, onSubmit }: {
   tag: "input" | "textarea"; value: string; fieldProps: Record<string, unknown>;
-  onEdit(event: SyntheticEvent<HTMLElement>, type: "input"): void; onSubmit(event: SyntheticEvent<HTMLElement>): void;
+  onEdit(event: SyntheticEvent<HTMLElement>, type: "input" | "change"): void; onSubmit(event: SyntheticEvent<HTMLElement>): void;
 }) {
   const [shown, setShown] = useState(value);
   const [guest, setGuest] = useState(value);
   const echoes = useRef<string[]>([]);
+  // Typed text says "change" when the field is left; a picked value says it at once.
+  const typed = tag === "textarea" || ["email", "number", "search", "tel", "text", "url"].includes(String(fieldProps.type));
+  const edited = useRef(false);
   if (value !== guest) {
     setGuest(value);
     const at = echoes.current.lastIndexOf(value);
@@ -89,21 +109,46 @@ function GuestField({ tag, value, fieldProps, onEdit, onSubmit }: {
       echoes.current = [...echoes.current, next].slice(-200);
       setShown(next);
       onEdit(event, "input");
+      if (typed) edited.current = true; else onEdit(event, "change");
     },
+    onBlur: (event: SyntheticEvent<HTMLElement>) => { if (edited.current) { edited.current = false; onEdit(event, "change"); } },
     onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
       if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
       if (tag === "textarea" && !event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
+      if (edited.current) { edited.current = false; onEdit(event, "change"); }
       onSubmit(event);
     },
   });
 }
 
-export function parseArtifactHtml(source: string): { dom: ArtifactDomElementNode; scripts: string[]; profile?: "preact-htm" } {
+/** A tick box or radio button: it shows the person's choice at once, and the card's own changes when they come. */
+function GuestCheck({ checked, fieldProps, onEdit }: { checked: boolean; fieldProps: Record<string, unknown>; onEdit(event: SyntheticEvent<HTMLElement>, type: "input" | "change"): void }) {
+  const [shown, setShown] = useState(checked);
+  const [guest, setGuest] = useState(checked);
+  if (checked !== guest) { setGuest(checked); setShown(checked); }
+  return createElement("input", { ...fieldProps, checked: shown, onChange: (event: SyntheticEvent<HTMLInputElement>) => {
+    setShown(event.currentTarget.checked);
+    onEdit(event, "input");
+    onEdit(event, "change");
+  } });
+}
+
+/** Properties of an inline style that the artifact's box does not take, for whoever wrote it. */
+export function droppedStyles(value: string): string[] {
+  return value.split(";").flatMap((entry) => {
+    const name = entry.slice(0, entry.indexOf(":")).trim().toLowerCase();
+    return entry.includes(":") && !name.startsWith("--") && !Object.keys(safeStyle(entry)).length ? [entry.trim().slice(0, 80)] : [];
+  });
+}
+
+export function parseArtifactHtml(source: string): { dom: ArtifactDomElementNode; scripts: string[]; profile?: "preact-htm"; dropped: string[] } {
   // Template content is inert while parsed. No stage attaches original markup.
   const template = document.createElement("template");
   template.innerHTML = source;
   const scripts: string[] = [];
+  /** What the document holds that will not be shown or run. */
+  const dropped = new Set<string>();
   const profileName = template.content.querySelector('meta[name="frostflake-profile"]')?.getAttribute("content");
   const profile = profileName === "preact-htm" || profileName === "preact-htm@1" ? "preact-htm" : undefined;
   let nodes = 0;
@@ -123,11 +168,22 @@ export function parseArtifactHtml(source: string): { dom: ArtifactDomElementNode
           const type = (child.getAttribute("type") ?? "").trim().toLowerCase();
           if (!child.hasAttribute("src") && ["", "text/javascript", "application/javascript"].includes(type)) {
             scripts.push(child.textContent ?? "");
+          } else if (!child.hasAttribute("src") && type === "module" && !/^\s*(?:import|export)\b/m.test(child.textContent ?? "")) {
+            // On one line with its first, so that line numbers stay.
+            scripts.push(`__ff_watch((async () => {${child.textContent ?? ""}\n})())`);
+          } else if (child.hasAttribute("src") || type === "module") {
+            dropped.add("A script from a file or with import is not loaded. Put all code in one inline <script>.");
           }
           continue;
         }
-        if (DROP_CONTENT.has(tag)) continue;
-        if (!TAGS.has(tag)) {
+        if (DROP_CONTENT.has(tag)) {
+          if (!["head", "title", "template"].includes(tag)) dropped.add(tag === "style" ? "The <style> block has no effect. Use data-ui parts and inline style." : `<${tag}> is not shown.`);
+          continue;
+        }
+        if (tag === "link") dropped.add("<link> has no effect. Nothing outside the document is loaded.");
+        const svg = child.namespaceURI === "http://www.w3.org/2000/svg";
+        if (svg && !Object.hasOwn(SVG_TAGS, tag)) { if (!["title", "desc", "defs"].includes(tag)) dropped.add(`<${tag}> inside <svg> is not shown.`); continue; }
+        if (!svg && !TAGS.has(tag)) {
           output.push(...collect(child.childNodes, depth + 1));
           continue;
         }
@@ -141,7 +197,7 @@ export function parseArtifactHtml(source: string): { dom: ArtifactDomElementNode
     }
     return output;
   }
-  return { dom: { id: "root", tag: "body", attrs: {}, children: collect(template.content.childNodes, 0) }, scripts, profile };
+  return { dom: { id: "root", tag: "body", attrs: {}, children: collect(template.content.childNodes, 0) }, scripts, profile, dropped: [...dropped] };
 }
 
 function safeStyle(value: string): CSSProperties {
@@ -149,9 +205,12 @@ function safeStyle(value: string): CSSProperties {
   for (const entry of value.slice(0, 2048).split(";")) {
     const stop = entry.indexOf(":");
     if (stop < 1) continue;
-    const name = entry.slice(0, stop).trim();
-    const text = entry.slice(stop + 1).trim();
-    if (STYLES.has(name) && /^[a-z0-9\s.,#%()+/-]+$/i.test(text) && !/(?:url|expression)\s*\(/i.test(text)) {
+    const name = entry.slice(0, stop).trim().toLowerCase();
+    const text = entry.slice(stop + 1).trim().replace(/\s*!important$/i, "");
+    if (name === "position" && !POSITIONS.has(text.toLowerCase())) continue;
+    // A name of this artifact's own; the app's names stay the app's.
+    if (/^--(?!color-|space-|radius-|type-|font-|ui-|pad-)[\w-]{1,40}$/.test(name) && /^[a-z0-9\s.,#%()+/*_-]+$/i.test(text) && !/(?:url|expression)\s*\(/i.test(text)) { output[name] = text; continue; }
+    if (STYLES.has(name) && /^[a-z0-9\s.,#%()+/*_"'-]+$/i.test(text) && !/(?:url|image|image-set|expression|element|src)\s*\(/i.test(text)) {
       output[name.replace(/-([a-z])/g, (_, next: string) => next.toUpperCase())] = text;
     }
   }
@@ -166,7 +225,7 @@ export function artifactDomElements(
   let nodes = 0;
   let text = 0;
   const ids = new Set<string>();
-  function render(input: unknown, index: number, depth: number): ReactNode {
+  function render(input: unknown, index: number, depth: number, inSvg = false): ReactNode {
     if (++nodes > MAX_NODES || depth >= MAX_DEPTH || text >= MAX_TEXT) return null;
     if (!input || typeof input !== "object") return null;
     const node = input as Partial<ArtifactDomElementNode>;
@@ -176,7 +235,8 @@ export function artifactDomElements(
       text += shown.length;
       return shown;
     }
-    if (typeof tag !== "string" || !TAGS.has(tag) || typeof id !== "string" || !/^[-\w]{1,32}$/.test(id)
+    const svg = typeof tag === "string" && (inSvg || tag === "svg") && Object.hasOwn(SVG_TAGS, tag);
+    if (typeof tag !== "string" || !(svg || !inSvg && TAGS.has(tag)) || typeof id !== "string" || !/^[-\w]{1,32}$/.test(id)
       || ids.has(id) || !Array.isArray(children) || !attributes || typeof attributes !== "object") return null;
     ids.add(id);
     const props: Record<string, unknown> = { key: `${id}:${index}` };
@@ -187,6 +247,20 @@ export function artifactDomElements(
     for (const name of ["alt", "title", "placeholder", "aria-label", "aria-describedby", "aria-live", "role", "min", "max", "step"]) {
       const value = get(name);
       if (value !== null) props[name] = value.slice(0, 512);
+    }
+    if (svg) {
+      for (const [name, value] of Object.entries(attributes)) {
+        const known = Object.hasOwn(SVG_ATTRS, name.toLowerCase()) ? SVG_ATTRS[name.toLowerCase()] : undefined;
+        if (known && typeof value === "string" && value.length <= 32 * 1024 && /^[\w\s.,#%()+-]*$/.test(value) && !/url\s*\(/i.test(value)) props[known] = value;
+      }
+      const drawn = get("style");
+      if (drawn) props.style = safeStyle(drawn);
+      props.onClick = (event: SyntheticEvent<Element>) => {
+        if (!event.nativeEvent.isTrusted) return;
+        event.stopPropagation();
+        dispatch({ type: "click", targetId: id });
+      };
+      return createElement(SVG_TAGS[tag]!, props, ...children.slice(0, MAX_NODES).map((child, position) => render(child, position, depth + 1, true)));
     }
     const part = get("data-ui"), tone = get("data-tone");
     if (part !== null && PARTS.has(part)) props["data-ui"] = part;
@@ -202,14 +276,20 @@ export function artifactDomElements(
       const src = get("src");
       if (src && src.length <= 96 * 1024 && /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i.test(src)) props.src = src;
     }
+    for (const [name, prop] of [["colspan", "colSpan"], ["rowspan", "rowSpan"], ["span", "span"], ["rows", "rows"], ["cols", "cols"], ["maxlength", "maxLength"]] as const) {
+      const count = Number(get(name));
+      if (get(name) !== null && Number.isInteger(count) && count > 0 && count <= 10_000) props[prop] = count;
+    }
+    if (tag === "optgroup") props.label = get("label")?.slice(0, 512);
+    if ((tag === "progress" || tag === "meter") && get("value") !== null && Number.isFinite(Number(get("value")))) props.value = Number(get("value"));
+    if (tag === "details") props.open = get("open") !== null || undefined;
     if (tag === "button") props.type = "button";
     if (tag === "input") {
       const type = get("type") ?? "text";
       props.type = INPUT_TYPES.has(type) ? type : "text";
-      if (get("checked") !== null) props.defaultChecked = get("checked") !== "false";
     }
     if (tag === "option") props.value = get("value")?.slice(0, 512);
-    if (["button", "input", "select", "textarea"].includes(tag)) props.disabled = get("disabled") !== null;
+    if (["button", "fieldset", "input", "select", "textarea"].includes(tag)) props.disabled = get("disabled") !== null;
     if (["input", "select", "textarea"].includes(tag)) props.value = get("value")?.slice(0, 4096) ?? "";
     const forward = (type: ArtifactDomEvent["type"], event: SyntheticEvent<HTMLElement>) => {
       if (!event.nativeEvent.isTrusted) return;
@@ -225,15 +305,20 @@ export function artifactDomElements(
       props.onInput = (event: SyntheticEvent<HTMLElement>) => forward("input", event);
       props.onChange = (event: SyntheticEvent<HTMLElement>) => forward("change", event);
     }
-    if (tag === "textarea" || tag === "input" && ["search", "text"].includes(String(props.type))) {
+    if (tag === "input" && ["checkbox", "radio"].includes(String(props.type))) {
+      const { onInput: _input, onChange: _change, key, ...fieldProps } = props;
+      return createElement(GuestCheck, { key: key as string, checked: get("checked") !== null && get("checked") !== "false", fieldProps,
+        onEdit: (event: SyntheticEvent<HTMLElement>, type: "input" | "change") => forward(type, event) });
+    }
+    if (tag === "textarea" || tag === "input") {
       const { value, onInput: _input, onChange: _change, key, ...fieldProps } = props;
       return createElement(GuestField, { key: key as string, tag, value: String(value ?? ""), fieldProps,
-        onEdit: (event: SyntheticEvent<HTMLElement>, type: "input") => forward(type, event),
+        onEdit: (event: SyntheticEvent<HTMLElement>, type: "input" | "change") => forward(type, event),
         onSubmit: (event: SyntheticEvent<HTMLElement>) => forward("submit", event) });
     }
     const items = VOID.has(tag) || tag === "textarea" ? [] : children.slice(0, MAX_NODES)
       .map((child, position) => render(child, position, depth + 1));
-    return createElement(tag, props, ...items);
+    return createElement(SHOWN_AS[tag] ?? tag, props, ...items);
   }
   if (!tree || typeof tree !== "object") return null;
   const root = tree as Partial<ArtifactDomElementNode>;

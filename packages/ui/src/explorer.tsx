@@ -15,7 +15,7 @@ import { knownNoteCount, explorerUndoLabel, failedListing, nextListing, retryBro
 import type { ExplorerMenuCaps } from "./context-menu-model.ts";
 import { ExplorerInlineRow, FolderConfirmDialog, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
 import type { NotebookKind } from "./host";
-import { panelModes, resolvePanelMode, type PanelMode } from "./object-shell-model.ts";
+import { isArtifactPath, panelModes, resolvePanelMode, type PanelMode } from "./object-shell-model.ts";
 
 // Objects (object notebooks) and Databases (folder notebooks) load on demand.
 const NewBaseDialog = lazy(() => import("./base-new").then((module) => ({ default: module.NewBaseDialog })));
@@ -764,8 +764,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               }}>
               <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table"
                 : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing"
-                  : /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(entry.name) ? "image" : "file"} />
-              <span>{entry.kind === "drawing" ? drawingName(entry.name) : entry.name.replace(/\.(md|base|csv|canvas)$/i, "")}</span>
+                  : isArtifactPath(entry.name) ? "artifact" : /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(entry.name) ? "image" : "file"} />
+              <span>{entry.kind === "drawing" ? drawingName(entry.name) : entry.name.replace(/\.artifact\.html$|\.(md|base|csv|canvas)$/i, "")}</span>
             </button>
           </li>;
         })}
@@ -838,7 +838,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 }
 
 function inlineTitle(name: string): string {
-  return name.replace(/\.excalidraw\.md$|(\.(md|base|csv|canvas|excalidraw))$/i, "");
+  return name.replace(/\.excalidraw\.md$|\.artifact\.html$|(\.(md|base|csv|canvas|excalidraw))$/i, "");
 }
 
 export type ExplorerMode = PanelMode;

@@ -1,8 +1,10 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   addressOf, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
-  shareModeNow, subscribeAiConfig, writeAiConfig, writeAiKey, type AiConfig, type AiKeyName, type AiPreset, type AiProviderKind, type AiSearcher,
+  aiShared, providerPatch, shareAi, shareModeNow, subscribeAiConfig, writeAiConfig, writeAiKey, type AiConfig, type AiKeyName, type AiPreset, type AiProviderKind, type AiSearcher,
 } from "./ai-config";
+import { chatVault } from "./ai-chat-store";
+import { McpSetup } from "./ai-mcp";
 import { openAi } from "./ai-open";
 import { SEARCHERS } from "./ai-research";
 import { listModels } from "./ai-providers";
@@ -40,7 +42,7 @@ function Segments<T extends string>({ label, value, options, onChange }: {
 const PRESETS: { value: AiPreset; label: string; hint: string }[] = [
   { value: "ask", label: t("ai.mode.confirm", "Ask first"), hint: t("ai.preset.askHint", "Asks before it sends, searches or writes.") },
   { value: "once", label: t("ai.preset.once", "Ask once"), hint: t("ai.preset.onceHint", "Asks once in each chat, then goes on by itself. Every change has Undo.") },
-  { value: "free", label: t("ai.preset.free", "Don't ask"), hint: t("ai.preset.freeHint", "Never asks. It sends, searches and writes by itself. Every step is listed in the chat and every change has Undo.") },
+  { value: "free", label: t("ai.preset.free", "Don't ask"), hint: t("ai.preset.freeHint", "Never asks. It sends, searches and writes by itself. The chat shows what it read and searched, and every change has Undo.") },
 ];
 
 function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
@@ -114,13 +116,14 @@ export function AiSettings() {
   const { close } = useSettings();
   const remembered = useSyncExternalStore(subscribeAiConfig, () => aiKeyRemembered(), () => false);
   const canRemember = useSyncExternalStore(subscribeAiConfig, () => aiKeyStorage() === "encrypted", () => false);
+  const shared = useSyncExternalStore(subscribeAiConfig, aiShared, () => true);
+  const own = config.provider === "mcp";
   const [models, setModels] = useState<string[] | null>(null);
   const [check, setCheck] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   function setProvider(provider: AiProviderKind) {
-    const keepUrl = config.baseUrl && config.baseUrl !== PROVIDER_URLS[config.provider];
-    writeAiConfig({ provider, baseUrl: keepUrl ? config.baseUrl : PROVIDER_URLS[provider], model: "" });
+    writeAiConfig(providerPatch(provider, config));
     setModels(null); setCheck(null);
   }
 
@@ -142,16 +145,23 @@ export function AiSettings() {
   return (
     <div className="ai-settings">
       <p className="ai-settings-note">{t("ai.settings.privacy",
-        "The AI runs on the provider you choose. The chat always lists which notes went to it and how much. Whether it asks first is up to you below. Everything on this page is kept on this device only and is never synced.")}</p>
+        "The AI runs on the provider you choose. Before notes go to it, the chat lists which ones and how much, unless you choose below that it need not ask. Everything on this page is kept on this device only and is never synced.")}</p>
       <SetCard title={t("ai.card.connection", "Connection")}>
-      <SetRow title={t("ai.provider", "Provider")} hint={config.provider === "anthropic"
+      {chatVault() && <SetRow title={t("ai.shared", "Same provider and key in all vaults")} hint={shared
+        ? t("ai.shared.onHint", "Every vault on this device uses this setup. Chats are always kept apart for each vault.")
+        : t("ai.shared.offHint", "This vault has its own setup. Turning this on forgets its address and key and uses the shared one.")}>
+        <Switch label={t("ai.shared", "Same provider and key in all vaults")} on={shared} onChange={(on) => { setModels(null); setCheck(null); void shareAi(on); }} />
+      </SetRow>}
+      <SetRow title={t("ai.provider", "Provider")} hint={own ? t("ai.provider.mcpHint", "Your own AI app, such as Claude Code, works with this vault through MCP.") : config.provider === "anthropic"
         ? t("ai.provider.anthropicHint", "The Anthropic API with your key.")
         : t("ai.provider.openaiHint", "Any OpenAI-compatible server: Ollama, LM Studio, llama.cpp, vLLM, OpenRouter, or one on your NAS.")}>
         <Segments label={t("ai.provider", "Provider")} value={config.provider} onChange={setProvider} options={[
           { value: "openai", label: t("ai.provider.openai", "OpenAI-compatible") },
           { value: "anthropic", label: t("ai.provider.anthropic", "Anthropic") },
+          { value: "mcp", label: t("ai.provider.mcp", "Your AI client (MCP)") },
         ]} />
       </SetRow>
+      {own ? <McpSetup /> : <>
       <SetRow title={t("ai.address", "Address")} hint={config.provider === "openai"
         ? t("ai.address.openaiHint", "Up to /v1. The server must allow requests from this app (for Ollama: OLLAMA_ORIGINS).")
         : undefined}>
@@ -177,12 +187,13 @@ export function AiSettings() {
           {busy ? t("ai.check.busy", "Checking…") : t("ai.check.run", "Check connection")}
         </button>
       </SetRow>
+      </>}
       </SetCard>
-      <WhenItAsks config={config} host={destinationOf(config.baseUrl)} />
+      {!own && <WhenItAsks config={config} host={destinationOf(config.baseUrl)} />}
       <SetCard title={t("ai.card.more", "More")}>
-      <SetRow title={t("ai.attach", "Send the open note")} hint={t("ai.attach.hint", "Attach the note you are reading to each message. You can remove it per message.")}>
+      {!own && <SetRow title={t("ai.attach", "Send the open note")} hint={t("ai.attach.hint", "Attach the note you are reading to each message. You can remove it per message.")}>
         <Switch label={t("ai.attach", "Send the open note")} on={config.attachOpenNote} onChange={(attachOpenNote) => writeAiConfig({ attachOpenNote })} />
-      </SetRow>
+      </SetRow>}
       <SetRow title={t("ai.workspaceTools", "Workspace")} hint={t("ai.workspace.hint", "What the chat can reach, your saved instructions, and agents such as Claude Code.")}>
         <div className="ai-page-actions">
           <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "connections" }); }}>{t("ai.connections", "Connections")}</button>
@@ -191,7 +202,7 @@ export function AiSettings() {
         </div>
       </SetRow>
       </SetCard>
-      <p className="ai-settings-state" role="status">{ready
+      <p className="ai-settings-state" role="status">{own ? t("ai.state.mcp", "Your own client answers in its own window. To chat here, choose one of the other two.") : ready
         ? t("ai.state.ready", "Ready: the AI workspace and the dock can chat.")
         : t("ai.state.missing", "Add an address and a model{key} to start chatting.", { key: config.provider === "anthropic" && !hasKey ? t("ai.state.andKey", " and a key") : "" })}</p>
     </div>

@@ -293,9 +293,8 @@ const places = [
       await send(ws, "Hello again");
       await lastAnswer(ws, "Read what you attached.");
       assert.equal(log.length, before + 1, "sent without a question");
-      await ws.locator(".ai-share").getByRole("button", { name: "What was in it" }).click();
-      assert.match(await ws.locator(".ai-share").innerText(), /Winter trip/, "the chat still lists what went");
-      return "no more questions for this address, still listed";
+      assert.equal(await ws.locator(".ai-share").count(), 0, "no note about sending stays in the chat");
+      return "no more questions for this address";
     });
   })],
   ["desktop pages", () => place("desktop pages", {}, async ({ page, attempt }) => {

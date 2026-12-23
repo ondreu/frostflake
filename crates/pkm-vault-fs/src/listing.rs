@@ -101,6 +101,11 @@ pub(crate) fn is_excalidraw(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("excalidraw"))
 }
 
+/// An artifact kept as a file of its own (`Name.artifact.html`).
+pub(crate) fn is_artifact(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".artifact.html")
+}
+
 pub(crate) fn is_sheet(name: &str) -> bool {
     std::path::Path::new(name)
         .extension()
@@ -114,7 +119,7 @@ fn key(is_folder: bool, name: &str) -> String {
 }
 
 impl Vault {
-    /// Every note, base, sheet, and canvas this client may read, outside hidden
+    /// Every note, base, sheet, canvas, and artifact this client may read, outside hidden
     /// folders, as vault-relative paths sorted by path: what a quick
     /// switcher offers.
     pub fn list_paths(&self) -> Result<Vec<String>, VaultError> {
@@ -125,6 +130,7 @@ impl Vault {
                 || is_sheet(name)
                 || is_canvas(name)
                 || is_excalidraw(name)
+                || is_artifact(name)
             {
                 paths.push(path.to_owned());
             }

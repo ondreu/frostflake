@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { agentTitle, agentsView, refreshAgents, seenText, type AgentChat } from "./ai-agents";
-import { currentConversation, deleteChat, newChat, selectChat, sendMessage, type Conversation } from "./ai-chat-store";
+import { currentConversation, deleteChat, newChat, olderChats, selectChat, takeOlderChats, sendMessage, type Conversation } from "./ai-chat-store";
 import { splitEventPath, CHATS_FOLDER } from "./ai-files";
 import { Composer } from "./ai-composer";
 import { onOpenAi, takeAiTarget, type AiPage } from "./ai-open";
@@ -13,10 +13,15 @@ import { Icon } from "./icons";
 import { t } from "./i18n";
 import { SheetMenu } from "./phone-sheet";
 import { useSettings } from "./settings";
+import { useDailySettings } from "./ai-daily";
+import { setArtifactChecker } from "./ai-artifact-rules";
 import "./ai.css";
 
 const AiPages = lazy(() => import("./ai-pages"));
 const AddAgent = lazy(() => import("./ai-add-agent"));
+
+// The test run of an artifact draws a page, so it is loaded with the first one.
+setArtifactChecker(async (source, signal) => (await import("./ai-artifact-check")).checkArtifact(source, signal));
 
 export const aiLabel = t("ai.title", "AI");
 export const disconnected = t("ai.notConnected", "Not connected");
@@ -48,6 +53,7 @@ const STARTERS = [
 
 function Starters({ host, notePath, onChanged, onlyNote = false }: AgentProps & { onlyNote?: boolean }) {
   const chat = useChat();
+  const daily = useDailySettings();
   const isNote = !!notePath && /\.md$/i.test(notePath);
   // What needs a note is offered only while one is open.
   const shown = STARTERS.filter((item) => item.note ? isNote : !onlyNote);
@@ -55,7 +61,7 @@ function Starters({ host, notePath, onChanged, onlyNote = false }: AgentProps & 
     if (chat.running) return;
     const note = withNote && isNote
       ? await host.readNote(notePath!).then((snapshot) => ({ path: snapshot.path, source: snapshot.source }), () => null) : null;
-    await sendMessage({ host, text: prompt, note, changed: onChanged });
+    await sendMessage({ host, text: prompt, note, daily, changed: onChanged });
   }
   return <div className="ai-starters">{shown.map((item) => <button key={item.label} type="button" disabled={chat.running}
     onClick={() => void start(item.prompt, item.note)}><Icon name="chat" /><span>{item.label}</span><Icon name="chevron" /></button>)}</div>;
@@ -105,11 +111,11 @@ function useShown(host: NoteHost) {
   return { who, name, agentChat, conversation: who.agent ? null : currentConversation() };
 }
 
-function Shown({ compact = false, last, ...props }: AgentProps & { compact?: boolean; last?: number }) {
+function Shown({ compact = false, ...props }: AgentProps & { compact?: boolean }) {
   const { agentChat, name, conversation } = useShown(props.host);
   const shared = { host: props.host, notePath: props.notePath ?? "", onOpen: props.onOpen, onChanged: props.onChanged, onHearth: props.onHearth, compact };
   if (agentChat) return <AgentThread key={agentChat.id} chat={agentChat} name={name} {...shared} />;
-  if (conversation?.entries.length) return <Thread key={conversation.id} entries={last ? conversation.entries.slice(-last) : conversation.entries} {...shared} />;
+  if (conversation?.entries.length) return <Thread key={conversation.id} entries={conversation.entries} {...shared} />;
   return null;
 }
 
@@ -119,6 +125,83 @@ async function trashChat(host: NoteHost, chat: AgentChat) {
   const files = await host.aiFiles!.read(paths);
   for (const [index, path] of paths.entries()) if (files[index]) await host.aiFiles!.trash(path, files[index]!.revision);
   await refreshAgents(host);
+}
+
+type Row = { id: string; title: string; updated: number; model?: Conversation; agent?: AgentChat };
+
+/** The vault's conversations, newest first, with the ones from before each vault had its own list below. */
+function ChatList({ host, canWrite, here, onPicked }: { host: NoteHost; canWrite: boolean; here?: string | null; onPicked: () => void }) {
+  const chat = useChat();
+  const who = useWho();
+  const { chats } = useAgents(host);
+  const [query, setQuery] = useState("");
+  const [problem, setProblem] = useState("");
+  const older = olderChats();
+  const match = (title: string) => !query || title.toLowerCase().includes(query.toLowerCase());
+  const rows: Row[] = [
+    ...chat.conversations.filter((item) => item.entries.length).map((item) => ({ id: item.id, title: item.title, updated: item.updated, model: item })),
+    ...chats.map((item) => ({ id: item.id, title: item.title, updated: item.updated, agent: item })),
+  ].filter((item) => match(item.title)).sort((a, b) => b.updated - a.updated);
+  const oldRows = older.filter((item) => match(item.title));
+  function pick(row: Row) {
+    if (row.agent) setWho({ agent: row.agent.agent, chat: row.id });
+    else { setWho({ agent: null, chat: null }); selectChat(row.id); }
+    onPicked();
+  }
+  function remove(row: Row) {
+    if (row.model) deleteChat(row.id);
+    else void trashChat(host, row.agent!).then(() => { if (who.chat === row.id) setWho({ agent: who.agent, chat: null }); }, (error) => setProblem((error as Error)?.message ?? String(error)));
+  }
+  function take(ids: string[], open: boolean) {
+    setProblem("");
+    if (!takeOlderChats(ids)) { setProblem(t("ai.older.failed", "These chats could not be moved, so they stay where they are. Free some storage and try again.")); return; }
+    if (open) { setWho({ agent: null, chat: null }); selectChat(ids[0]); onPicked(); }
+  }
+  return <>
+    <label className="ai-history-search"><Icon name="search" />
+      <input aria-label={t("ai.searchChats", "Search conversations")} placeholder={t("ai.searchChats", "Search conversations")}
+        value={query} onChange={(event) => setQuery(event.currentTarget.value)} disabled={!query && !rows.length && !older.length} />
+    </label>
+    {problem && <p className="ai-error" role="alert">{problem}</p>}
+    <div className="ai-history-scroll">
+      {rows.length ? <ul className="ai-history-list">
+        {rows.map((item) => <li key={item.id} className={item.id === here ? "current" : undefined}>
+          <button type="button" className="ai-history-item" aria-current={item.id === here || undefined} title={item.agent ? `${item.title} (${agentTitle(undefined, item.agent.agent)})` : item.title}
+            disabled={chat.running && !!item.model} onClick={() => pick(item)}>{item.agent && <Icon name="server" />}<span>{item.title}</span></button>
+          {(item.model || canWrite) && <button type="button" className="icobtn" aria-label={t("ai.deleteChat", "Delete {title}", { title: item.title })}
+            disabled={chat.running && item.id === chat.currentId} onClick={() => remove(item)}><Icon name="trash" /></button>}
+        </li>)}
+      </ul> : <p className="ai-history-empty">{t("ai.history.empty", "No conversations yet")}</p>}
+      {oldRows.length > 0 && <details className="ai-history-older" open={!!query || undefined}>
+        <summary>{t("ai.older", "Older chats ({count})", { count: String(oldRows.length) })}</summary>
+        <p className="ai-history-empty">{t("ai.older.hint", "From before each vault had its own chats. Open one to move it into this vault.")}</p>
+        <ul className="ai-history-list">{oldRows.map((item) => <li key={item.id}>
+          <button type="button" className="ai-history-item" title={item.title} disabled={chat.running} onClick={() => take([item.id], true)}><span>{item.title}</span></button></li>)}</ul>
+        <button type="button" className="secondary" disabled={chat.running} onClick={() => take(older.map((item) => item.id), false)}>{t("ai.older.all", "Move all to this vault")}</button>
+      </details>}
+    </div>
+  </>;
+}
+
+/** Whether a new chat can start, and starting one with whoever answers now. */
+function useFresh(ready: boolean) {
+  const chat = useChat();
+  const who = useWho();
+  return {
+    can: (ready || !!who.agent) && !(chat.running && !who.agent),
+    start: () => { if (who.agent) setWho({ agent: who.agent, chat: null }); else newChat(); },
+  };
+}
+
+/** The small chat's own buttons: the list of chats, and a new one. */
+function SmallTools({ ready, listing, onList }: { ready: boolean; listing: boolean; onList: (open: boolean) => void }) {
+  const fresh = useFresh(ready);
+  const chats = t("ai.conversations", "Conversations");
+  const label = t("ai.newChat", "New chat");
+  return <>
+    <button type="button" className="icobtn" aria-label={chats} title={chats} aria-pressed={listing} onClick={() => onList(!listing)}><Icon name="list" /></button>
+    <button type="button" className="icobtn" aria-label={label} title={label} disabled={!fresh.can} onClick={() => { fresh.start(); onList(false); }}><Icon name="plus" /></button>
+  </>;
 }
 
 export function AgentWorkspace({ phone = false, ...props }: AgentProps & { phone?: boolean }) {
@@ -132,8 +215,6 @@ export function AgentWorkspace({ phone = false, ...props }: AgentProps & { phone
   const [page, setPage] = useState<AiPage>("chat");
   const [history, setHistory] = useState(!phone);
   const [adding, setAdding] = useState(false);
-  const [query, setQuery] = useState("");
-  const [problem, setProblem] = useState("");
   const historyTitle = t("ai.conversations", "Conversations");
   const mark = new URL("../../../assets/brand/frostflake.svg", import.meta.url).href;
 
@@ -156,23 +237,9 @@ export function AgentWorkspace({ phone = false, ...props }: AgentProps & { phone
     return onOpenAi(arrive);
   }, [host, phone]);
 
-  type Row = { id: string; title: string; updated: number; model?: Conversation; agent?: AgentChat };
-  const rows: Row[] = [
-    ...chat.conversations.filter((item) => item.entries.length).map((item) => ({ id: item.id, title: item.title, updated: item.updated, model: item })),
-    ...chats.map((item) => ({ id: item.id, title: item.title, updated: item.updated, agent: item })),
-  ].filter((item) => !query || item.title.toLowerCase().includes(query.toLowerCase())).sort((a, b) => b.updated - a.updated);
   const here = page === "chat" ? who.agent ? who.chat : conversation?.id : null;
   const go = (next: AiPage) => { setPage(next); if (phone) setHistory(false); };
   function fresh() { if (who.agent) setWho({ agent: who.agent, chat: null }); else newChat(); go("chat"); }
-  function pick(row: Row) {
-    if (row.agent) setWho({ agent: row.agent.agent, chat: row.id });
-    else { setWho({ agent: null, chat: null }); selectChat(row.id); }
-    go("chat");
-  }
-  function remove(row: Row) {
-    if (row.model) deleteChat(row.id);
-    else void trashChat(host, row.agent!).then(() => { if (who.chat === row.id) setWho({ agent: who.agent, chat: null }); }, (error) => setProblem((error as Error)?.message ?? String(error)));
-  }
   const canChat = ready || !!who.agent;
   const pages: { page: AiPage; icon: "spark" | "link" | "board"; label: string }[] = [
     ...(host.aiFiles ? [{ page: "skills" as const, icon: "spark" as const, label: t("ai.skills", "Skills") }] : []),
@@ -192,19 +259,7 @@ export function AgentWorkspace({ phone = false, ...props }: AgentProps & { phone
           <button type="button" className="icobtn" aria-label={t("ai.newChat", "New chat")} title={t("ai.newChat", "New chat")}
             disabled={!canChat || (chat.running && !who.agent)} onClick={fresh}><Icon name="plus" /></button>
         </header>
-        <label className="ai-history-search"><Icon name="search" />
-          <input aria-label={t("ai.searchChats", "Search conversations")} placeholder={t("ai.searchChats", "Search conversations")}
-            value={query} onChange={(event) => setQuery(event.currentTarget.value)} disabled={!query && !rows.length} />
-        </label>
-        {problem && <p className="ai-error" role="alert">{problem}</p>}
-        {rows.length ? <ul className="ai-history-list">
-          {rows.map((item) => <li key={item.id} className={item.id === here ? "current" : undefined}>
-            <button type="button" className="ai-history-item" aria-current={item.id === here || undefined} title={item.agent ? agentTitle(undefined, item.agent.agent) : undefined}
-              disabled={chat.running && !!item.model} onClick={() => pick(item)}>{item.agent && <Icon name="server" />}<span>{item.title}</span></button>
-            {(item.model || canWrite) && <button type="button" className="icobtn" aria-label={t("ai.deleteChat", "Delete {title}", { title: item.title })}
-              disabled={chat.running && item.id === chat.currentId} onClick={() => remove(item)}><Icon name="trash" /></button>}
-          </li>)}
-        </ul> : <p className="ai-history-empty">{t("ai.history.empty", "No conversations yet")}</p>}
+        <ChatList host={host} canWrite={canWrite} here={here} onPicked={() => go("chat")} />
         <nav className="ai-history-foot" aria-label={t("ai.workspaceTools", "Workspace")}>
           {pages.map((item) => <button key={item.page} type="button" className={page === item.page ? "on" : undefined} aria-current={page === item.page ? "page" : undefined}
             onClick={() => go(page === item.page ? "chat" : item.page)}><Icon name={item.icon} /><span>{item.label}</span>
@@ -248,8 +303,12 @@ export function AgentWorkspace({ phone = false, ...props }: AgentProps & { phone
 export function AgentSheetBody(props: AgentProps) {
   const { agentChat, conversation, who } = useShown(props.host);
   const { ready } = useAiSetup();
+  const [listing, setListing] = useState(false);
   return <div className="agent-sheet">
-    {agentChat || conversation?.entries.length ? <Shown {...props} compact /> : ready && !who.agent ? <Starters {...props} onlyNote /> : <div />}
+    <div className="agent-small-tools"><b>{listing ? t("ai.conversations", "Conversations") : agentChat?.title ?? conversation?.title ?? t("ai.newChat", "New chat")}</b>
+      <SmallTools ready={ready} listing={listing} onList={setListing} /></div>
+    {listing ? <div className="ai-small-list"><ChatList host={props.host} canWrite={props.canWrite ?? true} here={who.agent ? who.chat : conversation?.id} onPicked={() => setListing(false)} /></div>
+      : agentChat || conversation?.entries.length ? <Shown {...props} compact /> : ready && !who.agent ? <Starters {...props} onlyNote /> : <div />}
     <Composer host={props.host} notePath={props.notePath} onChanged={props.onChanged} ready={ready} compact />
   </div>;
 }
@@ -260,7 +319,8 @@ export function AgentDock({ open, onToggle, onExpand, ...props }: AgentProps & {
 }) {
   const { config, ready } = useAiSetup();
   const chat = useChat();
-  const { agentChat, conversation, name } = useShown(props.host);
+  const { agentChat, conversation, name, who } = useShown(props.host);
+  const [listing, setListing] = useState(false);
   const expand = t("ai.openWorkspace", "Open AI workspace");
   return (
     <section className="agent-dock panel" aria-label={aiLabel}>
@@ -268,10 +328,12 @@ export function AgentDock({ open, onToggle, onExpand, ...props }: AgentProps & {
         <button type="button" className="agent-toggle" aria-expanded={open} onClick={onToggle}>
           <Icon name="chat" /><b>{aiLabel}</b><small>{name || (chat.running ? t("ai.thinking", "Working…") : config.model)}</small><Icon name="chevron" />
         </button>
+        {open && <SmallTools ready={ready} listing={listing} onList={setListing} />}
         <button type="button" className="icobtn" title={expand} aria-label={expand} onClick={onExpand}><Icon name="square" /></button>
       </div>
       {open && <>
-        {agentChat || conversation?.entries.length ? <Shown {...props} compact last={12} />
+        {listing ? <div className="ai-small-list"><ChatList host={props.host} canWrite={props.canWrite ?? true} here={who.agent ? who.chat : conversation?.id} onPicked={() => setListing(false)} /></div>
+          : agentChat || conversation?.entries.length ? <Shown {...props} compact />
           : <div className="ai-empty"><Icon name="chat" /><span>{t("ai.dockHint", "Ask anything about your notes.")}</span></div>}
         <Composer host={props.host} notePath={props.notePath} onChanged={props.onChanged} ready={ready} compact />
       </>}

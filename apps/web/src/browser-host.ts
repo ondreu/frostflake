@@ -1455,7 +1455,7 @@ export function browserHost(
     },
     async listPaths() {
       return (await store.list())
-        .filter((path) => /\.(md|base|csv|canvas|excalidraw)$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
+        .filter((path) => /\.(md|base|csv|canvas|excalidraw|artifact\.html)$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
         .sort();
     },
     async search(query, criteria, cursor) {
@@ -1945,10 +1945,13 @@ export function browserHost(
     async planDrawingSave(path, source, scene) {
       return core.drawingSave(path, source, scene);
     },
-    async createDrawing(path) {
+    async drawingElements(request) {
+      return core.drawingElements(request);
+    },
+    async createDrawing(path, scene = "") {
       if (await notebookKind(core, store) === "objects") path = await objectPlacement(core, path);
-      // A blank drawing from the core, then the create the object path uses: the file must not exist.
-      const text = core.drawingNew(path, "");
+      // The text from the core, then the create the object path uses: the file must not exist.
+      const text = core.drawingNew(path, scene);
       const wanted = sameNameKey(path);
       const clash = (await store.list()).find((other) => sameNameKey(other) === wanted);
       if (clash !== undefined) {

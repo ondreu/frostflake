@@ -415,6 +415,15 @@ pub fn drawing_new(path: &[u8], scene: &[u8]) -> (i32, String) {
     (status::OK, pkm_excalidraw::host::new_json(path, scene))
 }
 
+/// Reads or changes a drawing's elements in the agents' compact form
+/// ([`pkm_excalidraw::host::elements_json`]).
+pub fn drawing_elements(request: &[u8]) -> (i32, String) {
+    let Ok(request) = std::str::from_utf8(request) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    (status::OK, pkm_excalidraw::host::elements_json(request))
+}
+
 /// Plans one Markdown table cell edit: the byte patch, `null` for no
 /// change, or `{"error"}` ([`pkm_core::table::table_cell_edit_json`]).
 pub fn table_cell_edit(source: &[u8], request: &[u8]) -> (i32, String) {
@@ -1775,6 +1784,19 @@ pub unsafe extern "C" fn pkm_drawing_new(
     // SAFETY: guaranteed by the caller.
     let (code, json) =
         unsafe { drawing_new(input(path_ptr, path_len), input(scene_ptr, scene_len)) };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Reads or changes a drawing's elements; the input is the JSON request of
+/// [`drawing_elements`].
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_drawing_elements(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = drawing_elements(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }
