@@ -43,7 +43,7 @@ import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading, firstTitleHeading, titleRenameTarget } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell } from "./shell";
-import { decideDraftAsync } from "./draft-store";
+import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
 import { wholeNotePatches } from "./units";
 import { ConflictBanner } from "./conflict-banner";
 
@@ -2101,12 +2101,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                       acceptNote(saved);
                     }
                     await host.clearDraft?.(note.path).catch(() => undefined);
+                    await host.clearDraft?.(unansweredDraftKey(note.path)).catch(() => undefined);
                     setDraftConflict(null);
                     setStatus("Saved your version.");
                   })()}>Keep mine</button>
                   <button type="button" className="secondary" onClick={() => void (async () => {
                     if (!note) return;
                     await host.clearDraft?.(note.path).catch(() => undefined);
+                    await host.clearDraft?.(unansweredDraftKey(note.path)).catch(() => undefined);
                     setDraftConflict(null);
                     setStatus("Kept the latest version; your draft was discarded.");
                   })()}>Keep theirs</button>

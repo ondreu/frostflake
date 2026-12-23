@@ -18,7 +18,7 @@ import { MermaidDialog, type MermaidResult } from "./mermaid-editor";
 import { mermaidFenceIndex, mermaidSourcePatch, sameText } from "./mermaid-editor-model";
 import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
 import { createDrawing, drawingNameFor } from "./drawing-model";
-import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft } from "./draft-store";
+import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft, unansweredDraftKey } from "./draft-store";
 import { dateLink, displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { addedBySave, undoPatches } from "./history";
 import { TaskActions, nextKeptText, sameTask, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
@@ -799,6 +799,8 @@ class NoteController {
    * or cleared: what is typed meanwhile waits in `draft`.
    */
   private decided: string | null = null;
+  /** The draft in the banner that also waits under `unansweredDraftKey`. */
+  private unanswered: NoteDraft | null = null;
 
   constructor(env: Env) {
     this.env = env;
@@ -2584,7 +2586,17 @@ class NoteController {
     // Tombstone gate (gate c8): a draft written before the last clear was
     // already saved then; restoring or merging it resurrects old text.
     const tombstone = draft && await host.draftTombstone?.(path).catch(() => null);
-    return draft && tombstone && draft.time < tombstone.clearedAt ? null : draft;
+    if (draft && !(tombstone && draft.time < tombstone.clearedAt)) return draft;
+    const waiting = await host.getDraft?.(unansweredDraftKey(path)).catch(() => null);
+    return waiting ? { ...waiting, path } : null;
+  }
+
+  /** Drops the draft that waited for an answer, unless another one waits there by now. */
+  private async forgetUnanswered(draft: NoteDraft): Promise<void> {
+    const { host } = this.env;
+    const key = unansweredDraftKey(draft.path);
+    const waiting = await host.getDraft?.(key).catch(() => null);
+    if (waiting?.text === draft.text) await host.clearDraft?.(key).catch(() => undefined);
   }
 
   /**
@@ -2625,8 +2637,12 @@ class NoteController {
         // The copy of a close is read before the store: left here, it would hide a newer draft after a crash.
         clearCloseDraft(path, this.env.vaultKey);
         if (this.dirty()) this.writeDraftSoon();
-      }
+        if (draft) await this.forgetUnanswered(draft);
+      } else if (draft && !await host.getDraft?.(unansweredDraftKey(path))) await host.putDraft?.({ ...draft, path: unansweredDraftKey(path) });
+      if (this.base?.path !== path) return;
       if (current && current.revision !== this.base.revision) await this.reload({});
+      // The reload may have saved what was typed meanwhile: the banner shows what the file holds after it.
+      if (kept) current = await host.readNote(path);
     } catch (error) {
       kept = draft !== null;
       this.env.onStatus(errorMessage(error));
@@ -2640,6 +2656,7 @@ class NoteController {
       } else {
         // The draft came from the store, so leaving the page loses nothing while the banner is up.
         this.draft = draft;
+        this.unanswered = draft;
         this.draftStored = true;
         if (current && current.source !== draft.text) this.env.conflict(draft.text, current.source);
         return;
@@ -2676,45 +2693,51 @@ class NoteController {
 
   /**
    * Answers the persistent conflict banner (WEX-01): Keep mine writes the
-   * held draft over the latest file as one revision-checked edit; Keep
-   * theirs discards the draft. Both clear the banner and the store.
+   * draft in the banner over the latest file as one revision-checked edit;
+   * Keep theirs discards that draft. What was typed since the banner came up
+   * is no part of the answer: it goes on as an open edit.
    */
   async answerConflict(choice: "mine" | "theirs"): Promise<void> {
-    const draft = this.draft;
-    const base = this.base;
-    if (!draft || !base || draft.path !== base.path) return;
-    if (choice === "theirs") {
-      this.clearDraft();
-      this.env.clearConflict();
-      this.env.onStatus("Kept the latest version; your draft was discarded.");
-      return;
-    }
-    try {
-      const latest = await this.env.host.readNote(base.path);
-      const patches = wholeNotePatches(latest.source, draft.text);
-      if (patches.length > 0) {
-        const saved = await this.env.host.editNote({ path: base.path, revision: latest.revision, patches });
-        await this.adopt(saved);
-      }
-      this.clearDraft();
-      // More may have been typed since.
-      if (this.dirty()) this.writeDraftSoon();
-      this.env.clearConflict();
-      this.env.onStatus("Saved your version.");
-    } catch (error) {
-      const result = error as { kind?: string } | null;
-      if (result?.kind === "conflict") {
-        // The note moved again: keep the draft, re-banner against it.
-        try {
-          const latest = await this.env.host.readNote(base.path);
-          this.env.conflict(draft.text, latest.source);
-        } catch {
-          // The in-memory draft still holds the text.
-        }
+    await this.enqueue(async () => {
+      const draft = this.unanswered ?? this.draft;
+      const base = this.base;
+      if (!draft || !base || draft.path !== base.path) return;
+      const answered = async () => {
+        if (this.draft === draft) this.clearDraft();
+        this.env.clearConflict();
+        if (this.unanswered !== draft) return;
+        this.unanswered = null;
+        await this.forgetUnanswered(draft);
+      };
+      if (choice === "theirs") {
+        await answered();
+        this.env.onStatus("Kept the latest version; your draft was discarded.");
         return;
       }
-      this.env.onStatus(errorMessage(error));
-    }
+      try {
+        const latest = await this.env.host.readNote(base.path);
+        const patches = wholeNotePatches(latest.source, draft.text);
+        if (patches.length > 0) await this.env.host.editNote({ path: base.path, revision: latest.revision, patches });
+        await answered();
+        this.env.onStatus("Saved your version.");
+      } catch (error) {
+        const result = error as { kind?: string } | null;
+        if (result?.kind === "conflict") {
+          // The note moved again: keep the draft, re-banner against it.
+          try {
+            const latest = await this.env.host.readNote(base.path);
+            this.env.conflict(draft.text, latest.source);
+          } catch {
+            // The in-memory draft still holds the text.
+          }
+          return;
+        }
+        this.env.onStatus(errorMessage(error));
+        return;
+      }
+      if (this.base?.path === base.path) await this.reload({});
+      if (this.dirty()) this.writeDraftSoon();
+    });
   }
 
   /** Saves the open edits as one write of byte patches; see the save contract in plan.md. */
@@ -2773,6 +2796,8 @@ class NoteController {
     if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
     this.env.onStatus("Saved.");
     // The saved text is the vault's now: the persistent draft goes, unless more was typed since.
+    // One that waits for an answer stays, and openDraft shows it again.
+    this.unanswered = null;
     this.clearDraft();
     if (this.dirty()) this.writeDraftSoon();
     this.env.clearConflict();
@@ -2849,6 +2874,7 @@ class NoteController {
       path: base.path, baseRevision: base.revision, baseText: base.source, text: held, time: Date.now(),
     };
     this.draftStored = false;
+    this.unanswered = null;
     this.env.conflict(held, latest.source);
     void this.syncDraftStore().then(() => {
       if (this.draft?.text === held) this.draftStored = true;

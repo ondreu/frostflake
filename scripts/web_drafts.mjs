@@ -612,9 +612,32 @@ async function typedBeforeDecided(page, { where, elsewhere }) {
   for (const text of ["DRAFT", "TYPED", ...(elsewhere ? ["ELSEWHERE"] : [])]) assert.ok(all.includes(text), `${text} is lost: ${JSON.stringify(everywhere)}`);
   assert.match(everywhere.file + everywhere.draft, /TYPED/, `a crash keeps what was typed: ${JSON.stringify(everywhere)}`);
   if (where === "Second." && !elsewhere) assert.equal(everywhere.file, "First. DRAFT\n\nSecond. TYPED\n");
-  report.checks.push({ case: `typed-before-decided ${where} ${elsewhere}` });
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  if (elsewhere) {
+    // Every text that overlaps is asked about, one after the other, also in a new session.
+    const banner = page.locator(".draft-conflict");
+    const asked = [];
+    for (const expected of where === "First." ? ["TYPED", "DRAFT"] : ["DRAFT"]) {
+      await openNote(page, path);
+      await banner.filter({ hasText: expected }).waitFor();
+      const [mine, latest] = await banner.locator("pre").allTextContents();
+      asked.push(mine);
+      assert.match(mine, new RegExp(expected), "the banner holds the draft");
+      assert.equal(latest, (await bytesOf(page, path)).toString("utf8"), "and exactly what the file holds");
+      const before = latest;
+      await banner.getByRole("button", { name: expected === "DRAFT" ? "Keep mine" : "Keep theirs" }).click();
+      await page.waitForTimeout(500);
+      if (expected === "DRAFT") await waitForBytes(page, path, encode(mine), "the version that was kept");
+      else assert.equal((await bytesOf(page, path)).toString("utf8"), before);
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike);
+    }
+    await openNote(page, path);
+    await page.waitForTimeout(700);
+    assert.equal(await banner.count(), 0, "an answered draft does not come back");
+  }
+  report.checks.push({ case: `typed-before-decided ${where} ${elsewhere}` });
 }
 const typedAfterClose = (page) => typedWhileRestored(page, true);
 const early = [["Second.", false], ["First.", false], ["Second.", true], ["First.", true]]

@@ -1,3 +1,4 @@
+import { unansweredDraftKey } from "./draft-store";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import "./explorer-conventional.css";
 import { errorMessage, type FolderAction, type FolderEntry, type FolderPlan, type FolderReceipt, type NoteHost,
@@ -390,7 +391,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     const held = new Map<string, NoteDraft>();
     if (!host.getDraft) return held;
     try {
-      for (const path of paths) {
+      for (const path of paths.flatMap((path) => [path, unansweredDraftKey(path)])) {
         const draft = await host.getDraft(path);
         if (draft) {
           if (!host.putDraft) throw new Error("no draft store");
@@ -407,7 +408,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 
   async function moveDrafts(held: Map<string, NoteDraft>, moves: { from: string; to: string }[]) {
     if (!host.putDraft || !host.clearDraft) return;
-    for (const { from, to } of moves) {
+    for (const { from, to } of moves.flatMap(({ from, to }) => [{ from, to }, { from: unansweredDraftKey(from), to: unansweredDraftKey(to) }])) {
       const draft = held.get(from);
       if (!draft) continue;
       try {
