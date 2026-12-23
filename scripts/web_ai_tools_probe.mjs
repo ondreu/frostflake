@@ -95,6 +95,7 @@ const JOBS = [
   [/hide the plan/i, [{ name: "move_note", args: { path: "Plan", new_path: ".obsidian/Plan.md" } }], "It cannot go there."],
   [/new person/i, [{ name: "list_object_types", args: {} }, { name: "create_object", args: { type: "Person", title: "Ada Lind" } }], "Ada is in your people."],
   [/new task/i, [{ name: "add_task", args: { text: "Call Ada", path: "Plan", due: "2031-05-06", priority: "high" } }], "The task is added."],
+  [/something for today/i, [{ name: "add_task", args: { text: "Buy wax" } }], "It is in today's note."],
   [/finish the task/i, [{ name: "query_tasks", args: { query: "not done" } }, { name: "complete_task", args: { path: "Plan", task: "Call Ada" } }], "Done."],
   [/set the status/i, [{ name: "set_properties", args: { path: "Plan", set: { status: "active" } } }], "The status is set."],
 ];
@@ -414,17 +415,28 @@ const places = [
       return "its own file and type, fills the panel, code edited";
     });
     await attempt("objects, tasks and properties", async () => {
+      // The first save of a note also writes the day it was changed; that line is not the text under test.
+      const text = async (path) => (await bytesOf(page, path)).replace(/^updated: .*\r?\n/m, "");
       await ask("A new person please", "Create Person", "Ada is in your people.");
       assert.match(await bytesOf(page, "People/Ada Lind.md"), /type: Person/);
-      const was = await bytesOf(page, "Notes/Plan.md");
+      const was = await text("Notes/Plan.md");
       await ask("A new task please", "Add a task to Notes/Plan.md", "The task is added.");
-      const added = await bytesOf(page, "Notes/Plan.md");
+      const added = await text("Notes/Plan.md");
       assert.ok(added.startsWith(was) && /- \[ \] Call Ada/.test(added) && /2031-05-06/.test(added), added);
       const done = await ask("Finish the task", "Complete “Call Ada”", "Done.");
       assert.match(await bytesOf(page, "Notes/Plan.md"), /- \[x\] Call Ada/);
       await done.getByRole("button", { name: "Undo" }).click();
       await done.getByText("Undone").waitFor();
-      assert.equal(await bytesOf(page, "Notes/Plan.md"), added);
+      assert.equal(await text("Notes/Plan.md"), added);
+      await ask("Something for today", "Add a task to today's daily note", "It is in today's note.");
+      let daily;
+      for (const path of await pathsOf(page)) if (path.endsWith(".md") && (await bytesOf(page, path))?.includes("Buy wax")) daily = path;
+      const once = await text(daily);
+      const twice = await ask("Something for today", "Add a task to today's daily note", "It is in today's note.");
+      assert.equal((await bytesOf(page, daily)).match(/Buy wax/g).length, 2);
+      await twice.getByRole("button", { name: "Undo" }).click();
+      await twice.getByText("Undone").waitFor();
+      assert.equal(await text(daily), once, "Undo takes out the task and nothing else");
       await ask("Set the status", "Edit Notes/Plan.md", "The status is set.");
       assert.match(await bytesOf(page, "Notes/Plan.md"), /\nstatus: active\n/);
       return "a person, a task added, done and reopened, a property";

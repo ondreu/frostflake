@@ -34,6 +34,7 @@ mod conventions;
 mod daily;
 mod digest;
 mod durable;
+mod edit_sessions;
 pub mod file_lock;
 pub mod folders;
 mod inbox;
@@ -54,6 +55,7 @@ mod objects;
 pub use object_transactions::{
     ObjectOperationReceipt, SchemaChangeFile, SchemaChangePlan, TypeChangePlan,
 };
+pub use pkm_retrieval::bulk::{BulkChange, BulkPlan, Selection};
 mod pinned;
 #[cfg(any(target_os = "linux", windows))]
 mod recovery;
@@ -175,6 +177,7 @@ pub const CRASH_POINTS: &[&str] = &[
     "folder_link_written",
     "object_journal_written",
     "object_file_written",
+    "object_copies_written",
     "object_receipt_written",
     "folder_case_staged",
     "folder_renamed",
@@ -604,6 +607,16 @@ impl From<EditError> for VaultError {
 pub struct EditReceipt {
     pub note: Note,
     pub recovery_id: Option<String>,
+    /// Where the save also wrote the object's `updated`, and by how much
+    /// that moved the text behind it.
+    stamp: Option<(usize, isize)>,
+}
+
+impl EditReceipt {
+    /// Where a byte of the text as the caller planned it is in the saved note.
+    pub fn saved_at(&self, byte: usize) -> usize {
+        edit_sessions::moved_by(self.stamp, byte)
+    }
 }
 
 /// A validated saved Hearth layout and its full-file revision.
@@ -635,6 +648,8 @@ pub struct Vault {
     tag_cache: Arc<tag_tree::TagCache>,
     /// Parsed notes by path under file stamps, shared by whole-vault scans.
     note_cache: Arc<note_cache::NoteParseCache>,
+    /// Which notes this app session has already marked as updated.
+    edit_sessions: Arc<edit_sessions::EditSessions>,
     /// The vault profile for typed creates; see [`Vault::set_profile`].
     profile: Arc<pkm_profile::Profile>,
     #[cfg(any(target_os = "linux", windows))]
@@ -670,6 +685,7 @@ impl Vault {
             sync_hashes: Arc::clone(&self.sync_hashes),
             tag_cache: Arc::clone(&self.tag_cache),
             note_cache: Arc::clone(&self.note_cache),
+            edit_sessions: Arc::clone(&self.edit_sessions),
             profile: Arc::clone(&self.profile),
             #[cfg(any(target_os = "linux", windows))]
             recovery: self
@@ -718,6 +734,7 @@ impl Vault {
             sync_hashes: Arc::default(),
             tag_cache: Arc::default(),
             note_cache: Arc::default(),
+            edit_sessions: Arc::default(),
             profile: Arc::new(typed::default_profile()),
             #[cfg(any(target_os = "linux", windows))]
             recovery: None,
@@ -1025,8 +1042,54 @@ impl Vault {
     }
 
     /// Like [`Vault::edit_note_with_receipt`], recording `reason` in the
-    /// audit log when one is configured.
+    /// audit log when one is configured. This is the user's edit, or an
+    /// agent's on their behalf: the first one of a session also writes the
+    /// object's `updated`, in the same write, so the returned note can hold
+    /// more than `replacement` says.
     pub fn edit_note_with_reason(
+        &self,
+        path: impl AsRef<Path>,
+        expected_revision: Revision,
+        range: Range<usize>,
+        replacement: &str,
+        reason: Option<&str>,
+    ) -> Result<EditReceipt, VaultError> {
+        let path = path.as_ref();
+        self.check_write(path)?;
+        let name = path.to_str().ok_or(VaultError::InvalidNotePath)?;
+        let stamped = self
+            .read_note(path)
+            .ok()
+            .filter(|current| current.revision() == expected_revision)
+            .and_then(|current| self.stamp_edit(name, current.source(), &range, replacement));
+        let (receipt, time) = match stamped {
+            Some(edit) => (
+                EditReceipt {
+                    stamp: Some(edit.moves),
+                    ..self.edit_note_as_given(
+                        path,
+                        expected_revision,
+                        edit.range,
+                        &edit.replacement,
+                        reason,
+                    )?
+                },
+                Some(edit.time),
+            ),
+            None => (
+                self.edit_note_as_given(path, expected_revision, range, replacement, reason)?,
+                None,
+            ),
+        };
+        if receipt.note.revision() != expected_revision {
+            self.edit_sessions.saved(name, time);
+        }
+        Ok(receipt)
+    }
+
+    /// Writes exactly these bytes: a change that is not the user's edit, such
+    /// as a version from another device.
+    pub(crate) fn edit_note_as_given(
         &self,
         path: impl AsRef<Path>,
         expected_revision: Revision,
@@ -1064,6 +1127,7 @@ impl Vault {
         let planned = current.apply_edit(expected_revision, range.clone(), replacement)?;
         if planned == current {
             return Ok(EditReceipt {
+                stamp: None,
                 note: planned,
                 recovery_id: None,
             });
@@ -1109,6 +1173,7 @@ impl Vault {
                 self.edit_note_with_reason(path, expected_revision, range, &replacement, reason)
             }
             None => Ok(EditReceipt {
+                stamp: None,
                 note: current,
                 recovery_id: None,
             }),
@@ -1145,6 +1210,7 @@ impl Vault {
             commit_note(staged, &directory, name, expected_revision)?;
         }
         Ok(EditReceipt {
+            stamp: None,
             note: edited,
             recovery_id: None,
         })

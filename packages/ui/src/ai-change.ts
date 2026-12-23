@@ -1,6 +1,7 @@
 // A proposed change: what the card shows, how it is written once the user
 // applies it, and how it is taken back. Every write goes through the
 // revision-checked host calls the app itself uses.
+import { undoPatches } from "./history.ts";
 import type { NoteHost } from "./host.ts";
 
 export type ChangePreview = { path: string; before: string; after: string };
@@ -83,12 +84,11 @@ export function patchChange(host: NoteHost, path: string, revision: string, sour
     async apply() {
       const current = await host.readNote(path);
       needs(current.revision === revision, `${path} changed since this was proposed; nothing was written.`);
-      const removed = new TextDecoder().decode(encoder.encode(source).slice(startByte, endByte));
       const saved = await host.editNote({ path, revision, patches: [{ startByte, endByte, replacement }] });
       return async () => {
         const now = await host.readNote(path);
         needs(now.revision === saved.revision, `${path} changed after the AI edit; undo it in the note's history instead.`);
-        await host.editNote({ path, revision: saved.revision, patches: [{ startByte, endByte: startByte + bytes(replacement), replacement: removed }] });
+        await host.editNote({ path, revision: saved.revision, patches: undoPatches(source, [{ startByte, endByte, replacement }], saved.source) });
       };
     },
   };

@@ -129,3 +129,22 @@ test("Artifact is a type of its own, and a rename keeps both endings", () => {
   assert.equal(moveTargetPath(path, "Old", "Worm"), "Old/Worm.artifact.html");
   assert.equal(moveTargetPath("A.md", "", "v1.artifact"), "v1.artifact.md");
 });
+
+test("Undo of an edit keeps the date the save wrote and takes back only its own words", async () => {
+  const before = "---\nupdated: 2026-01-01\n---\nCall Ada today.\nLast line.\n";
+  const { host, kept } = vault({ "Plan.md": before });
+  const plain = host.editNote.bind(host);
+  let first = true;
+  host.editNote = async (request) => {
+    const saved = await plain(request);
+    if (!first) return saved;
+    first = false;
+    kept.set("Plan.md", saved.source.replace("2026-01-01", "2026-12-23T10:00"));
+    return host.readNote("Plan.md");
+  };
+  let undo: (() => Promise<void>) | null = null;
+  await runTool(call("replace_in_note", { path: "Plan", find: "today", replace: "tomorrow morning" }), { host, mode: "confirm", approve: async (proposed) => { undo = await proposed.apply(); return { applied: true, path: "Plan.md" }; } });
+  assert.match(kept.get("Plan.md")!, /T10:00\n---\nCall Ada tomorrow morning\.\n/);
+  await undo!();
+  assert.equal(kept.get("Plan.md"), before.replace("2026-01-01", "2026-12-23T10:00"));
+});

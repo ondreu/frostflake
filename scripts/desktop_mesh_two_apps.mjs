@@ -291,7 +291,8 @@ try {
   const relayLine = "return document.querySelector('.relay-state p')?.textContent ?? ''";
   for (const window of [first, second]) {
     assert.equal(await window.run("return document.querySelectorAll('.outside-network input[type=radio]')[0].checked"), true, "off by default");
-    await window.run("document.querySelectorAll('.outside-network input[type=radio]')[1].click()");
+    // By its name: the choice before it is the project's relay, which a test must never use.
+    await window.run("[...document.querySelectorAll('.outside-network .sync-setup-choice')].find((choice) => choice.textContent.startsWith('Own relay')).querySelector('input').click()");
     // The device list above may grow just then and move the button away from
     // the click. Clicking again is harmless: the button goes with its step.
     for (let attempt = 1; ; attempt += 1) {

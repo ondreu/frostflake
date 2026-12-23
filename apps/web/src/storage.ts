@@ -3,7 +3,7 @@
 
 import type { Core, EditResult } from "./core.ts";
 import type { Patch } from "../../../packages/ui/src/units.ts";
-import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, journalFor, newVaultGeneration, sameValue } from "./folder-storage.ts";
+import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, isNotebookOperation, journalFor, newVaultGeneration, sameValue } from "./folder-storage.ts";
 import { retryBrowserCall } from "../../../packages/ui/src/explorer-model.ts";
 import type { FolderNode, FolderSession, FolderTransaction, FolderValue, FolderWrite } from "./folder-storage.ts";
 import { eachAtOnce, FILES_AT_ONCE, isBrowserSwapFile, isMissingFile, isStaleHandleError, readFileOrMissing, visibleFiles, visiblePaths } from "./note-open.ts";
@@ -314,11 +314,11 @@ export class OpfsStore implements NoteStore {
         if (!sameValue(await this.folderValue(change.path), change.before)) {
           throw new Error("The folder changed during the operation.");
         }
-        if (!/^(schema|type|file|task)-/.test(transaction.receipt.id) || !sameValue(change.before, change.after)) {
+        if (!isNotebookOperation(transaction.receipt.id) || !sameValue(change.before, change.after)) {
           await this.writeFolderValue(change.path, change.after);
         }
       }
-      if (/^(schema|type|file|task)-/.test(transaction.receipt.id)) {
+      if (isNotebookOperation(transaction.receipt.id)) {
         for (const change of writes) {
           if (!sameValue(await this.folderValue(change.path), change.after)) {
             throw new Error("A file changed during the notebook operation.");
@@ -580,7 +580,7 @@ export class IndexedDbStore implements NoteStore {
   private commitFolder(transaction: FolderWrite) {
     // All folder changes and the receipt commit as one IndexedDB transaction.
     return this.transaction<void>("readwrite", (store, done, fail) => {
-      const objectOperation = /^(schema|type|file|task)-/.test(transaction.receipt.id);
+      const objectOperation = isNotebookOperation(transaction.receipt.id);
       const commit = () => {
         for (const { path, before, after } of transaction.changes) {
           if (objectOperation && sameValue(before, after)) continue;

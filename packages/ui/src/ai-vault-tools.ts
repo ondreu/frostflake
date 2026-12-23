@@ -415,9 +415,7 @@ export async function proposeVaultWrite(call: ToolCall, { host, daily }: { host:
           return async () => {
             const now = await host.readNote(saved.path);
             needs(now.revision === saved.revision, `${saved.path} changed after the task was added; remove the task there.`);
-            const rest = new TextEncoder().encode(now.source).slice(saved.end_byte);
-            const eol = rest[0] === 13 && rest[1] === 10 ? 2 : rest[0] === 10 ? 1 : 0;
-            await host.editNote({ path: saved.path, revision: saved.revision, patches: [{ startByte: saved.start_byte, endByte: saved.end_byte + eol, replacement: "" }] });
+            await host.editNote({ path: saved.path, revision: saved.revision, patches: [{ startByte: saved.start_byte, endByte: saved.end_byte, replacement: "" }] });
           };
         } };
     }

@@ -5053,6 +5053,7 @@ dependencies = [
 name = "pkm-objects"
 version = "0.1.0"
 dependencies = [
+ "pkm-syntax",
  "pkm-template",
  "serde",
  "serde_json",

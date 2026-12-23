@@ -291,6 +291,7 @@ impl RecoveryStore {
         let proposed = base.apply_edit(expected, range, replacement)?;
         if proposed == base {
             return Ok(EditReceipt {
+                stamp: None,
                 note: proposed,
                 recovery_id: None,
             });
@@ -312,6 +313,7 @@ impl RecoveryStore {
         crate::crash_point("recovery_prepared");
         let id = self.apply(vault, prepared, &directory, name)?;
         Ok(EditReceipt {
+            stamp: None,
             note: proposed,
             recovery_id: Some(id),
         })

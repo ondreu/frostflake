@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import "./type-editor.css";
 import { isBlank, toneOf, type ValueKind } from "./base-model.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { Value, ValueEditor } from "./base-values";
+import { DATE_KEYS, missingDates, undated, type Moves } from "./bulk-model.ts";
 import type { Json, NoteHost, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor, TYPE_ICONS } from "./icons";
@@ -16,6 +17,10 @@ import {
 } from "./object-props.ts";
 import { DEFAULT_FILE_NAME, pluralOf } from "./objects-model";
 import { applyChanges, typeUsage, updateType, type Usage } from "./type-changes.ts";
+
+const AddDates = lazy(() => import("./bulk-change").then((module) => ({ default: module.AddDates })));
+const SplitType = lazy(() => import("./bulk-change").then((module) => ({ default: module.SplitType })));
+const MergeTypes = lazy(() => import("./bulk-change").then((module) => ({ default: module.MergeTypes })));
 
 // Editing a type of object: its name, icon, properties and templates. The
 // overview, an object's page and Settings all open the same panel. A change
@@ -144,6 +149,16 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
     if (refused) { setProblem(refused); setBusy(false); }
   }
 
+  // A date the app keeps has no kind, options or first value to set.
+  if (property?.auto) return <div className="bv-form type-form" data-auto-property={property.key}>
+    <p>{property.key === "created" ? t("objects.autoCreated", "Frostflake writes this once, when you make a new {type}.", { type: typeWord(type) })
+      : t("objects.autoUpdated", "Frostflake writes this when you, or AI for you, edit a {type}: once per sitting, with the edit itself.", { type: typeWord(type) })}</p>
+    <div className="type-foot">
+      {onMove && <>
+        <button type="button" className="icobtn type-up" disabled={index <= 0} aria-label={t("objects.moveUp", "Move up")} title={t("objects.moveUp", "Move up")} onClick={() => onMove(type.properties[index - 1].key)}><Icon name="chevron" /></button>
+        <button type="button" className="icobtn type-down" disabled={index >= type.properties.length - 1} aria-label={t("objects.moveDown", "Move down")} title={t("objects.moveDown", "Move down")} onClick={() => onMove(type.properties[index + 2]?.key ?? null)}><Icon name="chevron" /></button></>}
+      {onRemove && <button type="button" className="ghost type-remove" data-autofocus data-property-remove onClick={onRemove}><Icon name="trash" />{t("objects.removeFrom", "Remove from {types}…", { types: pluralWord(type) })}</button>}</div></div>;
+
   return <form className="bv-form type-form" onSubmit={(event) => { event.preventDefault(); if (!busy) void save(); }}>
     <label>{t("objects.propertyName", "Name")}
       <input autoFocus={!property} data-autofocus value={draft.label} disabled={busy} data-property-name placeholder={t("objects.propertyExample", "For example Genre")}
@@ -257,21 +272,23 @@ export function PropertyWindow({ host, types, type, propertyKey: key, at, onClos
 }
 
 /** Everything about one type, in one place. */
-export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onRenamed, onRemoved, onOpen }: {
+export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onRenamed, onRemoved, onMoved, onOpen }: {
   host: NoteHost; types: readonly ObjectType[]; type: ObjectType; canWrite: boolean; refresh: number;
   /** Something about the type changed: read it again. */
   onChanged: () => void;
   /** Runs before the panel reads the type again: its overview has moved. */
   onRenamed?: (from: string, to: string) => void | Promise<void>;
   onRemoved?: (said: Said) => void;
-  /** Opens a template. */
+  /** Objects are at other paths, before anything is read again. */
+  onMoved?: (moves: Moves) => void;
+  /** Opens a template, or the overview of the type this one became. */
   onOpen: (path: string) => void;
 }) {
   const [said, setSaid] = useState<Said | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<{ key: string | null; at: Box } | null>(null);
-  const [asking, setAsking] = useState<"template" | "remove" | null>(null);
+  const [asking, setAsking] = useState<"template" | "remove" | "dates" | "split" | "merge" | null>(null);
   const [name, setName] = useState(type.name);
   const [plural, setPlural] = useState(typePlural(type));
   const [pattern, setPattern] = useState(type.file_name);
@@ -279,6 +296,7 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
   const mobile = useIsMobile();
   const usage = useUsage(host, type, refresh + version);
   const usable = canWrite && !!host.previewSchemaChange && !!host.applySchemaChange;
+  const bulk = usable && !!host.previewBulkChange && type.name !== "File" && type.name !== "Inbox item";
   useEffect(() => { setName(type.name); setPlural(typePlural(type)); setPattern(type.file_name); }, [type.name, type.plural, type.file_name]);
   useEffect(() => { setProblem(""); setEditing(null); }, [type.name]);
   const changed = useCallback((next: Said) => { setEditing(null); setSaid(next); setVersion((count) => count + 1); onChanged(); }, [onChanged]);
@@ -346,6 +364,8 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
     {type.properties.length === 0 && <p className="bv-faint">{t("objects.noProperties", "No properties yet.")}</p>}
     {usable && <button type="button" className="ghost type-add" data-add-property disabled={busy} onClick={(event) => setEditing({ key: null, at: boxOf(event.currentTarget) })}><Icon name="plus" />{t("objects.addProperty", "Add a property")}</button>}
 
+    {bulk && missingDates(type).length > 0 && <button type="button" className="ghost type-add" data-add-dates disabled={busy} onClick={() => setAsking("dates")}><Icon name="calendar" />{t("bulk.datesOpen", "Add dates kept by Frostflake…")}</button>}
+
     <h3>{t("objects.templates", "Templates")}</h3>
     <ul className="type-rows">
       {templates.map((path, index) => <li key={path}><button type="button" data-template={path} onClick={() => onOpen(path)}><Icon name="file" /><span>{objectName(path)}</span>
@@ -360,6 +380,8 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
         <p className="bv-faint">{t("objects.patternHint", "{title} is the name you type, {date} is today.", { title: "{{title}}", date: "{{date}}" })}</p>
         {pattern.trim() !== type.file_name && <button type="submit" className="secondary" disabled={busy}>{t("common.save", "Save")}</button>}
       </form>}
+      {bulk && total > 1 && <button type="button" className="ghost type-add" data-split-type disabled={busy} onClick={() => setAsking("split")}><Icon name="copy" />{t("bulk.splitOpen", "Split into two types…")}</button>}
+      {bulk && types.length > 1 && <button type="button" className="ghost type-add" data-merge-type disabled={busy} onClick={() => setAsking("merge")}><Icon name="link" />{t("bulk.mergeOpen", "Merge into another type…")}</button>}
       <button type="button" className="ghost type-remove" data-remove-type disabled={busy} onClick={() => setAsking("remove")}><Icon name="trash" />{t("objects.removeType", "Remove this type…")}</button>
     </details>}
     {!usable && <p className="bv-faint" role="status">{t("objects.readOnly", "This vault is open read-only.")}</p>}
@@ -372,6 +394,11 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
         try { const path = await host.createTypeTemplate!(type.name, title); setAsking(null); onChanged(); onOpen(path); return ""; }
         catch (failure) { return operationProblem(failure, t); }
       }} />}
+    <Suspense fallback={null}>
+      {asking === "dates" && <AddDates host={host} types={types} only={type} onClose={() => setAsking(null)} onDone={(next) => { setAsking(null); changed(next); }} />}
+      {asking === "split" && <SplitType host={host} type={type} onMoved={onMoved} onClose={() => setAsking(null)} onDone={(next) => { setAsking(null); changed(next); }} />}
+      {asking === "merge" && <MergeTypes host={host} types={types} type={type} onMoved={onMoved} onClose={() => setAsking(null)} onDone={(next, into) => { setAsking(null); onChanged(); (onRemoved ?? changed)(next); onOpen(into.base); }} />}
+    </Suspense>
     {asking === "remove" && <RemoveType host={host} type={type} total={total} onClose={() => setAsking(null)} onRemoved={(next) => { setAsking(null); onChanged(); onRemoved?.(next); }} />}
   </section>;
 }
@@ -419,6 +446,7 @@ export function NewType({ host, types, onClose, onCreated }: { host: NoteHost; t
   const mobile = useIsMobile();
   const [name, setName] = useState("");
   const [icon, setIcon] = useState<string>(() => TYPE_ICONS.find((item) => !types.some((type) => iconFor(type.icon) === item)) ?? "star");
+  const [dates, setDates] = useState<string[]>([...DATE_KEYS]);
   const [drafts, setDrafts] = useState<(PropertyDraft & { id: number; text: string })[]>([]);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -443,7 +471,7 @@ export function NewType({ host, types, onClose, onCreated }: { host: NoteHost; t
         const { action: _action, ...property } = propertyChanges(null, { ...draft, options })[0] as Extract<SchemaChange, { action: "add" }>;
         return property;
       });
-      await host.createObjectType!({ name: wanted, plural: pluralOf(wanted), icon, properties });
+      await host.createObjectType!({ name: wanted, plural: pluralOf(wanted), icon, properties, dates });
       onCreated(wanted);
     } catch (failure) { setProblem(operationProblem(failure, t)); setBusy(false); }
   }
@@ -460,6 +488,8 @@ export function NewType({ host, types, onClose, onCreated }: { host: NoteHost; t
         <button type="button" className="icobtn" aria-label={t("objects.remove", "Remove")} disabled={busy} onClick={() => setDrafts(drafts.filter((item) => item.id !== draft.id))}><Icon name="x" /></button>
         {draft.look === "choice" && <input className="type-new-options" value={draft.text} disabled={busy} aria-label={t("objects.options", "Options")} placeholder={t("objects.optionsHint", "Options, with commas between them")} onChange={(event) => change(draft.id, { text: event.currentTarget.value })} />}
       </li>)}</ul>
+      {dates.length > 0 && <ul className="type-rows type-dates">{dates.map((key) => <li key={key} data-new-date={key}><Icon name="calendar" /><span>{propertyLabel(key)}</span><small>{t("objects.autoDate", "Filled in for you")}</small>
+        <button type="button" className="icobtn" aria-label={t("bulk.dateRemove", "Leave out {name}", { name: propertyLabel(key) })} disabled={busy} onClick={() => setDates(dates.filter((item) => item !== key))}><Icon name="x" /></button></li>)}</ul>}
       <button type="button" className="ghost type-add" disabled={busy} onClick={() => setDrafts([...drafts, { ...draftOf(null, types), id: next.current++, text: "" }])}><Icon name="plus" />{t("objects.addProperty", "Add a property")}</button>
       {problem && <p className="bv-problem" role="alert">{problem}</p>}
       <div className="type-foot"><span className="grow" /><button type="button" className="ghost" disabled={busy} onClick={onClose}>{t("common.cancel", "Cancel")}</button>
@@ -469,10 +499,12 @@ export function NewType({ host, types, onClose, onCreated }: { host: NoteHost; t
 }
 
 /** Settings → Objects of an object notebook: every type, and the same panel for the one picked. */
-export function TypeSettings({ host, types, canWrite, refresh, onChanged, onOpen }: {
-  host: NoteHost; types: readonly ObjectType[]; canWrite: boolean; refresh: number; onChanged: () => void; onOpen: (path: string) => void;
+export function TypeSettings({ host, types, canWrite, refresh, onChanged, onMoved, onOpen }: {
+  host: NoteHost; types: readonly ObjectType[]; canWrite: boolean; refresh: number; onChanged: () => void; onMoved?: (moves: Moves) => void; onOpen: (path: string) => void;
 }) {
   const [picked, setPicked] = useState<string | null>(null);
+  const [dating, setDating] = useState(false);
+  const datable = types.filter((item) => item.name !== "File" && item.name !== "Inbox item");
   const [adding, setAdding] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   const type = types.find((item) => item.name === picked);
@@ -480,11 +512,13 @@ export function TypeSettings({ host, types, canWrite, refresh, onChanged, onOpen
     <p className="instruction">{t("objects.typesIntro", "A type says what you keep: a person, a book, a recipe. All objects of a type have the same properties.")}</p>
     {!type && <><div className="bv-menu">{types.map((item) => <MenuItem key={item.name} icon={iconFor(item.icon)} label={item.name}
       detail={item.properties.length === 1 ? t("objects.oneProperty", "1 property") : t("objects.propertyCount", "{count} properties", { count: item.properties.length })} onClick={() => { setSaid(null); setPicked(item.name); }} />)}</div>
-      {canWrite && host.createObjectType && <button type="button" className="ghost type-add" data-add-type onClick={() => setAdding(true)}><Icon name="plus" />{t("objects.newTypeTitle", "New type")}</button>}</>}
+      {canWrite && host.createObjectType && <button type="button" className="ghost type-add" data-add-type onClick={() => setAdding(true)}><Icon name="plus" />{t("objects.newTypeTitle", "New type")}</button>}
+      {canWrite && host.previewBulkChange && undated(datable).length > 0 && <button type="button" className="ghost type-add" data-add-dates onClick={() => setDating(true)}><Icon name="calendar" />{t("bulk.datesOpenAll", "Add dates to the types you have…")}</button>}</>}
     {type && <><button type="button" className="ghost type-back" onClick={() => setPicked(null)}><Icon name="chevron" className="back-icon" />{t("objects.allTypes", "All types")}</button>
-      <TypePanel key="panel" host={host} types={types} type={type} canWrite={canWrite} refresh={refresh} onChanged={onChanged} onOpen={onOpen}
+      <TypePanel key="panel" host={host} types={types} type={type} canWrite={canWrite} refresh={refresh} onChanged={onChanged} onMoved={onMoved} onOpen={onOpen}
         onRenamed={(_from, to) => { setPicked(to); }} onRemoved={(next) => { setPicked(null); setSaid(next); }} /></>}
     {said && <Toast said={said} onClose={() => setSaid(null)} onUndone={(next) => { setSaid(next); onChanged(); }} />}
+    {dating && <Suspense fallback={null}><AddDates host={host} types={datable} onClose={() => setDating(false)} onDone={(next) => { setDating(false); setSaid(next); onChanged(); }} /></Suspense>}
     {adding && <NewType host={host} types={types} onClose={() => setAdding(false)} onCreated={(name) => { setAdding(false); setPicked(name); onChanged(); }} />}
   </div>;
 }

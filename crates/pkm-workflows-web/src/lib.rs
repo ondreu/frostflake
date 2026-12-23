@@ -521,9 +521,10 @@ pub fn detect_conventions(request: &[u8]) -> (i32, String) {
 /// Shared pure notebook operations for the browser vault host.
 pub fn notebook(request: &[u8]) -> (i32, String) {
     use pkm_objects::{
+        dates,
         notebook::{NotebookKind, file_wrapper, object_capture},
         schema::{
-            SchemaChange, TypeChangeMode, plan_base_schema_edit, plan_link_retarget,
+            ByteSplice, SchemaChange, TypeChangeMode, plan_base_schema_edit, plan_link_retarget,
             plan_schema_edit, plan_template_schema_edit, plan_type_frontmatter,
             property_kind_registry_word, set_property_type_text,
         },
@@ -582,6 +583,88 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
         Capture {
             source: String,
         },
+        /// The patches of an edit with the object's `updated` among them, for
+        /// the first save of an editing session; `null` when it has none.
+        Stamp {
+            path: String,
+            source: String,
+            patches: Vec<ByteSplice>,
+            /// The time this session wrote before, when it did.
+            stamped: Option<String>,
+            #[serde(flatten)]
+            dates: Dates,
+        },
+        /// A change to many objects, planned on the whole notebook.
+        Bulk {
+            vault: Box<pkm_retrieval::bulk::BulkVault>,
+            change: Box<pkm_retrieval::bulk::BulkChange>,
+        },
+        /// A note being made, with the dates its type keeps.
+        Fill {
+            source: String,
+            #[serde(flatten)]
+            dates: Dates,
+        },
+    }
+
+    #[derive(Deserialize)]
+    struct Dates {
+        /// The notes directly in the templates folder.
+        templates: Vec<(String, String)>,
+        /// The text of the vault-wide property registry.
+        registry: Option<String>,
+        now: String,
+    }
+
+    impl Dates {
+        fn kind_of(&self, source: &str) -> Option<pkm_objects::ObjectType> {
+            let name = dates::type_of(source)?;
+            let registry: Value = self
+                .registry
+                .as_deref()
+                .and_then(|text| serde_json::from_str(text).ok())
+                .unwrap_or_default();
+            self.templates.iter().find_map(|(path, template)| {
+                dates::dated_type(path, template, &name, |key| {
+                    registry.get(key)?.as_str().map(str::to_owned)
+                })
+            })
+        }
+    }
+
+    fn stamp(
+        path: &str,
+        source: &str,
+        mut patches: Vec<ByteSplice>,
+        stamped: Option<String>,
+        request: &Dates,
+    ) -> Option<Value> {
+        patches.sort_by_key(|patch| (patch.start_byte, patch.end_byte));
+        let fits = patches
+            .iter()
+            .all(|patch| source.get(patch.start_byte..patch.end_byte).is_some())
+            && patches
+                .windows(2)
+                .all(|pair| pair[0].end_byte <= pair[1].start_byte);
+        let template = request.templates.iter().any(|(known, _)| known == path);
+        if !fits
+            || (template && dates::is_template(source))
+            || stamped.is_some_and(|time| dates::still_stamped(source, &time))
+        {
+            return None;
+        }
+        let after = dates::apply(source, &patches);
+        let kind = request.kind_of(&after)?;
+        if after == source || !dates::keeps(&kind, dates::UPDATED) {
+            return None;
+        }
+        let splice = dates::plan_updated(source, &after, &request.now)?;
+        let by = splice.replacement.len() as i64 - (splice.end_byte - splice.start_byte) as i64;
+        Some(json!({
+            "at": splice.end_byte,
+            "by": by,
+            "patches": dates::with_splice(source, &patches, splice),
+        }))
     }
 
     fn result(request: Request) -> Result<Value, &'static str> {
@@ -637,6 +720,21 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
                 json!(file_wrapper(&path).ok_or("invalid_attachment_name")?)
             }
             Request::Capture { source } => json!(object_capture(&source)),
+            Request::Stamp {
+                path,
+                source,
+                patches,
+                stamped,
+                dates,
+            } => json!(stamp(&path, &source, patches, stamped, &dates)),
+            Request::Bulk { vault, change } => match pkm_retrieval::bulk::plan(&vault, &change) {
+                Ok(plan) => json!({ "plan": plan }),
+                Err(refused) => json!({ "refused": refused }),
+            },
+            Request::Fill { source, dates } => json!(match dates.kind_of(&source) {
+                Some(kind) => dates::fill_new(&source, &kind, &dates.now),
+                None => source,
+            }),
         })
     }
 
