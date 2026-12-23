@@ -286,14 +286,18 @@ export class CellWriter {
     });
   }
 
-  /** Writes several cells as one change; `rows` is what the table held when they were chosen. */
-  cells(all: { at: Position; value: string }[], rows: Rows, mark = this.mark()): Promise<void> {
-    if (all.length === 1) return this.write(all[0].at, cellOf(rows, all[0].at), all[0].value, mark);
-    if (!all.length) return Promise.resolve();
+  /** Writes several cells as one change, and says whether it was saved; `rows` is what the table held when they were chosen. */
+  async cells(all: { at: Position; value: string }[], rows: Rows, mark = this.mark()): Promise<boolean> {
+    if (!all.length) return false;
+    if (all.length === 1) {
+      await this.write(all[0].at, cellOf(rows, all[0].at), all[0].value, mark);
+      return !this.problems.has(key(all[0].at));
+    }
+    let done = false;
     const waits = all.map((one) => ({ ...one }));
     this.waiting.push(...waits);
     this.view.show((now) => waits.reduce((next, { at, value }) => put(next, at, value), now));
-    return this.enqueue(async () => {
+    await this.enqueue(async () => {
       try {
         for (const { before, after } of mark.steps.slice(mark.from)) {
           const [old, now] = [await readRows(this.host, before), await readRows(this.host, after)];
@@ -311,11 +315,13 @@ export class CellWriter {
         this.known.add(place.note.revision);
         this.view.unsaved([...this.problems.values()]);
         this.view.saved(place, true);
+        done = true;
       } catch (error) {
         this.waiting = this.waiting.filter((wait) => !waits.includes(wait));
         await this.failed({ ...all[0], error, undo: false, count: all.length });
       }
     });
+    return done;
   }
 
   private record(change: Done) {

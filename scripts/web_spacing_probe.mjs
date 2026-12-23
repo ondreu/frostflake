@@ -4,6 +4,7 @@
 // that an icon stands on the line of its text.
 //
 //   node scripts/web_spacing_probe.mjs [--shots DIR] [--only desktop,phone-files,surfaces] [--measure]
+import { exampleNotebook } from "./example_notes.mjs";
 import { choosePhoneHome, homeMenu, openCreate, openScreen, toDock } from "./web_phone.mjs";
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
@@ -190,13 +191,12 @@ async function run({ device, width, height, part }) {
     }
     await page.goto(`${origin}/?store=opfs`);
     await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 30_000 });
-    await page.evaluate(async ([all, seeded]) => {
+    await page.evaluate(async ([all, plan]) => {
       const encoder = new TextEncoder();
-      const plan = seeded ? await window.pkmSpike.core.seedPlan("2026-12-22", true, true) : [];
       for (const file of plan) await window.pkmSpike.store.put(file.path, encoder.encode(file.source));
       for (const [path, text] of Object.entries(all)) await window.pkmSpike.store.put(path, encoder.encode(text));
     }, [{ ...files, [`Daily/${today}.md`]: `# ${today}\n\nMorning walk.\n`,
-      ...part === "wide" || part === "surfaces" ? { "Wide.md": wideNote, "Board.canvas": board } : {} }, part === "objects"]);
+      ...part === "wide" || part === "surfaces" ? { "Wide.md": wideNote, "Board.canvas": board } : {} }, part === "objects" ? await exampleNotebook(page, "2026-12-22") : []]);
     await start();
     if (part === "wide") {
       await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.startsWith("pkm-line-mode:")) localStorage.setItem(key, "full"); });

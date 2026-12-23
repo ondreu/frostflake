@@ -49,7 +49,7 @@ export interface VaultHost {
   setDefaultFolder?(folder: string): Promise<void>;
   /** Creates a vault in `folder` (missing or empty; the name without a picker) and opens it. */
   createVault(folder: string, name: string,
-    options?: { intent: VaultIntent; starterContent: boolean; style?: NotebookStyle }): Promise<void>;
+    options?: { intent: VaultIntent; style?: NotebookStyle; /** With the pages of the guide and its example files. */ guide?: boolean }): Promise<void>;
   /** Copies an explicitly selected Hearth card into another known app vault. */
   copyHearthArtifact?(cardId: string, targetId: string, fileName: string): Promise<void>;
   /** Opens a known vault, or any other folder read-only. */
@@ -80,14 +80,17 @@ const NOTEBOOK_STYLES: ChoiceCard<NotebookStyle>[] = [
   { value: "folders", icon: "folder", label: WELCOME_COPY.ownWay, detail: WELCOME_COPY.ownWayDescription },
 ];
 
-function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; intent: VaultIntent; onCancel: () => void; onDone: () => void }) {
+function CreateVault({ host, intent, guide, onCancel, onDone }: {
+  host: VaultHost; intent: VaultIntent; onCancel: () => void; onDone: () => void;
+  /** The Guide could not be made by itself: where it goes and what it is called are asked, with the reason. */
+  guide?: { problem: string };
+}) {
   const joining = intent === "join";
   const [parent, setParent] = useState<string | null>(null);
   const [defaultFolder, setDefaultFolder] = useState<string | null>(null);
-  const [name, setName] = useState(t("welcome.defaultName", "Notes"));
-  const [starterContent, setStarterContent] = useState(true);
+  const [name, setName] = useState(guide ? WELCOME_COPY.guide : t("welcome.defaultName", "Notes"));
   const [style, setStyle] = useState<NotebookStyle>("objects");
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(guide?.problem ?? "");
   const [working, setWorking] = useState(false);
 
   useEffect(() => {
@@ -118,7 +121,7 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
     setMessage("");
     host.onProgress?.("creating");
     try {
-      await host.createVault(folder, name.trim(), { intent, style, starterContent: !joining && style === "objects" && starterContent });
+      await host.createVault(folder, name.trim(), guide ? { intent, style: "objects", guide: true } : { intent, style });
       onDone();
     } catch (error) {
       host.onProgress?.("error");
@@ -132,7 +135,7 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
       <button type="button" className="ghost welcome-back" onClick={onCancel} disabled={working}>
         <Icon name="chevron" />{t("common.back", "Back")}
       </button>
-      <h2 id="create-heading">{joining ? joinLabel : createLabel}</h2>
+      <h2 id="create-heading">{joining ? joinLabel : guide ? WELCOME_COPY.guide : createLabel}</h2>
       <label>
         {t("welcome.vaultName", "Name")}
         <input value={name} autoFocus onChange={(event) => setName(event.target.value)} required />
@@ -147,16 +150,12 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
           {defaultFolder && !folder && <output className="welcome-default">{defaultFolder}</output>}
         </div>
       ) : null}
-      {!joining && <ChoiceCards legend={t("welcome.style", "How do you want to keep your notes?")} name="notebook-style"
+      {!joining && !guide && <ChoiceCards legend={t("welcome.style", "How do you want to keep your notes?")} name="notebook-style"
         value={style} onChange={setStyle} disabled={working} options={NOTEBOOK_STYLES} />}
-      {!joining && style === "objects" && <label className="welcome-starter">
-        <input type="checkbox" checked={starterContent} disabled={working} onChange={(event) => setStarterContent(event.currentTarget.checked)} />
-        {t("welcome.includeStarterContent", "Include starter notes for your notebook")}
-      </label>}
       {message && <p role="alert">{message}</p>}
       <div className="welcome-actions">
         <button type="submit" className="primary" disabled={!folder || working}>
-          {joining ? t("welcome.createLocalCopy", "Create local copy") : t("welcome.createSubmit", "Create notebook")}
+          {joining ? t("welcome.createLocalCopy", "Create local copy") : guide ? t("welcome.createGuide", "Create the guide") : t("welcome.createSubmit", "Create notebook")}
         </button>
       </div>
     </form>
@@ -187,6 +186,8 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   const [vaults, setVaults] = useState<KnownVault[] | null>(null);
   const [intent, setIntent] = useState<VaultIntent | null>(null);
   const [importing, setImporting] = useState(false);
+  /** Why the Guide could not be made without asking. */
+  const [guideAsks, setGuideAsks] = useState<{ problem: string } | null>(null);
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
   const [deleting, setDeleting] = useState<KnownVault | null>(null);
@@ -205,6 +206,25 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
       onOpened();
     } catch (error) {
       setMessage(errorMessage(error));
+      setWorking(false);
+    }
+  }
+
+  /** Opens the Guide, or makes it first; it needs no form while there is a place for it. */
+  async function openGuide() {
+    const there = vaults?.find((vault) => vault.name === WELCOME_COPY.guide && vault.writable);
+    if (there) { await open(there.location); return; }
+    setWorking(true);
+    setMessage("");
+    try {
+      const folder = host.pickFolder ? await host.defaultFolder?.() ?? null : "";
+      if (folder === null) { setGuideAsks({ problem: "" }); setWorking(false); return; }
+      host.onProgress?.("creating");
+      await host.createVault(folder ? host.join(folder, WELCOME_COPY.guide) : WELCOME_COPY.guide, WELCOME_COPY.guide, { intent: "create", style: "objects", guide: true });
+      onOpened("create");
+    } catch (error) {
+      host.onProgress?.("error");
+      setGuideAsks({ problem: errorMessage(error) });
       setWorking(false);
     }
   }
@@ -251,10 +271,11 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
         {importing ? <ImportWizard host={getImportHost()} onClose={() => {
           setImporting(false);
           requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
-        }} onDone={() => onOpened()} /> : intent ? <CreateVault host={host} intent={intent} onCancel={() => {
+        }} onDone={() => onOpened()} /> : intent || guideAsks ? <CreateVault host={host} intent={intent ?? "create"} guide={guideAsks ?? undefined} onCancel={() => {
           setIntent(null);
+          setGuideAsks(null);
           requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
-        }} onDone={() => onOpened(intent)} /> : <div className="welcome-home">
+        }} onDone={() => onOpened(intent ?? "create")} /> : <div className="welcome-home">
           <div className="welcome-choices">
             <WelcomeChoice icon="plus" label={createLabel} description={WELCOME_COPY.newNotebookDescription}
               primary disabled={working} onClick={() => setIntent("create")} />
@@ -262,6 +283,8 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
               description={host.openExternalFolder || host.pickFolder ? WELCOME_COPY.openDescription
                 : t("welcome.folderUnavailable", host.folderUnavailableReason?.() ?? "Local folders are unavailable in this app")}
               disabled={working || !(host.openExternalFolder || host.pickFolder)} onClick={() => void openOther()} />
+            <WelcomeChoice icon="book" label={WELCOME_COPY.guide} description={WELCOME_COPY.guideDescription}
+              disabled={working || vaults === null} onClick={() => void openGuide()} />
           </div>
           <div className="welcome-tools">
             <button type="button" className="ghost" disabled={working} onClick={() => setIntent("join")}>{joinLabel}</button>

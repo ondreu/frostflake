@@ -7,8 +7,11 @@ import { MermaidDiagram } from "./mermaid-view";
 import type { MermaidParts } from "./mermaid-editor";
 import { ArtefactFrame } from "./artefact-view";
 import { ArtifactView } from "./artifact-view";
+import type { UndoStep } from "./base-write.ts";
 import { BaseView, type BaseTarget } from "./bases";
+import { useCellSelection } from "./cell-selection";
 import { nextInNoteCell } from "./grid";
+import { GRID_MAX_COLUMNS, GRID_MAX_ROWS } from "./grid-growth";
 import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { ConvertTableDialog } from "./grid-dialog";
 import { EdgeAdd, LineHandle, lineItems, TableDock, useLineDrag, type Line } from "./table-parts";
@@ -59,7 +62,7 @@ export type PartsContext = {
   /** Follows a wikilink (Preview's `follow`). */
   follow: (target: string) => void;
   openPath: (path: string, anchor?: Anchor) => void;
-  editBaseProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
+  editBaseProperty?: (path: string, edit: PropertyEdit) => Promise<UndoStep | null>;
   taskRefresh?: number;
   /** Changes when files changed elsewhere, so an embedded base reads them again; left out where it is shown once. */
   refresh?: number;
@@ -841,10 +844,14 @@ export type OpenCell = {
  * including FullScreenTable). The cell being edited is local state of this component.
  * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
  */
-export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, embedPlace = null, cellEditor }: {
+export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, onCells, undo, redo, embedPlace = null, cellEditor }: {
   unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
   onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   onPlanEdit?: (unit: Unit, edit: TableEdit) => void;
+  /** Writes several cells as one change, and says whether they were saved. */
+  onCells?: (unit: Unit, cells: { row: number; column: number; before: string; value: string }[]) => Promise<boolean>;
+  undo?: () => void;
+  redo?: () => void;
   /** What may be done with an embed in a cell, by its bytes in the note. */
   embedPlace?: EmbedPlace | null;
   /** Draws the cell being edited, in the cell's own place. */
@@ -865,6 +872,12 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
     if (next) cellToken.current += 1;
     setCellState(next);
   };
+
+  const stored = useMemo(() => unit.cells.map((line) => line.map((item) => text(item.start, item.end))), [unit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const picked = useCellSelection({ rows: stored, columns: unit.cells[0]?.length ?? 0, canWrite: canWrite && !!onCells,
+    room: { rows: GRID_MAX_ROWS, columns: GRID_MAX_COLUMNS },
+    write: (cells) => onCells!(unit, cells.map(({ at, value }) => ({ ...at, value, before: stored[at.row]?.[at.column] ?? "" }))),
+    open: ({ row, column }) => setCell({ start: unit.start, row, column }), undo, redo });
 
   /** A table cell: shown formatted, edited in place on click, Enter, or F2. */
   function tableCell(unit: Unit, row: number, column: number, cellData: Cell, width: number, align?: "center" | "right", handle?: ReactNode) {
@@ -897,8 +910,8 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
     }
     const marked = (menu?.row === row || menu?.column === column) && !(menu.row !== undefined && menu.column !== undefined);
     return (
-      <Tag key={column} style={{ textAlign: align }} data-cell={`${row}:${column}`} data-marked={marked ? "" : undefined} data-drop={drag.target(row, column, unit.cells.length, width)}
-        tabIndex={editableCell ? 0 : undefined} aria-label={editableCell ? `Edit ${name}` : undefined}
+      <Tag key={column} style={{ textAlign: align }} {...picked.cell({ row, column })} data-cell={`${row}:${column}`} data-marked={marked ? "" : undefined} data-drop={drag.target(row, column, unit.cells.length, width)}
+        tabIndex={editableCell ? 0 : -1} aria-label={editableCell ? `Edit ${name}` : undefined}
         onClick={editableCell ? (event) => {
           if ((event.target as HTMLElement).closest("a, button, summary, details")) return;
           event.stopPropagation();
@@ -926,6 +939,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
           event.preventDefault(); event.stopPropagation(); setMenu({ row, column, at: pointBox(event.clientX, event.clientY) }); } : undefined}>
         {handle}
         <EmbedPlaceContext.Provider value={embedPlace}><InlineView nodes={cellInline(cellData.inline)} ctx={ctx} /></EmbedPlaceContext.Provider>
+        {picked.grip({ row, column })}
       </Tag>
     );
   }
@@ -980,7 +994,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
         onFile={ctx.host.importAttachment ? () => void convertTable(convert, "file") : undefined} />}
       <div className="table-body" data-adding={withHandles ? "" : undefined}>
         <div className="u-table">
-          <table>
+          <table {...picked.table}>
             <thead><tr>
               {head.map((cell, i) => tableCell(unit, 0, i, cell, head.length, align[i], withHandles ? handle("column", i) : undefined))}
             </tr></thead>
@@ -996,7 +1010,9 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
         {withHandles && <EdgeAdd row={plan({ op: "insert_row", row: rows.length })} column={plan({ op: "insert_column", column: head.length })} />}
       </div>
       {menu && <PopMenu at={menu.at} label={t("grid.actions", "Cell actions")} onClose={() => setMenu(null)}
-        items={lineItems(menu, { rows: rows.length, columns: head.length }, plan, unit.aligns[menu.column ?? 0] ?? "none")} />}
+        items={[...(menu.row !== undefined && menu.column !== undefined ? [...picked.items({ row: menu.row, column: menu.column }), "-" as const] : []),
+          ...lineItems(menu, { rows: rows.length, columns: head.length }, plan, unit.aligns[menu.column ?? 0] ?? "none")]} />}
+      {picked.bar}
       {withHandles && cell && <TableDock onRow={(at) => setMenu({ row: cell.row, at })} onColumn={(at) => setMenu({ column: cell.column, at })}
         onGrid={openGrid} onFormula={() => setConvert(unit)} />}
     </div>

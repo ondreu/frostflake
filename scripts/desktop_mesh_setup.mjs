@@ -297,8 +297,8 @@ try {
   const desktopFiles = await files(vault);
   const laptopFiles = await files(laptop.vault);
   assert.deepEqual(laptopFiles, desktopFiles);
-  // Check the typed starter note's path as well as both probe-created notes.
-  for (const path of ["Inbox.md", "Projects/Pump.md", "Notes/Start here.md"]) {
+  // Check a type's own template as well as both probe-created notes.
+  for (const path of ["Inbox.md", "Projects/Pump.md", "Templates/Note.md"]) {
     assert.ok(Object.hasOwn(desktopFiles, path), `${path} exists on the desktop`);
     assert.equal(laptopFiles[path], desktopFiles[path], `${path} reached the laptop byte for byte`);
   }

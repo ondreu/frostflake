@@ -63,6 +63,7 @@ import { keyboardHeight } from "./phone-insets";
 import { softEnter } from "./soft-enter";
 import { useDailySettings } from "./ai-daily";
 import { UndoStack, applyPatches } from "./history";
+import { planExpandedTable } from "./grid-growth";
 import { textMenus } from "./menu-targets";
 import { contentNodes, inlineShortcut, markSpec, plainText, setMark, textAndMarks, toMark, toggleMark, wears } from "./inline-edit";
 import { CellEditor, type CellTools } from "./cell-editor";
@@ -558,6 +559,7 @@ type ViewState = {
   parts: PartsContext;
   unitAt: (pos: number | undefined) => Unit | null;
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
+  editCells: (unit: Unit, cells: { row: number; column: number; before: string; value: string }[]) => Promise<boolean>;
   cells: { schema: Schema; onTools: (tools: CellTools | null) => void; undo: () => void; redo: () => void };
   waitForTableWrites: () => Promise<void>;
   /** Task actions that write through this editor, so words being typed are saved first. */
@@ -617,7 +619,7 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
     } else if (kind === "table") {
       body = (
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
-          canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
+          canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell} onCells={view.editCells} undo={view.cells.undo} redo={view.cells.redo}
           cellEditor={(open) => <CellEditor {...open} {...view.cells} bytes={view.bytes} ctx={view.parts} />}
           onPlanEdit={view.canWrite ? view.planTable : undefined} embedPlace={embeds(0, cellEmbed)} />
       );
@@ -3120,29 +3122,45 @@ class NoteController {
   }
 
   /** Writes a pasted block of cells as one undoable revision-checked edit. */
-  editCells(unit: Unit, cells: { row: number; column: number; value: string }[]): Promise<void> {
-    if (!this.env.canWrite || cells.length === 0) return Promise.resolve();
+  editCells(unit: Unit, cells: { row: number; column: number; before: string; value: string }[]): Promise<boolean> {
+    if (!this.env.canWrite || cells.length === 0) return Promise.resolve(false);
     return this.enqueue(async () => {
       await this.save();
       const base = this.base;
-      if (!base) return;
+      if (!base) return false;
       const current = this.tableAt(base.units, unit);
-      if (!current) {
+      // What the cells held when they were chosen must still be there.
+      const held = (cell: { row: number; column: number }) => {
+        const found = current?.cells[cell.row]?.[cell.column];
+        return found ? decoder.decode(base.bytes.subarray(found.start, found.end)) : "";
+      };
+      if (!current || cells.some((cell) => held(cell) !== cell.before)) {
         this.env.onStatus(CONFLICT_CELL);
-        return;
+        return false;
+      }
+      const shape = { rows: current.cells.length, columns: current.cells[0]?.length ?? 0 };
+      if (cells.some((cell) => cell.row >= shape.rows || cell.column >= shape.columns)) {
+        // A paste past the edge: the table grows, in the same one change.
+        const { host } = this.env;
+        const patch = await planExpandedTable(base.source, current, shape, cells.map(({ row, column, value }) => ({ at: { row, column }, value })),
+          (source, range, edit) => host.planTableEdit(source, range, edit),
+          async (source, start) => (await host.blocks(source)).find((found) => found.kind === "table" && found.start === start)?.cells ?? null);
+        return !patch || this.commitPatches([patch], CONFLICT_CELL);
       }
       const steps: Step[] = [];
       for (const cell of cells) {
         const found = current.cells[cell.row]?.[cell.column];
         if (!found) {
           this.env.onStatus(CONFLICT_CELL);
-          return;
+          return false;
         }
-        if (decoder.decode(base.bytes.subarray(found.start, found.end)) === cell.value) continue;
-        steps.push(cellStep(base.bytes, current, found, cell.value));
+        if (cell.before !== cell.value) steps.push(cellStep(base.bytes, current, found, cell.value));
       }
-      if (steps.length > 0 && await this.commit(steps, CONFLICT_CELL)) this.env.onStatus("Saved.");
-    }).then(() => undefined);
+      if (!steps.length) return true;
+      if (!await this.commit(steps, CONFLICT_CELL)) return false;
+      this.env.onStatus("Saved.");
+      return true;
+    }).then((saved) => saved === true);
   }
 
   /**
@@ -5162,10 +5180,14 @@ export default function RichEditor(props: PreviewProps) {
       } : undefined,
       editBaseProperty: canWrite ? async (path, edit) => {
         if (path === note.path) {
+          const before = controller.base?.revision;
           if (!(await controller.editProperties(edit))) throw new Error(t("bases.cellRefused", "The cell could not be saved."));
-        } else {
-          await writeProperty(host, path, edit);
+          const revision = controller.base?.revision;
+          if (!revision || revision === before) return null;
+          return { path, revision, patch: { startByte: 0, endByte: 0, replacement: "" },
+            own: async () => { await controller.flush(); return controller.base?.revision === revision && controller.undo(); } };
         }
+        return writeProperty(host, path, edit);
       } : undefined,
       mermaid: canWrite ? {
         host, source: base?.source ?? "", canWrite,
@@ -5188,6 +5210,7 @@ export default function RichEditor(props: PreviewProps) {
     unitAt: (pos) => controller.unitAt(pos),
     onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
+    editCells: (unit, cells) => controller.editCells(unit, cells),
     cells: {
       schema: controller.editor.schema,
       onTools: (tools) => controller.openCell(tools),

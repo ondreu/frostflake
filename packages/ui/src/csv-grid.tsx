@@ -60,7 +60,7 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
     const name = "sheet.xlsx";
     host.exportXlsx!(name, cells).then((bytes) => downloadBytes(name, bytes, EXCEL), (error) => onStatus?.(errorMessage(error)));
   }
-  const write = (cells: { at: GridPosition; value: string }[]) => writer.cells(cells, rows, mark.current ?? undefined);
+  const write = (cells: { at: GridPosition; value: string }[]) => writer.cells(cells, rows, mark.current ?? undefined).then(() => undefined);
   return <div className="csv-grid" data-csv-block={blockIndex}>
     {problem && <p className="notice" role="alert">{problem}</p>}
     {unsaved.length > 0 && <div className="notice csv-unsaved" role="alert">

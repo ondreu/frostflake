@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 320" width="240" height="320">
+  <rect x="8" y="8" width="224" height="304" rx="12" fill="#f4efe1" stroke="#6b7a5a" stroke-width="4"/>
+  <text x="120" y="60" text-anchor="middle" font-family="sans-serif" font-size="28" fill="#3d4a34">Beans</text>
+  <path d="M120 260 V150" stroke="#6b7a5a" stroke-width="8" stroke-linecap="round"/>
+  <path d="M120 200 C70 200 60 160 60 130 C100 130 120 160 120 200Z" fill="#8fae6f"/>
+  <path d="M120 180 C170 180 180 140 180 110 C140 110 120 140 120 180Z" fill="#a9c487"/>
+</svg>

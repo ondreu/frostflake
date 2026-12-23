@@ -7,7 +7,10 @@ import type { BulkChange, BulkPick, BulkPlan, BulkSelection, NoteHost, ObjectTyp
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { useIsMobile } from "./mobile";
-import { countOf, objectName, pluralWord, propertyLabel, shownPair, shownValue, typePlural } from "./object-props.ts";
+import { KIND_ICONS } from "./base-values";
+import { propertyKeyProblem } from "./object-shell-model.ts";
+import { kindLabel, PROPERTY_KINDS, type PropertyKind } from "./objects-model";
+import { countOf, objectName, propertyKey, pluralWord, propertyLabel, shownPair, shownValue, typePlural } from "./object-props.ts";
 import { pluralOf } from "./objects-model";
 import type { Said } from "./said";
 import { typeUsage, type Usage } from "./type-changes.ts";
@@ -91,7 +94,7 @@ function BulkWindow({ host, title, from, change, wide, action, children, summary
     <form className="bv-form bulk-change" data-bulk={change?.action ?? ""} onSubmit={(event) => { event.preventDefault(); void confirm(); }}>
       <fieldset disabled={busy}>{children}</fieldset>
       <div className="bulk-effect" aria-live="polite" data-bulk-plan={plan ? plan.objects.length : undefined}>
-        {plan ? <>{summary(plan)}{noticeSentences(plan, from, t).map((text) => <p key={text} className="bv-faint">{text}</p>)}</>
+        {plan ? <>{summary(plan)}{noticeSentences(plan, from, t, change?.action).map((text) => <p key={text} className="bv-faint">{text}</p>)}</>
           : change && !problem ? <p className="bv-faint">{t("bulk.checking", "Checking your notes…")}</p> : null}
       </div>
       {said && <p className="bv-problem" role="alert">{said}</p>}
@@ -287,4 +290,49 @@ function PickObject({ host, types, path, onPick, onClose }: { host: NoteHost; ty
     {paths && !found.length && <p className="bv-faint">{t("bulk.findNone", "There is no other object of this type with that name.")}</p>}
     {problem && <p className="bv-problem" role="alert">{problem}</p>}
   </div></Popover>;
+}
+
+const inNotes = (plan: BulkPlan) => plan.objects.length === 0 ? t("bulk.noNotes", "No note holds a value to change.")
+  : plan.objects.length === 1 ? t("bulk.oneNote", "Changes 1 note.") : t("bulk.manyNotes", "Changes {count} notes.", { count: plan.objects.length });
+
+/** One property gets another name in every note, template and list. */
+export function RenameProperty({ host, propertyKey: key, name, onClose, onDone }: {
+  host: NoteHost; propertyKey: string; name: string; onClose: () => void; onDone: (said: Said) => void;
+}) {
+  const [text, setText] = useState(name);
+  // A property someone writes with a capital keeps its way of writing.
+  const to = /^\p{Lu}/u.test(key) ? text.trim().replace(/\s+/g, " ") : propertyKey(text);
+  const problem = text.trim() && text.trim() !== name && to !== key ? propertyKeyProblem(to, [], t) : "";
+  const change: BulkChange | null = text.trim() && text.trim() !== name && to !== key && !problem ? { action: "rename_property", key, to } : null;
+  return <BulkWindow host={host} title={t("bulk.renameTitle", "Rename {name} in all notes", { name })} from={name} change={change} action={t("bulk.renameAction", "Rename everywhere")} onClose={onClose}
+    summary={(plan) => <><p><strong>{inNotes(plan)}</strong> {t("bulk.renameHint", "Templates and lists follow, and the values stay as they are.")}</p><Names paths={plan.objects} /></>}
+    onDone={(plan, undo) => onDone({ text: t("bulk.renameDone", "{name} is now {to} in {count} notes.", { name, to: text.trim(), count: plan.objects.length }), undo })}>
+    <label className="bulk-field">{t("bulk.newName", "New name")}<input data-autofocus autoFocus data-rename-property value={text} onFocus={(event) => event.currentTarget.select()} onChange={(event) => setText(event.currentTarget.value)} /></label>
+    {problem && <p className="bv-problem" role="alert">{problem}</p>}
+  </BulkWindow>;
+}
+
+/** One property holds another kind of value in every note; what does not fit stays as it is. */
+export function ChangeKind({ host, propertyKey: key, name, onClose, onDone }: {
+  host: NoteHost; propertyKey: string; name: string; onClose: () => void; onDone: (said: Said) => void;
+}) {
+  const [kind, setKind] = useState<PropertyKind | null>(null);
+  const [types, setTypes] = useState<string[]>([]);
+  const [target, setTarget] = useState("");
+  useEffect(() => {
+    let live = true;
+    host.objectTypes?.().then((set) => { if (live) setTypes(set.types.map((type) => type.name)); }, () => {});
+    return () => { live = false; };
+  }, [host]);
+  const change: BulkChange | null = !kind || (kind === "link" && !target) ? null : { action: "change_kind", key, kind, ...(kind === "link" ? { target } : {}) };
+  return <BulkWindow host={host} title={t("bulk.kindTitle", "What {name} holds in all notes", { name })} from={name} change={change} action={t("bulk.kindAction", "Change everywhere")} onClose={onClose}
+    summary={(plan) => <><p><strong>{inNotes(plan)}</strong> {t("bulk.kindHint", "A value that reads the same as the new kind is written that way. Nothing you wrote is removed.")}</p><Names paths={plan.objects} /></>}
+    onDone={(plan, undo) => onDone({ text: plan.objects.length ? t("bulk.kindDone", "{name} is now {kind}. Changed {count} notes.", { name, kind: kindLabel(kind!), count: plan.objects.length })
+      : t("bulk.kindDoneNone", "{name} is now {kind}.", { name, kind: kindLabel(kind!) }), undo })}>
+    <div className="bv-kinds" role="group" aria-label={t("bases.propertyKind", "What it holds")}>
+      {PROPERTY_KINDS.map((item) => <button key={item} type="button" className="secondary" data-kind={item} aria-pressed={kind === item} onClick={() => setKind(item)}>
+        <Icon name={KIND_ICONS[item]} />{kindLabel(item)}</button>)}</div>
+    {kind === "link" && <label className="bulk-field">{t("bulk.linksTo", "Links to")}<select data-kind-target value={target} onChange={(event) => setTarget(event.currentTarget.value)}>
+      <option value="">{t("bulk.chooseType", "Choose a type")}</option>{types.map((type) => <option key={type}>{type}</option>)}</select></label>}
+  </BulkWindow>;
 }

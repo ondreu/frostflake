@@ -78,6 +78,7 @@ rest1() {
   node scripts/web_editor_polish_probe.mjs "$@"
   node --experimental-strip-types --no-warnings scripts/block_writer_property.mjs
   node scripts/web_block_editor_probe.mjs --browser chromium
+  node scripts/web_focus_rings.mjs
   node scripts/web_note_editor_probe.mjs
   node scripts/web_diagrams_probe.mjs "$@"
   node scripts/web_diagrams_probe.mjs --store indexeddb "$@"
@@ -125,6 +126,7 @@ rest2() {
   node scripts/web_type_view_probe.mjs "$@"
   node scripts/web_object_shell_probe.mjs
   node scripts/web_objects_probe.mjs
+  node scripts/web_cells_probe.mjs
   node scripts/web_object_open_probe.mjs
   node scripts/web_error_detail_probe.mjs
   node scripts/web_ai_surfaces_probe.mjs "$@"

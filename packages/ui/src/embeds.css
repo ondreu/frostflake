@@ -113,7 +113,7 @@
 .media-viewer .icobtn { display: grid; place-items: center; width: 40px; height: 40px; min-width: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; box-shadow: none; }
 .media-viewer .icobtn:hover:not(:disabled) { background: #FFFFFF22; filter: none; }
 .media-viewer .icobtn:disabled { opacity: .3; }
-.media-viewer .icobtn:focus-visible { outline: 2px solid #89DCEB; }
+.media-viewer { --color-ring: #89DCEB; }
 .viewer-stage { min-height: 0; overflow: auto; display: grid; touch-action: pan-x pan-y pinch-zoom; }
 .viewer-page { --room-w: calc(100vw - 128px); --room-h: calc(100dvh - 76px); margin: auto; padding: 0 0 var(--space-4); }
 .viewer-page > :is(img, canvas) { display: block; margin: auto; cursor: zoom-in; max-width: calc(var(--room-w) * var(--zoom)); max-height: calc(var(--room-h) * var(--zoom)); }

@@ -381,7 +381,7 @@ export type Core = {
    * `{code, message}`.
    */
   notebook<T>(request: Record<string, unknown>): Promise<T>;
-  seedPlan(today: string, objects?: boolean, starterContent?: boolean): Promise<{ path: string; source: string }[]>;
+  seedPlan(today: string, objects?: boolean, guide?: boolean): Promise<{ path: string; source: string }[]>;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -1442,15 +1442,14 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       if (status !== 0) throw output;
       return output as T;
     },
-    async seedPlan(today, objects = false, starterContent = true) {
-      const bytes = new TextEncoder().encode(JSON.stringify({ today, objects, starter_content: starterContent }));
+    async seedPlan(today, objects = false, guide = false) {
+      const bytes = new TextEncoder().encode(JSON.stringify({ today, objects, guide }));
       const { call } = await loadWorkflows();
       const [status, text] = call("pkm_seed_plan", [bytes]);
       const output = JSON.parse(text) as { files?: { path: string; source: string }[]; code?: string; message?: string };
       if (status !== 0) {
         throw { code: output.code ?? "invalid_request", message: output.message ?? "The seed plan could not be made." };
       }
-      if (!starterContent) return output.files ?? [];
       const hearth = await loadHearth();
       const [hearthStatus, hearthBytes] = hearth.call("pkm_hearth_seed_files", [new TextEncoder().encode(today)]);
       const hearthOutput = JSON.parse(ascii.decode(hearthBytes)) as { files?: { path: string; source: string }[]; code?: string };

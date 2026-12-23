@@ -242,6 +242,8 @@ export type ObjectType = {
   template: string;
   /** Further templates a new object can start from: vault paths. */
   templates?: string[];
+  /** The one of `templates` new objects start from; absent when that is the type's own. */
+  default_template?: string;
   /** The definition template's vault path, as the host reports it. */
   template_path?: string;
   /** The definition template's revision, for revision-checked updates. */
@@ -856,7 +858,13 @@ export type BulkChange =
   | { action: "add_dates"; types: string[]; keys: string[] }
   | { action: "split_type"; from: string; name: string; plural: string; select: BulkSelection }
   | { action: "merge_types"; from: string; into: string; mapping: Record<string, string>; add: string[] }
-  | { action: "merge_objects"; keep: string; other: string; choices: Record<string, BulkPick> };
+  | { action: "merge_objects"; keep: string; other: string; choices: Record<string, BulkPick> }
+  /** In every note, template and saved view. */
+  | { action: "rename_property"; key: string; to: string }
+  /** Values that do not fit stay as written and are named in the notices. */
+  | { action: "change_kind"; key: string; kind: NotebookPropertyKind; target?: string }
+  /** What new objects of the type start from; null is the type's own template. */
+  | { action: "default_template"; name: string; template: string | null };
 export type BulkDifference = { key: string; keep: unknown; other: unknown; both: boolean; picked: BulkPick | null };
 export type BulkPlan = {
   id: string;

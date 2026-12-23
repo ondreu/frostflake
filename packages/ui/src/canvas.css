@@ -224,7 +224,6 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-tool:hover:not(:disabled) { background: color-mix(in oklab, var(--ink) 8%, transparent); color: var(--ink); }
 .canvas-tool[aria-pressed="true"] { background: var(--color-accent-soft, color-mix(in oklab, var(--color-accent-ink) 15%, transparent)); color: var(--color-accent-ink); }
 .canvas-tool:disabled { opacity: .35; cursor: default; }
-.canvas-tool:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .canvas-tool .icon { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .canvas-tool-sep { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--line); }
 .canvas-swatches { display: flex; gap: 4px; padding: 0 4px; }
@@ -234,7 +233,6 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-swatch::before { content: ""; box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%; background: var(--swatch); border: 2px solid transparent; background-clip: border-box; }
 .canvas-swatch[aria-pressed="true"]::before { border-color: var(--ink); }
 .pop-menu button > .canvas-swatch { flex: none; width: 20px; height: 20px; }
-.canvas-swatch:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
 .canvas-swatch.none::before { background: linear-gradient(135deg, transparent 45%, var(--muted) 45%, var(--muted) 55%, transparent 55%), var(--panel); border-color: var(--line-2, var(--line)); }
 .canvas-swatch.none[aria-pressed="true"]::before { border-color: var(--ink); }
 .canvas-swatch.c1 { --swatch: var(--hue-red, #E5484D); }

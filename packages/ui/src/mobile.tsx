@@ -309,8 +309,8 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
         {nav.view === "list" && tab === "files" && (
           <nav className="phone-list" ref={glide} aria-label={t("phone.notes", "Notes")}
             onClick={(event) => {
-              const opened = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-open-path]");
-              if (opened?.dataset.openPath === docPath) toNote();
+              const opened = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-open-path], button[data-open-list]");
+              if (opened && (opened.dataset.openPath ?? opened.dataset.openList) === docPath) toNote();
             }}>
             <header className="phone-home">
               <h1>{listLabel}</h1>

@@ -63,6 +63,10 @@ pub struct ObjectType {
     /// type's properties and only differ in their values and text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<String>,
+    /// The one of `templates` a new object starts from when none is named;
+    /// absent when that is the definition itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_template: Option<String>,
     /// The template body a definition was read from; never serialized.
     #[serde(default, skip)]
     pub template_body: Option<String>,
@@ -1227,10 +1231,20 @@ pub fn plan_type_base(kind: &ObjectType) -> String {
         (None, None) if kind.plural.is_empty() => kind.name.as_str(),
         (None, None) => all.as_str(),
     };
+    // A table of names alone says little: without a property worth a column
+    // the objects show as cards.
+    let bare = kind.view.kind == ViewKind::Table
+        && columns
+            .iter()
+            .all(|column| matches!(*column, "tags" | "aliases"));
     base_view(
         &mut out,
         kind,
-        kind.view.kind.as_str(),
+        if bare {
+            "cards"
+        } else {
+            kind.view.kind.as_str()
+        },
         name,
         &columns,
         None,
@@ -1562,7 +1576,15 @@ pub fn object_notebook_types() -> TypeSet {
             properties,
             file_name: default_file_name(),
             base: String::new(),
-            view: BaseView::default(),
+            view: BaseView {
+                // Like the other kinds of files.
+                kind: if name == "File" {
+                    ViewKind::Cards
+                } else {
+                    ViewKind::Table
+                },
+                ..BaseView::default()
+            },
             template_body: None,
             ..Default::default()
         });
@@ -1799,6 +1821,49 @@ pub fn extra_template(definition: &str) -> Result<String, &'static str> {
     let marked = block::set(&bare, None, "template", Some("true"))?;
     template_of(&marked).ok_or("invalid_frontmatter")?;
     Ok(marked)
+}
+
+/// Whether a further template says new objects start from it
+/// (`frostflake: {template: true, default: true}`). The mark lives in the
+/// template, so it follows a rename and goes with the file.
+pub fn is_default_template(source: &str) -> bool {
+    template_of(source).is_some()
+        && split_frontmatter(source)
+            .and_then(|(_, _, inner)| yaml_rust2::YamlLoader::load_from_str(&inner).ok())
+            .and_then(|documents| documents.into_iter().next())
+            .is_some_and(|root| root["frostflake"]["default"].as_bool() == Some(true))
+}
+
+/// A further template with the mark set or taken away; every other byte stays.
+pub fn mark_default_template(source: &str, default: bool) -> Result<String, &'static str> {
+    if !default && !is_default_template(source) {
+        return Ok(source.to_owned());
+    }
+    let marked = block::set(source, None, "default", default.then_some("true"))?;
+    if template_of(&marked) != template_of(source) || is_default_template(&marked) != default {
+        return Err("unsupported_frontmatter_layout");
+    }
+    Ok(marked)
+}
+
+/// The further templates of a type and which one is its default, from the
+/// notes in the templates folder. Should two claim it, the first path wins.
+pub fn further_templates<'a>(
+    notes: impl IntoIterator<Item = (&'a str, &'a str)>,
+    type_name: &str,
+) -> (Vec<String>, Option<String>) {
+    let mut own: Vec<(&str, bool)> = notes
+        .into_iter()
+        .filter(|(_, source)| template_of(source).as_deref() == Some(type_name))
+        .map(|(path, source)| (path, is_default_template(source)))
+        .collect();
+    own.sort_unstable();
+    let default = own.iter().find(|(_, default)| *default);
+    let default = default.map(|(path, _)| (*path).to_owned());
+    (
+        own.iter().map(|(path, _)| (*path).to_owned()).collect(),
+        default,
+    )
 }
 
 /// The properties of a compact definition come from plain frontmatter. A

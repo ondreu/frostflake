@@ -1,2 +1,23 @@
+/* The one look of the keyboard's place, for the whole app. No other sheet draws a ring
+   round a control; scripts/web_focus_rings.mjs walks the app with Tab and says where one is
+   missing or cut. Table cells are left out: their frame says what is selected. */
+:root { --color-ring: var(--color-focus); }
+:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
+/* Two buttons that touch: the ring lies over the neighbour. */
+.new-object-split > :focus-visible { position: relative; z-index: 1; }
+.swatch:has(:focus-visible) { outline: 2px solid var(--color-ring); outline-offset: 2px; }
+
+/* After the mouse or a finger there is no ring, wherever the focus goes. */
+:root[data-pointer] :focus-visible:not(td, th, [role="gridcell"], input, textarea, select) { outline: none !important; }
+
+/* In a menu or a list of choices the row lights up instead. */
+:is([role^="menuitem"], [role="option"]):focus-visible { outline: none !important; }
+:root:not([data-pointer]) :is([role^="menuitem"], [role="option"]):focus-visible { background-color: var(--color-surface-2) !important; }
+:root:not([data-pointer]) [role^="menuitem"].danger:focus-visible { background-color: var(--color-danger-soft) !important; }
+
+/* A field to write in changes its own border, and the text of a note shows its caret. */
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"]), textarea, select, [contenteditable="true"]):focus-visible:not(td, th, td *, th *, .cell-bar input) { outline: none !important; }
+
+/* Where something would cut the ring it is drawn inside. */
 [data-ring] { outline-offset: -2px !important; }
 [data-ring="inside-gap"] { box-shadow: inset 0 0 0 4px var(--color-surface) !important; }

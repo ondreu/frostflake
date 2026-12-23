@@ -239,7 +239,9 @@ try {
         assert.ok(written(source, "created") && written(source, "updated"), source);
         assert.equal(source.match(/^created:/gm).length, 1);
       }
-      assert.equal(dates.madeEdited, dates.made.replace("# Fresh", "# Fresh!"));
+      // The edit may land in the next second, and says so in `updated`.
+      const sameTime = (source) => source.replace(/^updated: .*$/m, "updated: now");
+      assert.equal(sameTime(dates.madeEdited), sameTime(dates.made.replace("# Fresh", "# Fresh!")));
       assert.equal(dates.opened, dates.original);
       const time = new RegExp(`updated: (${stamp}) # when`).exec(dates.first)?.[1];
       assert.ok(time, dates.first);
