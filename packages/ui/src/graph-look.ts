@@ -12,7 +12,11 @@ export type GraphNames = "auto" | "all" | "hover";
 export type GraphLook = {
   /** Links to notes that do not exist yet. */
   ghosts: boolean;
+  /** The lines of the links between notes. */
+  links: boolean;
   similar: boolean;
+  /** Of the similar notes only those that do not link each other yet. */
+  unlinked: boolean;
   /** Notes without any link. */
   lonely: boolean;
   attachments: boolean;
@@ -29,7 +33,7 @@ export type GraphLook = {
 };
 
 export const DEFAULT_LOOK: GraphLook = {
-  ghosts: true, similar: true, lonely: true, attachments: true, arrows: false,
+  ghosts: true, links: true, similar: true, unlinked: false, lonely: true, attachments: true, arrows: false,
   names: "auto", color: "folder",
   noteSize: 100, linkWidth: 100, repulsion: 100, linkLength: 100, linkStrength: 100, gravity: 100,
 };
@@ -51,7 +55,7 @@ export function readLook(text: string | null): GraphLook {
     if (value && typeof value === "object") saved = value as Record<string, unknown>;
   } catch { /* Not ours or damaged: the usual look. */ }
   const look = { ...DEFAULT_LOOK };
-  for (const key of ["ghosts", "similar", "lonely", "attachments", "arrows"] as const) {
+  for (const key of ["ghosts", "links", "similar", "unlinked", "lonely", "attachments", "arrows"] as const) {
     if (typeof saved[key] === "boolean") look[key] = saved[key];
   }
   if (["auto", "all", "hover"].includes(saved.names as string)) look.names = saved.names as GraphNames;
@@ -140,6 +144,45 @@ export function keepPlace(camera: Camera, was: Stage, now: Stage): Camera {
   const [[wasX, wasY], [nowX, nowY]] = [middle(was), middle(now)];
   return { x: camera.x + camera.size / 2 + (nowX - wasX) * unit - size / 2,
     y: camera.y + camera.size / 2 + (nowY - wasY) * unit - size / 2, size };
+}
+
+/** How large a note is, in the graph's own units. */
+export const noteRadius = (degree: number, look: GraphLook) => (6 + Math.min(16, Math.sqrt(degree) * 3.2)) * look.noteSize / 100;
+/** From here on, links and notes are drawn many at a time. */
+export const MANY = 1_000;
+/** How large a note is drawn, when one unit of the screen is `px`: never too small to see. */
+export function drawnRadius(degree: number, look: GraphLook, px: number, many: boolean): number {
+  // Seen from far, thousands of notes at the usual smallest size would cover one another.
+  const least = many ? (1.2 + Math.min(3.2, Math.sqrt(degree) * 0.3)) * look.noteSize / 100 : 3;
+  return Math.max(noteRadius(degree, look), least * px);
+}
+/** How far from its middle a note is still pointed at: a little more than what is drawn, and more for a finger. */
+export function reachOf(degree: number, look: GraphLook, px: number, many: boolean, finger: boolean): number {
+  return Math.max(drawnRadius(degree, look, px, many) + (finger ? 10 : 3) * px, (finger ? 18 : 6) * px);
+}
+
+/** The note a point is on: of the notes it is within reach of, the one whose middle is nearest. */
+export function noteAt(notes: readonly { x: number; y: number; degree: number }[], point: { x: number; y: number },
+  look: GraphLook, px: number, finger: boolean): number | null {
+  let nearest: number | null = null;
+  let best = Infinity;
+  notes.forEach((note, index) => {
+    const distance = Math.hypot(note.x - point.x, note.y - point.y);
+    if (distance < best && distance <= reachOf(note.degree, look, px, notes.length > MANY, finger)) { best = distance; nearest = index; }
+  });
+  return nearest;
+}
+
+/** How clearly names are shown at a zoom (pixels for one unit): not at all from far, and fully once notes are near their own size. */
+export function namesAt(scale: number): number {
+  return Math.max(0, Math.min(1, (scale - 0.8) / 0.3));
+}
+
+/** The pairs without a link between their two notes. */
+export function withoutLinks<P extends { source: number; target: number }>(pairs: P[], links: readonly { source: number; target: number }[]): P[] {
+  const key = (a: number, b: number) => a < b ? `${a} ${b}` : `${b} ${a}`;
+  const linked = new Set(links.map(({ source, target }) => key(source, target)));
+  return pairs.filter(({ source, target }) => !linked.has(key(source, target)));
 }
 
 export type LabelBox = { index: number; x: number; y: number; width: number; height: number };

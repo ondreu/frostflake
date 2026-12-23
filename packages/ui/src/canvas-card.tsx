@@ -20,7 +20,8 @@ import { kindFromName } from "./tree";
 import { t } from "./i18n";
 import { cardHost } from "./canvas-card-host";
 import { hearthFence, soleFence } from "./canvas-embed";
-import { bounds, canvasColor, edgeGeometry, parseCanvas, type BackgroundStyle, type Canvas } from "./canvas";
+import type { BackgroundStyle } from "./canvas";
+import { CanvasPicture } from "./canvas-picture";
 
 // What a canvas card shows: Markdown rendered by the shared core's block
 // parser and the note view's inline renderer (text cards and note cards), and
@@ -374,36 +375,6 @@ export const FileCard = memo(function FileCard({ path, subpath, ctx, ready, acti
   </CardState.Provider>;
 });
 const APP = /\.(md|csv|tsv|base|canvas|excalidraw|html)$/i;
-
-/** Another canvas, small: its cards and connections. */
-function CanvasPicture({ host, path, refresh }: { host: NoteHost; path: string; refresh?: number }) {
-  const [canvas, setCanvas] = useState<Canvas | "missing" | null>(null);
-  useEffect(() => {
-    let live = true;
-    host.readNote(path).then((note) => { if (live) setCanvas(parseCanvas(note.source)); }).catch(() => { if (live) setCanvas("missing"); });
-    return () => { live = false; };
-  }, [host, path, refresh]);
-  if (canvas === "missing") return <p className="canvas-missing">{path}</p>;
-  const box = canvas && bounds(canvas.nodes);
-  if (!canvas || !box) return null;
-  const byId = new Map(canvas.nodes.map((node) => [node.id, node]));
-  return <svg className="canvas-mini" viewBox={`${box.x - 20} ${box.y - 20} ${box.width + 40} ${box.height + 40}`} aria-hidden="true">
-    {[...canvas.nodes].sort((a, b) => Number(b.type === "group") - Number(a.type === "group")).map((node) => {
-      const words = node.type === "text" ? node.text.split("\n")[0].replace(/^#+\s*|[*_`]/g, "")
-        : node.type === "file" ? fileName(node.file) : node.type === "link" ? node.url.replace(/^https?:\/\//, "") : node.label ?? "";
-      const color = canvasColor(node.color);
-      return <g key={node.id} className={node.type} style={color ? { "--card": color } as CSSProperties : undefined}>
-        <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={10} />
-        <text x={node.x + 16} y={node.type === "group" ? node.y + 34 : node.y + Math.min(40, node.height / 2 + 8)}>
-          {words.slice(0, Math.max(0, Math.floor((node.width - 32) / 13)))}</text>
-      </g>;
-    })}
-    {canvas.edges.map((edge) => {
-      const [from, to] = [byId.get(edge.fromNode), byId.get(edge.toNode)];
-      return from && to && <path key={edge.id} d={edgeGeometry(from, to, edge.fromSide, edge.toSide).path} />;
-    })}
-  </svg>;
-}
 
 /** A group's background image, filling it as `backgroundStyle` says. */
 export function GroupBackground({ host, path, fill }: { host: NoteHost; path: string; fill?: BackgroundStyle }) {

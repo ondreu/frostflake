@@ -36,13 +36,13 @@ export type MermaidParts = Omit<MermaidEditorApi, "index" | "apply" | "applySour
 const MermaidBuilder = lazy(() => import("./mermaid-builder").then((module) => ({ default: module.MermaidBuilder })));
 
 /**
- * The editor in its full-screen dialog, for every kind of diagram. Every way
+ * The editor in its window, for every kind of diagram. Every way
  * out goes through the editor, which saves typed source first. `start` shows
  * the kinds of diagram to choose from: the diagram was just inserted.
  */
 export function MermaidDialog({ api, onClose, start = false }: { api: MermaidEditorApi; onClose: () => void; start?: boolean }) {
   const leave = useRef(onClose);
-  return <FullScreen title={t("mermaid.dialog", "Diagram")} onClose={() => leave.current()}>
+  return <FullScreen title={t("mermaid.dialog", "Diagram")} window onClose={() => leave.current()}>
     <Suspense fallback={<p role="status" className="diagram-note">{t("mermaid.opening", "Opening the editor…")}</p>}>
       <MermaidBuilder api={api} onClose={onClose} leave={leave} start={start} />
     </Suspense>

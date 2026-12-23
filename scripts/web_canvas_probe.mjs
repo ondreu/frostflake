@@ -113,13 +113,13 @@ const card = (page, id) => page.locator(`.canvas-node[data-id="${id}"]`);
 const cardEditor = (scope) => scope.getByLabel("Card text").locator(".ProseMirror");
 const center = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 const shot = (page, name) => page.screenshot({ path: join(evidence, `${name}.png`) });
-async function drag(page, from, to, { steps = 8, before, during } = {}) {
+async function drag(page, from, to, { steps = 8, before, during, button = "left" } = {}) {
   await page.mouse.move(from.x, from.y);
   if (before) await before();
-  await page.mouse.down();
+  await page.mouse.down({ button });
   await page.mouse.move(to.x, to.y, { steps });
   if (during) await during();
-  await page.mouse.up();
+  await page.mouse.up({ button });
 }
 /** Waits until nothing on the canvas glides any more. */
 const still = (page) => page.evaluate(async () => {
@@ -186,7 +186,7 @@ for (const phone of [false, true]) {
       assert.match(start.image, /radial-gradient/);
       const frame = await page.locator(".canvas-frame").boundingBox();
       const empty = { x: frame.x + 30, y: frame.y + frame.height * 0.7 };
-      await drag(page, empty, { x: empty.x + 37, y: empty.y - 23 });
+      await drag(page, empty, { x: empty.x + 37, y: empty.y - 23 }, { button: "middle" });
       const panned = await background();
       assert.notEqual(panned.position, start.position, "panning moves the grid");
       await page.getByRole("button", { name: "Zoom in" }).click();
