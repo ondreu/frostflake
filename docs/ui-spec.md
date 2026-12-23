@@ -181,6 +181,19 @@ event itself (the canvas, tasks).
   navigation, and a preview or hint for the selected item. Inspiration only;
   nothing is copied.
 
+### Empty lines in a note
+
+An empty line between two blocks is a blank line in the note's file, one for
+one, over the single blank line that parts blocks anyway. It is there again
+when the note is opened, and a note that is only read is never written.
+
+- Enter makes one, and so does "Add an empty line below" (a plus) in the menu
+  of a block's handle.
+- "Move down", Alt+Shift+Down and a drag under the text move the last block
+  lower, with an empty line above it.
+- Empty lines above the first block and under the last one, and the place to
+  type that the editor makes after a new formula or divider, are not written.
+
 ### Context panel
 
 Follows what the document shows (design: `docs/design/side-panel.md`). Its
