@@ -85,6 +85,8 @@ A schema change, a type change, a conversion or an append touches several files.
 - Stays: object types from templates (`docs/objects.md`), type bases, New object, Bases, Tasks, Daily, Hearth, search, sync.
 - For object notebooks the Explorer is not shown; for folder notebooks it is.
 
+**December 22, user:** creating a notebook asks which kind it is: Objects (recommended) or My own way, a folder notebook that starts empty. Import asks the same about notes that already exist (`docs/import.md`).
+
 ## Slices
 
 1. **Core** (Codex candidate): notebook kind marker; type registry from `Templates/`; placement of every file kind; schema change plan/apply/undo (add, remove, rename property across a type); type change with mapping; File wrappers. Tests: byte preservation, external edit during apply, crash mid-apply, Undo round trip, a 2,000-object type.

@@ -140,7 +140,7 @@ try {
   assert.equal(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.getAttribute('aria-label')"),
     "New notebook", "New notebook is the primary way in");
   assert.match(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.textContent"),
-    /Start a notebook with typed notes\./, "the primary choice says what a notebook is");
+    /Start fresh, with objects or your own folders\./, "the primary choice says what a notebook is");
   assert.equal(await window.run("return !!document.querySelector('button.welcome-choice[aria-label=\"Open a folder\"]')"), true,
     "Open a folder is the secondary way in");
   await window.click(await window.css('button.welcome-choice[aria-label="New notebook"]'));
@@ -414,7 +414,8 @@ try {
     set.call(inputs[0], ${JSON.stringify(importSource)}); inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
     set.call(inputs[1], ${JSON.stringify(importDestination)}); inputs[1].dispatchEvent(new Event('input', { bubbles: true }));`);
   await window.until("return document.querySelector('[data-import-wizard] button[type=submit]')?.disabled === false");
-  await window.click(await window.button("Preview import"));
+  await window.click(await window.css('[data-import-wizard] input[type=radio][value=keep]'));
+  await window.click(await window.button("Continue"));
   await window.until("return document.querySelector('[data-import-counts]') !== null");
   assert.match(await window.run("return document.querySelector('[data-import-destination]').textContent"), /Imported notes/);
   await snap(window, "desktop-import-preview");

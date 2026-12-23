@@ -277,6 +277,11 @@ is written after the note, by the same audited staged write, because a
 A resend with the same batch ID returns the first object and changes no
 bytes; the base step is idempotent by content.
 
+## Notes from elsewhere
+
+An import can turn a folder of notes into objects: it suggests types and their
+properties, and the person decides (`docs/import.md`).
+
 ## Errors
 
 Validation happens before the first write; a failed create writes nothing.

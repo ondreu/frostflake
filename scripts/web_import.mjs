@@ -113,22 +113,26 @@ try {
   async function openWizard() {
     await page.goto(url);
     await page.getByRole("button", { name: "Import notes…" }).click();
-    await page.getByRole("heading", { name: "Import notes…" }).waitFor();
+    await page.getByRole("heading", { name: "Import notes" }).waitFor();
   }
   async function chooseFolder(files) {
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Choose folder…" }).click();
     await (await chooser).setFiles(files);
   }
+  async function keep() {
+    await page.getByRole("radio", { name: "Keep it as it is" }).check({ force: true });
+  }
   async function importInto(name) {
-    await page.getByLabel("New vault name").fill(name);
-    await page.getByRole("button", { name: "Preview import" }).click();
+    await keep();
+    await page.getByLabel("Name of the new notebook").fill(name);
+    await page.getByRole("button", { name: "Continue" }).click();
     await page.waitForFunction(() => document.querySelector("[data-import-summary]") || document.querySelector("[role=alert]"));
     const alert = page.getByRole("alert");
     if (await alert.count()) throw new Error(`preview refused: ${await alert.textContent()}`);
     await page.locator("[data-import-summary]").waitFor();
     const summary = await page.locator("[data-import-summary]").textContent();
-    await page.getByRole("button", { name: "Run import" }).click();
+    await page.getByRole("button", { name: "Import", exact: true }).click();
     await page.locator("[data-import-run]").waitFor();
     return summary;
   }
@@ -161,21 +165,21 @@ try {
 
   await openWizard();
   await chooseFolder(join(scratch, "Imported notes"));
-  await page.getByLabel("New vault name").fill("Imported notes");
-  await page.getByRole("button", { name: "Preview import" }).click();
+  await page.getByLabel("Name of the new notebook").fill("Imported notes");
+  await keep();
+  await page.getByRole("button", { name: "Continue" }).click();
   await page.locator("[data-import-summary]").waitFor();
   const preview = await page.locator("[data-import-summary]").textContent();
-  assert.match(preview, /New vault: Imported notes/);
+  assert.match(await page.locator("[data-import-destination]").textContent(), /“Imported notes”/);
   assert.match(preview, /notes/);
-  assert.match(preview, /oversized note\.md — too_large/);
-  assert.match(preview, /oversized\.png — too_large/);
+  assert.match(preview, /note\.md — hidden or system file/);
   assert.deepEqual(await list(), []);
   assert.deepEqual(await roots(), []);
   const dbsBefore = await page.evaluate(() => indexedDB.databases());
   const rootsBefore = await roots();
-  await page.getByRole("button", { name: "Run import" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
   await page.locator("[data-import-run]").waitFor();
-  assert.match(await page.locator("[data-import-run]").textContent(), /Undo by deleting the new vault/);
+  assert.match(await page.locator("[data-import-run]").textContent(), /To undo the import, delete the notebook/);
   const imported = await list();
   assert.equal(imported.length, 1);
   assert.equal(imported[0].name, "Imported notes");
@@ -185,14 +189,16 @@ try {
     const dbsAfter = await page.evaluate(() => indexedDB.databases());
     assert.ok(dbsAfter.some((db) => db.name === imported[0].location), "notes DB missing after Run");
   }
-  await page.getByRole("button", { name: "Open the imported vault" }).click();
+  await page.getByRole("button", { name: "Open the notebook" }).click();
   await page.waitForFunction(() => Boolean(window.pkmSpike?.store));
   const paths = await page.evaluate(() => window.pkmSpike.store.list());
   assert.ok(paths.includes("Poznámka.md"));
   assert.ok(paths.includes("_Import report.md"));
   assert.ok(paths.includes("Page.md"));
-  assert.ok(paths.some((path) => path.includes("Same 1.md")));
-  for (const path of [".obsidian/app.json", ".hidden/note.md", "oversized note.md", "oversized.png"]) {
+  for (const path of ["Docs/Same.md", "Notes/Same.md", "oversized note.md", "oversized.png"]) {
+    assert.ok(paths.includes(path), `${path} was not kept`);
+  }
+  for (const path of [".obsidian/app.json", ".hidden/note.md"]) {
     assert.ok(!paths.includes(path), `${path} was stored`);
   }
   if (options.store === "indexeddb") {
@@ -201,8 +207,7 @@ try {
   }
   const report = await page.evaluate(async () =>
     new TextDecoder().decode((await window.pkmSpike.store.read("_Import report.md")).bytes));
-  assert.match(report, /oversized note\.md.*too_large/);
-  assert.match(report, /oversized\.png.*too_large/);
+  assert.match(report, /oversized note\.md/);
   assert.match(report, /Undo: delete the destination folder or vault; the source was never changed\./);
   assert.equal(await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Poznámka.md")).bytes)), "---\r\ntitle: A\r\n---\r\n# A\r\n");
   assert.equal(await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Index.md")).bytes)), `See [[Page]]\n`);
@@ -224,8 +229,9 @@ try {
   await page.goto(url);
   await openWizard();
   await chooseFolder(join(scratch, "Imported notes"));
-  await page.getByLabel("New vault name").fill("Notebook");
-  await page.getByRole("button", { name: "Preview import" }).click();
+  await page.getByLabel("Name of the new notebook").fill("Notebook");
+  await keep();
+  await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("alert").waitFor();
   assert.equal((await list()).length, 2);
   await page.getByRole("button", { name: "Back" }).click();
@@ -245,7 +251,7 @@ try {
   await page.getByRole("button", { name: "Choose ZIP…" }).click();
   await (await chooser).setFiles(zipPath);
   const zipSummary = await importInto("Notion import");
-  assert.match(zipSummary, /New vault: Notion import/);
+  assert.match(zipSummary, /Notion Markdown and CSV export ZIP: 2 notes/);
   assert.equal((await list()).some((vault) => vault.name === "Notion import"), true);
   const broken = join(scratch, "broken.zip");
   await writeFile(broken, "not a zip at all");
@@ -253,8 +259,9 @@ try {
   chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Choose ZIP…" }).click();
   await (await chooser).setFiles(broken);
-  await page.getByLabel("New vault name").fill("Broken import");
-  await page.getByRole("button", { name: "Preview import" }).click();
+  await page.getByLabel("Name of the new notebook").fill("Broken import");
+  await keep();
+  await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("alert").waitFor();
   assert.equal((await list()).some((vault) => vault.name === "Broken import"), false);
 
@@ -266,8 +273,8 @@ try {
   await cancelChooser;
   await page.waitForFunction(() => Boolean(document.querySelector('input[type=file][webkitdirectory]')));
   await page.evaluate(() => document.querySelector('input[type=file][webkitdirectory]').dispatchEvent(new Event("change", { bubbles: true })));
-  await page.getByLabel("New vault name").fill("Cancelled");
-  assert.equal(await page.getByRole("button", { name: "Preview import" }).isDisabled(), true);
+  await page.getByLabel("Name of the new notebook").fill("Cancelled");
+  assert.equal(await page.getByRole("button", { name: "Continue" }).isDisabled(), true);
 
   // --- Keyboard: Enter/Space on the focused chooser opens it; cancel event
   // resolves the picker, removes the hidden input and leaves Preview disabled.
@@ -281,14 +288,14 @@ try {
     await page.evaluate(() => document.querySelector('input[type=file][webkitdirectory]')
       .dispatchEvent(new Event("cancel")));
     await page.waitForFunction(() => !document.querySelector('input[type=file][webkitdirectory]'));
-    assert.equal(await page.getByRole("button", { name: "Preview import" }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Continue" }).isDisabled(), true);
   }
   await openWizard();
   await chooseFolder(join(scratch, "Imported notes"));
-  await page.getByLabel("New vault name").fill("Keyboard order");
+  await page.getByLabel("Name of the new notebook").fill("Keyboard order");
   await page.getByRole("button", { name: "Choose folder…" }).focus();
   const labels = [await page.evaluate(() => (document.activeElement?.textContent ?? "").trim())];
-  for (let at = 0; at < 4; at++) {
+  for (let at = 0; at < 5; at++) {
     await page.keyboard.press("Tab");
     labels.push(await page.evaluate(() => {
       const el = document.activeElement;
@@ -298,8 +305,8 @@ try {
   }
   const order = (needle) => labels.findIndex((label) => label.includes(needle));
   assert.ok(order("Choose folder…") >= 0 && order("Choose folder…") < order("Choose ZIP…"), labels.join(" > "));
-  assert.ok(order("Choose ZIP…") < order("New vault name"), labels.join(" > "));
-  assert.ok(order("New vault name") < order("Preview import"), labels.join(" > "));
+  assert.ok(order("Choose ZIP…") < order("Name of the new notebook"), labels.join(" > "));
+  assert.ok(order("Name of the new notebook") < order("Continue"), labels.join(" > "));
 
   // --- Two-page destination race: page B claims the previewed name first.
   // Page A's Run must refuse plainly, leave no new vault or store root and
@@ -308,10 +315,11 @@ try {
   // the refusal must add nothing on top of that settled state.
   await openWizard();
   await chooseFolder(join(scratch, "Imported notes"));
-  await page.getByLabel("New vault name").fill("Race notes");
-  await page.getByRole("button", { name: "Preview import" }).click();
+  await page.getByLabel("Name of the new notebook").fill("Race notes");
+  await keep();
+  await page.getByRole("button", { name: "Continue" }).click();
   await page.locator("[data-import-summary]").waitFor();
-  assert.match(await page.locator("[data-import-summary]").textContent(), /New vault: Race notes/);
+  assert.match(await page.locator("[data-import-destination]").textContent(), /“Race notes”/);
   const pageB = await context.newPage();
   pageB.on("pageerror", (error) => errors.push(error.stack ?? error.message));
   await pageB.goto(url);
@@ -324,7 +332,7 @@ try {
   const raceBytes = await pageB.evaluate(async () =>
     [...(await window.pkmSpike.store.read("Keep.md")).bytes]);
   const raceRootsAfterB = await roots();
-  await page.getByRole("button", { name: "Run import" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
   await page.getByRole("alert").waitFor();
   assert.match(await page.getByRole("alert").textContent(), /already used or is not a valid name/);
   assert.equal(await page.locator("[data-import-run]").count(), 0);
@@ -333,6 +341,56 @@ try {
   assert.deepEqual(await pageB.evaluate(async () =>
     [...(await window.pkmSpike.store.read("Keep.md")).bytes]), raceBytes);
   await pageB.close();
+
+  // --- Objects: the suggested types can be renamed, split, merged and skipped,
+  // the copy follows, and nothing of the source is lost or touched.
+  const shelf = join(scratch, "Shelf");
+  for (const folder of ["Books/Fiction", "Books/Essays", "People", "Files"]) await mkdir(join(shelf, folder), { recursive: true });
+  for (let at = 0; at < 8; at++) {
+    await writeFile(join(shelf, at % 2 ? "Books/Fiction" : "Books/Essays", `Book ${at}.md`),
+      `---\nauthor: "[[Person ${at % 4}]]"\nmood: calm\n---\nText ${at}\n`);
+  }
+  for (let at = 0; at < 4; at++) await writeFile(join(shelf, "People", `Person ${at}.md`), `---\nemail: p${at}@example.org\ncity: Brno\n---\nReads [[Book ${at}]].\n`);
+  await writeFile(join(shelf, "Loose.md"), "See [a book](Books/Fiction/Book%201.md) and ![[pic.png]]\n");
+  await writeFile(join(shelf, "Files", "pic.png"), attachmentBytes);
+  const shelfBefore = await hashTree(shelf);
+  await openWizard();
+  await chooseFolder(shelf);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("[data-step=types]").waitFor();
+  assert.deepEqual(await page.locator(".import-type-text b").allTextContents(), ["Books8 notes", "People4 notes"]);
+  assert.match(await page.locator('[data-import-type="book"]').textContent(), /8 in the folder “Books”/);
+  await page.getByRole("button", { name: "Change Books" }).click();
+  await page.getByLabel("New name of mood").fill("feeling");
+  await page.getByLabel("Split into several").selectOption({ index: 1 });
+  assert.deepEqual((await page.locator(".import-type-text b").allTextContents()).sort(), ["Essays4 notes", "Fiction4 notes", "People4 notes"].sort());
+  await page.getByRole("button", { name: /^Change Essays/ }).click();
+  await page.getByLabel("One is called").fill("Tract");
+  await page.getByRole("checkbox", { name: "Make People a type" }).uncheck();
+  if (options.screenshots) {
+    await mkdir(evidence, { recursive: true });
+    await page.screenshot({ path: join(evidence, "types-desktop-light.png"), animations: "disabled", fullPage: true });
+  }
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("[data-import-counts]").waitFor();
+  const totals = await page.locator("[data-import-counts] li").allTextContents();
+  assert.ok(totals.includes("4 Tracts") && totals.includes("5 plain notes") && totals.includes("1 other file"), totals.join(", "));
+  // Back keeps every answer.
+  await page.getByRole("button", { name: "Back" }).click();
+  assert.equal(await page.getByRole("checkbox", { name: "Make People a type" }).isChecked(), false);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.locator("[data-import-run]").waitFor();
+  await page.getByRole("button", { name: "Open the notebook" }).click();
+  await page.waitForFunction(() => Boolean(window.pkmSpike?.store));
+  const text = (path) => page.evaluate(async (path) => new TextDecoder().decode((await window.pkmSpike.store.read(path)).bytes), path);
+  assert.match(await text("Tracts/Book 0.md"), /type: Tract[\s\S]*feeling: calm[\s\S]*Text 0/);
+  assert.match(await text("Notes/Person 0.md"), /email: p0@example\.org[\s\S]*Reads \[\[Book 0\]\]/);
+  assert.match(await text("Notes/Loose.md"), /See \[a book\]\(\.\.\/Fiction\/Book%201\.md\) and !\[\[pic\.png\]\]/);
+  assert.match(await text("Tables/Import changes.csv"), /Books\/Essays\/Book 0\.md/);
+  assert.deepEqual(await page.evaluate(async () => [...(await window.pkmSpike.store.readBytes("Attachments/pic.png"))]), [...attachmentBytes]);
+  await page.locator('[data-object-row]', { hasText: "Tracts" }).waitFor();
+  assert.equal(await hashTree(shelf), shelfBefore, "the source tree changed");
 
   // --- Phone viewport, both themes: no overflow and controls are hit-testable.
   for (const colorScheme of ["light", "dark"]) {
@@ -355,8 +413,9 @@ try {
   await page.emulateMedia({ colorScheme: "dark" });
   await openWizard();
   await chooseFolder(join(scratch, "Imported notes"));
-  await page.getByLabel("New vault name").fill("Desktop dark");
-  await page.getByRole("button", { name: "Preview import" }).click();
+  await page.getByLabel("Name of the new notebook").fill("Desktop dark");
+  await keep();
+  await page.getByRole("button", { name: "Continue" }).click();
   await page.locator("[data-import-summary]").waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true,
     "horizontal overflow on desktop dark");
@@ -366,7 +425,7 @@ try {
   }
 
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
-  console.log(`web_import: folder + ZIP + pre-existing + cancel + keyboard + race + phone + themes OK (store=${options.store})`);
+  console.log(`web_import: folder + ZIP + pre-existing + cancel + keyboard + race + objects + phone + themes OK (store=${options.store})`);
 } catch (error) {
   failures++;
   console.error("web_import FAILED:", error);

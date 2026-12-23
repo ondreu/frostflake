@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-history";
 import type { AtRestStatus } from "../../../packages/ui/src/at-rest";
 import { setImportHost, type ImportHost } from "../../../packages/ui/src/import-host";
-import type { Preview, RunResult } from "../../../packages/ui/src/import-model";
+import type { Preview, RunResult, Suggested } from "../../../packages/ui/src/import-model";
 import type { KnownVault, VaultHost } from "../../../packages/ui/src/welcome";
 
 /** The open vault, as the desktop reports it; null on the welcome screen. */
@@ -36,8 +36,8 @@ export const tauriVaults: VaultHost = {
   defaultFolder: defaultVaultFolder,
   setDefaultFolder: setDefaultVaultFolder,
   async createVault(folder, name, options) {
-    const vault = await invoke<VaultInfo>("create_vault", { folder, name, starterContent: options?.starterContent, joining: options?.intent === "join" });
-    if (options?.intent !== "join") initializeHearthOnDevice(vault.id ?? vault.path, options?.starterContent !== false);
+    const vault = await invoke<VaultInfo>("create_vault", { folder, name, starterContent: options?.starterContent, folders: options?.style === "folders", joining: options?.intent === "join" });
+    if (options?.intent !== "join") initializeHearthOnDevice(vault.id ?? vault.path, options?.style !== "folders" && options?.starterContent !== false);
   },
   copyHearthArtifact: (cardId, targetId, fileName) =>
     invoke<void>("hearth_export_to_vault", { cardId, targetId, fileName }),
@@ -71,11 +71,12 @@ export const mobileVaults: VaultHost = {
  *  through pkm-import into the one destination the user previewed. */
 export const tauriImportHost: ImportHost = {
   pickSource: (title) => invoke<string | null>("pick_folder", { title }),
-  preview: (source, destination) =>
-    invoke<Preview>("preview_import", { source, destination: destination ?? null }),
+  suggest: (source, destination) => invoke<Suggested>("suggest_import", { source, destination }),
+  preview: (source, destination, choices) =>
+    invoke<Preview>("preview_import", { source, destination, choices: choices ?? null }),
   run: (source, destination) =>
     invoke<RunResult>("run_import", { source, destination }),
-  open: (destination) => invoke<void>("open_vault", { folder: destination }),
+  open: (destination) => invoke<void>("open_imported", { folder: destination }),
 };
 
 // Register once at module load so Welcome and Settings share one host.

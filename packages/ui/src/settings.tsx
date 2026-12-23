@@ -467,9 +467,9 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     setSection(page);
     if (hit) setQuery("");
   };
-  const importRow = <Row title={t("import.settingsTitle", "Import notes…")} hint={t("import.settingsHint", "Preview a folder or Notion export before writing into one new folder. The source is never changed.")}>
+  const importRow = <Row title={t("import.settingsTitle", "Import notes…")} hint={t("import.settingsHint", "Copy a folder or a Notion export into a new notebook, as it is or as objects. You see everything first, and the original is never changed.")}>
     <button type="button" className="secondary" data-settings-import onClick={() => setImporting(true)}>
-      {t("import.open", "Open import wizard")}
+      {t("import.open", "Import notes")}
     </button>
   </Row>;
   return (

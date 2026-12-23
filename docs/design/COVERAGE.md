@@ -248,6 +248,10 @@ Bases now carry the Plainva-style view family in Frostflake's own rendering: **B
 
 The sidebar split lands with it: Pinned and the Bases shortcut list sit in an anchored slot above the explorer tree, each with its own scroll region capped at 42dvh, so only the explorer content scrolls — never the whole column. On phones the anchored slot folds into the drawer sidebar as before.
 
+## New notebook and import evidence (December 22, 2026)
+
+The user approved the notebook choice from screenshots, with the choice that is not recommended made smaller. `node scripts/web_import.mjs --screenshots` goes through the import as a first-time user on a synthetic vault: choosing a folder and a ZIP, keeping the notes as they are, and turning them into objects with a rename, a split, a renamed property and a skipped type, then Back, import and opening the copy, whose bytes and links it checks. Every step was also looked at 1280×800 and 390×844 in Glacier Light and Dark in Comfortable density, with no sideways scrolling. Compact density and the desktop window have not been looked at by eye.
+
 ## Spacing evidence (December 22, 2026)
 
 `node scripts/web_spacing_probe.mjs --shots DIR` walks 111 screens, menus and dialogs (notes, Explorer, Objects, Tasks, Daily, Inbox, Hearth, Graph with its panel, canvas, drawing, every settings page, and the writing column at full width) at 1440×900 (1920×1080 for full width) and 412×915, each in both densities. It fails when an icon stands off the line of its text or of the icon beside it, a checkbox stands off or against its label, a switch's knob or a segmented control has an uneven rim, controls in one bar differ in height, a day of the date strip is cut, or a screen is wider than its viewport. The build before the change fails on the note header's menu button (8–10px too high), checkboxes 2–4px from their labels, the graph's zoom buttons, and the graph's Customize button on a phone. The space inside the canvas (`canvas.css`) is not covered.

@@ -123,9 +123,14 @@ const ATTACHMENTS_BROTLI_CAP = 95_000;
 // The import module is lazily loaded like Mermaid and Sheets: the shared
 // planner and the bounded ZIP reader live here instead of in pkm_web.
 // Measured on the Bazzite desktop (release wasm profile, locked lockfile):
-// 241,159 raw / 76,752 Brotli bytes with zero imports. The cap is that plus
-// ~5%, mirroring the other modules. WEB_BROTLI_CAP above is unchanged.
-const IMPORT_BROTLI_CAP = 81_000;
+// 241,159 raw / 76,752 Brotli bytes with zero imports. Raised December 22,
+// 2026: turning notes into objects reads properties and links with the real
+// Markdown parser, moves links with the app's own link planner and writes
+// types with the app's own object schema. Copies of those rules would be
+// smaller and wrong. Measured in a session container: 1,551,735 raw /
+// 387,098 Brotli bytes, fetched only when someone previews an import. The
+// cap is that plus ~5%. WEB_BROTLI_CAP above is unchanged.
+const IMPORT_BROTLI_CAP = 407_000;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,

@@ -12,8 +12,7 @@ use pkm_import::{
     SourceKind, plan_import,
     planning::{SourceEntry, read_source},
     planning_pure::{
-        build_snapshot, plan_snapshot, probe_snapshot, rebuild_snapshot, render_report,
-        validate_path,
+        build_snapshot, plan_snapshot, probe_snapshot, rebuild_snapshot, validate_path,
     },
     probe, run_import,
     zip::read_zip_bytes,
@@ -144,7 +143,7 @@ fn parity(src: &Path, destination: &Path) {
         serde_json::to_string(&probe(src).unwrap()).unwrap(),
     );
     // Plan: same JSON bytes as native.
-    let (pure, prepared) = plan_snapshot(&label, &target, &snapshot).unwrap();
+    let (pure, prepared) = plan_snapshot(&label, &target, &snapshot, None).unwrap();
     let native = plan_import(src, destination).unwrap();
     assert_eq!(
         serde_json::to_string(&pure).unwrap(),
@@ -155,7 +154,12 @@ fn parity(src: &Path, destination: &Path) {
     assert_eq!(outcome.notes_written, pure.counts.notes + 1);
     for item in &prepared {
         let on_disk = fs::read(destination.join(&item.file.destination)).unwrap();
-        assert_eq!(on_disk, item.bytes, "{}", item.file.destination);
+        let expected = if item.copy {
+            fs::read(src.join(&item.file.source)).unwrap()
+        } else {
+            item.bytes.clone()
+        };
+        assert_eq!(on_disk, expected, "{}", item.file.destination);
     }
     assert_eq!(
         fs::read(destination.join(&pure.report_path)).unwrap(),
@@ -226,16 +230,16 @@ fn skips_duplicates_and_notion_rewrite_are_shared() {
     source.write("Bad.md", b"\xff\xfe not utf-8\n");
     source.write(".DS_Store", b"junk");
     let snapshot = read_source(source.path()).unwrap();
-    let (plan, _) = plan_snapshot("source", "New vault", &snapshot).unwrap();
+    let (plan, _) = plan_snapshot("source", "New vault", &snapshot, None).unwrap();
     assert!(
         plan.files
             .iter()
-            .any(|file| file.destination == "Notes/Same 1.md")
+            .any(|file| file.destination == "Notes/Same.md")
     );
     assert!(
-        plan.skipped
+        plan.files
             .iter()
-            .any(|skip| skip.path == "Bad.md" && skip.reason == "not_utf8")
+            .any(|file| file.source == "Bad.md" && file.kind == "attachment")
     );
     assert!(
         plan.skipped
@@ -253,7 +257,7 @@ fn zip_bytes_reader_is_bounded_and_refuses_malformed_archives() {
     assert!(read_zip_bytes(b"not a zip at all").is_err());
     // A stored entry that declares more than the per-file limit is named as
     // a skip rather than allocated.
-    let huge = stored_zip_decl(&[("big.md", b"tiny", 11 * 1024 * 1024)]);
+    let huge = stored_zip_decl(&[("big.md", b"tiny", 101 * 1024 * 1024)]);
     let read = read_zip_bytes(&huge).unwrap();
     assert!(read.entries.is_empty());
     assert!(
@@ -267,7 +271,7 @@ fn zip_bytes_reader_is_bounded_and_refuses_malformed_archives() {
 fn a_changed_snapshot_is_refused_as_stale() {
     let entries = vec![entry("Note.md", b"# One\n")];
     let snapshot = build_snapshot(entries, Vec::new(), Vec::new(), false).unwrap();
-    let (expected, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
+    let (expected, _) = plan_snapshot("pick", "New vault", &snapshot, None).unwrap();
     let changed = vec![
         entry("Note.md", b"# Two\n"),
         entry("Extra.md", b"# Extra\n"),
@@ -335,7 +339,7 @@ fn hidden_and_system_manifest_entries_are_skipped_but_still_detected() {
         probe_snapshot("pick", &snapshot).kind,
         SourceKind::ObsidianVault
     );
-    let (plan, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
+    let (plan, _) = plan_snapshot("pick", "New vault", &snapshot, None).unwrap();
     assert!(
         !plan
             .files
@@ -399,8 +403,8 @@ fn report_uses_the_neutral_undo_line() {
         false,
     )
     .unwrap();
-    let (plan, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
-    let text = render_report(&plan, &[], 1, 0, &["Note.md".to_owned()]);
+    let (plan, _) = plan_snapshot("pick", "New vault", &snapshot, None).unwrap();
+    let text = pkm_import::planning_pure::finish(&plan, Vec::new()).report_text;
     assert!(
         text.contains(
             "Undo: delete the destination folder or vault; the source was never changed.\n"
@@ -409,72 +413,29 @@ fn report_uses_the_neutral_undo_line() {
     );
 }
 
-/// Ruling t_094f7baa §2: declared size drives both limits even when the
-/// manifest carries no bytes. The 200 MiB total is exact, not rounded up.
+/// A file whose bytes were not read is planned from its size alone and
+/// marked, so the host copies it from the source.
 #[test]
-fn declared_size_boundaries_limit_per_file_and_total() {
+fn files_that_were_not_read_are_planned_to_be_copied() {
     const MIB: usize = 1024 * 1024;
     let snapshot = build_snapshot(
         vec![
-            declared("exact.md", 10 * MIB, b"tiny"),
-            declared("over.md", 10 * MIB + 1, b"tiny"),
-            declared("exact.png", 10 * MIB, b"tiny"),
-            declared("over.png", 10 * MIB + 1, b"tiny"),
+            declared("Note.md", 4, b"tiny"),
+            declared("Huge.md", 11 * MIB, b""),
+            declared("film.mp4", 900 * MIB, b""),
         ],
         Vec::new(),
         Vec::new(),
         false,
     )
     .unwrap();
-    assert_eq!(snapshot.entries.len(), 2);
-    for path in ["over.md", "over.png"] {
-        assert!(
-            snapshot
-                .skipped
-                .iter()
-                .any(|skip| skip.path == path && skip.reason == "too_large"),
-            "{path}: {:?}",
-            snapshot.skipped
-        );
-    }
-    let (plan, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
-    assert_eq!(plan.files.len(), 2);
-    assert_eq!(plan.counts.skipped, 2);
-
-    let mut entries = vec![declared("Note.md", 10 * MIB, b"tiny")];
-    for at in 0..20 {
-        entries.push(declared(&format!("att-{at:02}.png"), 10 * MIB, b"tiny"));
-    }
-    let snapshot = build_snapshot(entries, Vec::new(), Vec::new(), false).unwrap();
-    assert_eq!(snapshot.entries.len(), 20, "{:?}", snapshot.skipped);
-    assert!(
-        snapshot
-            .skipped
-            .iter()
-            .any(|skip| skip.path == "att-19.png" && skip.reason == "size_limit"),
-        "{:?}",
-        snapshot.skipped
-    );
-    let (plan, _) = plan_snapshot("pick", "New vault", &snapshot).unwrap();
-    assert_eq!(plan.files.len(), 20);
-}
-
-#[test]
-fn bytes_never_shrink_a_declared_size() {
-    const MIB: usize = 1024 * 1024;
-    let bytes = vec![b'x'; 10 * MIB + 1];
-    let snapshot = build_snapshot(
-        vec![declared("Note.md", 1, &bytes)],
-        Vec::new(),
-        Vec::new(),
-        false,
-    )
-    .unwrap();
-    assert!(snapshot.entries.is_empty());
-    assert!(
-        snapshot
-            .skipped
-            .iter()
-            .any(|skip| skip.reason == "too_large")
-    );
+    assert_eq!(snapshot.skipped, []);
+    let (plan, prepared) = plan_snapshot("pick", "New vault", &snapshot, None).unwrap();
+    assert_eq!((plan.counts.notes, plan.counts.attachments), (1, 2));
+    let copied: Vec<&str> = prepared
+        .iter()
+        .filter(|item| item.copy)
+        .map(|item| item.file.source.as_str())
+        .collect();
+    assert_eq!(copied, ["Huge.md", "film.mp4"]);
 }

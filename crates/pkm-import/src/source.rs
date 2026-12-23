@@ -11,31 +11,38 @@ use std::{
 use crate::{ImportError, zip};
 use crate::{Skip, SourceKind};
 
-/// Per-file ceiling. A file above it is skipped, never truncated.
-pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
-/// Files per import, including the report note.
-pub const MAX_FILES: usize = 2_000;
-/// Total bytes per import.
-pub const MAX_TOTAL_BYTES: usize = 200 * 1024 * 1024;
+/// The largest file read as a note. A larger one is copied as it is.
+pub const MAX_NOTE_BYTES: usize = 10 * 1024 * 1024;
+/// Files per import, not counting the ones an import adds.
+pub const MAX_FILES: usize = 50_000;
+/// Bytes held in memory: notes, and everything in a ZIP. Other files of a
+/// folder are copied one by one and have no limit here.
+pub const MAX_READ_BYTES: usize = 512 * 1024 * 1024;
+/// The largest file taken out of a ZIP.
+pub const MAX_ZIP_FILE_BYTES: usize = 100 * 1024 * 1024;
 /// Folder depth below the source root; deeper entries are skipped.
 pub const MAX_DEPTH: usize = 32;
 
 pub fn limits() -> Vec<String> {
     vec![
-        "Only .md and .csv files become notes; every other file is copied byte for byte as an attachment.".to_owned(),
-        format!("Files larger than {} MiB are skipped, never truncated.", MAX_FILE_BYTES / 1024 / 1024),
-        format!("At most {MAX_FILES} files and {} MiB are imported.", MAX_TOTAL_BYTES / 1024 / 1024),
-        format!("Folders deeper than {MAX_DEPTH} levels and hidden files are skipped."),
-        "The source is never modified or deleted; the destination must not exist and is never overwritten.".to_owned(),
-        "Links that do not resolve are left as written and named in the report.".to_owned(),
-        "Notion ID suffixes and duplicate names are changed only when needed; the report names each change.".to_owned(),
+        format!("At most {MAX_FILES} files, in folders up to {MAX_DEPTH} levels deep."),
+        format!(
+            "A note larger than {} MiB is copied as it is, without following its links.",
+            MAX_NOTE_BYTES / 1024 / 1024
+        ),
+        format!(
+            "A file larger than {} MiB inside a ZIP is left out.",
+            MAX_ZIP_FILE_BYTES / 1024 / 1024
+        ),
+        "Hidden files, settings of other apps and shortcuts to other folders are left out."
+            .to_owned(),
     ]
 }
 
 /// One source file, with its vault-relative path and exact bytes.
 /// `size` is the declared size from the source (a browser `File.size`, a ZIP
-/// entry size or the bytes read natively). It is never smaller than `bytes`
-/// and lets the planner apply limits without reading skipped files.
+/// entry size or the size on disk). When `bytes` is shorter, the file was
+/// not read: the host copies it from the source itself.
 #[derive(Clone, Debug)]
 pub struct SourceEntry {
     pub path: String,
@@ -43,11 +50,58 @@ pub struct SourceEntry {
     pub size: usize,
 }
 
+impl SourceEntry {
+    /// Whether the bytes are here rather than left at the source.
+    pub fn loaded(&self) -> bool {
+        self.bytes.len() == self.size
+    }
+
+    /// The text of a file that was read and is text.
+    pub fn text(&self) -> Option<&str> {
+        self.loaded()
+            .then(|| std::str::from_utf8(&self.bytes).ok())
+            .flatten()
+    }
+}
+
+/// Files whose text the planner reads; the rest are only copied.
+pub fn is_read(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [".md", ".csv", ".canvas", ".base"]
+        .iter()
+        .any(|end| lower.ends_with(end))
+}
+
+/// The settings that say how the person set up their notes. They are read,
+/// never imported.
+pub fn is_config(path: &str) -> bool {
+    use pkm_core::conventions::{DAILY_NOTES, PERIODIC_NOTES, TEMPLATER, TEMPLATES};
+    [
+        DAILY_NOTES,
+        PERIODIC_NOTES,
+        TEMPLATES,
+        TEMPLATER,
+        crate::objects::TYPES,
+    ]
+    .contains(&path)
+}
+
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub kind: SourceKind,
     pub entries: Vec<SourceEntry>,
     pub skipped: Vec<Skip>,
+    /// The settings files of [`is_config`], as text.
+    pub configs: Vec<(String, String)>,
+}
+
+impl Snapshot {
+    pub fn config(&self, path: &str) -> Option<&str> {
+        self.configs
+            .iter()
+            .find(|(name, _)| name == path)
+            .map(|(_, text)| text.as_str())
+    }
 }
 
 #[cfg(feature = "native")]
@@ -120,12 +174,18 @@ fn collect_dir(
             skip(&rel, "file_limit", skipped);
             continue;
         }
-        if meta.len() as usize > MAX_FILE_BYTES {
-            skip(&rel, "too_large", skipped);
-            continue;
-        }
-        if total.saturating_add(meta.len() as usize) > MAX_TOTAL_BYTES {
-            skip(&rel, "size_limit", skipped);
+        let size = usize::try_from(meta.len()).unwrap_or(usize::MAX);
+        if !is_read(&rel) || size > MAX_NOTE_BYTES || total.saturating_add(size) > MAX_READ_BYTES {
+            // Opened once, so a file that cannot be read is named now.
+            if fs::File::open(&path).is_err() {
+                skip(&rel, "unreadable", skipped);
+                continue;
+            }
+            out.push(SourceEntry {
+                path: rel,
+                size,
+                bytes: Vec::new(),
+            });
             continue;
         }
         match fs::read(&path) {
@@ -221,75 +281,35 @@ pub fn read_source(path: &Path) -> Result<Snapshot, ImportError> {
         if path.join(".obsidian").is_dir() {
             names.push(".obsidian/config".to_owned());
         }
+        use pkm_core::conventions::{DAILY_NOTES, PERIODIC_NOTES, TEMPLATER, TEMPLATES};
+        for name in [
+            DAILY_NOTES,
+            PERIODIC_NOTES,
+            TEMPLATES,
+            TEMPLATER,
+            crate::objects::TYPES,
+        ] {
+            let file = path.join(name);
+            let small = fs::symlink_metadata(&file).is_ok_and(|meta| {
+                meta.is_file() && meta.len() <= pkm_core::conventions::MAX_CONFIG_BYTES
+            });
+            if small && let Ok(bytes) = fs::read(&file) {
+                entries.push(SourceEntry {
+                    path: name.to_owned(),
+                    size: bytes.len(),
+                    bytes,
+                });
+            }
+        }
         collect_dir(path, path, 0, &mut entries, &mut skipped, &mut 0);
+        // The walk names `.obsidian` as a whole; its files need no line each.
+        let configs = entries
+            .extract_if(.., |entry| is_config(&entry.path))
+            .filter_map(|entry| Some((entry.path.clone(), entry.text()?.to_owned())))
+            .collect();
+        let mut snapshot = crate::snapshot::build_snapshot(entries, skipped, names, false)?;
+        snapshot.configs = configs;
+        return Ok(snapshot);
     }
     crate::snapshot::build_snapshot(entries, skipped, names, zip_source)
-}
-
-/// Counts frontmatter and links as they will appear in the destination.
-pub fn count_note(
-    source: &str,
-    resolved: &mut usize,
-    broken: &mut usize,
-    known: &dyn Fn(&str) -> bool,
-) -> usize {
-    let frontmatter = source.starts_with("---\n") || source.starts_with("---\r\n");
-    for target in links(source) {
-        if known(&target) {
-            *resolved += 1
-        } else {
-            *broken += 1
-        }
-    }
-    usize::from(frontmatter)
-}
-
-/// Cuts a wiki link before its alias. In a table the bar is written `\|`; that
-/// backslash belongs to the table, not to the name of the note.
-pub(crate) fn split_alias(raw: &str) -> (&str, &str) {
-    let Some(bar) = raw.find('|') else {
-        return (raw, "");
-    };
-    raw.split_at(raw[..bar].strip_suffix('\\').map_or(bar, str::len))
-}
-
-/// Wiki links and relative Markdown links to a note, without their `.md`.
-pub fn links(source: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let bytes = source.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'['
-            && bytes.get(at + 1) == Some(&b'[')
-            && let Some(end) = source[at + 2..].find("]]")
-        {
-            let raw = &source[at + 2..at + 2 + end];
-            let (target, _) = split_alias(raw);
-            let target = target.split('#').next().unwrap_or(target).trim();
-            if !target.is_empty() && !target.starts_with("http") {
-                out.push(stem_of(target));
-            }
-            at += end + 4;
-            continue;
-        }
-        if bytes[at] == b']'
-            && bytes.get(at + 1) == Some(&b'(')
-            && let Some(end) = source[at + 2..].find(')')
-        {
-            let raw = &source[at + 2..at + 2 + end];
-            let target = raw.split_whitespace().next().unwrap_or(raw);
-            if target.to_ascii_lowercase().ends_with(".md") && !target.starts_with("http") {
-                out.push(stem_of(&target[..target.len() - 3]));
-            }
-            at += end + 3;
-            continue;
-        }
-        at += 1;
-    }
-    out
-}
-
-fn stem_of(target: &str) -> String {
-    let clean = target.rsplit('/').next().unwrap_or(target);
-    clean.strip_prefix("./").unwrap_or(clean).to_owned()
 }

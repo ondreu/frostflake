@@ -435,6 +435,22 @@ note, then choose **Source** in the note header (also available as the
 setting, Hearth stops the ember animation and keeps the motes visible as a
 static warm glow at fixed, spread positions.
 
+### Welcome: a new notebook and import
+
+- **New notebook** asks what kind it is with two cards: Objects (recommended,
+  larger) and My own way (an empty folder notebook). The recommended card is
+  chosen to begin with. No step moves the mark.
+- **Import** has three steps, then runs. *Source*: the folder or ZIP, the name
+  of the new notebook, and Turn it into objects (recommended) or Keep it as it
+  is. *What your notes are* (objects only): a card per type with a checkbox,
+  the number of notes, the reasons in plain words and a few examples. Change
+  opens its names, putting it together with another type, splitting it, its
+  properties, and its notes one by one. Weak suggestions stand under Less
+  certain, switched off; notes that fit two types stand last, as plain notes.
+  *Ready to import*: how many of each, then folded lists of every change and
+  everything left out. A file that could not be read is never folded away.
+- Back keeps every answer. Nothing is written before Import.
+
 ### Settings
 
 Pages stand in groups (`settings-catalog.ts`); a page an app adds lands in its
