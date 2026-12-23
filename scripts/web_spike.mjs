@@ -722,8 +722,11 @@ async function pendingTypedDuringSave(page) {
 }
 
 async function importFixture(page) {
-  await page.getByRole("button", { name: "Import synthetic fixture" }).click();
-  await page.getByText("Imported the synthetic fixture.").waitFor();
+  await page.evaluate(async (files) => {
+    for (const [path, text] of Object.entries(files)) await window.pkmSpike.store.put(path, new TextEncoder().encode(text));
+  }, fixture);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
 }
 
 // Selects text in the Markdown field and reports the selection to the editor.

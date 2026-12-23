@@ -374,7 +374,8 @@ days, Today and the Editor/Outliner switch.
   wheel, a drag or a swipe only looks. The month is that of the day in the
   middle. Pressing a day opens it.
 - **Editor** (default): one day.
-- **Outliner** (optional, Settings → Daily notes): every daily note in one
+- **Outliner** (optional, Settings → Daily notes; one toolbar over the column,
+  for the day written in): every daily note in one
   column, newest on top, each day editable in place.
 - **Carry-over** (optional, off by default): unfinished tasks of the last
   daily note are copied into today's note when it is created.

@@ -915,6 +915,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 }
 .block-menu-item {
   justify-content: flex-start;
+  gap: var(--space-3);
   min-height: var(--control-height);
   height: auto;
   padding: var(--pad-item);
@@ -925,6 +926,10 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   font-weight: 400;
   text-align: start;
 }
+.block-menu-item > span { flex: 1; }
+.block-menu-item .icon { flex: none; width: 16px; height: 16px; color: var(--color-text-muted); }
+.block-menu-item.danger .icon { color: inherit; }
+.block-menu-item .block-menu-back { transform: rotate(180deg); }
 .block-menu-item:hover:not(:disabled), .block-menu-item:focus-visible { background: var(--color-surface-2); }
 .block-menu-item:disabled { color: var(--color-text-muted); opacity: .6; }
 .block-menu-item.danger { color: var(--color-danger, #b42318); background: transparent; box-shadow: none; border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-subtle) var(--radius-subtle); margin-top: 2px; }
@@ -1130,8 +1135,8 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   box-shadow: none; font-size: var(--type-ui); font-weight: 450;
 }
 .app-context-menu button:hover:not(:disabled) { background: var(--color-surface-2); filter: none; }
-.app-context-menu .menu-entry-label { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); width: 100%; min-width: 0; }
-.app-context-menu .menu-entry-label > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-context-menu .menu-entry-label { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-width: 0; }
+.app-context-menu .menu-words { flex: 1; text-align: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-context-menu .menu-shortcut {
   flex: 0 0 auto; margin-left: auto; padding: 0 var(--space-1); border: 1px solid var(--color-border);
   border-radius: var(--radius-control); background: var(--color-surface-2);

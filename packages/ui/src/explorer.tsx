@@ -701,7 +701,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               onCancel={() => { setInline(null); setInlineProblem(""); }} /></li>;
           }
           if ((inline?.kind === "rename" || inline?.kind === "folder-rename") && entry.path === inline.path) {
-            return <li key={entry.path}><ExplorerInlineRow value={inline.value} depth={depth + 1}
+            return <li key={entry.path}><ExplorerInlineRow keeps value={inline.value} depth={depth + 1}
               problem={inlineProblem} onCommit={(value) => void commitInline(value)}
               onCancel={() => { setInline(null); setInlineProblem(""); }} /></li>;
           }

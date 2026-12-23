@@ -907,6 +907,7 @@ button.inbox-done:is(:hover, :focus-visible):not(:disabled) { background: var(--
 .daily-problem p { margin: 0; color: var(--ink); line-height: 1.45; }
 .daily-settings-problem { margin: var(--space-3) 0 0; padding: var(--pad-notice); border-radius: var(--r-card); background: var(--panel-2); color: var(--ink); font-size: 11.5px; line-height: 1.45; }
 .daily-outliner { display: block; min-width: 0; }
+.daily-toolbar { position: sticky; top: 0; z-index: 5; margin-inline-start: var(--space-7); }
 .day-block { position: relative; padding: 0 0 var(--space-7) var(--space-7); border-left: 1px solid var(--line); min-width: 0; }
 .day-block::before { content: ""; position: absolute; left: -4px; top: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent-ink); }
 .day-head { display: flex; align-items: baseline; gap: var(--space-3); margin: 0 0 var(--space-3); }

@@ -42,6 +42,7 @@ type Menu = {
 const ICONS: Record<string, IconName | undefined> = {
   open: "file", openBeside: "panel", openLink: "link", openLinkBeside: "panel", rename: "type", copyPath: "link", copyLink: "link", delete: "trash",
   newNoteHere: "file", newNote: "file", newFolderHere: "folder", newFolder: "folder", newDrawing: "drawing", close: "x", reveal: "folder",
+  closeOthers: "x", closeToRight: "arrowRight", undo: "undo", redo: "redo", cut: "cut", copy: "copy", paste: "paste", selectAll: "checkbox",
 };
 const CONTROLS = "button, summary, label, select, option, a, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [role='slider'], [role='separator'], input[type='checkbox'], input[type='radio'], input[type='range'], input[type='color'], input[type='file']";
 
@@ -338,10 +339,10 @@ export function AppContextMenu({ agent }: { agent?: AgentProps } = {}) {
       aria-haspopup={entry.items && "menu"} aria-expanded={entry.items && openId === entry.id} className={entry.danger ? "danger" : undefined}
       onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
       onClick={() => entry.items ? setOpenId(openId === entry.id ? null : entry.id) : choose(entry.run)}>
-      <span className="menu-entry-label"><span>{entry.label}</span>
+      <span className="menu-entry-label">{entry.mark ?? <Icon name={entry.icon ?? ICONS[entry.id] ?? "dots"} />}<span className="menu-words">{entry.label}</span>
         {entry.shortcut && <kbd className="menu-shortcut">{entry.shortcut}</kbd>}
-        {entry.checked && <Icon name="check" />}
-        {entry.items && <Icon name="chevron" className={openId === entry.id ? "menu-open" : ""} />}</span>
+        {entry.checked && <Icon name="check" className="menu-end" />}
+        {entry.items && <Icon name="chevron" className={openId === entry.id ? "menu-end menu-open" : "menu-end"} />}</span>
     </button>
     {entry.items && openId === entry.id && <div role="group" className="menu-nested" aria-label={entry.label}>{groupsOf(entry.items).flat().map(button)}</div>}
   </Fragment>;
