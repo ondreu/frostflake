@@ -163,6 +163,14 @@ async def import_smoke(command):
                     assert "mood: calm" in (target / "Novels" / "Dune.md").read_text(), outcome
                     assert (target / outcome["report_path"]).exists(), outcome
         assert before == {path: path.read_bytes() for path in source.rglob("*.md")}, "the source changed"
+        async with connect(command, vault, writable=True, capabilities={"elicitation": {}}) as client:
+            bad = place / "missing" / ".." / source.name / "Imported"
+            refused = (await client.tool("preview_import", {
+                "source": str(source), "destination": str(bad)}))["structuredContent"]
+            assert refused.get("error") == "preview_failed", refused
+            asked, outcome = await apply(client, "0" * 64, bad, yes)
+            assert asked is None and outcome.get("error") == "apply_failed", outcome
+            assert not (source / "Imported").exists(), "a `..` destination must not write into the source"
         async with connect(command, vault) as client:
             tools = {tool["name"] for tool in (await client.result("tools/list", {}))["tools"]}
             assert "apply_import" not in tools, "a read-only client cannot import"

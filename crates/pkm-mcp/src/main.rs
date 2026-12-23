@@ -9067,6 +9067,42 @@ mod tests {
     }
 
     #[test]
+    fn import_refuses_dot_parts_and_a_symlinked_parent() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("s");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("A.md"), "# A\n").unwrap();
+        let from = source.to_str().unwrap();
+        let sneaky = root
+            .path()
+            .join("missing")
+            .join("..")
+            .join("s")
+            .join("Imported");
+        assert!(preview_import_json(from, Some(sneaky.to_str().unwrap()), None).is_err());
+        assert!(import_plan(from, sneaky.to_str().unwrap(), None).is_err());
+        let free = root.path().join("free").join("Imported");
+        let plan = import_plan(from, free.to_str().unwrap(), None).unwrap();
+        let tampered = imports::ImportPlan {
+            destination: sneaky.to_string_lossy().into_owned(),
+            ..plan
+        };
+        assert!(imports::run_import(&tampered).is_err());
+        assert!(!source.join("Imported").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let outside = root.path().join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            symlink(&outside, source.join("escape")).unwrap();
+            let via = source.join("escape").join("Imported");
+            assert!(preview_import_json(from, Some(via.to_str().unwrap()), None).is_err());
+            assert!(import_plan(from, via.to_str().unwrap(), None).is_err());
+            assert!(!outside.join("Imported").exists());
+        }
+    }
+
+    #[test]
     fn import_types_are_suggested_and_previewed_with_one_plan_id() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("source");

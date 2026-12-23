@@ -175,3 +175,43 @@ fn links_with_an_escaped_pipe_in_a_table_follow_a_rename() {
         "| Part | Photo |\n| --- | --- |\n| [[Motor\\|the pump]] | ![[Motor\\|200]] |\n| [[Motor#Use\\|use]] | [[Motor]] |\n"
     );
 }
+
+#[test]
+fn a_markdown_link_title_survives_a_rename() {
+    let vault = notes(&[
+        (
+            "A.md",
+            "See [kit](Research/Kit.md \"The kit\") and [old](<Research/Kit.md> 'Old').\n",
+        ),
+        ("Research/Kit.md", "# Kit\n"),
+    ]);
+    let plan = plan_link_updates(&vault, &[], "Research/Kit.md", "Archive/Kit.md");
+    assert!(plan.problems.is_empty(), "{plan:?}");
+    assert_eq!(
+        rewritten(&vault, &plan, "A.md", "A.md"),
+        "See [kit](Archive/Kit.md \"The kit\") and [old](<Archive/Kit.md> 'Old').\n"
+    );
+}
+
+#[test]
+fn a_file_name_means_the_attachment_before_its_file_note_on_a_rename() {
+    let vault = notes(&[
+        ("A.md", "See [[photo.png]] and [[photo.png.md]].\n"),
+        (
+            "Files/photo.png.md",
+            "---\ntype: File\nfile: \"[[Attachments/photo.png]]\"\n---\n",
+        ),
+    ]);
+    let files = ["Attachments/photo.png".to_owned()];
+    let plan = plan_link_updates(
+        &vault,
+        &files,
+        "Attachments/photo.png",
+        "Attachments/photo 1.png",
+    );
+    assert!(plan.problems.is_empty(), "{plan:?}");
+    assert_eq!(
+        rewritten(&vault, &plan, "A.md", "A.md"),
+        "See [[photo 1.png]] and [[photo.png.md]].\n"
+    );
+}

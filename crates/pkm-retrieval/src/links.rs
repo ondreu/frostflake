@@ -306,6 +306,29 @@ mod wikilink_tests {
     }
 
     #[test]
+    fn a_file_note_still_opens_from_its_name_and_its_file_link() {
+        let paths = ["Files/photo.png.md", "Attachments/photo.png"].map(str::to_owned);
+        let target =
+            |source: &str, raw: &str| resolve_wikilink(paths.clone(), source, raw).unwrap().path;
+        assert_eq!(
+            target("Notes/Note.md", "photo.png"),
+            "Attachments/photo.png"
+        );
+        assert_eq!(
+            target("Notes/Note.md", "photo.png.md"),
+            "Files/photo.png.md"
+        );
+        assert_eq!(
+            target("Notes/Note.md", "Files/photo.png.md"),
+            "Files/photo.png.md"
+        );
+        assert_eq!(
+            target("Files/photo.png.md", "Attachments/photo.png"),
+            "Attachments/photo.png"
+        );
+    }
+
+    #[test]
     fn wikilinks_to_other_files_resolve_to_the_existing_path() {
         let target = |source: &str, raw: &str| resolve_wikilink(paths(), source, raw);
         assert_eq!(

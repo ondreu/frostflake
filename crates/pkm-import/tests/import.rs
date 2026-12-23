@@ -415,3 +415,166 @@ fn objects_are_written_as_a_copy_and_never_twice() {
     );
     assert!(!target.path().join("Again").exists());
 }
+
+#[test]
+fn refuses_a_destination_with_dot_parts() {
+    let root = Fixture::new();
+    let source = root.path().join("s");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("A.md"), "# A\n").unwrap();
+    let cases = [
+        source.join("..").join("s").join("Imported"),
+        root.path()
+            .join("missing")
+            .join("..")
+            .join("s")
+            .join("Imported"),
+    ];
+    for target in cases {
+        let error = plan_import(&source, &target).err().expect("refused");
+        assert!(error.to_string().contains(".."), "{error}");
+        assert!(!source.join("Imported").exists());
+    }
+}
+
+#[test]
+fn apply_refuses_dot_parts_and_a_symlinked_parent_inside_the_source() {
+    let root = Fixture::new();
+    let source = root.path().join("s");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("A.md"), "# A\n").unwrap();
+    let good = root.path().join("good").join("Imported");
+    let plan = plan_import(&source, &good).unwrap();
+    // The same plan pointed at a `..` path is refused on apply, and nothing
+    // is created inside the source.
+    let sneaky = root
+        .path()
+        .join("missing")
+        .join("..")
+        .join("s")
+        .join("Imported");
+    let bad = ImportPlan {
+        destination: sneaky.to_string_lossy().into_owned(),
+        ..plan
+    };
+    let error = run_import(&bad).unwrap_err();
+    assert!(error.to_string().contains(".."), "{error}");
+    assert!(!source.join("Imported").exists());
+    // An existing folder that is not a stopped import is still refused.
+    let taken = root.path().join("taken");
+    fs::create_dir_all(&taken).unwrap();
+    fs::write(taken.join("keep.md"), "keep\n").unwrap();
+    assert!(plan_import(&source, &taken).is_err());
+    assert_eq!(fs::read(taken.join("keep.md")).unwrap(), b"keep\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        // A symlink inside the source may not lead out of it.
+        let outside = root.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, source.join("escape")).unwrap();
+        let error = plan_import(&source, &source.join("escape").join("Imported"))
+            .err()
+            .expect("refused");
+        assert!(error.to_string().contains("source"), "{error}");
+        assert!(!outside.join("Imported").exists());
+        // A symlinked parent outside the source that points into it is refused.
+        let elsewhere = root.path().join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        symlink(&source, elsewhere.join("into")).unwrap();
+        let error = plan_import(&source, &elsewhere.join("into").join("Imported"))
+            .err()
+            .expect("refused");
+        assert!(error.to_string().contains("source"), "{error}");
+        assert!(!source.join("Imported").exists());
+    }
+}
+
+#[test]
+fn a_link_that_would_start_resolving_is_named_in_the_plan_and_report() {
+    let source = Fixture::new();
+    source.write("Page 0123456789abcdef0123456789abcdef.md", b"# Page\n");
+    source.write("Other.md", b"See [[Page]].\n");
+    let target = Fixture::new();
+    fs::remove_dir_all(target.path()).unwrap();
+    let destination = target.path().join("Imported");
+    let plan = plan_import(source.path(), &destination).unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    let named = json["link_problems"]
+        .as_array()
+        .expect("named link problems");
+    assert!(
+        named
+            .iter()
+            .any(|line| line.as_str() == Some("Other.md: [[Page]]")),
+        "{named:?}"
+    );
+    let report = pkm_import::planning_pure::finish(&plan, Vec::new()).report_text;
+    assert!(report.contains("Other.md: [[Page]]"), "{report}");
+}
+
+#[test]
+fn a_stopped_import_can_be_finished_without_deleting_anything() {
+    let source = Fixture::new();
+    source.write("One.md", b"# One\n");
+    source.write("Sub/Two.md", b"# Two\n");
+    source.write("Three.md", b"# Three\n");
+    let target = Fixture::new();
+    fs::remove_dir_all(target.path()).unwrap();
+    let destination = target.path().join("Imported");
+    let plan = plan_import(source.path(), &destination).unwrap();
+    // Simulate an import that stopped after the first file and its folder.
+    fs::create_dir_all(destination.join("Sub")).unwrap();
+    let first = plan
+        .files
+        .iter()
+        .find(|file| file.destination == "One.md")
+        .unwrap();
+    fs::write(
+        destination.join(&first.destination),
+        fs::read(source.path().join(&first.source)).unwrap(),
+    )
+    .unwrap();
+    // A retry sees the half-written folder as one that can be finished.
+    let resumed = plan_import(source.path(), &destination).unwrap();
+    assert_eq!(serde_json::to_value(&resumed).unwrap()["resume"], true);
+    let run = run_import(&resumed).unwrap();
+    assert!(run.skipped.is_empty(), "{:?}", run.skipped);
+    assert_eq!(
+        fs::read(destination.join("Sub/Two.md")).unwrap(),
+        b"# Two\n"
+    );
+    assert_eq!(
+        fs::read(destination.join("Three.md")).unwrap(),
+        b"# Three\n"
+    );
+    assert_eq!(fs::read(destination.join("One.md")).unwrap(), b"# One\n");
+    assert!(destination.join(&resumed.report_path).exists());
+}
+
+#[test]
+fn a_stopped_import_with_an_extra_file_is_not_finished_or_deleted() {
+    let source = Fixture::new();
+    source.write("One.md", b"# One\n");
+    source.write("Two.md", b"# Two\n");
+    let target = Fixture::new();
+    fs::remove_dir_all(target.path()).unwrap();
+    let destination = target.path().join("Imported");
+    let plan = plan_import(source.path(), &destination).unwrap();
+    fs::create_dir_all(&destination).unwrap();
+    let first = plan
+        .files
+        .iter()
+        .find(|file| file.destination == "One.md")
+        .unwrap();
+    fs::write(
+        destination.join(&first.destination),
+        fs::read(source.path().join(&first.source)).unwrap(),
+    )
+    .unwrap();
+    fs::write(destination.join("keep.md"), b"keep\n").unwrap();
+    let error = plan_import(source.path(), &destination).unwrap_err();
+    assert!(error.to_string().contains("destination"), "{error}");
+    assert_eq!(fs::read(destination.join("keep.md")).unwrap(), b"keep\n");
+    assert!(!destination.join("Two.md").exists());
+}

@@ -965,3 +965,80 @@ fn ten_thousand_notes() {
     assert!(started.elapsed().as_secs() < 60);
     check(&source, &plan, &files);
 }
+
+#[test]
+fn notes_in_one_folder_with_their_properties_stay_one_type() {
+    let mut files: Vec<(String, String)> = (0..6)
+        .map(|n| {
+            (
+                format!("Lide/Person {n}.md"),
+                format!("---\nemail: p{n}@example.com\nphone: 555-000{n}\n---\n"),
+            )
+        })
+        .collect();
+    for day in ["2026-12-01", "2026-12-02"] {
+        files.push((
+            format!("Meetings/{day} Kickoff.md"),
+            "---\nattendees: [\"[[Person 0]]\", \"[[Person 1]]\"]\n---\nText\n".to_owned(),
+        ));
+    }
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let source = vault(&borrowed);
+    let found = suggest(&source);
+    let holders: Vec<&Suggestion> = found
+        .types
+        .iter()
+        .filter(|kind| {
+            kind.sure
+                .iter()
+                .chain(&kind.unsure)
+                .any(|path| path.starts_with("Lide/"))
+        })
+        .collect();
+    assert_eq!(holders.len(), 1, "one type holds the folder: {holders:#?}");
+    let people = holders[0];
+    assert_eq!(people.sure.len(), 6, "{people:#?}");
+    assert!(
+        people.name == "Lide" || people.name == "People",
+        "{people:#?}"
+    );
+    let (_, plan, _) = as_suggested(&source);
+    let folders: HashSet<&str> = (0..6)
+        .map(|n| {
+            let path = format!("Lide/Person {n}.md");
+            destination(&plan, &path).rsplit_once('/').unwrap().0
+        })
+        .collect();
+    assert_eq!(folders.len(), 1, "{folders:?}");
+}
+
+#[test]
+fn a_link_that_would_start_resolving_is_named_in_the_preview_and_report() {
+    let source = vault(&[
+        ("Notes/A.md", "See [[Templates/Book]].\n"),
+        ("Notes/B.md", "Plain\n"),
+    ]);
+    let (_, plan, _) = as_suggested(&source);
+    let objects = plan.objects.as_ref().unwrap();
+    let notice = objects
+        .notices
+        .iter()
+        .find(|notice| notice.kind == "links")
+        .expect("a links notice");
+    assert!(
+        notice
+            .paths
+            .iter()
+            .any(|line| line == "Notes/A.md: [[Templates/Book]]"),
+        "{:?}",
+        notice.paths
+    );
+    let report = finish(&plan, Vec::new()).report_text;
+    assert!(
+        report.contains("Notes/A.md: [[Templates/Book]]"),
+        "{report}"
+    );
+}

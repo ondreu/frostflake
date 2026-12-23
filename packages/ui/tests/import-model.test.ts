@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as importModel from "../src/import-model.ts";
 import {
   changeLines, doneText, foundSummary, reasonText, safeDestination, skipLines, sourceLabel, UNAVAILABLE,
   type Counts, type PlannedFile, type Probe, type Skip, type RunResult,
@@ -64,4 +65,13 @@ test("the end says what arrived and how to undo it", () => {
   assert.match(doneText(run), /^3 notes and 1 other file are in the new notebook “Imported notes”/);
   assert.match(doneText(run), /To undo the import, delete the notebook/);
   assert.doesNotMatch(UNAVAILABLE, /desktop app/);
+});
+
+test("a stopped import says so plainly and offers finish or start over", () => {
+  assert.equal(typeof importModel.stoppedImport, "function", "stopped import helper must exist");
+  const text = importModel.stoppedImport();
+  assert.match(text.notice, /stopped before it finished/);
+  assert.match(text.notice, /Nothing is deleted/);
+  assert.equal(text.finish, "Finish the import");
+  assert.equal(text.startOver, "Start over");
 });
