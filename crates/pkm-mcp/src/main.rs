@@ -26,7 +26,7 @@ use pkm_vault_fs::folders::FolderAction;
 use pkm_vault_fs::{
     Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
     DenseState, FileAuditLog, FolderScope, HistorySource, IndexStatus, ListKind, LocalHistory,
-    NoteMetadata, NoteRange, ObjectCreate, PreviewOutcome, PropertyFilter, SearchCriteria, SearchMode, TaskQuery,
+    MoveDoneRequest, NoteMetadata, NoteRange, ObjectCreate, PreviewOutcome, PropertyFilter, SearchCriteria, SearchMode, TaskQuery,
     TaskStateFilter, Vault, VaultError, merge_versions,
 };
 use rmcp::{
@@ -1921,6 +1921,26 @@ struct MoveNote {
     /// An id of your choice for this move; send the same one again to learn
     /// the outcome after an interrupted reply.
     batch_id: Option<String>,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct MoveDoneTasks {
+    /// The note the done tasks leave.
+    path: String,
+    /// The note they are added to the end of; created (with its folders)
+    /// when there is none.
+    archive_path: String,
+    /// Revision returned by read_note for `path`.
+    expected_revision: String,
+    /// Refuse when the archive note is no longer at this revision.
+    expected_archive_revision: Option<String>,
+    /// Report what would move and write nothing (works without
+    /// --allow-write).
+    #[serde(default)]
+    dry_run: bool,
     /// Why you make this change, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
     reason: Option<String>,
@@ -5296,6 +5316,55 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Broken link task failed", None))?;
         vault_result(result)
+    }
+
+    #[tool(
+        description = "Move the done tasks of one note to the end of another, such as an archive note, byte for byte with everything indented under them. Which checkboxes are tasks follows the vault's task filter (see task_filter). A done task with an open task above or below it stays (kept counts them). The archive is written first and the tasks are removed second, each only at its expected revision, so a failure can leave a task in both notes but never loses one. dry_run returns the lines that would move and writes nothing. A write needs --allow-write; creating a missing archive note also needs batch state.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn move_done_tasks(
+        &self,
+        Parameters(input): Parameters<MoveDoneTasks>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run;
+        if !dry_run && !self.allow_write {
+            return Ok(read_only_refusal());
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let receipt = vault.move_done_tasks(MoveDoneRequest {
+                path: &input.path,
+                archive_path: &input.archive_path,
+                expected_revision: &input.expected_revision,
+                expected_archive_revision: input.expected_archive_revision.as_deref(),
+                reason: input.reason.as_deref(),
+                dry_run: input.dry_run,
+            })?;
+            let mut value = serde_json::to_value(&receipt).map_err(io::Error::other)?;
+            if receipt.changed
+                && let Some(status) = index_after_write(
+                    &vault,
+                    vec![receipt.path.clone(), receipt.archive_path.clone()],
+                )
+            {
+                value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
+            }
+            Ok::<_, VaultError>(value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Done task move failed", None))?;
+        let result = vault_result(result);
+        // A failure after the first write still changed the vault.
+        if dry_run {
+            result
+        } else {
+            self.written(result)
+        }
     }
 
     #[tool(

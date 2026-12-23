@@ -766,3 +766,98 @@ async fn find_broken_links_lists_only_links_that_lead_nowhere() {
         .await;
     assert_eq!(code, "out_of_scope");
 }
+
+#[tokio::test]
+async fn move_done_tasks_moves_only_finished_work() {
+    let note = "\u{feff}# Týden\r\n\r\n- [x] Koupit mazivo #task\r\n  - poznámka\r\n- [ ] Naplánovat #task\r\n- [x] nákup bez filtru\r\n";
+    let archive = "# Hotovo\r\n\r\n- [x] staré #task";
+    let fixture = Fixture::new(&[("Notes/Week.md", note), ("Notes/Done.md", archive)]);
+    let mut client = fixture.client(true).await;
+    let arguments = json!({"path": "Notes/Week.md", "archive_path": "Notes/Done.md",
+        "expected_revision": revision(note)});
+
+    let mut dry = arguments.clone();
+    dry["dry_run"] = true.into();
+    let planned = client.ok("move_done_tasks", dry).await;
+    assert_eq!(planned["moved"], 1);
+    assert_eq!(planned["text"], "- [x] Koupit mazivo #task\r\n  - poznámka\r\n");
+    assert_eq!(fixture.read("Notes/Week.md"), note);
+
+    for (change, code, name) in [
+        (json!({"expected_revision": STALE}), "conflict", "Notes/Week.md"),
+        (
+            json!({"expected_archive_revision": STALE}),
+            "conflict",
+            "Notes/Done.md",
+        ),
+        (
+            json!({"archive_path": "Notes/week.md"}),
+            "invalid_request",
+            "same note",
+        ),
+        (json!({"archive_path": "Notes/Done.txt"}), "not_a_note", "Done.txt"),
+    ] {
+        let mut bad = arguments.clone();
+        for (key, value) in change.as_object().unwrap() {
+            bad[key] = value.clone();
+        }
+        assert_eq!(
+            client.refused_naming("move_done_tasks", bad, &[name]).await,
+            code
+        );
+        assert_eq!(fixture.read("Notes/Week.md"), note);
+        assert_eq!(fixture.read("Notes/Done.md"), archive);
+    }
+
+    let done = client.ok("move_done_tasks", arguments).await;
+    assert_eq!(done["changed"], true);
+    let week = "\u{feff}# Týden\r\n\r\n- [ ] Naplánovat #task\r\n- [x] nákup bez filtru\r\n";
+    assert_eq!(fixture.read("Notes/Week.md"), week);
+    assert_eq!(
+        fixture.read("Notes/Done.md"),
+        format!("{archive}\r\n- [x] Koupit mazivo #task\r\n  - poznámka\r\n")
+    );
+    assert_eq!(done["revision"], revision(week).as_str());
+
+    // A missing archive is made; nothing done leaves both as they are.
+    let other = "- [x] a #task\n";
+    fixture.write("Notes/Other.md", other);
+    let made = client
+        .ok(
+            "move_done_tasks",
+            json!({"path": "Notes/Other.md", "archive_path": "Archive/2026/Splněno.md",
+                   "expected_revision": revision(other)}),
+        )
+        .await;
+    assert_eq!(made["archive_created"], true);
+    assert_eq!(fixture.read("Archive/2026/Splněno.md"), other);
+    assert_eq!(fixture.read("Notes/Other.md"), "");
+    let nothing = client
+        .ok(
+            "move_done_tasks",
+            json!({"path": "Notes/Week.md", "archive_path": "Notes/Done.md",
+                   "expected_revision": revision(week)}),
+        )
+        .await;
+    assert_eq!(nothing["changed"], false);
+    assert_eq!(nothing["moved"], 0);
+
+    // An archive outside the write scope: nothing is copied or removed.
+    fixture.write("Notes/Third.md", other);
+    let mut vault = fixture.vault();
+    vault
+        .set_scopes(None, Some(FolderScope::new(&["Notes"]).unwrap()))
+        .unwrap();
+    let mut scoped = Client::connect(Server::new(vault, true, None, None)).await;
+    let code = scoped
+        .refused_naming(
+            "move_done_tasks",
+            json!({"path": "Notes/Third.md", "archive_path": "Archive/2026/Splněno.md",
+                   "expected_revision": revision(other)}),
+            &["Archive/2026/Splněno.md"],
+        )
+        .await;
+    assert_eq!(code, "out_of_scope");
+    assert_eq!(fixture.read("Notes/Third.md"), other);
+    assert_eq!(fixture.read("Archive/2026/Splněno.md"), other);
+}

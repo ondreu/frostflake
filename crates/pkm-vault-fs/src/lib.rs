@@ -44,6 +44,7 @@ mod link_update;
 mod linux_metadata;
 mod listing;
 mod mermaids;
+mod move_done;
 mod moves;
 mod note_cache;
 #[cfg(feature = "fill-counters")]
@@ -119,6 +120,7 @@ pub use inbox::ProcessedReceipt;
 pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use mermaids::MermaidReceipt;
+pub use move_done::{MoveDoneReceipt, MoveDoneRequest};
 pub use moves::LinkUpdate;
 pub use note_info::{
     Backlink, BrokenLinkPage, NoteMetadata, NoteRange, ResolvedLink, read_window,
