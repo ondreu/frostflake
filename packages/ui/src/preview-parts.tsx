@@ -907,7 +907,11 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
           event.stopPropagation();
           setCell({ start: unit.start, row, column });
         } : undefined}
-        onContextMenu={editableCell && onPlanEdit ? (event: ReactMouseEvent<HTMLTableCellElement>) => { event.preventDefault(); event.stopPropagation(); setMenu({ row, column, at: pointBox(event.clientX, event.clientY) }); } : undefined}>
+        onContextMenu={editableCell && onPlanEdit ? (event: ReactMouseEvent<HTMLTableCellElement>) => {
+          // A link has its own menu; the cell's stands beside it, and on the row and column handles.
+          const link = (event.target as Element).closest("button.wikilink");
+          if (link && linkShapes.has(link)) return;
+          event.preventDefault(); event.stopPropagation(); setMenu({ row, column, at: pointBox(event.clientX, event.clientY) }); } : undefined}>
         {handle}
         <EmbedPlaceContext.Provider value={embedPlace}><InlineView nodes={cellInline(cellData.inline)} ctx={ctx} /></EmbedPlaceContext.Provider>
       </Tag>

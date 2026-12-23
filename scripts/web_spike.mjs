@@ -1384,11 +1384,10 @@ async function scenario(kind, url, workspace) {
   // unit is unchanged and keeps the text when it is not.
   let current = agentBytes.toString("utf8");
   await openNote(page, DAILY, "preview");
-  // Daily's first heading ("Thursday") is not its file name, so the page
-  // heading stays. A note whose first H1 repeats its file name (properties
-  // first, as in this fixture note) shows that heading once, in Preview
-  // only; in Source the page heading is back above the raw Markdown.
-  assert.equal(await page.locator(".note-header h1").textContent(), "2026-12-05");
+  // A note has one title (user, December 23): Daily's own first heading
+  // ("Thursday") is it, so the file name is not drawn above it in Preview.
+  // In Source the page heading is back above the raw Markdown.
+  assert.equal(await page.locator(".note-header h1").count(), 0);
   await openNote(page, DAILY, "preview");
   await previewEdit(page, "Met Zoë", " Then lunch.");
   current = current.replace("with Zoë.\r\n", "with Zoë. Then lunch.\r\n");
@@ -4441,7 +4440,8 @@ async function blockControls(kind, url) {
     const math = page.locator(".preview [data-unit=math_block]");
     await math.getByLabel("Block options").press("Enter");
     await math.getByRole("menuitem", { name: "Edit source" }).press("Enter");
-    const formula = math.getByRole("textbox", { name: "Block Markdown" });
+    // A formula is edited as LaTeX, without its $$ lines (user, December 23).
+    const formula = math.getByRole("textbox", { name: "Formula in LaTeX" });
     assert.match(await formula.inputValue(), /x \+ 1/);
     await formula.fill((await formula.inputValue()).replace("1", "3"));
     await math.getByRole("button", { name: "Cancel" }).click();

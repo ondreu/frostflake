@@ -214,7 +214,11 @@ const slash = [
         await r.press("ArrowDown");
         await r.wait(30);
         const id = await chosen(r).getAttribute("data-slash-id");
-        const row = await box(chosen(r));
+        // Measured together: on a phone the card still moves while the keyboard's bar comes in.
+        const [row, card] = await chosen(r).evaluate((node) => [node, node.closest('[role="listbox"], .slash-menu')].map((each) => {
+          const { y, height } = each.getBoundingClientRect();
+          return { y, height };
+        }));
         assert.notEqual(id, last, "the choice moves");
         assert.ok(row.y >= card.y - 1 && row.y + row.height <= card.y + card.height + 1, `${id} is in the card`);
         last = id;
@@ -677,6 +681,8 @@ const looks = [
     async run(r) {
       await r.note("M.md");
       await r.click(0);
+      // The browser drops a key that comes within some 30 ms of a click, faster than any hand.
+      await r.wait(300);
       await r.press("Home");
       await r.press("Shift+End");
       await r.press("Control+b");
