@@ -1,39 +1,44 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cellValue, copyText, keepsValue, noteEdits } from "../src/base-cells.ts";
+import { flattenCellText } from "../src/grid.ts";
 import { escapeCell, parseTsv, toTsv, unescapeCell } from "../src/grid-parity.ts";
 
 test("a value goes to the clipboard as text that reads back as the same value", () => {
   for (const [kind, value] of [["text", "To read"], ["number", 4.5], ["checkbox", true], ["checkbox", false], ["date", "2026-06-30"],
     ["link", "[[People/Ada Example]]"], ["list", ["one", "two"]], ["list", ["[[Lamps, a history]]", "two"]], ["tags", ["home"]]] as const) {
-    assert.deepEqual(cellValue(kind, copyText(value as never, kind)), value, `${kind}: ${JSON.stringify(value)}`);
+    assert.deepEqual(cellValue(kind, copyText(value as never)), value, `${kind}: ${JSON.stringify(value)}`);
   }
-  assert.equal(copyText(null, "text"), "");
+  assert.equal(copyText(null), "");
   assert.equal(cellValue("number", " "), null, "an empty cell empties the property");
 });
 
-test("a list comes back entry by entry, and no two lists share a text", () => {
-  const lists = [["Smith, J"], ["Smith", "J"], ["[[Lamps, a history]]", "two"], ["[[Lamps, a history]], two"], ["a\nb"], ["a", "b"], [" a"], ["a"], ["", "a"], [4], ["4"],
-    [true], ["true"], [null, "a"], [["a"], "b"], ["[\"a\"]"], ["[a", "b]"], ["say \"no, J\""], ["a|b, c"], ["a\\|b"], ["a|b"]];
+/** What a cell goes through from the table to the clipboard and back into a table. */
+const pasted = (text: string) => unescapeCell(escapeCell(flattenCellText(parseTsv(toTsv([[unescapeCell(escapeCell(text)), "end"]]))[0][0])));
+
+test("a list comes back from the clipboard with the same entries", () => {
+  const lists = [["Smith, J"], ["Smith", "J"], ["Smith, J", "Doe, A"], ["two\nlines"], ["a\rb"], ["a\tb"], [" spaced "], [""], ["a", ""], ['say "x"'], ['["a"]'], ["[1]"],
+    ["a|b"], ["a\\|b", "c"], ["a\\|b, c"], [1, 2], ["1", "2"], [true], ["true"], [null, "a"], ["#home"], ["home"], ["[[A]]"], ["[[Lamps, a history]]", "two"], ["[[A|B]]", "[[C]]"], ["[[open, x"], ["[[1]]"], [[1]]];
   for (const kind of ["list", "tags", "link"] as const) {
-    const seen = new Map<string, unknown>();
-    for (const list of lists) {
-      const text = copyText(list, kind);
-      assert.ok(!seen.has(text), `${kind}: ${JSON.stringify(list)} and ${JSON.stringify(seen.get(text))} are both copied as ${text}`);
-      seen.set(text, list);
-      // As a base stores it, writes it to the clipboard and reads it again.
-      const pasted = unescapeCell(escapeCell(parseTsv(toTsv([[unescapeCell(escapeCell(text)), "beside"]]))[0][0]));
-      assert.deepEqual(cellValue(kind, pasted), list, `${kind}: ${JSON.stringify(list)} as ${text}`);
+    const seen = new Map<string, string>();
+    for (const value of lists) {
+      const text = copyText(value, kind);
+      assert.deepEqual(cellValue(kind, pasted(text)), value, `${kind}: ${JSON.stringify(value)} as ${text}`);
+      assert.equal(seen.get(text), undefined, `${kind}: ${JSON.stringify(value)} and ${seen.get(text)} copy to the same text`);
+      seen.set(text, JSON.stringify(value));
     }
   }
-  assert.equal(copyText(["one", "two"], "list"), "one, two", "a plain list stays easy to read");
   assert.deepEqual(cellValue("list", copyText("Smith, J", "list")), ["Smith, J"], "one text in a list property is one entry");
+  assert.equal(copyText(["one", "two"], "list"), "one, two", "a plain list stays plain text");
+  assert.equal(cellValue("link", "[[2026]]"), "[[2026]]", "a link is no list in brackets");
+  assert.deepEqual(cellValue("list", "[[2026]]"), ["[[2026]]"]);
+  assert.notEqual(copyText(["[[A]]"], "link"), copyText("[[A]]", "link"), "one link and a list with one link");
 });
 
-test("a time is not cut to its day", () => {
-  assert.equal(cellValue("date", "2026-06-30T10:15"), undefined);
-  assert.equal(cellValue("date", "2026-06-30 10:15:00"), undefined);
+test("a time is not cut off to fit a date", () => {
+  for (const text of ["2026-06-30T10:15", "2026-06-30T10:15:00", "2026-06-30 10:15", "2026-06-30T00:00:00Z"]) assert.equal(cellValue("date", text), undefined, text);
   assert.equal(cellValue("date", "2026-06-30"), "2026-06-30");
+  assert.equal(cellValue("datetime", "2026-06-30T10:15"), "2026-06-30T10:15:00");
 });
 
 test("text that is no value of the kind is refused instead of guessed", () => {

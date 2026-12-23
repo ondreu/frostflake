@@ -158,7 +158,7 @@ export function TableLayout(props: LayoutProps) {
   const summary = (id: string) => result.summaries.find((item) => sameColumn(item.column, id));
   // The rows as they stand on the screen, one under another over all open groups.
   const lines = useMemo(() => result.groups.flatMap((group) => (isFolded(group.key) ? [] : group.rows)), [result, isFolded]);
-  const texts = useMemo(() => lines.map((row) => row.cells.map((value, index) => index === nameAt ? rowTitle(row) : escapeCell(copyText(value, kinds[index])))), [lines, nameAt, kinds.join()]);
+  const texts = useMemo(() => lines.map((row) => row.cells.map((value, index) => index === nameAt ? rowTitle(row) : escapeCell(copyText(value, kindOf(choices, result.columns[index].id))))), [lines, nameAt, choices, result]);
   const starts = result.groups.map((_, index) => result.groups.slice(0, index).reduce((sum, group) => sum + (isFolded(group.key) ? 0 : group.rows.length), 0));
   /** What was copied here, by its text: it goes back as the value it was, not read from text again. */
   const kept = useRef(new Map<string, { value: Json; from: ValueKind }>());

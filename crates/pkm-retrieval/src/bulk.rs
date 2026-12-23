@@ -749,8 +749,14 @@ impl<'a> Planner<'a> {
             return Err(at("unknown_property", key));
         }
         // Two properties never become one without anybody being asked, also
-        // when no note has both. Templates, and so types, are among the notes.
-        if let Some((path, _, _)) = self.holding(to)?.first() {
+        // when no note has both.
+        let defines = |(_, d): &&(&str, Definition)| d.properties.iter().any(|p| p.key == to);
+        if let Some(path) = self
+            .holding(to)?
+            .first()
+            .map(|(path, _, _)| *path)
+            .or_else(|| self.types.iter().find(defines).map(|(path, _)| *path))
+        {
             return Err(at("property_exists", path));
         }
         let target = self.registered(to)?;

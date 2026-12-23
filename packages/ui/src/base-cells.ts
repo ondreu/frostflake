@@ -4,28 +4,28 @@ import { cellText, isBlank, kindOfValue, type ValueKind } from "./base-model.ts"
 import type { Json, PropertyEdit } from "./host";
 
 /**
- * A value as text that a property of this kind reads back as the same value: links keep their brackets, dates their
- * digits. A list is its entries between commas; one that would not come back so, as with a comma in an entry, is JSON.
+ * A value as text that reads back as the same value: links keep their brackets, dates their digits.
+ * A list is its entries between commas; one that would read back as another list is written as JSON.
  */
-export function copyText(value: Json | undefined, kind: ValueKind): string {
+export function copyText(value: Json | undefined, kind: ValueKind = "list"): string {
   if (isBlank(value)) return "";
-  const list = Array.isArray(value) ? value : kind === "list" && typeof value === "string" ? [value] : null;
-  if (list) {
-    const text = list.map((entry) => typeof entry === "string" ? entry : JSON.stringify(entry)).join(", ");
-    // A table cell takes `\\|` for `|`, so neither form holds one.
-    if (!text.includes("\\|") && JSON.stringify(cellValue(kind, text)) === JSON.stringify(list)) return text;
-    return JSON.stringify(list).replaceAll("|", "\\u007c").replace(/^\[\[/, "[ [");
-  }
-  return typeof value === "string" ? value : cellText(value);
+  // One text in a list property is one entry, also with a comma in it.
+  if (kind === "list" && typeof value === "string" && value.includes(",")) return copyText([value], kind);
+  if (!Array.isArray(value)) return typeof value === "string" ? value : cellText(value);
+  const plain = value.map((item) => copyText(item, "text")).join(", ");
+  const read = cellValue(kind === "link" || kind === "tags" ? kind : "list", plain);
+  // A table cell keeps neither a line break nor the backslash of `\|`.
+  if (!/[\r\n]|\\\|/.test(plain) && JSON.stringify(read) === JSON.stringify(value)) return plain;
+  return JSON.stringify(value).replaceAll("|", "\\u007c").replace(/^\[\[/, "[ [");
 }
 
-/** A list as `copyText` writes it when commas are not enough; `[[` begins a link. */
-function jsonList(text: string): Json[] | undefined {
-  if (!/^\[(?!\[)/.test(text)) return undefined;
+/** The list that `copyText` wrote as JSON. `[[` starts a link. */
+function listFrom(text: string): Json[] | null {
+  if (!/^\[(?!\[)/.test(text)) return null;
   try {
-    const list = JSON.parse(text) as Json;
-    return Array.isArray(list) ? list : undefined;
-  } catch { return undefined; }
+    const list: unknown = JSON.parse(text);
+    return Array.isArray(list) ? list as Json[] : null;
+  } catch { return null; }
 }
 
 /** Entries between commas; one inside `[[ ]]` belongs to the link. */
@@ -62,9 +62,9 @@ export function cellValue(kind: ValueKind, text: string): Json | undefined {
       const day = at ? dayFrom(at[1]) : dayFrom(plain);
       return day ? at?.[2] ? `${day}T${at[2]}${at[3] ?? ":00"}${at[4] ?? ""}` : day : undefined;
     }
-    case "list": return jsonList(plain) ?? entries(plain);
-    case "tags": return jsonList(plain) ?? entries(plain).map((item) => item.replace(/^#/, "")).filter(Boolean);
-    case "link": return jsonList(plain) ?? (plain.includes("[[") ? entries(plain).length > 1 ? entries(plain) : plain : `[[${plain}]]`);
+    case "list": return listFrom(plain) ?? entries(plain);
+    case "tags": return listFrom(plain) ?? entries(plain).map((item) => item.replace(/^#/, "")).filter(Boolean);
+    case "link": return listFrom(plain) ?? (plain.includes("[[") ? entries(plain).length > 1 ? entries(plain) : plain : `[[${plain}]]`);
     case "file": return undefined;
     default: return text;
   }

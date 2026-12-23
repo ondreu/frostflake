@@ -592,34 +592,44 @@ fn a_rename_that_would_lose_or_mix_values_is_refused() {
 }
 
 #[test]
-fn a_rename_to_a_name_in_use_elsewhere_is_refused() {
-    let change = rename("author", "by");
-    let held = |path: &'static str, source: &'static str| {
-        let vault = vault(&[("A.md", "---\nauthor: a\n---\n"), (path, source)]);
-        refused(&vault, &change)
+fn a_rename_to_a_name_used_anywhere_else_is_refused() {
+    let taken = |vault: &BulkVault, to: &str, path: &str| {
+        assert_eq!(
+            refused(vault, &rename("author", to)),
+            ("property_exists", Some(path.into())),
+            "{to}"
+        );
     };
-    let exists = |path: &str| ("property_exists", Some(path.to_owned()));
-    assert_eq!(held("B.md", "---\nby: b\n---\n"), exists("B.md"));
-    assert_eq!(held("B.md", "---\nby:\n---\n"), exists("B.md"));
-    // The definition of a type, and a further template of one.
-    assert_eq!(
-        held(
-            "Templates/Song.md",
-            "---\ntype: Song\nby:\nfrostflake:\n  plural: Songs\n---\n"
-        ),
-        exists("Templates/Song.md")
+    let holder = ("A.md", "---\ntype: Book\nauthor: a\n---\n");
+    // Another note, also one that only names it.
+    taken(
+        &vault(&[holder, ("B.md", "---\nby: b\n---\n")]),
+        "by",
+        "B.md",
     );
-    assert_eq!(
-        held(
-            "Templates/Novel.md",
-            "---\ntype: Book\nby:\nfrostflake:\n  template: true\n---\n"
-        ),
-        exists("Templates/Novel.md")
+    taken(&vault(&[holder, ("B.md", "---\nby:\n---\n")]), "by", "B.md");
+    // Another type, and a further template.
+    taken(&vault(&[holder]), "writer", "Templates/Paper.md");
+    let story = (
+        "Templates/Story.md",
+        "---\ntype: Book\nby: x\nfrostflake:\n  template: Book\n---\n",
     );
-    // Nobody can tell what a note holds that cannot be read.
+    taken(&vault(&[holder, story]), "by", "Templates/Story.md");
+    // A note that names it but cannot be read may hold it as well.
     assert_eq!(
-        held("B.md", "---\nby: [\n---\n"),
-        ("unreadable_note", Some("B.md".into()))
+        refused(
+            &vault(&[holder, ("Broken.md", "---\nby: [\n---\n")]),
+            &rename("author", "by")
+        ),
+        ("unreadable_note", Some("Broken.md".into()))
+    );
+    // The word in a text is no property.
+    assert!(
+        plan(
+            &vault(&[holder, ("B.md", "by: b\n")]),
+            &rename("author", "by")
+        )
+        .is_ok()
     );
 }
 
