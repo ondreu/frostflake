@@ -27,8 +27,8 @@ const look = () => {
   if (!at.matches("button, a, input, select, textarea, summary, [role=separator]") && !at.innerText?.trim()) return { name, wrong: "a stop on something empty" };
   const around = [at, at.parentElement, at.parentElement?.parentElement].filter(Boolean);
   if (at.matches("textarea, select, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file])")) {
-    const marked = around.some((each) => { const style = getComputedStyle(each); return ["Top", "Bottom"].some((side) => parseFloat(style[`border${side}Width`]) > 0 && [color("var(--color-focus)", document.body), color("var(--color-accent-ink)", document.body), color("var(--hearth-ember)", at.parentElement)].includes(style[`border${side}Color`])); });
-    const lines = [at, at.parentElement, at.parentElement?.parentElement, at.parentElement?.parentElement?.parentElement].filter((each) => {
+    const marked = [...around, at.closest("dialog.bv-pop")].filter(Boolean).some((each) => { const style = getComputedStyle(each); return ["Top", "Bottom"].some((side) => parseFloat(style[`border${side}Width`]) > 0 && [color("var(--color-focus)", document.body), color("var(--color-accent-ink)", document.body), color("var(--hearth-ember)", at.parentElement)].includes(style[`border${side}Color`])); });
+    const lines = [at, at.parentElement, at.parentElement?.parentElement, at.parentElement?.parentElement?.parentElement, at.closest("dialog.bv-pop")].filter((each, place, all) => all.indexOf(each) === place).filter((each) => {
       if (!each) return false;
       const style = getComputedStyle(each), focus = color("var(--color-focus)", document.body);
       return (parseFloat(style.borderTopWidth) > 0 && style.borderTopColor === focus) || (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0) || style.boxShadow.includes(focus);
@@ -136,6 +136,14 @@ try {
     return add.top >= row.top && add.bottom <= row.bottom && add.right <= row.right && add.left >= count.right;
   });
   if (!placed) problems.add("the + of a type leaves its row or covers the count");
+  // A tag's own background stays in its row, also when a long name takes two lines.
+  const tagged = await Rig.open(browser, url, { "Tags.md": "#averyveryveryveryveryveryveryverylongtagname #garden #spring\n" });
+  await tagged.page.locator(".explorer-head .seg button", { hasText: "Tags" }).click();
+  await tagged.page.locator(".tag-link", { hasText: "#garden" }).waitFor();
+  if (await tagged.page.evaluate(() => [...document.querySelectorAll(".tag-row:has(.tag-link)")].some((row) => {
+    const outer = row.getBoundingClientRect(), link = row.querySelector(".tag-link"), inner = link.getBoundingClientRect();
+    return outer.height > 0 && (inner.top < outer.top - 1 || inner.bottom > outer.bottom + 1 || link.scrollHeight > link.clientHeight + 1);
+  }))) problems.add("a tag leaves its row");
 } finally { await browser.close(); close(); }
 for (const problem of problems) console.error(`FAIL ${problem}`);
 if (problems.size) process.exit(1);
