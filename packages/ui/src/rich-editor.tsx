@@ -215,6 +215,9 @@ function isShown(unit: Unit): boolean {
 
 const childrenOf = (doc: PMNode): PMNode[] => Array.from({ length: doc.childCount }, (_unused, i) => doc.child(i));
 
+/** A change of the entries made while a save was under way, and the entries whose maps it sets. */
+type Change = { op: () => void; mapped: (Entry | null)[] };
+
 const newEntry = (kind: Entry["kind"], lead: string | null): Entry => ({ kind, unit: null, lead, map: null, base: null });
 
 /** Code edited as text; diagrams, sheets and embeds are drawn. */
@@ -781,7 +784,7 @@ class NoteController {
   /** A save queued that has not read the document yet; a flush joins it. */
   private waiting: Promise<unknown> | null = null;
   /** Changes of the entries since the running save read them; run again on the maps it leaves. */
-  private log: (() => void)[] | null = null;
+  private log: Change[] | null = null;
   private timer: number | undefined;
   /** The task window is open for a line at the caret. A save now would drop the empty line it goes to. */
   private awaitingTask = false;
@@ -1332,7 +1335,7 @@ class NoteController {
       const cut = [mapPosition(map, text, at), mapPosition(map, text, end)];
       if (holder && holder !== entry) holder.map = sliceMap(map, cut[1], map.text.length);
       if (head && holder !== entry) entry.map = sliceMap(map, 0, cut[0]);
-    });
+    }, entry, holder);
     const start = offsetOf(state.doc, index);
     const tr = state.tr.replaceWith(start, start + node.nodeSize, items.map((item) => item.node));
     this.entries.splice(index, 1, ...items.map((item) => item.entry));
@@ -2003,13 +2006,27 @@ class NoteController {
   }
 
   /**
+   * The map of a block whose bytes a save only moved. A block that reads as before can still hold a map
+   * joined from another one or cut short ("thre", an "e" joined to it, an "e" deleted): it gets its own again.
+   */
+  private keptMap(entry: Entry, { map, unit }: LiveBlock, node: PMNode, was: Uint8Array, delta: number): CharMap | null {
+    if (!unit) return null;
+    // A task's panel has no map. Made a line of text during the save (`lines`), it needs one to keep its hidden signs.
+    if (!map) return entry.kind === "text" ? shiftMap(this.build(unit as Unit, was, true)!.entry.map!, delta) : null;
+    const own = map.text.length === node.content.size && map.left[0] >= unit.start && map.right[map.text.length] <= unit.end;
+    const kept = own ? map : this.build(unit as Unit, was)?.entry.map;
+    return kept ? shiftMap(kept, delta) : null;
+  }
+
+  /**
    * Takes over the note a save just wrote. Every block keeps its place, its
    * caret and what was typed in the meantime; only a block the core reads
    * differently from what the editor shows is drawn again. A new task stays the
    * line that was typed; settleTasks draws its panel.
    */
-  private settle(captured: Captured, placed: (Placed | null)[], snapshot: Snapshot, units: Unit[], log: (() => void)[]): void {
+  private settle(captured: Captured, placed: (Placed | null)[], snapshot: Snapshot, units: Unit[], log: Change[]): void {
     const bytes = encoder.encode(snapshot.source);
+    const was = this.base!.bytes;
     this.base = { path: snapshot.path, source: snapshot.source, revision: snapshot.revision, bytes, units };
     const now = new Map(childrenOf(this.editor.state.doc).map((node, i) => [this.entries[i], node]));
     const instead = new Map<Entry, Item[]>();
@@ -2024,7 +2041,8 @@ class NoteController {
         return;
       }
       wrote.push({ start: at.start, end: Math.max(at.end, at.start + 1), entry, node, same: block.clean ? entry.unit!.hash : null });
-      entry.map = at.map ?? (entry.map && at.delta !== undefined ? shiftMap(entry.map, at.delta) : null);
+      // From the map as it was saved: a split or join made since is in `log`, and must not count twice.
+      entry.map = at.map ?? (at.delta !== undefined ? this.keptMap(entry, block, node, was, at.delta) : null);
       entry.lead = null;
       entry.raw = undefined;
       entry.base = node.content;
@@ -2061,7 +2079,10 @@ class NoteController {
     const selection = this.editor.state.selection;
     const caret = selection.$from.depth === 1 ? { entry: this.entries[selection.$from.index(0)], offset: selection.$from.parentOffset } : null;
     const caretByte = caret && instead.has(caret.entry) ? caretBytes(caret.entry, caret.offset) : undefined;
-    for (const op of log) op();
+    // A block made since then has no map of the saved note yet: the log gives it one.
+    const saved = new Set(captured.entries);
+    for (const { mapped } of log) for (const entry of mapped) if (entry && !saved.has(entry)) entry.map = null;
+    for (const { op } of log) op();
     let items = this.entries.flatMap((entry) => instead.get(entry) ?? (now.has(entry) ? [{ entry, node: now.get(entry)! }] : []));
     if (instead.size) {
       // Blocks drawn anew bring the empty lines the note has between them.
@@ -2834,7 +2855,7 @@ class NoteController {
       return;
     }
     if (plan.patches.length === 0) return;
-    const log: (() => void)[] = [];
+    const log: Change[] = [];
     this.log = log;
     let snapshot: Snapshot;
     try {
@@ -3537,10 +3558,10 @@ class NoteController {
 
   // ---- Blocks ----------------------------------------------------------------
 
-  /** Runs a change of the entries now, and again on the saved maps when a save is under way. */
-  private change(op: () => void): void {
+  /** Runs a change of the entries now, and again on the saved maps when a save is under way. `mapped`: whose maps it sets. */
+  private change(op: () => void, ...mapped: (Entry | null)[]): void {
     op();
-    this.log?.push(op);
+    this.log?.push({ op, mapped });
   }
 
   /** Applies an edit of this module's own: numbers the lists, saves, and draws. `now` saves at once, as its own undo step. */
@@ -4044,7 +4065,7 @@ class NoteController {
         made.map = sliceMap(map, cut, map.text.length);
         entry.map = sliceMap(map, 0, cut);
       }
-    });
+    }, entry, made);
     this.caret(tr, index + 1, 0);
     if (state.storedMarks) tr.setStoredMarks(state.storedMarks);
     this.local(tr, true);
@@ -4193,7 +4214,7 @@ class NoteController {
       this.change(() => {
         const cut = a.map && mapPosition(a.map, texts[0], texts[0].length);
         a.map = joinMaps(a.map && sliceMap(a.map, 0, cut!), b.map);
-      });
+      }, a, b);
       this.caret(tr, first, one.content.size);
     }
     this.local(tr, true);

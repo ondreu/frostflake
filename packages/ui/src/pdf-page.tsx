@@ -474,7 +474,7 @@ function PdfRoll({ file, work, tools, canWrite, items, said }: { file: OpenFile;
   const setNotice = (next: Notice | null) => held.set({ notice: next });
   const change = (next: PdfMarks) => work.change(next);
   const finishCard = () => work.finishCard();
-  const [page, setPage] = useState(Math.min(go?.page ?? (file.anchor?.page ?? 0) + 1, sheets.length));
+  const [page, setPage] = useState(Math.min(go?.page ?? file.anchor?.shown ?? (file.anchor?.page ?? 0) + 1, sheets.length));
   const [room, setRoom] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -524,6 +524,7 @@ function PdfRoll({ file, work, tools, canWrite, items, said }: { file: OpenFile;
         if (pages[middle].getBoundingClientRect().bottom < line) low = middle + 1; else high = middle;
       }
       setPage(low + 1);
+      if (file.anchor) file.anchor.shown = low + 1;
     });
   };
   useEffect(() => () => cancelAnimationFrame(seen.current), []);

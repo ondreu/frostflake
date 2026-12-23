@@ -45,7 +45,8 @@ export type FileState = {
 };
 
 /** The place on the page at the middle of the top edge of the window: it stays there when the window changes. */
-export type Anchor = { page: number; down: number; across: number };
+/** `shown`: the page number a PDF gave for that place. */
+export type Anchor = { page: number; down: number; across: number; shown?: number };
 
 export class OpenFile {
   /** The same as long as the file is open, whatever its name becomes. */

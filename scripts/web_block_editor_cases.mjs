@@ -267,6 +267,24 @@ c("enter storm", two,
   async (r) => { await r.click(1,1); for (let i=0;i<4;i++) await r.press("Enter"); await r.type("Z"); for (let i=0;i<5;i++) await r.press("Backspace"); }, two);
 c("enter storm wait", two,
   async (r) => { await r.click(1,1); for (let i=0;i<4;i++) {await r.press("Enter"); await r.wait(120);} await r.type("Z"); for (let i=0;i<5;i++) {await r.press("Backspace"); await r.wait(90);} }, two);
+// Every write takes a while: the next key comes while the one before is still being saved.
+const slowly = async (r, ms, job) => {
+  const slow = (ms) => r.page.evaluate((ms) => {
+    const { store } = window.pkmSpike;
+    window.quickEdit ??= store.edit;
+    store.edit = ms ? async (...all) => { await new Promise((done) => setTimeout(done, ms)); return window.quickEdit.apply(store, all); } : window.quickEdit;
+  }, ms);
+  await slow(ms);
+  try { await job(); } finally { await slow(0); }
+};
+c("join while saving", "one\n\nt\n\n\nwo\n\nthree\n",
+  async (r) => { await slowly(r, 300, async () => { await r.click(3,0); await r.press("Backspace"); await r.wait(80); await r.press("Backspace"); await r.wait(900); await r.type("X"); }); }, "one\n\ntXwo\n\nthree\n", ["paragraph:one","paragraph:tXwo","paragraph:three"]);
+// The joined "e" is deleted again: the block reads as before, but must not keep pointing at the "e" that went.
+c("undone join while saving", "one\n\nthre\n\ne\n\nfour\n",
+  async (r) => { await slowly(r, 300, async () => { await r.click(0); await r.press("Enter"); await r.click(3,0); await r.press("Backspace","Backspace"); await r.wait(380); await r.type("k"); await r.press("Enter"); await r.wait(1500); await r.type("X"); }); }, "one\n\n\nthrk\n\nXe\n\nfour\n", ["paragraph:one","paragraph:","paragraph:thrk","paragraph:Xe","paragraph:four"]);
+// The empty item made meanwhile takes in the text below it, and gives it away again.
+c("new item joined while saving", "- one\n- item two\n\nlast\n",
+  async (r) => { await slowly(r, 400, async () => { await r.click(1,4); await r.press("Enter"); await r.wait(60); await r.press("Enter","Backspace","Backspace","Backspace","Backspace","Enter"); await r.wait(2500); await r.type("X"); }); }, "- one\n- item\n- X two\n\nlast\n", ["bullet:one","bullet:item","bullet:X two","paragraph:last"]);
 c("bold across pause", two,
   async (r) => { await r.click(1); await r.type(" "); await r.press("ControlOrMeta+b"); await r.wait(1300); await r.type("bold "); await r.wait(1300); await r.type("more"); await r.press("ControlOrMeta+b"); await r.wait(1300); await r.type(" x"); }, two.replace("two","two **bold more** x"));
 c("trailing space pause", two,
@@ -398,6 +416,19 @@ c("tasks selected with their neighbours turn into text", chores,
     await r.page.getByRole("menuitemradio", { name: "Quote" }).click();
     await panels(r, 0);
   }, "> intro\n\n> Pay the rent [priority:: high] #task\n\n> Buy a gift #task\n\n> outro\n");
+c("a task turned into text while saving keeps its hidden signs", "intro\n\n- [ ] a \\* b <u>c</u> #task\n\nouter\n",
+  async (r) => {
+    await panels(r, 1);
+    await slowly(r, 1500, async () => {
+      await r.click(0);
+      await r.type("X");
+      await r.wait(1000);
+      await r.press("ControlOrMeta+a", "ControlOrMeta+a");
+      await r.page.locator(".format-trigger").click();
+      await r.page.getByRole("menuitemradio", { name: "Quote" }).click();
+      await r.wait(3500);
+    });
+  }, "> introX\n\n> a \\* b <u>c</u> #task\n\n> outer\n");
 c("selected tasks indent, stay selected and are panels again", chores,
   async (r) => {
     await panels(r, 2);
