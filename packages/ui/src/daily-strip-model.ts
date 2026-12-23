@@ -43,8 +43,8 @@ export function stripAnchor(anchor: string, day: string, span = STRIP_SPAN, edge
   return from && to && day >= from && day <= to ? anchor : day;
 }
 
-/** A wheel turned this far moves the strip by a day; one notch of a mouse is at least that. */
-const NOTCH = 60;
+/** A wheel turned this far moves the strip by a day; one notch of a mouse is at least that, also on a dense screen, where a browser tells half of it. */
+const NOTCH = 40;
 
 /**
  * Whole days a wheel event moves the strip by, and what is left over. One

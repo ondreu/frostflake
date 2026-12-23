@@ -432,6 +432,8 @@ await check("right click on a tab: rename and delete work, also with the left pa
 await check("right click on an empty place: new, today, search, settings; on a button nothing", async () => {
   await openNote(page, "Seed list.md");
   await page.keyboard.press("Escape");
+  // While something is being saved, nothing new can be made.
+  await page.locator(".create-row .new-obj:enabled").first().waitFor();
   const area = await page.locator(".doc-scroll:visible").first().boundingBox();
   await page.mouse.click(area.x + 6, area.y + area.height - 12, { button: "right" });
   await menu.waitFor();
@@ -485,7 +487,7 @@ await check("Daily: Editor and Outliner only; the strip goes on by one day and n
   assert.ok(seen >= 4, `smoothly (${seen} places on the way)`);
   await daily.hover();
   await page.mouse.wheel(0, 100);
-  await until(async () => Math.abs(await left() - from - 2 * day) <= 1.5, "one turn of the wheel is one day");
+  await until(async () => Math.abs(await left() - from - 2 * day) <= 1.5, "one turn of the wheel is one day").catch(async (error) => { throw new Error(`${error.message}: ${await left() - from} px, a day is ${day} px`); });
   await page.waitForTimeout(400);
   assert.ok(Math.abs(await left() - from - 2 * day) <= 1.5, "one turn of the wheel is one day, not more");
   assert.ok(await daily.evaluate((node) => [...node.querySelectorAll(".ds-mark")].every((mark) => mark.getBoundingClientRect().bottom <= mark.closest("button").getBoundingClientRect().bottom + 0.5)), "the mark of a day with a note is inside its day");

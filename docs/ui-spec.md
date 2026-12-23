@@ -370,8 +370,9 @@ no template row and a path saved before is ignored). The header has a strip of
 days, Today and the Editor/Outliner switch.
 
 - **The strip** shows whole days with the month and year above them. An arrow
-  moves it by one day with a glide; a drag or swipe follows the pointer. The
-  month is that of the day in the middle. A day is opened by pressing it.
+  opens the day before or after and the strip glides along by that one day; a
+  wheel, a drag or a swipe only looks. The month is that of the day in the
+  middle. Pressing a day opens it.
 - **Editor** (default): one day.
 - **Outliner** (optional, Settings → Daily notes): every daily note in one
   column, newest on top, each day editable in place.

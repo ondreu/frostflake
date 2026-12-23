@@ -33,7 +33,7 @@ test("the next day keeps the strip in place, so it glides by one day instead of 
 });
 
 test("a notch of the wheel is one day, and a touchpad's small steps add up to one", () => {
-  for (const notch of [100, 120, 240, 600]) assert.deepEqual(wheelDays(0, notch), { days: 1, left: 0 }, String(notch));
+  for (const notch of [50, 100, 120, 240, 600]) assert.deepEqual(wheelDays(0, notch), { days: 1, left: 0 }, String(notch));
   assert.deepEqual(wheelDays(0, -120), { days: -1, left: 0 });
   let left = 0, days = 0;
   for (let step = 0; step < 10; step += 1) { const moved = wheelDays(left, 12); left = moved.left; days += moved.days; }
