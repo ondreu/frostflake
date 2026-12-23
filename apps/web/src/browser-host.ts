@@ -1340,6 +1340,8 @@ export function browserHost(
       // A sheet, base, canvas or drawing is no note: it moves as a folder of
       // one file does, with the links and canvas cards that lead to it.
       if (!/\.md$/i.test(path) && folders.planFolder && folders.moveFolder) {
+        // The answer is a text; a picture is refused before anything moves, not after.
+        await store.read(path);
         const plan = await folders.planFolder({ kind: "move", path, new_path: newPath });
         const [{ revision: current }] = plan.entries;
         if (current !== revision) throw { kind: "conflict", current_revision: current };
@@ -1518,8 +1520,12 @@ export function browserHost(
       const meta = await trashMetaFor(trashPath);
       const originalPath = meta?.original_path ?? originalPathFor(trashPath);
       if (!originalPath) throw failed("invalid_trash_path", "That file is not in the trash.");
-      const taken = await store.list();
-      const target = restoreTargetFor(originalPath, taken);
+      // Folders take a name too; not every store refuses a file in the place of one.
+      const nodes = store.withFolders ? await store.withFolders((session) => session.inventory())
+        : (await store.list()).map((path) => ({ path, directory: false }));
+      const target = restoreTargetFor(originalPath, nodes.map(({ path }) => path));
+      const blocked = nodes.find(({ path, directory }) => !directory && target.toLowerCase().startsWith(`${path.toLowerCase()}/`));
+      if (blocked) throw failed("restore_failed", `The file could not be restored: ${blocked.path} is in the place of its folder.`);
       const isTaken = target !== originalPath;
       try {
         await store.renameIf(trashPath, target, await sha256(bytes));

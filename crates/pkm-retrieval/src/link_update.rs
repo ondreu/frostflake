@@ -480,7 +480,31 @@ fn other_targets(source: &str) -> Vec<(usize, usize)> {
             found.push((from + skip, from + skip + end));
         }
     }
+    if !found.is_empty() {
+        let tree = pkm_syntax::parse(source);
+        found.retain(|(start, _)| !is_code_or_comment(&tree, source, *start));
+    }
     found
+}
+
+/// Code of every form (fenced in a quote or a list, indented, in a line) and
+/// comments, over one line or more: what looks like a link there is none.
+fn is_code_or_comment(tree: &pkm_syntax::Tree, source: &str, at: usize) -> bool {
+    use pkm_syntax::Kind;
+    tree.path_at(at)
+        .into_iter()
+        .any(|node| match tree.kind(node) {
+            Kind::Fence | Kind::FenceInfo | Kind::IndentedCode | Kind::CodeSpan | Kind::Comment => {
+                true
+            }
+            Kind::HtmlBlock | Kind::HtmlInline => {
+                let before = &source[tree.range(node).start..at];
+                before
+                    .rfind("<!--")
+                    .is_some_and(|open| !before[open..].contains("-->"))
+            }
+            _ => false,
+        })
 }
 
 /// Plans every link of a tree that is rearranged at once: links in prose and

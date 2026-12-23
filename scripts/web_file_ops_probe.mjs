@@ -105,6 +105,28 @@ await Promise.all([
     await row(page, photo).waitFor();
     await asBefore(page);
   }, store)),
+  ...["opfs", "indexeddb"].map((store) => check(`a file never lands on a folder, in a file or beside its folder in another case (${store})`, async (page) => {
+    const result = await page.evaluate(async () => {
+      const { host, store } = window.pkmSpike;
+      const put = (path, value) => store.put(path, new TextEncoder().encode(value));
+      const card = (file) => JSON.stringify({ nodes: [{ id: "a", type: "file", file, x: 0, y: 0, width: 9, height: 9 }], edges: [] });
+      const said = async (run) => { try { return await run(); } catch (error) { return `refused: ${error.message}`; } };
+      const collisions = async (to) => (await host.planFolder({ kind: "move", path: "Costs.csv", new_path: to })).collisions;
+      await put("New", "a file"); await put("Costs.csv", "a,b\n"); await put("Photos/a.md", "a\n");
+      await put("Self.canvas", card("Self.canvas"));
+      await put(".trash/Photos", "from another app"); await put(".trash/b.png", "b");
+      await put(".trash-meta/b.png.json", JSON.stringify({ original_path: "New/b.png", deleted_at_ms: 1 }));
+      const inFile = await collisions("New/Deep/Costs.csv"), otherCase = await collisions("photos/Sub/Costs.csv"), fine = await collisions("Fresh/Deep/Costs.csv");
+      const { revision } = await store.read("Self.canvas");
+      await host.moveNote("Self.canvas", revision, "Fresh/Moved.canvas");
+      const restored = (await host.restoreFromTrash(".trash/Photos")).path;
+      const refused = await said(() => host.restoreFromTrash(".trash/b.png"));
+      const read = async (path) => { const value = await store.readBytes(path); return value && new TextDecoder().decode(value); };
+      return { inFile, otherCase, fine, restored, refused, kept: await read(".trash/b.png"), file: await read("New"), self: await read("Self.canvas"), moved: await read("Fresh/Moved.canvas") === card("Fresh/Moved.canvas") };
+    });
+    assert.match(result.refused, /^refused: .*New is in the place/);
+    assert.deepEqual({ ...result, refused: "" }, { inFile: ["New"], otherCase: ["Photos"], fine: [], restored: "Photos (2)", refused: "", kept: "b", file: "a file", self: null, moved: true });
+  }, store)),
   check("the tab of an open picture follows its new name and closes when it is deleted", async (page) => {
     await row(page, photo).click();
     const tab = (path) => page.locator(`[data-workspace-tab="file:${path}"]`);

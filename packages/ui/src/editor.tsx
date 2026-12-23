@@ -1670,7 +1670,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               setStatus(trashPath ? t("trash.moved", "Moved to trash.") : t("trash.deleted", "Deleted."));
               refreshFiles();
               if (note?.path === path) setNote(undefined);
-              if (note?.path === path || shownAttachment?.path === path) { setAttachment(null); void removeTab(activeTab.id); }
+              if ((shownAttachment ?? note)?.path === path) { setAttachment(null); void removeTab(activeTab.id); }
             }}
             open={chooseFile} openBeside={nativeDesktop && !mobile ? openBeside : undefined} />
           {recent.length > 0 && !mobile && (

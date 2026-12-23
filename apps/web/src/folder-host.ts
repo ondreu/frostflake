@@ -64,6 +64,10 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
     }
     if (source.directory && parent(to) && !indexed.get(parent(to))?.directory) throw new Error("The destination parent is missing.");
     collisions = destinationCollisions(nodes, from, to);
+    // A folder still to be made can be neither a file nor a folder written in another case.
+    for (let folder = parent(to); folder && !indexed.get(folder)?.directory; folder = parent(folder)) {
+      collisions.push(...nodes.filter((entry) => folded(entry.path) === folded(folder)).map((entry) => entry.path));
+    }
     if (collisions.length === 0) {
       paths = nodes.filter((entry) => !entry.directory && visible(entry.path)).map((entry) => entry.path);
       const notes: { path: string; source: string }[] = [];

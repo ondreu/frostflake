@@ -124,6 +124,46 @@ fn every_link_to_a_renamed_picture_follows_it_and_no_other_changes() {
 }
 
 #[test]
+fn what_looks_like_a_link_in_code_or_a_comment_stays() {
+    let kept = "    <img src=\"Assets/pic.png\">\n    [r]: Assets/pic.png\n\n\
+        > ```html\n> <img src=\"Assets/pic.png\">\n> ```\n\n\
+        - item\n\n  ```html\n  <img src=\"Assets/pic.png\">\n  ```\n\n\
+        <!--\n<img src=\"Assets/pic.png\">\n-->\n\n\
+        %%\n<img src=\"Assets/pic.png\">\n%%\n\n";
+    let note = format!("Text.\n\n{kept}<img src=\"Assets/pic.png\">\n\n[s]: Assets/pic.png\n");
+    let files = ["Assets/pic.png".to_owned()];
+    let plan = plan_file_links(
+        &[("Home.md", &note)],
+        &[],
+        &files,
+        "Assets/pic.png",
+        "Assets/sea.png",
+    );
+    assert_eq!(
+        applied(&note, "Home.md", &plan.edits),
+        format!("Text.\n\n{kept}<img src=\"Assets/sea.png\">\n\n[s]: Assets/sea.png\n")
+    );
+}
+
+#[test]
+fn a_canvas_with_a_card_of_itself_is_edited_where_it_goes() {
+    let canvas = r#"{"nodes":[{"id":"a","type":"file","file":"Board.canvas","x":0,"y":0,"width":1,"height":1}],"edges":[]}"#;
+    let plan = plan_file_links(
+        &[],
+        &[("Board.canvas", canvas)],
+        &["Board.canvas".to_owned()],
+        "Board.canvas",
+        "Deep/Moved.canvas",
+    );
+    assert_eq!(plan.edits.len(), 1);
+    assert_eq!(plan.edits[0].path, "Deep/Moved.canvas");
+    assert_eq!(
+        applied(canvas, "Deep/Moved.canvas", &plan.edits),
+        canvas.replace("Board.canvas", "Deep/Moved.canvas")
+    );
+}
+
+#[test]
 fn a_link_that_leads_nowhere_stops_a_picture_from_taking_its_name() {
     let notes = [("A.md", "![[Sea.png]]")];
     let canvas = r#"{"nodes":[{"id":"a","type":"file","file":"Sea.png","x":0,"y":0,"width":1,"height":1}],"edges":[]}"#;
