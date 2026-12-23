@@ -378,7 +378,7 @@ async function run(phone, dark) {
   await check("the Grid of a CSV opens over the note and shows what was typed", async () => {
     if (!phone) await sheet.hover();
     await sheet.getByRole("button", { name: "Open in Grid", exact: true }).click();
-    const grid = page.locator("dialog[open] .grid-view");
+    const grid = page.locator("dialog[open] .markdown-grid");
     await grid.waitFor();
     assert.match(await grid.innerText(), /Leden, 1/);
     await shot("csv-grid");

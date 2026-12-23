@@ -105,6 +105,18 @@ table's columns or last row is `#REF!`; a short row's missing cells inside
 the table's width are empty. `[@…]` in a header cell cannot occur (header
 cells hold no formulas).
 
+### What moves a reference
+
+| Change in the grid | References |
+|---|---|
+| Insert, delete or move a row or column, keep a sort | every formula of that sheet follows the cells it read; a deleted cell becomes `#REF!` |
+| Drag a selection to another place | formulas that read the moved cells follow them; the moved formulas follow only cells that moved with them |
+| Fill handle, Fill down, duplicate, Ctrl+Enter over a range | the copy is shifted by its distance (`=B2*C2` becomes `=B3*C3`) |
+
+There is no `$`, so a filled formula cannot hold on to one cell. Formulas in
+other sheets of the note that read this one with `'Sheet'!B2` are not
+rewritten. Row 1 holds names, so an `=` there is text.
+
 ## Grammar (EBNF)
 
 Whitespace (space, tab, no-break space) may appear between tokens.
@@ -309,7 +321,9 @@ header still breaks them (`#REF!`).
 ## Fill down, duplicate, and set alignment
 
 Two further `plan_table_edit` operations copy cells, and one rewrites
-the delimiter row:
+the delimiter row. These act on Markdown tables, which hold plain text; the
+CSV grid writes its own cells and shifts the references of a copy
+("What moves a reference" above):
 
 - **Fill down** (`FillDown { column, from_row, to_row }`): every body
   row from `from_row` down to `to_row` receives the source cell's

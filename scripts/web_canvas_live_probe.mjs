@@ -422,12 +422,13 @@ if (options.only !== "phone") {
     await grid.locator('[data-row="1"][data-column="1"]').click();
     await page.keyboard.type("99");
     const text = await elsewhere(SHEET, (was) => was.replace("\n", "\nSleet,3\n"));
-    assert.equal(await grid.locator(".cell-input").inputValue(), "99", "what is typed stays");
+    assert.equal(await grid.getByRole("textbox", { name: "Formula bar" }).inputValue(), "99", "what is typed stays");
     await page.keyboard.press("Enter");
     await page.waitForTimeout(800);
     await shot(page, "desktop-light-grid-elsewhere");
     assert.equal(await read(page, SHEET), text);
-    await page.keyboard.press("Escape");
+    // Escape on a cell keeps the Grid open, as with a Markdown table.
+    await grid.getByRole("button", { name: "Close", exact: true }).click();
     await grid.waitFor({ state: "detached" });
   });
   await focusOn(page, "base");

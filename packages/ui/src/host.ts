@@ -479,12 +479,18 @@ export type SheetGrid = { delimiter: string; rows: string[][] } | { error: strin
 export type WorkbookFormulaSheet = { name: string; rows: string[][]; formulas: boolean };
 export type WorkbookFormulas = { values: (string | null)[][][] };
 export type SheetFormulas = { values: (string | null)[][] } | { error: string };
-/** One cell or row edit of a CSV/TSV block in a note. */
+/** One edit of a CSV/TSV block in a note, or of a CSV file. References in formulas follow the cells it moves. */
 export type CsvBlockEdit =
   | { op: "set_cell"; row: number; column: number; value: string }
   | { op: "insert_row"; row: number; values: string[] }
   | { op: "delete_row"; row: number }
-  | { op: "replace_rows"; rows: string[][] };
+  | { op: "set_cells"; cells: { row: number; column: number; value: string }[] }
+  | { op: "insert_column"; column: number }
+  | { op: "delete_column"; column: number }
+  | { op: "move_row"; from: number; to: number }
+  | { op: "move_column"; from: number; to: number }
+  /** The old index of each row in its new place; row 0 stays. */
+  | { op: "sort_rows"; order: number[] };
 /** A CSV/TSV fence: its grid, display values and byte range in the note. */
 export type CsvBlockData = {
   start_byte: number; end_byte: number; info: string; delimiter: string;
@@ -1227,8 +1233,8 @@ export interface NoteHost {
   workbookFormulas?(sheets: WorkbookFormulaSheet[]): Promise<WorkbookFormulas>;
   /** A `csv`/`tsv` fence by index, with its grid and display values. */
   csvBlock(source: string, index: number): Promise<CsvBlockData>;
-  /** One byte patch for a cell or row edit inside that block. */
-  planCsvBlockEdit(source: string, index: number, edit: CsvBlockEdit): Promise<Patch | null>;
+  /** One byte patch for an edit inside that block; without an index the source is a CSV file itself. */
+  planCsvBlockEdit(source: string, index: number | undefined, edit: CsvBlockEdit): Promise<Patch | null>;
   /** Wraps a Markdown table range in a CSV/TSV fence as one byte patch. */
   tableToCsvBlock(source: string, start: number, end: number, info: "csv" | "tsv"): Promise<Patch | null>;
   /** Converts a block back to a Markdown table of shown values. */

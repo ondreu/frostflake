@@ -22,64 +22,56 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
+import { isFormula, shiftFormula } from "./grid-formula.ts";
 import { escapeCell, numeric, unescapeCell, type GridRange, type Position } from "./grid-parity.ts";
 
-/** Copy the first selected row down, or copy the row above a single-row selection. */
-export function fillDownCells(rows: string[][], selection: GridRange): { at: Position; value: string }[] {
-  const width = rows[0]?.length ?? 0;
-  if (selection.top < 0 || selection.left < 0 || selection.top > selection.bottom || selection.left > selection.right
-      || selection.bottom >= rows.length || selection.right >= width) return [];
+type Fill = { at: Position; value: string }[];
+const cellOf = (rows: string[][], row: number, column: number) => rows[row]?.[column] ?? "";
+
+/** Copy the first selected row down, or copy the row above a single-row selection. In a CSV sheet formulas shift with each row. */
+export function fillDownCells(rows: string[][], selection: GridRange, csv = false): Fill {
+  if (selection.top < 0 || selection.left < 0 || selection.top > selection.bottom || selection.left > selection.right) return [];
   const from = selection.top === selection.bottom ? selection.top - 1 : selection.top;
-  const first = selection.top === selection.bottom ? selection.top : selection.top + 1;
-  if (from < 0) return [];
-  const result: { at: Position; value: string }[] = [];
-  for (let row = first; row <= selection.bottom; row++) {
+  const result: Fill = [];
+  if (from < 0) return result;
+  for (let row = from + 1; row <= selection.bottom; row++) {
     for (let column = selection.left; column <= selection.right; column++) {
-      const value = rows[from]?.[column];
-      if (value === undefined || rows[row]?.[column] === undefined) return [];
-      result.push({ at: { row, column }, value });
+      const value = cellOf(rows, from, column);
+      result.push({ at: { row, column }, value: csv ? shiftFormula(value, row - from, 0) : value });
     }
   }
   return result;
 }
 
-/** Plan a fill into existing cells. The source rectangle is never overwritten. */
-export function fillSeriesCells(rows: string[][], source: GridRange, target: Position): { at: Position; value: string }[] {
-  const width = rows[0]?.length ?? 0;
-  if (target.row < 0 || target.row >= rows.length || target.column < 0 || target.column >= width
-      || source.top < 0 || source.left < 0 || source.top > source.bottom || source.left > source.right
-      || source.bottom >= rows.length || source.right >= width) return [];
+/**
+ * Plan a fill from `source` to `target`, also past the last used cell. The source rectangle is never overwritten.
+ * In a CSV sheet a formula's references shift with it, and values are stored as they are.
+ */
+export function fillSeriesCells(rows: string[][], source: GridRange, target: Position, csv = false): Fill {
+  if (target.row < 0 || target.column < 0 || source.top < 0 || source.left < 0
+      || source.top > source.bottom || source.left > source.right) return [];
   const vertical = target.column >= source.left && target.column <= source.right
     && (target.row < source.top || target.row > source.bottom);
   const horizontal = target.row >= source.top && target.row <= source.bottom
     && (target.column < source.left || target.column > source.right);
   if (!vertical && !horizontal) return [];
-  const result: { at: Position; value: string }[] = [];
-  const repeat = (values: string[], index: number) => values[((index % values.length) + values.length) % values.length];
-  if (vertical) {
-    for (let column = source.left; column <= source.right; column++) {
-      const values = rows.slice(source.top, source.bottom + 1).map((row) => unescapeCell(row[column] ?? ""));
-      const series = detectSeries(values);
-      const first = target.row < source.top ? target.row : source.bottom + 1;
-      const last = target.row < source.top ? source.top - 1 : target.row;
-      for (let row = first; row <= last; row++) {
-        if (rows[row]?.[column] === undefined) return [];
-        const index = row - source.top;
-        result.push({ at: { row, column }, value: escapeCell(series ? series(index) : repeat(values, index)) });
-      }
-    }
-  } else {
-    for (let row = source.top; row <= source.bottom; row++) {
-      const values = rows[row].slice(source.left, source.right + 1).map(unescapeCell);
-      if (values.length !== source.right - source.left + 1) return [];
-      const series = detectSeries(values);
-      const first = target.column < source.left ? target.column : source.right + 1;
-      const last = target.column < source.left ? source.left - 1 : target.column;
-      for (let column = first; column <= last; column++) {
-        if (rows[row]?.[column] === undefined) return [];
-        const index = column - source.left;
-        result.push({ at: { row, column }, value: escapeCell(series ? series(index) : repeat(values, index)) });
-      }
+  const result: Fill = [];
+  const [start, end, goal] = vertical ? [source.top, source.bottom, target.row] : [source.left, source.right, target.column];
+  const [first, last] = goal < start ? [goal, start - 1] : [end + 1, goal];
+  const length = end - start + 1;
+  for (let line = vertical ? source.left : source.top; line <= (vertical ? source.right : source.bottom); line++) {
+    const values = Array.from({ length }, (_, index) => {
+      const value = vertical ? cellOf(rows, start + index, line) : cellOf(rows, line, start + index);
+      return csv ? value : unescapeCell(value);
+    });
+    // `=A1+B1` ends in a number too, but it is not a series: it shifts.
+    const series = csv && values.some(isFormula) ? null : detectSeries(values);
+    for (let step = first; step <= last; step++) {
+      const index = step - start;
+      const from = ((index % length) + length) % length;
+      const by = index - from;
+      const value = series ? series(index) : csv ? shiftFormula(values[from], vertical ? by : 0, vertical ? 0 : by) : values[from];
+      result.push({ at: vertical ? { row: step, column: line } : { row: line, column: step }, value: csv ? value : escapeCell(value) });
     }
   }
   return result;

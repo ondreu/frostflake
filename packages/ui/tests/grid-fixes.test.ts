@@ -51,14 +51,12 @@ test("editing a table cell edits in place and never swaps in a sized input", () 
 });
 
 test("the full-grid toolbar spans the pane and offers the designed tools", async () => {
-  const sheet = src("sheet.tsx");
   const css = src("workspace.css");
-  expectMatch(sheet, /className=\{`grid-view/, "grid view class");
-  expectMatch(sheet, /className="grid-tools/, "grid tools class");
-  expectMatch(sheet, /className="grid-pill/, "grid tool pill");
-  expectMatch(sheet, /className="sheet-wrap/, "sheet scroll wrapper");
-  expectMatch(css, /\.grid-view\s*\{[^}]*flex-direction:\s*column/, "grid column layout");
-  expectMatch(css, /\.grid-tools\s*\{[^}]*justify-content:\s*space-between/, "toolbar spans pane");
+  // A CSV file, a CSV block and a Markdown table open in one and the same grid.
+  expectMatch(src("csv-grid.tsx"), /<MarkdownGrid csv/, "a CSV sheet uses the grid of Markdown tables");
+  expectMatch(src("workbook-view.tsx"), /<MarkdownGrid key=/, "so does the workbook");
+  expectMatch(css, /\.markdown-grid\s*\{[^}]*flex-direction:\s*column/, "grid column layout");
+  expectMatch(css, /\.csv-grid > \.markdown-grid\s*\{[^}]*flex:\s*1/, "it fills the pane");
   const { GRID_TOOLS } = await import("../src/grid-tools.ts") as {
     GRID_TOOLS: { id: string; key: string; english: string }[];
   };
@@ -67,7 +65,6 @@ test("the full-grid toolbar spans the pane and offers the designed tools", async
     "freeze", "delete", "undo", "redo", "export"]) {
     assert.ok(ids.has(id), `the ${id} tool must be in the shared tool set`);
   }
-  expectMatch(sheet, /GRID_TOOLS/, "sheet uses the shared tools");
   expectMatch(src("markdown-grid.tsx"), /GRID_TOOLS/, "markdown grid uses the shared tools");
   for (const tool of GRID_TOOLS) {
     assert.ok(tool.key.startsWith("grid.") && tool.english.length > 0,

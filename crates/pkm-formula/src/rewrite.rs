@@ -42,7 +42,7 @@ pub enum Axis {
 /// For rows, 0 is the first body row (sheet row 2); the header (sheet
 /// row 1) never moves and is never inserted or deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AxisEdit {
+pub enum AxisEdit<'a> {
     /// Insert one line before the line at this index. The index may
     /// equal the line count (append at the end).
     Insert(u32),
@@ -57,9 +57,8 @@ pub enum AxisEdit {
         to: u32,
     },
     /// A permutation: `map[old] = new`. Used by sort, where every line
-    /// moves. The slice must outlive the call (callers leak it or use
-    /// a `Move` chain); see `rewrite_formula_permuted`.
-    Permute(&'static [u32]),
+    /// moves.
+    Permute(&'a [u32]),
 }
 
 const REF: &str = "#REF!";
@@ -100,7 +99,7 @@ pub fn rewrite_formula(formula: &str, edit: AxisEdit, axis: Axis) -> String {
 struct Ctx<'a> {
     formula: &'a str,
     spans: &'a mut Vec<(usize, usize, String)>,
-    edit: AxisEdit,
+    edit: AxisEdit<'a>,
     axis: Axis,
 }
 

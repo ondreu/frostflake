@@ -3,7 +3,10 @@
 // it, never by its place alone; when that is not certain, nothing is written.
 // No React here, so `node --test` runs it.
 import { csvFences } from "./csv-fence.ts";
-import type { NoteHost, Snapshot } from "./host.ts";
+import { displayedOrder } from "./grid-parity.ts";
+import { shiftFormula } from "./grid-formula.ts";
+import type { CsvBlockEdit, NoteHost, Snapshot, TableEdit } from "./host.ts";
+import { applyPatch, wholeNotePatches } from "./units.ts";
 
 export type Position = { row: number; column: number };
 /** One version of the text, and which of its CSV blocks is meant (none: the whole file). */
@@ -95,6 +98,89 @@ export async function writeCell(host: CellHost, start: CellPlace, at: Position, 
   throw new CellConflict(place);
 }
 
+/** Cells to write, or a change to rows and columns; `shown` is what the cells show, for the order of a sort. */
+export type CsvChange = { cells: { at: Position; value: string }[] } | { edit: TableEdit; shown?: Rows };
+
+/** The text of `place` after `change`, planned by the core; the same text when nothing changes. */
+export async function planCsv(host: CellHost, { note, blockIndex }: CellPlace, change: CsvChange): Promise<string> {
+  let source = note.source;
+  const run = async (edit: CsvBlockEdit) => {
+    const patch = await host.planCsvBlockEdit(source, blockIndex, edit);
+    if (patch) source = applyPatch(source, 0, patch);
+  };
+  const read = () => readRows(host, { note: { ...note, source }, blockIndex });
+  const set = (cells: { at: Position; value: string }[]) =>
+    run({ op: "set_cells", cells: cells.map(({ at, value }) => ({ ...at, value })) });
+  if ("cells" in change) {
+    await set(change.cells);
+    return source;
+  }
+  const { edit } = change;
+  const rows = await read();
+  switch (edit.op) {
+    case "insert_row":
+      await run({ op: "insert_row", row: edit.row, values: edit.values ?? Array(Math.max(1, ...rows.map((row) => row.length))).fill("") });
+      break;
+    case "delete_row":
+    case "insert_column":
+    case "delete_column":
+    case "move_row":
+    case "move_column":
+      await run(edit);
+      break;
+    case "duplicate_row": {
+      if (edit.row < 1 || edit.row >= rows.length) break;
+      await run({ op: "insert_row", row: edit.row + 1, values: rows[edit.row].map(() => "") });
+      await set((await read())[edit.row].map((value, column) => ({ at: { row: edit.row + 1, column }, value: shiftFormula(value, 1, 0) })));
+      break;
+    }
+    case "duplicate_column": {
+      await run({ op: "insert_column", column: edit.column + 1 });
+      await set((await read()).map((row, index) => ({ at: { row: index, column: edit.column + 1 },
+        value: index ? shiftFormula(row[edit.column] ?? "", 0, 1) : row[edit.column] ?? "" })));
+      break;
+    }
+    case "fill_down": {
+      const value = cellOf(rows, { row: edit.from_row, column: edit.column });
+      await set(Array.from({ length: Math.max(0, edit.to_row - edit.from_row) }, (_, index) => ({
+        at: { row: edit.from_row + 1 + index, column: edit.column }, value: shiftFormula(value, index + 1, 0) })));
+      break;
+    }
+    case "sort":
+      await run({ op: "sort_rows", order: displayedOrder(change.shown ?? rows,
+        { sort: { column: edit.column, direction: edit.direction ?? "ascending" }, filter: null }) });
+      break;
+  }
+  return source;
+}
+
+/**
+ * Saves `change` to the table as it stands in `start`. When the file changed meanwhile it is planned again on the
+ * new version, but only while every cell it touches is surely the same; otherwise throws `CellConflict`, writing nothing.
+ */
+export async function saveCsv(host: CellHost, start: CellPlace, change: CsvChange): Promise<CellPlace & { previous: string }> {
+  const seen = await readRows(host, start);
+  let place = start;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const { note, blockIndex } = place;
+    const patches = wholeNotePatches(note.source, await planCsv(host, place, change));
+    if (!patches.length) return { ...place, previous: note.source };
+    try {
+      return { note: await host.editNote({ path: note.path, revision: note.revision, patches }), blockIndex, previous: note.source };
+    } catch (error) {
+      if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
+    }
+    const next = await follow(host, place);
+    if (!next) throw new CellConflict(null);
+    const now = await readRows(host, next).catch(() => null);
+    const alike = now && (JSON.stringify(seen) === JSON.stringify(now)
+      || ("cells" in change && change.cells.every(({ at }) => sameCell(seen, now, at))));
+    if (!alike) throw new CellConflict(now && next);
+    place = next;
+  }
+  throw new CellConflict(place);
+}
+
 /** `rows` with one cell changed, grown as far as the cell needs. */
 export function put(rows: Rows, at: Position, value: string): Rows {
   if (at.row >= rows.length && !value) return rows;
@@ -108,10 +194,18 @@ export function put(rows: Rows, at: Position, value: string): Rows {
 }
 
 /** A cell that was not saved, what was typed there, and why. */
-export type Unsaved = { at: Position; value: string; error: unknown; undo: boolean };
+export type Unsaved = { at: Position; value: string; error: unknown; undo: boolean;
+  /** Rows or columns, not one cell. */
+  structure?: boolean;
+  /** Of cells written together, how many; `at` is the first. */
+  count?: number;
+};
 
 /** When a cell was opened, among the changes made elsewhere. */
 export type CellMark = { steps: { before: CellPlace; after: CellPlace }[]; from: number };
+
+/** One cell with the rows it was written into, or, for more than one cell, the whole text. */
+type Done = { at: Position; before: string; after: string; rows: Rows; text: { before: string; after: string } } | { before: string; after: string };
 
 /** What a table in a note shows and saves: one write after another, each checked against the file. */
 export class CellWriter {
@@ -125,7 +219,8 @@ export class CellWriter {
   private problems = new Map<string, Unsaved>();
   /** What others changed since the last version taken over, in order: a cell opened before a step is looked for across it. */
   private steps: { before: CellPlace; after: CellPlace }[] = [];
-  private done: { at: Position; before: string; after: string; rows: Rows }[] = [];
+  private done: Done[] = [];
+  private undone: Done[] = [];
   /** Every version seen so far: one of them that comes late is not news. */
   private known = new Set<string>();
 
@@ -141,7 +236,7 @@ export class CellWriter {
    * to it, the next write finds that out by its revision.
    */
   adopt(place: CellPlace) {
-    if (place.note.path !== this.place.note.path) { this.done = []; this.known.clear(); }
+    if (place.note.path !== this.place.note.path) { this.done.length = 0; this.undone.length = 0; this.known.clear(); }
     else if (this.known.has(place.note.revision)) return;
     this.known.add(place.note.revision);
     if (!this.waiting.length) { this.place = place; this.steps = []; return; }
@@ -157,6 +252,7 @@ export class CellWriter {
   settled = (): Promise<void> => this.queue;
 
   canUndo = () => this.done.length > 0;
+  canRedo = () => this.undone.length > 0;
 
   /** Taken when a cell is opened, and given back when it is written. */
   mark = (): CellMark => ({ steps: this.steps, from: this.steps.length });
@@ -172,10 +268,11 @@ export class CellWriter {
         for (const { before, after } of mark.steps.slice(mark.from)) {
           if (!sameCell(await readRows(this.host, before), await readRows(this.host, after), at)) throw new CellConflict(this.place);
         }
-        await this.save(at, expected, value);
+        const previous = await this.save(at, expected, value);
+        const text = { before: previous, after: this.place.note.source };
         this.waiting.splice(this.waiting.indexOf(wait), 1);
         const rows = await readRows(this.host, this.place).catch(() => null);
-        if (rows) this.done.push({ at, before: expected, after: value, rows });
+        if (rows) this.record({ at, before: expected, after: value, rows, text });
       } catch (error) {
         this.waiting.splice(this.waiting.indexOf(wait), 1);
         if (this.waiting.some((other) => key(other.at) === key(at))) this.held.set(key(at), expected);
@@ -184,18 +281,109 @@ export class CellWriter {
     });
   }
 
-  /** Takes back the last cell written here, only while the file still holds it. */
-  undo(): Promise<void> {
+  /** Writes several cells as one change; `rows` is what the table held when they were chosen. */
+  cells(all: { at: Position; value: string }[], rows: Rows, mark = this.mark()): Promise<void> {
+    if (all.length === 1) return this.write(all[0].at, cellOf(rows, all[0].at), all[0].value, mark);
+    if (!all.length) return Promise.resolve();
+    const waits = all.map((one) => ({ ...one }));
+    this.waiting.push(...waits);
+    this.view.show((now) => waits.reduce((next, { at, value }) => put(next, at, value), now));
     return this.enqueue(async () => {
-      const last = this.done.pop();
+      try {
+        for (const { before, after } of mark.steps.slice(mark.from)) {
+          const [old, now] = [await readRows(this.host, before), await readRows(this.host, after)];
+          if (!all.every(({ at }) => sameCell(old, now, at))) throw new CellConflict(this.place);
+        }
+        const from = this.place;
+        const held = await readRows(this.host, from);
+        if (!all.every(({ at }) => cellOf(held, at) === (this.held.get(key(at)) ?? cellOf(rows, at)))) throw new CellConflict(from);
+        const { previous, ...place } = await saveCsv(this.host, from, { cells: all });
+        if (previous !== from.note.source) this.steps.push({ before: from, after: { ...place, note: { ...place.note, source: previous } } });
+        this.waiting = this.waiting.filter((wait) => !waits.includes(wait));
+        all.forEach(({ at }) => { this.held.delete(key(at)); this.problems.delete(key(at)); });
+        this.record({ before: previous, after: place.note.source });
+        this.place = place;
+        this.known.add(place.note.revision);
+        this.view.unsaved([...this.problems.values()]);
+        this.view.saved(place);
+      } catch (error) {
+        this.waiting = this.waiting.filter((wait) => !waits.includes(wait));
+        await this.failed({ ...all[0], error, undo: false, count: all.length });
+      }
+    });
+  }
+
+  private record(change: Done) {
+    this.done.push(change);
+    this.undone.length = 0;
+  }
+
+  /** Changes rows or columns of the table as it stood when `rows` were shown. */
+  structure(edit: TableEdit, rows: Rows, shown?: Rows): Promise<void> {
+    return this.enqueue(async () => {
+      const at = { row: "row" in edit ? edit.row : 0, column: "column" in edit ? edit.column : 0 };
+      try {
+        // What was typed just before is in the file by now, so the rows are those shown.
+        if (JSON.stringify(await readRows(this.host, this.place)) !== JSON.stringify(rows)) throw new CellConflict(this.place);
+        const { previous, ...place } = await saveCsv(this.host, this.place, { edit, shown });
+        this.record({ before: previous, after: place.note.source });
+        await this.took(place);
+      } catch (error) {
+        await this.failed({ at, value: "", error, undo: false, structure: true });
+      }
+    });
+  }
+
+  /** The file now holds `place`, whose rows may stand elsewhere: a cell opened before is looked for across it. */
+  private async took(place: CellPlace) {
+    this.follow(place);
+    this.known.add(place.note.revision);
+    this.view.saved(place);
+    const rows = await readRows(this.host, place);
+    this.view.show(() => this.over(rows));
+  }
+
+  /** Takes back the last change made here, only while the file still holds it. */
+  undo = (): Promise<void> => this.step(this.done, this.undone, true);
+  /** Makes the change taken back last again, on the same condition. */
+  redo = (): Promise<void> => this.step(this.undone, this.done, false);
+
+  private step(from: Done[], to: Done[], undo: boolean): Promise<void> {
+    return this.enqueue(async () => {
+      const last = from.pop();
       if (!last) return;
+      const { source } = this.place.note;
+      const text = "at" in last ? last.text : last;
+      const held = undo ? text.after : text.before;
+      // While the file is as the change left it, every byte goes back, also the rows it added.
+      if (!("at" in last) || source === held) {
+        try {
+          const { note, blockIndex } = this.place;
+          if (note.source !== held) throw new CellConflict(this.place);
+          await this.took({ blockIndex, note: await this.host.editNote({ path: note.path, revision: note.revision,
+            patches: wholeNotePatches(held, undo ? text.before : text.after) }) });
+          to.push(last);
+          return;
+        } catch (error) {
+          const conflict = error instanceof CellConflict || (error as { kind?: string } | null)?.kind === "conflict";
+          // The file changed meanwhile: one cell may still be there to put back, a whole table is not.
+          if (!conflict || !("at" in last)) {
+            if (!conflict) from.push(last);
+            await this.failed({ at: { row: 0, column: 0 }, value: "", undo: true, structure: true,
+              error: conflict ? new CellConflict(await follow(this.host, this.place).catch(() => null)) : error });
+            return;
+          }
+        }
+      }
+      const [now, next] = undo ? [last.after, last.before] : [last.before, last.after];
       try {
         if (!sameCell(last.rows, await readRows(this.host, this.place), last.at)) throw new CellConflict(this.place);
-        await this.save(last.at, last.after, last.before);
-        this.view.show((rows) => this.over(put(rows, last.at, last.before)));
+        await this.save(last.at, now, next);
+        to.push({ ...last, rows: await readRows(this.host, this.place) });
+        this.view.show((rows) => this.over(put(rows, last.at, next)));
       } catch (error) {
-        if (!(error instanceof CellConflict)) this.done.push(last);
-        await this.failed({ at: last.at, value: last.before, error, undo: true });
+        if (!(error instanceof CellConflict)) from.push(last);
+        await this.failed({ at: last.at, value: next, error, undo: true });
       }
     });
   }
@@ -205,7 +393,7 @@ export class CellWriter {
     this.view.unsaved([]);
   }
 
-  private async save(at: Position, before: string, value: string) {
+  private async save(at: Position, before: string, value: string): Promise<string> {
     const from = this.place;
     const { previous, ...place } = await writeCell(this.host, from, at, before, value);
     if (previous !== from.note.source) this.steps.push({ before: from, after: { ...place, note: { ...place.note, source: previous } } });
@@ -213,6 +401,7 @@ export class CellWriter {
     this.known.add(this.place.note.revision);
     if (this.problems.delete(key(at))) this.view.unsaved([...this.problems.values()]);
     this.view.saved(this.place);
+    return previous;
   }
 
   /** Shows what the file holds again, and keeps saying what was not saved until that cell is. */

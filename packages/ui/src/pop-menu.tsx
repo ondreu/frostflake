@@ -26,6 +26,12 @@ export type PopItem = "-" | {
 export type MenuPoint = { left: number; top: number; right: number; bottom: number; width: number; height: number };
 export const pointBox = (x: number, y: number): MenuPoint => ({ left: x, right: x, top: y, bottom: y, width: 0, height: 0 });
 
+/** Where a menu or dialog is drawn: in the modal dialog on top, which makes the page under it inert, or in the page. */
+export function topLayer(): Element {
+  const open = document.querySelectorAll("dialog:modal");
+  return open[open.length - 1] ?? document.body;
+}
+
 const stop = (event: SyntheticEvent) => event.stopPropagation();
 
 export function PopMenu({ at, items, label, onClose }: { at: Box; items: PopItem[]; label: string; onClose: () => void }) {
@@ -35,6 +41,9 @@ export function PopMenu({ at, items, label, onClose }: { at: Box; items: PopItem
   const close = useRef(onClose);
   close.current = onClose;
   const shown = inner ?? items;
+  const [layer] = useState(topLayer);
+  const came = useRef<HTMLElement | null>(null);
+  if (!place && !came.current && document.activeElement !== document.body) came.current = document.activeElement as HTMLElement | null;
 
   useLayoutEffect(() => {
     const size = menu.current?.getBoundingClientRect();
@@ -43,14 +52,16 @@ export function PopMenu({ at, items, label, onClose }: { at: Box; items: PopItem
     const { top, right, bottom, width, height } = at;
     setPlace(anchorFloating({ left: width ? right - size.width : at.left, top, right, bottom, width, height }, size,
       { width: window.innerWidth, height: window.innerHeight }));
-    menu.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     // Placed once for each list it shows.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inner]);
+  // Only now: a menu still hidden takes no focus, and its keys would go to what is under it.
+  useLayoutEffect(() => {
+    if (place) menu.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+  }, [place]);
 
   useEffect(() => {
-    const opener = document.activeElement !== document.body && !menu.current?.contains(document.activeElement)
-      ? document.activeElement as HTMLElement | null : null;
+    const opener = came.current;
     const outside = (event: Event) => { if (!menu.current?.contains(event.target as Node)) close.current(); };
     // The phone's sheet stays while the keyboard leaves and the note settles.
     const scrolled = (event: Event) => { if (!window.matchMedia("(max-width: 600px)").matches) outside(event); };
@@ -91,5 +102,5 @@ export function PopMenu({ at, items, label, onClose }: { at: Box; items: PopItem
         </button>
       ))}
     </div>
-  </>, document.body);
+  </>, layer);
 }

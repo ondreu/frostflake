@@ -589,7 +589,7 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       </EmbedPlaceContext.Provider>;
     } else if (kind === "fence" && /^\s*(`{3,}|~{3,})\s*(csv|tsv)\s*(?:\r?\n|$)/i.test(text(unit.start, unit.end))) {
       body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start} unitHash={unit.hash}
-        canWrite={view.canWrite} onStatus={() => {}} onConverted={view.onConverted}
+        canWrite={view.canWrite} onStatus={() => {}} openPath={view.parts.openPath} onConverted={view.onConverted}
         openWorkbook={/^ {0,3}(?:`{3,}|~{3,})\s*csv[ \t]*(?:\r?\n|$)/i.test(text(unit.start, unit.end))
           && view.parts.openWorkbook ? () => view.parts.openWorkbook?.(unit) : undefined} />;
     } else if (BLOCK_KINDS.has(kind)) {

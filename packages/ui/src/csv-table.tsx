@@ -1,22 +1,26 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { CellConflict, CellWriter, type CellMark, type Position, type Unsaved } from "./cell-write";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { CsvCell, useCellMarkdown, useCellParts } from "./cell-markdown";
+import type { CellMark, Position } from "./cell-write";
+import { unsavedText, useCsvSheet } from "./csv-sheet";
 import { EmbedBar } from "./embed-frame";
 import { FullScreen } from "./fullscreen";
 import { inPlaceCellEditable, inferColumnType, selectsCell } from "./grid-tools";
-import { errorMessage, type NoteHost, type Snapshot } from "./host";
+import type { NoteHost, Snapshot, TableEdit } from "./host";
 import { t } from "./i18n";
-import type { PopItem } from "./pop-menu";
+import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
+import type { PartsContext } from "./preview-parts";
+import { EdgeAdd, LineHandle, lineItems, TableDock, useLineDrag, type Line } from "./table-parts";
 
 // A CSV file or fence in a note: a table like any other, its cells edited in
-// place. Formulas show their value; everything else (sorting, filtering,
-// formulas, export) is in the Grid, one click away. Each edit is a one-cell
-// write checked against the file (cell-write.ts).
+// place, with the handles, menus and keys of a Markdown table. Formulas show
+// their value; everything else (sorting, filtering, formulas, export) is in
+// the Grid, one click away. Each edit is checked against the file (cell-write.ts).
 
 const FIRST_ROWS = 10;
 /** Beyond this the note would crawl; the Grid shows the rest. */
 const MOST_ROWS = 200;
 
-export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu = [], grid, openWorkbook }: {
+export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu: fileItems = [], grid, openWorkbook, openPath }: {
   host: NoteHost;
   note: Snapshot;
   canWrite: boolean;
@@ -30,50 +34,22 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
   grid: (onStatus: (status: string) => void) => ReactNode;
   /** Opens the table in the Grid's own tab instead, where it has one. */
   openWorkbook?: () => void;
+  openPath: PartsContext["openPath"];
 }) {
-  const [rows, setRows] = useState<string[][] | null>(null);
-  const [values, setValues] = useState<(string | null)[][]>([]);
-  const [problem, setProblem] = useState<string | null>(null);
   const [cell, setCellState] = useState<Position & { before: string; mark: CellMark } | null>(null);
-  const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
+  /** The open menu: of a row, of a column, or of both for a cell. */
+  const [menu, setMenu] = useState<{ row?: number; column?: number; at: MenuPoint } | null>(null);
   const [all, setAll] = useState(false);
   const [large, setLarge] = useState(false);
   const [status, setStatus] = useState("");
   const token = useRef(0);
+  const caret = useRef(-1);
   const table = useRef<HTMLTableElement>(null);
-  const adopted = useRef(onNote);
-  adopted.current = onNote;
-  const [writer] = useState(() => new CellWriter(host, { note, blockIndex }, {
-    show: (change) => setRows((now) => now && change(now)),
-    saved: (place) => adopted.current(place.note, place.blockIndex),
-    unsaved: setUnsaved,
-  }));
-  // While a cell is open the table stays as it was opened: what is typed is
-  // checked against that version, not written into whatever stands there now.
-  const open = cell !== null;
-
-  useEffect(() => {
-    if (open) return;
-    let live = true;
-    const failed = (error: unknown) => { if (live) setProblem(errorMessage(error)); };
-    if (blockIndex !== undefined) {
-      host.csvBlock(note.source, blockIndex).then((next) => {
-        if (!live) return;
-        if ("error" in next.grid) { setProblem(next.grid.error); return; }
-        setProblem(null);
-        writer.adopt({ note, blockIndex });
-        setRows(writer.over(next.grid.rows));
-        setValues(next.values);
-      }, failed);
-    } else {
-      host.sheet(note.source).then((next) => {
-        if (!live) return;
-        if ("error" in next) setProblem(next.error); else { setProblem(null); writer.adopt({ note, blockIndex }); setRows(writer.over(next.rows)); }
-      }, failed);
-      host.sheetFormulas(note.source).then((next) => { if (live && !("error" in next)) setValues(next.values); }, () => undefined);
-    }
-    return () => { live = false; };
-  }, [host, writer, note, blockIndex, open]);
+  const { rows, valueAt, problem, unsaved, writer } = useCsvSheet({ host, note, blockIndex, onNote, open: cell !== null });
+  const inline = useCellMarkdown(host, rows);
+  const parts = useCellParts(host, note.path, openPath);
+  const change = (edit: TableEdit) => { if (rows) void writer.structure(edit, rows); };
+  const drag = useLineDrag(change);
 
   if (!rows) return problem
     ? <p className="notice" role="alert">{t("csv.unreadable", "This table cannot be shown: {reason}", { reason: problem })}</p>
@@ -87,17 +63,9 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
   /** Opens a cell, keeping what it held then: a change from elsewhere meanwhile is noticed. */
   const setCell = (next: Position | null) => { token.current += 1; setCellState(next && { ...next, before: raw(next), mark: writer.mark() }); };
   const formula = (at: Position) => raw(at).startsWith("=");
-  const visible = rows.map((row, r) => row.map((text, c) => text.startsWith("=") ? values[r]?.[c] ?? "" : text));
+  const visible = rows.map((row, r) => row.map((text, c) => text.startsWith("=") ? valueAt(r, c) ?? "" : text));
   const numeric = Array.from({ length: width }, (_, column) => inferColumnType(visible, column) === "number" && visible.slice(1).some((row) => row[column]?.trim()));
 
-  /** What was not saved, where, and why. */
-  function unsavedText({ at, value, error, undo }: Unsaved): string {
-    const cell = t("csv.cell", "Row {row}, column {column}", { row: at.row || t("csv.header", "header"), column: at.column + 1 });
-    if (error instanceof CellConflict) return undo
-      ? t("csv.undoConflict", "{cell}: it changed elsewhere, so it was not taken back.", { cell })
-      : t("csv.conflict", "{cell}: it changed elsewhere, so “{value}” was not saved.", { cell, value });
-    return t("csv.unsaved", "{cell}: “{value}” was not saved. {reason}", { cell, value, reason: errorMessage(error) });
-  }
   function move(at: Position, key: string, back: boolean) {
     let index = at.row * width + at.column + (key === "Tab" ? 1 : width) * (back ? -1 : 1);
     while (index >= 0 && index < rows!.length * width && formula({ row: Math.floor(index / width), column: index % width })) index += back ? -1 : 1;
@@ -109,6 +77,10 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
     }
     setCell(next);
   }
+
+  const plan = (edit: TableEdit) => () => change(edit);
+  const handle = (kind: Line, index: number) => <LineHandle kind={kind} index={index} open={menu?.[kind] === index} drag={drag}
+    onMenu={(at) => setMenu({ [kind]: index, at })} />;
 
   function cellView(at: Position) {
     const Tag = at.row === 0 ? "th" : "td";
@@ -124,7 +96,9 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
       };
       return <Tag key={at.column} className={align} aria-label={label} {...inPlaceCellEditable(true, canWrite)}
         ref={(node: HTMLTableCellElement | null) => {
-          if (!node || document.activeElement === node) return;
+          // Once each time a cell opens, also in one that kept the focus: its text is a new node then.
+          if (!node || caret.current === opened) return;
+          caret.current = opened;
           node.focus();
           window.getSelection()?.selectAllChildren(node);
           window.getSelection()?.collapseToEnd();
@@ -146,18 +120,32 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
           }
         }}>{before}</Tag>;
     }
-    const computed = formula(at) ? values[at.row]?.[at.column] ?? raw(at) : null;
+    const computed = formula(at) ? valueAt(at.row, at.column) ?? raw(at) : null;
     const start = () => { if (computed !== null) setLarge(true); else setCell(at); };
     return <Tag key={at.column} className={align} data-csv-cell={`${at.row}:${at.column}`} data-formula={computed !== null ? "" : undefined}
       title={computed !== null ? t("csv.formula", "{formula} – edit it in the Grid", { formula: raw(at) }) : undefined}
       tabIndex={canWrite ? 0 : undefined} aria-label={canWrite ? t("csv.editCell", "Edit {cell}: {value}", { cell: label, value: computed ?? raw(at) }) : undefined}
-      onClick={canWrite ? start : undefined}
+      data-marked={menu && (menu.row === at.row) !== (menu.column === at.column) && (menu.row === undefined || menu.column === undefined) ? "" : undefined}
+      data-drop={drag.target(at.row, at.column)} {...(canWrite && at.row < rows!.length ? drag.over(at.row, at.column) : {})}
+      onClick={canWrite ? (event) => { if (!(event.target as HTMLElement).closest("a, button, summary, details")) start(); } : undefined}
+      onContextMenu={canWrite && at.row < rows!.length ? (event) => {
+        event.preventDefault(); event.stopPropagation();
+        setMenu({ ...at, at: pointBox(event.clientX, event.clientY) });
+      } : undefined}
       onKeyDown={canWrite ? (event: KeyboardEvent) => {
-        if (event.key === "Enter" || event.key === "F2") { event.preventDefault(); event.stopPropagation(); start(); }
+        if (event.target !== event.currentTarget) return;
+        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+          event.preventDefault(); event.stopPropagation();
+          setMenu({ ...at, at: event.currentTarget.getBoundingClientRect() });
+        } else if (event.key === "Enter" || event.key === "F2") { event.preventDefault(); event.stopPropagation(); start(); }
         else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z" && writer.canUndo()) {
           event.preventDefault(); event.stopPropagation(); void writer.undo();
         }
-      } : undefined}>{computed ?? raw(at)}</Tag>;
+      } : undefined}>
+      {canWrite && at.row === 0 && handle("column", at.column)}
+      {canWrite && at.row > 0 && at.row < rows!.length && at.column === 0 && handle("row", at.row)}
+      <CsvCell raw={raw(at)} value={computed} inline={inline} ctx={parts} />
+    </Tag>;
   }
   const line = (row: number) => <tr key={row}>{Array.from({ length: width }, (_, column) => cellView({ row, column }))}</tr>;
 
@@ -169,15 +157,14 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
   const adding = canWrite && complete;
   return <div className="note-table csv-table" data-csv-table={blockIndex ?? name} contentEditable={false}>
     {name && <div className="embed-head"><b>{name}</b><small>{t("csv.rows", "{count} rows", { count: body })}</small></div>}
-    <EmbedBar name={label} className={name ? "" : "above"} items={menu}
+    <EmbedBar name={label} className={name ? "" : "above"} items={fileItems}
       buttons={[{ label: t("table.openGrid", "Open in Grid"), icon: "table", text: t("table.grid", "Grid"), run: openWorkbook ? () => void writer.settled().then(openWorkbook) : () => setLarge(true) }]} />
     <div className="table-body" data-adding={adding ? "" : undefined}>
       <div className="u-table"><table ref={table}>
         <thead>{line(0)}</thead>
         <tbody>{lines.map(line)}</tbody>
       </table></div>
-      {adding && <button type="button" className="table-edge-add row" aria-label={t("grid.addRow", "Add row")} title={t("grid.addRow", "Add row")}
-        onClick={() => { setCell({ row: rows.length, column: 0 }); }}>+</button>}
+      {canWrite && <EdgeAdd row={complete ? () => setCell({ row: rows.length, column: 0 }) : undefined} column={plan({ op: "insert_column", column: width })} />}
     </div>
     {!complete && <button type="button" className="embed-more-rows" onClick={() => (rows.length > MOST_ROWS ? setLarge(true) : setAll(true))}>
       {rows.length > MOST_ROWS ? t("csv.allInGrid", "Open all {count} rows in the Grid", { count: body }) : t("csv.all", "Show all {count} rows", { count: body })}</button>}
@@ -186,6 +173,10 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu 
       <span>{unsaved.map((one) => <span key={`${one.at.row}:${one.at.column}`}>{unsavedText(one)}</span>)}</span>
       <button type="button" className="ghost" onClick={() => writer.dismiss()}>{t("csv.dismiss", "Dismiss")}</button>
     </div>}
+    {menu && <PopMenu at={menu.at} label={t("grid.actions", "Cell actions")} onClose={() => setMenu(null)}
+      items={lineItems(menu, { rows: rows.length, columns: width }, plan)} />}
+    {canWrite && cell && <TableDock onRow={(at) => setMenu({ row: cell.row, at })} onColumn={(at) => setMenu({ column: cell.column, at })}
+      onGrid={openWorkbook ? () => void writer.settled().then(openWorkbook) : () => setLarge(true)} />}
     {large && <FullScreen title={label} onClose={() => { setLarge(false); setStatus(""); }} edgeToEdge>
       {grid(setStatus)}
       <p className="sr-only" role="status">{status}</p>

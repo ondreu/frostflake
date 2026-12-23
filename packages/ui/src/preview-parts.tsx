@@ -10,6 +10,8 @@ import { ArtifactView } from "./artifact-view";
 import { BaseView, type BaseTarget } from "./bases";
 import { nextInNoteCell } from "./grid";
 import { CsvFenceView, CsvFileEmbed } from "./sheet";
+import { ConvertTableDialog } from "./grid-dialog";
+import { EdgeAdd, LineHandle, lineItems, TableDock, useLineDrag, type Line } from "./table-parts";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
@@ -784,8 +786,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
   const cellToken = useRef(0);
   /** The open structure menu: of a row, of a column, or of both for a cell. */
   const [menu, setMenu] = useState<{ row?: number; column?: number; at: MenuPoint } | null>(null);
-  const dragging = useRef<{ kind: "row" | "column"; from: number } | null>(null);
-  const [drop, setDrop] = useState<{ kind: "row" | "column"; to: number } | null>(null);
+  const drag = useLineDrag((edit) => onPlanEdit?.(unit, edit));
   const [convert, setConvert] = useState<Unit | null>(null);
   const setCell = (next: typeof cell) => {
     cellOpen.current = next !== null;
@@ -824,9 +825,8 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
       );
     }
     const marked = (menu?.row === row || menu?.column === column) && !(menu.row !== undefined && menu.column !== undefined);
-    const target = drop && (drop.kind === "row" ? drop.to === row : drop.to === column) ? drop.kind : undefined;
     return (
-      <Tag key={column} style={{ textAlign: align }} data-cell={`${row}:${column}`} data-marked={marked ? "" : undefined} data-drop={target}
+      <Tag key={column} style={{ textAlign: align }} data-cell={`${row}:${column}`} data-marked={marked ? "" : undefined} data-drop={drag.target(row, column)}
         tabIndex={editableCell ? 0 : undefined} aria-label={editableCell ? `Edit ${name}` : undefined}
         onClick={editableCell ? (event) => {
           if ((event.target as HTMLElement).closest("a, button, summary, details")) return;
@@ -849,7 +849,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
           setCell({ start: unit.start, row, column });
         } : undefined}
         onContextMenu={editableCell && onPlanEdit ? (event: ReactMouseEvent<HTMLTableCellElement>) => { event.preventDefault(); event.stopPropagation(); setMenu({ row, column, at: pointBox(event.clientX, event.clientY) }); } : undefined}
-        {...(editableCell && onPlanEdit ? dropOn(unit, row, column) : {})}>
+        {...(editableCell && onPlanEdit ? drag.over(row, column) : {})}>
         {handle}
         <EmbedPlaceContext.Provider value={embedPlace}><InlineView nodes={cellInline(cellData.inline)} ctx={ctx} /></EmbedPlaceContext.Provider>
       </Tag>
@@ -892,75 +892,8 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
   const align = unit.aligns.map((value) =>
     value === "center" ? "center" as const : value === "right" ? "right" as const : undefined);
   const plan = (edit: TableEdit) => () => onPlanEdit?.(unit, edit);
-  function rowItems(row: number): PopItem[] {
-    return [
-      { label: t("grid.insertRowAbove", "Insert row above"), disabled: row === 0, run: plan({ op: "insert_row", row }) },
-      { label: t("grid.insertRowBelow", "Insert row below"), run: plan({ op: "insert_row", row: row + 1 }) },
-      { label: t("grid.moveRowUp", "Move row up"), disabled: row <= 1, run: plan({ op: "move_row", from: row, to: row - 1 }) },
-      { label: t("grid.moveRowDown", "Move row down"), disabled: row === 0 || row >= rows.length - 1, run: plan({ op: "move_row", from: row, to: row + 1 }) },
-      "-",
-      { label: t("grid.deleteRow", "Delete row"), danger: true, disabled: row === 0, run: plan({ op: "delete_row", row }) },
-    ];
-  }
-  function columnItems(column: number): PopItem[] {
-    const alignTo = (label: string, alignment: "none" | "left" | "center" | "right"): PopItem => ({ label,
-      icon: (unit.aligns[column] ?? "none") === alignment ? "check" : undefined, run: plan({ op: "set_alignment", column, alignment }) });
-    return [
-      { label: t("grid.insertColumnLeft", "Insert column left"), run: plan({ op: "insert_column", column }) },
-      { label: t("grid.insertColumnRight", "Insert column right"), run: plan({ op: "insert_column", column: column + 1 }) },
-      { label: t("grid.moveColumnLeft", "Move column left"), disabled: column === 0, run: plan({ op: "move_column", from: column, to: column - 1 }) },
-      { label: t("grid.moveColumnRight", "Move column right"), disabled: column >= head.length - 1, run: plan({ op: "move_column", from: column, to: column + 1 }) },
-      { label: t("grid.alignment", "Column alignment"), items: [
-        alignTo(t("grid.unsetAlignment", "Default"), "none"), alignTo(t("grid.left", "Left"), "left"),
-        alignTo(t("grid.center", "Center"), "center"), alignTo(t("grid.right", "Right"), "right"),
-      ] },
-      "-",
-      { label: t("grid.deleteColumn", "Delete column"), danger: true, disabled: head.length <= 1, run: plan({ op: "delete_column", column }) },
-    ];
-  }
-  /** A row or column handle over its cells: only what was picked up in this table can land in it. */
-  function dropOn(_unit: Unit, row: number, column: number) {
-    const place = () => {
-      const from = dragging.current;
-      if (!from || (from.kind === "row" && row === 0)) return null;
-      return { kind: from.kind, from: from.from, to: from.kind === "row" ? row : column };
-    };
-    return {
-      onDragOver: (event: ReactDragEvent) => {
-        const next = place();
-        if (!next) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (drop?.kind !== next.kind || drop.to !== next.to) setDrop({ kind: next.kind, to: next.to });
-      },
-      onDrop: (event: ReactDragEvent) => {
-        const next = place();
-        if (!next) return;
-        event.preventDefault();
-        event.stopPropagation();
-        dragging.current = null;
-        setDrop(null);
-        if (next.from !== next.to) onPlanEdit?.(unit, { op: next.kind === "row" ? "move_row" : "move_column", from: next.from, to: next.to });
-      },
-    };
-  }
-  /** The handle of a column or a body row: drag it to move, click it for the menu. */
-  function handle(kind: "row" | "column", index: number) {
-    const label = kind === "row" ? t("grid.rowHandle", "Row {number}", { number: index }) : t("grid.columnHandle", "Column {number}", { number: index + 1 });
-    // A cell's own menu (right click, Shift+F10) has the same entries, so Tab goes from cell to cell.
-    return <span className={`table-handle table-${kind === "row" ? "row" : "col"}-handle`}>
-      <button type="button" className="table-handle-trigger" draggable tabIndex={-1} aria-label={label} title={label} aria-haspopup="menu"
-        data-open={menu?.[kind] === index ? "" : undefined}
-        onClick={(event) => { event.preventDefault(); event.stopPropagation(); setMenu({ [kind]: index, at: event.currentTarget.getBoundingClientRect() }); }}
-        onDragStart={(event) => {
-          event.stopPropagation();
-          dragging.current = { kind, from: index };
-          event.dataTransfer.effectAllowed = "move";
-          event.dataTransfer.setData("application/x-frostflake-table", label);
-        }}
-        onDragEnd={() => { dragging.current = null; setDrop(null); }} />
-    </span>;
-  }
+  const handle = (kind: Line, index: number) => <LineHandle kind={kind} index={index} open={menu?.[kind] === index} drag={drag}
+    onMenu={(at) => setMenu({ [kind]: index, at })} />;
   const withHandles = canWrite && !!onPlanEdit;
   /** The Grid is a tab of its own; a table shown from another note has none. */
   const openGrid = ctx.openWorkbook && (() => ctx.openWorkbook?.(unit));
@@ -969,14 +902,8 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
     <div className="note-table">
       <EmbedBar name={t("grid.table", "Table")} className="above"
         buttons={openGrid ? [{ label: t("table.openGrid", "Open in Grid"), icon: "table", text: t("table.grid", "Grid"), run: openGrid }] : []} items={tableItems} />
-      {convert && <div className="banner" role="dialog" aria-label="Convert table">
-        <p>Formulas need a CSV table. Convert this table?</p>
-        <button type="button" className="secondary" data-convert-block
-          onClick={() => void convertTable(convert, "block")}>Convert to a CSV block in this note</button>
-        <button type="button" className="secondary" data-convert-file
-          onClick={() => void convertTable(convert, "file")}>Save as a CSV file in attachments</button>
-        <button type="button" className="secondary" onClick={() => setConvert(null)}>Cancel</button>
-      </div>}
+      {convert && <ConvertTableDialog onClose={() => setConvert(null)} onBlock={() => void convertTable(convert, "block")}
+        onFile={ctx.host.importAttachment ? () => void convertTable(convert, "file") : undefined} />}
       <div className="table-body" data-adding={withHandles ? "" : undefined}>
         <div className="u-table">
           <table>
@@ -992,24 +919,12 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
             </tbody>
           </table>
         </div>
-        {withHandles && <>
-          <button type="button" className="table-edge-add row" aria-label={t("grid.addRow", "Add row")}
-            title={t("grid.addRow", "Add row")} onClick={plan({ op: "insert_row", row: rows.length })}>+</button>
-          <button type="button" className="table-edge-add column" aria-label={t("grid.addColumn", "Add column")}
-            title={t("grid.addColumn", "Add column")} onClick={plan({ op: "insert_column", column: head.length })}>+</button>
-        </>}
+        {withHandles && <EdgeAdd row={plan({ op: "insert_row", row: rows.length })} column={plan({ op: "insert_column", column: head.length })} />}
       </div>
       {menu && <PopMenu at={menu.at} label={t("grid.actions", "Cell actions")} onClose={() => setMenu(null)}
-        items={[...(menu.row !== undefined ? rowItems(menu.row) : []), ...(menu.row !== undefined && menu.column !== undefined ? ["-" as const] : []),
-          ...(menu.column !== undefined ? columnItems(menu.column) : [])]} />}
-      {withHandles && cell && createPortal(<div className="table-dock" role="toolbar" aria-label={t("grid.actions", "Cell actions")}
-        onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); }} onMouseDown={(event) => event.preventDefault()}>
-        {([["row", t("table.row", "Row"), "list", (at: MenuPoint) => setMenu({ row: cell.row, at })],
-          ["column", t("table.column", "Column"), "board", (at: MenuPoint) => setMenu({ column: cell.column, at })],
-          ...(openGrid ? [["grid", t("table.grid", "Grid"), "table", openGrid] as const] : [])] as const).map(([id, label, icon, run]) =>
-          <button key={id} type="button" data-table-dock={id} onClick={(event) => run(event.currentTarget.getBoundingClientRect())}><Icon name={icon} />{label}</button>)}
-        <button type="button" data-table-dock="formula" onClick={() => setConvert(unit)}><Icon name="code" />{t("table.formula", "Formula")}</button>
-      </div>, document.body)}
+        items={lineItems(menu, { rows: rows.length, columns: head.length }, plan, unit.aligns[menu.column ?? 0] ?? "none")} />}
+      {withHandles && cell && <TableDock onRow={(at) => setMenu({ row: cell.row, at })} onColumn={(at) => setMenu({ column: cell.column, at })}
+        onGrid={openGrid} onFormula={() => setConvert(unit)} />}
     </div>
   );
 }
@@ -1048,7 +963,7 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
       }
       if (info.trim().toLowerCase() === "csv" || info.trim().toLowerCase() === "tsv") {
         return <CsvFenceView host={ctx.host} notePath={ctx.notePath} unitStart={unit.start} canWrite={ctx.canWrite} onStatus={() => {}}
-          onConverted={ctx.onConverted} />;
+          openPath={ctx.openPath} onConverted={ctx.onConverted} />;
       }
       if (kind === "tasks") return <TaskQueryBlock host={ctx.host} source={code} path={ctx.notePath} refresh={ctx.taskRefresh}
         onEdit={ctx.canWrite && ctx.editBlock ? (query) => ctx.editBlock!(unit, [lines[0], query, ...(closed ? [lines[lines.length - 1]] : [])].join("\n")) : undefined} />;

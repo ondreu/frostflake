@@ -371,7 +371,7 @@ try {
   const target = await window.css('[data-row="2"][data-column="2"]');
   await window.click(target);
   await window.type(target, "\uE007");
-  const field = await window.css("input[aria-label='Cell C3']");
+  const field = await window.css("[data-grid-cell='C3'] input, [data-grid-cell='C3'] textarea");
   await window.type(field, "Spare; check\uE007");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.equal(await readFile(join(vault, sheetPath), "utf8"), sheetText.replace("Pump;1;\r\n", "Pump;1;\"Spare; check\"\r\n"));
@@ -1781,6 +1781,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.equal(await readFile(join(sheetsVault, budgetPath), "utf8"), budgetText);
 
   // 2. The XLSX export writes values and formulas outside the vault.
+  await sheets.click(await sheets.css("summary[aria-label='Export']"));
   await sheets.click(await sheets.button("Export XLSX"));
   let xlsx = null;
   for (let attempt = 0; attempt < 100 && !xlsx; attempt++) {

@@ -1,17 +1,19 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { csvFromTableFence, noteEol } from "./csv-fence";
 import { downloadBytes, GridMenuItem } from "./grid-controls";
 import { tableTabIndex } from "./grid";
 import { GRID_MAX_COLUMNS, GRID_MAX_ROWS, planExpandedTable } from "./grid-growth";
 import { splitCellComments, unescapeCell, type Position } from "./grid-parity";
-import { appendWorkbookSheets, editCsvRows, findWorkbookSheet, nameImportedSheets, workbookSheetIdentity, workbookSheets,
+import { appendWorkbookSheets, findWorkbookSheet, nameImportedSheets, workbookSheetIdentity, workbookSheets,
   type WorkbookRows, type WorkbookSheetIdentity } from "./grid-workbook";
-import { errorMessage, type CsvBlockEdit, type NoteHost, type Patch, type Snapshot, type TableEdit } from "./host";
+import { errorMessage, type NoteHost, type Patch, type Snapshot, type TableEdit } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { MarkdownGrid, type GridHandle } from "./markdown-grid";
+import { CsvCell, useCellMarkdown, useCellParts } from "./cell-markdown";
+import { planCsv, type CsvChange } from "./cell-write";
+import { ConvertTableDialog } from "./grid-dialog";
 import { InlineView, type PartsContext } from "./preview-parts";
-import { useSettings } from "./settings";
 import { applyPatch, sliceBytes, wholeNotePatches } from "./units";
 
 export type WorkbookLocation = { start: number; hash: string };
@@ -45,7 +47,6 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   openPath: PartsContext["openPath"];
   handle: Ref<GridHandle>;
 }) {
-  const { settings } = useSettings();
   const snapshot = useRef(note);
   const queue = useRef(Promise.resolve());
   const grid = useRef<GridHandle>(null);
@@ -189,15 +190,14 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     });
   }
 
+  async function csvPatches(source: string, blockIndex: number, change: CsvChange) {
+    return wholeNotePatches(source, await planCsv(host, { note: { ...snapshot.current, source }, blockIndex }, change));
+  }
+
   function writeCells(cells: { at: Position; value: string }[]) {
     return write(async ({ source }, { unit, csvIndex }) => {
       if (csvIndex !== undefined) {
-        let revised = source;
-        for (const { at, value } of cells) {
-          const patch = await host.planCsvBlockEdit(revised, csvIndex, { op: "set_cell", row: at.row, column: at.column, value });
-          if (patch) revised = applyPatch(revised, 0, patch);
-        }
-        return wholeNotePatches(source, revised);
+        return csvPatches(source, csvIndex, { cells });
       }
       if (!host.planTableEdit) throw editableError();
       const patch = await planExpandedTable(source, unit, { rows: unit.cells.length, columns: unit.cells[0]?.length ?? 0 },
@@ -209,21 +209,14 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   }
 
   function structure(edit: TableEdit) {
+    const shown = values && sheet && sheet.rows.map((row, r) => row.map((raw, c) => values[r]?.[c] ?? raw));
     return write(async ({ source }, { unit, csvIndex, rows }) => {
       if (csvIndex === undefined) {
         const patch = await host.planTableEdit?.(source, unit, edit);
         return patch ? [patch] : [];
       }
-      let csvEdit: CsvBlockEdit;
-      if (edit.op === "insert_row") csvEdit = { ...edit, values: edit.values ?? Array(Math.max(1, ...rows.map((row) => row.length))).fill("") };
-      else if (edit.op === "delete_row") csvEdit = edit;
-      else {
-        const next = editCsvRows(rows, edit);
-        if (!next) return [];
-        csvEdit = { op: "replace_rows", rows: next };
-      }
-      const patch = await host.planCsvBlockEdit(source, csvIndex, csvEdit);
-      return patch ? [patch] : [];
+      // A sort goes by the values on screen, if they are still those of the note.
+      return csvPatches(source, csvIndex, { edit, shown: JSON.stringify(rows) === JSON.stringify(sheet?.rows) ? shown : undefined });
     });
   }
 
@@ -341,13 +334,11 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   const sheet = active === null ? undefined : sheets[active];
   const csv = sheet?.csvIndex !== undefined;
   const values = active !== null && evaluated?.source === book?.source ? evaluated?.values[active] : undefined;
-  const ctx: PartsContext = { host, notePath: note.path, settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
-    openPath, follow: (target) => {
-      void host.resolveLink(note.path, target).then((found) => {
-        if (found) openPath(found.path, { heading: found.heading, block: found.block });
-        else setStatus(t("grid.unresolvedLink", "No file named {target}.", { target: target.split("#")[0] || target }));
-      }, (error) => setStatus(errorMessage(error)));
-    } };
+  const inline = useCellMarkdown(host, csv ? sheet!.rows : null);
+  const ctx = useCellParts(host, note.path, openPath);
+  const render = useCallback(({ row, column }: Position) => sheet?.csvIndex !== undefined
+    ? <CsvCell raw={sheet.rows[row]?.[column] ?? ""} value={values?.[row]?.[column]} inline={inline} ctx={ctx} />
+    : <InlineView nodes={sheet?.unit.cells[row]?.[column]?.inline ?? []} ctx={ctx} />, [sheet, values, inline, ctx]);
   return <section className="workbook-view" aria-label={t("grid.workbook", "Workbook")}>
     <header className="workbook-title">
       <h1>{t("grid.workspaceTab", "Grid: {note}", { note: note.path.split("/").at(-1)?.replace(/\.md$/i, "") ?? note.path })}</h1>
@@ -357,8 +348,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     {status && <p className="grid-status" role="status">{status}</p>}
     {active !== null && sheet && !sheet.error && book ? <MarkdownGrid key={gridKey + ":" + String(csv)}
       handle={grid} notePaths={suggestions.paths} tags={suggestions.tags} rows={sheet.rows} csv={csv} canWrite={canWrite} markdown={sliceBytes(book.source, sheet.unit.start, sheet.unit.end)}
-      render={({ row, column }) => csv ? values?.[row]?.[column] ?? sheet.rows[row]?.[column]
-        : <InlineView nodes={sheet.unit.cells[row]?.[column]?.inline ?? []} ctx={ctx} />}
+      values={csv ? values : undefined} render={render}
       edit={(at, value) => writeCells([{ at, value }])}
       editCells={writeCells}
       plan={canWrite ? structure : undefined}
@@ -369,14 +359,8 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       importAction={canWrite ? { onClick: () => fileInput.current?.click(), disabled: busy } : undefined} />
       : <p className="instruction">{sheet?.error ?? (book ? sheets.length ? t("grid.tableMoved", "This table changed or moved. Choose a sheet to continue.")
       : t("grid.noSheets", "This note has no sheets.") : t("grid.loading", "Loading table…"))}</p>}
-    {converting !== null && <div className="banner" role="dialog" aria-label={t("grid.convertTable", "Convert table")}>
-      <p>{t("grid.convertPrompt", "Formulas need a CSV table. Convert this table?")}</p>
-      <button type="button" className="secondary" onClick={() => convert()}>
-        {t("grid.convertBlock", "Convert to a CSV block in this note")}</button>
-      {host.importAttachment && <button type="button" className="secondary" onClick={() => convert(true)}>
-        {t("grid.convertAttachment", "Save as a CSV file in attachments")}</button>}
-      <button type="button" className="secondary" onClick={() => setConverting(null)}>{t("common.cancel", "Cancel")}</button>
-    </div>}
+    {converting !== null && <ConvertTableDialog onClose={() => setConverting(null)} onBlock={() => convert()}
+      onFile={host.importAttachment ? () => convert(true) : undefined} />}
     {book && <div className="grid-sheet-tabs">
       <div role="tablist" aria-label={t("grid.tablesInNote", "Tables in this note")}>
         {sheets.map((item, index) => <button key={index} type="button" role="tab" aria-selected={index === active} disabled={busy}

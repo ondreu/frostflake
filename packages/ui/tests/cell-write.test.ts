@@ -27,7 +27,18 @@ function vault(source: string) {
       return { grid: parse(inside(fence.text)), values: [] };
     },
     planCellEdit: async (text: string, row: number, column: number, value: string) => plan(text.replace(/\n$/, ""), 0, row, column, value),
-    planCsvBlockEdit: async (text: string, index: number, edit: { row: number; column: number; value: string }) => {
+    planCsvBlockEdit: async (text: string, index: number | undefined, edit: { op: string; row: number; column: number; value: string; cells: { row: number; column: number; value: string }[] }) => {
+      if (index === undefined) {
+        // A whole file, as the core plans it: enough for these tests.
+        const rows = parse(text).rows;
+        if (edit.op === "delete_row") rows.splice(edit.row, 1);
+        else for (const { row, column, value } of edit.cells) {
+          while (rows.length <= row) rows.push([]);
+          while (rows[row].length <= column) rows[row].push("");
+          rows[row][column] = value;
+        }
+        return { startByte: 0, endByte: text.length, replacement: rows.map((line) => line.join(",")).join("\n") + "\n" };
+      }
       const fence = csvFences(text)[index];
       return plan(inside(fence.text), text.indexOf(fence.text) + fence.text.indexOf("\n") + 1, edit.row, edit.column, edit.value);
     },
@@ -246,4 +257,62 @@ test("which block and which cell are the same", () => {
   const alike = [["a", "b"], ["1", "2"], ["1", "2"], ["3", "4"]];
   assert.equal(sameCell(alike, [["a", "b"], ["1", "2"], ["1", "2"], ["3", "5"]], at), false, "one of two alike may have gone and another come");
   assert.equal(sameCell(alike, alike, at), true, "nothing changed");
+});
+
+test("a block of cells is one write, and Undo and Redo take all of it", async () => {
+  const { file, seen, writer, load } = table(CSV);
+  load(ROWS);
+  await writer.cells([{ at: { row: 1, column: 1 }, value: "7" }, { at: { row: 2, column: 1 }, value: "8" }], ROWS);
+  assert.equal(file.source, "part,count\nseal,7\nbolt,8\n");
+  assert.equal(file.writes, 1);
+  await writer.undo();
+  assert.equal(file.source, CSV);
+  assert.deepEqual(seen.rows, ROWS);
+  await writer.redo();
+  assert.equal(file.source, "part,count\nseal,7\nbolt,8\n");
+  assert.equal(writer.canRedo(), false);
+});
+
+test("a block of cells is not written when one of them changed elsewhere", async () => {
+  const { file, elsewhere, seen, writer, load } = table(CSV);
+  load(ROWS);
+  elsewhere("bolt,4", "bolt,5");
+  const now = file.source;
+  await writer.cells([{ at: { row: 1, column: 1 }, value: "7" }, { at: { row: 2, column: 1 }, value: "8" }], ROWS);
+  assert.equal(file.source, now);
+  assert.equal(seen.unsaved[0].count, 2);
+});
+
+test("cells chosen before the rows moved are not written into other rows", async () => {
+  const { file, elsewhere, writer, load } = table(CSV);
+  load(ROWS);
+  const mark = writer.mark();
+  elsewhere("seal,2\n", "new,1\nseal,2\n");
+  await writer.write({ row: 0, column: 0 }, "part", "Part", mark);
+  const now = file.source;
+  await writer.cells([{ at: { row: 1, column: 1 }, value: "7" }, { at: { row: 2, column: 1 }, value: "8" }], ROWS, mark);
+  assert.equal(file.source, now);
+});
+
+test("Undo of a cell below the table takes the rows it added away again", async () => {
+  const { file, writer, load } = table(CSV);
+  load(ROWS);
+  await writer.write({ row: 5, column: 0 }, "", "sum");
+  assert.notEqual(file.source, CSV);
+  await writer.undo();
+  assert.equal(file.source, CSV, "every byte as before");
+});
+
+test("a deleted row comes back, and is not deleted when the table on screen is an older one", async () => {
+  const { file, elsewhere, seen, writer, load } = table(CSV);
+  load(ROWS);
+  await writer.structure({ op: "delete_row", row: 1 }, ROWS);
+  assert.equal(file.source, "part,count\nbolt,4\n");
+  await writer.undo();
+  assert.equal(file.source, CSV);
+  elsewhere("seal,2\n", "new,1\nseal,2\n");
+  const now = file.source;
+  await writer.structure({ op: "delete_row", row: 1 }, ROWS);
+  assert.equal(file.source, now, "row 2 is another one now");
+  assert.equal(seen.unsaved[0].structure, true);
 });

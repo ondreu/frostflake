@@ -1955,7 +1955,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           </div>}
           {view === "preview" && isSheet(note.path) && (
             <SheetView key={note.path} host={host} note={note} canWrite={canWrite}
-              onNote={acceptNote} onStatus={setStatus} />
+              onNote={acceptNote} onStatus={setStatus} openPath={(next, at) => void openPath(next, at)} />
           )}
           {view === "preview" && isCanvas(note.path) && (
             <Suspense fallback={null}>

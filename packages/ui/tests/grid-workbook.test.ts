@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendWorkbookSheets, editCsvRows, findWorkbookSheet, nameImportedSheets, workbookSheetIdentity, workbookSheets } from "../src/grid-workbook.ts";
+import { appendWorkbookSheets, findWorkbookSheet, nameImportedSheets, workbookSheetIdentity, workbookSheets } from "../src/grid-workbook.ts";
 import { applyPatch, utf8Length, type Unit, type UnitKind } from "../src/units.ts";
 
 test("workbook sheets follow note order, with duplicate nearest headings numbered", () => {
@@ -61,11 +61,4 @@ test("XLSX imports give colliding sheets new names and keep internal references"
   ], ["Costs", "Totals"], true);
   assert.deepEqual(imported.map((sheet) => sheet.name), ["Costs (2)", "Totals (2)"]);
   assert.equal(imported[1].rows[1][0], `=SUM('Costs (2)'!B2:B2)&"Costs!B2"`);
-});
-
-test("inserting and deleting a CSV column handles uneven records", () => {
-  const rows = [["A", "B"], ["1"], ["2", "3", "4"]];
-  const inserted = editCsvRows(rows, { op: "insert_column", column: 1 });
-  assert.deepEqual(inserted, [["A", "", "B"], ["1", ""], ["2", "", "3", "4"]]);
-  assert.deepEqual(editCsvRows(inserted!, { op: "delete_column", column: 1 }), rows);
 });

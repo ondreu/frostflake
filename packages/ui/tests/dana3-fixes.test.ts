@@ -13,9 +13,10 @@ const section = (text: string, start: string, end: string) => {
 };
 
 test("N3 Escape in the cell bar cancels the edit without closing the grid", () => {
-  const bar = src("grid-controls.tsx");
-  has(bar, /if \(event\.key !== "Escape"\) return;/, "Escape is consumed whenever the cell input has focus");
-  has(bar, /event\.stopPropagation\(\)/, "the dialog must not see the cell's Escape");
+  // The bar and the cell share one field and its keys.
+  const keys = section(src("markdown-grid.tsx"), "function fieldKey", "const field = (where");
+  has(keys, /const take = \(\) => \{ event\.preventDefault\(\); event\.stopPropagation\(\); \};/, "the dialog must not see the cell's Escape");
+  has(keys, /if \(event\.key === "Escape"\) \{\s*take\(\);\s*cancelDraft\(\);/, "Escape is consumed whenever the cell input has focus");
 });
 
 test("N5 Keep this order clears the view sort so the grid shows the saved order", () => {

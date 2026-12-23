@@ -4559,6 +4559,7 @@ async function sheetAndBases(kind, url) {
     assert.equal(await cell.textContent(), "6");
     assert.equal((await exportStore(page))["Budget.csv"].toString("utf8"), csv);
     const pending = page.waitForEvent("download");
+    await page.locator('summary[aria-label="Export"]').filter({ visible: true }).click();
     await page.getByRole("button", { name: "Export XLSX", exact: true }).click();
     const download = await pending;
     assert.equal(download.suggestedFilename(), "sheet.xlsx");
@@ -4610,7 +4611,7 @@ async function csvTables(kind, url) {
     await openNote(page, blockPath, "preview");
     await page.waitForFunction(() => document.querySelector("[data-csv-table]")
       || document.querySelector(".preview .notice"));
-    const blockNotice = await page.locator(".preview .notice").textContent().catch(() => null);
+    const blockNotice = await page.locator(".preview .notice").textContent({ timeout: 500 }).catch(() => null);
     assert.equal(blockNotice, null, `CSV block did not render: ${blockNotice}; errors: ${JSON.stringify(page.errors)}`);
     const grid = page.locator('[data-csv-table="0"]');
     await grid.waitFor();
