@@ -15,12 +15,21 @@ export function isOnDemandWorkbookAsset(path: string): boolean {
   return /^assets\/(?:exceljs\.min|grid-excel)-[\w-]+\.js$/.test(path);
 }
 
+/**
+ * The search model's runtime is 20 MB that only search by meaning needs. The
+ * download of the model fetches it and keeps it with the model
+ * (search-model.ts); nobody else pays for it.
+ */
+export function isModelRuntime(path: string): boolean {
+  return path === "pkm_model.wasm";
+}
+
 const STATIC_FILE = /(\.html|\.m?js|\.css|\.wasm|\.woff2?|\.ttf|\.svg|\.png|\.webmanifest)$/;
 
 /** Whether the build-relative `path` (forward slashes) belongs in sw-manifest.json. */
 export function inOfflineShell(path: string): boolean {
   if (path === "sw.js" || path === "sw-manifest.json" || path.endsWith(".map")) return false;
   const name = path.slice(path.lastIndexOf("/") + 1);
-  if (NEVER_PRECACHE.includes(name) || isOnDemandWorkbookAsset(path)) return false;
+  if (NEVER_PRECACHE.includes(name) || isOnDemandWorkbookAsset(path) || isModelRuntime(path)) return false;
   return STATIC_FILE.test(name);
 }

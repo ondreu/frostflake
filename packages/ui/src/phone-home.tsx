@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
-import { noteLabel } from "./phone-search";
+import { noteLabel } from "./search-view.ts";
 
 /** What the phone shell puts on whichever home page is chosen. */
 export type HomeParts = { showNote: () => void; tiles: ReactNode; menu: ReactNode; pinned: ReactNode };

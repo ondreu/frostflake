@@ -7,6 +7,7 @@ import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-histor
 import { dropKeptDrawings } from "../../../packages/ui/src/drawing-model.ts";
 import type { Core } from "./core.ts";
 import { deleteStore, opfsUnavailableReason, openStore } from "./storage.ts";
+import { forgetVectors } from "./search-vectors.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
 import { requestPersistence } from "./persistence.ts";
 import {
@@ -89,6 +90,7 @@ export function webVaultHost(
       await deleteStore(vault.store, vault.location);
       list.forget(vault.id);
       dropKeptDrawings(vault.id);
+      await forgetVectors(vault.id).catch(() => undefined);
     },
     forgetDeletes: true,
     ...(directoryPickerSupported() ? {

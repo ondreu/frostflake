@@ -10,7 +10,8 @@ use std::cell::RefCell;
 
 use pkm_core::transaction::Patch;
 use pkm_core::{EditError, Note, Revision};
-use pkm_retrieval::search::{SearchCriteria, SearchError, SearchIndex, SearchPage};
+use pkm_retrieval::find::{FindFile, FindIndex, FindRequest};
+use pkm_retrieval::search::SearchError;
 #[cfg(feature = "bench")]
 use pkm_syntax::parsed::Parsed;
 #[cfg(feature = "bench")]
@@ -1406,60 +1407,38 @@ pub unsafe extern "C" fn pkm_comment_remove(
     code
 }
 
-/// One note supplied to the web search: its path, saved UTF-8 source, and
-/// revision. The host gets these from its own storage.
+/// One file for the search index: a note with its saved text, or another file
+/// (`source` null), which is found by its name.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SearchNote {
+struct IndexFile {
     path: String,
-    source: String,
-    revision: String,
+    source: Option<String>,
+    modified: Option<i64>,
 }
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SearchRequest {
-    notes: Vec<SearchNote>,
-    query: String,
+struct IndexUpdate {
     #[serde(default)]
-    criteria: Option<SearchCriteria>,
+    gone: Vec<String>,
     #[serde(default)]
-    cursor: Option<String>,
-    #[serde(default)]
-    limit: Option<usize>,
+    files: Vec<IndexFile>,
 }
 
-/// Full-text search over notes supplied by the browser host, using the same
-/// `pkm-retrieval` BM25 ranking, excerpt, deduplication and cursor as the
-/// desktop/MCP search. Returns `{"ranking","hits","next_cursor"}`.
-pub fn search(request: &[u8]) -> (i32, String) {
-    let request: SearchRequest = match serde_json::from_slice(request) {
-        Ok(request) => request,
-        Err(error) => return invalid_request(error),
-    };
-    let notes: Vec<pkm_retrieval::search::SearchNote<'_>> = request
-        .notes
-        .iter()
-        .map(|note| pkm_retrieval::search::SearchNote {
-            path: &note.path,
-            source: &note.source,
-            revision: &note.revision,
-        })
-        .collect();
-    let criteria = request.criteria.unwrap_or_default();
-    if criteria.validate().is_err() {
-        return (
-            status::INVALID_REQUEST,
-            serde_json::json!({"code": "invalid_search_criteria"}).to_string(),
-        );
-    }
-    page_result(pkm_retrieval::search::search_notes_criteria(
-        &notes,
-        &request.query,
-        &criteria,
-        request.cursor.as_deref(),
-        request.limit.unwrap_or(5),
-    ))
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MeaningRequest {
+    request: FindRequest,
+    alone: bool,
+    /// Path, first and last byte of a passage, and its similarity.
+    scored: Vec<(String, usize, usize, f32)>,
+}
+
+thread_local! {
+    /// The search index of this module instance; the search worker holds the
+    /// only instance that uses it.
+    static INDEX: RefCell<FindIndex> = RefCell::new(FindIndex::new());
 }
 
 fn invalid_request(error: serde_json::Error) -> (i32, String) {
@@ -1469,8 +1448,8 @@ fn invalid_request(error: serde_json::Error) -> (i32, String) {
     )
 }
 
-/// A search page as JSON, or the cursor error's code.
-fn page_result(result: Result<SearchPage, SearchError>) -> (i32, String) {
+/// A search answer as JSON, or the refusal's code.
+fn found<T: serde::Serialize>(result: Result<T, SearchError>) -> (i32, String) {
     match result {
         Ok(page) => (status::OK, serde_json::to_string(&page).unwrap_or_default()),
         Err(error) => (
@@ -1485,99 +1464,102 @@ fn page_result(result: Result<SearchPage, SearchError>) -> (i32, String) {
     }
 }
 
-thread_local! {
-    /// The persistent search index of this module instance; the search worker
-    /// holds the only instance that uses it.
-    static INDEX: RefCell<SearchIndex> = RefCell::new(SearchIndex::new());
-}
-
-/// Notes for the index: one `{"path","source","revision"}` object, or an array.
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-pub enum IndexNotes {
-    One(SearchNote),
-    Many(Vec<SearchNote>),
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct IndexSearchRequest {
-    query: String,
-    #[serde(default)]
-    criteria: Option<SearchCriteria>,
-    #[serde(default)]
-    cursor: Option<String>,
-    #[serde(default)]
-    limit: Option<usize>,
-}
-
-/// The index calls answer `{"indexed": n}`: the number of notes now indexed.
-fn indexed(count: usize) -> (i32, String) {
-    (
-        status::OK,
-        serde_json::json!({ "indexed": count }).to_string(),
-    )
-}
-
-/// Clears the index. Result: `{"indexed": 0}`.
-pub fn index_clear() -> (i32, String) {
-    INDEX.with(|index| index.borrow_mut().clear());
-    indexed(0)
-}
-
-/// Adds or replaces the notes in `request`. A request that does not parse
-/// changes nothing. Result: `{"indexed": n}`.
-pub fn index_upsert(request: &[u8]) -> (i32, String) {
-    let notes = match serde_json::from_slice(request) {
-        Ok(IndexNotes::One(note)) => vec![note],
-        Ok(IndexNotes::Many(notes)) => notes,
+/// Takes `{"gone": [path], "files": [{"path","source","modified"}]}` into the
+/// index. A request that does not parse changes nothing. Result:
+/// `{"indexed": n}`, the number of files now indexed.
+pub fn find_update(request: &[u8]) -> (i32, String) {
+    let update: IndexUpdate = match serde_json::from_slice(request) {
+        Ok(update) => update,
         Err(error) => return invalid_request(error),
     };
     INDEX.with(|index| {
         let mut index = index.borrow_mut();
-        for note in &notes {
-            index.upsert(&note.path, &note.source, &note.revision);
-        }
-        indexed(index.len())
-    })
-}
-
-/// Removes the notes at the JSON array of paths. Result: `{"indexed": n}`.
-pub fn index_remove(request: &[u8]) -> (i32, String) {
-    let paths: Vec<String> = match serde_json::from_slice(request) {
-        Ok(paths) => paths,
-        Err(error) => return invalid_request(error),
-    };
-    INDEX.with(|index| {
-        let mut index = index.borrow_mut();
-        for path in &paths {
+        for path in &update.gone {
             index.remove(path);
         }
-        indexed(index.len())
+        for file in &update.files {
+            index.upsert(FindFile {
+                path: &file.path,
+                source: file.source.as_deref(),
+                modified: file.modified,
+            });
+        }
+        (
+            status::OK,
+            serde_json::json!({ "indexed": index.len() }).to_string(),
+        )
     })
 }
 
-/// Searches the index with `{"query","cursor","limit"}`. The result is the
-/// same JSON as [`search`] over the same notes.
-pub fn index_search(request: &[u8]) -> (i32, String) {
-    let request: IndexSearchRequest = match serde_json::from_slice(request) {
-        Ok(request) => request,
+/// One page of notes for a [`FindRequest`]; the same answer as
+/// `pkm_vault_fs::Vault::find_notes` gives over the same files.
+pub fn find(request: &[u8]) -> (i32, String) {
+    match serde_json::from_slice::<FindRequest>(request) {
+        Ok(request) => INDEX.with(|index| found(index.borrow().find(&request, |_| true))),
+        Err(error) => invalid_request(error),
+    }
+}
+
+/// The types, tags and folders there are to filter by.
+pub fn find_choices() -> (i32, String) {
+    INDEX.with(|index| found(Ok(index.borrow().choices(|_| true))))
+}
+
+/// The passages of the note at a path, for the host's model:
+/// `[{"key","start","end","chunk"}]`, without those too short to compare.
+pub fn find_passages(path: &[u8]) -> (i32, String) {
+    let Ok(path) = std::str::from_utf8(path) else {
+        return (status::INVALID_UTF8, "[]".into());
+    };
+    let passages: Vec<serde_json::Value> = INDEX.with(|index| {
+        index
+            .borrow()
+            .passages(path)
+            .into_iter()
+            .filter(|passage| !passage.brief)
+            .map(|passage| {
+                let key = Note::from_source(passage.chunk.clone())
+                    .revision()
+                    .to_string();
+                serde_json::json!({
+                    "key": key,
+                    "start": passage.range.start,
+                    "end": passage.range.end,
+                    "chunk": passage.chunk,
+                })
+            })
+            .collect()
+    });
+    (status::OK, serde_json::Value::from(passages).to_string())
+}
+
+/// What a model is asked for a query: its words without filters.
+pub fn find_words(query: &[u8]) -> (i32, String) {
+    match std::str::from_utf8(query) {
+        Ok(query) => INDEX.with(|index| found(Ok(index.borrow().plain_words(query)))),
+        Err(_) => (status::INVALID_UTF8, String::new()),
+    }
+}
+
+/// The notes near a query in meaning, from passages the host compared:
+/// `{"request","alone","scored": [[path, start, end, similarity]]}`.
+pub fn find_meaning(request: &[u8]) -> (i32, String) {
+    let asked: MeaningRequest = match serde_json::from_slice(request) {
+        Ok(asked) => asked,
         Err(error) => return invalid_request(error),
     };
-    let criteria = request.criteria.unwrap_or_default();
-    if criteria.validate().is_err() {
-        return (
-            status::INVALID_REQUEST,
-            serde_json::json!({"code": "invalid_search_criteria"}).to_string(),
-        );
-    }
     INDEX.with(|index| {
-        page_result(index.borrow().search_criteria(
-            &request.query,
-            &criteria,
-            request.cursor.as_deref(),
-            request.limit.unwrap_or(5),
-        ))
+        found(
+            index.borrow().by_meaning(
+                &asked.request,
+                asked
+                    .scored
+                    .iter()
+                    .map(|(path, start, end, score)| (path.as_str(), *start..*end, *score)),
+                asked.alone,
+                |_| true,
+            ),
+        )
     })
 }
 
@@ -1587,51 +1569,60 @@ fn reply((code, json): (i32, String)) -> i32 {
     code
 }
 
-/// Clears the persistent search index.
-#[unsafe(no_mangle)]
-pub extern "C" fn pkm_index_clear() -> i32 {
-    reply(index_clear())
-}
-
-/// Upserts notes into the persistent index from JSON; see [`index_upsert`].
+/// See [`find_update`].
 ///
 /// # Safety
 /// `ptr` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_index_upsert(ptr: *const u8, len: usize) -> i32 {
+pub unsafe extern "C" fn pkm_find_update(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
-    reply(index_upsert(unsafe { input(ptr, len) }))
+    reply(find_update(unsafe { input(ptr, len) }))
 }
 
-/// Removes notes from the persistent index from a JSON array of paths.
+/// See [`find`].
 ///
 /// # Safety
 /// `ptr` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_index_remove(ptr: *const u8, len: usize) -> i32 {
+pub unsafe extern "C" fn pkm_find(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
-    reply(index_remove(unsafe { input(ptr, len) }))
+    reply(find(unsafe { input(ptr, len) }))
 }
 
-/// Searches the persistent index from JSON `{"query","cursor","limit"}`.
+/// See [`find_choices`].
+#[unsafe(no_mangle)]
+pub extern "C" fn pkm_find_choices() -> i32 {
+    reply(find_choices())
+}
+
+/// See [`find_passages`].
 ///
 /// # Safety
 /// `ptr` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_index_search(ptr: *const u8, len: usize) -> i32 {
+pub unsafe extern "C" fn pkm_find_passages(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
-    reply(index_search(unsafe { input(ptr, len) }))
+    reply(find_passages(unsafe { input(ptr, len) }))
 }
 
-/// Full-text search over JSON `SearchRequest`; result as JSON.
+/// See [`find_words`].
 ///
 /// # Safety
 /// `ptr` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_search(ptr: *const u8, len: usize) -> i32 {
-    let (code, json) = search(unsafe { input(ptr, len) });
-    set_result(json.into_bytes());
-    code
+pub unsafe extern "C" fn pkm_find_words(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    reply(find_words(unsafe { input(ptr, len) }))
+}
+
+/// See [`find_meaning`].
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_find_meaning(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    reply(find_meaning(unsafe { input(ptr, len) }))
 }
 
 /// Plans a Markdown table cell edit; inputs are the note and the JSON

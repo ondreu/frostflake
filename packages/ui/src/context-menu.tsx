@@ -10,7 +10,7 @@ import { useAiVisible, useSkills } from "./ai-view";
 import { linkShapes } from "./link-shapes";
 import { Icon, type IconName } from "./icons";
 import { SheetMenu, type SheetItem } from "./phone-sheet";
-import { noteLabel } from "./phone-search";
+import { noteLabel } from "./search-view.ts";
 import { t } from "./i18n";
 
 type At = { x: number; y: number };

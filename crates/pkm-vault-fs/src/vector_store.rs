@@ -39,11 +39,50 @@ const HEADER_PROBE: usize = 4096;
 /// Services such as an agent container should point `PKM_INDEX_CACHE` at
 /// persistent local storage, not at the vault's share.
 pub fn default_index_dir(vault: &Path) -> Option<PathBuf> {
+    let canonical = fs::canonicalize(vault).unwrap_or_else(|_| vault.to_path_buf());
+    let name = pkm_core::Note::from_source(canonical.to_string_lossy().into_owned())
+        .revision()
+        .to_string();
+    Some(index_base()?.join(name))
+}
+
+/// Deletes the cached vectors of model `version` for every vault. Another
+/// model's vectors, and anything else in the folder, stay.
+pub fn remove_vectors(version: &str) -> io::Result<()> {
+    match index_base() {
+        Some(base) => remove_vectors_in(&base, version),
+        None => Ok(()),
+    }
+}
+
+fn remove_vectors_in(base: &Path, version: &str) -> io::Result<()> {
+    let vaults = match fs::read_dir(base) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        vaults => vaults?,
+    };
+    let name = format!("{}.bin", file_stem(version));
+    for vault in vaults {
+        match fs::remove_file(vault?.path().join(&name)) {
+            Err(error)
+                if !matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Err(error);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn index_base() -> Option<PathBuf> {
     let configured = std::env::var_os("PKM_INDEX_CACHE");
     if configured.as_ref().is_some_and(|value| value == "off") {
         return None;
     }
-    let base = configured
+    configured
         .map(PathBuf::from)
         .or_else(|| {
             std::env::var_os("XDG_CACHE_HOME")
@@ -52,12 +91,7 @@ pub fn default_index_dir(vault: &Path) -> Option<PathBuf> {
         })
         .or_else(|| {
             std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache/frostflake/index"))
-        })?;
-    let canonical = fs::canonicalize(vault).unwrap_or_else(|_| vault.to_path_buf());
-    let name = pkm_core::Note::from_source(canonical.to_string_lossy().into_owned())
-        .revision()
-        .to_string();
-    Some(base.join(name))
+        })
 }
 
 /// What a write attempt did.
@@ -262,6 +296,33 @@ mod tests {
             .1
             .into_iter()
             .collect()
+    }
+
+    #[test]
+    fn removing_a_model_takes_its_vectors_of_every_vault_and_nothing_else() {
+        let base = tempfile::tempdir().unwrap();
+        for vault in ["one", "two"] {
+            for model in ["m@1", "other@2"] {
+                let dir = base.path().join(vault);
+                let (mut store, _) = VectorStore::open(&dir, model, model).unwrap();
+                store.append(&[(key(1), Arc::from(vec![1.0]))]).unwrap();
+            }
+        }
+        std::fs::write(base.path().join("notes.txt"), "keep").unwrap();
+        remove_vectors_in(base.path(), "m@1").unwrap();
+        for vault in ["one", "two"] {
+            let dir = base.path().join(vault);
+            assert!(VectorStore::open(&dir, "m@1", "m@1").unwrap().1.is_empty());
+            assert_eq!(
+                VectorStore::open(&dir, "other@2", "other@2")
+                    .unwrap()
+                    .1
+                    .len(),
+                1
+            );
+        }
+        assert!(base.path().join("notes.txt").exists());
+        remove_vectors_in(&base.path().join("missing"), "m@1").unwrap();
     }
 
     #[test]

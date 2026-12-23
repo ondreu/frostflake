@@ -6,9 +6,10 @@ import type { Patch } from "../../../packages/ui/src/units.ts";
 import { decodeFolderJournal, encodeFolderJournal, folderWrites, FOLDER_GENERATION_FILE, FOLDER_JOURNAL_DIR, FOLDER_PENDING_FILE, isNotebookOperation, journalFor, newVaultGeneration, sameValue } from "./folder-storage.ts";
 import { retryBrowserCall } from "../../../packages/ui/src/explorer-model.ts";
 import type { FolderNode, FolderSession, FolderTransaction, FolderValue, FolderWrite } from "./folder-storage.ts";
+import { sharedNext } from "./shared-next.ts";
 import { eachAtOnce, FILES_AT_ONCE, isBrowserSwapFile, isMissingFile, isStaleHandleError, readFileOrMissing, visibleFiles, visiblePaths } from "./note-open.ts";
 
-export type StoredNote = { path: string; bytes: Uint8Array; revision: string };
+export type StoredNote = { path: string; bytes: Uint8Array; revision: string; /** When these bytes were written, where the store says. */ modified?: number };
 
 /** Every patch applies or none does, against `expectedRevision`. */
 export type EditRequest = {
@@ -218,8 +219,17 @@ export class OpfsStore implements NoteStore {
 
   list(): Promise<string[]> {
     // Names only: a file being written (or its swap file) must not fail the listing.
-    return retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => visiblePaths(this.root))), readRetry);
+    return this.listing();
   }
+
+  /**
+   * Opening a vault asks for the listing from many places at once, and each
+   * walk makes an object per file, thousands of which halt the page when they
+   * are cleared away. Who asks during a walk shares the next one, never the
+   * running one: that may have passed what was just written.
+   */
+  private listing = sharedNext(() =>
+    retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => visiblePaths(this.root))), readRetry));
 
   private async folderRecord(id: string): Promise<FolderTransaction | null> {
     try {
@@ -339,7 +349,7 @@ export class OpfsStore implements NoteStore {
       () => directory.getFileHandle(name).then((handle) => handle.getFile()), path,
     );
     const bytes = new Uint8Array(await file.arrayBuffer());
-    return { path, bytes, revision: this.core.revision(bytes) };
+    return { path, bytes, revision: this.core.revision(bytes), modified: file.lastModified };
   }
 
   private async writeUnlocked(path: string, bytes: Uint8Array) {

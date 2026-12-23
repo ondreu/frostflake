@@ -1,78 +1,61 @@
-// The full-text search index in a worker, as the page sees it. The index lives
-// only in the worker's memory: nothing is written to any browser storage. Each
-// call resolves with its reply, and the worker runs calls in the order they were
-// sent. The page sets `ready` after the bootstrap's last batch.
+// The search worker as the page sees it: each call resolves with its reply. The
+// index lives only in the worker's memory. Note text is never logged.
 
-import type { SearchCriteria, SearchPage } from "../../../packages/ui/src/host.ts";
-import type { IndexNote, SearchWorkerReply, SearchWorkerRequest } from "./search-worker.ts";
+import type { Reading } from "../../../packages/ui/src/host.ts";
 
-export class SearchIndexWorker {
-  /** Set by the caller once the bootstrap's last batch has been upserted. */
-  ready = false;
-  private worker: Worker;
+export type SearchReply =
+  | { id: number; value: unknown }
+  | { id: number; refused: { code: string } }
+  | { id: number; failed: string }
+  /** How many notes the model has read; sent without a question. */
+  | { read: Reading };
+
+type WorkerLike = Pick<Worker, "postMessage" | "terminate"> & {
+  onmessage: ((event: MessageEvent<SearchReply>) => void) | null;
+  onerror: ((event: ErrorEvent) => void) | null;
+};
+
+export class SearchWorker {
+  read: Reading | null = null;
+  private worker: WorkerLike;
   private next = 0;
-  private waiting = new Map<number, {
-    resolve: (value: unknown) => void;
-    reject: (error: Error) => void;
-  }>();
-  // The paths the worker has confirmed, so `indexed` needs no reply of its own.
-  private paths = new Set<string>();
+  private waiting = new Map<number, { resolve: (value: unknown) => void; reject: (error: unknown) => void }>();
 
-  constructor() {
-    this.worker = new Worker(new URL("./search-worker.ts", import.meta.url), { type: "module" });
-    this.worker.onmessage = (event: MessageEvent<SearchWorkerReply>) => {
-      const reply = event.data;
-      const call = this.waiting.get(reply.id);
+  constructor(worker: WorkerLike = new Worker(new URL("./search-worker.ts", import.meta.url), { type: "module" }) as WorkerLike) {
+    this.worker = worker;
+    this.worker.onmessage = ({ data }) => {
+      if ("read" in data) { this.read = data.read; return; }
+      const call = this.waiting.get(data.id);
       if (!call) return;
-      this.waiting.delete(reply.id);
-      if ("error" in reply) call.reject(new Error(reply.error));
-      else call.resolve(reply.value);
+      this.waiting.delete(data.id);
+      if ("refused" in data) call.reject(data.refused);
+      else if ("failed" in data) call.reject(new Error(data.failed));
+      else call.resolve(data.value);
     };
-    this.worker.onerror = (event) => {
-      this.fail(new Error(`the search worker failed: ${event.message}`));
-    };
+    this.worker.onerror = () => this.fail(new Error("the search worker failed"));
   }
 
-  /** The number of notes in the index. */
-  get indexed(): number {
-    return this.paths.size;
+  ask<T>(op: string, body: Record<string, unknown>): Promise<T> {
+    const id = this.next++;
+    return new Promise<T>((resolve, reject) => {
+      this.waiting.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      this.worker.postMessage({ ...body, id, op });
+    });
   }
 
-  async upsert(notes: IndexNote[]): Promise<void> {
-    await this.send((id) => ({ id, op: "upsert", notes }));
-    for (const note of notes) this.paths.add(note.path);
-  }
-
-  async remove(paths: string[]): Promise<void> {
-    await this.send((id) => ({ id, op: "remove", paths }));
-    for (const path of paths) this.paths.delete(path);
-  }
-
-  search(query: string, criteria: SearchCriteria | null = null, cursor: string | null = null, limit = 5): Promise<SearchPage> {
-    return this.send<SearchPage>((id) => ({ id, op: "search", query, criteria, cursor, limit }));
-  }
-
-  async clear(): Promise<void> {
-    await this.send((id) => ({ id, op: "clear" }));
-    this.paths.clear();
+  /** A message nobody waits for. */
+  post(op: string, body: Record<string, unknown>, transfer: Transferable[] = []): void {
+    this.worker.postMessage({ ...body, id: this.next++, op }, transfer);
   }
 
   terminate(): void {
     this.worker.terminate();
-    this.fail(new Error("the search index was terminated"));
-    this.paths.clear();
-  }
-
-  private send<T = null>(build: (id: number) => SearchWorkerRequest): Promise<T> {
-    const id = this.next++;
-    return new Promise<T>((resolve, reject) => {
-      this.waiting.set(id, { resolve: resolve as (value: unknown) => void, reject });
-      this.worker.postMessage(build(id));
-    });
+    this.fail(new Error("the search worker was ended"));
   }
 
   private fail(error: Error): void {
-    for (const call of this.waiting.values()) call.reject(error);
+    const lost = [...this.waiting.values()];
     this.waiting.clear();
+    for (const call of lost) call.reject(error);
   }
 }

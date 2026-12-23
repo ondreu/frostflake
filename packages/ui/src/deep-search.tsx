@@ -1,118 +1,174 @@
-import { useRef, useState, type FormEvent } from "react";
-import { errorMessage, type NoteHost, type SearchCriteria, type SearchHit } from "./host";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { NoteHost, SearchChoice, SearchChoices } from "./host";
+import type { Anchor } from "./preview";
+import { FoundNote, groupLabel, readingText } from "./search-results";
+import { SearchModelCard } from "./search-model-card";
+import { criteriaOf, folderOf, hitPlace, NO_FILTERS, type DateChoice, type Filters, type HitGroup } from "./search-view.ts";
 import { Icon } from "./icons";
-import { useNoteWords } from "./task-parts";
+import { useTaskStore } from "./task-parts";
+import { GLOBAL_FILTER, localDate } from "./tasks-model.ts";
 import { t } from "./i18n";
-import { semanticFallback } from "./tag-actions";
+import { useSearch, type SearchMode } from "./use-search.ts";
 
 const title = t("workspace.deepSearch", "Deep search");
-const dates = [
-  ["updatedFrom", t("search.updatedFrom", "Updated from")],
-  ["updatedTo", t("search.updatedTo", "Updated through")],
-  ["createdFrom", t("search.createdFrom", "Created from")],
-  ["createdTo", t("search.createdTo", "Created through")],
+const DATES: [DateChoice, string][] = [
+  ["", t("search.anyTime", "Any time")], ["today", t("search.today", "Today")], ["week", t("search.week", "Last 7 days")],
+  ["month", t("search.month", "Last 30 days")], ["year", t("search.year", "This year")], ["own", t("search.ownDates", "From … to …")],
+];
+const EXAMPLES = [
+  ["\"exact words\"", t("search.example.phrase", "words next to each other")],
+  ["status:done", t("search.example.property", "a property and its value")],
+  ["#project", t("search.example.tag", "a tag and those under it")],
 ] as const;
 
-type Query = { text: string; criteria: SearchCriteria };
+/** What the groups say about how a note was found, in full. */
+function explained(by: HitGroup["by"], count: number): string {
+  const values = { count: count.toLocaleString("en-US") };
+  if (by === "meaning") return count === 1 ? t("search.meaningOne", "1 note is near in meaning. It may not contain your words.")
+    : t("search.meaningCount", "{count} notes are near in meaning, nearest first. They may not contain your words.", values);
+  if (by === "some") return count === 1 ? t("search.someOne", "No note has every word. 1 note has some of them.")
+    : t("search.someCount", "No note has every word. {count} notes have some of them.", values);
+  return count === 1 ? t("search.wordsOne", "1 note has your words") : t("search.wordsCount", "{count} notes have your words", values);
+}
 
-export function DeepSearch({ host, open, initialQuery }: { host: NoteHost; open: (path: string) => void; initialQuery?: string }) {
-  const words = useNoteWords();
-  const [mode, setMode] = useState<"bm25" | "hybrid">("bm25");
-  const [query, setQuery] = useState<Query | null>(null);
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [ranking, setRanking] = useState<string | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
-  const request = useRef(0);
+function Pick({ label, any, value, choices, onChange }: {
+  label: string; any: string; value: string; choices: SearchChoice[]; onChange: (value: string) => void;
+}) {
+  return <label className="deep-pick" data-on={!!value || undefined}><span>{label}</span>
+    <select value={value} onChange={(event) => onChange(event.currentTarget.value)}>
+      <option value="">{any}</option>
+      {value && !choices.some(({ name }) => name === value) && <option value={value}>{value}</option>}
+      {choices.map(({ name, notes }) => <option key={name} value={name}>{`${name} (${notes})`}</option>)}
+    </select>
+  </label>;
+}
 
-  async function search(next: Query, after?: string) {
-    const id = ++request.current;
-    setBusy(true);
-    setError("");
-    if (!after) { setHits(null); setCursor(null); }
-    try {
-      const page = await host.search(next.text, next.criteria, after);
-      if (id !== request.current) return;
-      setRanking(page.ranking);
-      setHits((current) => after ? [...(current ?? []), ...page.hits] : page.hits);
-      setCursor(page.next_cursor ?? null);
-    } catch (problem) {
-      if (id === request.current) setError(errorMessage(problem));
-    } finally {
-      if (id === request.current) setBusy(false);
-    }
-  }
+/**
+ * The search with everything: the same notes as every other field finds,
+ * narrowed by type, tag, folder and date, and split by how they were found.
+ * It answers while you type.
+ */
+export function DeepSearch({ host, open, initialQuery = "", active = true, recent = [], typeOf, refresh = 0 }: {
+  host: NoteHost; open: (path: string, at?: Anchor) => void; initialQuery?: string;
+  /** Whether it is on screen; hidden, it asks nothing. */
+  active?: boolean;
+  recent?: string[];
+  /** An object notebook names each path's type; null hides the path (a template). */
+  typeOf?: (path: string) => string | null;
+  refresh?: number;
+}) {
+  const [query, setQuery] = useState(initialQuery);
+  const [mode, setMode] = useState<SearchMode>("all");
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [choices, setChoices] = useState<SearchChoices>({ types: [], tags: [], folders: [] });
+  const field = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  const taskTag = (useTaskStore()?.filter ?? GLOBAL_FILTER).replace(/^#/, "").toLowerCase();
+  const criteria = useMemo(() => criteriaOf(filters, localDate(new Date())), [filters]);
+  const wrongDates = filters.date === "own" && !!filters.from && !!filters.to && filters.from > filters.to;
+  const found = useSearch(host, wrongDates ? "" : query, { criteria: wrongDates ? null : criteria, recent, mode, active });
+  const reading = found.reading !== null;
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => { if (active) field.current?.focus({ preventScroll: true }); }, [active]);
+  // The filters offer what the vault has now; while it is being read, that grows.
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    const ask = () => void host.searchChoices().then((next) => { if (live) setChoices(next); }, () => undefined);
+    ask();
+    const timer = reading ? window.setInterval(ask, 2_000) : window.setTimeout(ask, 1_500);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [host, active, refresh, reading]);
+
+  const set = (change: Partial<Filters>) => setFilters((now) => ({ ...now, ...change }));
+  const groups = found.groups.map(({ by, hits }) => ({ by, hits: hits.filter(({ path }) => !typeOf || typeOf(path) !== null) })).filter(({ hits }) => hits.length);
+  const asked = !!query.trim() || (criteria !== null && mode !== "meaning");
+  const canMean = !!host.searchModel;
+
+  /** The arrows walk from the field through the results. */
+  function walk(event: KeyboardEvent) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (event.target instanceof HTMLSelectElement || (event.target instanceof HTMLInputElement && event.target !== field.current)) return;
+    const rows = Array.from(results.current?.querySelectorAll<HTMLButtonElement>(".deep-hit") ?? []);
+    const at = rows.indexOf(document.activeElement as HTMLButtonElement) + (event.key === "ArrowDown" ? 1 : -1);
+    if (at < -1 || at >= rows.length) return;
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const value = (key: string) => String(data.get(key) ?? "").trim();
-    const key = value("property");
-    const next = { text: value("text"), criteria: {
-      mode, folder: value("folder") || null, noteType: value("noteType") || null,
-      tags: value("tags").split(",").map((tag) => tag.trim()).filter(Boolean),
-      properties: key ? [{ key, value: value("propertyValue") }] : [],
-      ...Object.fromEntries(dates.map(([field]) => [field, value(field) || null])),
-    } };
-    const ordered = ([from, through]: [string, string]) => !value(from) || !value(through) || value(from) <= value(through);
-    if (!ordered(["updatedFrom", "updatedTo"]) || !ordered(["createdFrom", "createdTo"])) {
-      request.current++;
-      setBusy(false);
-      setHits(null);
-      setCursor(null);
-      setError(t("search.dateOrder", "The start date must be on or before the end date."));
-      return;
-    }
-    setQuery(next);
-    void search(next);
+    (rows[at] ?? field.current)?.focus();
   }
 
   return (
-    <section className="deep-search" aria-label={title}>
+    <section className="deep-search" aria-label={title} onKeyDown={walk}>
       <h1>{title}</h1>
-      <p className="instruction">{t("search.deepPlain", "Search everywhere in your notes (deep search)." )}</p>
-      <form onSubmit={submit}>
+      <form role="search" onSubmit={(event) => { event.preventDefault(); results.current?.querySelector<HTMLButtonElement>(".deep-hit")?.focus(); }}>
         <div className="deep-search-field">
-          <input name="text" type="search" aria-label={t("search.notes", "Search notes")} defaultValue={initialQuery}
-            placeholder={t("search.placeholder", "Search notes…")} />
-          <button type="submit"><Icon name="search" />{t("search.submit", "Search")}</button>
+          <Icon name="search" />
+          <input ref={field} name="text" type="text" role="searchbox" autoComplete="off" autoCapitalize="off" spellCheck={false} enterKeyHint="search"
+            aria-label={t("search.notes", "Search notes")} value={query} onChange={(event) => setQuery(event.currentTarget.value)}
+            placeholder={t("search.deepPlaceholder", "Words, a title, #tag or key:value")} />
+          {query && <button type="button" className="icobtn" aria-label={t("search.clear", "Clear search")}
+            onClick={() => { setQuery(""); field.current?.focus(); }}><Icon name="x" /></button>}
         </div>
-        <div className="deep-search-mode">
-          <div className="seg" role="group" aria-label={t("search.mode", "Search mode")}>
-            <button type="button" aria-pressed={mode === "bm25"} onClick={() => setMode("bm25")}>{t("search.text", "Text")}</button>
-            <button type="button" aria-pressed={mode === "hybrid"} onClick={() => setMode("hybrid")}>
-              {t("search.semantic", "Semantic")}
-            </button>
+        <div className="deep-search-tools">
+          <div className="seg" role="group" aria-label={t("search.how", "How to search")}>
+            {([["all", t("search.both", "Words and meaning")], ["words", t("search.words", "Words")], ["meaning", t("search.meaning", "Meaning")]] as const)
+              .map(([id, label]) => <button key={id} type="button" aria-pressed={mode === id} onClick={() => setMode(id)}>{label}</button>)}
           </div>
-          <small role="status">{mode === "hybrid" && (semanticFallback(ranking, "hybrid")
-            ? t("search.semanticFallback", "No local model here. Showing keyword results instead.")
-            : t("search.semanticHint", "Uses the local model when available."))}</small>
+          <div className="deep-search-filters" role="group" aria-label={t("search.filters", "Filters")}>
+            <Pick label={t("search.typeFilter", "Type")} any={t("search.anyType", "Any type")} value={filters.type} choices={choices.types} onChange={(type) => set({ type })} />
+            <Pick label={t("search.tagFilter", "Tag")} any={t("search.anyTag", "Any tag")} value={filters.tag}
+              choices={choices.tags.filter(({ name }) => name.toLowerCase() !== taskTag)} onChange={(tag) => set({ tag })} />
+            <Pick label={t("search.folder", "Folder")} any={t("search.anyFolder", "Any folder")} value={filters.folder} choices={choices.folders} onChange={(folder) => set({ folder })} />
+            <label className="deep-pick" data-on={!!filters.date || undefined}><span>{t("search.date", "Date")}</span>
+              <select value={filters.date} onChange={(event) => set({ date: event.currentTarget.value as DateChoice })}>
+                {DATES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </label>
+            {filters.date && <label className="deep-pick" data-on><span>{t("search.dateOf", "Which date")}</span>
+              <select value={filters.of} onChange={(event) => set({ of: event.currentTarget.value as Filters["of"] })}>
+                <option value="updated">{t("search.changed", "Changed")}</option>
+                <option value="created">{t("search.created", "Created")}</option>
+              </select>
+            </label>}
+            {filters.date === "own" && <>
+              <label className="deep-pick" data-on={!!filters.from || undefined}><span>{t("search.from", "From")}</span>
+                <input type="date" value={filters.from} onChange={(event) => set({ from: event.currentTarget.value })} /></label>
+              <label className="deep-pick" data-on={!!filters.to || undefined}><span>{t("search.through", "Through")}</span>
+                <input type="date" value={filters.to} onChange={(event) => set({ to: event.currentTarget.value })} /></label>
+            </>}
+            {criteria && <button type="button" className="deep-clear" onClick={() => setFilters(NO_FILTERS)}><Icon name="x" />{t("search.clearFilters", "Clear filters")}</button>}
+          </div>
         </div>
-        <details>
-          <summary>{t("search.filters", "Filters")}</summary>
-          <div className="deep-search-filters">
-            <label>{t("search.folder", "Folder")}<input name="folder" /></label>
-            <label>{t("search.tags", "Tags")}<input name="tags" placeholder={t("search.tagsPlaceholder", "Separate tags with commas")} /></label>
-            <label>{t("search.type", "Object type")}<input name="noteType" /></label>
-            <label>{t("search.property", "Property")}<input name="property" /></label>
-            <label>{t("search.propertyValue", "Property value")}<input name="propertyValue" /></label>
-            {dates.map(([name, text]) => <label key={name}>{text}<input name={name} type="date" /></label>)}
-          </div>
-        </details>
       </form>
-      {busy && <p role="status">{t("search.pending", "Searching notes…")}</p>}
-      {error && <p role="alert" className="notice">{error}</p>}
-      {!busy && hits?.length === 0 && <p role="status">{t("search.empty", "No notes match. Check the spelling, or try Quick access (Ctrl+K) to find it by name.")}</p>}
-      {!!hits?.length && <ul className="deep-search-results">
-        {hits.map((hit, index) => <li key={`${hit.path}:${index}`}>
-          <button type="button" className="row" onClick={() => open(hit.path)}>
-            <span><b>{hit.title}</b><small>{hit.path}</small><span>{words(hit.excerpt)}</span></span>
-          </button>
-        </li>)}
-      </ul>}
-      {query && cursor && <button type="button" className="secondary" disabled={busy}
-        onClick={() => void search(query, cursor)}>{t("search.more", "Show more")}</button>}
+      {active && <SearchModelCard host={host} wanted={mode === "meaning"} />}
+      <div ref={results} className="deep-search-results" aria-busy={found.pending}>
+        {wrongDates && <p role="alert" className="notice">{t("search.dateOrder", "The start date must be on or before the end date.")}</p>}
+        {found.error && <p role="alert" className="notice">{found.error}</p>}
+        {found.reading && <p className="instruction" role="status">{readingText(found.reading)}</p>}
+        {asked && groups.map(({ by, hits }) => <section key={by} data-by={by} aria-label={groupLabel(by)}>
+          <header><h2><Icon name={by === "meaning" ? "spark" : "search"} />{groupLabel(by)}</h2>
+            <p>{explained(by, by === "meaning" ? hits.length : Math.max(found.total, hits.length))}</p></header>
+          <ul>{hits.map((hit) => {
+            const place = typeOf ? typeOf(hit.path) : folderOf(hit.path);
+            return <li key={hit.path}>
+              <button type="button" className="deep-hit" title={hit.path} onClick={() => open(hit.path, hitPlace(hit))}>
+                <FoundNote hit={hit} query={query} where={[place, !typeOf && hit.note_type, hit.updated].filter(Boolean).join(" · ")} />
+              </button>
+            </li>;
+          })}</ul>
+          {by !== "meaning" && found.more && <button type="button" className="secondary" onClick={found.more}>{t("search.more", "Show more")}</button>}
+        </section>)}
+        {asked && !groups.length && !found.error && !wrongDates && (found.pending ? <p role="status" className="instruction">{t("search.pending", "Searching notes…")}</p>
+          : !reading && <div className="deep-empty" role="status">
+            <b>{t("search.empty", "No notes match.")}</b>
+            <span>{criteria ? t("search.emptyFilters", "The filters leave out the rest. Clear them to search every note.")
+              : mode === "meaning" && !canMean ? t("search.emptyNoModel", "Search by words instead.")
+                : t("search.emptyWords", "Try fewer or other words.")}</span>
+          </div>)}
+        {!asked && !wrongDates && <div className="deep-start">
+          <p>{t("search.start", "Searches the text, titles, tags and properties of every note.")}</p>
+          <dl>{EXAMPLES.map(([text, meaning]) => <div key={text}><dt><code>{text}</code></dt><dd>{meaning}</dd></div>)}</dl>
+        </div>}
+      </div>
     </section>
   );
 }
