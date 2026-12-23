@@ -1,107 +1,90 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
-import { createRoot } from "react-dom/client";
-import "./annotate.css";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import "./file-page.css";
+import { isRemoteSource } from "./attachment-paths";
+import type { FileTools } from "./file-opening";
+import { errorMessage } from "./host";
 import { Icon, type IconName } from "./icons";
+import type { Anchor, OpenFile } from "./open-files";
+import { usePhoneLayer } from "./phone-sheet";
+import { PopMenu, type MenuPoint, type PopItem } from "./pop-menu";
 import { t } from "./i18n";
 
-// What the picture and the PDF editor share: a window over the whole app, its
-// bars, zoom with the wheel and two fingers, and strokes of a mouse, a pen or a
-// finger. Only the editors load this file, when one is opened.
+// What the page of a picture and the page of a PDF share, in the middle panel:
+// the bar, the tools that come with Annotate and go with Done, zoom with the
+// wheel and two fingers, and strokes of a mouse, a pen or a finger. The tools
+// lie as the page's own width allows, not the window's.
 
-/**
- * Draws an editor in a root of its own, over the app: the note under it may be
- * drawn again while it is open (its own save does that) without taking it away.
- */
-export function openOver(draw: (close: () => void) => ReactNode): void {
-  const opener = document.activeElement as HTMLElement | null;
-  const place = document.createElement("div");
-  document.body.append(place);
-  const root = createRoot(place);
-  root.render(draw(() => {
-    root.unmount();
-    place.remove();
-    if (opener?.isConnected) opener.focus({ preventScroll: true });
-  }));
-}
+export type FilePageProps = { file: OpenFile; canWrite: boolean; tools: FileTools };
 
 export type Tool<T extends string> = { id: T; label: string; icon: IconName };
 /** Something to say above the picture, with what can be done about it. */
 export type Notice = { text: string; alert?: boolean; actions?: { label: string; run: () => void }[] };
 
-export function AnnotateFrame<T extends string>(props: {
+export function FileFrame<T extends string>(props: {
+  file: OpenFile;
+  tools: FileTools;
   title: string;
-  /** There are marks no file has yet. */
-  dirty: boolean;
+  /** Its tools are shown. */
+  annotating: boolean;
+  /** Shows or puts away the tools; null where the file takes no marks. */
+  onAnnotate: ((on: boolean) => void) | null;
   /** Save has something to do. */
-  savable?: boolean;
+  savable: boolean;
   busy: boolean;
   history: { undo: (() => void) | null; redo: (() => void) | null };
   zoom: { value: number; step: (by: 1 | -1) => void } | null;
   onSave: () => void;
-  onClose: () => void;
-  tools: Tool<T>[];
+  toolList: Tool<T>[];
   tool: T;
   onTool: (tool: T) => void;
   /** Colours, widths and whatever else the tool in hand takes. */
   choices: ReactNode;
   notices: Notice[];
-  /** Beside the title: a page number. */
+  /** The way through the pages or the note's pictures. */
   detail?: ReactNode;
+  /** The arrow keys, while no field has them. */
+  onStep?: (by: 1 | -1) => void;
+  menu: PopItem[];
   children: ReactNode;
 }) {
-  const { title, dirty, savable = dirty, busy, history, zoom, onSave, onClose, tools, tool, onTool, choices, notices, detail, children } = props;
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [asking, setAsking] = useState(false);
-  const leaving = useRef(false);
-  useEffect(() => {
-    const surface = dialog.current;
-    if (surface && !surface.open) surface.showModal();
-    return () => { leaving.current = true; if (surface?.open) surface.close(); };
-  }, []);
-  // Marks made while a tab closes would be gone without a word.
-  useEffect(() => {
-    if (!dirty) return;
-    const hold = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", hold);
-    return () => window.removeEventListener("beforeunload", hold);
-  }, [dirty]);
-  const leave = () => {
-    if (busy) return;
-    if (dirty) setAsking(true); else onClose();
-  };
-  function onKey(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "target" | "preventDefault" | "stopPropagation">) {
-    event.stopPropagation();
-    if (event.key === "Escape") { event.preventDefault(); if (asking) setAsking(false); else leave(); return; }
-    if ((event.target as Element).closest("textarea, input")) return;
+  const { title, annotating, onAnnotate, savable, busy, history, zoom, onSave, file, tools, toolList, tool, onTool, choices, notices, detail, onStep, menu, children } = props;
+  const page = useRef<HTMLDivElement>(null);
+  const [menuAt, setMenuAt] = useState<MenuPoint | null>(null);
+  function onKey(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "target" | "preventDefault" | "stopPropagation">) {
+    if (event.altKey || (event.target as Element).closest?.("textarea, input")) return;
     const command = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
-    if (command && key === "z") (event.shiftKey ? history.redo : history.undo)?.();
-    else if (command && key === "y") history.redo?.();
-    else if (command && key === "s") { if (savable && !busy) onSave(); }
+    if (event.key === "Escape" && annotating && onAnnotate) onAnnotate(false);
+    else if (command && key === "z" && annotating) (event.shiftKey ? history.redo : history.undo)?.();
+    else if (command && key === "y" && annotating) history.redo?.();
+    else if (command && key === "s" && savable) { if (!busy) onSave(); }
     else if (!command && zoom && (key === "+" || key === "=")) zoom.step(1);
     else if (!command && zoom && key === "-") zoom.step(-1);
+    else if (!command && onStep && !annotating && (key === "arrowleft" || key === "arrowright")) onStep(key === "arrowleft" ? -1 : 1);
     else return;
     event.preventDefault();
+    event.stopPropagation();
   }
-  // A button that goes dark under the pointer (the last Undo) lets the focus fall out of the window; its keys still count here.
+  // Nothing has the focus after a tab opened, or after the button that had it went dark (the last Undo): the keys are the page's then.
   const keys = useRef(onKey);
   keys.current = onKey;
   useEffect(() => {
     const lost = (event: globalThis.KeyboardEvent) => {
-      if (event.target === document.body || event.target === document.documentElement) keys.current(event as unknown as KeyboardEvent);
+      const nobody = event.target === document.body || event.target === document.documentElement;
+      if (nobody && page.current?.getClientRects().length && !document.querySelector("dialog:modal")) keys.current(event as unknown as KeyboardEvent);
     };
     window.addEventListener("keydown", lost, true);
     return () => window.removeEventListener("keydown", lost, true);
   }, []);
-  const stop = (event: SyntheticEvent) => event.stopPropagation();
+  // Back on a phone puts the tools away first, and asks before unsaved marks are left.
+  usePhoneLayer(tools.phone && (annotating || file.state.unsaved), () => {
+    if (annotating && onAnnotate) onAnnotate(false); else tools.leave(file);
+    return false;
+  });
   const button = (label: string, icon: IconName, run: (() => void) | null, id?: string) =>
     <button type="button" className="annotate-button" aria-label={label} title={label} disabled={!run || busy} data-annotate={id} onClick={run ?? undefined}><Icon name={icon} /></button>;
-  return <dialog ref={dialog} className="annotate" aria-label={title} onKeyDown={onKey} onClick={stop} onPointerDown={stop} onContextMenu={stop}
-    onCancel={(event) => { event.preventDefault(); if (asking) setAsking(false); else leave(); }}
-    // A browser may close a dialog in spite of that (a second Back or Escape); the marks must not go with it.
-    onClose={() => { if (!leaving.current) { dialog.current?.showModal(); leave(); } }}>
+  return <div ref={page} className="file-page" role="group" aria-label={title} data-annotating={annotating ? "" : undefined} onKeyDown={onKey}>
     <header>
-      {button(t("common.close", "Close"), "x", leave, "close")}
       <b title={title}>{title}</b>
       {detail}
       {zoom && <span className="annotate-zoom">
@@ -109,10 +92,18 @@ export function AnnotateFrame<T extends string>(props: {
         <output>{Math.round(zoom.value * 100)} %</output>
         {button(t("viewer.larger", "Zoom in"), "plus", () => zoom.step(1))}
       </span>}
-      {button(t("annotate.undo", "Undo"), "undo", history.undo, "undo")}
-      {button(t("annotate.redo", "Redo"), "redo", history.redo, "redo")}
-      <button type="button" className="primary annotate-save" disabled={!savable || busy} data-annotate="save" onClick={onSave}>
-        {busy ? t("annotate.saving", "Saving…") : t("common.save", "Save")}</button>
+      {annotating && <>
+        {button(t("annotate.undo", "Undo"), "undo", history.undo, "undo")}
+        {button(t("annotate.redo", "Redo"), "redo", history.redo, "redo")}
+      </>}
+      {(annotating || savable) && <button type="button" className="primary annotate-word" disabled={!savable || busy} data-annotate="save" onClick={onSave}>
+        {busy ? t("annotate.saving", "Saving…") : t("common.save", "Save")}</button>}
+      {onAnnotate && <button type="button" className="secondary annotate-word" data-annotate={annotating ? "done" : "start"} disabled={busy} onClick={() => onAnnotate(!annotating)}>
+        {annotating ? t("common.done", "Done") : t("annotate.open", "Annotate")}</button>}
+      <button type="button" className="annotate-button" data-annotate="more" aria-haspopup="menu" aria-expanded={menuAt !== null}
+        aria-label={t("embed.more", "More for {name}", { name: title })} title={t("embed.moreShort", "More")}
+        onClick={(event) => setMenuAt(event.currentTarget.getBoundingClientRect())}><Icon name="dots" /></button>
+      {menuAt && <PopMenu at={menuAt} items={menu} label={title} onClose={() => setMenuAt(null)} />}
     </header>
     <div className="annotate-body">
       <div className="annotate-notices">
@@ -123,19 +114,67 @@ export function AnnotateFrame<T extends string>(props: {
       </div>
       <div className="annotate-room">{children}</div>
     </div>
-    {asking ? <div className="annotate-ask" role="alertdialog" aria-label={t("annotate.unsaved", "The marks are not saved.")}>
-      <span>{t("annotate.unsaved", "The marks are not saved.")}</span>
-      <button type="button" className="ghost" data-annotate="discard" onClick={onClose}>{t("annotate.discard", "Discard them")}</button>
-      <button type="button" className="secondary" autoFocus onClick={() => setAsking(false)}>{t("annotate.keep", "Keep editing")}</button>
-      <button type="button" className="primary" onClick={() => { setAsking(false); onSave(); }}>{t("common.save", "Save")}</button>
-    </div> : <footer>
+    {annotating && <footer>
       <div className="annotate-choices" data-empty={choices ? undefined : ""}>{choices}</div>
       <div className="annotate-tools" role="toolbar" aria-label={t("annotate.tools", "Tools")}>
-        {tools.map(({ id, label, icon }) => <button key={id} type="button" className="annotate-tool" aria-pressed={id === tool} data-tool={id}
+        {toolList.map(({ id, label, icon }) => <button key={id} type="button" className="annotate-tool" aria-label={label} title={label} aria-pressed={id === tool} data-tool={id}
           onClick={() => onTool(id)}><Icon name={icon} /><span>{label}</span></button>)}
       </div>
     </footer>}
-  </dialog>;
+  </div>;
+}
+
+/** What the three dots of every file's page offer, and what went wrong with the last of them. */
+export function useFileMenu(file: OpenFile, { host }: FileTools, more?: { id: string; icon: IconName; label: string; run: () => Promise<unknown> }): { items: PopItem[]; notice: Notice | null } {
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const { path } = file.state;
+  const run = (action: () => Promise<unknown>) => () => {
+    setNotice(null);
+    action().then((result) => { if (result === "downloaded") setNotice({ text: t("viewer.downloaded", "Downloaded.") }); }, (error) => setNotice({ alert: true, text: errorMessage(error) }));
+  };
+  if (isRemoteSource(path)) return { notice, items: [{ id: "browser", icon: "external", label: t("embed.openBrowser", "Open in browser"), run: run(async () => host.openUrl(path)) }] };
+  const items: PopItem[] = more ? [{ ...more, run: run(more.run) }, "-"] : [];
+  items.push({ id: "external", icon: "external", label: host.openExternalLabel, run: run(() => host.openExternal(path)) });
+  if (host.canOpenInTab && file.kind?.kind === "pdf") items.push({ id: "new-tab", icon: "external", label: t("viewer.newTab", "Open in a new tab"), run: run(async () => {
+    const next = await host.attachmentUrl(path, "application/pdf");
+    window.open(next.url, "_blank", "noopener");
+    window.setTimeout(next.release, 60_000);
+  }) });
+  if (host.revealInFolder) items.push({ id: "reveal", icon: "folder", label: t("embed.reveal", "Show in folder"), run: run(() => host.revealInFolder!(path)) });
+  return { items, notice };
+}
+
+/**
+ * Keeps the place at the top of the window where it is: when the page is shown
+ * again, and when the panel beside it opens or closes and everything on it
+ * takes another size. `size` changes with that size.
+ */
+export function useAnchor(file: { anchor: Anchor | null }, scroller: RefObject<HTMLElement | null>, pages: () => ArrayLike<Element>, size: number | null) {
+  const list = useRef(pages);
+  list.current = pages;
+  const remember = useCallback(() => {
+    const box = scroller.current?.getBoundingClientRect();
+    const all = list.current();
+    if (!box?.height || !all.length) return;
+    let low = 0;
+    let high = all.length - 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (all[middle].getBoundingClientRect().bottom <= box.top) low = middle + 1; else high = middle;
+    }
+    const page = all[low].getBoundingClientRect();
+    if (page.height) file.anchor = { page: low, down: (box.top - page.top) / page.height, across: (box.left + box.width / 2 - page.left) / page.width };
+  }, [file, scroller]);
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    const page = file.anchor && list.current()[file.anchor.page]?.getBoundingClientRect();
+    if (!box || !page || !size) return;
+    const room = box.getBoundingClientRect();
+    const { down, across } = file.anchor!;
+    box.scrollTop += page.top + down * page.height - room.top;
+    box.scrollLeft += page.left + across * page.width - room.left - room.width / 2;
+  }, [file, scroller, size]);
+  return remember;
 }
 
 export type Colour = { name: string; value: string };
@@ -164,14 +203,17 @@ const STEPS = [0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8];
  * is under the fingers or the pointer stays there. `settled` hears of a zoom
  * once it rests, for what is drawn anew at the new size.
  */
-export function useZoom({ scroller, content, ready, onPinch, settled }: {
+export function useZoom({ scroller, content, ready, first, onPinch, settled }: {
   scroller: RefObject<HTMLElement | null>; content: RefObject<HTMLElement | null>; ready: boolean;
+  /** The zoom the page had when it was last shown. */
+  first: number;
   /** Two fingers are down: a stroke of the first one is not meant. */
   onPinch: () => void;
-  settled?: (zoom: number) => void;
+  settled: (zoom: number) => void;
 }) {
-  const [value, setValue] = useState(1);
-  const now = useRef(1);
+  const [value, setValue] = useState(first);
+  const now = useRef(first);
+  useLayoutEffect(() => { content.current?.style.setProperty("--zoom", String(now.current)); }, [content, ready]);
   const timer = useRef(0);
   const told = useRef({ onPinch, settled });
   told.current = { onPinch, settled };
@@ -191,7 +233,7 @@ export function useZoom({ scroller, content, ready, onPinch, settled }: {
     box.scrollTop += after.top + down * after.height - focus.y;
     now.current = zoom;
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => { setValue(zoom); told.current.settled?.(zoom); }, 120);
+    timer.current = window.setTimeout(() => { setValue(zoom); told.current.settled(zoom); }, 120);
   }, [scroller, content]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   useEffect(() => {

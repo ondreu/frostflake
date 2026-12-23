@@ -30,7 +30,12 @@ import { Toast, type Said } from "./said";
 import { isArtifactPath, newFileSeed, newMenuEntries, newFileEntries, objectTypeLabel, fileKindLabel, type FileKind as ListedKind, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
-import { ExternalFile, ImageView, MediaAttachment, TextView, baseName, hasMediaViewer, type PdfPlace } from "./attachments";
+import { AudioAttachment, ExternalFile, FilePreview, TextView, baseName, type PdfPlace } from "./attachments";
+import { fileChanged } from "./attachment-changes";
+import { isRemoteSource } from "./attachment-paths";
+import { FileOpening, hasFilePage, type FileRequest, type FileTools } from "./file-opening";
+import { FilePage, UnsavedMarks } from "./file-tab";
+import { askWith, fileMoved, findFile, forgetFiles, isUnsaved, keepFiles, lookAtFiles, mayLeave, openFile, unsavedFiles, watchFiles, type OpenFile } from "./open-files";
 import { pageOf } from "./embed-edit";
 import { ArtifactRuntimeContext, clearArtifactSession } from "./artifact-view";
 import type { GridHandle } from "./markdown-grid";
@@ -50,6 +55,7 @@ import { Shell } from "./shell";
 import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
 import { wholeNotePatches } from "./units";
 import { ConflictBanner } from "./conflict-banner";
+import { openerOf, replacePlace } from "./workspace-navigation";
 
 /** Keeps the exact bytes typed while a conflict pends, outside the vault. */
 function rememberWorking(host: NoteHost, vaultKey: string | undefined, note: Snapshot) {
@@ -176,8 +182,10 @@ function fileObjectTarget(source: string): string | null {
 /** The page a link to a PDF names (`[[file.pdf#page=3]]`); a link followed again goes there again. */
 const pdfPlace = (at?: Anchor): PdfPlace | undefined => at?.heading && /^page=\d+/i.test(at.heading) ? { page: pageOf(`#${at.heading}`) } : undefined;
 
+const isSound = (kind: FileKind): kind is Extract<FileKind, { kind: "media" }> => kind.kind === "media" && kind.mime.startsWith("audio/");
+
 /** The file a File object wraps, shown above its notes. */
-function FileObjectPreview({ host, path, at, canWrite, open }: { host: NoteHost; path: string; at?: PdfPlace; canWrite: boolean; open: (path: string) => void }) {
+function FileObjectPreview({ host, path, at, canWrite }: { host: NoteHost; path: string; at?: PdfPlace; canWrite: boolean }) {
   const [kind, setKind] = useState<Awaited<ReturnType<NoteHost["fileKind"]>> | null>(null);
   const [problem, setProblem] = useState("");
   useEffect(() => {
@@ -189,10 +197,10 @@ function FileObjectPreview({ host, path, at, canWrite, open }: { host: NoteHost;
   }, [host, path]);
   return <section className="att-view file-object-preview" aria-label={t("objects.filePreview", "The file")} data-file-object={path}>
     {problem && <p className="notice" role="alert">{problem}</p>}
-    {kind?.kind === "image" && <ImageView host={host} path={path} mime={kind.mime} canWrite={canWrite} open={open} />}
+    {kind && (kind.kind === "image" || kind.kind === "pdf") && <FilePreview key={path} host={host} path={path} kind={kind} page={at?.page} canWrite={canWrite} />}
     {kind?.kind === "text" && <TextView host={host} path={path} language={kind.language} />}
-    {kind && kind.kind !== "image" && kind.kind !== "text" && (hasMediaViewer(kind)
-      ? <MediaAttachment key={path} host={host} path={path} kind={kind} at={at} canWrite={canWrite} />
+    {kind && kind.kind !== "image" && kind.kind !== "pdf" && kind.kind !== "text" && (isSound(kind)
+      ? <AudioAttachment key={path} host={host} path={path} kind={kind} />
       : <ExternalFile host={host} path={path} kind={kind} />)}
   </section>;
 }
@@ -397,7 +405,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [historyPath, setHistoryPath] = useState<string | null>(null);
   const [noteActivation, setNoteActivation] = useState(0);
   /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
-  const [attachment, setAttachment] = useState<{ path: string; kind: FileKind; at?: PdfPlace } | null>(null);
+  const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
   const [busy, setBusy] = useState(false);
   /**
    * The note whose first H1 is its title (it matched the file name when the
@@ -538,6 +546,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         entry.id !== detail.id && entry.id !== "settings" &&
         (detail.command === "closeOthers" || at > index));
       if (!closing.length) return;
+      const files = unsavedFiles().filter((file) => closing.some((entry) => entry.path === file.state.path && !entry.workbook));
+      if (files.length) { void mayLeave(files).then((leave) => { if (leave) onTabCommand(event, saved); }); return; }
       if (!saved && closing.some((entry) => entry.id === live.workspace.active && entry.workbook)) {
         void live.saveWorkbook().then((done) => { if (done) onTabCommand(event, true); });
         return;
@@ -569,7 +579,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const taskStore = useTaskStoreValue({ host, canWrite, state: tasks, onChanged: taskFileChanged,
     onOpen: (task) => void openPath(task.path, task.object ? undefined : { byte: task.start_byte }),
     onMoved: (from, to) => {
-      setWorkspace((current) => retargetWorkspace(current, from, to));
+      retarget(from, to);
       setRecent((paths) => [...new Set(paths.map((entry) => (entry === from ? to : entry)))]);
       if (note?.path === from) void host.readNote(to).then(setNote, () => {});
     } });
@@ -731,6 +741,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setStatus(message);
   }
 
+  /** A file has another name: its tabs, their history and marks being made on it follow. */
+  function retarget(from: string, to: string) {
+    fileMoved(from, to);
+    setWorkspace((current) => retargetWorkspace(current, from, to));
+  }
+
   function selectTab(tab: Tab) {
     setWorkspace((current) => activateTab(current, tab));
   }
@@ -791,9 +807,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   /** Navigation replaces the current tab; a new tab comes from + or a middle click. */
   function openFileTab(tab: Tab, index?: number, restoring?: Tab) {
-    setWorkspace((current) => restoring
-      ? activateTab(current, restoring)
-      : navigateTab(current, tab, index));
+    setWorkspace((current) => {
+      if (restoring) return activateTab(current, restoring);
+      const active = current.tabs.find(({ id }) => id === current.active);
+      // A file with unsaved marks keeps its tab: what is opened from it gets another.
+      if (!mobile && active && !active.workbook && active.path !== tab.path && isUnsaved(active.path)) {
+        return activateTab(current, current.tabs.find((each) => each.path === tab.path && !each.workbook) ?? { ...tab, history: undefined });
+      }
+      return navigateTab(current, tab, index);
+    });
   }
 
   function goHistory(delta: number) {
@@ -924,7 +946,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       }
       const moved = await withDrawingSaved(path, async (saved) =>
         host.moveNote!(path, (saved ?? (note?.path === path ? note : await host.readNote(path))).revision, target));
-      setWorkspace((current) => retargetWorkspace(current, path, moved.path));
+      retarget(path, moved.path);
       if (note?.path === path) setNote(moved);
       setAttachment((current) => current?.path === path ? { ...current, path: moved.path } : current);
       setRecent((paths) => [...new Set(paths.map((entry) => entry === path ? moved.path : entry))]);
@@ -1045,8 +1067,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
   }
 
-  async function openPath(nextPath: string, at?: Anchor, index?: number, restoring?: Tab) {
+  async function openPath(nextPath: string, at?: Anchor, index?: number, restoring?: Tab, asked?: FileRequest) {
     if (busy || (activeTab.workbook && !await saveWorkbook())) return;
+    if (mobile && nextPath !== activeTab.path && isUnsaved(activeTab.path) && !await mayLeave([findFile(activeTab.path)!])) return;
     if (activeTab.workbook && !restoring && index === undefined) {
       restoring = workspace.tabs.find((tab) => tab.path === nextPath && !tab.workbook) ?? fileTab(nextPath, "file");
     }
@@ -1081,7 +1104,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       await loadNote(nextPath, { request: id, anchor: at, index, restoring });
       return;
     }
-    if (objectShell && host.findFileWrapper) {
+    // A tab of the file itself stays that.
+    if (objectShell && host.findFileWrapper && !asked && !restoring && index === undefined) {
       // A File object opens as its wrapper: the file above, the notes about it below.
       const wrapper = await host.findFileWrapper(nextPath).catch(() => null);
       if (wrapper && id === request.current) {
@@ -1091,10 +1115,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
     setBusy(true);
     try {
-      const kind = await host.fileKind(nextPath);
+      const kind = await kindOfFile(nextPath);
       if (id !== request.current) return;
-      setAttachment({ path: nextPath, kind, at: pdfPlace(at) });
-      setRecent((paths) => [nextPath, ...paths.filter((path) => path !== nextPath)].slice(0, RECENT));
+      if (kind.kind === "image" || kind.kind === "pdf") arrange(nextPath, kind, asked ?? { path: nextPath, page: pdfPlace(at)?.page, spot: findFile(nextPath)?.state.spot, pictures: findFile(nextPath)?.state.pictures });
+      setAttachment({ path: nextPath, kind });
+      if (!isRemoteSource(nextPath)) setRecent((paths) => [nextPath, ...paths.filter((path) => path !== nextPath)].slice(0, RECENT));
       setStatus("");
       openFileTab(fileTab(nextPath, "file"), index, restoring);
     } catch (error) {
@@ -1106,12 +1131,93 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   /** From a note, a drawing opens in a tab of its own beside the note's; a phone has one page and its Back. */
   function openFromNote(next: string, at?: Anchor) {
+    // Pictures and PDFs too; in an object notebook a link leads to the File object about it.
+    const [path, anchor] = next.split(/#(?=page=)/i);
+    if (!objectShell && hasFilePage(path)) { void showFile({ path, page: (pdfPlace(at) ?? pdfPlace(anchor ? { heading: anchor } : undefined))?.page }); return; }
     if (mobile || !isDrawingPath(next)) { void openPath(next, at); return; }
     const target = fileTab(next, "drawing");
     const from = activeTab.path ? { ...activeTab, history: undefined } : undefined;
     void openPath(next, undefined, undefined, workspace.tabs.find((tab) => tab.path === next)
       ?? { ...target, history: from && { entries: [from, target], index: 1 } });
   }
+
+  const kindOfFile = async (path: string): Promise<FileKind> => isRemoteSource(path) ? { kind: "image", mime: "image/*" } : host.fileKind(path);
+  /** What the tab of a file is to show. Unsaved marks keep the place they were begun for. */
+  function arrange(path: string, kind: FileKind, { annotate, page, spot, pictures }: FileRequest): OpenFile {
+    const file = openFile(path);
+    file.kind = kind;
+    const { annotating, unsaved, go } = file.state;
+    file.set({ annotating: annotate || annotating, go: page ? { page } : go, ...(unsaved && file.state.spot ? {} : { spot: spot ?? null, pictures: pictures ?? [] }) });
+    return file;
+  }
+  /** Opens a picture or a PDF in its own tab, the one it has already or one beside; a phone has one page and its Back. */
+  async function showFile(asked: FileRequest) {
+    const { path } = asked;
+    if (mobile) { await openPath(path, undefined, undefined, undefined, asked); return; }
+    const { history, ...from } = activeTab;
+    const target = fileTab(path, "file");
+    const open = workspace.tabs.find((tab) => tab.path === path && !tab.workbook);
+    await openPath(path, undefined, undefined, open ?? { ...target, history: from.path ? { entries: [from, target], index: 1 } : undefined }, asked);
+    const file = findFile(path);
+    if (file && activeTab.path !== path) file.opener = activeTab.id;
+  }
+  /** Another file in the tab of `file`: the next picture of the note. */
+  async function showInstead(file: OpenFile, asked: FileRequest) {
+    const from = file.state.path;
+    if (busy || asked.path === from) return;
+    if (file.state.unsaved && mobile && !await mayLeave([file])) return;
+    if (!mobile && (file.state.unsaved || workspace.tabs.some((tab) => tab.path === asked.path && !tab.workbook))) { await showFile(asked); return; }
+    const id = ++request.current;
+    try {
+      const kind = await kindOfFile(asked.path);
+      if (id !== request.current) return;
+      const next = arrange(asked.path, kind, asked);
+      next.opener = file.opener;
+      setAttachment({ path: asked.path, kind });
+      setWorkspace((current) => replacePlace(current, from, fileTab(asked.path, "file")));
+    } catch (error) { failedOpen(errorMessage(error), (error as { detail?: unknown } | null)?.detail); }
+  }
+  /** Its marks are in a new file now, and its tab goes on with that one. */
+  function goOn(file: OpenFile, path: string) {
+    const from = file.state.path;
+    const kind: FileKind = file.kind?.kind === "image" ? { kind: "image", mime: /\.png$/i.test(path) ? "image/png" : "image/jpeg" } : file.kind!;
+    file.kind = kind;
+    file.set({ path });
+    setAttachment((current) => current?.path === from ? { path, kind } : current);
+    setWorkspace((current) => replacePlace(current, from, fileTab(path, "file")));
+    setRecent((paths) => [path, ...paths.filter((each) => each !== path)].slice(0, RECENT));
+  }
+  const files = useRef({ showFile, showInstead, goOn, acceptNote });
+  files.current = { showFile, showInstead, goOn, acceptNote };
+  const showFileNow = useCallback((asked: FileRequest) => void files.current.showFile(asked), []);
+  const fileTools = useMemo<FileTools>(() => ({
+    host, phone: mobile,
+    instead: (file, asked) => void files.current.showInstead(file, asked),
+    goOn: (file, path) => files.current.goOn(file, path),
+    noteSaved: (saved) => files.current.acceptNote(saved),
+    filesChanged: refreshFiles,
+    // Once the layer over the page is gone, or Back would only close that.
+    leave: (file) => void mayLeave([file]).then((leave) => { if (leave) window.setTimeout(() => window.history.back(), 60); }),
+  }), [host, mobile, refreshFiles]);
+  /** Files with unsaved marks that are about to go, and the person's word on them. */
+  const [leaving, setLeaving] = useState<{ files: OpenFile[]; answer: (leave: boolean) => void } | null>(null);
+  useEffect(() => askWith((going) => new Promise((answer) => setLeaving((before) => {
+    before?.answer(false);
+    return { files: going, answer: (leave) => { setLeaving(null); answer(leave); } };
+  }))), []);
+  // The browser's own question, only while there is something to lose.
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    const look = () => { if (unsavedFiles().length) window.addEventListener("beforeunload", ask); else window.removeEventListener("beforeunload", ask); };
+    look();
+    const stop = watchFiles(look);
+    return () => { stop(); window.removeEventListener("beforeunload", ask); };
+  }, []);
+  useEffect(() => () => forgetFiles(), [host, vaultKey]);
+  useEffect(() => {
+    keepFiles(new Set([attachment?.path, ...workspace.tabs.flatMap((tab) => [tab.path, ...(tab.history?.entries.map(({ path }) => path) ?? [])])].filter((path) => path !== undefined)));
+  }, [workspace, attachment]);
+  useEffect(() => { void lookAtFiles(host, fileChanged); }, [host, filesVersion, attachment]);
 
   async function restoreTab(tab: Tab) {
     if (tab.path && tab.baseView === undefined) await openPath(tab.path, undefined, undefined, tab);
@@ -1120,9 +1226,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   async function removeTab(id: string) {
     if (busy || (id === activeTab.id && activeTab.workbook && !await saveWorkbook())) return;
+    const file = findFile(menuState.current.workspace.tabs.find((tab) => tab.id === id && !tab.workbook)?.path);
+    if (file?.state.unsaved && !await mayLeave([file])) return;
+    // As they are after that question.
+    const { workspace } = menuState.current;
     const next = closeTab(workspace, id, homeTab);
     if (workspace.active === id && next.active !== id) {
-      const target = next.tabs.find((tab) => tab.id === next.active) ?? QUICK;
+      const closed = workspace.tabs.find((tab) => tab.id === id)!;
+      const target = (file && openerOf(next.tabs, closed, file.opener)) ?? next.tabs.find((tab) => tab.id === next.active) ?? QUICK;
+      next.active = target.id;
       setWorkspace(next);
       if (target.path && target.baseView === undefined) {
         if (NOTE_LIKE.test(target.path)) await loadNote(target.path, { request: ++request.current, restoring: target });
@@ -1271,6 +1383,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const noteShown = note?.path === activeTab.path && !base && !overlay && !attachment;
   /** The attachment shown now, or null while a base, the graph, or the tasks are shown. */
   const shownAttachment = attachment && attachment.path === activeTab.path && !base && !overlay ? attachment : null;
+  /** A picture from the internet is no file of the vault. */
+  const remotePicture = !!shownAttachment && isRemoteSource(shownAttachment.path);
+  const shownFile = shownAttachment && (shownAttachment.kind.kind === "image" || shownAttachment.kind.kind === "pdf") ? findFile(shownAttachment.path) ?? openFile(shownAttachment.path) : null;
+  if (shownFile) shownFile.kind = shownAttachment!.kind;
   // The phone's "Links & info" sheet also closes when another attachment opens.
   useEffect(() => setNoteSheet(false), [shownAttachment?.path]);
   /** The side panel names what it inspects. */
@@ -1403,7 +1519,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "delete-note", label: t("note.deleteTitle", "Delete this note…"), icon: "x" as const,
       onSelect: () => setOrganising({ what: "delete", path: note.path }),
     }] : []),
-  ] : shownAttachment ? [
+  ] : shownAttachment && !remotePicture ? [
     { id: "links-info", label: linksAndInfo(), icon: "link", onSelect: () => setNoteSheet(true) },
   ] : [];
   const phoneDock: MobileDockItem[] = [
@@ -1494,7 +1610,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const old = (objects.types.find((type) => type.name === from) ?? lastType.current)?.base;
     const next = (await host.objectTypes!()).types.find((type) => type.name === to);
     await objects.reload();
-    if (old && next) setWorkspace((current) => retargetWorkspace(current, old, next.base));
+    if (old && next) retarget(old, next.base);
     setTypeOpen((current) => current === null ? null : to);
   }
   /** Something about a type changed, which may have written to the open object. */
@@ -1508,6 +1624,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const movedObjects = useRef<ReadonlyMap<string, string>>(new Map());
   function objectsMoved(moves: ReadonlyMap<string, string>) {
     movedObjects.current = moves;
+    for (const [from, to] of moves) fileMoved(from, to);
     setWorkspace((current) => {
       const open = new Set(current.tabs.flatMap((tab) => [tab.path, ...(tab.history?.entries.map((entry) => entry.path) ?? [])]));
       return [...open].reduce((next, path) => { const to = path && moves.get(path); return to ? retargetWorkspace(next, path, to) : next; }, current);
@@ -1560,7 +1677,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     add: phoneInbox || phoneItems().length ? () => setCapturing(true) : undefined,
     ownTitle: phoneNote && !isSheet(note.path) && !isCanvas(note.path) && !drawing,
     links: phoneNote ? { open: () => setNoteSheet(true), count: <BacklinkCount host={host} path={note.path} revision={note.revision} refresh={filesVersion} /> }
-      : shownAttachment ? { open: () => setNoteSheet(true), count: null } : undefined,
+      : shownAttachment && !remotePicture ? { open: () => setNoteSheet(true), count: null } : undefined,
     sourcePhoto: phoneNote && canWrite && phoneNative() ? (insert) => void sourcePhoto(insert) : undefined,
     explorerMenu: canWrite && !objectShell ? ([
       ["newNote", t("explorer.newNote", "New note"), "file", true], ["newNoteFromTemplate", t("explorer.newNoteFromTemplate", "New note from template"), "file", true],
@@ -1584,6 +1701,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
     <NotebookKindContext.Provider value={notebook}>
     <TaskStoreContext.Provider value={taskStore}>
+    <FileOpening.Provider value={showFileNow}>
     <Shell
       explorerLabel={objectShell ? t("objects.title", "Objects") : undefined}
       mobileDock={phoneDock}
@@ -1694,7 +1812,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             onNewObject={canCreateObject ? (type) => { rememberObjectType(type); setCreating({ type, ask: true }); } : undefined}
             onNewType={canCreateObject && host.createObjectType ? () => setAddingType(true) : undefined}
             onMoved={(moved, from) => {
-              setWorkspace((current) => retargetWorkspace(current, from, moved.path));
+              retarget(from, moved.path);
               if (note?.path === from && "source" in moved) { setNote(moved); setAttachment(null); }
               setAttachment((current) => current?.path === from ? { ...current, path: moved.path } : current);
               setRecent((paths) => [moved.path, ...paths.filter((path) => path !== from && path !== moved.path)].slice(0, RECENT));
@@ -1710,6 +1828,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               setStatus(trashPath ? t("trash.moved", "Moved to trash.") : t("trash.deleted", "Deleted."));
               refreshFiles();
               if (note?.path === path) setNote(undefined);
+              const file = findFile(path);
+              // Its marks are nowhere else: the tab stays and says so.
+              if (file?.state.unsaved || file?.state.busy) { file.set({ gone: true }); return; }
               if ((shownAttachment ?? note)?.path === path) { setAttachment(null); void removeTab(activeTab.id); }
             }}
             open={chooseFile} openBeside={nativeDesktop && !mobile ? openBeside : undefined} />
@@ -1843,7 +1964,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 openPath={(next) => void openBeside(next, true)} />
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
           </section>}
-          {shownAttachment && <AttachmentSections key={shownAttachment.path} host={host} path={shownAttachment.path}
+          {shownAttachment && !remotePicture && <AttachmentSections key={shownAttachment.path} host={host} path={shownAttachment.path}
             kind={shownAttachment.kind} refresh={filesVersion} onOpen={(next) => void openPath(next)} />}
           {note && noteShown && (() => {
             const markdown = /\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing;
@@ -1916,6 +2037,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {switching && <QuickSwitcher host={host} recent={recent} typeOf={switcherType} commands={switcherCommands} shortcutLabel={shortcutLabel}
             onClose={() => setSwitching(false)} onOpen={(next, at) => void openPath(next, at)}
             onDeepSearch={(query) => { setSwitching(false); searchDeeper(query); }} />}
+          {leaving && <UnsavedMarks files={leaving.files} answer={leaving.answer} onStay={({ state: { path } }) => {
+            const tab = menuState.current.workspace.tabs.find((each) => each.path === path && !each.workbook);
+            if (tab && path !== activeTab.path) void menuState.current.restoreTab(tab);
+          }} />}
           <TaskDialog quick={(done) => <QuickAdd autoFocus roomy onAdded={done} />} />
           <TaskToast />
           {finding > 0 && note && <Suspense fallback={null}><FindBar again={finding} phone={mobile} onClose={closeFind} /></Suspense>}
@@ -1946,12 +2071,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               <ChangeTypeDialog host={host} types={objects.types} paths={[note.path]} onClose={() => setChangingType(false)}
                 onChanged={({ moved: [{ from, to }], text, undo }) => {
                   setChangingType(false);
-                  setWorkspace((current) => retargetWorkspace(current, from, to));
+                  retarget(from, to);
                   setRecent((paths) => [to, ...paths.filter((path) => path !== from && path !== to)].slice(0, RECENT));
                   refreshFiles();
                   void loadNote(to, { request: ++request.current }).then(() => setSaid({ text, undo: async () => {
                     await undo();
-                    setWorkspace((current) => retargetWorkspace(current, to, from));
+                    retarget(to, from);
                     await loadNote(from, { request: ++request.current });
                   } }));
                 }} />
@@ -1963,7 +2088,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 onDone={({ text, undo }, { keep, other }) => {
                   setMerging(false);
                   // Tabs of the object that went show the one that has its text now.
-                  setWorkspace((current) => retargetWorkspace(current, other, keep));
+                  retarget(other, keep);
                   setRecent((paths) => [keep, ...paths.filter((path) => path !== keep && path !== other)].slice(0, RECENT));
                   refreshFiles();
                   void loadNote(keep, { request: ++request.current }).then(() => setSaid({ text, undo: async () => {
@@ -1989,7 +2114,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <RenameMoveDialog host={host} note={note} onClose={() => setOrganising(null)}
               onMoved={(moved, from) => {
                 setOrganising(null);
-                setWorkspace((current) => retargetWorkspace(current, from, moved.path));
+                retarget(from, moved.path);
                 setNote(moved);
                 setRecent((paths) => [moved.path, ...paths.filter((path) => path !== from && path !== moved.path)].slice(0, RECENT));
                 refreshFiles();
@@ -2093,11 +2218,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }}>{t("common.copy", "Copy")}</button>
       </details>}
       {shownAttachment && (
-        <section className="att-view" key={shownAttachment.path}>
-          {!isArtifactPath(shownAttachment.path) && <DocHeader path={shownAttachment.path} name={baseName(shownAttachment.path)} />}
-          {shownAttachment.kind.kind === "image" && (
-            <ImageView host={host} path={shownAttachment.path} mime={shownAttachment.kind.mime} canWrite={canWrite} open={(next) => void openPath(next)} />
-          )}
+        <section className="att-view" key={shownFile ? `file ${shownFile.id}` : shownAttachment.path} data-file={shownAttachment.path}>
+          {shownFile && <FilePage file={shownFile} canWrite={canWrite} tools={fileTools} />}
+          {!shownFile && !isArtifactPath(shownAttachment.path) && <DocHeader path={shownAttachment.path} name={baseName(shownAttachment.path)} />}
           {shownAttachment.kind.kind === "text" && (
             isArtifactPath(shownAttachment.path)
               ? <Suspense fallback={<p role="status">{t("artifact.loading", "Loading artifact…")}</p>}>
@@ -2109,9 +2232,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               </Suspense>
               : <TextView host={host} path={shownAttachment.path} language={shownAttachment.kind.language} />
           )}
-          {shownAttachment.kind.kind !== "image" && shownAttachment.kind.kind !== "text" && (
-            hasMediaViewer(shownAttachment.kind)
-              ? <MediaAttachment host={host} path={shownAttachment.path} kind={shownAttachment.kind} at={shownAttachment.at} canWrite={canWrite} />
+          {!shownFile && shownAttachment.kind.kind !== "text" && (
+            isSound(shownAttachment.kind)
+              ? <AudioAttachment host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
               : <ExternalFile host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
           )}
           {mobile && noteSheet && <NoteSheet onClose={() => setNoteSheet(false)}>
@@ -2134,7 +2257,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
               onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />}
-          {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} at={filePlace} canWrite={canWrite} open={(next) => void openPath(next)} />}
+          {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} at={filePlace} canWrite={canWrite} />}
           <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
             revision={note.revision} onChanged={() => setFilesVersion((value: number) => value + 1)} />
           {blockDrafts[note.path]?.length > 0 && <div className="banner" role="alert">
@@ -2236,6 +2359,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
     </Shell>
+    </FileOpening.Provider>
     </TaskStoreContext.Provider>
     </NotebookKindContext.Provider>
     </ArtifactRuntimeContext.Provider>

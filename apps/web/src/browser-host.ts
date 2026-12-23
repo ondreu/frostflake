@@ -3235,12 +3235,16 @@ export function browserHost(
       if (bytes.length > MAX_ATTACHMENT_BYTES) {
         throw failed("too_large", `The file is ${bytes.length} bytes, more than the ${MAX_ATTACHMENT_BYTES}-byte limit.`);
       }
-      const kind = (await core.fileKind(path, bytes.subarray(0, 512))).kind;
-      if (kind !== "image" && kind !== "pdf") throw failed("not_replaceable", "Only pictures and PDFs are replaced as a whole.");
+      const kindOf = async (of: Uint8Array) => (await core.fileKind(path, of.subarray(0, 512))).kind;
+      const kind = await kindOf(bytes);
+      const refused = () => failed("not_replaceable", "Only a picture is replaced by a picture, and a PDF by a PDF.");
+      if (kind !== "image" && kind !== "pdf") throw refused();
       const conflict = async () => {
         const now = await store.readBytes(path);
         // The core's own revision is only for notes: it takes no bytes that are not text.
         const revision = await sha256(now ?? new Uint8Array());
+        // A note, or a file of the other kind, stays as it is even at the right revision.
+        if (now !== null && await kindOf(now) !== kind) throw refused();
         return now !== null && revision === expectedRevision ? null : { kind: "conflict", current_revision: revision };
       };
       const before = await conflict();

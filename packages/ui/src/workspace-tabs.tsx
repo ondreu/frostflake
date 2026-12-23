@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Icon } from "./icons";
 import { useGlideList } from "./use-glide-list";
 import { t } from "./i18n";
+import { isUnsaved, unsavedFiles, watchFiles } from "./open-files";
 
 import type { Tab, Workspace } from "./workspace-navigation";
 export { activateTab, applyHomeChoice, historyTarget, navigateTab } from "./workspace-navigation";
@@ -34,6 +35,7 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, p
   onMove: (from: number, to: number) => void; onNew: () => void; panelId: string; settingsOpen?: boolean;
 }) {
   const id = useId();
+  useSyncExternalStore(watchFiles, () => unsavedFiles().map(({ state }) => state.path).join("\n"));
   const list = useRef<HTMLDivElement>(null);
   // In a narrow window the strip scrolls: the open tab, with its close button, stays in sight.
   useEffect(() => {
@@ -84,6 +86,7 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, p
                 draggable={tab.id !== "settings"} onDragStart={(event) => event.dataTransfer.setData("application/x-frostflake-tab", tab.id)}
                 title={tab.path ?? tab.label} aria-keyshortcuts="Delete" onClick={() => onActivate(tab)} onKeyDown={(event) => keys(event, index)}>
                 <Icon name={tab.icon} /><span>{tab.label}</span>
+                {!tab.workbook && isUnsaved(tab.path) && <i className="tab-unsaved" role="img" aria-label={t("workspace.unsavedMarks", "Unsaved marks")} title={t("workspace.unsavedMarks", "Unsaved marks")} />}
               </button>
               <button type="button" className="icobtn workspace-tab-close" aria-label={close} title={close}
                 tabIndex={selected ? 0 : -1} onClick={() => {

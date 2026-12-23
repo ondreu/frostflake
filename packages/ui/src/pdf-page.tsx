@@ -2,15 +2,19 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnnotationMode, getDocument, GlobalWorkerOptions, PermissionFlag, TextLayer, type PDFDocumentLoadingTask, type PDFDocumentProxy, type PageViewport } from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import { canRedo, canUndo, lastIndex, quoteMarkdown, redo, shown, stepTo, undo, type Steps } from "./annotate-model";
-import { AnnotateFrame, Colours, openOver, useStrokes, useZoom, Widths, type Colour, type Notice, type Tool } from "./annotate-parts";
-import type { PdfJob } from "./annotate-open";
-import { fileChanged } from "./attachment-changes";
+import { fileChanged, fileVersion, useFileVersion } from "./attachment-changes";
+import { canAnnotate, type FileTools } from "./file-opening";
+import { Colours, FileFrame, useAnchor, useFileMenu, useStrokes, useZoom, Widths, type Colour, type FilePageProps, type Notice, type Tool } from "./file-page";
+import { Held, useHeld } from "./held";
 import { errorMessage, type NoteHost } from "./host";
 import { t } from "./i18n";
+import type { PopItem } from "./pop-menu";
+import type { OpenFile, Work } from "./open-files";
 import { bubble, countOf, curves, HIGHLIGHT_OPACITY, isSigned, linesOf, NO_MARKS, notesFromShapes, onlyAdded, storageOf, textOf, type Box, type PdfMark, type PdfMarks, type Piece, type Quad } from "./pdf-marks";
 
-// Marks on a PDF: highlights, notes and strokes, written into the file as its
-// own standard annotations. The file's text and pages are never changed; what
+// The page of a PDF: read as one long roll, and with Annotate the same with
+// tools. Highlights, notes and strokes are written into the file as its own
+// standard annotations. The file's text and pages are never changed; what
 // is new is added after its last byte. Only pages near the window are drawn.
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -24,15 +28,15 @@ const MOST_PIXELS = 12_000_000;
 type Sheet = { viewport: PageViewport };
 /** A mark that is in the file already. */
 type Saved = { id: string; popup?: string; page: number; kind: string; text: string; boxes: Box[]; bare: boolean };
-type Opened = { task: PDFDocumentLoadingTask; document: PDFDocumentProxy; bytes: Uint8Array<ArrayBuffer>; revision: string; sheets: Sheet[]; signed: boolean };
+type Opened = { task: PDFDocumentLoadingTask; document: PDFDocumentProxy; bytes: Uint8Array<ArrayBuffer>; revision: string | null; sheets: Sheet[]; signed: boolean; /** Its author allows no notes in it. */ forbidden: boolean };
 
-async function openBytes(bytes: Uint8Array<ArrayBuffer>, revision: string): Promise<Opened> {
+async function openBytes(bytes: Uint8Array<ArrayBuffer>, revision: string | null): Promise<Opened> {
   // The library's worker takes the bytes it is given; these stay to compare the saved file with.
   const task = getDocument({ data: bytes.slice(), useWasm: false, enableXfa: false });
   try {
     const document = await task.promise;
     const sheets = await Promise.all(Array.from({ length: document.numPages }, async (_, index) => ({ viewport: (await document.getPage(index + 1)).getViewport({ scale: 1 }) })));
-    return { task, document, bytes, revision, sheets, signed: isSigned(bytes) };
+    return { task, document, bytes, revision, sheets, signed: isSigned(bytes), forbidden: false };
   } catch (error) {
     void task.destroy();
     throw error;
@@ -40,16 +44,18 @@ async function openBytes(bytes: Uint8Array<ArrayBuffer>, revision: string): Prom
 }
 
 async function load(host: NoteHost, path: string): Promise<Opened> {
-  const { bytes, revision } = await host.readAttachment!(path);
+  const { bytes, revision } = await host.readAttachment!(path).catch(async (error) => {
+    // Too large to be written again; it can still be read.
+    if ((error as { code?: string } | null)?.code !== "too_large") throw error;
+    const url = await host.attachmentUrl(path, "application/pdf");
+    try { return { bytes: new Uint8Array(await (await fetch(url.url)).arrayBuffer()), revision: null }; } finally { url.release(); }
+  });
   let opened: Opened;
   try { opened = await openBytes(bytes, revision); } catch {
-    throw new Error(t("annotate.pdfUnreadable", "This PDF could not be opened for marking. It may be damaged or need a password."));
+    throw new Error(t("annotate.pdfUnreadable", "This PDF could not be opened. It may be damaged or need a password."));
   }
   const allowed = await opened.document.getPermissions() as Iterable<number> | null;
-  if (allowed && ![...allowed].includes(PermissionFlag.MODIFY_ANNOTATIONS)) {
-    void opened.task.destroy();
-    throw new Error(t("annotate.pdfForbidden", "The author of this PDF does not allow notes in it."));
-  }
+  opened.forbidden = allowed !== null && !Array.from(allowed).includes(PermissionFlag.MODIFY_ANNOTATIONS);
   return opened;
 }
 
@@ -169,9 +175,12 @@ const Page = memo(function Page({ document, number, viewport, fit, zoom, scrolle
     let layer: TextLayer | undefined;
     void document.getPage(number).then(async (page) => {
       if (!live) return;
-      layer = new TextLayer({ textContentSource: page.streamTextContent(), container, viewport });
+      // Made beside the page and put in whole: each word is measured, and in the page every one of them would lay the whole app out again.
+      const made = window.document.createElement("div");
+      layer = new TextLayer({ textContentSource: page.streamTextContent(), container: made, viewport });
       const [found] = await Promise.all([page.getAnnotations(), layer.render()]);
       if (!live) return;
+      container.replaceChildren(...made.childNodes);
       container.dataset.ready = "";
       const saved = (found as Record<string, any>[]).filter(({ subtype, id }) => id && /^(Highlight|Underline|StrikeOut|Squiggly|Text|Ink|FreeText)$/.test(subtype)).map((one): Saved => {
         const quads = one.quadPoints as ArrayLike<number> | null;
@@ -310,38 +319,178 @@ type Card =
   | { kind: "saved"; saved: Saved; text: string }
   | { kind: "words"; pieces: Piece[] };
 
-function PdfEditor({ job, first, close }: { job: PdfJob; first: Opened; close: () => void }) {
-  const { host } = job;
-  const [path, setPath] = useState(job.path);
-  const [opened, setOpened] = useState(first);
+type PdfState = {
+  opened: Opened;
+  steps: Steps<PdfMarks>;
+  tool: ToolName;
+  marker: string;
+  ink: string;
+  size: number;
+  card: Card | null;
+  notice: Notice | null;
+};
+
+/** The open document and the marks on it, which go on when the page is not shown. */
+let works = 0;
+class PdfWork implements Work {
+  readonly id = works += 1;
+  readonly held: Held<PdfState>;
+  /** The marks in the file, by page, as far as pages were drawn. */
+  readonly saved = new Map<number, Saved[]>();
+  constructor(readonly file: OpenFile, readonly tools: FileTools, opened: Opened, /** Of the bytes read. */ public version: number) {
+    this.held = new Held<PdfState>({ opened, steps: { states: [NO_MARKS], at: 0 }, tool: "select", marker: "#FFD60A", ink: "#E5342B", size: 1, card: null, notice: null },
+      ({ steps, card }) => {
+        const { marks, removed } = shown(steps);
+        file.set({ unsaved: marks.length + removed.length > 0 || (card?.kind === "new" && Boolean(card.text.trim())) });
+      });
+  }
+
+  change(next: PdfMarks): void { this.held.set({ notice: null, steps: stepTo(this.held.now.steps, next) }); }
+
+  /** Takes in the note being written. */
+  finishCard(): void {
+    const { card, steps, marker } = this.held.now;
+    const now = shown(steps);
+    if (card?.kind === "new" && card.text.trim()) {
+      const { page, at, right, up, text } = card;
+      this.change({ ...now, marks: [...now.marks, { kind: "note", page, color: marker, at, right, up, text: text.trim() }] });
+    } else if (card?.kind === "mark") {
+      const mark = now.marks[card.index];
+      const text = card.text.trim();
+      if (mark?.kind === "note" && text && text !== mark.text) this.change({ ...now, marks: now.marks.map((one, index) => index === card.index ? { ...mark, text } : one) });
+    }
+    this.held.set({ card: null });
+  }
+
+  /** Another card, or none. What was typed into the one before is taken in first. */
+  show(next: (() => Card | null) | null): void {
+    this.finishCard();
+    if (next) this.held.set({ card: next() });
+  }
+
+  async save(follow: boolean, asNew = false): Promise<boolean> {
+    const { file, tools: { host } } = this;
+    if (file.state.busy) return false;
+    this.finishCard();
+    const { opened, steps } = this.held.now;
+    const { path } = file.state;
+    const marks = shown(steps);
+    const storage = opened.document.annotationStorage;
+    // A file that is gone is not written again under its name: that may be somebody's wish.
+    const copy = asNew || file.state.gone;
+    file.set({ busy: true });
+    this.held.set({ notice: null });
+    const keys: string[] = [];
+    try {
+      storageOf({ marks: marks.marks, removed: [] }).forEach((entry, index) => {
+        const key = `pdfjs_internal_editor_new_${index}`;
+        storage.setValue(key, entry);
+        keys.push(key);
+      });
+      const bytes = new Uint8Array(await opened.document.saveDocument()) as Uint8Array<ArrayBuffer>;
+      const notes = notesFromShapes(bytes, opened.bytes.length);
+      const wrong = () => new Error(t("annotate.pdfRefused", "The marked PDF did not pass its check, so nothing was saved."));
+      if (!onlyAdded(opened.bytes, bytes) || notes !== marks.marks.filter(({ kind }) => kind === "note").length) throw wrong();
+      // Read back as any reader would before it takes the file's place.
+      const next = await openBytes(bytes, "").catch(() => { throw wrong(); });
+      let target = path;
+      try {
+        if (next.sheets.length !== opened.sheets.length || await marksIn(next, marks) !== await marksIn(opened, marks) + countOf(marks) - marks.removed.length) throw wrong();
+        if (copy) {
+          const slash = path.lastIndexOf("/");
+          target = (await host.importAttachment!({ bytes, name: nameOf(path).replace(/(\.pdf)?$/i, " (marked).pdf"), folder: path.slice(0, Math.max(0, slash)) })).path;
+          next.revision = (await host.readAttachment!(target)).revision;
+        } else next.revision = await host.replaceAttachment!({ path, bytes, expectedRevision: opened.revision! });
+      } catch (error) { void next.task.destroy(); throw error; }
+      fileChanged(target);
+      file.stamp = null;
+      this.version = fileVersion(target);
+      this.saved.clear();
+      this.held.set({ opened: next, steps: { states: [NO_MARKS], at: 0 }, notice: { text: copy ? t("annotate.savedAs", "Saved as {name}.", { name: nameOf(target) }) : t("annotate.savedPdf", "Saved in {name}. Other programs show these marks too.", { name: nameOf(target) }) } });
+      // The document before is let go once its pages are off the screen.
+      window.setTimeout(() => void opened.task.destroy(), 1000);
+      if (target !== path) { file.set({ gone: false }); if (follow) this.tools.goOn(file, target); }
+      this.tools.filesChanged();
+      return true;
+    } catch (error) {
+      this.held.set({ notice: isConflict(error) ? {
+        alert: true, text: t("annotate.changedElsewhere", "{name} was changed elsewhere meanwhile, so it was not written over.", { name: nameOf(path) }),
+        actions: [{ label: t("annotate.saveAsNew", "Save as another file"), run: () => void this.save(true, true) }],
+      } : { alert: true, text: errorMessage(error) } });
+      return false;
+    } finally {
+      for (const key of keys) storage.remove(key);
+      file.set({ busy: false });
+    }
+  }
+
+  moved(from: string, to: string): void { if (this.file.state.path === from) this.version = fileVersion(to); }
+  release(): void { void this.held.now.opened.task.destroy(); }
+}
+
+/** Keyed by the file, not by its name: a new name changes nothing here. */
+export default function PdfPage({ file, canWrite, tools }: FilePageProps) {
+  const { path, unsaved, busy } = file.state;
+  const version = useFileVersion(path);
+  const [work, setWork] = useState(() => file.work as PdfWork | null);
+  const [unread, setUnread] = useState<string | null>(null);
+  useEffect(() => file.attach(), [file]);
+  const stale = !work || (work.version !== version && !unsaved && !busy);
+  useEffect(() => {
+    // Given up: the file is read as it is.
+    if (work && file.work !== work) { setWork(null); return; }
+    if (!stale) return;
+    let wanted = true;
+    setUnread(null);
+    load(tools.host, path).then((opened) => {
+      // Marks were begun on the pages shown before: those stay, and saving will say what happened.
+      if (!wanted || file.state.unsaved || file.state.busy) { void opened.task.destroy(); return; }
+      const next = new PdfWork(file, tools, opened, version);
+      file.work?.release();
+      file.work = next;
+      setWork(next);
+    }, (error) => { if (wanted) setUnread(errorMessage(error)); });
+    return () => { wanted = false; };
+  }, [file, file.work, tools, work, stale, path, version]);
+  const { items, notice } = useFileMenu(file, tools);
+  if (work) return <PdfRoll key={work.id} file={file} work={work} tools={tools} canWrite={canWrite} items={items} said={notice} />;
+  return <FileFrame file={file} tools={tools} title={nameOf(path)} annotating={false} onAnnotate={null} savable={false} busy={false} history={{ undo: null, redo: null }} zoom={null}
+    onSave={() => {}} toolList={[]} tool="" onTool={() => {}} choices={null} notices={[...(unread ? [{ alert: true, text: unread }] : []), ...(notice ? [notice] : [])]} menu={items}>
+    {!unread && <p className="file-loading" role="status">{t("attachments.pdfLoading", "Loading PDF…")}</p>}
+  </FileFrame>;
+}
+
+function PdfRoll({ file, work, tools, canWrite, items, said }: { file: OpenFile; work: PdfWork; tools: FileTools; canWrite: boolean; items: PopItem[]; said: Notice | null }) {
+  const { held } = work;
+  const { path, annotating, unsaved, busy, gone, go } = file.state;
+  const { opened, steps, tool: chosen, marker, ink, size, card, notice } = useHeld(held);
   const { document: pdf, sheets } = opened;
-  const [steps, setSteps] = useState<Steps<PdfMarks>>({ states: [NO_MARKS], at: 0 });
   const now = shown(steps);
-  const [tool, setTool] = useState<ToolName>("select");
-  const [marker, setMarker] = useState("#FFD60A");
-  const [ink, setInk] = useState("#E5342B");
-  const [size, setSize] = useState(1);
-  const [card, setCard] = useState<Card | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const [page, setPage] = useState(Math.min(job.page, sheets.length));
+  const markable = canWrite && canAnnotate(tools.host) && opened.revision !== null;
+  /** Without the tools it is read: words can be selected, and marks looked at. */
+  const tool: ToolName = annotating ? chosen : "select";
+  /** The marks at this moment: closing a card may just have changed them. */
+  const latest = () => shown(held.now.steps);
+  const setNotice = (next: Notice | null) => held.set({ notice: next });
+  const change = (next: PdfMarks) => work.change(next);
+  const finishCard = () => work.finishCard();
+  const [page, setPage] = useState(Math.min(go?.page ?? (file.anchor?.page ?? 0) + 1, sheets.length));
   const [room, setRoom] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const content = useRef<HTMLDivElement>(null);
   const liveShape = useRef<SVGPathElement | null>(null);
-  const saved = useRef(new Map<number, Saved[]>());
   const cancelStroke = useRef(() => {});
-  const zoom = useZoom({ scroller, content, ready: room > 0, onPinch: () => cancelStroke.current() });
+  const zoom = useZoom({ scroller, content, ready: room > 0, first: file.zoom, onPinch: () => cancelStroke.current(), settled: (value) => { file.zoom = value; } });
   const widest = useMemo(() => sheets.reduce((most, { viewport }) => Math.max(most, viewport.width), 1), [sheets]);
   const fit = room ? Math.min((room - 2 * GAP) / widest, 1.5) : 1;
   const scale = () => fit * zoom.now.current;
-  const dirty = now.marks.length + now.removed.length > 0;
+  const remember = useAnchor(file, scroller, () => content.current?.children ?? [], room ? fit : null);
 
   useEffect(() => {
     const surface = scroller.current!;
     setBox(surface);
-    const measure = () => setRoom(surface.clientWidth);
+    const measure = () => { if (surface.clientWidth) setRoom(surface.clientWidth); };
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(surface);
@@ -353,9 +502,14 @@ function PdfEditor({ job, first, close }: { job: PdfJob; first: Opened; close: (
     if (sheet) scroller.current!.scrollTop += sheet.getBoundingClientRect().top - scroller.current!.getBoundingClientRect().top - GAP;
   }, [sheetAt]);
   const ready = room > 0;
-  useEffect(() => { if (ready) goTo(Math.min(job.page, sheets.length)); }, [ready, goTo, job.page, sheets.length]);
+  useEffect(() => {
+    if (!ready || !box || !go) return;
+    goTo(Math.min(go.page, sheets.length));
+    file.set({ go: null });
+  }, [ready, box, goTo, go, file, sheets.length]);
   const seen = useRef(0);
   const onScroll = () => {
+    remember();
     if (seen.current) return;
     seen.current = requestAnimationFrame(() => {
       seen.current = 0;
@@ -396,9 +550,8 @@ function PdfEditor({ job, first, close }: { job: PdfJob; first: Opened; close: (
     applied.current = { pdf, keys: now.removed.map(({ id }) => id) };
   }
 
-  const change = (next: PdfMarks) => { setNotice(null); setSteps((before) => stepTo(before, next)); };
-  const add = (...marks: PdfMark[]) => change({ ...now, marks: [...now.marks, ...marks] });
-  const onSaved = useCallback((number: number, list: Saved[]) => { saved.current.set(number, list); }, []);
+  const add = (...marks: PdfMark[]) => change({ ...latest(), marks: [...latest().marks, ...marks] });
+  const onSaved = useCallback((number: number, list: Saved[]) => { work.saved.set(number, list); }, [work]);
 
   const highlight = (pieces: Piece[]) => {
     const marks: PdfMark[] = [];
@@ -408,12 +561,12 @@ function PdfEditor({ job, first, close }: { job: PdfJob; first: Opened; close: (
       const quads = linesOf(own.filter(({ text }) => text.trim())).map((line) => quadOf(viewport, line));
       if (quads.length) marks.push({ kind: "highlight", page: number, color: marker, quads, text: textOf(own) });
     }
+    finishCard();
     if (marks.length) add(...marks);
     document.getSelection()?.removeAllRanges();
-    setCard(null);
   };
   async function copyQuote(text: string, number: number) {
-    setCard(null);
+    finishCard();
     try {
       if (!text) throw new Error(t("annotate.noWords", "No words were found there to quote."));
       await navigator.clipboard.writeText(quoteMarkdown(text, path, number));
@@ -427,10 +580,11 @@ function PdfEditor({ job, first, close }: { job: PdfJob; first: Opened; close: (
     const number = Number(sheet.dataset.page);
     const { viewport } = sheets[number - 1];
     const reach = (touch ? 12 : 4) / scale();
-    const index = lastIndex(now.marks, (mark) => mark.page === number && boxesOfMark(viewport, mark).some((part) => holds(part, x, y, mark.kind === "highlight" ? 0 : reach)));
-    if (index >= 0) return { kind: "mark", index, text: now.marks[index].kind === "note" ? now.marks[index].text : "" };
-    const list = saved.current.get(number) ?? [];
-    const old = list[lastIndex(list, (one) => !now.removed.some(({ id }) => id === one.id) && one.boxes.some((part) => holds(part, x, y, one.kind === "Highlight" ? 0 : reach)))];
+    const { marks, removed } = latest();
+    const index = lastIndex(marks, (mark) => mark.page === number && boxesOfMark(viewport, mark).some((part) => holds(part, x, y, mark.kind === "highlight" ? 0 : reach)));
+    if (index >= 0) return { kind: "mark", index, text: marks[index].kind === "note" ? (marks[index] as { text: string }).text : "" };
+    const list = work.saved.get(number) ?? [];
+    const old = list[lastIndex(list, (one) => !removed.some(({ id }) => id === one.id) && one.boxes.some((part) => holds(part, x, y, one.kind === "Highlight" ? 0 : reach)))];
     return old ? { kind: "saved", saved: old, text: old.text } : null;
   }
   const inSheet = (sheet: HTMLElement, event: { clientX: number; clientY: number }): [number, number] => {
@@ -450,14 +604,16 @@ function PdfEditor({ job, first, close }: { job: PdfJob; first: Opened; close: (
     const start = inSheet(sheet, event);
     if (tool === "note") {
       return { move() {}, cancel() {}, end() {
-        const hit = markAt(sheet, start[0], start[1], event.pointerType === "touch");
-        if (hit?.kind === "mark" && now.marks[hit.index].kind === "note" || hit?.kind === "saved" && hit.saved.kind === "Text") { setCard(hit); return; }
         const at = point(viewport, ...start);
         const away = (x: number, y: number): [number, number] => { const [a, b] = point(viewport, start[0] + x, start[1] + y); return [a - at[0], b - at[1]]; };
-        setCard({ kind: "new", page: number, at, right: away(1, 0), up: away(0, -1), text: "" });
+        work.show(() => {
+          const hit = markAt(sheet, start[0], start[1], event.pointerType === "touch");
+          return hit?.kind === "mark" && latest().marks[hit.index].kind === "note" || hit?.kind === "saved" && hit.saved.kind === "Text" ? hit
+            : { kind: "new", page: number, at, right: away(1, 0), up: away(0, -1), text: "" };
+        });
       } };
     }
-    setCard(null);
+    finishCard();
     if (tool === "draw") {
       const points = start.map((value) => Math.round(value * 100) / 100);
       const width = POINTS[size];
@@ -509,7 +665,7 @@ function PdfEditor({ job, first, close }: { job: PdfJob; first: Opened; close: (
         setLiveOn(null);
         const found = pieces();
         if (found.length) highlight(found);
-        else setCard(markAt(sheet, start[0], start[1], event.pointerType === "touch"));
+        else work.show(() => markAt(sheet, start[0], start[1], event.pointerType === "touch"));
       },
       cancel() { cancelAnimationFrame(frame); setLiveOn(null); },
     };
@@ -523,31 +679,21 @@ function PdfEditor({ job, first, close }: { job: PdfJob; first: Opened; close: (
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         const pieces = content.current ? selectedPieces(content.current, scale()) : [];
-        setCard((card) => pieces.some(({ text }) => text.trim()) ? { kind: "words", pieces } : card?.kind === "words" ? null : card);
+        if (pieces.some(({ text }) => text.trim())) work.show(() => ({ kind: "words", pieces }));
+        else if (held.now.card?.kind === "words") held.set({ card: null });
       }, 150);
     };
     document.addEventListener("selectionchange", look);
     return () => { window.clearTimeout(timer); document.removeEventListener("selectionchange", look); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tool, fit]);
+  }, [tool, fit, work]);
 
   function onClick(event: React.MouseEvent) {
     if (tool !== "select" || !document.getSelection()?.isCollapsed) return;
     const sheet = (event.target as Element).closest<HTMLElement>(".annotate-page");
-    if (sheet) setCard(markAt(sheet, ...inSheet(sheet, event), (event.nativeEvent as PointerEvent).pointerType === "touch"));
+    if (sheet) work.show(() => markAt(sheet, ...inSheet(sheet, event), (event.nativeEvent as PointerEvent).pointerType === "touch"));
   }
 
-  function finishCard() {
-    if (card?.kind === "new" && card.text.trim()) {
-      const { page: number, at, right, up } = card;
-      add({ kind: "note", page: number, color: marker, at, right, up, text: card.text.trim() });
-    } else if (card?.kind === "mark") {
-      const mark = now.marks[card.index];
-      const text = card.text.trim();
-      if (mark?.kind === "note" && text && text !== mark.text) change({ ...now, marks: now.marks.map((one, index) => index === card.index ? { ...mark, text } : one) });
-    }
-    setCard(null);
-  }
   function remove() {
     if (card?.kind === "mark") {
       const mark = now.marks[card.index];
@@ -557,76 +703,36 @@ function PdfEditor({ job, first, close }: { job: PdfJob; first: Opened; close: (
       const { id, popup, page: number } = card.saved;
       change({ ...now, removed: [...now.removed, { id, popup, page: number }] });
     }
-    setCard(null);
+    held.set({ card: null });
   }
-
-  async function save(copy = false) {
-    let marks = now;
-    // A note still being typed is meant to be saved too.
-    if (card?.kind === "new" && card.text.trim()) {
-      const { page: number, at, right, up, text } = card;
-      marks = { ...now, marks: [...now.marks, { kind: "note", page: number, color: marker, at, right, up, text: text.trim() }] };
-      change(marks);
-    }
-    setCard(null);
-    setBusy(true);
-    setNotice(null);
-    const keys: string[] = [];
-    try {
-      storageOf({ marks: marks.marks, removed: [] }).forEach((entry, index) => {
-        const key = `pdfjs_internal_editor_new_${index}`;
-        storage.setValue(key, entry);
-        keys.push(key);
-      });
-      const bytes = new Uint8Array(await pdf.saveDocument()) as Uint8Array<ArrayBuffer>;
-      const notes = notesFromShapes(bytes, opened.bytes.length);
-      const wrong = () => new Error(t("annotate.pdfRefused", "The marked PDF did not pass its check, so nothing was saved."));
-      if (!onlyAdded(opened.bytes, bytes) || notes !== marks.marks.filter(({ kind }) => kind === "note").length) throw wrong();
-      // Read back as any reader would before it takes the file's place.
-      const next = await openBytes(bytes, "").catch(() => { throw wrong(); });
-      let target = path;
-      try {
-        if (next.sheets.length !== sheets.length || await marksIn(next, marks) !== await marksIn(opened, marks) + countOf(marks) - marks.removed.length) throw wrong();
-        if (copy) {
-          const slash = path.lastIndexOf("/");
-          target = (await host.importAttachment!({ bytes, name: nameOf(path).replace(/(\.pdf)?$/i, " (marked).pdf"), folder: path.slice(0, Math.max(0, slash)) })).path;
-          next.revision = (await host.readAttachment!(target)).revision;
-        } else next.revision = await host.replaceAttachment!({ path, bytes, expectedRevision: opened.revision });
-      } catch (error) { void next.task.destroy(); throw error; }
-      fileChanged(target);
-      setPath(target);
-      setOpened(next);
-      saved.current.clear();
-      setSteps({ states: [NO_MARKS], at: 0 });
-      setNotice({ text: copy ? t("annotate.savedAs", "Saved as {name}.", { name: nameOf(target) }) : t("annotate.savedPdf", "Saved in {name}. Other programs show these marks too.", { name: nameOf(target) }) });
-    } catch (error) {
-      setNotice(isConflict(error) ? {
-        alert: true, text: t("annotate.changedElsewhere", "{name} was changed elsewhere meanwhile, so it was not written over.", { name: nameOf(path) }),
-        actions: [{ label: t("annotate.saveAsNew", "Save as another file"), run: () => void save(true) }],
-      } : { alert: true, text: errorMessage(error) });
-    } finally {
-      for (const key of keys) storage.remove(key);
-      setBusy(false);
-    }
-  }
-  // The document before a save is let go once its pages are off the screen.
-  useEffect(() => () => { void opened.task.destroy(); }, [opened]);
 
   const notices: Notice[] = [];
   if (notice) notices.push(notice);
-  if (opened.signed && dirty) notices.push({ text: t("annotate.signed", "This PDF is signed. The marks come after the signature, so some programs will say the file was changed since.") });
+  if (said) notices.push(said);
+  if (gone) notices.push({ alert: true, text: unsaved ? t("annotate.gone", "{name} was deleted or moved elsewhere. Its marks are still here: Save puts them in another file.", { name: nameOf(path) })
+    : t("annotate.goneRead", "{name} is not in the vault any more.", { name: nameOf(path) }) });
+  if (opened.signed && unsaved) notices.push({ text: t("annotate.signed", "This PDF is signed. The marks come after the signature, so some programs will say the file was changed since.") });
   // These do not come or go with a stroke: that would move the page under the finger.
   if (tool === "note" && !now.marks.some(({ kind }) => kind === "note") && !card && !notice) notices.push({ text: t("annotate.noteHint", "Tap the place the note is about.") });
-  if (tool === "highlight" && !dirty && !notice) notices.push({ text: t("annotate.highlightHint", "Drag over the words to highlight.") });
+  if (tool === "highlight" && !unsaved && !notice) notices.push({ text: t("annotate.highlightHint", "Drag over the words to highlight.") });
 
   const history = {
-    undo: canUndo(steps) ? () => { setCard(null); setSteps(undo(steps)); } : null,
-    redo: canRedo(steps) ? () => { setCard(null); setSteps(redo(steps)); } : null,
+    undo: canUndo(steps) ? () => { finishCard(); held.set({ steps: undo(held.now.steps) }); } : null,
+    redo: canRedo(steps) ? () => { finishCard(); held.set({ steps: redo(held.now.steps) }); } : null,
   };
-  const choices = tool === "draw" ? <><Colours colours={INKS()} value={ink} onChange={setInk} /><Widths value={size} onChange={setSize} /></>
-    : <Colours colours={MARKERS()} value={marker} onChange={setMarker} />;
-  return <AnnotateFrame title={nameOf(path)} dirty={dirty || (card?.kind === "new" && Boolean(card.text.trim()))} busy={busy} history={history} zoom={{ value: zoom.value, step: zoom.step }}
-    onSave={() => void save()} onClose={close} tools={TOOLS()} tool={tool} onTool={(next) => { finishCard(); document.getSelection()?.removeAllRanges(); setTool(next); setNotice(null); }} choices={choices} notices={notices}
+  const choices = tool === "draw" ? <><Colours colours={INKS()} value={ink} onChange={(next) => held.set({ ink: next })} /><Widths value={size} onChange={(next) => held.set({ size: next })} /></>
+    : <Colours colours={MARKERS()} value={marker} onChange={(next) => held.set({ marker: next })} />;
+  const annotate = (on: boolean) => {
+    finishCard();
+    if (on && opened.forbidden) { setNotice({ alert: true, text: t("annotate.pdfForbidden", "The author of this PDF does not allow notes in it.") }); file.set({ annotating: false }); return; }
+    file.set({ annotating: on });
+  };
+  // Asked for from a note.
+  useEffect(() => { if (annotating && (opened.forbidden || !markable)) annotate(!markable ? false : true); });
+  const step = (by: 1 | -1) => goTo(Math.max(1, Math.min(sheets.length, page + by)));
+  return <FileFrame file={file} tools={tools} title={nameOf(path)} annotating={annotating} onAnnotate={markable ? annotate : null} savable={unsaved} busy={busy} history={history} zoom={{ value: zoom.value, step: zoom.step }}
+    onSave={() => void work.save(true)} toolList={TOOLS()} tool={tool} onTool={(next) => { finishCard(); document.getSelection()?.removeAllRanges(); held.set({ tool: next, notice: null }); }} choices={choices} notices={notices}
+    menu={items} onStep={sheets.length > 1 ? step : undefined}
     detail={sheets.length > 1 ? <PageField page={page} total={sheets.length} onGo={goTo} /> : undefined}>
     <div ref={scroller} className="annotate-stage" onScroll={onScroll} onClick={onClick} data-tool={tool}>
       <div ref={content} className="annotate-pages" data-tool={tool}>
@@ -636,7 +742,7 @@ function PdfEditor({ job, first, close }: { job: PdfJob; first: Opened; close: (
         </PageSlot>)}
       </div>
     </div>
-    {card && <CardView card={card} mark={card.kind === "mark" ? now.marks[card.index] : undefined} onText={(text) => setCard({ ...card, text } as Card)} onDone={finishCard} onRemove={remove}
+    {card && <CardView card={card} reading={!annotating} markable={markable && !opened.forbidden} mark={card.kind === "mark" ? now.marks[card.index] : undefined} onText={(text) => held.set({ card: { ...card, text } as Card })} onDone={finishCard} onRemove={remove}
       onHighlight={() => { if (card.kind === "words") highlight(card.pieces); }}
       onQuote={() => {
         if (card.kind === "words") { void copyQuote(textOf(card.pieces), card.pieces.find(({ text }) => text.trim())!.page); return; }
@@ -645,7 +751,7 @@ function PdfEditor({ job, first, close }: { job: PdfJob; first: Opened; close: (
         const sheet = sheetAt(card.saved.page);
         void copyQuote(card.saved.kind === "Text" ? card.saved.text : sheet ? textOf(piecesIn(sheet, card.saved.boxes, scale())) : "", card.saved.page);
       }} />}
-  </AnnotateFrame>;
+  </FileFrame>;
 }
 
 /** How many marks of the three kinds the pages touched by a save have. */
@@ -680,28 +786,22 @@ function PageField({ page, total, onGo }: { page: number; total: number; onGo: (
   </label>;
 }
 
-function CardView({ card, mark, onText, onDone, onRemove, onHighlight, onQuote }: {
-  card: Card; mark?: PdfMark; onText: (text: string) => void; onDone: () => void; onRemove: () => void; onHighlight: () => void; onQuote: () => void;
+function CardView({ card, reading, markable, mark, onText, onDone, onRemove, onHighlight, onQuote }: {
+  card: Card; reading: boolean; markable: boolean; mark?: PdfMark; onText: (text: string) => void; onDone: () => void; onRemove: () => void; onHighlight: () => void; onQuote: () => void;
 }) {
   const quotable = card.kind === "words" || (card.kind === "saved" ? card.saved.kind !== "Ink" : mark?.kind === "highlight" || mark?.kind === "note");
-  const typed = card.kind === "new" || mark?.kind === "note";
+  const typed = !reading && (card.kind === "new" || mark?.kind === "note");
   const names: Record<string, string> = { Text: t("annotate.note", "Note"), Ink: t("annotate.drawing", "Drawing"), Highlight: t("annotate.highlighted", "Highlighted text") };
   return <div className="annotate-card" role="group" aria-label={t("annotate.mark", "Mark")} data-annotate-card={card.kind}>
     {typed && <textarea autoFocus rows={3} aria-label={t("annotate.noteText", "Note text")} placeholder={t("annotate.notePlaceholder", "Write a note")} value={(card as { text: string }).text}
       onChange={(event) => onText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); onDone(); } }} />}
     {card.kind === "saved" && <p>{card.text || names[card.saved.kind] || t("annotate.mark", "Mark")}</p>}
-    {card.kind === "mark" && mark?.kind !== "note" && <p>{mark?.kind === "ink" ? names.Ink : mark?.kind === "highlight" ? mark.text || names.Highlight : ""}</p>}
+    {card.kind === "mark" && !typed && <p>{mark?.kind === "note" ? mark.text : mark?.kind === "ink" ? names.Ink : mark?.kind === "highlight" ? mark.text || names.Highlight : ""}</p>}
     <div className="annotate-card-actions">
-      {card.kind === "words" && <button type="button" className="primary" data-annotate="highlight" onClick={onHighlight}>{t("annotate.highlighter", "Highlight")}</button>}
+      {card.kind === "words" && markable && <button type="button" className="primary" data-annotate="highlight" onClick={onHighlight}>{t("annotate.highlighter", "Highlight")}</button>}
       {quotable && <button type="button" className="secondary" data-annotate="quote" onClick={onQuote}>{t("annotate.quote", "Copy as quote")}</button>}
-      {(card.kind === "mark" || card.kind === "saved") && <button type="button" className="ghost" data-annotate="delete" onClick={onRemove}>{t("common.delete", "Delete")}</button>}
+      {!reading && (card.kind === "mark" || card.kind === "saved") && <button type="button" className="ghost" data-annotate="delete" onClick={onRemove}>{t("common.delete", "Delete")}</button>}
       {card.kind !== "words" && <button type="button" className={typed ? "primary" : "ghost"} data-annotate="done" onClick={onDone}>{typed ? t("common.done", "Done") : t("common.close", "Close")}</button>}
     </div>
   </div>;
-}
-
-/** Opens the PDF at `job.path` large, at a page, with the tools. Rejects when it cannot be read or marked. */
-export async function openPdfEditor(job: PdfJob): Promise<void> {
-  const first = await load(job.host, job.path);
-  openOver((close) => <PdfEditor job={job} first={first} close={close} />);
 }

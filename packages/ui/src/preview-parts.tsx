@@ -1,5 +1,5 @@
 import { createElement, createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
-  type KeyboardEvent as ReactKeyboardEvent, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+  type KeyboardEvent as ReactKeyboardEvent, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { closesFence, readings } from "./edit-map";
 import { createPortal } from "react-dom";
 import "./embeds.css";
@@ -18,10 +18,9 @@ import { EdgeAdd, LineHandle, lineItems, TableDock, useLineDrag, type Line } fro
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
-import { pictureEntries } from "./annotate-open";
+import { pictureData, pictureEntries, picturesAround, useFileOpening } from "./file-opening";
 import { type BarButton, EmbedActionsContext, EmbedPlaceContext, type EmbedPlace, EmbedBar, FileRow, FramedEmbed, MediaFrame, shapeItems, MissingFile, useFileItems, useNear, waitingStyle } from "./embed-frame";
 import { MediaEmbed } from "./sound-embed";
-import { PictureViewer, picturesAround } from "./media-viewer";
 import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
 import { cardOf, pageOf } from "./embed-edit";
 import { linkShapes } from "./menu-targets";
@@ -148,7 +147,7 @@ function useImageFile(host: NoteHost, path: string | null): { mime: string } | "
   return state;
 }
 
-/** An image in a note with its bar and grip; a click shows it large, over the note. */
+/** An image in a note with its bar and grip; a click opens its own tab. */
 function NoteImage({ host, path, mime, link, alt, width, height, className, open }: {
   host: NoteHost; path: string; mime: string;
   /** The note, and how its embed names the picture. */
@@ -156,7 +155,10 @@ function NoteImage({ host, path, mime, link, alt, width, height, className, open
   alt: string; width?: number; height?: number; className: string; open: (path: string) => void;
 }) {
   const { items, problem, run } = useFileItems(host, path, open);
-  const marks = pictureEntries({ host, path, mime, link, actions: useContext(EmbedActionsContext), attempt: run });
+  const openFile = useFileOpening();
+  const frame = useRef<HTMLSpanElement>(null);
+  const marks = pictureEntries({ host, path, mime, link, actions: useContext(EmbedActionsContext), attempt: run,
+    annotate: () => openFile({ path, annotate: true, ...picturesAround(frame.current!) }) });
   const [failed, setFailed] = useState<{ note: string } | "missing" | null>(null);
   useEffect(() => { setFailed(null); }, [path]);
   if (failed === "missing") return <MissingFile target={path} />;
@@ -165,28 +167,30 @@ function NoteImage({ host, path, mime, link, alt, width, height, className, open
     if (!host.fileInfo) { setFailed({ note }); return; }
     host.fileInfo(path).then(() => setFailed({ note }), () => setFailed("missing"));
   };
-  return <LargeImage name={path.split("/").pop() ?? path} width={width} buttons={marks.buttons} items={[...marks.items, ...items]} problem={problem} onOpen={() => open(path)}>
+  return <LargeImage frame={frame} from={link.from} path={path} name={path.split("/").pop() ?? path} width={width} buttons={marks.buttons} items={[...marks.items, ...items]} problem={problem}>
     {(enlarge) => <AttachmentImage host={host} path={path} mime={mime} alt={alt} width={width} height={height}
       className={className} onActivate={enlarge} fallback={fallback} />}
   </LargeImage>;
 }
 
-function LargeImage({ name, width, buttons: more = [], items, problem, onOpen, children }: {
-  name: string; width?: number; buttons?: BarButton[]; items: PopItem[]; problem?: string | null; onOpen?: () => void;
-  children: (enlarge: (image: HTMLImageElement) => void) => ReactNode;
+function LargeImage({ frame: own, from, path, name, width, buttons: more = [], items, problem, children }: {
+  frame?: RefObject<HTMLSpanElement | null>;
+  /** The note, for a picture in the vault. */
+  from?: string;
+  /** Its path, or its address on the internet. */
+  path: string;
+  name: string; width?: number; buttons?: BarButton[]; items: PopItem[]; problem?: string | null;
+  children: (enlarge: () => void) => ReactNode;
 }) {
-  const frame = useRef<HTMLSpanElement>(null);
-  const [viewing, setViewing] = useState<ReturnType<typeof picturesAround> | null>(null);
-  const enlarge = (image: HTMLImageElement) => setViewing(picturesAround(image));
-  const buttons = [{ label: t("embed.enlarge", "Enlarge"), icon: "expand" as const, run: () => {
-    const image = frame.current?.querySelector("img");
-    if (image) enlarge(image);
-  } }, ...more];
-  return <span ref={frame} className="note-image">
+  const made = useRef<HTMLSpanElement>(null);
+  const frame = own ?? made;
+  const openFile = useFileOpening();
+  const enlarge = () => openFile({ path, ...picturesAround(frame.current!) });
+  const buttons = [{ label: t("viewer.open", "View larger"), icon: "expand" as const, run: enlarge }, ...more];
+  return <span ref={frame} className="note-image" {...pictureData(from ?? "", path)} data-picture-name={name}>
     <MediaFrame name={name} width={width} items={items}
-      buttons={onOpen ? [...buttons, { label: t("embed.openFile", "Open file"), icon: "file", run: onOpen }] : buttons}>{children(enlarge)}</MediaFrame>
+      buttons={buttons}>{children(enlarge)}</MediaFrame>
     {problem && <small role="alert">{problem}</small>}
-    {viewing && <PictureViewer {...viewing} onClose={() => setViewing(null)} />}
   </span>;
 }
 
@@ -218,13 +222,13 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
       // Remote images load only when the setting is on; no referrer is sent to the site.
       const items: PopItem[] = [{ id: "browser", icon: "external", label: t("embed.openBrowser", "Open in browser"), run: () => void host.openUrl(url) }];
       if (actions) items.push("-", ...shapeItems(actions));
-      return <LargeImage name={size.alt || url} width={size.width} items={items}>
+      return <LargeImage path={url} name={size.alt || url} width={size.width} items={items}>
         {(enlarge) => <img src={url} alt={size.alt} width={size.width} height={size.height} referrerPolicy="no-referrer"
           loading="lazy" className="att-markdown" data-remote-image="" onClick={(event) => {
             // A picture that is itself a link keeps its link.
             if (event.currentTarget.closest("a")) return;
             event.stopPropagation();
-            enlarge(event.currentTarget);
+            enlarge();
           }} />}
       </LargeImage>;
     }

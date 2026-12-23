@@ -419,18 +419,20 @@ impl Vault {
         // The path, the read scope, and that no link leads there.
         drop(self.open_attachment(path)?);
         self.check_write(Path::new(path))?;
-        if !matches!(
-            classify(path, &bytes[..bytes.len().min(SNIFF_LEN)]),
-            FileKind::Image { .. } | FileKind::Pdf
-        ) || !matches!(
-            self.file_kind(path)?,
-            FileKind::Image { .. } | FileKind::Pdf
-        ) {
-            return Err(attachment_error(
+        // A picture by a picture, a PDF by a PDF: anything else is refused.
+        let same_family = |now: &[u8]| {
+            let kind = |of: &[u8]| classify(path, &of[..of.len().min(SNIFF_LEN)]);
+            matches!(
+                (kind(now), kind(bytes)),
+                (FileKind::Image { .. }, FileKind::Image { .. }) | (FileKind::Pdf, FileKind::Pdf)
+            )
+        };
+        let refused = || {
+            attachment_error(
                 "not_replaceable",
-                "only a picture or a PDF is replaced as a whole file",
-            ));
-        }
+                "only a picture is replaced by a picture, and a PDF by a PDF",
+            )
+        };
         let _guard = crate::SAVE_LOCK
             .lock()
             .map_err(|_| std::io::Error::other("vault save lock is poisoned"))?;
@@ -442,6 +444,10 @@ impl Vault {
         let (directory, name) = self.sync_location(path)?;
         let unchanged = || -> Result<(Vec<u8>, File), VaultError> {
             let (current, file) = crate::sync_replica::load_bytes(&directory, name)?;
+            // Of the very bytes whose revision is checked.
+            if !same_family(&current) {
+                return Err(refused());
+            }
             let actual = pkm_core::Revision::of(&current);
             if actual != expected {
                 return Err(pkm_core::EditError::StaleRevision { actual }.into());
@@ -904,6 +910,25 @@ mod tests {
                 .code(),
             "too_large"
         );
+        // At its right revision, too, a picture stays a picture and a PDF a PDF.
+        let picture = root.path().join("Attachments/form.png");
+        fs::write(&picture, b"\x89PNG\r\n\x1a\n").unwrap();
+        let png = pkm_core::Revision::of(b"\x89PNG\r\n\x1a\n");
+        for (path, bytes, read) in [
+            ("Attachments/form.png", b"%PDF-1.7\n".as_slice(), png),
+            ("Attachments/a b.pdf", b"\x89PNG\r\n\x1a\n", pdf),
+            ("Note.md", b"\x89PNG\r\n\x1a\n", note),
+        ] {
+            let error = vault
+                .replace_attachment(path, bytes, read, 64)
+                .unwrap_err();
+            assert_eq!(error.code(), "not_replaceable", "{path}");
+        }
+        assert_eq!(fs::read(&picture).unwrap(), b"\x89PNG\r\n\x1a\n");
+        // A picture may change its format.
+        vault
+            .replace_attachment("Attachments/form.png", b"\xff\xd8\xff\xe0", png, 64)
+            .unwrap();
         // A picture's or PDF's bytes never become something else.
         assert_eq!(
             vault

@@ -18,3 +18,5 @@ const subscribe = (listener: () => void) => {
 
 /** Counts the replacements of the file at `path`. */
 export const useFileVersion = (path: string): number => useSyncExternalStore(subscribe, () => versions.get(path) ?? 0);
+/** The same, asked once. */
+export const fileVersion = (path: string): number => versions.get(path) ?? 0;

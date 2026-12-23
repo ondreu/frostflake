@@ -4,9 +4,12 @@
 // the way back, a blur that takes the pixels out, the PDF's own annotations,
 // quotes with a link to a page, fingers and a pen on a phone, a file changed
 // elsewhere that is not written over, and a 20 MP photo and a 200-page PDF.
+// Pictures and PDFs have a tab of their own in the middle panel: with both side
+// panels open and in a narrow one, unsaved marks when tabs are switched or
+// closed, and the file or its note renamed, deleted or changed meanwhile.
 // Screenshots and the saved files go to test-results/annotate/.
 //
-//   scripts/run_heavy.sh --exclusive --wait -- node scripts/web_annotate_probe.mjs [--only desktop|phone|large]
+//   scripts/run_heavy.sh --exclusive --wait -- node scripts/web_annotate_probe.mjs [--only desktop|pdf|tabs|phone|large]
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
 import { mkdir, stat, writeFile } from "node:fs/promises";
@@ -134,14 +137,13 @@ async function start(name, { phone = false, dark = false, compact = false } = {}
       failures.push(`${name}: ${what}: ${error.message ?? error}`);
       console.error(`FAIL ${name}: ${what}: ${error.stack ?? error}`);
       await page.screenshot({ path: join(evidence, `${name}-failed-${failures.length}.png`) }).catch(() => undefined);
-      // The next check starts from the note, without the editor.
-      for (let i = 0; i < 3 && await page.locator("dialog.annotate").count(); i += 1) {
-        await page.keyboard.press("Escape");
-        await page.locator('[data-annotate="discard"]').click({ timeout: 500 }).catch(() => undefined);
-      }
+      // The next check starts without this one's marks.
+      await page.keyboard.press("Escape");
+      await leaveFile(session).catch(() => undefined);
     }
   };
-  return { page, context, shot, check, phone };
+  const session = { page, context, shot, check, phone };
+  return session;
 }
 async function openNote({ page, phone }, path) {
   if (phone) {
@@ -156,13 +158,32 @@ async function openNote({ page, phone }, path) {
   await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
   await page.locator(".preview .ProseMirror").waitFor();
 }
-/** The editors' own files the page asked for. */
-const loaded = (page) => page.evaluate(() => performance.getEntriesByType("resource").map(({ name }) => /(annotate-(?:picture|pdf|parts))/.exec(name)?.[1]).filter(Boolean));
-const editor = (page) => page.locator("dialog.annotate");
+/** The files of the pages the browser asked for. */
+const loaded = (page) => page.evaluate(() => performance.getEntriesByType("resource").map(({ name }) => /((?:picture|pdf)-(?:page|work))/.exec(name)?.[1]).filter(Boolean));
+const filePage = (page) => page.locator(".file-page:visible");
 const sheet = (page) => page.locator("[data-picture-sheet]");
-const tool = (page, name) => page.locator(`dialog.annotate [data-tool="${name}"]:is(button)`).click();
-const button = (page, name) => page.locator(`dialog.annotate [data-annotate="${name}"]`);
-async function closed(page) { await editor(page).waitFor({ state: "detached" }); }
+const tool = (page, name) => page.locator(`.file-page [data-tool="${name}"]:is(button)`).click();
+const button = (page, name) => page.locator(`.file-page [data-annotate="${name}"]`);
+const tabOf = (page, path) => page.locator(`.workspace-tab[data-tab-path="${path}"]`);
+const noteTab = (page, path) => page.locator(`.workspace-tab[data-tab-path="${path}"] .workspace-tab-label`);
+const closeTab = (page, path) => tabOf(page, path).locator(".workspace-tab-close").click();
+const question = (page) => page.locator("dialog.grid-dialog");
+const embedded = (page, name) => page.locator(`.ProseMirror:visible img[data-name="${name}"]`);
+/** Leaves the file for its note: closes its tab, or goes Back on a phone. Unsaved marks are given up. */
+async function leaveFile({ page, phone }) {
+  // At a person's pace: the step before has settled.
+  if (phone) { await page.waitForTimeout(200); await page.evaluate(() => history.back()); }
+  else await page.locator('.workspace-tab[data-active="true"] .workspace-tab-close').click();
+  await Promise.race([question(page).waitFor(), filePage(page).waitFor({ state: "detached" }), page.locator(".file-page:not([data-annotating])").waitFor()]);
+  if (await question(page).count()) await page.locator("[data-discard]").click();
+  else if (await filePage(page).count()) return leaveFile({ page, phone });
+  await filePage(page).waitFor({ state: "detached" });
+}
+/** Save is done: nothing is left to save, and nothing went wrong. */
+async function saved(page) {
+  await page.waitForFunction(() => { const save = document.querySelector('.file-page [data-annotate="save"]'); return save?.disabled && !/Saving/.test(save.textContent); });
+  assert.equal(await page.locator(".file-page [role=alert]").count(), 0);
+}
 /** Opens the picture named `file` in the open note from its bar, or from the three dots on a phone. */
 async function annotate({ page, phone }, file) {
   const picture = page.locator(`.media-resize:has(img[data-name="${file}"])`).first();
@@ -172,7 +193,6 @@ async function annotate({ page, phone }, file) {
   await sheet(page).waitFor();
   await page.waitForFunction(() => document.querySelector("[data-picture-sheet] canvas")?.width > 1);
 }
-/** A mouse stroke through places given as parts of the box of `locator`. */
 /** Where it is once it stops moving: a hint that comes with a tool makes the picture smaller. */
 async function settled(page, locator) {
   for (let last = "", same = 0; ;) {
@@ -183,6 +203,7 @@ async function settled(page, locator) {
     await page.waitForTimeout(30);
   }
 }
+/** A mouse stroke through places given as parts of the box of `locator`. */
 async function drag(page, locator, places, steps = 8) {
   const box = await settled(page, locator);
   const at = ([x, y]) => [box.x + box.width * x, box.y + box.height * y];
@@ -212,6 +233,7 @@ const close = (a, b, room = 24) => a.every((value, index) => Math.abs(value - b[
 /** Marks on the picture's screen canvas: how many of its pixels are drawn on. */
 const inked = (page) => page.evaluate(() => {
   const canvas = document.querySelectorAll("[data-picture-sheet] canvas")[1];
+  if (!canvas) return 0;
   const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
   let count = 0;
   for (let at = 3; at < data.length; at += 4) if (data[at]) count += 1;
@@ -222,7 +244,7 @@ async function pictureChecks(session, name) {
   const { page, shot, check } = session;
   const original = await bytesOf(page, "Files/pump.png");
   const EDITED = "Files/pump (edited).png";
-  await check("the editors are not loaded before one is opened", async () => {
+  await check("the pages are not loaded before a file is opened", async () => {
     await openNote(session, "Pump.md");
     await page.locator('img[data-name="pump.png"]').waitFor();
     // What the page itself loaded: the service worker keeps every file for use offline.
@@ -230,7 +252,7 @@ async function pictureChecks(session, name) {
   });
   await check("every tool draws, and Undo and Redo walk through the marks", async () => {
     await annotate(session, "pump.png");
-    assert.ok((await loaded(page)).includes("annotate-picture"));
+    assert.ok((await loaded(page)).includes("picture-page"));
     assert.equal(await button(page, "save").isDisabled(), true, "nothing to save yet");
     const at = sheet(page);
     await drag(page, at, [[0.05, 0.42], [0.2, 0.445], [0.35, 0.42]]);
@@ -267,7 +289,10 @@ async function pictureChecks(session, name) {
   });
   await check("saving makes a file beside the original, and only the embed's name changes in the note", async () => {
     await button(page, "save").click();
-    await closed(page);
+    await saved(page);
+    await tabOf(page, EDITED).waitFor();
+    assert.equal(await tabOf(page, "Files/pump.png").count(), 0, "the tab goes on with the edited picture");
+    await leaveFile(session);
     await until("the note shows the edited picture", () => textOf(page, "Pump.md"), NOTE.replace("Files/pump.png", "Files/pump (edited).png"));
     assert.ok(original.equals(await bytesOf(page, "Files/pump.png")), "the original keeps every byte");
     await page.locator('img[data-name="pump (edited).png"]').waitFor();
@@ -289,7 +314,8 @@ async function pictureChecks(session, name) {
     await button(page, "undo").click();
     await page.getByText("still shows the blurred part").waitFor({ state: "detached" });
     await button(page, "save").click();
-    await closed(page);
+    await saved(page);
+    await leaveFile(session);
     const { height, colours } = await pixels(page, EDITED, Array.from({ length: 60 }, (_, i) => [180 + i * 4, 252]));
     assert.equal(height, 800);
     assert.ok(new Set(colours.map(([red]) => red)).size > 3, "the words the blur covered are read again: they came from the original");
@@ -305,9 +331,29 @@ async function pictureChecks(session, name) {
     await shot("picture-conflict");
     assert.ok(theirs.equals(await bytesOf(page, EDITED)));
     await page.getByRole("button", { name: "Save as another file" }).click();
-    await closed(page);
+    await tabOf(page, "Files/pump (edited) 1.png").waitFor();
+    await saved(page);
+    await leaveFile(session);
     assert.ok(theirs.equals(await bytesOf(page, EDITED)));
     await until("the note shows the new file", () => textOf(page, "Pump.md"), NOTE.replace("Files/pump.png", "Files/pump (edited) 1.png"));
+  });
+  await check("a picture or a PDF never replaces a file of another kind, even at its right revision", async () => {
+    const said = await page.evaluate(async () => {
+      const { host, store } = window.pkmSpike;
+      const read = (path) => store.readBytes(path);
+      const png = await read("Files/pump.png"), jpg = await read("Files/photo.jpg"), pdf = await read("Files/manual.pdf");
+      const revision = async (path) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", await read(path)))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      const out = [];
+      for (const [path, bytes] of [["Quotes.md", png], ["Quotes.md", pdf], ["Files/pump.png", pdf], ["Files/manual.pdf", png]]) {
+        const before = await revision(path);
+        const answer = await host.replaceAttachment({ path, bytes, expectedRevision: before }).then(() => "written", (error) => error.code ?? error.message);
+        out.push([path, answer, before === await revision(path)]);
+      }
+      await store.put("Files/kind.png", png);
+      out.push(["Files/kind.png", await host.replaceAttachment({ path: "Files/kind.png", bytes: jpg, expectedRevision: await revision("Files/kind.png") }).then(() => "written", String), true]);
+      return out;
+    });
+    assert.deepEqual(said, [["Quotes.md", "not_replaceable", true], ["Quotes.md", "not_replaceable", true], ["Files/pump.png", "not_replaceable", true], ["Files/manual.pdf", "not_replaceable", true], ["Files/kind.png", "written", true]]);
   });
   await check("Back to the original", async () => {
     const picture = page.locator('.media-resize:has(img[data-name="pump (edited) 1.png"])');
@@ -322,27 +368,16 @@ async function pictureChecks(session, name) {
     await annotate(session, "photo.jpg");
     await drag(page, sheet(page), [[0.2, 0.2], [0.6, 0.6]]);
     await button(page, "save").click();
-    await closed(page);
+    await saved(page);
+    await leaveFile(session);
     await until("the note", () => textOf(page, "Pump.md"), NOTE.replace("(Files/photo.jpg", "(Files/photo%20%28edited%29.jpg"));
     await page.locator('img[data-name="photo (edited).jpg"]').waitFor();
     assert.equal((await pixels(page, "Files/photo (edited).jpg", [])).width, 1600);
   });
-  await check("marks that are not saved are not lost without a question", async () => {
-    await annotate(session, "pump.png");
-    await drag(page, sheet(page), [[0.2, 0.2], [0.6, 0.6]]);
-    await page.keyboard.press("Escape");
-    await page.getByRole("alertdialog").waitFor();
-    await shot("picture-unsaved");
-    await page.getByRole("button", { name: "Keep editing" }).click();
-    assert.ok(await inked(page) > 0);
-    await button(page, "close").click();
-    await button(page, "discard").click();
-    await closed(page);
-  });
 }
 
-const page1 = (page, number = 1) => page.locator(`dialog.annotate [data-page="${number}"]`);
-const words = (page, number) => page.locator(`dialog.annotate [data-page="${number}"] .textLayer[data-ready]`);
+const page1 = (page, number = 1) => page.locator(`.file-page [data-page="${number}"]`);
+const words = (page, number) => page.locator(`.file-page [data-page="${number}"] .textLayer[data-ready]`);
 async function openPdf({ page, phone }) {
   const embed = page.locator('[data-pdf-embed="Files/manual.pdf"]');
   await embed.locator("canvas[data-pdf-page]").waitFor({ state: "attached" });
@@ -352,7 +387,7 @@ async function openPdf({ page, phone }) {
 }
 /** The middle of the first or last letter of a line of the page. */
 const letter = (page, number, text, end) => page.evaluate(([at, wanted, last]) => {
-  const span = [...document.querySelectorAll(`dialog.annotate [data-page="${at}"] .textLayer span`)].find((one) => one.textContent.includes(wanted));
+  const span = [...document.querySelectorAll(`.file-page [data-page="${at}"] .textLayer span`)].find((one) => one.textContent.includes(wanted));
   const range = document.createRange();
   const from = span.firstChild.data.indexOf(wanted) + (last ? wanted.length - 1 : 0);
   range.setStart(span.firstChild, from); range.setEnd(span.firstChild, from + 1);
@@ -376,9 +411,9 @@ async function pdfChecks(session, name) {
     await page1(page).click({ position: { x: 420, y: 130 } });
     await page.keyboard.type("Ask Jana which bolts: M4 or M5? Šroub");
     await shot("pdf-note-card");
-    await button(page, "done").click();
+    await page.locator('.annotate-card [data-annotate="done"]').click();
     await tool(page, "draw");
-    await drag(page, page1(page), [[0.6, 0.62], [0.7, 0.58], [0.8, 0.62], [0.7, 0.66], [0.6, 0.62]]);
+    await drag(page, page1(page), [[0.6, 0.42], [0.7, 0.38], [0.8, 0.42], [0.7, 0.46], [0.6, 0.42]]);
     await page.locator('[data-pdf-mark="ink"]').waitFor({ state: "attached" });
     await shot("pdf-marks");
     await button(page, "undo").click();
@@ -432,17 +467,68 @@ async function pdfChecks(session, name) {
     await page.getByText("Saved as manual (marked).pdf").waitFor();
     assert.equal((await bytesOf(page, "Files/manual.pdf")).length, once.length + 1);
     await writeFile(join(evidence, `${name}-manual-deleted.pdf`), await bytesOf(page, "Files/manual (marked).pdf"));
-    await button(page, "close").click();
-    await closed(page);
+    await leaveFile(session);
+  });
+  await check("words typed into a note that is there already are kept by a click elsewhere, by Save and over a conflict", async () => {
+    await openNote(session, "Manual.md");
+    await openPdf(session);
+    await tool(page, "note");
+    const field = page.locator(".annotate-card textarea"), at = { position: { x: 600, y: 300 } }, card = page.locator(".annotate-card");
+    const path = "Files/manual.pdf";
+    const notes = async (text) => (await bytesOf(page, path)).toString("latin1").split(`(${text})`).length - 1;
+    await page1(page).click(at);
+    await page.keyboard.type("One");
+    await card.locator('[data-annotate="done"]').click();
+    // A click elsewhere puts another card in its place.
+    await page1(page).click(at);
+    await field.fill("Two");
+    await page1(page).click({ position: { x: 200, y: 420 } });
+    await page.waitForFunction(() => document.querySelector(".annotate-card textarea")?.value === "");
+    await page1(page).click(at);
+    assert.equal(await field.inputValue(), "Two");
+    // The same with Select, and with a click on the very same note.
+    await field.fill("Three");
+    await page1(page).click(at);
+    assert.equal(await field.inputValue(), "Three");
+    await tool(page, "select");
+    await page1(page).click(at);
+    await field.fill("Four");
+    await page1(page).click({ position: { x: 700, y: 500 } });
+    await card.waitFor({ state: "detached" });
+    await page1(page).click(at);
+    assert.equal(await field.inputValue(), "Four");
+    // Save with the card still open, on a file changed elsewhere, and then beside it.
+    await field.fill("Five");
+    await page.evaluate(async (file) => { const { store } = window.pkmSpike; await store.put(file, new Uint8Array([...await store.readBytes(file), 10])); }, path);
+    await button(page, "save").click();
+    await page.getByRole("alert").getByText("was changed elsewhere").waitFor();
+    await page1(page).click(at);
+    assert.equal(await field.inputValue(), "Five", "the words are still there after a conflict");
+    await field.fill("Six");
+    await page.getByRole("button", { name: "Save as another file" }).click();
+    await page.getByText("Saved as manual (marked) 1.pdf").waitFor();
+    const copy = (await bytesOf(page, "Files/manual (marked) 1.pdf")).toString("latin1");
+    assert.ok(copy.includes("(Six)") && !copy.includes("(Five)"), "the last words are in the file");
+    assert.equal(await notes("Six"), 0);
+    await leaveFile(session);
+    // And a plain Save with the card open.
+    await openPdf(session);
+    await tool(page, "note");
+    await page1(page).click(at);
+    await page.keyboard.type("One");
+    await card.locator('[data-annotate="done"]').click();
+    await page1(page).click(at);
+    await field.fill("Seven");
+    await button(page, "save").click();
+    await page.getByText("Saved in manual.pdf").waitFor();
+    assert.equal(await notes("Seven"), 1);
+    await leaveFile(session);
   });
   await check("a quote pasted into a note links to the page, and the link opens it", async () => {
     await page.locator(".wikilink", { hasText: "page three" }).click();
-    await page.getByText("3 of 4").waitFor();
-    await page.locator("[data-annotate-open]").click();
     await words(page, 3).waitFor({ state: "attached" });
     assert.equal(await page.locator(".annotate-at input").inputValue(), "3");
-    await button(page, "close").click();
-    await closed(page);
+    await leaveFile(session);
   });
 }
 
@@ -484,7 +570,7 @@ async function phoneChecks(session, name) {
     await touch(session, [way(at(0.2, 0.3), at(0.42, 0.5)), way(at(0.8, 0.7), at(0.58, 0.5))]);
   });
   await check("the tools fit the phone, and each is large enough for a finger", async () => {
-    for (const { width, height, x } of await page.locator("dialog.annotate footer button, dialog.annotate header button").evaluateAll((all) => all.filter((one) => one.offsetParent).map((one) => one.getBoundingClientRect().toJSON()))) {
+    for (const { width, height, x } of await page.locator(".file-page footer button, .file-page header button").evaluateAll((all) => all.filter((one) => one.offsetParent).map((one) => one.getBoundingClientRect().toJSON()))) {
       assert.ok(width >= 38 && height >= 44 && x >= 0 && x + width <= 412, `${width} by ${height} at ${x}`);
     }
     await tool(page, "arrow");
@@ -511,18 +597,39 @@ async function phoneChecks(session, name) {
   });
   await check("saved on the phone, and the note shows it", async () => {
     await button(page, "save").tap();
-    await closed(page);
+    await saved(page);
+    await leaveFile(session);
     await until("the note", () => textOf(page, "Pump.md"), NOTE.replace("Files/pump.png", "Files/pump (edited).png"));
     await page.locator('img[data-name="pump (edited).png"]').waitFor();
     await shot("picture-in-note");
   });
-  await check("the phone's Back asks before it leaves marks", async () => {
-    await annotate(session, "pump.png".replace(".png", " (edited).png"));
+  await check("the phone's Back puts the tools away, asks about the marks, and returns to the same place", async () => {
+    await page.evaluate((text) => window.pkmSpike.store.put("Tall.md", new TextEncoder().encode(text)), `# Tall\n\n${"One line of the note.\n\n".repeat(40)}![[Files/pump.png]]\n\n${"More of it.\n\n".repeat(20)}`);
+    await page.reload();
+    await page.getByRole("navigation", { name: "Main" }).waitFor();
+    await openNote(session, "Tall.md");
+    await annotate(session, "pump.png");
     const box = await sheet(page).boundingBox();
     await touch(session, [way([box.x + 40, box.y + 40], [box.x + 160, box.y + 60])]);
-    await page.evaluate(() => document.querySelector("dialog.annotate").dispatchEvent(new Event("cancel", { cancelable: true })));
-    await button(page, "discard").tap();
-    await closed(page);
+    const marks = await until("the stroke", () => inked(page), (count) => count > 0);
+    const back = () => page.evaluate(() => history.back());
+    await back();
+    await page.locator(".file-page:not([data-annotating])").waitFor();
+    assert.equal(await inked(page), marks, "the marks stay in sight");
+    await shot("picture-reading");
+    await page.waitForTimeout(150);
+    await back();
+    await question(page).waitFor();
+    await shot("picture-unsaved");
+    await question(page).getByRole("button", { name: "Keep editing" }).tap();
+    assert.equal(await inked(page), marks);
+    await page.waitForTimeout(150);
+    await back();
+    await page.locator("[data-discard]").tap();
+    await filePage(page).waitFor({ state: "detached" });
+    await embedded(page, "pump.png").waitFor();
+    await until("the note is where it was", () => embedded(page, "pump.png").evaluate((img) => { const { top, bottom } = img.getBoundingClientRect(); return bottom > 0 && top < innerHeight; }));
+    assert.equal(await textOf(page, "Tall.md").then((text) => text.includes("![[Files/pump.png]]")), true);
   });
   await check("a finger highlights, notes and draws on a PDF", async () => {
     await openNote(session, "Manual.md");
@@ -535,7 +642,7 @@ async function phoneChecks(session, name) {
     await page.touchscreen.tap(box.x + box.width * 0.8, box.y + box.height * 0.1);
     await page.keyboard.type("Ask Jana: M4 or M5?");
     await shot("pdf-note-card");
-    await button(page, "done").tap();
+    await page.locator('.annotate-card [data-annotate="done"]').tap();
     await tool(page, "draw");
     await touch(session, [[...way([box.x + 200, box.y + 330], [box.x + 260, box.y + 300]), ...way([box.x + 260, box.y + 300], [box.x + 330, box.y + 340])]]);
     await page.locator('[data-pdf-mark="ink"]').waitFor({ state: "attached" });
@@ -554,8 +661,7 @@ async function phoneChecks(session, name) {
     await touch(session, [way([180, 450], [100, 300]), way([230, 450], [320, 600])]);
     await until("larger", async () => (await page1(page, 2).boundingBox()).width > width * 1.5);
     await shot("pdf-zoomed");
-    await button(page, "close").tap();
-    await closed(page);
+    await leaveFile(session);
   });
 }
 
@@ -591,20 +697,20 @@ async function largeChecks(session) {
     });
     const saving = Date.now();
     await button(page, "save").click();
-    await editor(page).waitFor({ state: "detached", timeout: 30000 });
-    const saved = Date.now() - saving;
-    console.log(`     20 MP photo: open ${opened} ms, save ${saved} ms, frames while drawing ${JSON.stringify(drawing)}, while zooming ${JSON.stringify(zooming)}`);
+    await tabOf(page, "Files/large (edited).jpg").waitFor({ timeout: 30000 });
+    await saved(page);
+    const took = Date.now() - saving;
+    console.log(`     20 MP photo: open ${opened} ms, save ${took} ms, frames while drawing ${JSON.stringify(drawing)}, while zooming ${JSON.stringify(zooming)}`);
+    await leaveFile(session);
     const { width, height } = await pixels(page, "Files/large (edited).jpg", []);
     assert.deepEqual([width, height], [5472, 3648]);
     // Generous, for a loaded test machine without a graphics card: a stroke that stutters takes far longer.
     assert.ok(drawing.usual <= 34 && drawing.high <= 100, `drawing: ${JSON.stringify(drawing)}`);
-    assert.ok(opened < 6000 && saved < 12000);
+    assert.ok(opened < 6000 && took < 12000);
   });
   await check("a 200-page PDF scrolls and is marked without drawing every page", async () => {
-    await page.locator(".wikilink", { hasText: "long.pdf" }).click();
-    await page.getByText("1 of 200").waitFor();
     const began = Date.now();
-    await page.locator("[data-annotate-open]").click();
+    await page.locator(".wikilink", { hasText: "long.pdf" }).click();
     await words(page, 1).waitFor({ state: "attached" });
     const opened = Date.now() - began;
     const stage = page.locator(".annotate-stage");
@@ -617,6 +723,7 @@ async function largeChecks(session) {
     await words(page, 180).waitFor({ state: "attached" });
     await page.waitForFunction(() => document.querySelector('[data-page="180"] canvas'));
     assert.ok(await page.locator(".annotate-page canvas").count() <= 6, "only pages near the window hold a picture");
+    await button(page, "start").click();
     await tool(page, "highlight");
     const [from, to] = [await letter(page, 180, "Close the", false), await letter(page, 180, "housing", true)];
     const marking = await smooth(page, async () => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to, { steps: 30 }); await page.mouse.up(); });
@@ -630,8 +737,260 @@ async function largeChecks(session) {
     console.log(`     200 pages: open ${opened} ms, save ${saved} ms, frames while scrolling ${JSON.stringify(scrolling)}, while highlighting ${JSON.stringify(marking)}`);
     assert.ok(scrolling.usual <= 34 && scrolling.high <= 120, `scrolling: ${JSON.stringify(scrolling)}`);
     assert.ok(marking.usual <= 34 && marking.high <= 120, `marking: ${JSON.stringify(marking)}`);
-    await button(page, "close").click();
-    await closed(page);
+    await leaveFile(session);
+  });
+}
+
+/** Nothing lies over the app, and every button of the page is inside it, however wide the panel is. */
+async function fits(page) {
+  assert.equal(await page.evaluate(() => document.querySelectorAll("dialog[open]").length), 0, "no window over the app");
+  const seen = await filePage(page).evaluate((root) => {
+    const room = root.closest(".doc-scroll").getBoundingClientRect(), box = root.getBoundingClientRect();
+    const out = [...root.querySelectorAll("header button, footer button")].map((one) => [one.title || one.textContent, one.getBoundingClientRect()])
+      .filter(([, one]) => one.width && (one.left < box.left - 0.5 || one.right > box.right + 0.5 || one.top < box.top || one.bottom > box.bottom + 0.5)).map(([name]) => name);
+    return { out, inside: box.left >= room.left - 1 && box.right <= room.right + 1 && box.bottom <= room.bottom + 1, filled: box.height / room.height, wide: root.scrollWidth - root.clientWidth };
+  });
+  assert.deepEqual(seen.out, []);
+  assert.ok(seen.inside && seen.filled > 0.98 && seen.wide <= 0, JSON.stringify(seen));
+}
+const panels = (page) => page.evaluate(() => [".side-open", "aside.ctx"].map((name) => { const one = document.querySelector(name); return Boolean(one?.getClientRects().length && one.getBoundingClientRect().width > 100); }));
+const store = (page, path, text) => page.evaluate(([at, value]) => window.pkmSpike.store.put(at, new TextEncoder().encode(value)), [path, text]);
+const row = (page, path) => page.locator(`[data-explorer-note="${path}"]`);
+async function command(page, path, id) {
+  await row(page, path).click({ button: "right" });
+  await page.locator(`[data-explorer-command="${id}"]`).click();
+}
+
+async function tabChecks(session) {
+  const { page, shot, check } = session;
+  const both = "# Both\n\n![[Files/pump.png]]\n\n![[Files/photo.jpg]]\n\n[[Files/manual.pdf#page=2]]\n";
+  const fresh = async (path, text) => {
+    await store(page, path, text);
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    if (!await row(page, "Files/pump.png").count()) await page.locator('[data-explorer-folder="Files"]').click();
+    await openNote(session, path);
+  };
+  const stroke = async (places = [[0.2, 0.2], [0.6, 0.6]]) => {
+    await drag(page, sheet(page), places);
+    return until("the stroke", () => inked(page), (count) => count > 0);
+  };
+  await check("a picture opens in its own tab between both side panels, and reading and marking are one page", async () => {
+    await fresh("Both.md", both);
+    if (!(await panels(page))[1]) await page.locator("aside.right-rail button").first().click();
+    assert.deepEqual(await panels(page), [true, true]);
+    await embedded(page, "pump.png").click();
+    await filePage(page).waitFor();
+    await tabOf(page, "Files/pump.png").and(page.locator('[data-active="true"]')).waitFor();
+    await page.locator('[data-picture-sheet="file"]').waitFor();
+    assert.deepEqual(await panels(page), [true, true]);
+    await fits(page);
+    await shot("reading");
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await until("larger", () => page.locator(".annotate-zoom output").textContent(), "150 %");
+    const before = await settled(page, sheet(page));
+    await button(page, "start").click();
+    await page.locator('[data-picture-sheet="marks"]').waitFor();
+    assert.equal(await page.locator(".annotate-zoom output").textContent(), "150 %", "the zoom stays");
+    const after = await settled(page, sheet(page));
+    assert.ok(Math.abs(after.width - before.width) < before.width * 0.2, `${before.width} to ${after.width}`);
+    await fits(page);
+    await page.getByRole("button", { name: "Zoom out" }).click();
+    await shot("annotating");
+    // The left panel is used while the tools are out: nothing is modal.
+    await row(page, "Files/photo.jpg").hover();
+    await button(page, "done").click();
+    await page.locator(".file-page:not([data-annotating])").waitFor();
+  });
+  await check("the file's own tab is used again, and the arrows go through the note's pictures", async () => {
+    await noteTab(page, "Both.md").click();
+    await embedded(page, "pump.png").click();
+    await filePage(page).waitFor();
+    assert.equal(await tabOf(page, "Files/pump.png").count(), 1);
+    assert.equal(await page.locator("[data-viewer-count]").textContent(), "1 of 2");
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await tabOf(page, "Files/photo.jpg").waitFor();
+    assert.equal(await tabOf(page, "Files/pump.png").count(), 0, "the same tab shows the next one");
+    await page.keyboard.press("ArrowLeft");
+    await tabOf(page, "Files/pump.png").waitFor();
+    await closeTab(page, "Files/pump.png");
+    await embedded(page, "pump.png").waitFor();
+  });
+  await check("the tools fit a narrow panel, light and dark", async () => {
+    await embedded(page, "pump.png").click();
+    await button(page, "start").click();
+    await page.locator('[data-picture-sheet="marks"]').waitFor();
+    for (const width of [1440, 1180, 1024, 900]) {
+      await page.setViewportSize({ width, height: 800 });
+      await settled(page, sheet(page));
+      await fits(page);
+      if (width < 1200) await shot(`narrow-${width}`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await stroke();
+    await fits(page);
+    await shot("annotating-dark");
+    await page.emulateMedia({ colorScheme: "light" });
+  });
+  await check("unsaved marks survive another tab, with their steps, and the tab says so", async () => {
+    const marks = await inked(page);
+    const tab = tabOf(page, "Files/pump.png");
+    await tab.locator(".tab-unsaved").waitFor();
+    await noteTab(page, "Both.md").click();
+    await embedded(page, "pump.png").waitFor();
+    await tab.locator(".tab-unsaved").waitFor();
+    await shot("other-tab");
+    await tab.locator(".workspace-tab-label").click();
+    await page.locator('[data-picture-sheet="marks"]').waitFor();
+    assert.equal(await until("the marks", () => inked(page), (count) => count > 0), marks);
+    await button(page, "undo").click();
+    assert.equal(await inked(page), 0);
+    await button(page, "redo").click();
+    // Opened again from the note, it is the same tab with the same marks.
+    await noteTab(page, "Both.md").click();
+    await embedded(page, "pump.png").click();
+    await filePage(page).waitFor();
+    assert.equal(await until("the marks", () => inked(page), (count) => count > 0), marks);
+    assert.equal(await tab.count(), 1);
+    // A file opened from the explorer does not take the place of the marks.
+    await openNote(session, "Quotes.md");
+    assert.equal(await tab.count(), 1);
+    await tab.locator(".workspace-tab-label").click();
+  });
+  await check("closing the tab, the window or the vault asks about unsaved marks", async () => {
+    const leaves = () => page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+    const marks = await until("the marks", () => inked(page), (count) => count > 0);
+    assert.equal(await leaves(), false, "the browser asks");
+    await closeTab(page, "Files/pump.png");
+    await question(page).waitFor();
+    await shot("unsaved");
+    await question(page).getByRole("button", { name: "Keep editing" }).click();
+    assert.equal(await inked(page), marks);
+    // From another tab, too.
+    await noteTab(page, "Both.md").click();
+    await closeTab(page, "Files/pump.png");
+    await question(page).waitFor();
+    await page.keyboard.press("Escape");
+    await question(page).waitFor({ state: "detached" });
+    assert.equal(await tabOf(page, "Files/pump.png").count(), 1);
+    const vaults = page.locator(".vault-trigger");
+    if (await vaults.count()) {
+      await vaults.click();
+      await page.locator(".vault-choices").getByRole("button", { name: "Welcome screen" }).click();
+      await question(page).waitFor();
+      await question(page).getByRole("button", { name: "Keep editing" }).click();
+      await page.keyboard.press("Escape");
+      assert.equal(await tabOf(page, "Files/pump.png").count(), 1);
+    } else console.log("     this build has no vault switcher here");
+    await closeTab(page, "Files/pump.png");
+    await page.locator("[data-save-marks]").click();
+    await tabOf(page, "Files/pump.png").waitFor({ state: "detached" });
+    await until("the note shows the saved picture", () => textOf(page, "Both.md"), both.replace("Files/pump.png", "Files/pump (edited).png"));
+    await embedded(page, "pump (edited).png").waitFor();
+    assert.equal(await leaves(), true, "nothing left to ask about");
+    await annotate(session, "photo.jpg");
+    await stroke();
+    await closeTab(page, "Files/photo.jpg");
+    await page.locator("[data-discard]").click();
+    await tabOf(page, "Files/photo.jpg").waitFor({ state: "detached" });
+    assert.equal(await bytesOf(page, "Files/photo (edited).jpg"), null);
+    await embedded(page, "photo.jpg").waitFor();
+  });
+  await check("saved after the note's tab was left, the note still gets the picture, beside what was written meanwhile", async () => {
+    await fresh("Later.md", "# Later\n\nA line.\n\n![[Files/pump.png|400]]\n");
+    await annotate(session, "pump.png");
+    await stroke();
+    await closeTab(page, "Later.md");
+    await openNote(session, "Quotes.md");
+    await store(page, "Later.md", "# Later\n\nWritten elsewhere.\n\nA line.\n\n![[Files/pump.png|400]]\n");
+    await tabOf(page, "Files/pump.png").locator(".workspace-tab-label").click();
+    await button(page, "save").click();
+    await saved(page);
+    const edited = await page.locator(".file-page header b").textContent();
+    await until("the note", () => textOf(page, "Later.md"), `# Later\n\nWritten elsewhere.\n\nA line.\n\n![[Files/${edited}|400]]\n`);
+    assert.equal(await textOf(page, "Quotes.md"), vault["Quotes.md"], "no other note is touched");
+    await leaveFile(session);
+  });
+  await check("a note that lost the picture meanwhile is left alone, and the app says so", async () => {
+    await fresh("Gone.md", "# Gone\n\n![[Files/photo.jpg]]\n");
+    await annotate(session, "photo.jpg");
+    await stroke();
+    await store(page, "Gone.md", "# Gone\n\nNo picture now.\n");
+    await button(page, "save").click();
+    await page.getByRole("alert").getByText("the note still shows the other picture").waitFor();
+    await shot("note-changed");
+    assert.equal(await textOf(page, "Gone.md"), "# Gone\n\nNo picture now.\n");
+    assert.ok(await bytesOf(page, "Files/photo (edited).jpg"), "the marks are in a file");
+    await leaveFile(session);
+  });
+  await check("a file renamed meanwhile keeps its marks, and saving goes beside its new name", async () => {
+    await fresh("Name.md", "# Name\n\n![[Files/pump.png]]\n");
+    const original = await bytesOf(page, "Files/pump.png");
+    await annotate(session, "pump.png");
+    const marks = await stroke();
+    await command(page, "Files/pump.png", "rename");
+    const field = page.locator("[data-explorer-inline]");
+    await field.fill("station");
+    await field.press("Enter");
+    await tabOf(page, "Files/station.png").waitFor();
+    assert.equal(await until("the marks", () => inked(page), (count) => count > 0), marks);
+    await until("the note follows", () => textOf(page, "Name.md"), "# Name\n\n![[Files/station.png]]\n");
+    await button(page, "save").click();
+    await saved(page);
+    await until("the note", () => textOf(page, "Name.md"), "# Name\n\n![[Files/station (edited).png]]\n");
+    assert.ok(original.equals(await bytesOf(page, "Files/station.png")));
+    assert.equal(await bytesOf(page, "Files/pump.png"), null, "nothing is written under the old name");
+    await leaveFile(session);
+  });
+  await check("a file deleted meanwhile keeps its tab and its marks, and Save makes another file", async () => {
+    await fresh("Name.md", "# Name\n\n![[Files/station (edited).png]]\n");
+    await annotate(session, "station (edited).png");
+    await stroke([[0.1, 0.8], [0.5, 0.8]]);
+    await command(page, "Files/station (edited).png", "delete");
+    await page.getByRole("alert").getByText("Its marks are still here").waitFor();
+    await shot("deleted");
+    assert.equal(await bytesOf(page, "Files/station (edited).png"), null);
+    assert.ok(await inked(page) > 0);
+    await button(page, "save").click();
+    await saved(page);
+    const path = `Files/${await page.locator(".file-page header b").textContent()}`;
+    assert.ok(await bytesOf(page, path), path);
+    await until("the note", () => textOf(page, "Name.md"), `# Name\n\n![[${path}]]\n`);
+    await leaveFile(session);
+    // One without marks closes its tab, as every deleted file does.
+    await row(page, path).click();
+    await filePage(page).waitFor();
+    await command(page, path, "delete");
+    await tabOf(page, path).waitFor({ state: "detached" });
+  });
+  await check("a PDF keeps its page, zoom and unsaved marks over another tab, in a narrow panel too", async () => {
+    await fresh("Both.md", both);
+    await page.locator(".wikilink", { hasText: "page=2" }).or(page.locator(".wikilink", { hasText: "manual" })).first().click();
+    await words(page, 2).waitFor({ state: "attached" });
+    await fits(page);
+    await shot("pdf-reading");
+    await button(page, "start").click();
+    assert.equal(await page.locator(".annotate-at input").inputValue(), "2", "the page stays");
+    await tool(page, "draw");
+    await drag(page, page1(page, 2), [[0.2, 0.3], [0.5, 0.35], [0.7, 0.3]]);
+    await page.locator('[data-pdf-mark="ink"]').waitFor({ state: "attached" });
+    await noteTab(page, "Both.md").click();
+    await page.locator(".preview .ProseMirror").waitFor();
+    await tabOf(page, "Files/manual.pdf").locator(".workspace-tab-label").click();
+    await page.locator('[data-page="2"] [data-pdf-mark="ink"]').waitFor({ state: "attached" });
+    assert.equal(await page.locator(".annotate-at input").inputValue(), "2");
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await settled(page, page1(page, 2));
+    await fits(page);
+    assert.equal(await page.locator(".annotate-at input").inputValue(), "2", "the page stays in a narrower panel");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await shot("pdf-narrow-dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await button(page, "save").click();
+    await page.getByText("Saved in manual.pdf").waitFor();
+    await leaveFile(session);
   });
 }
 
@@ -639,7 +998,16 @@ const wanted = (what) => !options.only || options.only === what;
 if (wanted("desktop")) {
   const session = await start("desktop");
   await pictureChecks(session, "desktop");
+  await session.context.close();
+}
+if (wanted("pdf")) {
+  const session = await start("desktop");
   await pdfChecks(session, "desktop");
+  await session.context.close();
+}
+if (wanted("tabs")) {
+  const session = await start("tabs");
+  await tabChecks(session);
   await session.context.close();
 }
 if (wanted("phone")) {

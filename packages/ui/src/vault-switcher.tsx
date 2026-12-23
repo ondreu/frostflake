@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { errorMessage } from "./host";
 import { t } from "./i18n";
+import { mayLeave } from "./open-files";
 import { useSettings } from "./settings";
 import type { KnownVault, VaultHost } from "./welcome";
 
@@ -39,7 +40,8 @@ export function VaultSwitcher({ name, kind, current, host, onOpened, canOfferEdi
     setError("");
     try {
       const folder = location ?? await host.pickFolder?.(t("vault.openAnother", "Open another vault…"));
-      if (!folder) return;
+      // Asked before the other vault is opened: after that nothing can be saved in this one.
+      if (!folder || !await mayLeave()) return;
       await host.openFolder(folder);
       onOpened?.();
     } catch (problem) {
@@ -50,6 +52,7 @@ export function VaultSwitcher({ name, kind, current, host, onOpened, canOfferEdi
   }
 
   async function leave() {
+    if (!await mayLeave()) return;
     setBusy(true);
     setError("");
     try { await host?.showWelcome?.(); } catch (problem) { setError(errorMessage(problem)); setBusy(false); }

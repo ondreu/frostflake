@@ -1,13 +1,11 @@
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
 import { t } from "./i18n";
-import { FullScreen } from "./fullscreen";
-import { annotateLabel, annotatePdf, annotatePicture, canAnnotate, canMark } from "./annotate-open";
-import { isEditedName } from "./annotate-model";
+import { annotateLabel, canAnnotate, canMark, useFileOpening } from "./file-opening";
 import { useFileVersion } from "./attachment-changes";
 import { errorMessage, type AttachmentUrl, type FileKind, type NoteHost } from "./host";
 
 // Attachments: images, text files, and files the apps open with another app.
-// Every view reads its bytes through the host; only the editors for marks write.
+// Every view reads its bytes through the host; only the pages for marks write.
 
 /** How long an opened tab's blob URL lives: long enough for the browser to load it. */
 const TAB_RELEASE_MS = 60_000;
@@ -58,7 +56,7 @@ export function useAttachmentUrl(host: NoteHost, path: string, mime: string) {
  * alt text and an "Open with another app" button show. SVG only ever loads
  * here, as an `<img>`: its scripts never run.
  */
-export function AttachmentImage({ host, path, mime, alt, width, height, className, style, onActivate, fallback }: {
+export function AttachmentImage({ host, path, mime, alt, width, height, className, style, onActivate, onShown, fallback }: {
   host: NoteHost;
   path: string;
   mime: string;
@@ -69,6 +67,8 @@ export function AttachmentImage({ host, path, mime, alt, width, height, classNam
   style?: CSSProperties;
   /** Makes the image a button (a click or Enter), for example to open it in full. */
   onActivate?: (image: HTMLImageElement) => void;
+  /** Told once the image is loaded. */
+  onShown?: (image: HTMLImageElement) => void;
   /** Told why the image cannot be shown, in place of the words and button here. */
   fallback?: (problem: string) => void;
 }) {
@@ -137,7 +137,7 @@ export function AttachmentImage({ host, path, mime, alt, width, height, classNam
   return (
     <img className={["att-image", className].filter(Boolean).join(" ")} src={shown} alt={alt}
       width={width} height={height} style={style} onError={() => void onError()} data-name={baseName(path)}
-      onLoad={(event) => { const { naturalWidth, naturalHeight } = event.currentTarget; if (naturalHeight) shapes.set(path, naturalWidth / naturalHeight); }}
+      onLoad={(event) => { const { naturalWidth, naturalHeight } = event.currentTarget; if (naturalHeight) shapes.set(path, naturalWidth / naturalHeight); onShown?.(event.currentTarget); }}
       role={onActivate ? "button" : undefined} tabIndex={onActivate ? 0 : undefined}
       onClick={onActivate ? (event) => {
         // A click on an image in a note must not start editing that note's unit.
@@ -153,50 +153,36 @@ export function AttachmentImage({ host, path, mime, alt, width, height, classNam
   );
 }
 
-/** An image file: fit to the window, with full screen, open with another app, and show in folder. */
-export function ImageView({ host, path, mime, canWrite = false, open }: {
-  host: NoteHost; path: string; mime: string;
-  /** Marks may be saved; `open` then shows the file they are in. */
-  canWrite?: boolean; open?: (path: string) => void;
-}) {
+/** The picture or first page of a file under a File object's name, with the way to the file's own page. */
+export function FilePreview({ host, path, kind, page, canWrite }: { host: NoteHost; path: string; kind: FileKind; page?: number; canWrite: boolean }) {
+  const openFile = useFileOpening();
   const name = baseName(path);
-  const [full, setFull] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const run = (action: () => Promise<unknown>) => {
+  const run = (action: () => Promise<unknown>) => () => {
     setMessage(null);
     action().catch((failed) => setMessage(errorMessage(failed)));
   };
-  return (
-    <div className="att-image-view">
-      <AttachmentImage host={host} path={path} mime={mime} alt={name}
-        style={{ maxWidth: "100%", maxHeight: "70vh", objectFit: "contain" }} />
-      <div className="att-actions">
-        <button type="button" className="secondary" onClick={() => setFull(true)}>Full screen</button>
-        {canWrite && canAnnotate(host) && canMark(mime) && <button type="button" className="secondary" data-annotate-open
-          onClick={() => run(() => annotatePicture({ host, path, place: null, onSaved: (saved) => { if (saved !== path) open?.(saved); } }))}>{annotateLabel()}</button>}
-        {open && host.readAttachment && isEditedName(name) && <button type="button" className="secondary" onClick={() => run(async () => {
-          const original = await (await import("./annotate-picture")).originalOf(host, path);
-          if (!original) throw new Error(t("annotate.noOriginal", "The original of this picture was not found beside it."));
-          open(original);
-        })}>{t("annotate.openOriginal", "Open the original")}</button>}
-        <button type="button" className="secondary" onClick={() => run(() => host.openExternal(path))}>
-          Open with another app
-        </button>
-        {host.revealInFolder !== null && (
-          <button type="button" className="ghost" onClick={() => run(() => host.revealInFolder!(path))}>
-            Show in folder
-          </button>
-        )}
-      </div>
-      {message && <p className="notice" role="alert">{message}</p>}
-      {full && (
-        <FullScreen title={name} onClose={() => setFull(false)}>
-          <AttachmentImage host={host} path={path} mime={mime} alt={name}
-            style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
-        </FullScreen>
-      )}
+  if (kind.kind === "pdf") return <PdfEmbedView host={host} path={path} page={page ?? 1} canWrite={canWrite} />;
+  if (kind.kind !== "image") return null;
+  return <div className="att-image-view">
+    <AttachmentImage host={host} path={path} mime={kind.mime} alt={name} style={{ maxWidth: "100%", maxHeight: "70vh", objectFit: "contain" }} onActivate={() => openFile({ path })} />
+    <div className="att-actions">
+      <button type="button" className="secondary" data-view-larger onClick={() => openFile({ path })}>{t("viewer.open", "View larger")}</button>
+      {canWrite && canAnnotate(host) && canMark(kind.mime) && <button type="button" className="secondary" data-annotate-open onClick={() => openFile({ path, annotate: true })}>{annotateLabel()}</button>}
+      <button type="button" className="secondary" onClick={run(() => host.openExternal(path))}>{host.openExternalLabel}</button>
+      {host.revealInFolder !== null && <button type="button" className="ghost" onClick={run(() => host.revealInFolder!(path))}>{t("embed.reveal", "Show in folder")}</button>}
     </div>
-  );
+    {message && <p className="notice" role="alert">{message}</p>}
+  </div>;
+}
+
+const PdfNoteEmbed = lazy(() => import("./pdf-embed"));
+function PdfEmbedView({ host, path, page, canWrite }: { host: NoteHost; path: string; page: number; canWrite: boolean }) {
+  const openFile = useFileOpening();
+  const { url, error } = useAttachmentUrl(host, path, "application/pdf");
+  if (error) return <p role="alert">{error}</p>;
+  const waiting = <p role="status">{t("attachments.pdfLoading", "Loading PDF…")}</p>;
+  return url ? <Suspense fallback={waiting}><PdfNoteEmbed host={host} path={path} url={url} name={baseName(path)} startPage={page} canWrite={canWrite} open={(next) => openFile({ path: next })} /></Suspense> : waiting;
 }
 
 /** A text file, read-only, in a monospace block. */
@@ -223,34 +209,17 @@ export function TextView({ host, path, language }: { host: NoteHost; path: strin
   );
 }
 
-const PdfView = lazy(() => import("./pdf-view"));
-
 /** A page of a PDF, from 1; a new object goes there again. */
 export type PdfPlace = { page: number };
 
-export function hasMediaViewer(kind: FileKind): boolean {
-  return kind.kind === "pdf" || (kind.kind === "media" && kind.mime.startsWith("audio/"));
-}
-
-export function MediaAttachment({ host, path, kind, at, canWrite = false }: {
-  host: NoteHost; path: string; kind: FileKind;
-  /** Where a link into a PDF goes. */
-  at?: PdfPlace;
-  canWrite?: boolean;
-}) {
-  const name = baseName(path);
-  const pdf = kind.kind === "pdf";
-  const { url, error } = useAttachmentUrl(host, path, pdf ? "application/pdf"
-    : kind.kind === "media" ? kind.mime : "application/octet-stream");
-  const [audioFailed, setAudioFailed] = useState(false);
-  const loading = t("attachments.loading", "Loading file…");
+/** A sound with the browser's own controls. */
+export function AudioAttachment({ host, path, kind }: { host: NoteHost; path: string; kind: Extract<FileKind, { kind: "media" }> }) {
+  const { url, error } = useAttachmentUrl(host, path, kind.mime);
+  const [failed, setFailed] = useState(false);
   return <div className="attachment-media">
-    {error ? <p role="alert">{error}</p> : !url ? <p role="status">{loading}</p> : pdf
-      ? <Suspense fallback={<p role="status">{loading}</p>}>
-        <PdfView url={url} name={name} at={at} annotate={canWrite && canAnnotate(host) ? (at) => annotatePdf({ host, path, page: at }) : undefined} />
-      </Suspense>
-      : <audio controls preload="metadata" aria-label={name} src={url} onError={() => setAudioFailed(true)} />}
-    {audioFailed && <p role="alert">{t("attachments.audioError", "This audio could not be played.")}</p>}
+    {error ? <p role="alert">{error}</p> : !url ? <p role="status">{t("attachments.loading", "Loading file…")}</p>
+      : <audio controls preload="metadata" aria-label={baseName(path)} src={url} onError={() => setFailed(true)} />}
+    {failed && <p role="alert">{t("attachments.audioError", "This audio could not be played.")}</p>}
     <ExternalFile host={host} path={path} kind={kind} compact />
   </div>;
 }

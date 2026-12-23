@@ -1,0 +1,200 @@
+import type { FileKind } from "./host.ts";
+
+// The pictures and PDFs open in tabs, and the marks on them that no file has
+// yet. They are kept here, not in the page that draws them: a page goes when
+// another tab is shown, its marks do not. Pure, so `node --test` runs it.
+
+/** A place in a note that shows a picture. */
+export type Spot = {
+  /** The note. */
+  from: string;
+  /** The picture it shows. */
+  path: string;
+  /** Which of the `of` places in the note that show this picture; null where that is not known. */
+  nth: number | null;
+  of: number;
+};
+/** One of the pictures of a note: a file, or an address on the internet. */
+export type NotePicture = { path: string; name: string; spot: Spot | null } | { path: null; url: string; name: string };
+
+/** Marks being made on a file. */
+export type Work = {
+  /** Writes them. False when something still needs the person: the page says what. `follow`: the tab goes on with the file they went to. */
+  save(follow: boolean): Promise<boolean>;
+  moved(from: string, to: string): void;
+  release(): void;
+};
+
+export type FileState = {
+  path: string;
+  /** The tools are shown. */
+  annotating: boolean;
+  /** There are marks no file has. */
+  unsaved: boolean;
+  /** The marks are being written. */
+  busy: boolean;
+  /** The file is not in the vault any more. */
+  gone: boolean;
+  /** Where the note shows this picture, when it was opened from one. */
+  spot: Spot | null;
+  /** The pictures of that note, for the way to the next one. */
+  pictures: NotePicture[];
+  /** A page of a PDF to go to; a new object goes there again. */
+  go: { page: number } | null;
+};
+
+/** The place on the page at the middle of the top edge of the window: it stays there when the window changes. */
+export type Anchor = { page: number; down: number; across: number };
+
+export class OpenFile {
+  /** The same as long as the file is open, whatever its name becomes. */
+  readonly id: number;
+  state: FileState;
+  zoom = 1;
+  anchor: Anchor | null = null;
+  kind: FileKind | null = null;
+  work: Work | null = null;
+  /** The tab it was opened from, which closing it returns to. */
+  opener: string | null = null;
+  /** The size and time the file had when it was last looked at. */
+  stamp: string | null = null;
+  private pages = 0;
+
+  constructor(id: number, path: string) {
+    this.id = id;
+    this.state = { path, annotating: false, unsaved: false, busy: false, gone: false, spot: null, pictures: [], go: null };
+  }
+
+  set(change: Partial<FileState>): void {
+    if ((Object.keys(change) as (keyof FileState)[]).every((key) => this.state[key] === change[key])) return;
+    this.state = { ...this.state, ...change };
+    this.rest();
+    tell();
+  }
+
+  /** The person gave its marks up. */
+  discard(): void {
+    this.work?.release();
+    this.work = null;
+    this.set({ unsaved: false, annotating: false });
+  }
+
+  /** A page shows the file; call the result when it goes. */
+  attach(): () => void {
+    this.pages += 1;
+    return () => { this.pages -= 1; this.rest(); };
+  }
+
+  /** What was read for a page nobody looks at is let go, unless marks would go with it. */
+  private rest(): void {
+    if (this.pages || this.state.unsaved || this.state.busy) return;
+    this.work?.release();
+    this.work = null;
+  }
+}
+
+let files: OpenFile[] = [];
+let count = 0;
+let version = 0;
+const listeners = new Set<() => void>();
+function tell(): void {
+  version += 1;
+  for (const listener of [...listeners]) listener();
+}
+export const watchFiles = (listener: () => void): (() => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+/** Changes with every change of an open file. */
+export const filesVersion = (): number => version;
+
+// The one that came last to a name has it: a file moved onto the name of one that is gone.
+// Unsaved marks go before that: they must stay in sight.
+export const findFile = (path: string | undefined): OpenFile | undefined => {
+  const own = files.filter(({ state }) => state.path === path);
+  return own.find(({ state }) => state.unsaved) ?? own[own.length - 1];
+};
+
+/** The file at `path`, as open as it was. */
+export function openFile(path: string): OpenFile {
+  const found = findFile(path);
+  if (found) return found;
+  const file = new OpenFile(count += 1, path);
+  files.push(file);
+  return file;
+}
+
+export const unsavedFiles = (): OpenFile[] => files.filter(({ state }) => state.unsaved);
+export const isUnsaved = (path: string | undefined): boolean => Boolean(path && files.some(({ state }) => state.unsaved && state.path === path));
+
+const moveSpot = (spot: Spot | null, from: string, to: string): Spot | null => spot && (spot.from === from || spot.path === from)
+  ? { ...spot, from: spot.from === from ? to : spot.from, path: spot.path === from ? to : spot.path } : spot;
+
+/** A note or a file has another name now: what is open follows it. */
+export function fileMoved(from: string, to: string): void {
+  if (from === to) return;
+  for (const file of files) {
+    const { path, spot, pictures } = file.state;
+    file.work?.moved(from, to);
+    file.set({
+      path: path === from ? to : path, spot: moveSpot(spot, from, to),
+      pictures: pictures.some((one) => one.path === from || (one.path !== null && one.spot?.from === from))
+        ? pictures.map((one) => one.path === null ? one : { ...one, path: one.path === from ? to : one.path, spot: moveSpot(one.spot, from, to) }) : pictures,
+    });
+  }
+}
+
+/** Lets go of a file, its unsaved marks too. */
+export function forgetFile(file: OpenFile): void {
+  if (!files.includes(file)) return;
+  files = files.filter((one) => one !== file);
+  file.work?.release();
+  file.work = null;
+  tell();
+}
+
+/** Lets go of the files no tab has any more. One with unsaved marks stays, whatever became of its tab. */
+export function keepFiles(paths: ReadonlySet<string>): void {
+  for (const file of files) if (!file.state.unsaved && !file.state.busy && !paths.has(file.state.path)) forgetFile(file);
+}
+
+/** The vault closed. */
+export function forgetFiles(): void {
+  for (const file of files) forgetFile(file);
+}
+
+type Looker = {
+  fileInfo?: (path: string) => Promise<{ size: number; modified?: number | null }>;
+  readAttachment?: (path: string) => Promise<unknown>;
+};
+/** Looks whether the open files are still there and as they were. `changed` hears of one that is not. */
+export async function lookAtFiles(host: Looker, changed: (path: string) => void): Promise<void> {
+  await Promise.all(files.map(async (file) => {
+    const { path, busy } = file.state;
+    if (busy || /^https?:/i.test(path) || !host.fileInfo) return;
+    const { stamp } = file;
+    const info = await host.fileInfo(path).catch(() => null);
+    // Some hosts know nothing of a file they have not fetched yet; reading it fetches it.
+    const there = info !== null || await host.readAttachment?.(path).then(() => true, (error) => !/not_found|NotFound|No such file|is gone/i.test(`${(error as { code?: string } | null)?.code} ${(error as Error | null)?.message}`));
+    // Saved, renamed or looked at again meanwhile: this answer is about another moment.
+    if (file.state.path !== path || file.state.busy || file.stamp !== stamp) return;
+    file.set({ gone: there === false });
+    if (!info) return;
+    file.stamp = `${info.size} ${info.modified ?? ""}`;
+    if (stamp !== null && stamp !== file.stamp) changed(path);
+  }));
+}
+
+type Ask = (files: OpenFile[]) => Promise<boolean>;
+let ask: Ask | null = null;
+/** The app's question about unsaved marks. */
+export function askWith(question: Ask): () => void {
+  ask = question;
+  return () => { if (ask === question) ask = null; };
+}
+
+/** Whether the marks on `among` may go: they are saved, or the person gave them up. Nothing is asked when there are none. */
+export async function mayLeave(among: OpenFile[] = unsavedFiles()): Promise<boolean> {
+  const unsaved = among.filter(({ state }) => state.unsaved);
+  return unsaved.length === 0 || (ask !== null && ask(unsaved));
+}

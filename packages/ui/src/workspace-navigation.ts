@@ -52,3 +52,20 @@ export function activateTab(workspace: Workspace, tab: Tab): Workspace {
     active: tab.id,
   };
 }
+
+/** Another file takes the place of `from` in its tab, and in that tab's history. */
+export function replacePlace(workspace: Workspace, from: string, target: Tab): Workspace {
+  const old = workspace.tabs.find((tab) => tab.path === from && !tab.workbook);
+  if (!old) return workspace;
+  const { history: ignored, ...location } = target;
+  const id = workspace.tabs.some((tab) => tab !== old && tab.id === target.id) ? old.id : target.id;
+  const history = old.history && { ...old.history, entries: old.history.entries.map((entry, at) => at === old.history!.index ? location : entry) };
+  return { tabs: workspace.tabs.map((tab) => tab === old ? { ...location, id, history } : tab), active: workspace.active === old.id ? id : workspace.active };
+}
+
+/** The tab a file was opened from: the very one, or the one with the note its history names. */
+export function openerOf(tabs: readonly Tab[], tab: Tab, opener: string | null): Tab | undefined {
+  const before = historyTarget(tab, -1);
+  return tabs.find((other) => other !== tab && other.id === opener)
+    ?? (before?.path ? tabs.find((other) => other !== tab && other.path === before.path && !other.workbook) : undefined);
+}
