@@ -109,7 +109,7 @@ dialog.ai-dialog::backdrop { background: rgb(15 20 23 / 45%); }
 .ai-elsewhere pre, .ai-artifact-code { margin: 0; padding: var(--space-3); max-height: 220px; overflow: auto; border-radius: var(--radius-control); background: var(--color-surface-2); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai-find { display: flex; align-items: center; gap: var(--space-3); min-height: 38px; padding: 0 var(--space-4); border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); }
 .ai-find input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; color: var(--color-text); font: inherit; }
-.ai-find:focus-within { outline: 2px solid var(--color-accent-ink); outline-offset: 1px; }
+.ai-find:focus-within { border-color: var(--color-focus); }
 .ai-find .icon { width: 16px; height: 16px; color: var(--color-text-muted); }
 .ai-pick { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); min-height: 120px; }
 .ai-pick button { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3); width: 100%; min-height: var(--control-height); padding: var(--pad-item); border: 0; border-radius: 8px; background: none; box-shadow: none; color: var(--color-text); text-align: start; }

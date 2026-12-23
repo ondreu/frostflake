@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+// Walks the app with Tab, light and dark, and says where the keyboard's place
+// cannot be seen: no ring, a ring of another look, or one that is cut. After a
+// click there is no ring. FROSTFLAKE_TEST_DIST names the built web app.
+import { mkdir } from "node:fs/promises";
+import { browserType, Rig, serve } from "./block_editor_rig.mjs";
+
+const shots = process.env.SHOTS;
+if (shots) await mkdir(shots, { recursive: true });
+const { url, close } = await serve();
+const browser = await browserType("chromium").launch();
+const problems = new Set();
+const files = {
+  "Garden.md": "---\nstatus: open\ntags: [plants]\n---\n# Garden\n\nA [[Pond]] and a list.\n\n- [ ] Water the beans #task\n\n| a | b |\n| - | - |\n| 1 | 2 |\n",
+  "Pond.md": "# Pond\n\nSee [[Garden]].\n", "Folder/Deep.md": "# Deep\n",
+};
+// What the focused element shows; null is fine.
+const look = () => {
+  const at = document.activeElement;
+  if (!at || at === document.body) return { end: true };
+  const name = `${at.tagName.toLowerCase()}.${String(at.getAttribute("class") ?? "").split(" ")[0]} "${(at.getAttribute("aria-label") ?? at.textContent ?? "").trim().slice(0, 40)}"`;
+  const color = (value, on) => { const probe = document.createElement("i"); probe.style.color = value; on.append(probe); const read = getComputedStyle(probe).color; probe.remove(); return read; };
+  const box = at.getBoundingClientRect();
+  if (at.closest("td, th, [role=gridcell], .ProseMirror[contenteditable=true], svg, .canvas-frame")) return { name };
+  if (!box.width || !box.height) return { name, wrong: "focus on something that cannot be seen" };
+  if (!at.matches("button, a, input, select, textarea, summary, [role=separator]") && !at.innerText?.trim()) return { name, wrong: "a stop on something empty" };
+  const around = [at, at.parentElement, at.parentElement?.parentElement].filter(Boolean);
+  if (at.matches("textarea, select, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file])")) {
+    const marked = around.some((each) => { const style = getComputedStyle(each); return ["Top", "Bottom"].some((side) => parseFloat(style[`border${side}Width`]) > 0 && [color("var(--color-focus)", document.body), color("var(--color-accent-ink)", document.body), color("var(--hearth-ember)", at.parentElement)].includes(style[`border${side}Color`])); });
+    return { name, wrong: getComputedStyle(at).outlineStyle !== "none" ? "a ring round a field" : marked ? undefined : "a field without a marked border" };
+  }
+  if (at.matches("[role^=menuitem], [role=option]")) return { name, wrong: getComputedStyle(at).backgroundColor === "rgba(0, 0, 0, 0)" ? "a menu row that does not light up" : undefined };
+  const after = getComputedStyle(at, "::after");
+  const ring = around.map((each) => [each, getComputedStyle(each)]).find(([, style]) => style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0);
+  if (!ring) return { name, wrong: after.outlineStyle !== "none" || /grip/.test(at.className) ? undefined : "no ring" };
+  const [element, style] = ring;
+  if (style.outlineWidth !== "2px" || style.outlineColor !== color("var(--color-ring)", element.parentElement)) return { name, wrong: `another ring: ${style.outline}` };
+  // Cut by a box that clips, and not drawn inside?
+  const reach = 2 + parseFloat(style.outlineOffset), mine = element.getBoundingClientRect();
+  if (reach > 0) for (let up = element.parentElement; up && up !== document.body; up = up.parentElement) {
+    if (getComputedStyle(up).overflowX === "visible" && getComputedStyle(up).overflowY === "visible") continue;
+    const clip = up.getBoundingClientRect();
+    if (mine.left - reach < clip.left - 1 || mine.right + reach > clip.right + 1 || mine.top - reach < clip.top - 1 || mine.bottom + reach > clip.bottom + 1) return { name, wrong: "a cut ring" };
+    if (getComputedStyle(up).position === "fixed") break;
+  }
+  return { name };
+};
+const settle = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+async function walk(page, where, steps) {
+  const seen = new Set();
+  for (let step = 0; step < steps; step += 1) {
+    await page.keyboard.press("Tab");
+    await settle(page);
+    const { name, wrong } = await page.evaluate(look);
+    if (name) seen.add(name);
+    // Tab belongs to the note's text: the walk goes on in the panel beside it.
+    await page.evaluate(() => { if (document.activeElement?.closest(".ProseMirror")) document.querySelector(".ctx button, .ctx [tabindex]")?.focus(); });
+    if (!wrong) continue;
+    if (shots && !problems.has(`${where}: ${name}: ${wrong}`)) await page.screenshot({ path: `${shots}/${problems.size}.png` });
+    problems.add(`${where}: ${name}: ${wrong}`);
+  }
+  if (seen.size < 4) problems.add(`${where}: Tab reached only ${seen.size} controls`);
+  console.log(`${where}: ${seen.size} controls`);
+}
+try {
+  await Promise.all(["light", "dark"].map(async (theme) => {
+    const rig = await Rig.open(browser, url, files, { theme });
+    const { page } = rig;
+    await rig.note("Garden.md");
+    await page.evaluate(() => document.activeElement?.blur());
+    await walk(page, `${theme} note`, 90);
+    // A menu opened with the mouse lights its rows up once the arrows are used.
+    await page.locator('[data-explorer-note="Garden.md"]').click({ button: "right" });
+    for (const row of ["first", "second"]) {
+      await page.keyboard.press("ArrowDown");
+      await settle(page);
+      const { name, wrong } = await page.evaluate(look);
+      if (wrong || !await page.evaluate(() => document.activeElement.matches("[role=menuitem]"))) problems.add(`${theme} menu, ${row} arrow: ${name}: ${wrong ?? "not a row"}`);
+    }
+    await page.keyboard.press("Escape");
+    const settings = page.getByRole("button", { name: "Settings", exact: true }).first();
+    await settings.click();
+    const after = await page.evaluate(() => { const style = getComputedStyle(document.activeElement); return document.activeElement.matches("input, textarea, select") ? "none" : style.outlineStyle; });
+    if (after !== "none") problems.add(`${theme}: a ring after a click`);
+    await walk(page, `${theme} settings`, 60);
+    await page.keyboard.press("Escape");
+    for (const place of ["Tasks", "Graph"]) {
+      const button = page.getByRole("button", { name: new RegExp(`^${place}`) }).first();
+      await button.click();
+      await page.waitForTimeout(400);
+      await walk(page, `${theme} ${place}`, 45);
+    }
+    await page.context().close();
+  }));
+} finally { await browser.close(); close(); }
+for (const problem of problems) console.error(`FAIL ${problem}`);
+if (problems.size) process.exit(1);
+console.log("Focus rings: every control shows the keyboard's place.");
