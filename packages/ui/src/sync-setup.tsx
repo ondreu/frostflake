@@ -303,17 +303,34 @@ function JoinGroup({ host, suggested, onDone, onBack }: {
   const [working, setWorking] = useState(false);
   const [done, setDone] = useState(false);
 
+  const [round, setRound] = useState(0);
+
   const look = () => {
     setFound(null);
-    void host.findDevices().then((addresses) => {
-      setFound(addresses);
-      if (addresses.length === 1) setAddress(addresses[0]);
-    }, (error) => {
+    setMessage("");
+    setRound((count) => count + 1);
+  };
+  // Keeps looking until a device waits: the two are never opened at once.
+  const stop = typed || working || done;
+  useEffect(() => {
+    if (stop) return;
+    let live = true;
+    void (async () => {
+      while (live) {
+        const addresses = await host.findDevices();
+        if (!live) return;
+        setFound(addresses);
+        if (addresses.length === 1) setAddress(addresses[0]);
+        if (addresses.length) return;
+        await new Promise((next) => setTimeout(next, 1000));
+      }
+    })().catch((error) => {
+      if (!live) return;
       setFound([]);
       setMessage(errorMessage(error));
     });
-  };
-  useEffect(look, [host]);
+    return () => { live = false; };
+  }, [host, round, stop]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -342,7 +359,7 @@ function JoinGroup({ host, suggested, onDone, onBack }: {
         <legend>Your other device</legend>
         {found === null && <p className="instruction" role="status">Looking on the local network…</p>}
         {found && found.length === 0 && !typed && (
-          <p className="instruction" role="status">No device is waiting on this network yet.</p>
+          <p className="instruction" role="status">Still looking. On your other device, open Settings → Sync and choose Add a device. Both must be on the same network.</p>
         )}
         {found && found.length > 1 && !typed && found.map((option) => (
           <label key={option} className="sync-setup-choice">
