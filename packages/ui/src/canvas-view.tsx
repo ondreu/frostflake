@@ -25,7 +25,7 @@ import { isDrawingPath } from "./drawing-model";
 import {
   CanvasIcon, ColorSwatches, EdgeLabelField, LinkPicker, LivePicker, PathPicker, PRESETS, ToolButton, type ToolIcon,
 } from "./canvas-tools";
-import { CARDS, clipOf, copied, pasteChanges, readClip, wordsClip, type Clip } from "./canvas-clipboard";
+import { CARDS, clipOf, copied, pasteChanges, readClip, wholeClip, wordsClip, type Clip } from "./canvas-clipboard";
 import { PopMenu, pointBox, type PopItem } from "./pop-menu";
 import { cardHost, watchedHost } from "./canvas-card-host";
 import { writeCardText, type CardBase, type CardOutcome } from "./canvas-card-save";
@@ -634,6 +634,11 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
   /** Whether the board has the keys: nothing in a card or a field is being used. */
   const boardHas = (target: HTMLElement) => target.closest("button.canvas-tool, .canvas-swatch") !== null
     || !target.closest(`${CONTROLS}, .canvas-live, textarea, input, select, [contenteditable]`);
+  /** The second half of a cut, once the cards are safely on the clipboard. */
+  function cutAway(found: Clip) {
+    if (wholeClip(found)) removeSelection();
+    else onStatus(t("canvas.cutKept", "Copied. The original stays, because a group's background image cannot be pasted."));
+  }
   const onCopy = (event: ClipboardEvent<HTMLDivElement>, cut = false) => {
     if (!event.currentTarget.contains(event.target as HTMLElement) || !boardHas(event.target as HTMLElement)) return;
     const found = clip();
@@ -642,7 +647,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     event.clipboardData.setData("text/plain", words);
     event.clipboardData.setData(CARDS, data);
     event.preventDefault();
-    if (cut && canWrite) removeSelection();
+    if (cut && canWrite) cutAway(found);
   };
   const onPaste = (event: ClipboardEvent<HTMLDivElement>) => {
     if (!canWrite || !event.currentTarget.contains(event.target as HTMLElement) || !boardHas(event.target as HTMLElement)) return;
@@ -658,8 +663,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     if (!found) return;
     const { words } = copied(found);
     const refused = () => onStatus(t("canvas.clipboardRefused", "The clipboard is not available."));
-    if (navigator.clipboard) navigator.clipboard.writeText(words).catch(refused); else refused();
-    if (cut) removeSelection();
+    if (!navigator.clipboard) { refused(); return; }
+    navigator.clipboard.writeText(words).then(() => { if (cut) cutAway(found); }, refused);
   }
   function menuPaste(at: Point) {
     const refused = () => onStatus(t("canvas.clipboardRefused", "The clipboard is not available."));

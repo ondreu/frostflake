@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CanvasEdge, CanvasNode } from "../src/canvas.ts";
-import { clipOf, copied, pasteChanges, readClip, wordsClip } from "../src/canvas-clipboard.ts";
+import { clipOf, copied, pasteChanges, readClip, wholeClip, wordsClip } from "../src/canvas-clipboard.ts";
 
 const place = { width: 100, height: 60 };
 const nodes: CanvasNode[] = [
@@ -20,6 +20,13 @@ test("a copied group takes what stands in it, and the connections between copied
   assert.deepEqual(clip.nodes.map((node) => node.id), ["g", "a", "b"]);
   assert.deepEqual(clip.edges.map((edge) => edge.id), ["e"]);
   assert.equal(clipOf({ nodes, edges }, []), null);
+});
+
+test("a group with a background image is not cut, for a paste has no place for it", () => {
+  assert.equal(wholeClip(clipOf({ nodes, edges }, ["g"])!), true);
+  const pictured = nodes.map((node) => node.id === "g" ? { ...node, background: "Map.png" } as CanvasNode : node);
+  assert.equal(wholeClip(clipOf({ nodes: pictured, edges }, ["g"])!), false);
+  assert.equal(wholeClip(clipOf({ nodes: pictured, edges }, ["a"])!), true);
 });
 
 test("a paste adds the cards under new ids, in their places to one another, with their connections", () => {

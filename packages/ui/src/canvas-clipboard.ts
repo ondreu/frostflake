@@ -22,6 +22,9 @@ export function clipOf(canvas: Pick<Canvas, "nodes" | "edges">, ids: string[]): 
   return nodes.length ? { nodes, edges: canvas.edges.filter((edge) => taken.has(edge.fromNode) && taken.has(edge.toNode)) } : null;
 }
 
+/** Whether a paste gives back all of the clip; a group's background image is not carried, so such cards are copied, never cut. */
+export const wholeClip = (clip: Clip) => !clip.nodes.some((node) => node.type === "group" && node.background);
+
 const wordsOf = (node: CanvasNode) => node.type === "text" ? node.text.replace(/\n+$/, "")
   : node.type === "file" ? `[[${node.file.replace(/\.md$/i, "")}${node.subpath ?? ""}]]`
     : node.type === "link" ? node.url : node.label ?? "";

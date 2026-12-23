@@ -239,6 +239,25 @@ async function canvasDesktop() {
     await page.keyboard.press("Control+z");
     await until(page, "Board.canvas", (now) => now === was, "one Undo to the exact bytes");
   });
+  await check("Cut from the menu keeps the card when the clipboard refuses, and takes it when it does not", async () => {
+    const was = await read(page, "Board.canvas");
+    const cut = async () => {
+      const box = await at(page, "b").boundingBox();
+      await page.mouse.click(box.x + box.width * 0.25, box.y + box.height * 0.75, { button: "right" });
+      await page.getByRole("menu", { name: "Canvas menu" }).getByText("Cut", { exact: true }).click();
+    };
+    await page.evaluate(() => { Object.defineProperty(navigator.clipboard, "writeText", { configurable: true, value: async () => { throw new Error("refused"); } }); });
+    await cut();
+    await page.getByText("The clipboard is not available.").first().waitFor({ timeout: 3000 });
+    await page.waitForTimeout(500);
+    assert.equal(await read(page, "Board.canvas"), was, "the card is still there");
+    await page.evaluate(() => { delete navigator.clipboard.writeText; });
+    await cut();
+    await until(page, "Board.canvas", (now) => !JSON.parse(now).nodes.some((node) => node.id === "b"), "the cut");
+    await page.locator(".canvas-frame").focus();
+    await page.keyboard.press("Control+z");
+    await until(page, "Board.canvas", (now) => now === was, "Undo to the exact bytes");
+  });
   await check("words from elsewhere become a card", async () => {
     const was = await read(page, "Board.canvas");
     await page.evaluate(() => navigator.clipboard.writeText("Buy crampons"));
