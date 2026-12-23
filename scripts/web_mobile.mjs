@@ -320,6 +320,8 @@ try {
   await handle.click();
   assert.equal(await toolbar.getAttribute("data-state"), "compact");
   const swipe = async (dy) => {
+    // The toolbar slides between its states; a finger meets it where it has come to rest.
+    await toolbar.evaluate((node) => Promise.allSettled(node.getAnimations().map((animation) => animation.finished)));
     const box = await toolbar.boundingBox();
     const x = box.x + 40;
     const y = box.y + box.height / 2;
