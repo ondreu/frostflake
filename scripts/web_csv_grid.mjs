@@ -119,6 +119,7 @@ await check("typing shows in the cell and in the bar, and there is no Edit butto
   await shot("typing-desktop");
   await page.keyboard.press("ArrowRight");
   await saved(page, lines(start[0], start[1], "Fan2,3,4,=B3*C3", start[3]));
+  await page.locator("p.status", { hasText: /^Saved\.$/ }).first().waitFor({ state: "attached" });
   assert.equal(await page.getByLabel("Cell reference").textContent(), "B3", "an arrow ends typing and moves on");
   await page.keyboard.press("F2");
   await page.keyboard.press("ArrowLeft");
@@ -338,6 +339,13 @@ async function typedInGrid(page) {
     assert.equal((await cell(page, "B2").innerText()).trim(), "99");
   });
 }
+await check("the larger editor takes over what is being typed", desktop, notePath, note, async (page) => {
+  await typedInGrid(page);
+  await page.locator(".grid-popout-open").click();
+  assert.equal(await page.locator(".grid-popout textarea").inputValue(), "77");
+  await page.getByRole("button", { name: "Save cell" }).click();
+  await saved(page, note.replace("**Pump**,2", "**Pump**,77"), notePath);
+});
 for (const [what, path, text] of [["the Grid of a note", notePath, note], ["a CSV file", file, lines(...start)]]) {
   await check(`in the larger editor a cell changed elsewhere is not overwritten: ${what}`, desktop, path, text, async (page) => {
     if (path === notePath) await typedInGrid(page).then(() => page.keyboard.press("Escape"));

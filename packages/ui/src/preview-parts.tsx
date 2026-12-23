@@ -982,7 +982,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onPlanEdit, e
             <tbody>
               {[...rows.slice(1), ...coming].map((row, r) => (
                 <tr key={r}>
-                  {row.map((cell, i) => tableCell(unit, r + 1, i, cell, head.length, align[i], withHandles && i === 0 ? handle("row", r + 1) : undefined))}
+                  {row.map((cell, i) => tableCell(unit, r + 1, i, cell, head.length, align[i], withHandles && i === 0 && r + 1 < rows.length ? handle("row", r + 1) : undefined))}
                 </tr>
               ))}
             </tbody>

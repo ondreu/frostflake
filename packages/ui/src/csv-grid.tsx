@@ -25,7 +25,8 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
 }) {
   const [editing, setEditing] = useState(false);
   const [suggestions, setSuggestions] = useState({ paths: [] as string[], tags: [] as string[] });
-  const { rows, computed, problem, unsaved, writer } = useCsvSheet({ host, note, blockIndex, onNote, open: editing });
+  const saved = (next: Snapshot, index?: number) => { onNote(next, index); onStatus?.(t("editor.saved", "Saved.")); };
+  const { rows, computed, problem, unsaved, writer } = useCsvSheet({ host, note, blockIndex, onNote: saved, open: editing });
   const inline = useCellMarkdown(host, rows);
   const parts = useCellParts(host, note.path, openPath);
   const [mark] = useState(() => new EditMark<CellMark>());

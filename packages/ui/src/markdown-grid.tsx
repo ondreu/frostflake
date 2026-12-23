@@ -99,7 +99,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   const [placing, setPlacing] = useState<Placing | null>(null);
   /** Where a dragged block or fill would land. */
   const [goal, setGoal] = useState<GridRange | null>(null);
-  const [lineGoal, setLineGoal] = useState<{ kind: "columns" | "rows"; to: number } | null>(null);
+  const [lineGoal, setLineGoal] = useState<{ kind: "columns" | "rows"; to: number; edge: "before" | "after" } | null>(null);
   const [replacing, setReplacing] = useState<{ count: number; run: () => void } | null>(null);
   const [menu, setMenu] = useState<{ at: MenuPoint; row?: number; column?: number } | null>(null);
   const [columnWidths, setColumnWidths] = useState<Record<number, number>>({});
@@ -490,9 +490,13 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
 
   function openPopout(at: GridPosition) {
     if (!canWrite) return;
+    // What is being typed in the cell moves along.
+    const typed = draftNow.current;
+    const here = typed?.at.row === at.row && typed.at.column === at.column;
+    if (typed && !here) commitDraft();
     setDraft(null);
     onEditing?.(true);
-    setPopout({ at, draft: fromStored(rows[at.row]?.[at.column] ?? "") });
+    setPopout({ at, draft: here ? typed.value : fromStored(rows[at.row]?.[at.column] ?? "") });
   }
   function closePopout() {
     setPopout(null);
@@ -790,9 +794,14 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     if (on.kind === "all") { selectWhole("all"); return; }
     const { kind, index } = on;
     if (!event.shiftKey && !add && canReorder(kind, index)) {
-      follow(event, (to) => setLineGoal({ kind, to: kind === "columns" ? to.column : to.row }), (to) => {
+      const landing = (to: GridPosition) => kind === "columns" ? Math.min(width - 1, to.column) : Math.max(1, Math.min(rows.length - 1, to.row));
+      // It takes the place of the line under the pointer: the mark stands on the side where it lands.
+      follow(event, (to) => {
+        const goal = landing(to);
+        setLineGoal(goal === index ? null : { kind, to: goal, edge: goal > index ? "after" : "before" });
+      }, (to) => {
         if (!to || !plan) return;
-        const goal = kind === "columns" ? Math.min(width - 1, to.column) : Math.max(1, Math.min(rows.length - 1, to.row));
+        const goal = landing(to);
         if (goal === index) return;
         restructure({ op: kind === "columns" ? "move_column" : "move_row", from: index, to: goal });
         selectWhole(kind, goal);
@@ -1505,7 +1514,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
           data-selected={selection.kind === "all" ? "" : undefined} />
           {Array.from({ length: shape.columns }, (_, index) => <th key={index} className="sheet-letter" scope="col" data-column-header={index}
             data-selected={ranges.some((range) => index >= range.left && index <= range.right) ? "" : undefined}
-            data-line-goal={lineGoal?.kind === "columns" && lineGoal.to === index ? "" : undefined}
+            data-drop={lineGoal?.kind === "columns" && lineGoal.to === index ? `column-${lineGoal.edge}` : undefined}
             data-frozen-column={index < frozenColumns ? "" : undefined} data-frozen-last={index === frozenColumns - 1 ? "" : undefined}
             style={index < frozenColumns ? { insetInlineStart: `var(--frozen-${index})` } : undefined}>{columnName(index)}
             <span className="grid-column-resizer" role="separator" tabIndex={0} aria-orientation="vertical"
@@ -1549,7 +1558,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
               look={look(index)} render={render} editor={draft?.at.row === index ? editor ?? undefined : undefined} frozenColumns={frozenColumns}
               top={stays ? frozenTops[index] ?? HEAD_HEIGHT : undefined} menuButton={index === 0 ? menuButton : undefined}
               lastFrozen={stays && index > 0 && index === frozenRows.current - 1}
-              lineGoal={lineGoal?.kind === "rows" && lineGoal.to === index}
+              lineGoal={lineGoal?.kind === "rows" && lineGoal.to === index ? lineGoal.edge : undefined}
               selectedRow={ranges.some((range) => index >= range.top && index <= range.bottom)} />;
           })}
         </tbody>

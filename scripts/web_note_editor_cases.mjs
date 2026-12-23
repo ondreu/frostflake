@@ -434,11 +434,14 @@ drag.push({
     await row(1).waitFor();
     // Row 0 holds the names; it stays first wherever a row is dropped.
     let at = await box(row(2));
+    // As in Excel: a click selects the row, dragging it again moves it.
+    await row(1).click();
     await carry(r, row(1), at.x + at.width / 2, at.y + at.height * 0.75);
     assert.ok(Math.abs(await tableLine(r, ".sheet-grid", "row") - (at.y + at.height)) < 3, "the line is under the row");
     await release(r);
     await r.saved("Intro.\n\n| A | B | C |\n| --- | --- | --- |\n| 2 | b2 | c2 |\n| 1 | b1 | c1 |\n| 3 | b3 | c3 |\n");
     at = await box(column(2));
+    await column(0).click();
     await carry(r, column(0), at.x + at.width * 0.75, at.y + at.height / 2);
     assert.ok(Math.abs(await tableLine(r, ".sheet-grid", "column") - (at.x + at.width)) < 3, "the line is after the last column");
     await release(r);

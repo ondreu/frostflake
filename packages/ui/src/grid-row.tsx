@@ -36,7 +36,8 @@ type Props = {
   /** The last row that stays, with a line under it. */
   lastFrozen?: boolean;
   /** A dragged row would land here. */
-  lineGoal?: boolean;
+  /** The side of this row on which a dragged one would land. */
+  lineGoal?: "before" | "after";
 };
 
 const within = (pairs: [number, number][] | undefined, column: number) => pairs?.some(([from, to]) => column >= from && column <= to) ?? false;
@@ -48,7 +49,7 @@ function edges(box: RowLook["block"], column: number): string | undefined {
 export const GridRow = memo(function GridRow({ row, cells, values, columns, look, render, editor, frozenColumns, top, menuButton, selectedRow, lastFrozen: lastRow, lineGoal }: Props) {
   const marks = look ? JSON.parse(look) as RowLook : {};
   const lastFrozen = (column: number) => column === frozenColumns - 1 ? "" : undefined;
-  return <tr className={row === 0 ? "sheet-head" : undefined} data-frozen={top === undefined ? undefined : ""} data-last-frozen={lastRow ? "" : undefined} data-line-goal={lineGoal ? "" : undefined}
+  return <tr className={row === 0 ? "sheet-head" : undefined} data-frozen={top === undefined ? undefined : ""} data-last-frozen={lastRow ? "" : undefined} data-drop={lineGoal && `row-${lineGoal}`}
     style={top === undefined ? undefined : { "--frozen-top": `${top}px` } as CSSProperties}>
     <th className="sheet-number" scope="row" data-row-header={row} data-selected={selectedRow ? "" : undefined}>{row + 1}</th>
     {Array.from({ length: columns }, (_, column) => {
