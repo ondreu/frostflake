@@ -3,6 +3,8 @@
    missing or cut. Table cells are left out: their frame says what is selected. */
 :root { --color-ring: var(--color-focus); }
 :focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
+/* Two buttons that touch: the ring lies over the neighbour. */
+.new-object-split > :focus-visible { position: relative; z-index: 1; }
 .swatch:has(:focus-visible) { outline: 2px solid var(--color-ring); outline-offset: 2px; }
 
 /* After the mouse or a finger there is no ring, wherever the focus goes. */
