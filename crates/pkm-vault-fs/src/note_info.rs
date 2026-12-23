@@ -187,6 +187,25 @@ pub struct BrokenLinkPage {
 }
 
 impl Vault {
+    /// Refuses a folder that holds nothing because it is not there or may
+    /// not be read.
+    pub(crate) fn require_folder(&self, folder: &str) -> Result<(), VaultError> {
+        if !self.can_read_path(folder) {
+            return Err(VaultError::OutOfScope);
+        }
+        if !self
+            .root
+            .symlink_metadata(folder)
+            .is_ok_and(|metadata| metadata.is_dir())
+        {
+            return Err(VaultError::Attachment {
+                code: "folder_not_found",
+                message: format!("the folder {folder:?} does not exist"),
+            });
+        }
+        Ok(())
+    }
+
     /// The links and canvas cards under `folder` (the whole vault without
     /// one) that name no file this client can read, by note path and
     /// position, `limit` to a page. Targets resolve as Obsidian resolves
@@ -212,19 +231,7 @@ impl Vault {
             format!("{folder}/")
         };
         if !prefix.is_empty() && !files.iter().any(|path| path.starts_with(&prefix)) {
-            if !self.can_read_path(folder) {
-                return Err(VaultError::OutOfScope);
-            }
-            if !self
-                .root
-                .symlink_metadata(folder)
-                .is_ok_and(|metadata| metadata.is_dir())
-            {
-                return Err(VaultError::Attachment {
-                    code: "folder_not_found",
-                    message: format!("the folder {folder:?} does not exist"),
-                });
-            }
+            self.require_folder(folder)?;
         }
         let finder = BrokenLinks::new(&files);
         let mut links = Vec::new();

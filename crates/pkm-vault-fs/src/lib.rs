@@ -32,6 +32,7 @@ mod comments;
 mod conflicts;
 mod conventions;
 mod daily;
+mod dated;
 mod digest;
 mod durable;
 mod edit_sessions;
@@ -109,6 +110,7 @@ pub use canvases::{CardReceipt, is_canvas_path};
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
+pub use dated::{DateQuery, DateSource, DatedNote, DatedPage};
 pub use digest::{
     BatchExplanation, ChangeEntry, ChangeKind, ChangePage, CompleteTaskReceipt, EditTaskRequest,
     ExplainedItem, ExtractPlan, ExtractProblem, LinkSuggestion, MAX_CHANGE_LIMIT, MAX_REVIEW_TASKS,

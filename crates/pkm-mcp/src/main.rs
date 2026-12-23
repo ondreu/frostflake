@@ -25,7 +25,7 @@ use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus, confi
 use pkm_vault_fs::folders::FolderAction;
 use pkm_vault_fs::{
     Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
-    DenseState, FileAuditLog, FolderScope, HistorySource, IndexStatus, ListKind, LocalHistory,
+    DateQuery, DenseState, FileAuditLog, FolderScope, HistorySource, IndexStatus, ListKind, LocalHistory,
     MoveDoneRequest, NoteMetadata, NoteRange, ObjectCreate, PreviewOutcome, PropertyFilter, SearchCriteria, SearchMode, TaskQuery,
     TaskStateFilter, Vault, VaultError, merge_versions,
 };
@@ -1924,6 +1924,22 @@ struct MoveNote {
     /// Why you make this change, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
     reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SearchByDate {
+    /// The first day, YYYY-MM-DD, included. Give from, to, or both.
+    from: Option<String>,
+    /// The last day, YYYY-MM-DD, included.
+    to: Option<String>,
+    /// Only notes under this folder.
+    folder: Option<String>,
+    /// The frontmatter property that names a note's day (default date).
+    property: Option<String>,
+    /// next_cursor of the previous page.
+    cursor: Option<String>,
+    /// Notes per page (default 50, at most 200).
+    limit: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -5365,6 +5381,33 @@ impl Server {
         } else {
             self.written(result)
         }
+    }
+
+    #[tool(
+        description = "Find notes by the day they are about, not the day the file changed (use search's updated_from for that). A note's day is the value of its date property (or the property you name), else its day as a daily note under the vault's daily settings and rules, else a YYYY-MM-DD in its file name; notes with none are not listed. Give from and to (YYYY-MM-DD, both included; one is enough). Returns path, date and date_from (property, daily_note or file_name) by day then path, a page at a time (limit 50 by default, at most 200; pass next_cursor to continue) with total. Read-only; only notes in this client's read scope appear.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn search_by_date(
+        &self,
+        Parameters(input): Parameters<SearchByDate>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.notes_by_date(
+                &agent_daily(&vault),
+                DateQuery {
+                    from: input.from.as_deref(),
+                    to: input.to.as_deref(),
+                    folder: input.folder.as_deref(),
+                    property: input.property.as_deref(),
+                    cursor: input.cursor.as_deref(),
+                    limit: input.limit.unwrap_or(50).clamp(1, 200),
+                },
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Date search task failed", None))?;
+        vault_result(result)
     }
 
     #[tool(

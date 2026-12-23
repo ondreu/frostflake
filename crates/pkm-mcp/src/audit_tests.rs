@@ -861,3 +861,99 @@ async fn move_done_tasks_moves_only_finished_work() {
     assert_eq!(fixture.read("Notes/Third.md"), other);
     assert_eq!(fixture.read("Archive/2026/Splněno.md"), other);
 }
+
+#[tokio::test]
+async fn search_by_date_uses_the_property_then_the_daily_note_then_the_name() {
+    let fixture = Fixture::new(&[
+        (
+            "Meetings/Kickoff.md",
+            "---\r\nDate: 2026-03-05T10:00:00\r\n---\r\n",
+        ),
+        (
+            "Meetings/2026-03-01 wrong name.md",
+            "---\ndate: 2026-03-07\n---\n",
+        ),
+        ("Daily/2026-03-06.md", "day\n"),
+        ("Notes/Report 2026-03-08 v2.md", "r\n"),
+        ("Notes/Invoice 12026-03-081.md", "no\n"),
+        ("Notes/Feb.md", "---\ndate: 2026-02-30\n---\n"),
+        ("Notes/Seen.md", "---\nseen: 2026-03-05\n---\n"),
+    ]);
+    let mut client = fixture.client(false).await;
+    let found = client
+        .ok(
+            "search_by_date",
+            json!({"from": "2026-03-05", "to": "2026-03-08"}),
+        )
+        .await;
+    let notes: Vec<(&str, &str, &str)> = found["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|note| {
+            (
+                note["date"].as_str().unwrap(),
+                note["path"].as_str().unwrap(),
+                note["date_from"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            ("2026-03-05", "Meetings/Kickoff.md", "property"),
+            ("2026-03-06", "Daily/2026-03-06.md", "daily_note"),
+            (
+                "2026-03-07",
+                "Meetings/2026-03-01 wrong name.md",
+                "property"
+            ),
+            ("2026-03-08", "Notes/Report 2026-03-08 v2.md", "file_name"),
+        ]
+    );
+    assert_eq!(found["total"], 4);
+
+    let first = client
+        .ok("search_by_date", json!({"from": "2026-03-01", "limit": 3}))
+        .await;
+    let second = client
+        .ok(
+            "search_by_date",
+            json!({"from": "2026-03-01", "limit": 3, "cursor": first["next_cursor"]}),
+        )
+        .await;
+    assert_eq!(second["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(second["notes"][0]["date"], "2026-03-08");
+    assert!(second["next_cursor"].is_null());
+
+    let named = client
+        .ok(
+            "search_by_date",
+            json!({"from": "2026-03-05", "to": "2026-03-05", "property": "seen",
+                   "folder": "Notes"}),
+        )
+        .await;
+    assert_eq!(named["notes"][0]["path"], "Notes/Seen.md");
+
+    for (arguments, code, name) in [
+        (json!({}), "invalid_request", "from"),
+        (json!({"from": "March"}), "invalid_date", "March"),
+        (
+            json!({"from": "2026-03-09", "to": "2026-03-01"}),
+            "invalid_request",
+            "2026-03-09",
+        ),
+        (
+            json!({"from": "2026-03-01", "folder": "Nope"}),
+            "folder_not_found",
+            "Nope",
+        ),
+    ] {
+        assert_eq!(
+            client
+                .refused_naming("search_by_date", arguments, &[name])
+                .await,
+            code
+        );
+    }
+}
