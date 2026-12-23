@@ -608,7 +608,46 @@ pub fn detect(gathered: &Gathered<'_>) -> Detection {
         }
     }
 
-    let verdicts = evidence.iter().map(|found| decide(found)).collect();
+    let mut verdicts: Vec<Verdict> = evidence.iter().map(|found| decide(found)).collect();
+    // Notes that share a folder and its properties are one type: the folder
+    // says so for all of them, so a stronger sign may name the whole group
+    // instead of splitting it.
+    for (path, key) in &own.folders {
+        let mut members: Vec<usize> = Vec::new();
+        for (at, note) in notes.iter().enumerate() {
+            if !matches!(note.role, Role::Note | Role::Index)
+                || note.day.is_some()
+                || matches!(verdicts[at], Verdict::Plain)
+            {
+                continue;
+            }
+            if folder_kind(&note.path, &own).is_some_and(|(_, home, _)| home == *path) {
+                members.push(at);
+            }
+        }
+        if members.len() < 2 {
+            continue;
+        }
+        let mut sums: BTreeMap<String, u32> = BTreeMap::new();
+        for &at in &members {
+            for (kind, total) in totals(&evidence[at]) {
+                if kind != "note" {
+                    *sums.entry(kind.to_owned()).or_default() += total;
+                }
+            }
+        }
+        let mut chosen = key.clone();
+        let mut best = sums.get(&chosen).copied().unwrap_or(0);
+        for (kind, sum) in &sums {
+            if *sum > best {
+                chosen = kind.clone();
+                best = *sum;
+            }
+        }
+        for at in members {
+            verdicts[at] = Verdict::Sure(chosen.clone());
+        }
+    }
     Detection {
         verdicts,
         evidence,
@@ -617,7 +656,7 @@ pub fn detect(gathered: &Gathered<'_>) -> Detection {
     }
 }
 
-fn decide(evidence: &[Evidence]) -> Verdict {
+fn totals(evidence: &[Evidence]) -> BTreeMap<&str, u32> {
     // One sort of hint counts once per kind, however often it is repeated.
     let mut best: BTreeMap<(&str, ReasonKind), u32> = BTreeMap::new();
     for found in evidence {
@@ -628,7 +667,11 @@ fn decide(evidence: &[Evidence]) -> Verdict {
     for ((key, _), weight) in best {
         *totals.entry(key).or_default() += weight;
     }
-    let mut order: Vec<(&str, u32)> = totals.into_iter().collect();
+    totals
+}
+
+fn decide(evidence: &[Evidence]) -> Verdict {
+    let mut order: Vec<(&str, u32)> = totals(evidence).into_iter().collect();
     order.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
     let Some(&(first, top)) = order.first().filter(|(_, top)| *top >= UNSURE) else {
         return Verdict::Plain;
