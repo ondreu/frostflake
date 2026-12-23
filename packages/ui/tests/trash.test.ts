@@ -53,7 +53,7 @@ test("obsidian trashOption reads local/system/undeclared", () => {
   assert.equal(obsidianTrashOption(null), "undeclared");
 });
 
-test("raw entries keep movable files, newest first", () => {
+test("raw entries hold every trashed file, a picture too, newest first", () => {
   const modified = new Map<string, number | null>([
     [".trash/A/Old.md", 10],
     [".trash/A/New.md", 20],
@@ -62,5 +62,5 @@ test("raw entries keep movable files, newest first", () => {
     [".trash/A/Old.md", ".trash/A/New.md", ".trash/A/pic.png", ".trash/A/.hidden.md", "A/Note.md"],
     modified,
   );
-  assert.deepEqual(entries.map((e) => e.name), ["New.md", "Old.md"]);
+  assert.deepEqual(entries.map((e) => e.name), ["New.md", "Old.md", "pic.png"]);
 });

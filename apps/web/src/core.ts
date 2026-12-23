@@ -271,7 +271,8 @@ export type Core = {
    * Throws `{message}`.
    */
   planMoveLinks(notes: { path: string; source: string }[], files: string[], from: string, to: string): LinkPlan;
-  planFolderLinks(notes: { path: string; source: string }[], paths: string[], from: string, to: string): LinkPlan;
+  /** `from` is a folder, or a file that is no note; canvases bring the cards that show what moves. */
+  planFolderLinks(notes: { path: string; source: string }[], paths: string[], from: string, to: string, canvases?: { path: string; source: string }[]): LinkPlan;
   validFolderPath(path: string): boolean;
   /**
    * The inbound links deleting `deleted` would break, planned by the
@@ -1180,8 +1181,8 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       if (status !== 0) throw { message: "The move links could not be planned." };
       return output as LinkPlan;
     },
-    planFolderLinks(notes, paths, from, to) {
-      const request = new TextEncoder().encode(JSON.stringify({ notes, paths, from, to }));
+    planFolderLinks(notes, paths, from, to, canvases = []) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes, canvases, paths, from, to }));
       const status = withInputs([request], ([ptr, len]) => wasm.pkm_plan_folder_links(ptr, len));
       if (status !== 0) throw new Error("The folder links could not be planned.");
       return JSON.parse(new TextDecoder().decode(result())) as LinkPlan;

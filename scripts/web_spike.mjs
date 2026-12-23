@@ -232,6 +232,14 @@ async function openPage(context, url, kind) {
     page.errors.push(new Error(`Unexpected dialog: ${dialog.message()}`));
     void dialog.dismiss();
   });
+  // The properties stand in the side panel for who chose it. The default, under
+  // the title, is what web_everyday_probe.mjs drives.
+  await page.addInitScript(() => {
+    if (window === window.top && !localStorage.getItem("pkm-properties-below")) {
+      localStorage.setItem("pkm-properties-below", "1");
+      localStorage.setItem("pkm-settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("pkm-settings") ?? "{}"), propertyPlacement: "side" }));
+    }
+  });
   await page.goto(`${url}?store=${kind}`);
   await page.waitForFunction(() => window.pkmSpike);
   const state = await page.evaluate(() => ({
@@ -722,8 +730,11 @@ async function pendingTypedDuringSave(page) {
 }
 
 async function importFixture(page) {
-  await page.getByRole("button", { name: "Import synthetic fixture" }).click();
-  await page.getByText("Imported the synthetic fixture.").waitFor();
+  await page.evaluate(async (files) => {
+    for (const [path, text] of Object.entries(files)) await window.pkmSpike.store.put(path, new TextEncoder().encode(text));
+  }, fixture);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
 }
 
 // Selects text in the Markdown field and reports the selection to the editor.
@@ -3842,12 +3853,14 @@ async function objects(kind, url) {
     assert.deepEqual(page.errors, []);
     await context.close();
 
-    // A vault with no definitions: no New object button, and the first type
+    // A vault with no definitions: New offers files but no object, and the first type
     // is defined the same way (name + plural derive everything else).
     const fresh = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const bare = await openPage(fresh, url, kind);
     assert.deepEqual(Object.keys(await exportStore(bare)), []);
-    assert.equal(await bare.getByRole("button", { name: "Choose what to create", exact: true }).count(), 0);
+    await bare.getByRole("button", { name: "Choose what to create", exact: true }).click();
+    assert.deepEqual(await bare.getByRole("menuitem").allInnerTexts().then((names) => names.filter((name) => /book|object/i.test(name))), [], "no object without a type");
+    await bare.keyboard.press("Escape");
     await bare.getByRole("button", { name: "Settings" }).click();
     const bareSettings = bare.getByRole("region", { name: "Settings" });
     await bareSettings.getByRole("button", { name: "Objects", exact: true }).click();

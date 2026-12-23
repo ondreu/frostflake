@@ -164,10 +164,10 @@ export function MediaFrame({ name, width, buttons, items, children }: {
     return clampWidth(room.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
   };
   const sizes: PopItem[] = resize ? [
-    { id: "small", label: t("embed.small", "Small"), run: () => save(SMALL) },
-    { id: "medium", label: t("embed.medium", "Medium"), run: () => save(MEDIUM) },
-    { id: "full", label: t("embed.full", "Full width"), run: () => save(full()) },
-    { id: "original", label: t("embed.original", "Original size"), run: () => save(null) },
+    { id: "small", icon: "minus", label: t("embed.small", "Small"), run: () => save(SMALL) },
+    { id: "medium", icon: "square", label: t("embed.medium", "Medium"), run: () => save(MEDIUM) },
+    { id: "full", icon: "resize", label: t("embed.full", "Full width"), run: () => save(full()) },
+    { id: "original", icon: "image", label: t("embed.original", "Original size"), run: () => save(null) },
     "-",
   ] : [];
   return <span ref={box} className="media-resize" data-small={small ? "" : undefined} data-resizing={busy ? "" : undefined}

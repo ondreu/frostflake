@@ -27,7 +27,7 @@ test("R12 finding 2: long labels ellipsize and shortcuts stay right-aligned insi
   assert.match(button, /min-width:\s*0/, "entry buttons must be allowed to shrink below their text");
   const label = rule(".app-context-menu .menu-entry-label");
   assert.match(label, /min-width:\s*0/, "the label row must be allowed to shrink");
-  const text = rule(".app-context-menu .menu-entry-label > span:first-child");
+  const text = rule(".app-context-menu .menu-words");
   assert.match(text, /text-overflow:\s*ellipsis/, "a long label ellipsizes instead of stretching the box");
   assert.match(text, /white-space:\s*nowrap/, "the ellipsis needs a single line");
   const shortcut = rule(".app-context-menu .menu-shortcut");

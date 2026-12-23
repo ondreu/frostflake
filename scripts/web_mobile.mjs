@@ -75,10 +75,11 @@ async function waitForBytes(page, path, wanted) {
 }
 
 async function importFixture(page) {
-  const explorer = dockExplorer(page);
-  if (await explorer.count()) await explorer.click();
-  await page.getByRole("button", { name: "Import synthetic fixture" }).click();
-  await page.getByText("Imported the synthetic fixture.").waitFor();
+  await page.evaluate(async (files) => {
+    for (const [path, text] of Object.entries(files)) await window.pkmSpike.store.put(path, new TextEncoder().encode(text));
+  }, fixture);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
 }
 
 function dockExplorer(page) {

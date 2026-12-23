@@ -1248,11 +1248,11 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     const line = { row: on.row !== undefined && on.row < rows.length ? on.row : undefined,
       column: on.column !== undefined && on.column < width ? on.column : undefined };
     return [
-      { id: "cut", label: t("grid.cut", "Cut"), disabled: !canWrite, run: () => runClipboard("cut") },
-      { id: "copy", label: t("grid.copyShort", "Copy"), run: () => runClipboard("copy") },
-      { id: "paste", label: t("grid.pasteShort", "Paste"), disabled: !canWrite, run: () => runClipboard("paste") },
-      { id: "fill", label: t("grid.touchFillDown", "Fill down"), disabled: !canWrite, run: fillDown },
-      { id: "clear", label: t("grid.clearCells", "Clear cells"), disabled: !canWrite, run: clearSelected },
+      { id: "cut", icon: "cut", label: t("grid.cut", "Cut"), disabled: !canWrite, run: () => runClipboard("cut") },
+      { id: "copy", icon: "copy", label: t("grid.copyShort", "Copy"), run: () => runClipboard("copy") },
+      { id: "paste", icon: "paste", label: t("grid.pasteShort", "Paste"), disabled: !canWrite, run: () => runClipboard("paste") },
+      { id: "fill", icon: "arrowDown", label: t("grid.touchFillDown", "Fill down"), disabled: !canWrite, run: fillDown },
+      { id: "clear", icon: "eraser", label: t("grid.clearCells", "Clear cells"), disabled: !canWrite, run: clearSelected },
       ...(canWrite && plan && (line.row !== undefined || line.column !== undefined)
         ? ["-" as const, ...lineItems(line, { rows: rows.length, columns: width }, run, csv ? undefined : "")] : []),
     ];

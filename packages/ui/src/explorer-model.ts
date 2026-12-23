@@ -96,6 +96,8 @@ export type ExplorerUndo = {
   trashPath?: string;
   /** Folder writes are reversed by receipt, never by guessing a path. */
   receiptId?: string;
+  /** The receipt is for one file, such as a picture, not for a folder. */
+  file?: boolean;
   /** Notes that moved with the folder, for tab retargeting on undo. */
   entries?: { from: string; to: string }[];
 };
@@ -107,8 +109,9 @@ export function folderUndoLabel(kind: ExplorerUndoKind): string {
   return "";
 }
 
-export function explorerUndoLabel(kind: ExplorerUndoKind | null): string {
+export function explorerUndoLabel(kind: ExplorerUndoKind | null, file = false): string {
   if (!kind) return "";
+  if (file) kind = kind.replace("folder-", "") as ExplorerUndoKind;
   const folder = folderUndoLabel(kind);
   if (folder) return folder;
   if (kind === "delete") return t("explorer.undoDelete", "Undo delete");
@@ -223,7 +226,7 @@ export function folderBlockMessage(plan: FolderPlanView): string {
 
 export function folderCollisionMessage(plan: FolderPlanView): string {
   if (!plan.collisions.length) return "";
-  return t("explorer.folderCollision", 'A folder or note named "{name}" already exists there.',
+  return t("explorer.folderCollision", 'A file or folder named "{name}" already exists there.',
     { name: leaf(plan.collisions[0]) });
 }
 

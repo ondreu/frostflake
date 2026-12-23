@@ -279,7 +279,11 @@ async function run({ name, width, height, dark = false }) {
     });
     await step("a task gets its own page in one step, and Undo brings its line back", async () => {
       const before = expected[HOME];
-      await panel("Buy a gift").getByRole("button", { name: /^Options for/ }).click();
+      // Scrolled there first, as a person does: the click's own scroll would end after the menu opened, and close it.
+      const options = panel("Buy a gift").getByRole("button", { name: /^Options for/ });
+      await options.scrollIntoViewIfNeeded();
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await options.click();
       await shot("menu");
       await page.getByRole("menuitem", { name: "Turn into an object" }).click();
       const made = "Tasks/Buy a gift 🎁 for Žofie.md";
