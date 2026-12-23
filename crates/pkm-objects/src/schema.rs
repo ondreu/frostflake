@@ -24,6 +24,9 @@ pub enum SchemaChange {
         choices: Option<Vec<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stars: Option<u8>,
+        /// The app keeps the value: `created` or `updated` (see `dates`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auto: bool,
     },
     Remove {
         key: String,
@@ -104,6 +107,19 @@ impl SchemaChange {
         if !valid(self.key()) {
             return Err("invalid_property_key");
         }
+        if let Self::Add {
+            key,
+            kind,
+            preset,
+            auto: true,
+            ..
+        } = self
+            && (*kind != PropertyKind::Date
+                || preset.is_some()
+                || !crate::dates::DATES.contains(&key.as_str()))
+        {
+            return Err("invalid_schema_change");
+        }
         match self {
             Self::Rename { key, to } if key == to || !valid(to) => Err("invalid_property_key"),
             Self::Add {
@@ -158,7 +174,7 @@ pub struct SchemaEdit {
     pub former_value: Option<Value>,
 }
 
-fn read_mapping(inner: &str) -> Result<Hash, &'static str> {
+pub(crate) fn read_mapping(inner: &str) -> Result<Hash, &'static str> {
     let docs = YamlLoader::load_from_str(inner).map_err(|_| "invalid_frontmatter")?;
     match docs.as_slice() {
         [] | [Yaml::Null] => Ok(Hash::new()),
@@ -388,7 +404,11 @@ pub fn plan_schema_edit(source: &str, change: &SchemaChange) -> Result<SchemaEdi
 }
 
 /// Replaces one existing top-level value, keeping its inline comment.
-fn plan_value(source: &str, key: &str, value: &Value) -> Result<ByteSplice, &'static str> {
+pub(crate) fn plan_value(
+    source: &str,
+    key: &str,
+    value: &Value,
+) -> Result<ByteSplice, &'static str> {
     let (bom, _, inner) = frontmatter_block(source).ok_or("missing_frontmatter")?;
     let eol = if source[bom..].starts_with("---\r\n") {
         "\r\n"
@@ -424,23 +444,23 @@ fn plan_value(source: &str, key: &str, value: &Value) -> Result<ByteSplice, &'st
 }
 
 /// One top-level entry, or a run of comment and blank lines between entries.
-struct Entry<'a> {
+pub(crate) struct Entry<'a> {
     /// `None` for lines that are no plain property.
-    key: Option<&'a str>,
+    pub(crate) key: Option<&'a str>,
     /// Where the key ends on its line.
     width: usize,
-    start: usize,
+    pub(crate) start: usize,
     first_end: usize,
-    end: usize,
+    pub(crate) end: usize,
 }
 
 impl Entry<'_> {
-    fn comment<'t>(&self, inner: &'t str) -> Option<&'t str> {
+    pub(crate) fn comment<'t>(&self, inner: &'t str) -> Option<&'t str> {
         let head = inner[self.start + self.width..self.first_end].trim_end();
         inline_comment(head)
     }
 
-    fn with_value(&self, inner: &str, key: &str, value: &Value, eol: &str) -> String {
+    pub(crate) fn with_value(&self, inner: &str, key: &str, value: &Value, eol: &str) -> String {
         let line = yaml_line(key, value, eol);
         match self.comment(inner) {
             Some(comment) if line.trim_end().lines().count() == 1 => {
@@ -452,7 +472,7 @@ impl Entry<'_> {
     }
 }
 
-fn entries(inner: &str) -> Vec<Entry<'_>> {
+pub(crate) fn entries(inner: &str) -> Vec<Entry<'_>> {
     let mut entries: Vec<Entry<'_>> = Vec::new();
     // Quiet lines join the entry before them only once more of it follows.
     let mut quiet = 0;
@@ -489,7 +509,7 @@ pub struct TypeEdit {
     pub kept: Vec<String>,
 }
 
-fn is_empty_value(value: &Yaml) -> bool {
+pub(crate) fn is_empty_value(value: &Yaml) -> bool {
     match value {
         Yaml::Null => true,
         Yaml::String(text) => text.is_empty(),
@@ -689,7 +709,9 @@ pub enum TypeChangeMode {
 
 /// Gives an object another type while preserving the original BOM and body.
 /// The new type's schema supplies defaults for unmapped destination keys;
-/// only the `template` mode drops the object's old properties.
+/// only the `template` mode drops the object's old properties, except the
+/// dates the app keeps in the new type too: when the object was made is still
+/// true.
 pub fn plan_type_frontmatter(
     source: &str,
     destination: &crate::ObjectType,
@@ -717,11 +739,20 @@ pub fn plan_type_frontmatter(
         &Value::String(destination.name.clone()),
         eol,
     ));
+    let written = entries(inner);
     for property in &destination.properties {
         let key = yaml_key(&property.key);
-        match property.default.as_ref() {
-            Some(value) => replacement.push_str(&yaml_line(&key, value, eol)),
-            None => replacement.push_str(&empty_line(&key, property.kind, eol)),
+        let kept = written
+            .iter()
+            .find(|entry| property.auto && entry.key == Some(property.key.as_str()))
+            .map(|entry| inner[entry.start..entry.end].trim_end_matches(['\r', '\n']));
+        match (kept, property.default.as_ref()) {
+            (Some(line), _) => {
+                replacement.push_str(line);
+                replacement.push_str(eol);
+            }
+            (None, Some(value)) => replacement.push_str(&yaml_line(&key, value, eol)),
+            (None, None) => replacement.push_str(&empty_line(&key, property.kind, eol)),
         }
     }
     replacement.push_str("---");
@@ -994,6 +1025,10 @@ pub fn plan_template_schema_edit(
         property.target.clone_from(&known.target);
         property.choices.clone_from(&known.choices);
         property.stars = known.stars;
+        property.auto = known.auto;
+    }
+    if let SchemaChange::Add { auto, .. } = action {
+        property.auto = *auto;
     }
     match action {
         SchemaChange::Add {
@@ -1015,6 +1050,8 @@ pub fn plan_template_schema_edit(
             property.choices.clone_from(choices);
             property.stars = *stars;
         }
+        // Under another name nothing would keep it any more.
+        SchemaChange::Rename { .. } if property.auto => return Err("automatic_property"),
         SchemaChange::Rename { to, .. } => property.key.clone_from(to),
         SchemaChange::RenameChoice { from, to, swap, .. } => {
             let choices = property.choices.as_mut().ok_or("unknown_choice")?;
@@ -1096,6 +1133,7 @@ pub fn plan_template_schema_edit(
                 landed.target == property.target
                     && landed.choices == property.choices
                     && landed.stars == property.stars
+                    && landed.auto == (property.auto && property.kind == PropertyKind::Date)
             }) && (property.key == action.key()
                 || after.properties.iter().all(|p| p.key != action.key()))
         }
@@ -1184,7 +1222,9 @@ pub fn difference(source: &str, updated: &str) -> ByteSplice {
 /// file that cannot be edited this way is returned unchanged.
 pub fn plan_base_schema_edit(source: &str, type_name: &str, change: &SchemaChange) -> String {
     let next = match change {
-        SchemaChange::Define { .. } | SchemaChange::RemoveType {} => return source.to_owned(),
+        SchemaChange::Define { .. }
+        | SchemaChange::RemoveType {}
+        | SchemaChange::Add { auto: true, .. } => return source.to_owned(),
         _ => edit_base_lines(source, type_name, change),
     };
     let reads = |text: &str| YamlLoader::load_from_str(text).is_ok_and(|docs| docs.len() == 1);
@@ -1554,6 +1594,7 @@ mod tests {
             target: None,
             choices: None,
             stars: None,
+            auto: false,
         };
         let edit = plan_schema_edit(source, &add).unwrap().splice.unwrap();
         assert_eq!((edit.start_byte, edit.end_byte), (3, 3));

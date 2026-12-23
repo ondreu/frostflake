@@ -27,6 +27,7 @@ fn add() -> SchemaChange {
         target: None,
         choices: None,
         stars: None,
+        auto: false,
     }
 }
 
@@ -268,8 +269,15 @@ fn attachment_import_creates_and_finds_a_file_wrapper_only_in_object_notebooks()
     assert_eq!(fs::read(root.path().join(&attachment.path)).unwrap(), bytes);
     let wrapper = vault.find_file_wrapper(&attachment.path).unwrap().unwrap();
     assert_eq!(wrapper, "Files/Manual.pdf.md");
+    // The File object is made now, so it carries the dates its type keeps.
+    let text = fs::read_to_string(root.path().join(&wrapper)).unwrap();
+    let undated: String = text
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("created: 20") && !line.starts_with("updated: 20"))
+        .collect();
+    assert_eq!(text.lines().count(), undated.lines().count() + 2);
     assert_eq!(
-        fs::read_to_string(root.path().join(&wrapper)).unwrap(),
+        undated,
         "---\ntype: File\nfile: \"[[Attachments/Manual.pdf]]\"\n---\n"
     );
     assert!(vault.external_path(&attachment.path).unwrap().is_file());

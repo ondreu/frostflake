@@ -484,10 +484,11 @@ impl Vault {
             Err(error) => return Err(error),
         };
         let (start, replacement) = task_api::append(&source, &line);
-        let note = self.edit_note(&path, revision, start..start, &replacement)?;
+        let saved = self.edit_note_with_receipt(&path, revision, start..start, &replacement)?;
+        let start = saved.saved_at(start);
         Ok(AddTaskReceipt {
             path,
-            revision: note.revision().to_string(),
+            revision: saved.note.revision().to_string(),
             start_byte: start,
             end_byte: start + replacement.len(),
         })
@@ -579,7 +580,7 @@ impl Vault {
             .map_err(refused)?;
             Ok(TaskConversion {
                 path: plan.path,
-                source: plan.source,
+                source: self.with_new_dates(plan.source, &now)?,
                 note_path: path.to_owned(),
                 start_byte: plan.patch.start_byte,
                 end_byte: plan.patch.end_byte,

@@ -25,6 +25,8 @@ import { useSettings } from "./settings";
 
 export { columnProperty, writeProperty };
 
+const SplitType = lazy(() => import("./bulk-change").then((module) => ({ default: module.SplitType })));
+const MergeObjects = lazy(() => import("./bulk-change").then((module) => ({ default: module.MergeObjects })));
 const ChangeTypeDialog = lazy(() => import("./type-change").then((module) => ({ default: module.ChangeTypeDialog })));
 
 // Bases: notes by their properties, evaluated by the shared core (the same
@@ -36,7 +38,7 @@ export type BaseTarget = { base: string | null; view: number };
 
 type Setting = "filter" | "sort" | "group" | "properties" | "layout";
 type Panel = { at?: Box } & (
-  | { kind: Setting; back?: boolean } | { kind: "settings" | "more" | "view" | "add" | "find" | "bulk" | "save" | "newBase" | "changeType" }
+  | { kind: Setting; back?: boolean } | { kind: "settings" | "more" | "view" | "add" | "find" | "bulk" | "save" | "newBase" | "changeType" | "splitType" | "mergeObjects" }
   | { kind: "column"; id: string; back?: boolean } | { kind: "summary"; id: string }
   | { kind: "new"; preset: Record<string, Json> }
   | { kind: "cell"; row: Row; id: string }
@@ -52,6 +54,8 @@ export type ObjectOverview = {
   onEditType?: () => void; editing?: boolean;
   /** Objects moved to another type or to the trash: read everything again. */
   onChanged: () => void;
+  /** Objects are at other paths now. */
+  onMoved?: (moves: ReadonlyMap<string, string>) => void;
 };
 
 /** Rows drawn at first; a button shows more. */
@@ -386,6 +390,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       {selected.size > 0 && <p className="bv-bar" role="status"><span>{t("bases.selectedCount", "{count} selected", { count: selected.size })}</span>
         <button type="button" className="secondary" onClick={(event) => setPanel({ kind: "bulk", at: at(event) })}>{t("bases.setPropertyOn", "Set a property…")}</button>
         {object && host.previewTypeChange && <button type="button" className="secondary" data-bulk-type onClick={() => setPanel({ kind: "changeType" })}>{t("objects.changeTypeCommand", "Change type…")}</button>}
+        {object && host.previewBulkChange && <button type="button" className="secondary" data-bulk-split onClick={() => setPanel({ kind: "splitType" })}>{t("bulk.newTypeFrom", "New type from these…")}</button>}
+        {object && host.previewBulkChange && selected.size === 2 && <button type="button" className="secondary" data-bulk-merge onClick={() => setPanel({ kind: "mergeObjects" })}>{t("bulk.mergeTwoCommand", "Merge the two…")}</button>}
         {object && host.deleteNote && host.restoreFromTrash && <button type="button" className="secondary" data-bulk-trash onClick={() => void trash([...selected])}>{t("objects.moveToTrash", "Move to trash")}</button>}
         <button type="button" className="ghost" onClick={() => setSelected(new Set())}>{t("common.clear", "Clear")}</button></p>}
       {fresh.unsupported.length > 0 && <details className="bv-unsupported"><summary>{t("bases.notShown", "Part of this base is not shown")}</summary>
@@ -415,6 +421,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   function renderPanel(open: Panel): ReactNode {
     if (open.kind === "changeType") return <Suspense fallback={null}><ChangeTypeDialog host={host} types={object!.types} paths={notePaths([...selected])} onClose={close}
       onChanged={({ text, undo: run }) => { close(); setSelected(new Set()); setNotice({ text, revert: run }); object!.onChanged(); refreshRows(); }} /></Suspense>;
+    const bulkDone = ({ text, undo: run }: { text: string; undo?: () => Promise<void> }) => { close(); setSelected(new Set()); setNotice({ text, revert: run }); object!.onChanged(); refreshRows(); };
+    if (open.kind === "splitType") return <Suspense fallback={null}><SplitType host={host} type={object!.type} paths={notePaths([...selected])} onMoved={object!.onMoved} onClose={close} onDone={bulkDone} /></Suspense>;
+    if (open.kind === "mergeObjects") return <Suspense fallback={null}><MergeObjects host={host} types={object!.types} paths={notePaths([...selected])} onClose={close}
+      onDone={(said, { keep, other }) => { object!.onMoved?.(new Map([[other, keep]])); bulkDone(said); }} /></Suspense>;
     const shared = { result: fresh!, choices, change };
     const back = "back" in open && open.back ? () => setPanel({ kind: "settings", at: open.at }) : undefined;
     const pop = (label: string, children: ReactNode, more: { wide?: boolean; title?: string } = {}) =>

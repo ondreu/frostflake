@@ -157,6 +157,8 @@ export type ObjectProperty = {
   choices?: string[];
   /** The highest rating a number property shows as stars. */
   stars?: number;
+  /** `created` or `updated`, when the app writes it. */
+  auto?: boolean;
 };
 
 /** The base view a type's `.base` file starts with. */
@@ -213,6 +215,8 @@ export type CreateObjectRequest = { type: string; title: string; properties?: Re
 
 /** A type creation through the shared core. */
 export type CreateObjectTypeRequest = {
+  /** The dates the app keeps for its objects; both when left out. */
+  dates?: string[];
   name: string;
   plural?: string;
   icon?: string;
@@ -741,7 +745,7 @@ export type FolderPlan = {
 export type NotebookKind = "folders" | "objects";
 export type NotebookPropertyKind = "text" | "number" | "date" | "checkbox" | "list" | "link";
 export type SchemaChange =
-  | { action: "add"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; choices?: string[]; stars?: number }
+  | { action: "add"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; choices?: string[]; stars?: number; /** `created` or `updated`, kept by the app. */ auto?: true }
   | { action: "remove"; key: string }
   | { action: "rename"; key: string; to: string }
   /** Restates what the property is; objects keep their values. An empty preset clears it. */
@@ -772,6 +776,30 @@ export type TypeChangePlan = {
   /** Properties the new type does not have: they stay in the note. */
   kept: string[];
   links: FolderLinkEdit[];
+};
+export type BulkPick = "keep" | "other" | "both";
+/** Which objects of a type a split takes. */
+export type BulkSelection =
+  | { by: "paths"; paths: string[] }
+  | { by: "tag"; tag: string }
+  | { by: "property"; key: string; value?: unknown }
+  | { by: "folder"; folder: string };
+export type BulkChange =
+  | { action: "add_dates"; types: string[]; keys: string[] }
+  | { action: "split_type"; from: string; name: string; plural: string; select: BulkSelection }
+  | { action: "merge_types"; from: string; into: string; mapping: Record<string, string>; add: string[] }
+  | { action: "merge_objects"; keep: string; other: string; choices: Record<string, BulkPick> };
+export type BulkDifference = { key: string; keep: unknown; other: unknown; both: boolean; picked: BulkPick | null };
+export type BulkPlan = {
+  id: string;
+  files: { path: string; expected_revision: string | null; splice?: ByteSplice; source?: string; to?: string }[];
+  /** The objects that change. */
+  objects: string[];
+  /** The links that follow a merged object. */
+  links: number;
+  differences: BulkDifference[];
+  /** What stays as it is, or needs the person's eye. */
+  notices: { code: string; path?: string; name?: string }[];
 };
 export type ObjectOperationReceipt = { id: string; files: string[] };
 
@@ -871,6 +899,10 @@ export interface NoteHost {
   previewTypeChange?(path: string, newType: string, mode: TypeChangeMode): Promise<TypeChangePlan>;
   applyTypeChange?(path: string, newType: string, mode: TypeChangeMode, id: string): Promise<ObjectOperationReceipt>;
   undoTypeChange?(id: string): Promise<ObjectOperationReceipt>;
+  /** Splits and merges types, merges two objects, adds dates to existing types: one preview, all or nothing, one Undo. */
+  previewBulkChange?(change: BulkChange): Promise<BulkPlan>;
+  applyBulkChange?(change: BulkChange, id: string): Promise<ObjectOperationReceipt>;
+  undoBulkChange?(id: string): Promise<ObjectOperationReceipt>;
   findFileWrapper?(path: string): Promise<string | null>;
   planFolder?(action: FolderAction): Promise<FolderPlan>;
   moveFolder?(plan: FolderPlan): Promise<FolderReceipt>;

@@ -154,7 +154,9 @@ async function walk(browser, view) {
     await page.keyboard.press("Enter");
     await until("the date", async () => (await text(newts)).includes("finished: 2026-12-20\n"));
     await page.keyboard.press("Escape");
-    assert.equal((await text(newts)).replace("status: Read\n", "status: Reading\n").replace("finished: 2026-12-20\n", "finished: \n"), before, `${label}: only the two values changed`);
+    const edited = await text(newts);
+    assert.equal(edited.match(/^updated: 20.*\n/gm)?.length, 1, `${label}: the edit wrote when it was made, once`);
+    assert.equal(edited.replace(/^updated: 20.*\n/m, "").replace("status: Read\n", "status: Reading\n").replace("finished: 2026-12-20\n", "finished: \n"), before, `${label}: only the two values and the date changed`);
     // Folded, they take one line, and stay folded for the next object.
     const fold = page.locator(".obj-fold > button").first();
     await fold.click();
@@ -280,7 +282,62 @@ async function walk(browser, view) {
     await page.locator(".bv-toast").getByText("Undone.").waitFor();
     assert.deepEqual(await snapshot(), all, `${label}: back from the trash`);
 
-    // 6. A new type in one step, from the New menu; then its first object.
+    // 6. A type split in two, one type merged into another, and two books made
+    // one: each says what will happen, and one Undo brings back every byte.
+    const same = async (what) => {
+      const now = await snapshot();
+      assert.deepEqual(now, all, `${label}: Undo of ${what}`);
+    };
+    const apply = async () => { await page.locator("[data-bulk-confirm]:enabled").click(); await page.locator("[data-bulk-confirm]").waitFor({ state: "detached" }); };
+    await page.locator("[data-edit-type]").click();
+    await panel("Book").locator("details summary").filter({ hasText: "More" }).click();
+    await panel("Book").locator("[data-split-type]").click();
+    await page.locator("[data-split-by]").selectOption("property");
+    await page.locator("[data-split-key]").selectOption("author");
+    await page.locator("[data-split-value]").selectOption("[[People/Karel Example]]");
+    // A template has that name already.
+    await page.locator("[data-split-name]").fill("Novel");
+    await popover().getByText("This name is already taken. Nothing was changed.").waitFor();
+    await page.locator("[data-split-name]").fill("Story");
+    await popover().getByText(/^1 of 4/).waitFor();
+    await shot("split-type");
+    await apply();
+    await until("the split", async () => (await text("Stories/Newts.md"))?.includes("type: Story\n"));
+    assert.equal(await text("Books/Newts.md"), null, `${label}: the object moved with its type`);
+    await undoType("Book");
+    await same("a split type");
+    await panel("Book").locator("[data-merge-type]").click();
+    await page.locator("[data-merge-into]").selectOption("Idea");
+    await shot("merge-types");
+    await apply();
+    await until("the merge", async () => (await text("Ideas/Outside.md"))?.includes("shelf: 'B 12'   # keep\r\n"));
+    assert.equal(await text("Books/Outside.md"), null);
+    await page.locator("[data-schema-undo], .bv-toast [data-undo]").first().click();
+    await until("the undone merge", async () => (await text("Books/Outside.md")) !== null && (await text("Ideas/Outside.md")) === null);
+    await same("a merge of types");
+    await overview("Book");
+    await row("Lamps").getByText("Lamps").click();
+    await property("status").waitFor();
+    if (phone) await page.getByRole("button", { name: "More" }).last().click();
+    else await page.locator("details:has([data-merge-object]) > summary").click();
+    await page.locator(phone ? "dialog[open], [role=dialog]" : "details[open]").getByText("Merge with another object…").first().click();
+    await page.locator('[data-merge-with="Books/Valet.md"]').click();
+    await page.locator("[data-difference]").first().waitFor();
+    assert.equal(await page.locator("[data-bulk-confirm]:enabled").count(), 0, `${label}: nothing is chosen for the person`);
+    for (const difference of await page.locator("[data-difference]").all()) await difference.locator("[data-pick=other]").check();
+    const dates = await page.locator('[data-difference="finished"]').innerText();
+    assert.match(dates, /\b\d{1,2} [A-Z][a-z]{2}\b/, `${label}: dates read as elsewhere`);
+    assert.doesNotMatch(dates, /\d{4}-\d{2}-\d{2}/, `${label}: ${dates}`);
+    await shot("merge-objects");
+    await apply();
+    await until("one book", async () => (await text("Books/Valet.md")) === null && (await text("Books/Lamps.md")).includes("rating: 5\n"));
+    assert.match(await text("Books/Lamps.md"), /# Lamps\n[\s\S]*# Valet\n/, `${label}: both texts are there`);
+    await shot("merged-object");
+    await page.locator(".said-floating").getByRole("button", { name: "Undo", exact: true }).click();
+    await until("two books again", async () => (await text("Books/Valet.md")) !== null);
+    await same("a merge of objects");
+
+    // 7. A new type in one step, from the New menu; then its first object.
     if (phone) { await toDock(page); await openCreate(page); } else await page.locator(".side button.new-obj").click();
     const newType = page.locator(phone ? '[data-sheet-item="newType"]' : '[data-new-entry="newType"]');
     await newType.waitFor();

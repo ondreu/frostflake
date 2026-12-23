@@ -1392,6 +1392,7 @@ impl Vault {
             &source[..patch.start_byte],
             &source[patch.end_byte..]
         );
+        receipt.start_byte = patch.start_byte;
         if !dry_run {
             let written = self.edit_note_with_reason(
                 path,
@@ -1401,6 +1402,12 @@ impl Vault {
                 reason,
             )?;
             receipt.revision = written.note.revision().to_string();
+            receipt.start_byte = written.saved_at(patch.start_byte);
+            if !task.object {
+                let line = |text: &str, at: usize| text[..at].matches('\n').count();
+                receipt.line += line(written.note.source(), receipt.start_byte);
+                receipt.line -= line(&source, patch.start_byte);
+            }
         }
         let after = note_tasks(path, &planned, Some(&filter));
         if let Some(updated) = after
@@ -1410,8 +1417,7 @@ impl Vault {
             receipt.status = updated.state.clone();
             receipt.due = updated.due.clone();
         }
-        receipt.start_byte = patch.start_byte;
-        receipt.end_byte = patch.start_byte + patch.replacement.len();
+        receipt.end_byte = receipt.start_byte + patch.replacement.len();
         receipt.replacement = patch.replacement;
         receipt.next_line = patch.next_line;
         receipt.next_kept = patch.next_kept;

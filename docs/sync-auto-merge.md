@@ -201,9 +201,11 @@ when they ask — while the shown side stays at the path. `keep_mine` and
 | Both insert at one place | Clean, both kept (theirs first) | Normal sync | n/a |
 | Frontmatter: different keys | Clean, per key | Normal sync | n/a |
 | Frontmatter: same key differently | Pending conflict (`SameWords`) | Prompt; note usable | History |
+| Frontmatter: `updated`, two times | Clean, the later moment | Normal sync | n/a |
 | Frontmatter: `tags`/`aliases` both add | Clean, set union minus removals | Normal sync | n/a |
 | Edit vs delete | Clean, edit wins | Note stays | The delete is a tombstone version in history |
 | Rename vs edit | Clean, both (step 3 wiring) | Note at new name, edited | n/a |
+| Object given another type (moved and changed at once) vs edit | Server: clean, both. Mesh: not recognised as one file; both stay | Server: note at its new place, edited. Mesh: the edited note also stays at its old place | n/a |
 | Rename vs rename | Deterministic winner by device id; other name in history (step 3) | Note at the winner's name; history lists the other name | History (the other rename version) |
 | Same words, differently | Pending conflict (`SameWords`) | Prompt with highlighted ranges | History |
 | Word change touching syntax vs nearby edit | Pending conflict (`SyntaxTouch`) | Prompt | History |
@@ -255,6 +257,11 @@ refuses and becomes the pending-conflict prompt instead of a file.
   same paragraph word, same heading word, same table cell, same frontmatter
   key, deletion versus edit of the same words, both sides editing the same
   code, and both sides editing the same math.
+- December 22 (merge algorithm 16): two valid times in `updated` settle on the
+  later moment. Devices on an older version stop syncing directly (device to
+  device) with updated ones until they are updated too; nothing is lost, their
+  edits wait. Sync through a server does not compare versions and goes on, so
+  an old client there can still ask about `updated`.
 
 The corpus test also pins, for every clean case: swapping the sides gives the
 same bytes, and merging twice gives the same bytes (deterministic).

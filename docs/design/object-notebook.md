@@ -58,6 +58,11 @@ Tables/  Drawings/  Canvases/  Attachments/
 - Available on any typed note: **Change type…** opens a mapping dialog: each old property → a property of the new type, or it stays with the note, or it is left out; for one object or many at once; or "start the frontmatter from the new template".
 - Applying it moves the note to the new type's folder (the existing note move with link updates) and rewrites its frontmatter, in one transaction with one Undo.
 
+### Splitting and merging
+
+- A type can be split in two (by selection, tag, property or folder) or merged into another with a property mapping; two objects can become one. One transaction and one Undo each; [`docs/objects.md`](../objects.md) "Bulk changes" has the rules.
+- Every type gets **Created** and **Updated** unless one is left out. Types that exist get them only after a preview.
+
 ## Folder notebook
 
 - Exactly today's app with two changes: **Objects** becomes **Databases** (all `.base` files of the vault, plus "New database"), and there are no presets anywhere.

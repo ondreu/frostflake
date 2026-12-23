@@ -209,6 +209,18 @@ further template of that type; it defines nothing.
 `crates/pkm-objects/src/lib.rs` (`definition_of`); tests
 `crates/pkm-objects/tests/schema.rs`, `crates/pkm-vault-fs/tests/object_notebook.rs`.
 
+**Rule O1b — dates the app keeps.** `auto: {created: true, updated: true}` in
+the block marks a property the app fills in: `created` once, when the object is
+made; `updated` with the first save of an editing session. Values are ISO
+date-times with an offset. A key without the mark is never written by the app,
+and a value that is not a time is never replaced. Sync keeps the later
+`updated`.
+
+*Enforced by*: `crates/pkm-objects/src/dates.rs`,
+`crates/pkm-vault-fs/src/edit_sessions.rs`, `crates/pkm-core/src/merge.rs`;
+tests `crates/pkm-vault-fs/tests/object_dates.rs`,
+`crates/pkm-core/tests/merge_updated.rs`.
+
 **Rule O2 — applying a template strips the namespace block.** Creating an
 object renders `{{title}}`, `type` and date/time variables, keeps the
 template's plain frontmatter bytes except the lines it must set, removes the
