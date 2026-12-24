@@ -1001,6 +1001,9 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 }
 .block-source { display: grid; min-width: 0; gap: var(--space-3); padding: var(--space-3) 0; }
 .block-source .u-math-display { min-height: 2em; padding: var(--space-3) 0; }
+.callout-form { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); }
+.callout-form > textarea { grid-column: 1 / -1; }
+.block-source .callout-form > textarea { border: 1px solid var(--color-border); font: inherit; }
 .insert-name { display: grid; gap: var(--space-3); padding: var(--space-3); }
 .task-list-choices { max-height: 300px; overflow: auto; scrollbar-width: thin; }
 .task-list-choices small { min-width: 0; overflow: hidden; color: var(--color-text-muted); text-overflow: ellipsis; white-space: nowrap; }

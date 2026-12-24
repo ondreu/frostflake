@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, mentionRows, moveIndex, slashQuery,
+  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, linkQuery, mentionRows, moveIndex, slashQuery,
 } from "../src/slash-menu.ts";
 
 /** The ids of the items a query offers, in menu order. */
@@ -9,7 +9,7 @@ const ids = (query) => filterItems(query).map((item) => item.id);
 
 test("every item belongs to a declared group and carries an icon and description", () => {
   assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks", "Dates", "Templates", "Agents"]);
-  assert.equal(SLASH_ITEMS.length, 30);
+  assert.equal(SLASH_ITEMS.length, 31);
   for (const item of SLASH_ITEMS) {
     assert.ok(SLASH_GROUPS.includes(item.group), `${item.id} group`);
     assert.ok(item.icon.length > 0, `${item.id} icon`);
@@ -22,7 +22,7 @@ test("items are ordered by group, then by their place in the group", () => {
   assert.deepEqual(SLASH_ITEMS.map((item) => item.id), [
     "h1", "h2", "h3", "h4", "quote", "divider",
     "bulleted", "numbered", "task", "task-list", "checkbox",
-    "code", "table", "mermaid", "math", "symbol", "drawing", "canvas", "base",
+    "callout", "code", "table", "mermaid", "math", "symbol", "drawing", "canvas", "base",
     "today", "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "date", "template",
   ]);
 });
@@ -48,7 +48,7 @@ test("every item inserts exactly its Markdown, and code takes its language", () 
     ["h1", "# "], ["h2", "## "], ["h3", "### "], ["h4", "#### "],
     ["quote", "> "], ["divider", "---"],
     ["bulleted", "- "], ["numbered", "1. "], ["task", ""], ["checkbox", "- [ ] "],
-    ["table", "|  |  |  |\n| --- | --- | --- |\n|  |  |  |"],
+    ["callout", "> [!note]\n>"], ["table", "|  |  |  |\n| --- | --- | --- |\n|  |  |  |"],
     ["mermaid", "```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```"], [ "math", "$$\n$$" ],
     ["base", ""], ["symbol", ""], ["task-list", ""],
   ]);
@@ -168,4 +168,16 @@ test("the words of an entry's name can be typed with their spaces; other words e
   assert.equal(slashQuery("/task for Ada"), null);
   assert.equal(slashQuery("/today "), null);
   assert.equal(slashQuery("and/or more"), null);
+});
+
+test("linkQuery follows @ and [[, and leaves embeds, shell tests and finished links alone", () => {
+  assert.deepEqual(linkQuery("With @Ad"), { from: 5, query: "Ad", closing: 0 });
+  assert.equal(linkQuery("me@home"), null);
+  assert.equal(linkQuery("@Ada L"), null);
+  assert.deepEqual(linkQuery("See [["), { from: 4, query: "", closing: 0 });
+  assert.deepEqual(linkQuery("See [[Winter in"), { from: 4, query: "Winter in", closing: 0 });
+  assert.deepEqual(linkQuery("[[Win", "]] and more"), { from: 0, query: "Win", closing: 2 });
+  assert.equal(linkQuery("[[Win", "ter]] and more"), null);
+  assert.deepEqual(linkQuery("[[Win", " then [[Other]]"), { from: 0, query: "Win", closing: 0 });
+  for (const text of ["![[Pic", "[[Done]] and", "[[Note|la", "[[Note#He", "if [[ -f x", "[Win"]) assert.equal(linkQuery(text), null, text);
 });

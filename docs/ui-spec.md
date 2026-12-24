@@ -219,16 +219,16 @@ event itself (the canvas, tasks).
   was typed; the rendered node follows the reparse.
 - **Slash menu** (user request, December 10). `/` opens a filterable menu at
   the caret: block formats (headings 1–4, quote, lists, task, checkbox, divider), a table, a
-  Mermaid diagram, a code block with a language picker, a task, and a new
+  callout, a Mermaid diagram, a code block with a language picker, a task, and a new
   canvas created and embedded (`![[Name.canvas]]`). Excalidraw drawings
   (user decision, December 10): compatible with the Obsidian Excalidraw
   plugin's files (`.excalidraw.md`), created and embedded like a canvas; not
   urgent, a later slice. Each choice is one byte patch at the caret and takes
   the place of what was typed after `/`. The arrow keys keep the chosen entry in
-  sight. A math block opens for writing and is drawn as it is typed; a double
+  sight. A callout is written as its kind, title and text, and a double click opens it again. A math block opens for writing and is drawn as it is typed; a double
   click opens it again. Dates (user, December 23): `/today`, `/tomorrow`, a
   weekday (the next one) and `/date` with a picker insert a date link.
-- **@ menu** (user request, December 10). `@` opens link suggestions and
+- **@ menu** (user request, December 10). `@` or `[[` opens link suggestions and
   inserts a wikilink: first "New object…" (also `@+`), then today's daily note,
   a date picker (that day's daily note) and existing notes matching the typed
   text (shared search). "New object…" asks for the type and the name, creates an object of a chosen type (the core's

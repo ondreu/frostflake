@@ -27,6 +27,7 @@ import { TaskObjectBar, checkboxChoices, holdPress, TaskPanel, useTaskStore, typ
 import { batchNodeViews } from "./node-view-batch";
 import { attachTasks, continuation, foldCompletion, isStatusMark, localDate, soleLink, statusInfo, statusOf, taskDescription, withTaskDescription } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
+import { CalloutForm } from "./callout-form";
 import { calloutSource } from "./callouts";
 import { BlockControls } from "./block-controls";
 import { infoWithHeight, type EmbedHeight, type BlockFacts } from "./block-menu-model";
@@ -76,7 +77,7 @@ import { mathBody, withMathBody } from "./math-source";
 import { MathSpan } from "./math";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
-  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
+  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, linkQuery, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
 } from "./slash-menu";
 import { createNewBase } from "./new-base";
 import { chatState, subscribeChat } from "./ai-chat-store";
@@ -122,16 +123,6 @@ type SaveOptions = { group?: boolean };
 
 /** The open slash card: `from`/`to` are document positions around "/query". */
 type MenuState = SlashMenuState & { from: number; to: number };
-
-/** The `@query` just before the caret, when it starts a word. */
-function mentionQuery(before: string): { from: number; query: string } | null {
-  const at = before.lastIndexOf("@");
-  if (at < 0) return null;
-  if (at > 0 && !/[\s(]/.test(before[at - 1])) return null;
-  const query = before.slice(at + 1);
-  if (/\s/.test(query)) return null;
-  return { from: at, query };
-}
 
 /** What the React shell passes in on every render. */
 type Env = {
@@ -558,6 +549,8 @@ class DisplayUnitView implements NodeView {
 
 /** What the atom views need from the note view: the latest units and source, and the write handlers. */
 type ViewState = {
+  /** Opens a block's own text for writing. */
+  editSource: (unit: Unit) => void;
   units: Unit[];
   bytes: Uint8Array;
   canWrite: boolean;
@@ -651,6 +644,9 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   }
   return (
     <NodeViewWrapper className={`unit k-${kind}`} data-unit={kind}
+      onDoubleClick={kind === "callout" && unit && view.canWrite ? (event: MouseEvent) => {
+        if (!(event.target as Element).closest("a, button, input, summary, table, .wikilink, .embed-note")) view.editSource(unit);
+      } : undefined}
       style={kind === "task" && unit?.level ? { paddingLeft: indentFor("list_item", unit.level) } : undefined}>
       {body}
     </NodeViewWrapper>
@@ -4427,7 +4423,8 @@ class NoteController {
     }
     const before = sel.$from.parent.textBetween(0, sel.$from.parentOffset, "", ATOM);
     const found = slashQuery(before);
-    const mention = found ? null : mentionQuery(before);
+    const after = sel.$from.parent.textBetween(sel.$from.parentOffset, sel.$from.parent.content.size, "", ATOM);
+    const mention = found ? null : linkQuery(before, after);
     if (!found && !mention) {
       this.closeMenu();
       return;
@@ -4449,10 +4446,10 @@ class NoteController {
       const previous = this.menu;
       const same = previous?.kind === "mentions" && previous.from === from && previous.query === mention.query;
       this.menu = {
-        kind: "mentions", paths: this.mentionPaths, from, to: sel.from, query: mention.query,
+        kind: "mentions", paths: this.mentionPaths, from, to: sel.from + mention.closing, query: mention.query,
         canCreate: this.canCreateNotes(),
         selected: same ? previous.selected : firstMention(mentionRows(this.mentionPaths, mention.query, this.canCreateNotes()), mention.query),
-        x: coords.left, y: coords.bottom + 6,
+        x: coords.left, y: coords.bottom + 6, lineTop: coords.top,
       };
       this.env.changed();
       return;
@@ -4475,7 +4472,7 @@ class NoteController {
     const sameQuery = previous?.from === from && previous.query === found.query;
     this.menu = {
       kind: "items", from, to: sel.from, query: found.query, cardOnly: !!this.env.host.cardOnly,
-      selected: sameQuery ? Math.min(previous!.selected, Math.max(0, length - 1)) : 0, x, y,
+      selected: sameQuery ? Math.min(previous!.selected, Math.max(0, length - 1)) : 0, x, y, lineTop: coords.top,
     };
     this.env.changed();
   }
@@ -4657,6 +4654,10 @@ class NoteController {
     const at = this.mermaidIndexAt(sel.$from.index(0));
     this.insertMarkdown(insertFor(item));
     if (item.id === "mermaid") this.env.onMermaidInserted?.(at);
+    if (item.id === "callout") void this.flush().then(() => {
+      const unit = this.entries.slice(sel.$from.index(0)).find((entry) => entry.unit && entry.kind === "atom")?.unit;
+      if (unit && this.base && visibleRaw(this.base.bytes, unit.start, unit.end).trimEnd() === insertFor(item)) this.env.onEditSource?.(unit);
+    });
     if (item.id === "math") void this.flush().then(() => {
       const unit = this.entries.slice(sel.$from.index(0)).find((entry) => entry.unit && entry.kind === "atom")?.unit;
       if (unit && this.base && mathBlockOf(visibleRaw(this.base.bytes, unit.start, unit.end)) === "") this.env.onEditSource?.(unit);
@@ -4760,10 +4761,14 @@ class NoteController {
   }
 }
 
+/** The empty lines a block ends with. */
+const emptyEnd = (text: string): string => /(?:\n[ \t]*)*$/.exec(text)![0];
+
 /** The Markdown an open block source stands for; a formula left as it was keeps its bytes. */
 function blockSourceOf({ raw, value, math }: { raw: string; value: string; math?: boolean }): string {
   const was = visible(raw);
-  return !math ? value : value === mathBody(was) ? was : withMathBody(was, value);
+  // The empty lines under a block keep the next one apart from it.
+  return !math ? value.trim() ? value + emptyEnd(was) : value : value === mathBody(was) ? was : withMathBody(was, value);
 }
 
 /** The raw text `start..end` of the note bytes (line endings kept). */
@@ -5235,7 +5240,7 @@ export default function RichEditor(props: PreviewProps) {
     setBlockProblem(false);
     // A formula is edited without its $$ marks.
     const formula = mathBody(visible(raw));
-    setBlockDraft(formula === null ? { unit, raw, value: visible(raw) } : { unit, raw, value: formula, math: true });
+    setBlockDraft(formula === null ? { unit, raw, value: visible(raw).slice(0, visible(raw).length - emptyEnd(visible(raw)).length) } : { unit, raw, value: formula, math: true });
   };
   const view = useMemo<ViewState>(() => ({
     units: base?.units ?? [],
@@ -5261,7 +5266,7 @@ export default function RichEditor(props: PreviewProps) {
         if (!now) return Promise.resolve(false);
         const raw = visibleRaw(now.bytes, unit.start, unit.end);
         // A unit ends after the empty lines under it, and those stay.
-        return controller.editBlockSource(unit, raw, value + /(?:\n[ \t]*)*$/.exec(visible(raw))![0]);
+        return controller.editBlockSource(unit, raw, value + emptyEnd(visible(raw)));
       } : undefined,
       editBaseProperty: canWrite ? async (path, edit) => {
         if (path === note.path) {
@@ -5292,6 +5297,7 @@ export default function RichEditor(props: PreviewProps) {
       } : undefined,
     },
     taskActions,
+    editSource: openBlockSource,
     unitAt: (pos) => controller.unitAt(pos),
     onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
@@ -5523,7 +5529,8 @@ export default function RichEditor(props: PreviewProps) {
     }}>
     {blockDraft.math && (blockDraft.value.trim() ? <MathSpan tex={blockDraft.value} display />
       : <div className="u-math-display" data-empty>{t("math.empty", "Empty formula")}</div>)}
-    <textarea aria-label={blockDraft.math ? t("math.formula", "Formula in LaTeX") : t("block.sourceMarkdown", "Block Markdown")} autoFocus
+    {!blockDraft.math && blockDraft.unit.kind === "quote" && calloutSource(blockDraft.raw) ? <CalloutForm value={blockDraft.value}
+      readOnly={!canWrite || blockSaving} onChange={(value) => setBlockDraft({ ...blockDraft, value })} /> : <textarea aria-label={blockDraft.math ? t("math.formula", "Formula in LaTeX") : t("block.sourceMarkdown", "Block Markdown")} autoFocus
       placeholder={blockDraft.math ? "E = mc^2" : undefined} value={blockDraft.value}
       readOnly={!canWrite || blockSaving} spellCheck={false} rows={Math.min(14, Math.max(3, blockDraft.value.split("\n").length))}
       ref={sourceField} onChange={(event) => setBlockDraft({ ...blockDraft, value: event.currentTarget.value })}
@@ -5533,7 +5540,7 @@ export default function RichEditor(props: PreviewProps) {
         if (hole === null) return;
         event.preventDefault();
         event.currentTarget.setSelectionRange(hole, hole);
-      } : undefined} />
+      } : undefined} />}
     {blockDraft.math && canWrite && <Suspense fallback={null}><SymbolPicker tex onPick={(piece) => {
       const field = sourceField.current;
       if (!field || blockSaving) return;

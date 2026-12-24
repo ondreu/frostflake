@@ -48,6 +48,9 @@ export const SLASH_ITEMS: SlashItem[] = [
     description: "Open tasks from a note, a folder, a tag or everywhere", keywords: ["tasks", "todo", "project", "overview", "query", "due"], insert: "" },
   { id: "checkbox", label: "Checkbox", group: "Lists", icon: "checkbox",
     description: "A plain checkbox in this note", keywords: ["check", "tick", "todo"], insert: "- [ ] " },
+  { id: "callout", label: "Callout", group: "Blocks", icon: "info",
+    description: "A framed note, tip or warning", keywords: ["note", "tip", "warning", "info", "box"],
+    insert: "> [!note]\n>" },
   { id: "code", label: "Code block", group: "Blocks", icon: "code",
     description: "Fenced code with a language", keywords: ["fence", "snippet", "programming"],
     insert: "```\n\n```" },
@@ -168,6 +171,23 @@ export function slashQuery(before: string): { from: number; query: string } | nu
   const words = /(^|\s)\/([^\s/]+(?: [^\s/]*)+)$/.exec(before);
   const query = words?.[2].toLowerCase();
   return words && SLASH_ITEMS.some(({ label }) => label.toLowerCase().startsWith(query!)) ? { from: words.index + words[1].length, query: words[2] } : null;
+}
+
+/**
+ * The note being asked for just before the caret: `@name` at the start of a
+ * word, or `[[name`, which may hold spaces. `closing` counts the `]]` that
+ * already stands after the caret and belongs to the same link.
+ */
+export function linkQuery(before: string, after = ""): { from: number; query: string; closing: number } | null {
+  const at = /(^|[\s(])@(\S*)$/.exec(before);
+  if (at && !at[2].includes("@")) return { from: at.index + at[1].length, query: at[2], closing: 0 };
+  // `![[` is an embed, `[[ -f x ]]` a shell test, and `|` or `#` starts what comes after the name.
+  const link = /(^|[^![])\[\[((?!\s)[^[\]|#\n]*)$/.exec(before);
+  if (!link) return null;
+  const closing = after.startsWith("]]") ? 2 : 0;
+  // The caret stands inside a link that is already written.
+  if (!closing && /^[^[]*\]\]/.test(after)) return null;
+  return { from: link.index + link[1].length, query: link[2], closing };
 }
 
 /** Up/Down movement with wrapping; zero length keeps the selection at zero. */
