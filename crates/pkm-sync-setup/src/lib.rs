@@ -34,6 +34,9 @@ pub enum SetupError {
     TooMany,
     Revoked,
     RecoverRefused,
+    PassphraseTaken,
+    PassphraseUnsupported,
+    PassphraseShort,
     Protocol,
     DeviceList,
     DeviceRemove,
@@ -57,6 +60,13 @@ impl fmt::Display for SetupError {
             Self::RecoverRefused => {
                 "The words or passphrase do not match. Check both and try again."
             }
+            Self::PassphraseTaken => {
+                "Another vault on this server has the same recovery passphrase. Choose a different one."
+            }
+            Self::PassphraseUnsupported => {
+                "This sync server is too old for a recovery passphrase. Update the server, or use the 24 words only."
+            }
+            Self::PassphraseShort => "Use a passphrase of at least 16 characters.",
             Self::Protocol => "The server sent something this app did not understand.",
             Self::DeviceList => "The device list could not be read.",
             Self::DeviceRemove => "The device could not be removed.",
@@ -335,6 +345,8 @@ struct Claim {
     key: [u8; 32],
     recovery_public: Option<String>,
     chain: Option<Box<ChainOp>>,
+    /// What a recovery passphrase shows the server, and the words it opens.
+    passphrase: Option<(String, Vec<u8>)>,
     /// Kit restore instead of a first-device claim: the request goes to
     /// `/v1/recover` with the owner-signed `Add` op and no setup code.
     recover: bool,
@@ -519,6 +531,44 @@ fn json(status: u16, body: &[u8], not_found: SetupError) -> Result<serde_json::V
     serde_json::from_slice(body).map_err(|_| SetupError::Protocol)
 }
 
+/// Asks for the salt this server's passphrases are derived with (docs 4.12).
+pub fn salt_request() -> HttpRequest {
+    HttpRequest {
+        method: "GET",
+        path: "/v1/recover/salt".into(),
+        headers: Vec::new(),
+        body: None,
+    }
+}
+
+pub fn read_salt(status: u16, body: &[u8]) -> Result<[u8; 32], SetupError> {
+    let value = json(status, body, SetupError::PassphraseUnsupported)?;
+    read_base64(&value["salt"])?
+        .try_into()
+        .map_err(|_| SetupError::Protocol)
+}
+
+/// Asks for the words sealed for the passphrase that gives `shown`.
+pub fn box_request(shown: &str) -> HttpRequest {
+    HttpRequest {
+        method: "POST",
+        path: "/v1/recover/passphrase".into(),
+        headers: Vec::new(),
+        body: serde_json::to_vec(&serde_json::json!({ "shown": shown })).ok(),
+    }
+}
+
+pub fn read_box(status: u16, body: &[u8]) -> Result<Vec<u8>, SetupError> {
+    read_base64(&json(status, body, SetupError::RecoverRefused)?["sealed"])
+}
+
+fn read_base64(value: &serde_json::Value) -> Result<Vec<u8>, SetupError> {
+    value
+        .as_str()
+        .and_then(|text| STANDARD.decode(text).ok())
+        .ok_or(SetupError::Protocol)
+}
+
 fn mailbox_message(frame: &[u8]) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({"data": STANDARD.encode(frame)})).unwrap_or_default()
 }
@@ -564,9 +614,19 @@ impl SetupState {
                 key,
                 recovery_public,
                 chain: Some(Box::new(chain)),
+                passphrase: None,
                 recover: false,
             }),
         })
+    }
+
+    /// Lets a passphrase open the claimed vault as well as the words
+    /// (docs 4.12): `shown` finds the box on the server, `sealed` is the box.
+    pub fn with_passphrase(mut self, shown: String, sealed: Vec<u8>) -> Self {
+        if let Inner::Claim(claim) = &mut self.inner {
+            claim.passphrase = Some((shown, sealed));
+        }
+        self
     }
 
     /// Restores an existing vault from its recovery kit (docs 4.9):
@@ -595,6 +655,7 @@ impl SetupState {
                 key,
                 recovery_public: Some(recovery_public),
                 chain: Some(Box::new(chain)),
+                passphrase: None,
                 recover: true,
             }),
         })
@@ -899,9 +960,16 @@ impl SetupState {
                         body: Some(serde_json::to_vec(&serde_json::json!({"device_name": claim.name, "recovery_public": claim.recovery_public, "chain": claim.chain})).map_err(|_| SetupError::Protocol)?),
                     })
                 } else {
+                    let mut body = serde_json::json!({"setup_code": claim.code, "device_name": claim.name, "recovery_public": claim.recovery_public, "chain": claim.chain});
+                    if let Some((shown, sealed)) = &claim.passphrase {
+                        body["passphrase"] =
+                            serde_json::json!({"shown": shown, "sealed": STANDARD.encode(sealed)});
+                    }
                     Ok(HttpRequest {
-                        method: "POST", path: "/v1/setup".into(), headers: Vec::new(),
-                        body: Some(serde_json::to_vec(&serde_json::json!({"setup_code": claim.code, "device_name": claim.name, "recovery_public": claim.recovery_public, "chain": claim.chain})).map_err(|_| SetupError::Protocol)?),
+                        method: "POST",
+                        path: "/v1/setup".into(),
+                        headers: Vec::new(),
+                        body: Some(serde_json::to_vec(&body).map_err(|_| SetupError::Protocol)?),
                     })
                 }
             }
@@ -1033,6 +1101,10 @@ impl SetupState {
                 } else {
                     SetupError::InvalidSetupCode
                 };
+                // The only conflict a claim can meet.
+                if status == 409 && claim.passphrase.is_some() {
+                    return Next::Failed(SetupError::PassphraseTaken);
+                }
                 match json(status, body, not_found) {
                     Ok(value) => match parse_credentials(&claim.server, &value, claim.key) {
                         Ok(mut credentials) => {

@@ -229,7 +229,7 @@ async function hearth({ page, step, escape }, open = async () => {}) {
 
 const openFile = async (page, path, phone) => { if (phone) await openScreen(page, "Explorer"); await page.locator(`[data-open-path="${path}"], [data-explorer-note="${path}"]`).first().click(); };
 const graph = async (page, phone) => {
-  if (phone) await openScreen(page, "Graph"); else await page.getByRole("navigation", { name: "Vault" }).getByRole("button", { name: "Graph", exact: true }).click();
+  if (phone) await openScreen(page, "Flake"); else await page.getByRole("navigation", { name: "Vault" }).getByRole("button", { name: "Flake", exact: true }).click();
   await page.locator(".graph-stage").waitFor(); await page.waitForTimeout(700);
 };
 const drawing = async (page, phone) => {
@@ -310,7 +310,7 @@ const parts = {
       await step("inbox", async () => { await side.locator(".inbox-open").click(); await page.locator(".inbox-row").first().waitFor(); });
       await step("daily", async () => { await side.locator(".daily-open").first().click(); await page.locator(".daily-top").waitFor(); await page.waitForTimeout(400); });
       await step("dialog-task", () => page.locator(".daily-new-task").click()); await escape();
-      await step("graph", async () => { await side.getByRole("button", { name: "Graph", exact: true }).click(); await page.waitForTimeout(700); });
+      await step("graph", async () => { await side.getByRole("button", { name: "Flake", exact: true }).click(); await page.waitForTimeout(700); });
     },
     async phone({ page, step, start }) {
       await step("quick-access", () => openScreen(page, "Home"));
@@ -318,7 +318,7 @@ const parts = {
       await start();
       await step("menu-create", () => openCreate(page));
       await start();
-      for (const screen of ["Tasks", "Daily", "Objects", "Inbox", "Graph"]) await step(screen.toLowerCase(), async () => { await openScreen(page, screen); await page.waitForTimeout(500); });
+      for (const screen of ["Tasks", "Daily", "Objects", "Inbox", "Flake"]) await step(screen.toLowerCase(), async () => { await openScreen(page, screen); await page.waitForTimeout(500); });
       await start();
       await step("type-overview", async () => { await page.locator("nav.phone-dock").getByRole("button", { name: /^Objects/ }).waitFor(); await openScreen(page, "Objects"); await page.locator('[data-object-row="type:Person"]').click(); await page.waitForTimeout(500); });
       await start();

@@ -285,6 +285,7 @@ const places = [
       await settings.getByRole("button", { name: "MCP", exact: false }).first().click();
       await settings.locator(".ai-mcp pre").waitFor();
       assert.match(await settings.locator(".ai-mcp pre").innerText(), /pkm-mcp/);
+      await settings.getByRole("button", { name: "Copy instructions for the agent" }).waitFor();
       await shot(page, "mcp-settings");
       await settings.getByRole("button", { name: /^OpenAI/ }).first().click();
       await settings.locator('button[aria-label="Close settings"]').click();
@@ -423,8 +424,16 @@ const places = [
       await shot(page, "artifact-type");
       await page.locator('.base-view [data-path="Artifacts/Snake.artifact.html"]').getByRole("button", { name: "Snake", exact: true }).click();
       await page.locator(".artifact-page").getByRole("button", { name: "Run artifact" }).waitFor();
+      // Its page as a card on Hearth; the file stays as it is.
+      const file = await bytesOf(page, "Artifacts/Snake.artifact.html");
+      await page.locator(".artifact-page").getByRole("button", { name: "Add to Hearth" }).click();
+      const added = page.locator(".hearth .hearth-card").filter({ hasText: "Snake" });
+      await added.first().waitFor();
+      await shot(page, "artifact-on-hearth");
+      assert.equal(await added.count(), 1);
+      assert.equal(await bytesOf(page, "Artifacts/Snake.artifact.html"), file);
       await workspace(page);
-      return "its own file and type, fills the panel, code edited";
+      return "its own file and type, fills the panel, code edited, on Hearth as a card";
     });
     await attempt("objects, tasks and properties", async () => {
       // The first save of a note also writes the day it was changed; that line is not the text under test.

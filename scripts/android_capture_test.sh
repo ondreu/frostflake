@@ -50,8 +50,17 @@ actions = {action.get(android + "name") for action in capture.iter("action")}
 assert actions == {"android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"}, actions
 exported = {part.get(android + "name") for part in app if part.get(android + "exported") == "true"}
 assert exported == {".MainActivity", ".CaptureActivity"}, exported
-# The camera app does the photographing: declaring the permission would make Android ask for it.
-assert "android.permission.CAMERA" not in manifest.read_text()
+# Joining a device scans its code and reaches it on the local network. With the
+# camera declared, Android asks before the camera app may take a photo, too.
+wanted = [part.get(android + "name").rpartition(".")[2] for part in ET.parse(manifest).getroot().iter("uses-permission")]
+assert wanted == ["CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE"], wanted
+features = [(part.get(android + "name"), part.get(android + "required")) for part in ET.parse(manifest).getroot().iter("uses-feature")]
+assert features == [("android.hardware.camera", "false")], features
+for name in ("CaptureActivity", "PhotoActivity"):
+    source = (code / f"{name}.kt").read_text()
+    assert "cameraLocked(this)" in source and "onRequestPermissionsResult" in source, name
+shell = (code / "ShellBridge.kt").read_text()
+assert '"network" -> allowNetwork(' in shell and "android.permission.ACCESS_LOCAL_NETWORK" in shell
 main = (code / "MainActivity.kt").read_text()
 assert main.count("CaptureBridge.attach(") == 1 and main.count("override fun onWebViewCreate") == 1, main
 # The window tells the page its insets and keyboard, and is not pushed up by the keyboard.

@@ -36,13 +36,14 @@ Versions from `Cargo.lock` (resolved) and the crate `Cargo.toml` requirement.
 
 | Primitive | Crate and version (Cargo.toml / lock) | Used in |
 |---|---|---|
-| XChaCha20-Poly1305 (24-byte random nonce) | `chacha20poly1305` 0.10 / 0.10.1 (also 0.11.0 pulled by snow) | sync envelope `crates/pkm-sync/src/envelope.rs`; epoch wrap `crates/pkm-sync-keys/src/wrapping.rs`; pairing envelope `crates/pkm-pairing/src/envelope.rs`; web `crates/pkm-sync-web` |
+| XChaCha20-Poly1305 (24-byte random nonce) | `chacha20poly1305` 0.10 / 0.10.1 (also 0.11.0 pulled by snow) | sync envelope `crates/pkm-sync/src/envelope.rs`; epoch wrap `crates/pkm-sync-keys/src/wrapping.rs`; pairing envelope `crates/pkm-pairing/src/envelope.rs`; passphrase box `crates/pkm-mesh/src/passphrase.rs` (4.12); web `crates/pkm-sync-web` |
 | X25519 | `x25519-dalek` 2 (static_secrets) / 2.0.1 | wrap keys `wrapping.rs`; recovery public `crates/pkm-mesh/src/membership.rs:172-178`; web |
 | Ed25519 | `ed25519-dalek` 2 / 2.2.0 | membership ops, log entries, session proof: `crates/pkm-mesh/src/{membership,lib,session}.rs`; iroh path reuses it as the iroh key (`crates/pkm-mesh-iroh/src/lib.rs`) |
 | SPAKE2 (Ed25519 group) | `spake2` 0.4 (default-features off) / 0.4.0 (depends on curve25519-dalek 4.1.3, hkdf 0.12.4, sha2 0.10.9) | `crates/pkm-pairing/src/pake.rs` |
 | HMAC-SHA-256 | `hmac` 0.12 / 0.12.1 | PAKE tags `pake.rs:221-235`; pairing envelope key `envelope.rs:67`; seed KDFs `crates/pkm-pairing/src/keys.rs` |
 | SHA-256 | `sha2` 0.10 / 0.10.9 | ids, KDF for wrap key and mesh root key, token digests, discovery tag, blob ids |
-| BIP39 (24 words, 256-bit entropy) | `bip39` 2 / 2.2.2 | `crates/pkm-mesh/src/membership.rs:117-153` (seed via `to_seed(passphrase)`, PBKDF2 inside the crate) |
+| BIP39 (24 words, 256-bit entropy) | `bip39` 2 / 2.2.2 | `crates/pkm-mesh/src/membership.rs:117-153` (seed via `to_seed("")`, PBKDF2 inside the crate) |
+| Argon2id | `argon2` | the recovery passphrase, `crates/pkm-mesh/src/passphrase.rs` (4.12); kits made with a passphrase before December 24, 2026 (4.11) |
 | Noise `Noise_NN_25519_ChaChaPoly_BLAKE2s` | `snow` 0.10.3 (`crates/pkm-mesh-native/Cargo.toml:17`) | `crates/pkm-mesh-native/src/noise.rs:20`. Which snow crypto backend is compiled (RustCrypto or ring) is unclear: features are not pinned and the lock shows both. |
 | QUIC/TLS 1.3 for internet mesh | `iroh` 1.6 (tls-ring) / 1.7.0 | `crates/pkm-mesh-iroh/src/lib.rs` (exported keying material is the binding, line ~219) |
 | TLS client (HTTPS sync) | `ureq` 3 / 3.6.0 with `rustls` 0.23 / 0.23.48, `webpki-roots` | `crates/pkm-sync-native/src/lib.rs:60-210` |
@@ -57,16 +58,18 @@ Not found in the workspace Cargo.toml files: `subtle` (direct), `hkdf` (direct),
 
 | Key / secret | Generated or derived | Stored | Protects | Rotation / revocation |
 |---|---|---|---|---|
-| Recovery words (BIP39 24 words) | `RecoveryKit::generate`: 32 bytes from `getrandom` to `Mnemonic::from_entropy` (`membership.rs:123-127`). The passphrase is the empty string everywhere found (`pkm-mesh-native/src/setup.rs:87,92,130`; `wrapping.rs:197`). | Memory during setup. User-chosen file `Frostflake recovery kit.txt` with the words in plaintext, mode 0600, `create_new` (`setup.rs:51-56,117-125`). Not in app settings or logs (`setup.rs:4-7`). | Everything derived below. | No rotation. A new kit means a new mesh and a new server key (`docs/sync-pairing.md:142-163`; the "re-key" operation is described as separate, not verified as built). |
+| Recovery words (BIP39 24 words) | `RecoveryKit::generate`: 32 bytes from `getrandom` to `Mnemonic::from_entropy` (`membership.rs:123-127`). The BIP39 passphrase is always the empty string. | Memory during setup. User-chosen file `Frostflake recovery kit.txt` with the words in plaintext, mode 0600, `create_new` (`setup.rs:51-56,117-125`). Not in app settings or logs (`setup.rs:4-7`). | Everything derived below. | No rotation. A new kit means a new mesh and a new server key (`docs/sync-pairing.md:142-163`; the "re-key" operation is described as separate, not verified as built). |
 | Mesh root key (Ed25519 signing key) | `SHA-256("pkm-mesh root key 1\0" \|\| bip39_seed)` used as the Ed25519 seed (`membership.rs:147-153`) | Never stored; derived when a change needs it (`membership.rs:20-22`). Its public key is in the `Create` op. | Root-signed ops always count; it can re-add or remove devices (`membership.rs:520`). | None. The root is fixed by the `Create` op. |
-| Server content key = initial-epoch key (epoch `00..00`) | `HMAC(HMAC("pkm-sync server content key 1", seed), "pkm-sync server content key 1\0\x01")` (`crates/pkm-pairing/src/keys.rs:10-20`) | Desktop OS keyring; Android Keystore (`secret_store.rs`); a key file for the CLI (`pkm-sync-client.rs:59` writes 0600). Sent to new devices in the PAKE-sealed envelope (`envelope.rs:24-27`) and in mesh pairing response v2 (`pkm-mesh/src/pairing.rs:177-182`). | Versions in epoch 0. All devices share it. | Replaced by epoch rotation (below). The old key stays valid for old data. |
+| Server content key = initial-epoch key (epoch `00..00`) | `HMAC(HMAC("pkm-sync server content key 1", seed), "pkm-sync server content key 1\0\x01")` (`crates/pkm-pairing/src/keys.rs:10-20`) | Desktop OS keyring; Android Keystore (`secret_store.rs`); a key file for the CLI (`pkm-sync-client.rs:59` writes 0600). Sent to new devices in the PAKE-sealed envelope (`envelope.rs:24-27`) and in the mesh pairing gift, after both people confirmed (`pkm-mesh/src/handshake.rs`). | Versions in epoch 0. All devices share it. | Replaced by epoch rotation (below). The old key stays valid for old data. |
 | Recovery wrapping key (X25519 secret) | Same HMAC pattern, label `pkm-sync recovery wrap key 1` (`keys.rs:26-35`) | Derived on demand from words. Only the public half is stored on the server (`store.rs:340`, `/v1/setup` `recovery_public`, `api.rs:432`). | `recovery` wrap of every epoch key, so words alone restore all canonical epochs (`wrapping.rs:196-217`). | None. It is fixed by the words. |
 | Epoch keys (32 bytes) | Random per rotation (`rotation.rs`, `VaultKey::generate`). The epoch id is 128 random bits (`ids.rs:134-143`). | Device keyring (`KeyRing`, `envelope.rs:82`). Wrapped per device and for recovery on the server `epoch_wraps`. The rotation checkpoint holds the key as hex in `rotation.json` in the private state folder (`rotation.rs:50-57`, `pkm-sync-native/src/lib.rs:330-335`). | Versions and blobs of that epoch. | Rotation re-encrypts heads, wraps to every active device. Server enforces exact coverage of active devices and a 5-minute interval (`store.rs:1000-1245`, `docs/sync.md:474`). |
 | Device wrapping key (X25519 static) | `WrappingKey::generate`: 32 random bytes (`wrapping.rs:23-28`) | `wrapping.key`, hex, 0600, in the private state folder (`pkm-sync-native/src/lib.rs:347-358`). Public half registered on the server. | Wraps of epoch keys addressed to this device. | Never rotated. A removed device is dropped from future wraps. |
 | Mesh device signing key (Ed25519) | `DeviceKey::generate`: 32 random bytes (`membership.rs:75-79`) | `device.key`, 32 raw bytes, 0600 (`pkm-mesh-native/src/state.rs:33,216`) | Device log entries, ops it signs, session proofs, iroh identity. | None. Replacing a stolen device means pairing a new key (`docs/p2p.md:440-443`). |
 | Noise ephemeral keys | Fresh per connection by snow (`noise.rs:63`) | Memory only | LAN transport confidentiality | Per connection |
 | PAKE shared key and channel binding | SPAKE2 output (`Pake.shared`, `pake.rs:78-81`). Binding is the Noise handshake hash on the mesh, or `SHA-256("pkm-sync pairing slot " + slot)` on the server path (`pkm-sync-setup/src/lib.rs:409-411`) | Memory only | Pairing tags and the sealed `PairingSecrets` | Single use per pairing |
-| Pairing code | 6 decimal digits, rejection-sampled from `getrandom` (`pake.rs:41-51`) | Memory on the member and on the new device | The one-shot PAKE password | One-time. The mesh member accepts one connection then closes (`mesh-native/setup.rs:293-337`). The server slot has a 300 s TTL and a cap of 2 "new" frames (`api.rs:42-62`, `store.rs:769`). |
+| Device pairing code | 9 Crockford base-32 characters from `getrandom`: 3 to meet (15 bits, not secret), 5 secret (25 bits), 1 check (`pkm-pairing/src/code.rs`) | Memory on both devices; on the member's screen as text and QR | The PAKE password between devices | One window: 10 minutes or 5 wrong codes, whichever is first; used up by the first device added (4.5). |
+| Server pairing code | 6 decimal digits, rejection-sampled from `getrandom` (`pake.rs`) | Memory on the member and on the new device | The one-shot PAKE password over the server mailbox | One-time. The server slot has a 300 s TTL and a cap of 2 "new" frames (`api.rs:42-62`, `store.rs:769`). |
+| Recovery passphrase | Chosen by the user, at least 16 characters | Nowhere. The server keeps a salt, `SHA-256(shown)` and the sealed words | Opens the vault without the 24 words (4.12) | None: it lasts as long as the vault. |
 | Server device bearer token | 32 random bytes as 64 hex (`store.rs:2031-2033`) | The server stores `SHA-256(token)` only (`store.rs:2035,2054`). The client stores it in the keyring or file. | API access for one device. | `revoked` flag, `expires_at` lease for web sessions, max 8 h (`store.rs:101,875`). Revocation takes effect at once. |
 | Server setup code | 32 random bytes as hex (`store.rs:379-406`) | SHA-256 in SQLite; plaintext in a 0600 `setup-code` file, deleted on first `/v1/setup` (`store.rs:419-455`) | Creation of the first vault | Single use. Rate limit: 10/min per client address (`api.rs:42-50,418`). |
 | Joiner secret (server pairing mailbox) | 32 random bytes, hex, returned at the first "new" post (`store.rs:762-770`) | SHA-256 in the slot row. The joiner sends it as the `X-Pairing-Secret` header. | Stops a third party posting into a slot | One slot |
@@ -123,18 +126,16 @@ The current epoch is the last entry in the server-supplied list that has a wrap 
 
 ### 4.4 Server pairing (SPAKE2)
 Construction: `spake2` 0.4 `Spake2<Ed25519Group>`.
-- Password = the 6-digit code, trimmed.
+- Password = the 6-digit code, trimmed. Pairing between devices uses another code, other identities and other rules: 4.5.
 - Identities: joiner (side A) is `"pkm-mesh pairing v1: new device"`, member (side B) is `"pkm-mesh pairing v1: member device"` (`pake.rs:13-17,100-110,150-160`).
 - The shared key is the crate's `finish()` output (`pake.rs:107,160`). Its exact derivation is inside the crate (it depends on hkdf/sha2) and was not read.
 
-Channel binding is attached to every tag:
-- Mesh: the Noise handshake hash.
-- Server: `SHA-256("pkm-sync pairing slot " + slot)`.
+Channel binding is attached to every tag: `SHA-256("pkm-sync pairing slot " + slot)`.
 
 Key confirmation:
 - Joiner to member: `HMAC-SHA256(shared, role || binding || body)`, then the body (`pake.rs:221-257`). The member verifies with `verify_slice` (constant time).
-- The member then sends a tagged message with role `MEMBER` (`pairing.rs:170-182`).
-- On a bad tag the member sends the literal `WRONG_CODE` and ends the pairing (`pairing.rs:154-158`).
+- The member then sends a tagged message with role `MEMBER`.
+- On a bad tag the member sends the literal `WRONG_CODE` and ends the pairing.
 
 Server mailbox flow (`pkm-sync-setup/src/lib.rs`, `store.rs:716-960`):
 1. Member creates a slot. The server returns a 128-bit slot id, a 300 s TTL, a 16-message cap and an 8 KiB body cap (`api.rs:42-62`).
@@ -151,14 +152,97 @@ Server mailbox flow (`pkm-sync-setup/src/lib.rs`, `store.rs:716-960`):
 Guess resistance: a 6-digit code gives about 20 bits. The design relies on one online guess per slot (`docs/p2p.md:316-322`, the server cancels on a second frame).
 Offline testing of the code from a transcript is not possible with SPAKE2 (the standard property of the construction, not independently verified here).
 
-### 4.5 Mesh pairing (LAN)
-1. Member opens a TCP listener on a random port with a 6-digit code and a lifetime. It broadcasts an unencrypted beacon with instance and port only (`mesh-native/setup.rs:207-250,593-625`).
-2. The member accepts exactly one connection, then the window ends whether the code was right or wrong (`setup.rs:293-337`).
-3. Noise NN handshake (4.7), then SPAKE2 over the Noise channel with the Noise handshake hash as the binding.
-4. The joiner sends `(device pubkey, name)` tagged with the HMAC. The member checks it, shows name and the first 16 hex chars of the key, and asks the user (120 s) (`setup.rs:375-413`).
-5. The member records `Add` and replies with the `Create` op (plus the 32-byte server key in version 2), tagged with role `MEMBER` (`pkm-mesh/src/pairing.rs:144-184`).
-   The server key is therefore authenticated by the HMAC and protected by the Noise layer, not encrypted under the PAKE key.
-6. A normal session follows on the same connection.
+### 4.5 Pairing between devices (version 2)
+
+The only pairing between devices since December 24, 2026: `pkm-mesh/src/handshake.rs`
+(what is said), `pkm-mesh-native/src/pair.rs` (finding each other),
+`pkm-pairing/src/code.rs` (the code). The six-digit protocol of version 1 is
+gone, so there is nothing to fall back to.
+
+**The code.** Nine Crockford base-32 characters, shown as `ABC-DEF-GHJ`:
+- characters 1–3 name the meeting place (14 bits) and are not secret; their
+  first bit says that the member is not on the project's relay;
+- characters 4–8 (25 bits) are secret and go into nothing but SPAKE2;
+- character 9 is a check, so one wrong character is caught before a guess is spent.
+
+The QR code holds `FROSTFLAKE/2/CODE/EXPIRY/RELAY/ADDRESSES`: the same code, when
+it ends, the relay (with the token of an own relay) and up to 8 local addresses.
+Who photographs it can try to join until it ends, and still has to be approved.
+
+**Finding each other.** The new device tries everything at once for 30 seconds
+and the first path to a device with the same code wins:
+- the addresses from the QR code, over TCP;
+- a UDP call with `SHA-256("frostflake pairing lan 2\0" || characters 1–3)[..8]`,
+  broadcast and also sent to each neighbour, for routers that drop broadcasts;
+- a relay, where the member listens under an Ed25519 key made from
+  `SHA-256("frostflake pairing relay 2\0" || characters 1–3)`.
+
+Both names can be derived by anyone who tries 32,768 values. They prove
+nothing: who takes the name can only be a wrong partner, and the exchange
+below fails with them. The relay sees that key, both IP addresses and the
+time; not the secret characters, the names or the notes.
+
+**The exchange**, over Noise NN on the local network or QUIC with TLS 1.3 on a
+relay. The binding is the Noise handshake hash, or the exported TLS keying
+material:
+1. SPAKE2 with the whole code as the password. Identities are those of 4.4.
+2. New device: its public key and name under
+   `HMAC-SHA256(shared, role || binding || body)` with the role
+   `"pkm-mesh pairing v2: new device"`. A wrong tag counts as one wrong code.
+   Checking and counting are one step, so parallel connections cannot get more
+   guesses than five.
+3. Member: its own name and the notebook's under the role
+   `"pkm-mesh pairing v2: member device"`. Now each knows the other has the code.
+4. **Both people confirm.** Both screens show the other device and the first 16
+   hex digits of the new device's key. Each side says once or twice a second,
+   tagged, whether its person has confirmed; 10 seconds of silence means the
+   other device left.
+5. Only after both said yes does the member record the signed `Add` and send,
+   tagged, the `Create` op, the server key if the vault has one, the relay's
+   link and its port. A session (4.8) follows on the same connection.
+
+Tags are read once and in order inside an encrypted channel whose binding they
+carry, so they cannot be replayed on another connection. The server key and the
+relay's token are protected by that channel and authenticated by the tag, not
+encrypted a second time under the PAKE key.
+
+**Guessing.** Ten guesses at 25 bits for a code and a new device: 10 in 33.5
+million, about 1 in 3.4 million, where version 1 gave one in a million. The two
+devices cannot count together, because an attacker between them can talk to each
+alone. So each has its own five:
+- the member checks at most five wrong codes, then the window is over; a new
+  window has a new code;
+- a new device sends at most five proofs of a code to others than the member.
+  Each is counted on disk before it is sent (`pairing-tries` in the app's private
+  folder: the public network name of the code, a number and a time, kept for a
+  day), so trying again or restarting the app gives no more. A proof that the
+  member answered with its own is not counted. What cannot be counted is not sent.
+
+A code typed into several new devices gives five more guesses for each of them.
+A transcript gives nothing to test (SPAKE2).
+Connections that end before the code is proved cost nothing, so a stray caller
+cannot close the window; five wrong codes do, and the member is told that
+someone may be trying to get in. A code that is over is refused by name for ten
+more minutes, so the new device can say "expired" instead of searching.
+
+**Which relay.** What the user chose for the device decides
+(`RelayChoice`, the file `relay` beside `device.key`):
+- *Off*: the window is on no relay.
+- *Own relay*: it is on that one only. The QR code names it. The nine typed
+  characters cannot, so they work on the local network only.
+- *Nothing chosen yet*: it is on the project's relay as well, because a VPN or a
+  phone that blocks the local network leaves no other way. If the two met there, both keep using it; the member's
+  confirm screen and the end of joining say so, and it can be turned off.
+
+With Off or an own relay neither device contacts the project's relay or adopts
+it, also after a restart: the code itself says so to the new device, which gets
+the setting with the notebook. Changing the setting ends an open window. The
+content stays end-to-end encrypted; the relay learns IP addresses, device keys
+and times (`docs/p2p.md`).
+
+**Not in logs, status or arguments.** `Code` and `Invite` have no `Debug`; the
+code is shown only on the screen that waits. `pkm-mesh join` reads it from
+standard input.
 
 ### 4.6 Mesh membership (`pkm-mesh/src/membership.rs`)
 - Operations are `Create{root, device, name}`, `Add{device, name}` and `Remove{device, accepted: {incarnation to count}}`. Each names its parent op ids (a DAG) and carries an Ed25519 signature.
@@ -414,18 +498,17 @@ that is the existing withholding limitation, not a new one. A member device
 that is itself compromised can sign a checkpoint over its own view, as it
 can sign membership ops.
 
-### 4.11 Optional recovery passphrase and confirmed server restore
+### 4.11 Older passphrase kits and confirmed server restore
 
-**Optional passphrase (CMR-04, closed).** `RecoveryKit::generate_with_passphrase`
+**Passphrase inside the kit (CMR-04; no longer made since December 24, 2026, still opened — see 4.12).** `RecoveryKit::generate_with_passphrase`
 and `from_words_with_passphrase` make a kit whose seed is Argon2id over the
 passphrase; the salt is `SHA-256("pkm-mesh kit passphrase salt 1\0" ||
 bip39_seed(words))`, so no extra field is stored on the server and the words
-alone derive nothing usable. Production parameters are `m = 65536 KiB,
+alone derive nothing usable. Restoring tries the words alone first and this
+way second. Production parameters are `m = 65536 KiB,
 t = 3, p = 1, output = 64 bytes`; tests use `Argon2Params::for_test()`.
-`generate()`/`from_words()` remain the original no-passphrase kits. Desktop
-and web setup offer an optional passphrase field with an explicit warning
-that a forgotten passphrase makes the kit useless; the MCP and CLI restore
-paths accept the same kit through the shared core. No key, passphrase or
+`generate()`/`from_words()` remain the original no-passphrase kits. The CLI restore
+path accepts the same kit through the shared core. No key, passphrase or
 recovery word is logged.
 
 **Kit restore rejoins the same vault (`POST /v1/recover`).** Restore never
@@ -471,6 +554,53 @@ heads and pushes this device's newer versions back. No local note byte is
 written or deleted by the refusal or the confirmation. Withholding checkpoints
 is still only detectable, not prevented.
 
+### 4.12 Recovery passphrase: words or passphrase
+
+`pkm-mesh/src/passphrase.rs`, December 24, 2026. The 24 words alone derive
+every key of the vault. If the user sets a passphrase, it opens the same vault
+by itself, through a box on the sync server that holds the words:
+
+1. `GET /v1/recover/salt` gives the server's salt: 32 random bytes, public, the
+   same for all its vaults, because a new device knows nothing but the
+   passphrase.
+2. `slow = Argon2id(passphrase without spaces at its ends, salt)`, m = 64 MiB,
+   t = 3, p = 1, 64 bytes.
+3. `shown = SHA-256(L || "\0show\0" || slow)` and
+   `open = SHA-256(L || "\0open\0" || slow)`, with
+   `L = "frostflake passphrase box 1"`. Neither half gives the other.
+4. The box is `nonce(24) || XChaCha20-Poly1305(open, nonce, AAD = L, entropy(32))`,
+   72 bytes, and is sent with the claim (`/v1/setup`).
+5. The server keeps `SHA-256(shown)` and the box, in the same transaction as the
+   vault. `POST /v1/recover/passphrase {shown}` returns the box or a plain
+   not-found; tries are limited per address and minute, as for setup codes.
+6. The new device opens the box, has the words, and restores as with typed
+   words (4.11). The server admits it only by the owner's signature.
+
+**What this gives up.** With the words alone nobody can guess. A passphrase can
+be guessed by a malicious or stolen server, offline, at one Argon2id run per
+guess; one salt per server lets one run test all its vaults. So the passphrase
+must have at least 16 characters (`PassphraseKey::seal` makes no box for a
+shorter one, whatever the screen allows), the screen suggests five random words and says
+who could use it, and it stays optional. Online, the rate limit makes guessing
+useless. `shown` alone, taken from a log or a proxy, gets the box and not what
+opens it.
+
+**Edges.** Two vaults on one server cannot have the same passphrase: the second
+claim is refused before it uses the setup code, which tells its owner that some
+vault there uses that passphrase; claiming needs a setup code. The words always
+work, also when the server lost the box. A group of devices without a server has
+no place for the box, so there a kit has words only. A server without these
+endpoints refuses a claim with a passphrase before anything is created. There is
+no change or removal of a passphrase yet.
+
+**Vaults from before** keep working: their keys come from the words and the
+passphrase together, so both are needed there, and no box exists for them.
+
+Tests: `pkm-mesh` `passphrase` and `key_vectors`, `pkm-sync-server`
+`tests/pairing.rs`, `pkm-sync-native` `tests/setup.rs` (each way alone opens the
+vault, an old kit needs both, a wrong one is refused), `web_server_setup.mjs`
+and `desktop_server_setup.mjs` in the apps.
+
 ## 5. Threat model by attacker
 
 - **Malicious or compromised sync server.**
@@ -479,6 +609,7 @@ is still only detectable, not prevented.
   - It cannot learn the pairing code from a transcript (SPAKE2).
   - It can refuse service, withhold, replay old versions, and see metadata (`docs/self-hosting.md:7-10`).
   - It can test one code guess per pairing it can intercept.
+  - It can guess a recovery passphrase offline, one Argon2id run per guess (4.12). A vault without a passphrase gives it nothing to guess against.
   - **Epoch and key substitution (see 6 and 7):** fixed by the device-signed key chain (4.9). The member set is pinned at claim/pairing/restore, not adopted from the server; wrapping registrations and epoch publications carry member signatures clients verify; unsigned, wrongly signed, or non-member-signed epochs and wrapping keys are refused with typed errors. A signed monotonic checkpoint (4.10) now refuses a rolled-back, trimmed or forged-history listing; the server can still withhold service (detectable only).
 - **Network attacker, internet (server path).**
   - Depends on the reverse proxy TLS. Clients accept `http://` URLs, and an address with no scheme defaults to `http://` (`pkm-sync-setup/src/lib.rs:377-395`, `pkm-sync-native/src/setup.rs:186-194`).
@@ -486,7 +617,7 @@ is still only detectable, not prevented.
 - **Network attacker on LAN (mesh).**
   - Passive: Noise encrypts everything.
   - Active relay: the Noise handshake is unauthenticated, but the proof binds the handshake hash and each device key, so a man in the middle fails `BadProof` (`session.rs:296-312`).
-  - Pairing needs the code. One guess per pairing window (1 in 10^6).
+  - Pairing needs the code. Five guesses at each of the two devices at 25 secret bits: about 1 in 3.4 million (4.5). Who is near can also use up those guesses or answer under the meeting name, which stops the pairing and gives nothing away.
   - A LAN attacker can send discovery lookalikes, but a session still requires membership.
   - Before authentication a peer can announce a session message up to 4 GiB (`noise.rs:25,133`). **Fixed December 12 (`iris/crypto-preauth-cap`): the pre-proof cap is 64 KiB, 4 MiB after the proof verifies and 128 MiB once the peer is known to be a member (§7.4).**
 - **Removed device.**
@@ -610,7 +741,7 @@ All entries are observation, unverified unless stated.
    - `docs/sync.md:311` says HKDF-SHA-256 for wraps. The code uses a plain SHA-256 of a labelled concatenation (`wrapping.rs:239-250`).
    - `docs/sync.md:260-262` describes an optional Argon2id passphrase lock for the web key. I found no Argon2 in the repository (no crate, no JS), so this looks unbuilt.
    - `docs/p2p.md:329-334` describes the discovery tag privacy as hourly rotation. The tag is not keyed (`discovery.rs:223-229`).
-7. **Recovery kit has no passphrase in practice. [CMR-04 CLOSED on `iris/cmr04-restore`.]** An optional passphrase is now part of the kit itself, off by default. When set, every kit key derives from Argon2id over the passphrase with the words seed as a domain-separated salt (m=64 MiB, t=3, p=1, 64-byte output; `Argon2Params::for_test()` lowers only the memory/pass count in tests). A kit made with a passphrase cannot be restored from the words alone, and a wrong or missing passphrase derives different keys; a kit without one is byte-for-byte unchanged, with no migration or compatibility shim. The kit file still holds only the words in plaintext at mode 0600; the passphrase must be kept separately by the user. See 4.11.
+7. **Recovery kit has no passphrase in practice. [CMR-04 CLOSED on `iris/cmr04-restore`.]** An optional passphrase is now part of the kit itself, off by default. When set, every kit key derives from Argon2id over the passphrase with the words seed as a domain-separated salt (m=64 MiB, t=3, p=1, 64-byte output; `Argon2Params::for_test()` lowers only the memory/pass count in tests). A kit made with a passphrase cannot be restored from the words alone, and a wrong or missing passphrase derives different keys; a kit without one is byte-for-byte unchanged, with no migration or compatibility shim. The kit file still holds only the words in plaintext at mode 0600; the passphrase must be kept separately by the user. See 4.11. **Changed December 24, 2026:** new vaults open with the words alone or the passphrase alone (4.12); kits made this way before keep needing both.
 8. **One key for several protocols.** The Ed25519 device key signs membership ops, log entries and session proofs, and also acts as the iroh TLS identity (`pkm-mesh-iroh/src/lib.rs:1-20`). The comment claims domain separation. I did not verify iroh's signed prefixes.
 9. **Ed25519 verification is non-strict. [Break-it: FIXED — now strict.]**
    Membership ops, log entries and session proofs now use `verify_strict` instead of `verify` (`membership.rs`, `lib.rs`, `session.rs`). Test: `a_malleated_membership_signature_is_refused` — an `s + L` malleation of a real removal op is refused with `BadSignature` while the honest op is accepted. Note: ed25519-dalek 2 already rejected non-canonical `s` in plain `verify` for the tested vector, so the practical gain is strict small-order/weak-key rejection; the test pins both.
@@ -620,7 +751,7 @@ All entries are observation, unverified unless stated.
 13. **SPAKE2 crate.** `spake2` 0.4 is a RustCrypto crate. Its audit status and exact key derivation are unclear and were not reviewed. Both sides use the same identity strings that the mesh wire format fixes (`pake.rs:10-17`).
 14. **Snow backend and features.** Which crypto backend snow uses (RustCrypto or ring) is unclear (`Cargo.lock` lists both). Not pinned in `crates/pkm-mesh-native/Cargo.toml:17`.
 15. **Server unwrap error text.** `unwrap` returns "the wrap is not for this device or epoch" for any AEAD failure and "invalid wrap" for other shapes (`wrapping.rs:104-125`). Low risk.
-16. **Mesh content sent to the server key holders:** the mesh v2 pairing reply hands the server key to a joining mesh device even if the user wanted a mesh-only device (`pairing.rs:177-182`; the host passes `Some(key)` only when configured). Unclear when `server_key` is `Some` in the UI flow.
+16. **Mesh content sent to the server key holders:** the mesh pairing gift hands the server key to a joining mesh device even if the user wanted a mesh-only device (`handshake.rs`, `Gift`; the host passes `Some(key)` only when configured). Unclear when `server_key` is `Some` in the UI flow.
 17. **Test runs.** The December 11 break-it review ran the targeted suites (see §6 results); the small fixes merged to `main` as `c79b518` plus rustfmt (`b94de65`) and a Clippy fix (`044d076`). Claims above marked Fixed come from those runs; everything else remains observation from reading.
 18. **Server rollback and replay of old valid versions. [FIXED end to end on `iris/checkpoint-wiring` (`c2bfdaca`; primitive `544963cb`, December 12) (see 4.10); originally break-it (e), confirmed by reading, medium.]** The server path has no signed, monotonic history: `engine.rs` starts a fresh device from the server's `heads`, replays an existing device from its `checkpoint`, and on the server-set `rewound` flag rebuilds from heads and re-pushes local bytes as edits of the older heads. Every object the server serves is individually valid (AEAD-bound, revision-checked), so a consistent older snapshot is indistinguishable from a legitimately restored server. A malicious server can therefore roll every client back to an earlier vault state without an error, and can withhold or reorder versions within the bounds the head/checkpoint logic tolerates. Implemented: a device-signed checkpoint binds vault, sequence, canonical head digest and epoch; the server stores the latest per signer and serves them, and clients refuse any listing below the pinned high-water or below the newest member-signed checkpoint available to a fresh device. Typed refusals: `checkpoint_replay`, `checkpoint_conflict`, `checkpoint_signer_not_member`, `history_rollback`, `history_trimmed`, `history_mismatch`, `unsigned_checkpoint`, `bad_checkpoint_signature`, `checkpoint_vault_mismatch`. Tests: `history_checkpoint_attacks.rs` (rollback, trimmed history, superseded checkpoint, removed-device checkpoint, unsigned/forged/vault mismatch, plus honest push/pull/add/restore), plus wire-level `history_checkpoints.rs` against a real server over HTTP (rollback, trim for a fresh device, replay, honest two-device round trip), and the `DeviceHistory` guard unit tests. `iris/checkpoint-wiring` wired the same guard into native service/CLI and the web worker (ordinary and server mode): every pull checks before applying, every accepted push signs and POSTs. Withholding service remains detectable only. Backup-restore is possible only through the explicit, user-visible confirmation in 4.11.
 

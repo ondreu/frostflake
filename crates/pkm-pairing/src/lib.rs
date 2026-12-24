@@ -8,11 +8,13 @@
 //! The channel seals messages with HMAC tags. [`PairingSecrets`] adds an
 //! encrypted envelope for the data a new server device needs after approval.
 
+pub mod code;
 pub mod conn;
 pub mod envelope;
 pub mod keys;
 pub mod pake;
 
+pub use code::{Code, CodeError, MAX_WRONG};
 pub use conn::{AUTH_CAP, Conn, PRE_AUTH_CAP, ROSTER_CAP};
 pub use envelope::{EnvelopeError, MAX_BOOTSTRAP, PairingSecrets, SessionGrant};
 pub use keys::{

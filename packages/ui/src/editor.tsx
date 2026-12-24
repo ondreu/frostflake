@@ -333,7 +333,7 @@ function LineWidthControl() {
 
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
   sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onCaptures, onFileDrop, syncChanges }: EditorProps) {
-  useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null);
+  useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null, host.mcpProgram);
   const mobile = useIsMobile();
   const panelId = useId();
   const hearthSession = useRef<{ key: string | undefined; state: HearthSession }>({ key: vaultKey, state: { cards: new Map() } });
@@ -1781,7 +1781,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileDocumentForward={!busy && historyTarget(activeTab, 1) ? () => { goHistory(1); } : undefined}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
-      mobileTitle={searchOn ? SEARCH.label : graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
+      mobileTitle={searchOn ? SEARCH.label : graphOn ? GRAPH.label : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
         : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : base.files ? fileKindLabel(base.files, t).label : "Views")
         : shownAttachment ? isArtifactPath(shownAttachment.path) ? noteName(shownAttachment.path) : baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
       mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (base?.files ? `files:${base.files}` : undefined) ?? (searchOn ? "deep-search" : graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
@@ -1827,7 +1827,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           : <button type="button" className="icobtn" aria-label={QUICK.label} title={QUICK.label}
             onClick={() => { settingsBridge.current.close?.(); selectView(QUICK); }}><Icon name="spark" /></button>}
         <button type="button" className="icobtn" aria-label={SEARCH.label} title={SEARCH.label} onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
-        <button type="button" className="icobtn" aria-label={GRAPH.label} title={GRAPH.label} onClick={() => selectView(GRAPH)}><Icon name="graph" /></button>
+        <button type="button" className="icobtn" aria-label={GRAPH.label} title={t("graph.hint", "Flake: the graph of your notes")} onClick={() => selectView(GRAPH)}><Icon name="graph" /></button>
       </>}
       sidebarTop={<>
         <div className="create-row">
@@ -1918,7 +1918,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {sidebar?.(context)}
         </>
       )}
-      sidebarBottom={!mobile && <button type="button" className="row graph-open" aria-current={graphOn} onClick={() => selectView(GRAPH)}>
+      sidebarBottom={!mobile && <button type="button" className="row graph-open" title={t("graph.hint", "Flake: the graph of your notes")} aria-current={graphOn} onClick={() => selectView(GRAPH)}>
         <Icon name="graph" /><span>{GRAPH.label}</span>
       </button>}
       docHead={(
@@ -2061,7 +2061,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               ? t("panel.nothing", "Nothing to inspect in this view.")
               : t("workspace.context.empty", "No note selected")}
           </p>}
-          {graphOn && !beside && graphSummary && <section className="ctx-card" aria-label={t("graph.title", "Graph")}>
+          {graphOn && !beside && graphSummary && <section className="ctx-card" aria-label={t("graph.title", "Flake")}>
             <dl className="graph-summary">
               <dt>{t("graph.notes", "Notes")}</dt><dd>{graphSummary.notes}</dd>
               <dt>{t("graph.links", "Links")}</dt><dd>{graphSummary.links}</dd>
@@ -2296,6 +2296,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             isArtifactPath(shownAttachment.path)
               ? <Suspense fallback={<p role="status">{t("artifact.loading", "Loading artifact…")}</p>}>
                 <ArtifactPage host={host} path={shownAttachment.path} canWrite={canWrite}
+                  onHearth={homeView === "hearth" && canWrite && host.hearthCardWrite ? (card) => { sendToHearth(card); if (!mobile) selectView(HEARTH); } : undefined}
                   title={<DocumentTitle key={shownAttachment.path} name={noteName(shownAttachment.path)}
                     onRename={canWrite && host.moveNote ? (name) => renameTitle(shownAttachment.path, name) : undefined} />}
                   onOpenNote={(next) => openPath(next)} onOpenTasks={() => selectView(TASKS)} onChanged={refreshFiles}

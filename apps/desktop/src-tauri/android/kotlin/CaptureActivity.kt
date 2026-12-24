@@ -1,11 +1,13 @@
 package cz.frostflake.desktop
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -373,6 +375,10 @@ class CaptureActivity : Activity() {
 
     private fun openCamera(file: File) {
         photo = file.name
+        if (cameraLocked(this)) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA)
+            return
+        }
         // Killed before it could save its state, this screen never comes back.
         CaptureJob.schedule(this, CaptureJob.LATER)
         try {
@@ -383,6 +389,18 @@ class CaptureActivity : Activity() {
             photo = null
             say(if (error is ActivityNotFoundException) R.string.frostflake_capture_no_camera else R.string.frostflake_capture_photo_failed)
         }
+    }
+
+    override fun onRequestPermissionsResult(request: Int, permissions: Array<String>, results: IntArray) {
+        super.onRequestPermissionsResult(request, permissions, results)
+        if (request != REQUEST_CAMERA) return
+        // Brought back by Android meanwhile: the camera is one more tap away.
+        if (!claimed) { answer = RESULT_CANCELED; return }
+        val file = photo?.let { entry.photo(it) } ?: return
+        if (!cameraLocked(this)) { openCamera(file); return }
+        file.delete()
+        photo = null
+        say(R.string.frostflake_capture_camera_locked)
     }
 
     @Deprecated("Deprecated in Java")
@@ -648,11 +666,17 @@ class CaptureActivity : Activity() {
         private const val KEY_TEXT = "text"
         private const val KEY_FAILED = "failed"
         private const val REQUEST_PHOTO = 1
+        private const val REQUEST_CAMERA = 2
+
+        /** The app has the camera permission to scan another device's code, and
+         *  Android then wants it for the camera app as well. */
+        fun cameraLocked(activity: Activity): Boolean =
+            activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
 
         fun intent(context: Context, action: String): Intent = Intent(context, CaptureActivity::class.java)
             .setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-        /** The phone's camera app, writing straight into [file]. This app needs no camera permission for it. */
+        /** The phone's camera app, writing straight into [file]. Only once [cameraLocked] says no. */
         fun cameraIntent(context: Context, file: File): Intent {
             val uri = CaptureEntry.uri(context, file)
             return Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)

@@ -247,6 +247,13 @@ jobs:
         run: python3 scripts/docker_sync_server.py target/debug
       - name: Check the relay image and its Compose files with Caddy
         run: python3 scripts/docker_relay.py target/debug
+      - name: Pair two devices on the networks that broke it
+        # In network namespaces of its own; sudo because Ubuntu's AppArmor
+        # refuses them to other users.
+        run: |
+          cargo build --locked -p pkm-relay --bins
+          cargo build --locked -p pkm-mesh-iroh --example pair_probe
+          sudo python3 scripts/pairing_networks.py
 
   desktop:
     needs: [desktop-build, desktop-window, desktop-rest1, desktop-rest2, desktop-rest3]

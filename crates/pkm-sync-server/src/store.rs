@@ -29,6 +29,8 @@ pub enum StoreError {
     /// The vault does not exist or the token does not grant it; the two are
     /// indistinguishable on purpose.
     NotFound,
+    /// Another vault on this server has the same recovery passphrase.
+    PassphraseTaken,
     /// A pairing slot already exists for this vault, or a setup code was
     /// already used.
     Conflict,
@@ -59,6 +61,7 @@ impl std::fmt::Display for StoreError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotFound => formatter.write_str("not found"),
+            Self::PassphraseTaken => formatter.write_str("passphrase taken"),
             Self::Conflict => formatter.write_str("conflict"),
             Self::Gone => formatter.write_str("gone"),
             Self::TooMany => formatter.write_str("too many"),
@@ -211,6 +214,16 @@ pub struct PairingFrame {
     pub body: Vec<u8>,
 }
 
+/// The recovery words, sealed for a passphrase (docs/crypto.md 4.12).
+pub struct PassphraseBox {
+    /// What the passphrase's holder shows, 64 hex digits; only its hash is kept.
+    pub shown: String,
+    pub sealed: Vec<u8>,
+}
+
+/// A nonce, 32 sealed bytes and their tag.
+const BOX_BYTES: usize = 24 + 32 + 16;
+
 pub struct Store {
     database: Mutex<Connection>,
     root: PathBuf,
@@ -223,6 +236,15 @@ CREATE TABLE IF NOT EXISTS vaults (
     sequence INTEGER NOT NULL,
     recovery_public TEXT,
     owner_signing_public TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS recovery_salt (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    salt BLOB NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS passphrase_boxes (
+    shown_sha256 TEXT PRIMARY KEY,
+    vault_id TEXT NOT NULL UNIQUE REFERENCES vaults,
+    sealed BLOB NOT NULL
 ) STRICT;
 CREATE TABLE IF NOT EXISTS devices (
     token_sha256 TEXT PRIMARY KEY,
@@ -518,8 +540,16 @@ impl Store {
         code: &str,
         name: &str,
         recovery_public: Option<&str>,
+        passphrase: Option<&PassphraseBox>,
         chain: &ChainOp,
     ) -> Result<(VaultId, DeviceId, String)> {
+        if let Some(offered) = passphrase
+            && (!valid_hex_pub(&offered.shown)
+                || offered.sealed.len() != BOX_BYTES
+                || recovery_public.is_none())
+        {
+            return Err(StoreError::InvalidEpoch);
+        }
         if let Some(public) = recovery_public
             && (public.len() != 64 || !public.bytes().all(|byte| byte.is_ascii_hexdigit()))
         {
@@ -570,6 +600,18 @@ impl Store {
                 owner_public
             ],
         )?;
+        if let Some(offered) = passphrase {
+            let added = transaction.execute(
+                "INSERT INTO passphrase_boxes (shown_sha256, vault_id, sealed) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (shown_sha256) DO NOTHING",
+                params![digest(&offered.shown), vault.to_string(), offered.sealed],
+            )?;
+            if added == 0 {
+                // It would open another vault here. Nothing is claimed and
+                // the setup code stays valid.
+                return Err(StoreError::PassphraseTaken);
+            }
+        }
         let (device, token) = insert_device_with_id(
             &transaction,
             vault,
@@ -594,6 +636,31 @@ impl Store {
         transaction.commit()?;
         let _ = fs::remove_file(self.root.join(SETUP_FILE));
         Ok((vault, device, token))
+    }
+
+    /// This server's salt for passphrases, made at the first request.
+    pub fn recovery_salt(&self) -> Result<Vec<u8>> {
+        let mut fresh = [0u8; 32];
+        getrandom::fill(&mut fresh).map_err(random_error)?;
+        let database = self.database();
+        database.execute(
+            "INSERT INTO recovery_salt (one, salt) VALUES (1, ?1) ON CONFLICT (one) DO NOTHING",
+            params![fresh.as_slice()],
+        )?;
+        Ok(database.query_row("SELECT salt FROM recovery_salt", [], |row| row.get(0))?)
+    }
+
+    /// The box of the vault whose passphrase gives `shown`. The box stays
+    /// sealed; without the words in it, no device is admitted.
+    pub fn passphrase_box(&self, shown: &str) -> Result<Vec<u8>> {
+        self.database()
+            .query_row(
+                "SELECT sealed FROM passphrase_boxes WHERE shown_sha256 = ?1",
+                [digest(shown)],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::NotFound)
     }
 
     /// Re-admits a fresh device to the vault whose recovery kit it proves

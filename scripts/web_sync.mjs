@@ -202,7 +202,7 @@ try {
   await tab.getByRole("button", { name: "Start sync" }).click();
   assert.equal(await tab.getByRole("alert").textContent(), "The vault key is 64 characters (digits and the letters a to f). Paste the whole key from your other device.");
   // The browser joins for real: the laptop host approves its request.
-  await tab.getByRole("button", { name: "Join my other device" }).click();
+  await tab.getByRole("button", { name: "Join a synced notebook" }).click();
   await tab.getByLabel("Join link or server address").fill(offer.join_url);
   await tab.getByLabel("Pairing code").fill(offer.code);
   await tab.getByLabel("Name this device").fill("browser");

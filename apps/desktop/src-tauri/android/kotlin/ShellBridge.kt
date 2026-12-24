@@ -1,9 +1,15 @@
 package cz.frostflake.desktop
 
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.WindowManager
 import android.webkit.WebView
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
@@ -19,13 +25,32 @@ import org.json.JSONObject
  * The window runs from edge to edge, so the page is told what of it the
  * status bar, the gesture bar and the keyboard cover, and lays itself out
  * around them. The keyboard's height is sent once, when it starts to move and
- * with the time it will take, so the page can move along with it.
+ * with the time it will take, so the page can move along with it. Joining a
+ * device asks here for the local network and keeps the screen on.
  */
 object ShellBridge {
+    private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     private var page: JavaScriptReplyProxy? = null
     private var bars = Insets.NONE
     private var keyboard = 0
     private var moving = false
+
+    private var asking: ActivityResultLauncher<String>? = null
+
+    /** From Android 17 on, reaching another device on the same Wi-Fi needs the user's word. */
+    private fun allowNetwork(activity: Activity, answered: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT < 37 || activity.checkSelfPermission(LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) {
+            answered(true)
+            return
+        }
+        val registry = (activity as ComponentActivity).activityResultRegistry
+        asking?.unregister()
+        asking = registry.register("frostflake-network", ActivityResultContracts.RequestPermission()) { granted ->
+            asking?.unregister()
+            asking = null
+            answered(granted)
+        }.also { it.launch(LOCAL_NETWORK) }
+    }
 
     @JvmStatic
     fun attach(activity: Activity, webView: WebView) {
@@ -46,6 +71,9 @@ object ShellBridge {
                     "tick" -> webView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     // As Android itself does with Back on the first screen: the app goes, its unsaved work stays alive.
                     "leave" -> activity.moveTaskToBack(true)
+                    "network" -> allowNetwork(activity) { reply.postMessage(JSONObject().put("network", it).toString()) }
+                    "awake" -> activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    "asleep" -> activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
             }
         }

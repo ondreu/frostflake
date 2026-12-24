@@ -1309,6 +1309,8 @@ export interface NoteHost {
    * read_only.
    */
   importPaths?(request: { paths: string[]; folder?: string; notePath?: string }): Promise<ImportedAttachment[]>;
+  /** The program an AI client on this computer starts for the vault's MCP server, or null where there is none. */
+  mcpProgram?(): Promise<string | null>;
   /** The picture on the system clipboard as PNG, or null. Only where a paste does not hand the page the file itself. */
   clipboardPicture?(): Promise<Uint8Array | null>;
   /** System paths of the files on the clipboard, for `importPaths`. */
@@ -1383,8 +1385,9 @@ export interface NoteHost {
   /** Notes similar to `path`, best first, when the host has an embedding index. */
   similar?(path: string, limit: number): Promise<{ path: string; score: number }[]>;
   /**
-   * The top similar-note pairs in the vault (TF-IDF cosine at least 0.30,
-   * each pair once, best first), for the graph's similar-note edges.
+   * The top similar-note pairs in the vault (score at least 0.30, each pair
+   * once, best first), for the graph's similar-note edges: by meaning once the
+   * search model has read every note, else by their words.
    * Optional bounds: neighbours per note (default 5) and pairs in total
    * (default 2000), capped by the core.
    */

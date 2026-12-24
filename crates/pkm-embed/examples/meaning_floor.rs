@@ -5,13 +5,13 @@
 
 use std::path::{Path, PathBuf};
 
-use pkm_embed::{Embedder, Role, SNOWFLAKE_ARCTIC_EMBED_XS, cosine};
+use pkm_embed::{Embedder, MODEL, Role, cosine};
 use pkm_retrieval::find::{FindFile, FindIndex};
 use serde_json::Value;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cache = PathBuf::from(std::env::args().nth(1).ok_or("give the model cache")?);
-    let model = Embedder::open(&SNOWFLAKE_ARCTIC_EMBED_XS, &cache)?;
+    let model = Embedder::open(&MODEL, &cache)?;
     // For each question: whether each note answers it, nearest first.
     let mut questions: Vec<Vec<(f32, bool)>> = Vec::new();
     for name in ["rag_english_dev.json", "rag_english_dev2.json"] {
@@ -74,8 +74,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "floor spread  answers kept   other notes per question   questions without an answer that show none"
     );
-    for floor in [0.2_f32, 0.25, 0.3, 0.35, 0.4, 0.45] {
-        for spread in [0.05, 0.08, 0.1, 0.15] {
+    for floor in [0.1_f32, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4] {
+        for spread in [0.05, 0.1, 0.15, 0.2, 0.25, 0.3] {
             let (mut kept, mut answers, mut others, mut quiet, mut without) = (0, 0, 0, 0, 0);
             for notes in &questions {
                 let least = floor.max(notes[0].0 - spread);

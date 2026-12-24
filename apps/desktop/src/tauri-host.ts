@@ -359,6 +359,7 @@ export const tauriHost: NoteHost = {
   replaceAttachment: ({ path, bytes, expectedRevision }) => invoke<string>("replace_attachment", {
     request: { path, expectedRevision, bytesBase64: base64(bytes) },
   }),
+  mcpProgram: () => invoke<string | null>("mcp_program"),
   async clipboardPicture() {
     const bytes = new Uint8Array(await invoke<ArrayBuffer>("clipboard_picture"));
     return bytes.length ? bytes : null;

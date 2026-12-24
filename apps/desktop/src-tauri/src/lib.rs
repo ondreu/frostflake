@@ -18,6 +18,7 @@ mod captures;
 mod drafts;
 mod durable_file;
 mod imports;
+mod pairing;
 pub mod panic_log;
 mod search_model;
 mod secret_store;
@@ -2214,6 +2215,10 @@ fn default_vault_folder(
     app: tauri::AppHandle,
     config: tauri::State<'_, AppConfig>,
 ) -> Option<String> {
+    default_folder(&app, &config)
+}
+
+fn default_folder(app: &tauri::AppHandle, config: &AppConfig) -> Option<String> {
     pkm_vault_fs::load_vault_location(&config.dir)
         .default_folder
         .or_else(|| {
@@ -2223,6 +2228,19 @@ fn default_vault_folder(
                     .to_string()
             })
         })
+}
+
+/// The folder that gets a notebook joined from another device.
+fn new_vaults_folder(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let config = app.state::<AppConfig>();
+    #[cfg(mobile)]
+    {
+        Some(pkm_vault_fs::vaults_root(&config.data))
+    }
+    #[cfg(not(mobile))]
+    {
+        default_folder(app, &config).map(PathBuf::from)
+    }
 }
 
 /// Saves the chosen folder in app config (outside every vault).
@@ -5213,7 +5231,9 @@ async fn clipboard_files(window: tauri::WebviewWindow) -> Result<Vec<String>, Co
 }
 
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    let builder = builder.manage(imports::Imports::default());
+    let builder = builder
+        .manage(imports::Imports::default())
+        .manage(pairing::Joining::default());
     builder.invoke_handler(tauri::generate_handler![
         open_url,
         paste,
@@ -5249,12 +5269,17 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sync_setup::mesh_save_kit,
         sync_setup::mesh_discard_kit,
         sync_setup::mesh_create_group,
-        sync_setup::mesh_add_device,
-        sync_setup::mesh_pairing,
-        sync_setup::mesh_pairing_answer,
-        sync_setup::mesh_pairing_cancel,
-        sync_setup::mesh_find_devices,
-        sync_setup::mesh_join,
+        pairing::mesh_add_device,
+        pairing::mesh_pairing,
+        pairing::mesh_pairing_answer,
+        pairing::mesh_pairing_cancel,
+        pairing::mesh_device_name,
+        pairing::mesh_read_code,
+        pairing::mesh_join_start,
+        pairing::mesh_join_status,
+        pairing::mesh_join_place,
+        pairing::mesh_join_answer,
+        pairing::mesh_join_cancel,
         sync_setup::mesh_remove_devices,
         sync_setup::mesh_relay,
         sync_setup::mesh_set_relay,
@@ -5271,6 +5296,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sync_setup::server_remove_device,
         can_write,
         can_batch,
+        mcp_program,
         can_recover,
         list_recoveries,
         read_recovery,
@@ -5447,6 +5473,48 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
     ])
 }
 
+/// What an AI client starts for this vault's MCP server: this app. An
+/// AppImage runs from a folder that is gone when it closes, so its own file
+/// is named.
+#[tauri::command]
+fn mcp_program() -> Option<String> {
+    if cfg!(target_os = "android") {
+        return None;
+    }
+    env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| env::current_exe().ok())
+        .and_then(|path| path.into_os_string().into_string().ok())
+}
+
+/// `mcp VAULT …`: serves the vault to an AI client and opens no window.
+#[cfg(not(target_os = "android"))]
+pub fn run_mcp() -> Result<(), Box<dyn std::error::Error>> {
+    pkm_mcp::run(env::args_os().skip(2), Some(mcp_state))
+}
+
+/// The records behind an AI client's changes, in the user's data folder and
+/// apart from the app's own.
+#[cfg(not(target_os = "android"))]
+fn mcp_state(vault: &std::path::Path) -> io::Result<PathBuf> {
+    let base = data_base()
+        .ok_or_else(|| io::Error::other("no data folder; name one with PKM_BATCH_STATE"))?;
+    pkm_vault_fs::batch_state_dir(&base.join("mcp"), &pkm_vault_fs::vault_id(vault))
+}
+
+/// The user's data folder for Frostflake, as far as the environment tells.
+fn data_base() -> Option<PathBuf> {
+    let dir = |name: &str| {
+        env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    dir("XDG_DATA_HOME")
+        .map(|dir| dir.join("frostflake"))
+        .or_else(|| dir("HOME").map(|dir| dir.join(".local/share/frostflake")))
+        .or_else(|| dir("LOCALAPPDATA").map(|dir| dir.join("frostflake")))
+}
+
 /// Private snapshot root for a vault opened from the command line, before
 /// Tauri has an app-data directory. `PKM_SNAPSHOT_STATE` is the explicit host
 /// root (shared with MCP); otherwise the user's data directory is used. The
@@ -5454,10 +5522,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
 fn cli_snapshot_root(vault_id: &str) -> Option<PathBuf> {
     let base = env::var_os("PKM_SNAPSHOT_STATE")
         .map(PathBuf::from)
-        .or_else(|| env::var_os("XDG_DATA_HOME").map(|dir| PathBuf::from(dir).join("frostflake")))
-        .or_else(|| {
-            env::var_os("HOME").map(|dir| PathBuf::from(dir).join(".local/share/frostflake"))
-        })?;
+        .or_else(data_base)?;
     Some(pkm_vault_fs::snapshot_root(&base, vault_id))
 }
 

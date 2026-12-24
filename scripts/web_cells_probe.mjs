@@ -433,7 +433,13 @@ async function walk(browser, view) {
       await page.locator(".cell-tools", { hasText: /Copied/ }).waitFor();
       await select(people("C"), people("D"));
       await page.keyboard.press("Control+v");
-      await until("the two lists", async () => (await text("Lists/C.md")).includes('\npeople: ["Smith, J"]\n') && (await text("Lists/D.md")).includes("\npeople: [Smith, J]\n"));
+      await until("the two lists", async () => (await text("Lists/C.md")).includes('\npeople: ["Smith, J"]\n') && (await text("Lists/D.md")).includes("\npeople: [Smith, J]\n")).catch(async (error) => {
+        // Seen once in CI on December 24, 2026 and not repeated in 75 pastes: say what was there.
+        const shown = (selector) => page.locator(selector).allInnerTexts();
+        error.message += `\n${JSON.stringify({ c: await text("Lists/C.md"), d: await text("Lists/D.md"), clipboard: await page.evaluate(() => navigator.clipboard.readText()),
+          tools: await shown(".cell-tools"), toast: await shown(".bv-toast"), picked: await shown("[data-picked]"), focus: await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 160)) })}`;
+        throw error;
+      });
     }
     assert.deepEqual(errors, [], `${label}: no errors`);
     console.log(`${label}: passed`);

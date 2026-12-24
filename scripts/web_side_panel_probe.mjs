@@ -331,11 +331,11 @@ try {
         });
 
         await attempt(`${label} other views`, async () => {
-          await page.getByRole("button", { name: "Graph", exact: true }).first().click();
+          await page.getByRole("button", { name: "Flake", exact: true }).first().click();
           await page.locator(".graph-tools").waitFor({ timeout: 20000 });
           await settle(page);
           const graph = await panel(page);
-          assert.equal(graph.title, "Graph", `${label}: Graph view names itself`);
+          assert.equal(graph.title, "Flake", `${label}: Graph view names itself`);
           assert.doesNotMatch(graph.text, /No note selected/);
           await shot(page, "desktop-graph");
           return "graph";

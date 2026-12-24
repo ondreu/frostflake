@@ -24,6 +24,8 @@ export type SyncSettings = {
   device_id?: string;
   /** The pinned key-chain trust as JSON, when chained. */
   trust?: string;
+  /** Older epochs' keys, sealed for this browser when it restored the vault. */
+  wraps?: string;
 };
 
 /** Mirrors `pkm_sync_native::SyncStatus`, so the sync panels can share one shape. */

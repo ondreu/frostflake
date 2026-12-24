@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Two real desktop app instances on one machine, pairing over loopback with
-// no discovery, recovery words or firewall changes. The first app creates a
-// mesh in Settings → Sync and shows the pairing code; the second joins with
-// that code; a note written in the first vault must arrive byte for byte in
-// the second. Pairing codes and keys are kept in memory only: never logged,
-// never screenshotted, never written to a fixture.
+// Two real desktop app instances on one machine that can meet only through
+// a relay: discovery is off and the new device types the short code, which
+// carries no address. The first app sets up sync and the user's own relay
+// (a damaged and a wrong link are refused); the second has no notebook yet
+// and joins from the start screen, gets the relay with it, and the notes
+// arrive byte for byte. Then one removes the other. Codes, keys and links
+// are kept in memory only: never logged, never screenshotted.
 //
 //   npm --prefix apps/desktop run build
 //   cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
@@ -13,7 +14,7 @@
 import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -40,7 +41,10 @@ class Window {
   async find(using, value) {
     for (let attempt = 0; ; attempt++) {
       try { return (await this.call("POST", "/element", { using, value }))[ELEMENT]; } catch (error) {
-        if (attempt >= 100 || !/no such element|no such frame|before the unload event/.test(String(error))) throw error;
+        if (attempt >= 100 || !/no such element|no such frame|before the unload event/.test(String(error))) {
+          if (attempt >= 100) error.message += `; looking for ${value}; page: ${(await this.run("return document.body.innerText")).replace(/\s+/g, " ").slice(-700)}`;
+          throw error;
+        }
       }
       await new Promise((done) => setTimeout(done, 100));
     }
@@ -125,6 +129,7 @@ async function launch(config, places, url = driver) {
     + "export PKM_TEST_MESH_HOST=127.0.0.1\n"
     + "export PKM_TEST_MESH_DISCOVERY=off\n"
     + `export PKM_TEST_RELAY_CA='${join(workspace, "relay", "ca.pem")}'\n`
+    + `export PKM_TEST_COMMON_RELAY='${join(workspace, "relay", "link")}'\n`
     + "export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1\n"
     + `exec '${desktopBinary}' 2>>'${join(workspace, config + ".log")}'\n`);
   await chmod(wrapper, 0o755);
@@ -159,6 +164,10 @@ try {
   await mkdir(firstPlaces);
   await mkdir(secondPlaces);
 
+  const relayFolder = join(workspace, "relay");
+  await mkdir(relayFolder, { mode: 0o700 });
+  relay = spawn(relayBinary, [relayFolder], { stdio: "ignore" });
+  await waitFor(async () => { try { return (await readFile(join(relayFolder, "link"))).length > 0; } catch { return false; } }, "the relay");
   console.log("two-app: first driver session ready");
   const first = await launch("first-config", firstPlaces);
   console.log("two-app: second driver session ready");
@@ -167,10 +176,8 @@ try {
 
   console.log("two-app: creating the first vault");
   await createVault(first, "First notes");
-  console.log("two-app: creating the second vault");
-  await createVault(second, "Second notes");
   const firstVault = join(firstPlaces, "First notes");
-  const secondVault = join(secondPlaces, "Second notes");
+  const secondVault = join(secondPlaces, "First notes");
   const note = Buffer.from("# Pump\r\n\r\nCheck the seals. – ⚙\r\n", "utf8");
   await mkdir(join(firstVault, "Projects"), { recursive: true });
   await writeFile(join(firstVault, "Projects", "Pump.md"), note);
@@ -178,7 +185,7 @@ try {
   console.log("two-app: opening first device setup");
   await openSync(first);
   await first.click(await first.button("Set up sync on this device"));
-  await first.click(await first.button("Set up local network sync"));
+  await first.click(await first.button("Between my devices"));
   await first.fill("form[aria-label='Set up the first device'] input", "Desk");
   await first.click(await first.button("Continue"));
   await first.until("return document.querySelectorAll('.kit-words li').length === 24");
@@ -209,88 +216,32 @@ try {
     await first.until("return document.querySelector(\"form[aria-label='Check the recovery kit']\") === null");
   }
 
-  // Creating the group hands off to a pairing window. The code and address
-  // are read into memory only; neither is printed, logged or captured.
-  const codeShown = "return /^\\d{3} \\d{3}$/.test(document.querySelector('.pairing-code')?.textContent ?? '')";
-  try {
-    await first.until(codeShown);
-  } catch {
-    // Diagnostics are boolean and redacted: never print codes or words.
-    const detail = await first.run(`return {
-      settings: !!document.querySelector('.settings-workspace'),
-      warning: (document.querySelector('.sync-warning')?.textContent ?? '').replace(/\\d{6}/g, '[redacted]'),
-      alert: (document.querySelector('[role=alert]')?.textContent ?? '').replace(/\\d{6}/g, '[redacted]').slice(0, 200),
-      setup: document.querySelector('.settings-workspace form[aria-label]')?.getAttribute('aria-label') ?? '',
-      addButton: [...document.querySelectorAll('button')].some((button) => button.textContent === 'Add a device'),
-    }`);
-    console.log(`Pairing did not open automatically: ${JSON.stringify(detail)}`);
-    const add = await first.button("Add a device").catch(() => null);
-    if (add) await first.click(add);
-    await first.until(codeShown);
-  }
-  console.log("two-app: pairing window is open");
-  const code = (await first.run("return document.querySelector('.pairing-code').textContent")).replace(" ", "");
-  const address = await first.run("return document.querySelector('.pairing-address')?.textContent ?? ''");
-  assert.match(address, /^127\.0\.0\.1:\d+$/, "the first app listens on loopback");
+  const codeShown = "return /^[0-9A-Z]{3}-[0-9A-Z]{3}-[0-9A-Z]{3}$/.test(document.querySelector('.pairing-code')?.textContent ?? '')";
+  await first.until(codeShown);
+  assert.match(await first.run("return document.querySelector('.pair-code').innerText"), /Frostflake relay|same network|your relay/);
+  await first.click(await first.button("Cancel"));
 
-  console.log("two-app: opening join on the second device");
-  await openSync(second);
-  await second.click(await second.button("Join my other device"));
-  await second.click(await second.button("Join over the local network"));
-  await second.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent.startsWith('Still looking.')");
-  await second.click(await second.button("Type its address"));
-  await second.fill("form[aria-label='Join your other device'] input[placeholder]", address);
-  await second.fill("form[aria-label='Join your other device'] input[inputmode=numeric]", code);
-  await second.fill("form[aria-label='Join your other device'] label:first-of-type input", "Laptop");
-  console.log("two-app: joining over loopback");
-  await second.click(await second.button("Join"));
-  await second.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent === 'Waiting for your other device to approve this one…'");
-
-  await first.until("return document.querySelector(\"section[aria-label='Add a device'] strong\")?.textContent === 'Laptop'");
-  console.log("two-app: approving on the first device");
-  await first.click(await first.button("Add Laptop"));
-  // The result banner is short-lived; the persistent proof is the device map
-  // and the vault kind changing to "Synced vault".
-  await second.until("return document.body.innerText.includes('Synced vault')");
-  if (!(await second.run("return !!document.querySelector('.settings-workspace')"))) await openSync(second);
-  await second.until("return [...document.querySelectorAll('.device-list .device-name')].some((item) => item.textContent === 'Laptop (this device)')");
-  await first.until("return document.querySelector(\"section[aria-label='Add a device'] [role=status][data-state=added]\") !== null");
-  await first.until("return [...document.querySelectorAll('.device-list .device-name')].some((item) => item.textContent === 'Laptop')");
-  await second.until("return [...document.querySelectorAll('.device-list .device-name')].some((item) => item.textContent === 'Laptop (this device)')");
-
-  console.log("two-app: waiting for the byte-exact note");
-  const target = join(secondVault, "Projects", "Pump.md");
-  await waitFor(async () => {
-    try { return (await readFile(target)).equals(note); } catch { return false; }
-  }, "the exact note bytes on the second device");
-  assert.deepEqual(await readFile(target), note, "the note arrives byte for byte");
-
-  // Status and errors never echo the code, a key or a recovery word.
-  for (const window of [first, second]) {
-    const text = await window.run("return document.body.innerText");
-    assert.ok(!text.includes(code), "the pairing code is not shown as status text");
-    // Single recovery words are common English words ("add", "device"), so
-    // a lone word in the UI is no leak; any run of four words in order is.
-    for (let start = 0; start + 4 <= words.length; start += 1) {
-      const run = words.slice(start, start + 4);
-      assert.ok(!new RegExp(`\\b${run.join("\\s+")}\\b`).test(text), "no recovery words are shown after setup");
-    }
-    assert.doesNotMatch(text, /[0-9a-f]{64}/, "no full key is shown");
-  }
-
-  // Discovery is off, so the two do not find each other again on this
-  // "local network": what comes now can only come through the relay.
-  console.log("two-app: turning on the own relay in both apps");
-  const relayFolder = join(workspace, "relay");
-  await mkdir(relayFolder, { mode: 0o700 });
-  relay = spawn(relayBinary, [relayFolder], { stdio: "ignore" });
-  await waitFor(async () => { try { return (await readFile(join(relayFolder, "link"))).length > 0; } catch { return false; } }, "the relay");
+  console.log("two-app: turning on the own relay in the first app");
   const link = await readFile(join(relayFolder, "link"), "utf8");
-  const later = Buffer.from("# Valve\r\n\r\nThrough the relay.\r\n", "utf8");
-  await writeFile(join(firstVault, "Projects", "Valve.md"), later);
   const relayLine = "return document.querySelector('.relay-state p')?.textContent ?? ''";
-  for (const window of [first, second]) {
-    assert.equal(await window.run("return document.querySelectorAll('.outside-network input[type=radio]')[0].checked"), true, "off by default");
+  {
+    const window = first;
+    const marked = "return [...document.querySelectorAll('.outside-network input[type=radio]')].map((radio) => radio.checked)";
+    assert.deepEqual(await window.run(marked), [false, false, false], "nothing is chosen at first");
+    // Off is a choice: the code on the screen stops, and the next one stays
+    // away from the relay both apps know.
+    await window.click(await window.button("Add a device"));
+    await window.until(codeShown);
+    await window.run("document.querySelector('.outside-network input[type=radio]').click()");
+    await window.until("return document.querySelector('.outside-network input[type=radio]').checked && document.querySelector('.pairing-code') === null");
+    await window.click(await window.button("Add a device"));
+    await window.until(codeShown);
+    const reach = () => window.run("return document.querySelector('.pair-code').innerText");
+    for (let look = 0; look < 10; look += 1) {
+      assert.match(await reach(), /Both devices need to be on the same network/, "no relay is in reach of the code");
+      await new Promise((done) => setTimeout(done, 500));
+    }
+    await window.click(await window.button("Cancel"));
     // By its name: the choice before it is the project's relay, which a test must never use.
     await window.run("[...document.querySelectorAll('.outside-network .sync-setup-choice')].find((choice) => choice.textContent.startsWith('Own relay')).querySelector('input').click()");
     // The device list above may grow just then and move the button away from
@@ -305,7 +256,7 @@ try {
         console.log(`two-app: the link step did not open, click ${attempt}: ${error.message}`);
       }
     }
-    if (window === first) {
+    {
       await window.fill(".outside-network input[type=password]", link.slice(0, -1));
       await window.click(await window.button("Test and turn on"));
       await window.until("return document.querySelector('.outside-network [role=alert]')?.textContent.includes('not a whole relay link')");
@@ -317,10 +268,63 @@ try {
     await window.click(await window.button("Test and turn on"));
     await window.until(`${relayLine}.startsWith('Connected to 127.0.0.1')`.replace("return ", "return (").replace("?? ''", "?? '')"));
   }
-  const laterTarget = join(secondVault, "Projects", "Valve.md");
-  await waitFor(async () => {
-    try { return (await readFile(laterTarget)).equals(later); } catch { return false; }
-  }, "the second note through the relay", 900);
+
+  console.log("two-app: showing a code");
+  await first.click(await first.button("Add a device"));
+  await first.until(codeShown);
+  // The code meets the other device at the relay, once that is reached.
+  await first.until("return document.querySelector('.pair-code').innerText.includes('through your relay')");
+  const code = await first.run("return document.querySelector('.pairing-code').textContent");
+
+  console.log("two-app: joining from the second app's start screen");
+  await second.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
+  await second.click(await second.css('button.welcome-choice[aria-label="Join a synced notebook"]'));
+  await second.fill("form[aria-label='Join a synced notebook'] .pair-input", code);
+  await second.fill("form[aria-label='Join a synced notebook'] input[required]", "Laptop");
+  await second.click(await second.button("Continue"));
+  await second.until("return document.querySelector('.pair-join h3')?.textContent === 'Join First notes from Desk?'");
+  await first.until("return document.querySelector(\"section[aria-label='Add a device'] h3\")?.textContent === 'Add Laptop to your devices?'");
+  const number = (window) => window.run("return document.querySelector('.pair-same .device-fingerprint').textContent");
+  assert.equal(await number(first), await number(second), "both screens show the same number");
+  await second.click(await second.button("Change…"));
+  await second.until("return document.querySelector('.pair-place span')?.textContent.endsWith(arguments[0])", secondVault);
+  await second.click(await second.button("Join"));
+  await second.until("return document.querySelector('.pair-join')?.innerText.includes('Now confirm on Desk, too.')");
+  assert.deepEqual(await readdir(secondPlaces).then((names) => Promise.all(names.map((name) => readdir(join(secondPlaces, name))))).then((all) => all.flat()), [],
+    "no note arrives before both confirmed");
+  console.log("two-app: approving on the first device");
+  await first.click(await first.button("Add Laptop"));
+  await second.until("return document.querySelector('header .subtitle')?.textContent === 'First notes'");
+  await openSync(second);
+  await second.until("return [...document.querySelectorAll('.device-list .device-name')].some((item) => item.textContent === 'Laptop (this device)')");
+  await first.until("return document.querySelector(\"section[aria-label='Add a device'] [role=status][data-state=added]\") !== null");
+  await first.until("return [...document.querySelectorAll('.device-list .device-name')].some((item) => item.textContent === 'Laptop')");
+  // The second app got the relay with the notebook; nobody typed a link there.
+  await second.until(`${relayLine}.startsWith('Connected to 127.0.0.1')`.replace("return ", "return (").replace("?? ''", "?? '')"));
+
+  console.log("two-app: waiting for the byte-exact notes");
+  const arrives = (name, bytes) => waitFor(async () => {
+    try { return (await readFile(join(secondVault, "Projects", name))).equals(bytes); } catch { return false; }
+  }, `${name} on the second device`, 900);
+  await arrives("Pump.md", note);
+  const target = join(secondVault, "Projects", "Pump.md");
+  const later = Buffer.from("# Valve\r\n\r\nThrough the relay.\r\n", "utf8");
+  await writeFile(join(firstVault, "Projects", "Valve.md"), later);
+  await arrives("Valve.md", later);
+
+  // Status and errors never echo the code, a key or a recovery word.
+  for (const window of [first, second]) {
+    const text = await window.run("return document.body.innerText");
+    assert.ok(!text.includes(code), "the pairing code is not shown as status text");
+    // Single recovery words are common English words ("add", "device"), so
+    // a lone word in the UI is no leak; any run of four words in order is.
+    for (let start = 0; start + 4 <= words.length; start += 1) {
+      const run = words.slice(start, start + 4);
+      assert.ok(!new RegExp(`\\b${run.join("\\s+")}\\b`).test(text), "no recovery words are shown after setup");
+    }
+    assert.doesNotMatch(text, /[0-9a-f]{64}/, "no full key is shown");
+  }
+
   const token = link.split("#token=")[1];
   for (const [window, config] of [[first, "first-config"], [second, "second-config"]]) {
     assert.ok(!(await window.run("return document.documentElement.outerHTML")).includes(token), "the relay's token is not in the page");
@@ -338,7 +342,7 @@ try {
   // round is 30 seconds, and after one failed dial the next is a minute away.
   await second.untilWithin(1500, "return document.querySelector('.sync-glance h3')?.textContent === 'This device was removed'");
 
-  console.log("Two desktop apps paired over loopback, synced a note byte for byte, synced another through an own relay, and one removed the other.");
+  console.log("Two desktop apps paired by a short code through an own relay, from the start screen of the second, synced notes byte for byte, and one removed the other.");
 } finally {
   relay?.kill();
   for (const { url, id } of sessions) await webdriver(url, "DELETE", `/session/${id}`).catch(() => {});

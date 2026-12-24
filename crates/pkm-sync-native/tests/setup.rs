@@ -804,6 +804,7 @@ fn claim_with_passphrase(
             device_name: "Desktop".to_owned(),
             key: kit.server_content_key(passphrase),
             recovery_public: Some(kit.recovery_public(passphrase)),
+            passphrase: None,
         },
         genesis,
         setup::ClaimKeys {
@@ -1039,4 +1040,155 @@ async fn a_rotated_vault_restores_its_notes_from_the_kit() {
     }
     service_b.stop();
     assert_eq!(arrived.as_deref(), Some(note.as_slice()));
+}
+
+/// Claims a vault whose passphrase opens it as well as its words, as the
+/// apps do.
+fn claim_with_box(
+    h: &Harness,
+    kit: &RecoveryKit,
+    passphrase: &str,
+) -> Result<setup::ServerCredentials, SetupError> {
+    let sealed = setup::seal_for_passphrase(&h.base, kit, passphrase, None)?;
+    let owner = pkm_sync_native::DeviceSigningKey::from_bytes(kit.owner_signing_secret(""));
+    let signing = pkm_sync_native::DeviceSigningKey::generate().unwrap();
+    let wrapping = pkm_sync_native::WrappingKey::generate().unwrap();
+    let device_id = DeviceId::from_bytes([0xA1; 16]);
+    let genesis = owner.sign_create(
+        &owner.public_hex(),
+        device_id,
+        &signing.public_hex(),
+        &wrapping.public_hex(),
+    );
+    setup::first_device_genesis(
+        setup::ClaimParams {
+            server: h.base.clone(),
+            setup_code: h.code.clone(),
+            device_name: "Desktop".to_owned(),
+            key: kit.server_content_key(""),
+            recovery_public: Some(kit.recovery_public("")),
+            passphrase: Some(sealed),
+        },
+        genesis,
+        setup::ClaimKeys {
+            wrapping,
+            signing,
+            device_id,
+        },
+        None,
+    )
+}
+
+fn restore(
+    h: &Harness,
+    words: &str,
+    passphrase: &str,
+) -> Result<setup::ServerCredentials, SetupError> {
+    tokio::task::block_in_place(|| {
+        setup::restore_vault(&h.base, "Restored", words, passphrase, None)
+            .map(|(_, credentials)| credentials)
+    })
+}
+
+/// The words and the passphrase each open the vault alone; neither has to be
+/// right when the other one is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_words_or_the_passphrase_open_the_vault() {
+    const PASS: &str = "a synthetic passphrase of words";
+    let h = Harness::new(Duration::from_secs(300)).await;
+    let kit = RecoveryKit::generate();
+    let words = kit.words().join(" ");
+    let first = tokio::task::block_in_place(|| claim_with_box(&h, &kit, PASS)).unwrap();
+    for (words, passphrase) in [
+        (words.as_str(), ""),
+        ("", PASS),
+        (words.as_str(), PASS),
+        (words.as_str(), "another passphrase of words"),
+    ] {
+        let restored = restore(&h, words, passphrase).unwrap();
+        assert_eq!(restored.vault_id, first.vault_id);
+        assert_eq!(restored.key.as_bytes(), first.key.as_bytes());
+    }
+    let foreign = RecoveryKit::generate().words().join(" ");
+    for (words, passphrase) in [
+        ("", "another passphrase of words"),
+        ("", ""),
+        (foreign.as_str(), ""),
+        ("not a kit", ""),
+    ] {
+        let refused = restore(&h, words, passphrase).err();
+        assert_eq!(refused, Some(SetupError::RecoverRefused));
+    }
+}
+
+/// A vault made when the passphrase was mixed into the keys keeps needing
+/// both, and still opens.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vault_from_before_still_opens_with_both() {
+    const PASS: &str = "old one";
+    let h = Harness::new(Duration::from_secs(300)).await;
+    let kit = RecoveryKit::generate_with_passphrase(PASS);
+    let words = kit.words().join(" ");
+    let first = tokio::task::block_in_place(|| claim_with_passphrase(&h, &kit, ""));
+    assert_eq!(restore(&h, &words, PASS).unwrap().vault_id, first.vault_id);
+    for (words, passphrase) in [(words.as_str(), ""), ("", PASS), (words.as_str(), "no")] {
+        let refused = restore(&h, words, passphrase).err();
+        assert_eq!(refused, Some(SetupError::RecoverRefused));
+    }
+}
+
+/// The passphrase alone also reads what was written after the keys changed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_passphrase_reads_a_rotated_vault() {
+    const PASS: &str = "a synthetic passphrase of words";
+    let h = Harness::new(Duration::from_secs(300)).await;
+    let kit = RecoveryKit::generate();
+    let first = tokio::task::block_in_place(|| claim_with_box(&h, &kit, PASS)).unwrap();
+    let state_dir = tempfile::tempdir().unwrap();
+    let state = FileStateStore::open(state_dir.path()).unwrap();
+    state.save_wrapping_key(&first.wrapping_key).unwrap();
+    let epoch = tokio::task::block_in_place(|| rotate_once(&h, &first, &state));
+    let keys = tokio::task::block_in_place(|| {
+        let (kit, restored) = setup::restore_vault(&h.base, "Restored", "", PASS, None).unwrap();
+        setup::recover_epoch_keys(
+            &h.base,
+            restored.vault_id,
+            &restored.token,
+            &kit,
+            &restored.key,
+            restored.trust.as_ref().unwrap(),
+        )
+        .unwrap()
+        .0
+    });
+    assert!(keys.contains_key(&epoch));
+}
+
+/// What a stolen server, a guesser or a careless user must not get.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_passphrase_is_checked_and_guessing_is_slowed() {
+    let h = Harness::new(Duration::from_secs(300)).await;
+    let kit = RecoveryKit::generate();
+    let short = tokio::task::block_in_place(|| claim_with_box(&h, &kit, "short")).err();
+    assert_eq!(short, Some(SetupError::PassphraseShort));
+    tokio::task::block_in_place(|| claim_with_box(&h, &kit, "a synthetic passphrase of words"))
+        .unwrap();
+    let agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .new_agent();
+    let tries = tokio::task::block_in_place(|| {
+        (0..12)
+            .map(|_| {
+                agent
+                    .post(format!("{}/v1/recover/passphrase", h.base))
+                    .header("Content-Type", "application/json")
+                    .send(format!(r#"{{"shown":"{}"}}"#, "ab".repeat(32)))
+                    .unwrap()
+                    .status()
+                    .as_u16()
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(tries, [[404; 10].as_slice(), &[429; 2]].concat());
 }

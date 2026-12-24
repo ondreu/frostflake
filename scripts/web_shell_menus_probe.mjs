@@ -207,7 +207,7 @@ await check("focus rings: nothing cuts them in a note, the panels and the tabs",
   await cutRings("note", 70);
 });
 await check("focus rings: nothing cuts them in Daily, Tasks and Graph", async () => {
-  for (const name of ["Daily", "Tasks", "Graph"]) {
+  for (const name of ["Daily", "Tasks", "Flake"]) {
     const button = page.locator(`.side button[aria-label="${name}"], .side .row:has-text("${name}")`).first();
     if (!await button.isVisible()) continue;
     await button.click();

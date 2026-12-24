@@ -5,9 +5,10 @@ import { t } from "./i18n.ts";
 
 /** The relay this device uses (mirrors `RelayView` in the desktop app). */
 export type RelayView = {
-  /** `null` when the saved link cannot be read. */
+  /** `null` when it is off, or when the saved link cannot be read. */
   host: string | null;
-  state: "connecting" | "connected" | "refused" | "unreachable" | "failed";
+  /** `off`: the user chose to use no relay. */
+  state: "off" | "connecting" | "connected" | "refused" | "unreachable" | "failed";
 };
 
 /** The project's relay (`PUBLIC_HOST` in pkm-mesh-native). */
@@ -16,7 +17,7 @@ export const PUBLIC_RELAY = "relay.frostflake.dev";
 export const USE_PUBLIC_RELAY = "public";
 
 export interface RelayHost {
-  /** `null` when this device syncs on the local network only. */
+  /** `null` when the user has not chosen yet; adding a device may then use the project's relay. */
   relay(): Promise<RelayView | null>;
   /** Tests the relay, then keeps it; `null` turns it off. Rejects when the test fails. */
   setRelay(link: string | null): Promise<void>;
@@ -84,7 +85,7 @@ export const startCommand = "docker compose up -d";
 export const linkCommand = "docker compose exec relay pkm-relay /data link";
 
 /** How the relay is doing, in one line, and what to do about it. */
-export function relayLine(view: RelayView): { tone: "ok" | "busy" | "trouble"; text: string } {
+export function relayLine(view: RelayView & { state: Exclude<RelayView["state"], "off"> }): { tone: "ok" | "busy" | "trouble"; text: string } {
   const host = view.host ?? "";
   if (host === PUBLIC_RELAY && (view.state === "refused" || view.state === "failed")) return { tone: "trouble",
     text: t("sync.relay.publicFull", "The Frostflake relay cannot take this device right now. Sync on your home network still works.") };
