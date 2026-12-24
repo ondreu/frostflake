@@ -25,12 +25,16 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 export const useWho = () => useSyncExternalStore(subscribe, whoNow, whoNow);
 
 let place: string | null = null;
+let program: (() => Promise<string | null>) | undefined;
+/** What an AI client starts to reach this vault, or null where the app cannot be started that way. */
+export const vaultProgram = (): Promise<string | null> => program?.().catch(() => null) ?? Promise.resolve(null);
 /** The open vault's folder on this computer, or null where the browser keeps it. */
 export const vaultFolder = () => place;
 
 /** Chats, who answers and the AI settings follow the open vault, from its first drawing on. */
-export function useAiVault(vaultKey: string | null | undefined, folder: string | null = null) {
+export function useAiVault(vaultKey: string | null | undefined, folder: string | null = null, mcpProgram?: () => Promise<string | null>) {
   place = folder;
+  program = mcpProgram;
   const vault = vaultKey ?? "";
   if (chatVault() !== vault) {
     setChatVault(vault);
