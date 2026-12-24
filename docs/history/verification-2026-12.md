@@ -2704,3 +2704,19 @@ lacks, so heavy jobs ran directly with the same limits.
 - **Not verified.** A real Android phone; WebKitGTK with a real graphics card;
   `page_card` against real sites from the desktop app (the container lets the
   app reach none), only its rules in unit tests.
+
+## Marks in the same file, and links to a PDF's annotations (December 24, 2026, `claude/trusting-dirac-qay6f3`)
+
+Run in a session container on synthetic vaults, Chromium only.
+
+- **Browser.** `web_annotate_probe.mjs`: pictures, PDFs, tabs, copies, links,
+  phone and large files, on OPFS; pictures and PDFs on IndexedDB as well. Also
+  the attachment, embed, embed look, canvas card, safety net and object shell checks.
+- **Found and fixed.** A PDF was written over also when its original could not
+  be stored, or where no history is kept; originals were pruned after 90 days
+  and lost by a rename; an empty file left by an interrupted store counted as a
+  stored version.
+- **Rust.** `pkm-vault-fs`: an original that cannot be stored is not written
+  over; it comes back byte for byte after edits, pruning and a rename.
+- **Not verified.** The desktop window and Android by hand; other PDF programs
+  renumbering objects, only in a unit test.

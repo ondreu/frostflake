@@ -1,4 +1,4 @@
-import { blurCell, cellMeans, LINE, type Mark, type Picture, type Rect } from "./annotate-model.ts";
+import { blurCell, cellMeans, LINE, type Mark, type Picture, type PictureType, type Rect } from "./annotate-model.ts";
 
 // Marks drawn on a canvas: the same strokes on the screen and in the saved file.
 
@@ -127,8 +127,11 @@ export function drawBase(canvas: HTMLCanvasElement, image: HTMLImageElement, mar
 export const place = (context: CanvasRenderingContext2D, region: Rect, scale: number) =>
   context.setTransform(scale, 0, 0, scale, -region.x * scale, -region.y * scale);
 
+/** This device cannot write pictures of a format. */
+export class UnwritableType extends Error {}
+
 /** The edited picture's bytes at full size, or null when this device cannot draw one that large. */
-export async function exportPicture(image: HTMLImageElement, picture: Picture, type: "image/png" | "image/jpeg"): Promise<Uint8Array | null> {
+export async function exportPicture(image: HTMLImageElement, picture: Picture, type: PictureType): Promise<Uint8Array | null> {
   const region = picture.crop ?? { x: 0, y: 0, width: image.naturalWidth, height: image.naturalHeight };
   const canvas = document.createElement("canvas");
   drawBase(canvas, image, picture.marks, region, 1, type === "image/jpeg");
@@ -138,5 +141,7 @@ export async function exportPicture(image: HTMLImageElement, picture: Picture, t
   const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, type, 0.92));
   // Its memory goes at once, not when the garbage is next collected.
   canvas.width = canvas.height = 0;
+  // A browser that cannot write a format writes a PNG and says so.
+  if (blob && blob.type !== type) throw new UnwritableType(type);
   return blob && new Uint8Array(await blob.arrayBuffer());
 }

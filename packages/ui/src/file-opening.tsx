@@ -4,6 +4,7 @@ import { isEditedName } from "./annotate-model";
 import type { NoteHost, Snapshot } from "./host";
 import { t } from "./i18n";
 import type { NotePicture, OpenFile, Spot } from "./open-files";
+import type { AnnotationRef } from "./pdf-annotations";
 import type { PopItem } from "./pop-menu";
 
 // The way from a note to the page of a picture or a PDF: a tab of its own in
@@ -16,6 +17,8 @@ export type FileRequest = {
   annotate?: boolean;
   /** The page of a PDF, from 1. */
   page?: number;
+  /** An annotation to show there. */
+  annotation?: AnnotationRef;
   /** Where a note shows this picture, and that note's pictures. */
   spot?: Spot | null;
   pictures?: NotePicture[];
@@ -35,6 +38,8 @@ export type FileTools = {
   goOn(file: OpenFile, path: string): void;
   /** A note was written. */
   noteSaved(note: Snapshot): void;
+  /** Something to know once the page is not looked at any more. */
+  say(message: string): void;
   /** Files came or changed. */
   filesChanged(): void;
   /** Leaves the page as Back does, after the question about unsaved marks. */

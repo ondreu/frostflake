@@ -1,0 +1,19 @@
+/* A PDF's annotations under it, in its File object. */
+.pdf-annotations { margin-top: var(--space-4); border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); font-size: var(--type-ui); }
+.pdf-annotations > h2 { margin: 0; padding: var(--space-3) var(--space-4); border: 0; font: 600 var(--type-ui)/1.4 var(--font-ui); color: var(--color-text); }
+.pdf-annotations > h2 span { margin-inline-start: var(--space-2); color: var(--color-text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.pdf-annotations > ul { max-height: 440px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.pdf-annotations li { position: relative; display: flex; flex-wrap: wrap; align-items: center; margin: 0; padding: 0 var(--space-3) 0 0; border-top: 1px solid var(--color-border); }
+.pdf-annotation { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: var(--space-3); height: auto; min-height: 44px; padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--color-text); font: 400 var(--type-ui)/1.45 var(--font-ui); text-align: start; }
+.pdf-annotation:hover { background: var(--color-surface-2); filter: none; }
+.pdf-annotation > .icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--color-text-secondary); }
+.pdf-annotation > span { flex: 1; min-width: 0; display: grid; gap: var(--space-1); }
+.pdf-annotation small, .pdf-annotation-said { color: var(--color-text-muted); font-size: var(--type-meta); }
+.pdf-annotation q, .pdf-annotation span > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.pdf-annotation span > span { white-space: pre-line; }
+.pdf-annotations li > .icobtn { flex: none; display: grid; place-items: center; width: var(--control-height); height: var(--control-height); min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: var(--radius-pill); background: none; box-shadow: none; color: var(--color-text-secondary); }
+.pdf-annotations li > .icobtn:hover { background: var(--color-surface-3); filter: none; }
+.pdf-annotations li > .icobtn .icon { width: 16px; height: 16px; }
+.pdf-annotation-said { flex-basis: 100%; padding: 0 var(--space-4) var(--space-3) calc(2 * var(--space-4) + var(--space-3)); }
+.pdf-annotation-said[role="alert"] { color: var(--color-danger); }
+.pdf-annotations > .secondary { margin: var(--space-3) var(--space-4); }
