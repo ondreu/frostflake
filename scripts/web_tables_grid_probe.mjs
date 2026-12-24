@@ -622,6 +622,11 @@ try {
         console.error(`FAIL ${name}: ${error?.stack ?? error}`);
         if (page) {
           await page.screenshot({ path: join(evidenceDir, `${name}-failure.png`), animations: "disabled" }).catch(() => {});
+          console.error("Grid:", await page.evaluate(() => [...document.querySelectorAll(".fullscreen-table")].map((grid) => ({
+            width: grid.clientWidth, height: grid.clientHeight, table: grid.scrollWidth, left: grid.scrollLeft, top: grid.scrollTop,
+            columns: grid.querySelectorAll("[data-column-header]").length, rows: grid.querySelectorAll("[data-row-header]").length,
+            panels: [...document.querySelectorAll('button[aria-expanded]')].map((button) => button.getAttribute("aria-label")).filter((label) => /sidebar|context/i.test(label ?? "")),
+          }))).catch(() => []));
           console.error("Visible navigation:", await page.locator("nav").evaluateAll((nodes) => nodes.map((node) => ({
             label: node.getAttribute("aria-label"), text: node.textContent?.slice(0, 400), visible: !!node.getClientRects().length,
           }))).catch(() => []));

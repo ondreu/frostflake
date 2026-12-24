@@ -511,7 +511,7 @@ try {
   const box = await card.boundingBox();
   assert.ok(box && box.x >= 0 && box.x + box.width <= 412, `the card fits 412 px: ${JSON.stringify(box)}`);
   await card.screenshot({ path: join(outDir, "slash-phone.png") });
-  await card.getByRole("option", { name: /Task/ }).tap();
+  await card.getByRole("option", { name: /^Task —/ }).tap();
   const taskSheet = slash.page.locator("dialog.task-dialog[open]");
   await taskSheet.getByLabel("Task name").fill("Call Ada");
   await taskSheet.locator('button[type="submit"]').tap();
