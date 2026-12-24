@@ -58,6 +58,14 @@ fn main() {
         query: query.to_owned(),
         ..FindRequest::default()
     };
+    step("read", 1, &mut || loop {
+        let reading = vault
+            .read_ahead_for(Duration::from_millis(200))
+            .expect("read");
+        if reading.is_none() {
+            return String::new();
+        }
+    });
     step("start", 1, &mut || loop {
         let found = vault
             .find_notes(&ask("thermal"), Duration::from_millis(200))

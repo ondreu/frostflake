@@ -350,7 +350,7 @@ fn a_changed_moved_or_removed_note_is_never_found_by_what_it_was() {
 #[test]
 fn pages_follow_each_other_and_unreadable_notes_are_never_shown_or_counted() {
     let files: Vec<(String, String)> = (0..45)
-        .map(|at| (format!("N{at:02}.md"), "same word\n".to_owned()))
+        .map(|at| (format!("N{:02}.md", at * 7 % 45), "same word\n".to_owned()))
         .collect();
     let borrowed: Vec<(&str, &str)> = files
         .iter()
@@ -373,9 +373,13 @@ fn pages_follow_each_other_and_unreadable_notes_are_never_shown_or_counted() {
             break;
         }
     }
-    assert_eq!(seen.len(), 44);
-    let unique: std::collections::HashSet<_> = seen.iter().collect();
-    assert_eq!(unique.len(), 44);
+    // As good as each other, so by path: sorting a page at a time gives the
+    // order that sorting everything does.
+    let expected: Vec<String> = (0..45)
+        .filter(|at| *at != 7)
+        .map(|at| format!("N{at:02}.md"))
+        .collect();
+    assert_eq!(seen, expected);
     let request = FindRequest {
         query: "word".into(),
         cursor: Some("x".into()),

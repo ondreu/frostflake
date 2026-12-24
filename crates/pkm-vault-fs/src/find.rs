@@ -40,7 +40,7 @@ type Trouble = std::convert::Infallible;
 /// How long a scan of the vault may keep a search waiting.
 const PIECE: Duration = Duration::from_millis(50);
 /// A walk that takes longer than this is not made again for every key typed.
-const SLOW_WALK: Duration = Duration::from_millis(100);
+const SLOW_WALK: Duration = Duration::from_millis(25);
 
 /// How far reading the vault is, in files or in notes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -128,15 +128,19 @@ impl Memory {
     }
 }
 
+/// A note's path and its tags.
+#[cfg(feature = "disk-index")]
+type Tagged = (Box<str>, Arc<[String]>);
+
 enum Kept {
-    Memory(Memory),
+    Memory(Box<Memory>),
     #[cfg(feature = "disk-index")]
     Disk(Box<DiskIndex>),
 }
 
 impl Default for Kept {
     fn default() -> Self {
-        Self::Memory(Memory::default())
+        Self::Memory(Box::default())
     }
 }
 
@@ -292,6 +296,10 @@ macro_rules! ask {
 #[derive(Default)]
 struct State {
     kept: Kept,
+    /// The folder of the index on the disk and the vault's mark for tasks,
+    /// until the index is first asked: opening a large one takes a moment.
+    #[cfg(feature = "disk-index")]
+    unopened: Option<(std::path::PathBuf, String)>,
     /// Notes whose text is not read yet, or changed.
     waiting: VecDeque<String>,
     /// Those of them the index on the disk has as they were, by number.
@@ -319,12 +327,21 @@ pub(crate) struct Finder(Mutex<State>);
 impl Finder {
     fn lock(&self) -> MutexGuard<'_, State> {
         // The index is derived: after a panic it is built again.
-        self.0.lock().unwrap_or_else(|poisoned| {
+        #[cfg_attr(not(feature = "disk-index"), allow(unused_mut))]
+        let mut state = self.0.lock().unwrap_or_else(|poisoned| {
             let mut state = poisoned.into_inner();
             state.forget();
             self.0.clear_poison();
             state
-        })
+        });
+        #[cfg(feature = "disk-index")]
+        if let Some((dir, filter)) = state.unopened.take()
+            // Else it stays in memory: search works, and starts anew each time.
+            && let Ok(index) = DiskIndex::open(&dir, &filter)
+        {
+            state.kept = Kept::Disk(Box::new(index));
+        }
+        state
     }
 
     /// Uses the texts `known` has instead of copies of the same.
@@ -360,18 +377,13 @@ impl State {
     /// disk, if there is one, is as good as before.
     fn forget(&mut self) {
         #[cfg(feature = "disk-index")]
-        let kept = match std::mem::take(&mut self.kept) {
-            Kept::Disk(index) => {
-                let (dir, filter) = (index.dir().to_owned(), index.filter().to_owned());
-                drop(index);
-                DiskIndex::open(&dir, &filter).map_or_else(|_| Kept::default(), disk)
-            }
-            memory => memory,
+        let unopened = match std::mem::take(&mut self.kept) {
+            Kept::Disk(index) => Some((index.dir().to_owned(), index.filter().to_owned())),
+            Kept::Memory(_) => self.unopened.take(),
         };
-        #[cfg(not(feature = "disk-index"))]
-        let kept = Kept::default();
         *self = Self {
-            kept,
+            #[cfg(feature = "disk-index")]
+            unopened,
             ..Self::default()
         };
     }
@@ -728,9 +740,10 @@ impl State {
     /// Reads the links of notes that have none yet for up to `budget`; whether all have them now.
     fn read_links(&mut self, budget: Duration) -> bool {
         const PIECE: usize = 512;
-        let Kept::Memory(Memory { index, links, .. }) = &mut self.kept else {
+        let Kept::Memory(memory) = &mut self.kept else {
             return true;
         };
+        let Memory { index, links, .. } = &mut **memory;
         let missing: Vec<&str> = index
             .notes()
             .filter(|path| !links.contains_key(*path))
@@ -805,11 +818,6 @@ struct ReadForDisk {
     /// Whether the next change of the file is sure to show in its stamp.
     settled: bool,
     note: Result<(ReadFile, disk_index::Record), VaultError>,
-}
-
-#[cfg(feature = "disk-index")]
-fn disk(index: DiskIndex) -> Kept {
-    Kept::Disk(Box::new(index))
 }
 
 impl Vault {
@@ -899,6 +907,15 @@ impl Vault {
         })
     }
 
+    /// Reads changed notes for up to `budget`, as a search does before it
+    /// answers; how far it is, or None when all are read. For a host that
+    /// has nothing to ask yet.
+    pub fn read_ahead_for(&self, budget: Duration) -> Result<Option<Reading>, VaultError> {
+        let mut state = self.finder.lock();
+        state.refresh(self, budget)?;
+        Ok(state.reading())
+    }
+
     /// The types, tags and folders of the notes this client may read.
     pub fn search_choices(&self, budget: Duration) -> Result<Choices, VaultError> {
         let mut state = self.finder.lock();
@@ -977,10 +994,11 @@ impl Vault {
             let mut state = self.finder.lock();
             state.read_waiting(self, PIECE)?;
             if state.reading().is_none() && state.read_links(PIECE) {
-                let Kept::Memory(Memory { index, links, .. }) = &state.kept else {
+                let Kept::Memory(memory) = &state.kept else {
                     drop(state);
                     return self.kept_graph(options);
                 };
+                let Memory { index, links, .. } = &**memory;
                 let mut notes: Vec<ReadNote> = index
                     .notes()
                     .filter(|path| self.access.can_read(path))
@@ -1211,7 +1229,8 @@ mod on_disk {
         /// Keeps the search index in `dir`, a folder of this vault alone in
         /// the app's own data, so that the next start reads changed notes
         /// only. It is shared with every view of this vault. Without it, or
-        /// when `dir` cannot be used, everything is in memory.
+        /// when `dir` cannot be used, everything is in memory. It is opened
+        /// by the first search.
         pub fn keep_index(&self, dir: &Path) -> io::Result<()> {
             // Whatever part of it is there tells where it leads.
             let real = dir
@@ -1228,12 +1247,10 @@ mod on_disk {
                     "the search index cannot be kept inside the vault",
                 ));
             }
-            let index = DiskIndex::open(dir, &self.task_filter().unwrap_or_default())?;
             self.note_cache.limit(ROOM);
             self.note_cache.clear();
-            let mut state = self.finder.lock();
-            *state = State {
-                kept: disk(index),
+            *self.finder.lock() = State {
+                unopened: Some((dir.to_owned(), self.task_filter().unwrap_or_default())),
                 ..State::default()
             };
             Ok(())
@@ -1273,6 +1290,11 @@ mod on_disk {
                 return Ok(());
             }
             self.rebuild_index()
+        }
+
+        /// How far reading is, without reading on; None when it is done.
+        pub fn index_reading(&self) -> Option<Reading> {
+            self.finder.lock().reading()
         }
 
         /// How many texts were read into the index, test builds only.
@@ -1334,9 +1356,7 @@ mod on_disk {
 
         /// The tags of the notes this client may read, as the files are now;
         /// None when the index is in memory.
-        pub(crate) fn kept_tags(
-            &self,
-        ) -> Result<Option<Vec<(Box<str>, Arc<[String]>)>>, VaultError> {
+        pub(crate) fn kept_tags(&self) -> Result<Option<Vec<Tagged>>, VaultError> {
             let Some(notes) = self.kept_notes(None)? else {
                 return Ok(None);
             };

@@ -168,6 +168,14 @@ export type SearchModelStatus = {
   error: "network" | "wrong_file" | "disk" | null;
 };
 
+/** What search keeps of the notes on this device, so that a start need not read them all again. */
+export type SearchIndex = {
+  /** Its size, and how far reading the notes is (null: all are read); null when nothing is kept. */
+  status(): Promise<{ bytes: number; reading: Reading | null } | null>;
+  /** Deletes it and reads every note again, in the background. */
+  rebuild(): Promise<void>;
+};
+
 /**
  * Search by meaning on this device. Notes and questions never leave it; the
  * only thing fetched is the model, once, after the user asked for it.
@@ -1212,6 +1220,8 @@ export interface NoteHost {
   searchChoices(): Promise<SearchChoices>;
   /** Search by meaning; absent where nothing may be stored, as in a web session on another's computer. */
   searchModel?: SearchModel;
+  /** The search index kept on this device; absent where the app keeps none. */
+  searchIndex?: SearchIndex;
   /**
    * Opens the daily note of `date` (YYYY-MM-DD), creating it from the vault's
    * daily-notes settings when it does not exist, as one write through the

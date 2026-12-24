@@ -1211,7 +1211,7 @@ impl<S: Shelf> Search<'_, S> {
             Some(cursor) => cursor.parse().map_err(|_| SearchError::InvalidCursor)?,
         };
         let limit = request.limit.unwrap_or(PAGE).clamp(1, MAX_PAGE);
-        let (order, asked, partial) = self.order(request, readable);
+        let (order, asked, partial) = self.order(request, readable, offset.saturating_add(limit));
         let total = order.len();
         let hits = order
             .into_iter()
@@ -1227,11 +1227,14 @@ impl<S: Shelf> Search<'_, S> {
         })
     }
 
-    /// Every matching note, best first, and whether they hold only some of the words.
+    /// Every matching note, and whether they hold only some of the words. The
+    /// first `shown` of them are the best, best first; the rest is in no
+    /// order, as a short word is in most notes of a large vault.
     fn order(
         &self,
         request: &FindRequest,
         readable: impl Fn(&str) -> bool,
+        shown: usize,
     ) -> (Vec<u32>, Asked, bool) {
         let asked = self.asked(&request.query);
         let narrows = Self::narrows(&request.criteria, &asked);
@@ -1373,12 +1376,18 @@ impl<S: Shelf> Search<'_, S> {
                 (tier, seen, scores[id as usize], id)
             })
             .collect();
-        ranked.sort_by(|a, b| {
+        // No two are alike, so this is the one order there is.
+        let better = |a: &(u8, usize, f32, u32), b: &(u8, usize, f32, u32)| {
             a.0.cmp(&b.0)
                 .then(a.1.cmp(&b.1))
                 .then(b.2.total_cmp(&a.2))
                 .then_with(|| by_path(a.3, b.3))
-        });
+        };
+        let shown = shown.min(ranked.len());
+        if 0 < shown && shown < ranked.len() {
+            ranked.select_nth_unstable_by(shown, better);
+        }
+        ranked[..shown].sort_unstable_by(better);
         (
             ranked.into_iter().map(|entry| entry.3).collect(),
             asked,
@@ -1513,7 +1522,7 @@ impl<S: Shelf> Search<'_, S> {
             .map(|(_, (score, _))| *score - MEANING_SPREAD)
             .fold(MEANING_FLOOR, f32::max);
         if !alone {
-            let (order, _, partial) = self.order(request, &readable);
+            let (order, _, partial) = self.order(request, &readable, 0);
             if !partial {
                 for id in order {
                     nearest.remove(&id);

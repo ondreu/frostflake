@@ -162,8 +162,12 @@ fn name(at: usize) -> String {
 fn text(words: &[usize], step: usize) -> String {
     let mut text = String::new();
     let word = |at: usize| WORDS[words.get(at).copied().unwrap_or(0) % WORDS.len()];
-    if words.len() % 3 != 0 {
-        let status = if words[0] % 2 == 0 { "open" } else { "done" };
+    if !words.len().is_multiple_of(3) {
+        let status = if words[0].is_multiple_of(2) {
+            "open"
+        } else {
+            "done"
+        };
         text += &format!(
             "---\nstatus: {status}\nTags: [tag/{}, {}]\nweight: {}\ndate: 2026-01-0{}\n---\n",
             ["a", "b"][words[0] % 2],
@@ -287,7 +291,10 @@ proptest! {
                 Change::Kill => {
                     // What is on the disk at this moment is all that is left.
                     let left = home.path().join(format!("index {step}"));
-                    copy_dir(&index, &left);
+                    // There is nothing before the first question.
+                    if index.exists() {
+                        copy_dir(&index, &left);
+                    }
                     index = left;
                     disk = kept(&root, &index);
                 }
