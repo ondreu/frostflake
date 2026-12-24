@@ -1,22 +1,61 @@
 import { invoke } from "@tauri-apps/api/core";
+import { t } from "../../../packages/ui/src/i18n";
+import type { ScanResult } from "../../../packages/ui/src/code-scanner";
+import type { JoinHost, JoinStatus, PairingStatus } from "../../../packages/ui/src/pairing";
+import { allowNetwork, keepAwake } from "./phone-shell";
 import type { RelayHost, RelayView } from "../../../packages/ui/src/relay-setup";
 import type {
-  KitView, PairingStatus, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
+  KitView, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
 } from "../../../packages/ui/src/sync-setup";
+
+const open = (location: string) => invoke<void>("open_vault", { folder: location });
+
+/** Joining another device, on a computer: the code is typed, the notebook's place can be changed. */
+export const tauriJoin: JoinHost = {
+  deviceName: () => invoke<string>("mesh_device_name"),
+  async start(code, name, here) {
+    await allowNetwork();
+    await invoke("mesh_join_start", { code, name, here });
+  },
+  status: () => invoke<JoinStatus | null>("mesh_join_status"),
+  answer: (join) => invoke("mesh_join_answer", { join }),
+  cancel: () => invoke("mesh_join_cancel"),
+  async pickPlace() {
+    const parent = await invoke<string | null>("pick_folder", { title: t("pair.placePick", "Choose where the notebook goes") });
+    if (parent) await invoke("mesh_join_place", { parent });
+    return parent !== null;
+  },
+  awake: keepAwake,
+  open,
+};
+
+/** On a phone: the camera reads the code, the notebook goes into the app's own storage. */
+export const phoneJoin: JoinHost = {
+  ...tauriJoin,
+  pickPlace: undefined,
+  // An old WebView has no camera for pages; the code is typed then.
+  readCode: navigator.mediaDevices ? async (width, grey) => {
+    let bytes = "";
+    for (let at = 0; at < grey.length; at += 8192) bytes += String.fromCharCode(...grey.subarray(at, at + 8192));
+    return invoke<ScanResult>("mesh_read_code", { width, grey: btoa(bytes) });
+  } : undefined,
+};
 
 /** Sync setup on the desktop: settings and device state in app config, the system's save dialog. */
 export const tauriSyncSetup: SyncSetupHost = {
   state: () => invoke<SetupState>("sync_setup_state"),
-  newKit: (passphrase = "") => invoke<KitView>("mesh_new_kit", { passphrase }),
+  newKit: () => invoke<KitView>("mesh_new_kit"),
   saveKit: () => invoke<boolean>("mesh_save_kit"),
   discardKit: () => invoke("mesh_discard_kit"),
   createGroup: (name, answers) => invoke("mesh_create_group", { name, answers }),
-  addDevice: () => invoke<PairingStatus>("mesh_add_device"),
+  addDevice: async () => {
+    await allowNetwork();
+    return invoke<PairingStatus>("mesh_add_device");
+  },
   pairing: () => invoke<PairingStatus | null>("mesh_pairing"),
   answerPairing: (approve) => invoke("mesh_pairing_answer", { approve }),
   cancelPairing: () => invoke("mesh_pairing_cancel"),
-  findDevices: () => invoke<string[]>("mesh_find_devices"),
-  join: (address, code, name) => invoke("mesh_join", { address, code, name }),
+  awake: keepAwake,
   removeDevices: (fingerprints) => invoke("mesh_remove_devices", { fingerprints }),
   serverNeedsKit: () => invoke<boolean>("server_needs_kit"),
   serverNewKit: (passphrase = "") => invoke<KitView>("server_new_kit", { passphrase }),

@@ -31,6 +31,18 @@ text = manifest.read_text()
 start, end = "<!-- frostflake capture -->", "<!-- /frostflake capture -->"
 text = re.sub(rf"\s*{re.escape(start)}.*?{re.escape(end)}", "", text, flags=re.S)
 
+# The camera scans another device's code, the local network carries the sync
+# (asked for since Android 17), and the network's state shows a VPN.
+permissions = "".join(
+    f'\n    <uses-permission android:name="android.permission.{name}" />'
+    for name in ("CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE")
+)
+text = re.sub(r"\s*<application\b", f'''
+    {start}{permissions}
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    {end}
+    <application''', text, count=1)
+
 shortcuts = f'''
             {start}
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/frostflake_shortcuts" />

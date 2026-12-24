@@ -1,5 +1,5 @@
 import type {
-  KitRestore, KitView, PairingStatus, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
+  KitRestore, KitView, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
 } from "../../../packages/ui/src/sync-setup.tsx";
 import { loadSyncPublicConfig, saveSyncPublicConfig } from "./server-config.ts";
 
@@ -59,11 +59,9 @@ export function webSetupHost(stateKey: string, onStarted: () => void): SyncSetup
     newKit: unsupported,
     createGroup: unsupported,
     addDevice: unsupported,
-    pairing: async (): Promise<PairingStatus | null> => null,
+    pairing: async () => null,
     answerPairing: unsupported,
     cancelPairing: unsupported,
-    findDevices: async () => [],
-    join: unsupported,
     removeDevices: unsupported,
     async serverNeedsKit() {
       return worker.call<boolean>({ op: "kitNeeds", stateKey });

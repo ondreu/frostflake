@@ -95,6 +95,7 @@ impl Member {
                 relay: None,
                 common_relay: None,
                 meeting: None,
+                adopt: None,
             },
         )
         .unwrap();

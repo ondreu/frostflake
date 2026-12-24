@@ -10,7 +10,7 @@ import { OutsideNetwork } from "../../../packages/ui/src/outside-network";
 import { SyncFold, SyncStatusCard } from "../../../packages/ui/src/sync-page";
 import { SyncRules } from "../../../packages/ui/src/sync-rules";
 import {
-  AddDevice, ServerAddDevice, ServerCreate, ServerDevices, SyncSetup,
+  AddDevice, ServerAddDevice, ServerCreate, ServerDevices, SyncSetup, type SetupStart,
 } from "../../../packages/ui/src/sync-setup";
 import { meshGlance, serverGlance } from "../../../packages/ui/src/sync-view";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings";
@@ -165,8 +165,8 @@ export function SyncStatusPill({ note, open }: { note: Snapshot | undefined; ope
 }
 
 /** Settings → Sync: the details, files that stay here, and conflict copies. */
-export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joining }: {
-  open: (path: string) => Promise<void>; busy: boolean; canWrite: boolean; refreshFiles: () => void; joining: boolean;
+export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, setup }: {
+  open: (path: string) => Promise<void>; busy: boolean; canWrite: boolean; refreshFiles: () => void; setup?: SetupStart;
 }) {
   const { status, mesh, error } = useSync();
   const { close } = useSettings();
@@ -219,7 +219,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joi
     return (
       <div className="sync-settings-view">
         {problem}
-        {server ? serverDevices : <SyncSetup host={tauriSyncSetup} joining={joining} onStarted={() => void store.refresh()} />}
+        {server ? serverDevices : <SyncSetup host={tauriSyncSetup} start={setup} onStarted={() => void store.refresh()} />}
         {rules}
       </div>
     );

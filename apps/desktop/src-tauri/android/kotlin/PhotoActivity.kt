@@ -1,5 +1,6 @@
 package cz.frostflake.desktop
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -7,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import java.io.File
 
 /**
  * The camera for the open note. It has no screen of its own; it is separate
@@ -39,15 +41,34 @@ class PhotoActivity : Activity() {
             val file = entry.newPhoto()
             photo = file.name
             CaptureJob.schedule(this, CaptureJob.LATER)
-            @Suppress("DEPRECATION")
-            startActivityForResult(CaptureActivity.cameraIntent(this, file), 1)
+            if (CaptureActivity.cameraLocked(this)) requestPermissions(arrayOf(Manifest.permission.CAMERA), 2)
+            else openCamera(file)
         } catch (error: Exception) {
-            entry.discard()
-            entry.release()
-            val words = if (error is ActivityNotFoundException) R.string.frostflake_capture_no_camera else R.string.frostflake_capture_photo_failed
-            Toast.makeText(this, words, Toast.LENGTH_LONG).show()
-            CaptureBridge.photoTaken(null)
-            finish()
+            giveUp(if (error is ActivityNotFoundException) R.string.frostflake_capture_no_camera else R.string.frostflake_capture_photo_failed)
+        }
+    }
+
+    private fun openCamera(file: File) {
+        @Suppress("DEPRECATION")
+        startActivityForResult(CaptureActivity.cameraIntent(this, file), 1)
+    }
+
+    private fun giveUp(words: Int) {
+        entry.discard()
+        entry.release()
+        Toast.makeText(this, words, Toast.LENGTH_LONG).show()
+        CaptureBridge.photoTaken(null)
+        finish()
+    }
+
+    override fun onRequestPermissionsResult(request: Int, permissions: Array<String>, results: IntArray) {
+        super.onRequestPermissionsResult(request, permissions, results)
+        if (request != 2 || !::entry.isInitialized || isFinishing) return
+        if (CaptureActivity.cameraLocked(this)) { giveUp(R.string.frostflake_capture_camera_locked); return }
+        try {
+            openCamera(entry.photo(photo))
+        } catch (error: Exception) {
+            giveUp(if (error is ActivityNotFoundException) R.string.frostflake_capture_no_camera else R.string.frostflake_capture_photo_failed)
         }
     }
 

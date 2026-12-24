@@ -117,6 +117,7 @@ fn member(dir: &Path, seconds: u64) {
             relay: link("PKM_TEST_RELAY"),
             common_relay: link("PKM_TEST_COMMON_RELAY"),
             meeting: Some(open_meeting(ca())),
+            adopt: None,
         },
     )
     .expect("a window");

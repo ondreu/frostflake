@@ -230,6 +230,9 @@ pub enum PairingStatus {
         name: String,
         fingerprint: String,
         way: Way,
+        /// The host of a relay both devices will use from now on, when this
+        /// one used none and they met there.
+        relay_added: Option<String>,
         /// This side's user has confirmed; the other one has not.
         confirmed: bool,
     },
@@ -313,7 +316,13 @@ pub struct HostOptions {
     pub common_relay: Option<RelayLink>,
     /// How to reach relays, on platforms that can.
     pub meeting: Option<OpenMeeting>,
+    /// Told of the relay both apps know when a device was added through it
+    /// and this device used none: it keeps the relay, or the two would not
+    /// meet again.
+    pub adopt: Option<Adopt>,
 }
+
+pub type Adopt = Box<dyn Fn(&RelayLink) + Send + Sync>;
 
 /// Where the window is reachable through a relay.
 struct Meeting {
@@ -341,8 +350,7 @@ struct Shared {
     serving: AtomicUsize,
     cancelled: AtomicBool,
     changed: Condvar,
-    /// The project's relay, once a device was added through it.
-    adopted: Mutex<Option<RelayLink>>,
+    adopt: Option<Adopt>,
 }
 
 /// How a confirmation ended without a new member.
@@ -370,6 +378,7 @@ enum Stage {
         name: String,
         fingerprint: String,
         way: Way,
+        relay_added: Option<String>,
         answer: Option<bool>,
     },
     Done(PairingStatus),
@@ -434,7 +443,7 @@ impl PairingHost {
             serving: AtomicUsize::new(0),
             cancelled: AtomicBool::new(false),
             changed: Condvar::new(),
-            adopted: Mutex::new(None),
+            adopt: options.adopt,
         });
         let tag = shared.code.lan_tag();
         shared.service.answer_calls(Some(PairingCall { tag, port }));
@@ -468,13 +477,6 @@ impl PairingHost {
         if let Stage::Confirming { answer, .. } = &mut *lock(&self.shared.stage) {
             *answer = Some(approve);
         }
-    }
-
-    /// The project's relay, when a device was added through it and this
-    /// device used none: the caller keeps it, or the two would not meet
-    /// again.
-    pub fn adopted_relay(&self) -> Option<RelayLink> {
-        lock(&self.shared.adopted).clone()
     }
 
     /// Ends the window now.
@@ -610,11 +612,13 @@ impl Shared {
                 name,
                 fingerprint,
                 way,
+                relay_added,
                 answer,
             } => PairingStatus::Approve {
                 name: name.clone(),
                 fingerprint: fingerprint.clone(),
                 way: *way,
+                relay_added: relay_added.clone(),
                 confirmed: *answer == Some(true),
             },
             Stage::Done(status) => status.clone(),
@@ -774,6 +778,9 @@ impl Shared {
                 name: host.name.clone(),
                 fingerprint: fingerprint(&host.key),
                 way,
+                relay_added: through
+                    .filter(|_| self.relay.is_none())
+                    .map(|link| link.host().to_owned()),
                 answer: None,
             };
         }
@@ -883,9 +890,10 @@ impl Shared {
             },
         )
         .map_err(HostEnd::from)?;
-        let name = adopted.as_ref().map(|link| link.host().to_owned());
-        *lock(&self.adopted) = adopted;
-        Ok(name)
+        if let (Some(link), Some(adopt)) = (&adopted, &self.adopt) {
+            adopt(link);
+        }
+        Ok(adopted.map(|link| link.host().to_owned()))
     }
 }
 

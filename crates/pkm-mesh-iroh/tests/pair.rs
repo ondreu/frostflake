@@ -5,7 +5,7 @@ use std::{
     fs,
     net::Ipv4Addr,
     path::Path,
-    sync::Arc,
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -70,6 +70,7 @@ struct Desk {
     dir: TempDir,
     service: Arc<MeshService>,
     host: Arc<PairingHost>,
+    adopted: Arc<Mutex<Option<RelayLink>>>,
 }
 
 fn desk_at_once(ca: &[Vec<u8>], relay: Option<RelayLink>, common_relay: Option<RelayLink>) -> Desk {
@@ -93,6 +94,8 @@ fn desk_at_once(ca: &[Vec<u8>], relay: Option<RelayLink>, common_relay: Option<R
         Box::new(|_| {}),
     )
     .unwrap();
+    let adopted = Arc::new(Mutex::new(None));
+    let kept = Arc::clone(&adopted);
     let host = PairingHost::open(
         Arc::clone(&service),
         HostOptions {
@@ -104,10 +107,18 @@ fn desk_at_once(ca: &[Vec<u8>], relay: Option<RelayLink>, common_relay: Option<R
             relay,
             common_relay,
             meeting: Some(open_meeting(ca.to_vec())),
+            adopt: Some(Box::new(move |link| {
+                *kept.lock().unwrap() = Some(link.clone())
+            })),
         },
     )
     .unwrap();
-    Desk { dir, service, host }
+    Desk {
+        dir,
+        service,
+        host,
+        adopted,
+    }
 }
 
 fn desk(ca: &[Vec<u8>], relay: Option<RelayLink>, common_relay: Option<RelayLink>) -> Desk {
@@ -194,7 +205,7 @@ fn a_scanned_code_with_the_users_own_relay_is_enough() {
     invite.addresses.clear();
     // The phone has the relay from now on.
     assert!(joins(&desk, &phone(&ca, invite, None, 20)) == Some(link));
-    assert!(desk.host.adopted_relay().is_none());
+    assert!(desk.adopted.lock().unwrap().is_none());
     desk.service.stop();
     drop(desk.dir);
 }
@@ -212,7 +223,7 @@ fn a_typed_code_meets_at_the_relay_both_apps_know() {
     };
     let invite = Invite::parse(&code).unwrap();
     assert!(joins(&desk, &phone(&ca, invite, Some(link.clone()), 20)) == Some(link.clone()));
-    assert!(desk.host.adopted_relay() == Some(link));
+    assert!(*desk.adopted.lock().unwrap() == Some(link));
     desk.service.stop();
 }
 

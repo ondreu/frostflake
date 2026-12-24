@@ -716,6 +716,25 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .restore-kit .instruction { color: var(--faint); font-size: 12px; }
 .restore-kit .kit-group-title { margin: var(--space-3) 0 0; padding-block-start: var(--space-3); border-block-start: 1px solid var(--line-2); font-size: 12px; font-weight: 650; color: var(--text-secondary, var(--ink-2)); }
 .pairing-code { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+/* Adding a device: the code's side and the new device's. */
+.pair-guide { display: grid; gap: var(--space-2); margin: 0; padding-inline-start: var(--space-5); }
+.pair-code { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); }
+.pair-code > div { display: grid; flex: 1 1 200px; gap: var(--space-2); min-width: 0; }
+/* Black on white in both themes: that is what cameras read best. */
+.pair-qr { flex: none; width: min(240px, 100%); height: auto; border-radius: var(--radius-control); background: #fff; }
+.pair-qr path { fill: #000; }
+.pair-same { display: grid; gap: var(--space-1); margin: 0; }
+.pair-same .device-fingerprint { font-size: var(--type-subheading); }
+.pair-place { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
+.pair-failure { display: grid; gap: var(--space-3); padding: var(--pad-notice); border-radius: var(--r-card); background: var(--panel-2); }
+.pair-failure p { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0; font-weight: 600; }
+.pair-failure p .icon { flex: none; margin-block-start: 2px; color: var(--color-danger); }
+.pair-failure ul { display: grid; gap: var(--space-2); margin: 0; padding-inline-start: var(--space-5); color: var(--color-text-secondary); }
+.pair-scan { display: grid; gap: var(--space-3); }
+.pair-scan video { width: 100%; max-height: 56dvh; aspect-ratio: 1; border-radius: var(--r-card); background: #000; object-fit: cover; }
+.pair-scan-start { display: flex; align-items: center; justify-content: center; gap: var(--space-2); }
+.sync-setup .pair-input { font-family: var(--mono); font-size: 20px; letter-spacing: .08em; text-transform: uppercase; }
+.pair-others { display: grid; justify-items: start; gap: var(--space-1); padding-block-start: var(--space-3); border-block-start: 1px solid var(--color-border); }
 .pairing-address { font-family: var(--mono); user-select: all; }
 .add-device { margin-top: var(--space-5); }
 .sync-setup-note { margin: 0; padding: var(--pad-notice); border-radius: var(--r-card); background: var(--panel-2); color: var(--muted); }

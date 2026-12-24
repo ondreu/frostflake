@@ -3,15 +3,16 @@ import { errorMessage } from "./host";
 import { KIT_RESTORE_WRONG_KEY, kitRestoreError, submitRestoreKit, type KitRestore } from "./kit-restore";
 import { Icon } from "./icons";
 import { t } from "./i18n";
-import { localSyncLabels, pairingStatusText } from "./sync-local-flow";
-import { SyncFold, SyncOptions, SyncSteps } from "./sync-page";
+import { groupedFingerprint, JoinDevice, JoinOtherWays, type JoinHost, type ShowCodeHost } from "./pairing";
+import { localSyncLabels } from "./sync-local-flow";
+import { SyncOptions, SyncSteps } from "./sync-page";
 
 export type { KitRestore } from "./kit-restore";
+export { AddDevice, groupedFingerprint } from "./pairing";
 
 // Settings → Sync when sync is off: set up sync between the user's own
 // devices without settings files. The first device creates the group and
-// its recovery kit; a member adds a device by showing a code; the new
-// device finds the member on the local network and types the code. Every
+// its recovery kit; adding and joining devices is in `pairing.tsx`. Every
 // platform implements `SyncSetupHost`; shared by every app.
 
 /** What Settings → Sync offers for the open vault. */
@@ -27,15 +28,6 @@ export type SetupState = {
 /** The recovery kit for a new group; `challenge` holds positions from 1. */
 export type KitView = { words: string[]; challenge: number[] };
 
-/** The member device's side of adding a device (mirrors `pkm_mesh_native::setup::PairingStatus`). */
-export type PairingStatus =
-  | { state: "waiting"; code: string; addresses: string[]; expires_at: number }
-  | { state: "approve"; name: string; fingerprint: string }
-  | { state: "syncing"; name: string }
-  | { state: "added"; name: string }
-  | { state: "failed"; reason: string }
-  | { state: "ended" };
-
 /** The member side of adding a server device. */
 export type ServerPairingStatus =
   | { state: "waiting"; code: string; join_url: string; expires_at: number }
@@ -47,21 +39,16 @@ export type ServerPairingStatus =
 
 export type ServerDevice = { device: string; name: string; revoked: boolean };
 
-export interface SyncSetupHost {
+export interface SyncSetupHost extends ShowCodeHost {
   state(): Promise<SetupState>;
-  newKit(passphrase?: string): Promise<KitView>;
+  newKit(): Promise<KitView>;
   /** Saves the kit to a new private file the user picks; false when cancelled. */
   saveKit(): Promise<boolean>;
   discardKit(): Promise<void>;
   /** Creates the group once the kit is saved, or `answers` repeat the asked words. */
   createGroup(name: string, answers: string[] | null): Promise<void>;
-  addDevice(): Promise<PairingStatus>;
-  pairing(): Promise<PairingStatus | null>;
-  answerPairing(approve: boolean): Promise<void>;
-  cancelPairing(): Promise<void>;
-  /** Devices on the local network waiting to add this one, as addresses. */
-  findDevices(): Promise<string[]>;
-  join(address: string, code: string, name: string): Promise<void>;
+  /** Joining another device without a server; missing where devices cannot reach each other (the browser). */
+  joining?: JoinHost;
   /** Removes devices from the group, by the fingerprints the device map shows. */
   removeDevices(fingerprints: string[]): Promise<void>;
   /** Whether first server setup still needs the recovery-kit screen. */
@@ -81,9 +68,6 @@ export interface SyncSetupHost {
   serverDevices(): Promise<ServerDevice[]>;
   serverRemoveDevice(device: string): Promise<void>;
 }
-
-/** A fingerprint in groups of four, as the device map shows it. */
-export const groupedFingerprint = (fingerprint: string) => fingerprint.match(/.{1,4}/g)?.join(" ") ?? fingerprint;
 
 const localSteps = [t("sync.step.device", "This device"), t("sync.step.kit", "Recovery kit"), t("sync.step.add", "Add a device")];
 const serverSteps = [t("sync.step.server", "Server"), t("sync.step.kit", "Recovery kit"), t("sync.step.add", "Add a device")];
@@ -107,7 +91,6 @@ function CreateGroup({ host, suggested, onDone, onBack }: {
   host: SyncSetupHost; suggested: string; onDone: (name: string) => void; onBack: () => void;
 }) {
   const [name, setName] = useState(suggested);
-  const [passphrase, setPassphrase] = useState("");
   const [kit, setKit] = useState<KitView | null>(null);
   const [typing, setTyping] = useState(false);
   const [answers, setAnswers] = useState<string[]>(["", "", ""]);
@@ -141,12 +124,11 @@ function CreateGroup({ host, suggested, onDone, onBack }: {
     return (
       <form className="sync-setup" aria-label="Set up the first device" onSubmit={(event: FormEvent) => {
         event.preventDefault();
-        void run(async () => setKit(await host.newKit(passphrase)));
+        void run(async () => setKit(await host.newKit()));
       }}>
         <SyncSteps steps={localSteps} current={0} />
         <h3>Set up this device first</h3>
         <DeviceName value={name} onChange={setName} />
-        <PassphraseField value={passphrase} onChange={setPassphrase} />
         {message && <p role="alert">{message}</p>}
         <div className="sync-setup-actions">
           <button type="submit" className="primary" disabled={working || !name.trim()}>Continue</button>
@@ -285,118 +267,6 @@ function RestoreKit({ host, suggested, onDone, onBack }: {
         <button type="button" className="ghost" onClick={onBack} disabled={working}>
           {t("common.back", "Back")}
         </button>
-      </div>
-    </form>
-  );
-}
-
-/** A new device: its name, the member found on the network (or typed), and the code. */
-function JoinGroup({ host, suggested, onDone, onBack }: {
-  host: SyncSetupHost; suggested: string; onDone: () => void; onBack: () => void;
-}) {
-  const [name, setName] = useState(suggested);
-  const [code, setCode] = useState("");
-  const [found, setFound] = useState<string[] | null>(null);
-  const [address, setAddress] = useState("");
-  const [typed, setTyped] = useState(false);
-  const [message, setMessage] = useState("");
-  const [working, setWorking] = useState(false);
-  const [done, setDone] = useState(false);
-
-  const [round, setRound] = useState(0);
-
-  const look = () => {
-    setFound(null);
-    setMessage("");
-    setRound((count) => count + 1);
-  };
-  // Keeps looking until a device waits: the two are never opened at once.
-  const stop = typed || working || done;
-  useEffect(() => {
-    if (stop) return;
-    let live = true;
-    void (async () => {
-      while (live) {
-        const addresses = await host.findDevices();
-        if (!live) return;
-        setFound(addresses);
-        if (addresses.length === 1) setAddress(addresses[0]);
-        if (addresses.length) return;
-        await new Promise((next) => setTimeout(next, 1000));
-      }
-    })().catch((error) => {
-      if (!live) return;
-      setFound([]);
-      setMessage(errorMessage(error));
-    });
-    return () => { live = false; };
-  }, [host, round, stop]);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setWorking(true);
-    setMessage("");
-    try {
-      await host.join(address, code, name);
-      setDone(true);
-      // The result stays readable before the settings view replaces this form.
-      window.setTimeout(onDone, 1500);
-    } catch (error) {
-      setMessage(errorMessage(error));
-      setWorking(false);
-    }
-  }
-
-  return (
-    <form className="sync-setup" aria-label="Join your other device" onSubmit={(event) => void submit(event)}>
-      <h3>{t("sync.localJoin", "Join over the local network")}</h3>
-      <p className="instruction">On your other device, open Settings → Sync and choose Add a device. It shows a code.</p>
-      {done && <p className="sync-setup-result" role="status" data-state="joined">
-        {t("sync.localJoinReady", "Your notes are now syncing with your other device.")}
-      </p>}
-      <DeviceName value={name} onChange={setName} />
-      <fieldset className="sync-setup-found">
-        <legend>Your other device</legend>
-        {found === null && <p className="instruction" role="status">Looking on the local network…</p>}
-        {found && found.length === 0 && !typed && (
-          <p className="instruction" role="status">Still looking. On your other device, open Settings → Sync and choose Add a device. Both must be on the same network.</p>
-        )}
-        {found && found.length > 1 && !typed && found.map((option) => (
-          <label key={option} className="sync-setup-choice">
-            <input type="radio" name="member" value={option} checked={address === option}
-              onChange={() => setAddress(option)} />
-            Device at {option}
-          </label>
-        ))}
-        {found && found.length === 1 && !typed && <p className="instruction" role="status">Found it.</p>}
-        {typed ? (
-          <label>
-            Its address
-            <input value={address} placeholder="Device or server address" spellCheck={false}
-              onChange={(event) => setAddress(event.target.value)} />
-            <span className="instruction">Shown under the code on your other device.</span>
-          </label>
-        ) : null}
-        <div className="sync-setup-actions">
-          <button type="button" className="ghost" onClick={look} disabled={working || found === null}>Look again</button>
-          <button type="button" className="ghost" onClick={() => { setTyped(!typed); setAddress(""); }} disabled={working}>
-            {typed ? "Find it on the network" : "Type its address"}
-          </button>
-        </div>
-      </fieldset>
-      <label>
-        Code
-        <input value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={7} required
-          placeholder="Code from other device"
-          onChange={(event) => setCode(event.target.value)} />
-      </label>
-      {working && <p className="instruction" role="status">
-        {t("sync.localJoinProgress", "Waiting for your other device to approve this one…")}
-      </p>}
-      {message && <p role="alert">{message}</p>}
-      <div className="sync-setup-actions">
-        <button type="submit" className="primary" disabled={done || working || !address.trim() || !code.trim() || !name.trim()}>Join</button>
-        <button type="button" className="ghost" onClick={onBack} disabled={done || working}>Back</button>
       </div>
     </form>
   );
@@ -679,7 +549,7 @@ export function ServerAddDevice({ host, onAdded }: { host: SyncSetupHost; onAdde
       case "failed":
         return (
           <>
-            <p role="alert" data-state="failed">{pairingStatusText(status, t)}</p>
+            <p role="alert" data-state="failed">{status.reason}</p>
             <button type="button" className="secondary" onClick={start}>Try again</button>
           </>
         );
@@ -740,14 +610,21 @@ export function ServerDevices({ host, refreshKey = 0, thisDevice }: {
   );
 }
 
+export type SetupStart = "server-join" | "restore";
+
+/** The page's `setup` parameter, which the start screen leaves for the new notebook. */
+export const setupStart = (value: string | null): SetupStart | undefined =>
+  value === "server-join" || value === "restore" ? value : undefined;
+
 /** Settings → Sync when sync is off; `onStarted` runs once sync runs. */
-export function SyncSetup({ host, onStarted, joining = false, peerAvailable = true }: {
-  host: SyncSetupHost; onStarted: () => void; joining?: boolean; peerAvailable?: boolean;
+export function SyncSetup({ host, onStarted, start }: {
+  host: SyncSetupHost; onStarted: () => void;
+  /** The step to begin with, when the start screen asked for it already. */
+  start?: SetupStart;
 }) {
+  const peerAvailable = host.joining !== undefined;
   const [state, setState] = useState<SetupState | null>(null);
-  const [step, setStep] = useState<"choose" | "choose-start" | "choose-join" | "create" | "join" | "restore" | "server-create" | "server-join">(
-    joining ? (peerAvailable ? "choose-join" : "server-join") : "choose",
-  );
+  const [step, setStep] = useState<"choose" | "choose-start" | "create" | "join" | "restore" | "server-create" | "server-join">(start ?? "choose");
   const [message, setMessage] = useState("");
   const labels = localSyncLabels(t, peerAvailable);
   useEffect(() => {
@@ -792,32 +669,24 @@ export function SyncSetup({ host, onStarted, joining = false, peerAvailable = tr
       <button type="button" className="ghost" onClick={() => setStep("choose")}>{t("common.back", "Back")}</button>
     </section>
   );
-  if (step === "choose-join") return (
-    <section className="sync-setup" aria-label={t("welcome.join", "Join a synced vault")}>
-      <h3>{t("welcome.join", "Join a synced vault")}</h3>
-      <SyncOptions options={[
-        { icon: "devices", title: labels.join ?? "", hint: localHint, onChoose: () => setStep("join") },
-        { icon: "server", title: t("sync.joinServerVault", "Join a server vault"),
-          hint: t("sync.joinServerHint", "With the link and code your other device shows."), onChoose: () => setStep("server-join") },
-        restore,
-      ]} />
-      <button type="button" className="ghost" onClick={() => setStep("choose")}>{t("common.back", "Back")}</button>
-    </section>
-  );
   if (step === "create") {
     return <CreateGroup host={host} suggested={state.suggested_name} onDone={created} onBack={() => setStep("choose-start")} />;
   }
   if (step === "join") {
-    return <JoinGroup host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep("choose-join")} />;
+    return (
+      <JoinDevice host={host.joining!} here onJoined={onStarted} onBack={() => setStep("choose")}>
+        <JoinOtherWays onServer={() => setStep("server-join")} onRestore={() => setStep("restore")} />
+      </JoinDevice>
+    );
   }
   if (step === "restore") {
-    return <RestoreKit host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep(joining && peerAvailable ? "choose-join" : "choose")} />;
+    return <RestoreKit host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep("choose")} />;
   }
   if (step === "server-create") {
     return <ServerCreate host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep(peerAvailable ? "choose-start" : "choose")} />;
   }
   if (step === "server-join") {
-    return <ServerJoin host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep(peerAvailable ? "choose-join" : "choose")} />;
+    return <ServerJoin host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep(peerAvailable ? "join" : "choose")} />;
   }
   return (
     <section className="sync-setup" aria-label="Set up sync">
@@ -831,105 +700,10 @@ export function SyncSetup({ host, onStarted, joining = false, peerAvailable = tr
           onChoose: () => setStep(peerAvailable ? "choose-start" : "server-create") },
         { icon: "devices", title: t("sync.join", "Join my other device"),
           hint: t("sync.joinHint", "The vault already syncs on another device."),
-          onChoose: () => setStep(peerAvailable ? "choose-join" : "server-join") },
+          onChoose: () => setStep(peerAvailable ? "join" : "server-join") },
         restore,
       ]} />
       {!peerAvailable && <p className="sync-setup-note">{labels.webNote}</p>}
-    </section>
-  );
-}
-
-/** Settings → Sync while the devices sync: add another one with a code. */
-export function AddDevice({ host }: { host: SyncSetupHost }) {
-  const [status, setStatus] = useState<PairingStatus | null>(null);
-  const [message, setMessage] = useState("");
-
-  // Follows an open window, including one opened before this view.
-  useEffect(() => {
-    let live = true;
-    const poll = () => host.pairing().then((next) => live && setStatus(next), () => {});
-    void poll();
-    const timer = window.setInterval(() => void poll(), 1000);
-    return () => {
-      live = false;
-      window.clearInterval(timer);
-    };
-  }, [host]);
-
-  const act = (step: () => Promise<unknown>) => {
-    setMessage("");
-    void step().catch((error) => setMessage(errorMessage(error)));
-  };
-  const start = () => act(async () => setStatus(await host.addDevice()));
-  const close = () => act(async () => {
-    await host.cancelPairing();
-    setStatus(null);
-  });
-
-  const body = (() => {
-    if (!status || status.state === "ended") {
-      return (
-        <>
-          <button type="button" className="secondary add-device-start" onClick={start}><Icon name="plus" />Add a device</button>
-          {status?.state === "ended" && <p className="instruction" role="status" data-state="ended">
-            {pairingStatusText(status, t)}
-          </p>}
-        </>
-      );
-    }
-    switch (status.state) {
-      case "waiting":
-        return (
-          <>
-            <p className="instruction">{pairingStatusText(status, t)}</p>
-            <p className="pairing-code" aria-label="Pairing code">{status.code.replace(/^(\d{3})(\d{3})$/, "$1 $2")}</p>
-            <p className="instruction" role="status">Waiting for the new device…</p>
-            {status.addresses.length > 0 && (
-              <SyncFold title={t("sync.cannotFind", "The new device cannot find this one?")}>
-                <p className="instruction">
-                  Type this address there: <span className="pairing-address">{status.addresses.join(" or ")}</span>
-                </p>
-              </SyncFold>
-            )}
-            <button type="button" className="ghost" onClick={close}>Cancel</button>
-          </>
-        );
-      case "approve":
-        return (
-          <>
-            <p role="status">Add <strong>{status.name}</strong> to your devices?</p>
-            <p className="instruction">
-              Fingerprint <span className="device-fingerprint">{groupedFingerprint(status.fingerprint)}</span>
-            </p>
-            <div className="sync-setup-actions">
-              <button type="button" className="primary" onClick={() => act(() => host.answerPairing(true))}>Add {status.name}</button>
-              <button type="button" className="ghost" onClick={() => act(() => host.answerPairing(false))}>Decline</button>
-            </div>
-          </>
-        );
-      case "syncing":
-        return <p role="status">Adding {status.name} and sending it your notes…</p>;
-      case "added":
-        return (
-          <>
-            <p role="status" data-state="added">{pairingStatusText(status, t)}</p>
-            <button type="button" className="secondary" onClick={close}>Done</button>
-          </>
-        );
-      case "failed":
-        return (
-          <>
-            <p role="alert">{status.reason}</p>
-            <button type="button" className="secondary" onClick={start}>Try again</button>
-          </>
-        );
-    }
-  })();
-
-  return (
-    <section className="sync-setup add-device" aria-label="Add a device">
-      {body}
-      {message && <p role="alert">{message}</p>}
     </section>
   );
 }
