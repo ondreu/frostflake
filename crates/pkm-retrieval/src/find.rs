@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -165,19 +166,27 @@ struct Doc {
     title: String,
     folded_title: String,
     folded_path: String,
-    source: Option<Box<str>>,
+    source: Option<Arc<str>>,
     drawing: bool,
     note_type: Option<String>,
     tags: Vec<String>,
-    /// Folded key and the value's text.
-    properties: Vec<(String, String)>,
-    /// The same as the note spells them, for exact property filters.
-    exact: Vec<(String, String)>,
+    properties: Vec<Property>,
     created: Option<String>,
     updated: Option<String>,
     modified: Option<i64>,
     terms: Vec<u32>,
     length: u32,
+}
+
+/// A property of a note. A vault has few keys, so all notes share them.
+struct Property {
+    /// As the note spells it, and folded.
+    key: Arc<str>,
+    folded: Arc<str>,
+    /// As the note spells it, or as JSON when it is no text.
+    value: Box<str>,
+    /// The words of the value, when they are not simply `value`.
+    text: Option<Box<str>>,
 }
 
 struct Posting {
@@ -193,6 +202,15 @@ pub struct ReadFile {
     weights: HashMap<String, f32>,
 }
 
+impl ReadFile {
+    /// Keeps the caller's copy of the text it was read from, not another one.
+    pub fn sharing(mut self, source: Arc<str>) -> Self {
+        debug_assert_eq!(self.doc.source.as_deref(), Some(&*source));
+        self.doc.source = Some(source);
+        self
+    }
+}
+
 /// The notes of one vault, ready to be searched by words.
 #[derive(Default)]
 pub struct FindIndex {
@@ -204,7 +222,9 @@ pub struct FindIndex {
     postings: Vec<Vec<Posting>>,
     total_length: u64,
     /// Property keys (folded) and how many notes have them.
-    keys: HashMap<String, usize>,
+    keys: HashMap<Arc<str>, usize>,
+    /// Every spelling of a property key seen so far.
+    spellings: HashSet<Arc<str>>,
 }
 
 /// The words of `text` with their byte ranges, folded: runs of letters and digits.
@@ -492,6 +512,18 @@ impl FindIndex {
             .as_deref()
     }
 
+    /// Gives up the index's own copy of a text for the caller's, if they are the same.
+    pub fn share(&mut self, path: &str, source: &Arc<str>) {
+        if let Some(doc) = self
+            .by_path
+            .get(path)
+            .and_then(|at| self.docs[*at as usize].as_mut())
+            && doc.source.as_deref() == Some(&**source)
+        {
+            doc.source = Some(Arc::clone(source));
+        }
+    }
+
     pub fn remove(&mut self, path: &str) {
         let Some(id) = self.by_path.remove(path) else {
             return;
@@ -513,11 +545,11 @@ impl FindIndex {
 
     /// Takes back what `doc` added to the counts.
     fn forget(&mut self, doc: &Doc) {
-        for (key, _) in &doc.properties {
-            if let Some(count) = self.keys.get_mut(key) {
+        for Property { folded, .. } in &doc.properties {
+            if let Some(count) = self.keys.get_mut(folded) {
                 *count -= 1;
                 if *count == 0 {
-                    self.keys.remove(key);
+                    self.keys.remove(folded);
                 }
             }
         }
@@ -568,7 +600,6 @@ impl FindIndex {
             note_type: None,
             tags: Vec::new(),
             properties: Vec::new(),
-            exact: Vec::new(),
             created: None,
             updated: None,
             modified: file.modified,
@@ -597,14 +628,16 @@ impl FindIndex {
                             IN_PROPERTY
                         },
                     );
-                    doc.exact.push((
-                        key.clone(),
-                        match value {
-                            serde_json::Value::String(text) => text.clone(),
-                            other => other.to_string(),
-                        },
-                    ));
-                    doc.properties.push((fold(key), text));
+                    let value = match value {
+                        serde_json::Value::String(text) => text.clone(),
+                        other => other.to_string(),
+                    };
+                    doc.properties.push(Property {
+                        key: key.as_str().into(),
+                        folded: fold(key).into(),
+                        text: (text != value).then(|| text.into()),
+                        value: value.into(),
+                    });
                 }
             }
             doc.drawing = drawing;
@@ -632,8 +665,11 @@ impl FindIndex {
                 Place::Property | Place::Name => {}
             });
             if let Some(title) = title {
-                doc.folded_title = fold(&reading_form(&title));
                 doc.title = reading_form(&title);
+                // Mostly the file's name, which is looked at as well.
+                doc.folded_title = Some(fold(&doc.title))
+                    .filter(|title| *title != doc.name)
+                    .unwrap_or_default();
             }
         }
         doc.length = length;
@@ -647,8 +683,16 @@ impl FindIndex {
     /// first reading of a vault take time by the square of its size.
     pub fn put(&mut self, file: ReadFile) {
         let ReadFile { mut doc, weights } = file;
-        for (key, _) in &doc.properties {
-            *self.keys.entry(key.clone()).or_default() += 1;
+        for property in &mut doc.properties {
+            for key in [&mut property.key, &mut property.folded] {
+                match self.spellings.get(key) {
+                    Some(known) => *key = Arc::clone(known),
+                    None => {
+                        self.spellings.insert(Arc::clone(key));
+                    }
+                }
+            }
+            *self.keys.entry(Arc::clone(&property.folded)).or_default() += 1;
         }
         self.total_length += u64::from(doc.length);
         let (id, before) = match self.by_path.get(&doc.path) {
@@ -673,6 +717,7 @@ impl FindIndex {
                 (id, Vec::new())
             }
         };
+        doc.terms.reserve_exact(weights.len());
         for (word, weight) in weights {
             if weight <= 0.0 {
                 continue;
@@ -739,7 +784,7 @@ impl FindIndex {
                     }
                     continue;
                 }
-                if self.keys.contains_key(&key) {
+                if self.keys.contains_key(key.as_str()) {
                     let value = words_of(value);
                     asked
                         .shown
@@ -834,9 +879,9 @@ impl FindIndex {
             .filter(|p| !p.key.trim().is_empty())
         {
             if !doc
-                .exact
+                .properties
                 .iter()
-                .any(|(key, value)| *key == property.key && *value == property.value)
+                .any(|own| *own.key == *property.key && *own.value == *property.value)
             {
                 return false;
             }
@@ -845,9 +890,9 @@ impl FindIndex {
             let holds = doc
                 .properties
                 .iter()
-                .filter(|(name, _)| name == key)
-                .any(|(_, text)| {
-                    let have = words_of(text);
+                .filter(|own| *own.folded == **key)
+                .any(|own| {
+                    let have = words_of(own.text.as_deref().unwrap_or(&own.value));
                     value.iter().all(|word| {
                         have.iter()
                             .any(|word_of| word_of.starts_with(word.as_str()))
@@ -894,7 +939,7 @@ impl FindIndex {
                 let key = part.split_once(':').map(|(key, _)| fold(key.trim()));
                 !part.starts_with('#')
                     && !key.is_some_and(|key| {
-                        key == "tag" || key == "tags" || self.keys.contains_key(&key)
+                        key == "tag" || key == "tags" || self.keys.contains_key(key.as_str())
                     })
             })
             .collect::<Vec<_>>()

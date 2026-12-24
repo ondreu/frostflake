@@ -130,7 +130,7 @@ impl Vault {
     /// links should lead to: it is planned as if `from` became it.
     pub fn plan_move_links(&self, from: &str, to: &str) -> Result<LinkPlan, VaultError> {
         // Notes and canvases read through the stamp-keyed parse cache
-        // (`cached_note_links`), which on a cache miss fills only the link
+        // (`cached_note`), which on a cache miss fills only the link
         // fields the planner reads (the tags/properties/tasks/headings
         // derivations stay lazy for a later scan), exactly like
         // backlinks/tasks/Bases read through the same cache: an
@@ -168,9 +168,7 @@ impl Vault {
                     .map(str::to_ascii_lowercase);
                 match extension.as_deref() {
                     Some("md") => {
-                        if let Some(parsed) =
-                            self.cached_note_links(directory, name.as_ref(), path)?
-                        {
+                        if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
                             notes.push((
                                 path.to_owned(),
                                 parsed.source.clone(),
@@ -181,9 +179,7 @@ impl Vault {
                     }
                     Some("canvas") => {
                         files.push(path.to_owned());
-                        if let Some(parsed) =
-                            self.cached_note_links(directory, name.as_ref(), path)?
-                        {
+                        if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
                             canvases.push((path.to_owned(), parsed.source.clone()));
                             visited.push(path.to_owned());
                         }

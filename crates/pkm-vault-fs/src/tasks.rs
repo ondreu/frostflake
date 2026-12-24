@@ -12,6 +12,7 @@ use pkm_retrieval::task_api::{self, query_task};
 use pkm_retrieval::task_objects;
 
 use crate::bases::is_template_file;
+use crate::note_cache::NoteTasks;
 use crate::object_transactions::TaskConversion;
 use crate::search::visit_notes;
 use crate::{Vault, VaultError};
@@ -102,6 +103,10 @@ impl Vault {
         let templates = self.templates_folder();
         let mut found: Vec<(String, TaskHit)> = Vec::new();
         let mut visited: Vec<String> = Vec::new();
+        let filter = query.global_filter.filter(|filter| !filter.is_empty());
+        self.read_ahead(&format!("tasks {}", filter.unwrap_or("")), |path, note| {
+            let _ = note.tasks_for(path, filter);
+        });
         visit_notes(
             &self.root,
             "",
@@ -121,8 +126,7 @@ impl Vault {
                     return Ok(());
                 };
                 visited.push(path.to_owned());
-                let filter = query.global_filter.filter(|filter| !filter.is_empty());
-                let tasks = parsed.tasks_for(path, filter)?;
+                let tasks = parsed.tasks_for(path, filter)?.tasks;
                 let revision = parsed.revision.as_ref();
                 for task in tasks.iter().cloned() {
                     let state_ok = match query.state {
@@ -236,6 +240,9 @@ impl Vault {
         let templates = self.templates_folder();
         let mut hits: Vec<QueryTaskHit> = Vec::new();
         let mut visited: Vec<String> = Vec::new();
+        self.read_ahead(&format!("tasks {}", filter.unwrap_or("")), |path, note| {
+            let _ = note.tasks_for(path, filter);
+        });
         visit_notes(
             &self.root,
             "",
@@ -250,8 +257,7 @@ impl Vault {
                 visited.push(path.to_owned());
                 // Tasks and their heading rows come from the parse cache:
                 // a repeat scan re-derives neither.
-                let tasks = parsed.tasks_for(path, filter)?;
-                let headings = parsed.task_headings_for(filter.unwrap_or(""), &tasks)?;
+                let NoteTasks { tasks, headings } = parsed.tasks_for(path, filter)?;
                 for (task, (_, heading)) in tasks.iter().zip(headings.iter()) {
                     hits.push(QueryTaskHit {
                         revision: parsed.revision.as_ref().to_owned(),

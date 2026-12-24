@@ -518,3 +518,14 @@ fn a_long_life_leaves_the_same_index_as_a_fresh_start() {
         assert_eq!(ask(&index, &query), ask(&fresh, &query), "{query}");
     }
 }
+
+#[test]
+fn a_property_filter_reads_lists_and_empty_values_as_words() {
+    let index = index(&[
+        ("List.md", "---\nWho: [Mira Lind, Jonas]\n---\nA\n"),
+        ("Empty.md", "---\nwho:\n---\nB\n"),
+        ("Word.md", "---\nWHO: \"null\"\n---\nC\n"),
+    ]);
+    assert_eq!(paths(&ask(&index, "who:jonas")), ["List.md"]);
+    assert_eq!(paths(&ask(&index, "who:null")), ["Word.md"]);
+}

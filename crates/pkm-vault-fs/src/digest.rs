@@ -405,6 +405,9 @@ impl Vault {
         let filter = self.task_filter()?;
         let mut notes = Vec::new();
         let mut visited: Vec<String> = Vec::new();
+        self.read_ahead(&format!("tasks {filter}"), |path, note| {
+            let _ = note.tasks_for(path, Some(&filter));
+        });
         visit_notes(
             &self.root,
             "",
@@ -414,6 +417,7 @@ impl Vault {
                 if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
                     let tasks = parsed
                         .tasks_for(path, Some(&filter))?
+                        .tasks
                         .iter()
                         .cloned()
                         .collect();
