@@ -62,19 +62,19 @@ pub(super) fn pack<'a>(card: impl Card<'a>, tasks: bool) -> Vec<u8> {
 fn is_whole(bytes: &[u8]) -> bool {
     let check = || {
         let mut read = In(bytes);
-        (0..3).try_for_each(|_| read.text().map(drop))?;
+        (0..3).try_for_each(|_| read.skip())?;
         read.num()?;
         read.bytes(9)?;
-        read.text()?;
-        (0..3).try_for_each(|_| read.maybe().map(drop))?;
+        read.skip()?;
+        (0..3).try_for_each(|_| read.skip_maybe())?;
         for _ in 0..read.size()? {
-            read.text()?;
+            read.skip()?;
         }
         for _ in 0..read.size()? {
-            read.text()?;
-            read.maybe()?;
-            read.text()?;
-            read.maybe()?;
+            read.skip()?;
+            read.skip_maybe()?;
+            read.skip()?;
+            read.skip_maybe()?;
         }
         Some(read.0.is_empty())
     };
@@ -94,7 +94,7 @@ impl<'a> Packed<'a> {
     fn after(self, skip: usize) -> In<'a> {
         let mut read = In(self.bytes);
         for _ in 0..skip {
-            read.text();
+            read.skip();
         }
         read
     }
@@ -122,11 +122,37 @@ impl<'a> Packed<'a> {
     fn rest(self, skip: usize) -> In<'a> {
         let mut read = self.flags().1;
         read.bytes(8);
-        read.text();
+        read.skip();
         for _ in 0..skip {
-            read.maybe();
+            read.skip_maybe();
         }
         read
+    }
+
+    /// Past the tags, at the count of properties.
+    fn after_tags(self) -> In<'a> {
+        let mut read = self.rest(3);
+        for _ in 0..read.size().unwrap_or_default() {
+            read.skip();
+        }
+        read
+    }
+
+    /// The names of its properties, folded.
+    fn keys(self) -> impl Iterator<Item = &'a str> {
+        let mut read = self.after_tags();
+        let count = read.size().unwrap_or_default();
+        (0..count).map_while(move |_| {
+            let mut key = In(read.0);
+            read.skip()?;
+            let folded = read.maybe()?;
+            read.skip()?;
+            read.skip_maybe()?;
+            match folded {
+                Some(folded) => Some(folded),
+                None => key.text(),
+            }
+        })
     }
 }
 
@@ -177,10 +203,7 @@ impl<'a> Card<'a> for Packed<'a> {
         (0..count).map_while(move |_| read.text())
     }
     fn properties(self) -> impl Iterator<Item = Field<'a>> {
-        let mut read = self.rest(3);
-        for _ in 0..read.size().unwrap_or_default() {
-            read.text();
-        }
+        let mut read = self.after_tags();
         let count = read.size().unwrap_or_default();
         (0..count).map_while(move |_| {
             let key = read.text()?;
@@ -302,6 +325,25 @@ impl Table {
         self.keys.contains_key(key)
     }
 
+    /// Makes room for this many more files: growing in steps looks at every
+    /// path again each time.
+    pub(super) fn reserve(&mut self, more: usize) {
+        let Self {
+            by_path,
+            hasher,
+            slots,
+            pieces,
+            ..
+        } = self;
+        by_path.reserve(more, |number| {
+            let path = slots[*number as usize]
+                .map(|slot| Self::packed_at(pieces, slot).path())
+                .unwrap_or_default();
+            hasher.hash_one(path)
+        });
+        slots.reserve(more);
+    }
+
     /// Adds a file or replaces the one at its path; None when `card` is no
     /// card. It has no row yet.
     pub(super) fn put(&mut self, card: &[u8], stamp: [u8; Stamp::BYTES]) -> Option<u32> {
@@ -337,11 +379,11 @@ impl Table {
             length: packed.after(3).num().unwrap_or_default() as u32,
             row: NONE,
         };
-        for field in packed.properties() {
-            match self.keys.get_mut(field.folded) {
+        for key in packed.keys() {
+            match self.keys.get_mut(key) {
                 Some(count) => *count += 1,
                 None => {
-                    self.keys.insert(field.folded.into(), 1);
+                    self.keys.insert(key.into(), 1);
                 }
             }
         }
@@ -383,11 +425,11 @@ impl Table {
             return;
         };
         let card = Self::packed_at(&self.pieces, slot);
-        for field in card.properties() {
-            if let Some(count) = self.keys.get_mut(field.folded) {
+        for key in card.keys() {
+            if let Some(count) = self.keys.get_mut(key) {
                 *count -= 1;
                 if *count == 0 {
-                    self.keys.remove(field.folded);
+                    self.keys.remove(key);
                 }
             }
         }

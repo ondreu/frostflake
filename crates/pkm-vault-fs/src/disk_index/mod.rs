@@ -544,6 +544,10 @@ impl DiskIndex {
                 }
             }
         }
+        if *last == 0 {
+            let count: i64 = db.query_row("SELECT count(*) FROM cards", [], |row| row.get(0))?;
+            table.reserve(usize::try_from(count).map_err(|_| Trouble::Damaged)?);
+        }
         let mut statement = db.prepare_cached("SELECT id, data FROM cards WHERE id > ?1")?;
         let mut rows = statement.query([*last])?;
         while let Some(row) = rows.next()? {

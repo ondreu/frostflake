@@ -194,6 +194,18 @@ impl<'a> In<'a> {
         std::str::from_utf8(self.bytes(length)?).ok()
     }
 
+    /// Goes past a [`Self::text`]. Not looked at: the row had its checksum.
+    pub(super) fn skip(&mut self) -> Option<()> {
+        let length = self.size()?;
+        self.bytes(length).map(drop)
+    }
+
+    /// Goes past a [`Self::maybe`].
+    pub(super) fn skip_maybe(&mut self) -> Option<()> {
+        let length = self.size()?.saturating_sub(1);
+        self.bytes(length).map(drop)
+    }
+
     pub(super) fn maybe(&mut self) -> Option<Option<&'a str>> {
         Some(match self.size()? {
             0 => None,
