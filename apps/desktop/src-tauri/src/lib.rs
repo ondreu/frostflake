@@ -4498,7 +4498,7 @@ async fn note_graph(
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     let options = pkm_retrieval::graph::GraphOptions::for_app(center, depth);
-    vault_task(move || vault.graph(&options)).await
+    vault_task(move || vault.kept_graph(&options)).await
 }
 
 /// The top similar-note pairs over the notes this session may read

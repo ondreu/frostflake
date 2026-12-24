@@ -150,7 +150,8 @@ async function evidenceJourney(page, name, device, excelRequests) {
       await page.waitForFunction(() => {
         const cell = document.querySelector('.workbook-view [data-grid-cell="B2"]');
         const box = cell.getBoundingClientRect();
-        return cell.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        const gliding = document.getAnimations().some((motion) => motion.playState === "running" && motion.effect?.target?.closest?.(".glacier-shell"));
+        return !gliding && cell.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
       });
       await panel.locator('[data-grid-cell="B2"]').click();
       assert.equal(await scroller.evaluate((element) => element.scrollLeft), 0, "a click on a visible cell does not scroll the grid");

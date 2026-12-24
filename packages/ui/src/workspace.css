@@ -5,8 +5,8 @@
   height: calc(100dvh - var(--titlebar-height));
   padding: var(--panel-gap);
   gap: var(--panel-gap);
-  /* Clipped, not hidden: a focus in a panel that is on its way in must not scroll the window. */
-  overflow: clip;
+  /* Not `clip`: the browser would load the pictures of a note only once they are in sight, not a little ahead. */
+  overflow: hidden;
 }
 .native-titlebar ~ .app { --titlebar-height: 30px; height: calc(100dvh - var(--titlebar-height)); }
 .native-titlebar ~ .welcome { min-height: calc(100dvh - 30px); }

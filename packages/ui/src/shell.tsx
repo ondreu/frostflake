@@ -216,20 +216,20 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
     // Focus the visible control synchronously. A requestAnimationFrame here
     // moves focus a frame later, which can swallow a resize key sent to
     // another separator in the same frame (web_shell CI flake, Dec 13).
-    side.current?.querySelector<HTMLElement>(".side-control")?.focus();
+    side.current?.querySelector<HTMLElement>(".side-control")?.focus({ preventScroll: true });
   }
   /** Shows or hides the inspector; the AI dock keeps its own state. */
   function toggleContext() {
     if (narrowContext) setNarrowOpen(showContext ? (layout.aiOpen ? "ai" : null) : "ctx");
     else setLayout((current) => ({ ...current, context: !current.context }));
-    requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".ctx:not([hidden]) .context-control button, .ai-alone-head button, .right-rail .context-control button")?.focus());
+    requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".ctx:not([hidden]) .context-control button, .ai-alone-head button, .right-rail .context-control button")?.focus({ preventScroll: true }));
   }
   /** Opens or closes the AI dock; the inspector keeps its own state. */
   function toggleAi(open = !layout.aiOpen) {
     setLayout((current) => ({ ...current, aiOpen: open }));
     if (narrowContext && !showContext) setNarrowOpen(open ? "ai" : null);
-    if (open && !showContext) requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".agent-toggle")?.focus());
-    if (!open && !showContext) requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".right-rail .context-control button")?.focus());
+    if (open && !showContext) requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".agent-toggle")?.focus({ preventScroll: true }));
+    if (!open && !showContext) requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".right-rail .context-control button")?.focus({ preventScroll: true }));
   }
 
   const showAi = useRef(() => {});
@@ -291,7 +291,10 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   const settingsLabel = t("settings.title", "Settings");
   const style = { "--side-w": `${sideWidth}px`, "--ctx-w": `${rightWidth}px`, "--ai-height": `${layout.ai}%` } as CSSProperties;
   return (
-    <div ref={app} className="app glacier-shell" data-resizing={dragging ?? undefined} style={style}>
+    <div ref={app} onScroll={(event) => {
+      // A focus in a panel that is on its way in would scroll the whole window to it; undone before it is painted.
+      if (event.target === event.currentTarget) event.currentTarget.scrollTo(0, 0);
+    }} className="app glacier-shell" data-resizing={dragging ?? undefined} style={style}>
       <nav ref={sidePanel} className={`side panel${showSide ? "" : " rail"}`} aria-label={t("workspace.vaultNavigation", "Vault")}>
         <header className="vault-row">
           {top}

@@ -1712,6 +1712,17 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     } }));`, endImage);
   assert.match(await noteText(/end\.png/), /Hello body\.\n\n!\[\[Attachments\/end\.png\]\]\n$/);
 
+  // Two let go one right after the other: the note changes while the second is still copied, and both land.
+  const pair = ["one.png", "two.png"].map((name) => join(dropDir, name));
+  for (const image of pair) await writeFile(image, pngBytes);
+  await t5.run(`const preview = document.querySelector('.beside-editor .preview');
+    const box = preview.querySelector('.ProseMirror').getBoundingClientRect();
+    for (const path of arguments[0]) window.dispatchEvent(new CustomEvent('pkm-import-paths', { detail: {
+      paths: [path], x: box.left + 40, y: box.bottom + 200, preview,
+    } }));`, pair);
+  await noteText(/!\[\[Attachments\/one\.png\]\]/);
+  await noteText(/!\[\[Attachments\/two\.png\]\]/);
+
   // A picture on the system clipboard, pasted with the keyboard, lands in the note.
   await t5.run(`const copy = document.createElement('button');
     copy.id = 'copy-picture';
@@ -1738,7 +1749,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.deepEqual(native, [0x50, 0x4e, 0x47], "the app reads the clipboard's picture as PNG");
   await t5.click(await t5.css(".beside-editor .preview [data-unit=paragraph]"));
   await t5.type(await t5.css(".beside-editor .preview .ProseMirror"), "\uE009v\uE000");
-  await noteText(/!\[\[Attachments\/(?!side|end)[^\]]+\.png\]\]/);
+  await noteText(/!\[\[Attachments\/(?!side|end|one|two)[^\]]+\.png\]\]/);
   // WebKitGTK names a JPEG it cannot read as a file of no bytes; the app then reads the clipboard itself.
   await t5.run(`const clip = new DataTransfer();
     clip.items.add(new File([], 'empty.png', { type: 'image/png' }));
