@@ -52,7 +52,8 @@ function only<N extends GraphNodeLike>(graph: GraphLike<N>, keep: boolean[]) {
   return { nodes, edges };
 }
 
-/** The graph without these notes and their links. */
-export function withoutNodes<N extends GraphNodeLike>(graph: GraphLike<N>, ids: ReadonlySet<string>) {
-  return only(graph, graph.nodes.map((node) => !ids.has(node.id)));
+/** The graph without these notes and their links; they are not counted in the total either. */
+export function withoutNodes<N extends GraphNodeLike, T extends GraphLike<N> & { total: number }>(graph: T, ids: ReadonlySet<string>): T {
+  const left = only(graph, graph.nodes.map((node) => !ids.has(node.id)));
+  return { ...graph, ...left, total: graph.total - (graph.nodes.length - left.nodes.length) };
 }

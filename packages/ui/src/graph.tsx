@@ -146,7 +146,7 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
     if (!loaded) return null;
     // A template is a form for notes, not one of them; its own neighbourhood still shows it.
     const forms = new Set((templates?.templates ?? []).map(({ path }) => path).filter((path) => path !== centre));
-    return filterGraph(forms.size ? { ...loaded, ...withoutNodes(loaded, forms) } : loaded, filters);
+    return filterGraph(forms.size ? withoutNodes(loaded, forms) : loaded, filters);
   }, [loaded, filters, templates, centre]);
   const tags = useMemo(() => [...new Set(loaded?.nodes.flatMap((node) => node.tags) ?? [])].sort(), [loaded]);
   const folders = useMemo(() =>

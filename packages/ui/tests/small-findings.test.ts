@@ -28,9 +28,9 @@ test("closed tabs come back in turn, where they were; one that is open again is 
 
 test("the graph without templates keeps the links between the other notes", () => {
   const node = (id: string) => ({ id, tags: [], ghost: false, degree: 1 });
-  const { nodes, edges } = withoutNodes({ nodes: [node("Templates/T.md"), node("a.md"), node("b.md")],
+  const { nodes, edges, total } = withoutNodes({ total: 5, nodes: [node("Templates/T.md"), node("a.md"), node("b.md")],
     edges: [{ source: 0, target: 1 }, { source: 1, target: 2 }] }, new Set(["Templates/T.md"]));
-  assert.deepEqual([nodes.map(({ id }) => id), edges], [["a.md", "b.md"], [{ source: 0, target: 1 }]]);
+  assert.deepEqual([nodes.map(({ id }) => id), edges, total], [["a.md", "b.md"], [{ source: 0, target: 1 }], 4]);
 });
 
 // The package belongs to the web app; from here it has to be named by its place.
