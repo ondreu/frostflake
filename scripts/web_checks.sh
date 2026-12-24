@@ -46,6 +46,8 @@ build() {
   node scripts/web_core_abi.mjs apps/web/public/pkm_web.wasm
   node --experimental-strip-types scripts/preview_parity.mjs apps/web/public/pkm_web.wasm
   node scripts/web_sw_manifest_headers.mjs
+  # The built-in agent's tools over the web host and the core just built.
+  node --experimental-strip-types --test apps/web/tests/real-core/*.test.ts
 }
 
 spike() {
@@ -138,6 +140,7 @@ rest3() {
   node scripts/web_ai_workspace_probe.mjs "$@"
   node scripts/web_csv_grid.mjs
   node scripts/web_ai_tools_probe.mjs "$@"
+  node scripts/web_ai_requests_probe.mjs "$@"
   node scripts/web_grid_parity.mjs "$@"
   node scripts/web_tables_grid_probe.mjs "$@"
   node scripts/web_canvas_probe.mjs

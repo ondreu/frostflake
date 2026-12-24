@@ -70,7 +70,7 @@ is not possible** (the no-trace server mode), never in plain text.
 | --- | --- |
 | `packages/ui/src/ai-config.ts` | Device-only config (`pkm-ai`); the key in memory and, when remembered, AES-GCM encrypted in IndexedDB (`pkm-ai-secrets`) under a generated non-extractable key, never in the config or localStorage; `redactKey` |
 | `packages/ui/src/ai-providers.ts` | Streaming adapters for `/chat/completions` (OpenAI-compatible) and `/v1/messages` (Anthropic, with the browser-access header); one event stream of text, tool calls, done; errors as sentences without the key |
-| `packages/ui/src/ai-tools.ts` | Tools over `NoteHost`: `search_notes`, `read_note`, `list_folder`, `note_links`, `list_tags`, `notes_with_tag`, `list_tasks`; writes `create_note`, `replace_in_note`, `append_to_note`, `move_note` as proposed changes |
+| `packages/ui/src/ai-tools.ts`, `ai-tool-specs.ts`, `ai-tools-*.ts`, `ai-vault-tools.ts` | Tools over `NoteHost`, the host calls the app's own views use; a short everyday set goes with each message and the rest comes by group ([below](#tools-by-group-december-23)) |
 | `packages/ui/src/ai-agent.ts` | The loop: stream, run tools, hold results that carry vault content until the user consents, feed them back (or a "withheld" note), until an answer (step limit 12); the system prompt |
 | `packages/ui/src/ai-chat-store.ts` | Conversations on this device, one list per vault (`pkm-ai-chats:<vault>`), shared by dock and workspace; approvals; Undo |
 | `packages/ui/src/agent-dock.tsx` | Workspace, dock, change cards |
@@ -198,6 +198,45 @@ and `scripts/web_ai_workspace_probe.mjs`, all with fake providers.
 - **No notes about sending.** The question before sending stays while it waits;
   nothing about it is left in the chat afterwards.
 - **Small chat**: the whole conversation, the list of chats and New chat.
+
+## Tools by group (December 23)
+
+A message carries only `search_notes`, `read_note`, `list_folder`,
+`create_note`, `replace_in_note`, `append_to_note`, `undo_last_change`,
+`show_chart` (and web search when on). The model asks for more with
+`load_tools`; a group stays loaded for that chat.
+
+| Group | What it does |
+| --- | --- |
+| `find` | links, tags, files by kind, notes changed per day |
+| `tasks` | list, add, edit, complete, make a note of one, move done ones to a note |
+| `history` | versions (list, read, restore); Trash, restore, delete for good |
+| `tables` | read and change Markdown tables, `csv` blocks and CSV files |
+| `bases` | query, create, change |
+| `comments` | list, add, change, remove |
+| `daily` | today's daily note; capture to the Inbox and sort it |
+| `types` | templates, properties, object types, change a note's type |
+| `organise` | move a note or folder; rename a tag or property everywhere |
+| `canvas`, `diagrams`, `artifacts` | canvases, drawings, Mermaid, pages |
+| `home` | Home cards and pins |
+| `files` | save an attached picture or a text file; read a PDF's text |
+
+Every write is a card, under Ask first, Ask once and Don't ask alike.
+**Deleting, purging and changing many files at once ask even under Don't
+ask**: Trash, delete for good, removing a comment, a Home card, a table row
+or column, a canvas or diagram element or a base view, replacing text with
+nothing, renaming a tag or property, moving a folder, moving done tasks out
+of several notes, and an undo that removes a created file.
+
+Limits:
+
+- `undo_last_change` takes back changes of the same chat, while the window
+  that made them is open. After a reload, versions and the Trash remain.
+- A folder moves only into a folder that exists.
+- The chat accepts only pictures as attachments, so `import_attachment` saves
+  those or a text the model wrote.
+- Moving one note also updates the links to it and is not counted as a bulk
+  change.
 
 ## Not yet
 

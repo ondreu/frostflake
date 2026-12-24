@@ -1,8 +1,9 @@
 // A proposed change: what the card shows, how it is written once the user
 // applies it, and how it is taken back. Every write goes through the
 // revision-checked host calls the app itself uses.
-import { undoPatches } from "./history.ts";
+import { undoPatches, type BytePatch } from "./history.ts";
 import type { NoteHost } from "./host.ts";
+import { wholeNotePatches } from "./units.ts";
 
 export type ChangePreview = { path: string; before: string; after: string };
 
@@ -24,6 +25,20 @@ export type ProposedChange = {
   problem?: string;
   /** Whether apply() returns an Undo; changes without one always ask first. */
   reversible: boolean;
+  /** Deleting, purging and changes over many notes: asked about in every write mode. */
+  ask?: boolean;
+  /** Further files it writes, so their views reload too. */
+  also?: string[];
+  /** Taking it back removes a file, so that asks first. */
+  creates?: boolean;
+  /** A rename or move of one file, shown as one line. */
+  move?: boolean;
+  /** There is no file to open afterwards: it is gone, or was never one. */
+  noOpen?: boolean;
+  /** It takes an earlier change back: the next undo passes over it. */
+  undoes?: boolean;
+  /** What the model is told once it is applied, such as the path that was made. */
+  said?: () => string;
 };
 
 const encoder = new TextEncoder();
@@ -33,7 +48,14 @@ let changeSeq = 0;
 export const changeId = () => `change-${Date.now().toString(36)}-${(changeSeq++).toString(36)}`;
 
 export function str(value: unknown): string { return typeof value === "string" ? value : value == null ? "" : String(value); }
+export const list = <T,>(value: unknown): T[] => Array.isArray(value) ? value as T[] : [];
+export const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
+/** What a refused host call says: hosts throw `{kind, code, message}`, not always an Error. */
+export function problem(error: unknown): string {
+  const shaped = error as { message?: unknown; code?: unknown; kind?: unknown } | null;
+  return String(shaped?.message || shaped?.code || shaped?.kind || error);
+}
 
 /** A vault path for what the model named: the path itself, with `.md` added, or a unique note name. */
 export async function resolvePath(host: NoteHost, named: string): Promise<string | null> {
@@ -101,5 +123,65 @@ export function removeCreated(host: NoteHost, path: string, revision: string): (
     const now = await host.readNote(path);
     needs(now.revision === revision, `${path} changed after it was created; delete it yourself if you no longer want it.`);
     await host.deleteNote!({ path, expectedRevision: revision });
+  };
+}
+
+/**
+ * A change that writes new text over whole notes (several at once, or one
+ * written more than once on the way). Every note must still be as it was read,
+ * and Undo puts each back only while it still says what was written. With
+ * `gathers`, the first note receives what the others lose: it is written first
+ * and taken back only when every other one was, so nothing can go missing.
+ */
+export function rewriteChange(host: NoteHost, notes: { path: string; revision: string; before: string; after: string }[],
+  title: string, preview: ChangePreview, gathers = false): ProposedChange {
+  const changed = notes.filter((note) => note.before !== note.after);
+  needs(changed.length, "Nothing would change.");
+  const [first] = changed;
+  const patch = wholeNotePatches(first.before, first.after)[0];
+  const single = changed.length === 1;
+  return {
+    id: changeId(), title, preview, reversible: true,
+    ...(single ? {} : { also: changed.map((note) => note.path) }),
+    edit: single && /\.md$/i.test(first.path) && !/\.excalidraw\.md$/i.test(first.path)
+      ? { path: first.path, revision: first.revision, startByte: patch.startByte, endByte: patch.endByte, added: patch.replacement,
+        removed: new TextDecoder().decode(encoder.encode(first.before).slice(patch.startByte, patch.endByte)) } : undefined,
+    async apply() {
+      // All are checked before any is written.
+      for (const note of changed) needs((await host.readNote(note.path)).revision === note.revision, `${note.path} changed since this was proposed; nothing was written.`);
+      const written: { path: string; revision: string; patches: BytePatch[] }[] = [];
+      const since = async (note: { path: string; revision: string }) => (await host.readNote(note.path)).revision !== note.revision;
+      /** Puts back what was written; returns the notes it had to leave. */
+      const revert = async () => {
+        const kept: string[] = [];
+        for (const note of [...written].reverse()) {
+          if (gathers && note === written[0] && kept.length) { kept.push(note.path); continue; }
+          if (await since(note)) { kept.push(note.path); continue; }
+          await host.editNote({ path: note.path, revision: note.revision, patches: note.patches });
+        }
+        return kept;
+      };
+      // Undo is all or nothing: a note typed in since leaves every note as it is.
+      const takeBack = async () => {
+        const typed: string[] = [];
+        for (const note of written) if (await since(note)) typed.push(note.path);
+        needs(!typed.length, `${typed.join(", ")} changed after the AI edit, so nothing was undone; use the note's history instead.`);
+        const kept = await revert();
+        needs(!kept.length, `${kept.join(", ")} changed while undoing; check the note's history.`);
+      };
+      try {
+        for (const note of changed) {
+          const patches = wholeNotePatches(note.before, note.after);
+          const saved = await host.editNote({ path: note.path, revision: note.revision, patches });
+          written.push({ path: note.path, revision: saved.revision, patches: undoPatches(note.before, patches, saved.source) });
+        }
+      } catch (error) {
+        const done = written.map((note) => note.path).join(", ");
+        const restored = await revert().then((kept) => !kept.length, () => false);
+        const after = !done ? "Nothing was written." : restored ? `What was already written (${done}) was put back.` : `Not everything written (${done}) could be put back; check those notes.`;
+        throw Object.assign(new Error(`${problem(error)} ${after}`), { restored });
+      }
+      return takeBack;
+    },
   };
 }

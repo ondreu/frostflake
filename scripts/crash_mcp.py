@@ -221,6 +221,7 @@ def run(binary, point):
             record = report["recovery_needing_review"][0]
             client = Client(binary, vault, env)
             blocked = client.tool("edit_note", edit_args(client))
+            assert blocked.pop("message", ""), blocked
             assert blocked == {"error": "recovery_required", "recovery_id": record}, blocked
             review = client.tool("read_recovery", {"id": record})
             assert review["status"] == "prepared", review

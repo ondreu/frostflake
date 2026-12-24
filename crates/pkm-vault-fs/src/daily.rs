@@ -65,7 +65,7 @@ impl Vault {
     /// The vault's rule for daily notes, and the caller's settings with that
     /// rule's folder and name format over them. Rules nobody can read must not
     /// keep the user from today's note: the settings alone hold then.
-    fn ruled(
+    pub(crate) fn ruled(
         &self,
         settings: &DailySettings,
     ) -> Result<(Option<DailyRule>, DailySettings), VaultError> {

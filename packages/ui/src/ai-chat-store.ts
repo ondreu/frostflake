@@ -9,7 +9,8 @@ import { attachmentName, prepareAttachments, type Attachment, type ShareItem } f
 import type { Chart } from "./ai-chart-model.ts";
 import { ProviderError, streamChat, type ChatTurn } from "./ai-providers.ts";
 import { readPage, searchHost, searchReady, searchWeb, urlsIn } from "./ai-research.ts";
-import { resultCarriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
+import type { InboxDevice, LastChange } from "./ai-tool-kit.ts";
+import { loadedGroups, resultCarriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
 import { announceWriting, cancelWriting } from "./ai-writing.ts";
 import type { DailySettings, NoteHost } from "./host.ts";
 
@@ -31,7 +32,9 @@ export type Entry =
     /** The preview is an artifact's page, and what its test run still found. */
     page?: boolean; problem?: string;
     /** Written without asking, as the settings say. */
-    auto?: boolean }
+    auto?: boolean;
+    /** A move shown as one line; `noOpen` when there is no file to open. */
+    move?: boolean; noOpen?: boolean }
   | { kind: "share"; id: string; destination: string; items: ShareItem[]; status: ShareStatus; previous?: string;
     /** Sent without asking, as the settings say. */
     auto?: boolean }
@@ -112,6 +115,8 @@ const controllers = new Map<string, AbortController>();
 const live = new Map<string, { change: ProposedChange; resolve?: (decision: ChangeDecision) => void; undo?: () => Promise<void> }>();
 /** Consent questions waiting for the user, by entry id. */
 const shares = new Map<string, (send: boolean) => void>();
+/** Files attached to each chat, as they came: in memory only, for saving into the vault. */
+const attached = new Map<string, { name: string; data: Blob }[]>();
 /** Web searches waiting for the user, by entry id. */
 const searches = new Map<string, (allow: boolean) => void>();
 
@@ -287,6 +292,7 @@ export function deleteChat(id: string) {
   const current = chatState();
   const conversations = current.conversations.filter((conversation) => conversation.id !== id);
   deleted.add(id);
+  attached.delete(id);
   set({ ...current, conversations, currentId: current.currentId === id ? null : current.currentId });
 }
 
@@ -384,6 +390,33 @@ function sharedIn(conversation: Conversation): ShareItem[] {
   return conversation.shared ?? conversation.entries.flatMap((entry) => entry.kind === "share" && entry.status === "sent" && !entry.previous ? entry.items : []);
 }
 
+/** The latest change of a chat that is still written, when this window can take it back. */
+function lastChange(conversationId: string): LastChange | null {
+  const entry = [...conversationOf(conversationId)?.entries ?? []].reverse()
+    .find((item) => item.kind === "change" && item.status === "applied" && !live.get(item.id)?.change.undoes);
+  const item = entry && live.get(entry.id);
+  if (!entry || entry.kind !== "change" || !item?.undo) return null;
+  const { change } = item;
+  return {
+    title: change.title, preview: change.preview, removes: !!change.creates, also: change.also,
+    async takeBack() {
+      const undo = item.undo;
+      if (!undo) throw new Error("That change was already taken back.");
+      item.undo = undefined;
+      try { await undo(); } catch (error) {
+        patchEntry(conversationId, entry.id, { note: (error as Error)?.message ?? String(error), canUndo: false });
+        throw error;
+      }
+      patchEntry(conversationId, entry.id, { status: "undone", canUndo: false });
+      return async () => {
+        const again = await change.apply();
+        item.undo = again ?? undefined;
+        patchEntry(conversationId, entry.id, { status: "applied", canUndo: !!again });
+      };
+    },
+  };
+}
+
 export async function undoChange(entryId: string, changed?: (path: string) => void) {
   const item = live.get(entryId);
   const conversation = withEntry(entryId);
@@ -393,7 +426,7 @@ export async function undoChange(entryId: string, changed?: (path: string) => vo
   try {
     await undo();
     patchEntry(conversation.id, entryId, { status: "undone", canUndo: false });
-    changed?.(item.change.preview.path);
+    for (const path of new Set([item.change.preview.path, ...item.change.also ?? []])) changed?.(path);
     // The model learns about it with the next message.
     update(conversation.id, (current) => ({ ...current, turns: [...current.turns, { role: "user", text: `(I undid: ${item.change.title}.)` }] }));
   } catch (error) {
@@ -409,6 +442,8 @@ export type SendOptions = {
   attachments?: Attachment[];
   /** The Daily view's settings, for a new task without a note. */
   daily?: DailySettings;
+  /** This device's Inbox settings. */
+  inbox?: InboxDevice;
   /** A saved instruction to run; `text` is what the user added to it. */
   skill?: { name: string; instruction: string } | null;
   /** Called after a change was written (or undone). */
@@ -434,6 +469,9 @@ export async function sendMessage(options: SendOptions) {
     set({ ...chatState(vault), conversations: [conversation, ...chatState(vault).conversations], currentId: conversation.id }, true, vault);
   }
   const id = conversation.id;
+  for (const item of attachments) {
+    if (item.kind === "image" && item.original) attached.set(id, [...attached.get(id) ?? [], { name: item.name, data: item.original }]);
+  }
   const userEntry: Entry = { kind: "user", id: newId("u"), text: typed || skill!.name, ...(options.note ? { attached: options.note.path } : {}),
     ...(attachments.length ? { attachments: attachments.map(attachmentName) } : {}), ...(skill ? { skill: skill.name } : {}) };
   update(id, (current) => ({ ...current, updated: Date.now(), entries: [...current.entries, userEntry],
@@ -480,15 +518,16 @@ export async function sendMessage(options: SendOptions) {
   /** What each tool call read, for the consent card. */
   const reads = new Map<string, { label: string; paths: string[] }>();
   const repairs = { used: 0 };
-  const tools = toolSpecs(options.host, config.writeMode, searchReady(config));
-  const system = systemPrompt(config.writeMode, options.today ?? new Date().toISOString().slice(0, 10), tools);
+  // Only the everyday tools and the groups this chat has asked for go with a request.
+  const toolsFor = (history: ChatTurn[]) => toolSpecs(options.host, config.writeMode, searchReady(config), loadedGroups(history));
+  const system = systemPrompt(config.writeMode, options.today ?? new Date().toISOString().slice(0, 10), toolsFor(conversationOf(id)?.turns ?? []));
   let assistantId: string | null = null;
   let answered = false;
   try {
     const turns = (conversationOf(id)?.turns ?? [userTurn]);
     await runAgent({
       turns, signal,
-      step: (history, stepSignal) => streamChat({ config, key, system, turns: history, tools, signal: stepSignal, fetch: options.fetch }),
+      step: (history, stepSignal) => streamChat({ config, key, system, turns: history, tools: toolsFor(history), signal: stepSignal, fetch: options.fetch }),
       maxSteps: 24,
       onText(delta, fresh) {
         if (fresh || !assistantId) {
@@ -519,6 +558,7 @@ export async function sendMessage(options: SendOptions) {
       })), signal),
       runTool: (call) => runTool(call, {
         host: options.host, mode: config.writeMode, changed: options.changed, repairs, daily: options.daily, signal,
+        inbox: options.inbox, lastChange: () => lastChange(id), files: () => attached.get(id) ?? [],
         ...(searchReady(config) ? { web: {
           async search(query) {
             const entryId = newId("w");
@@ -550,12 +590,14 @@ export async function sendMessage(options: SendOptions) {
         },
         approve(change) {
           // Written only when the user presses Apply, unless they chose "Write
-          // at once"; a change that cannot be undone asks in every mode.
+          // at once". Deleting, purging, bulk changes and whatever cannot be
+          // undone ask in every mode.
           const entryId = newId("c");
-          const auto = config.writeMode === "auto" && readAiConfig().writeMode === "auto" && change.reversible && !signal.aborted;
+          const auto = config.writeMode === "auto" && readAiConfig().writeMode === "auto" && change.reversible && !change.ask && !signal.aborted;
           update(id, (current) => ({ ...current, entries: [...current.entries,
             { kind: "change", id: entryId, title: change.title, preview: change.preview, status: "pending", ...(auto ? { auto } : {}),
-              ...(change.page !== undefined && !change.preview.before ? { page: true } : {}), ...(change.problem ? { problem: change.problem } : {}) }] }));
+              ...(change.page !== undefined && !change.preview.before ? { page: true } : {}), ...(change.problem ? { problem: change.problem } : {}),
+              ...(change.move ? { move: true } : {}), ...(change.noOpen ? { noOpen: true } : {}) }] }));
           return new Promise<ChangeDecision>((resolve) => {
             live.set(entryId, { change, resolve });
             if (auto) { void decideChange(entryId, true); return; }
@@ -596,6 +638,7 @@ export function reloadChatStore() {
   live.clear();
   shares.clear();
   searches.clear();
+  attached.clear();
 }
 
 /** For tests: forget everything in memory. */
@@ -607,6 +650,7 @@ export function resetChatStore() {
   older = null;
   active = "";
   states.set("", { conversations: [], currentId: null, running: false });
+  attached.clear();
   live.clear();
   shares.clear();
   searches.clear();

@@ -148,6 +148,12 @@ export function wholeNotePatches(before: string, after: string): Patch[] {
     end -= 1;
     afterEnd -= 1;
   }
+  // Two characters beyond the basic plane can share half of their UTF-16 pair:
+  // a range cutting one in two would count the wrong bytes and break the file.
+  const high = (unit: number) => unit >= 0xd800 && unit <= 0xdbff;
+  const low = (unit: number) => unit >= 0xdc00 && unit <= 0xdfff;
+  if (start > 0 && high(before.charCodeAt(start - 1))) start -= 1;
+  if (end < before.length && low(before.charCodeAt(end))) { end += 1; afterEnd += 1; }
   const byteAt = (text: string, units: number) => encoder.encode(text.slice(0, units)).length;
   return [{
     startByte: byteAt(before, start),

@@ -92,6 +92,17 @@ test("an edit of an artifact changes only its passage and never its saved data",
   assert.match(await runTool(call("replace_in_artifact", { path: "A", find: "const at", replace: "let at" }), { host, mode: "confirm", approve }), /Done/);
 });
 
+test("taking a passage out of an artifact is always asked about", async () => {
+  const { host } = vault({ "A.artifact.html": "<main>one two</main>" });
+  const asked = async (replace: string) => {
+    let ask: boolean | undefined;
+    await runTool(call("replace_in_artifact", { path: "A", find: " two", replace }), { host, mode: "auto", approve: async (proposed) => { ask = proposed.ask; return { applied: false, reason: "declined" }; } });
+    return !!ask;
+  };
+  assert.equal(await asked(""), true);
+  assert.equal(await asked(" three"), false);
+});
+
 test("a test run of the model's own page needs no consent; one of a vault file does", () => {
   const repair = "The test run found problems, so the user has not seen it yet. Correct them and call the tool again with the whole page.\n- x";
   assert.equal(resultCarriesVaultContent("show_artifact", repair), false);
