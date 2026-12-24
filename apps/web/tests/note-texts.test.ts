@@ -71,3 +71,11 @@ test("a file that is not text is left out and not read again", async () => {
   await at.ask();
   assert.deepEqual(at.taken(), []);
 });
+
+test("the files come with the notes of the same look, and only notes are read", async () => {
+  const at = vault({ "b.md": "two", "a.png": "picture", ".hidden/x.md": "no" });
+  const { notes, files } = await at.ask.withFiles();
+  assert.deepEqual(texts(notes), ["b.md=two"]);
+  assert.deepEqual(files.map(({ path, size }) => [path, size]), [["b.md", 3], ["a.png", 7]]);
+  assert.deepEqual(at.taken(), ["b.md"]);
+});

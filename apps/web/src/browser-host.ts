@@ -27,7 +27,7 @@ import { inboxCandidates, pairs, previewCandidates, ruledDaily } from "./vault-r
 import type { NoteStore } from "./storage.ts";
 import { folderMethods } from "./folder-host.ts";
 import { aiFiles } from "./ai-files.ts";
-import { baseViewRow, breather, describeHostError, formatBrowserDetail, isShapedHostError, noteReadFailure } from "./note-open.ts";
+import { baseViewRows, breather, describeHostError, formatBrowserDetail, isShapedHostError, noteReadFailure } from "./note-open.ts";
 import {
   isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
   trashMetaPath, trashMetaText, trashPathFor, type TrashMeta,
@@ -801,13 +801,10 @@ async function notesWithType(store: NoteStore, core: Core, typeName: string, tem
   return out;
 }
 
-async function propertyMismatches(store: NoteStore, core: Core, property: string, kind: string): Promise<string[]> {
+function propertyMismatches(notes: { path: string; source: string }[], core: Core, property: string, kind: string): string[] {
   const out: string[] = [];
-  for (const path of await store.list()) {
-    if (!/\.md$/i.test(path)) continue;
-    const text = await readTextFile(store, path).catch(() => null);
-    if (text === null) continue;
-    const props = core.properties(text) as any;
+  for (const { path, source } of notes) {
+    const props = core.properties(source) as any;
     const value = (props?.properties ?? []).find(([key]: [string, unknown]) => key === property)?.[1];
     if (value === undefined) continue;
     const fits = kind === "text" ? typeof value === "string"
@@ -1069,18 +1066,26 @@ export function browserHost(
     const files: string[] = [];
     const canvases: { path: string; source: string }[] = [];
     const allPaths: string[] = [];
-    for (const path of await store.list()) {
-      if (path.split("/").some((part) => part.startsWith("."))) continue;
-      allPaths.push(path);
-      if (/\.(md)$/i.test(path)) {
+    const visible = (await store.list()).filter((path) => !path.split("/").some((part) => part.startsWith(".")));
+    const texts = visible.filter((path) => /\.md$/i.test(path));
+    // Always the stored bytes, never what is kept in memory: links are rewritten in them.
+    for (let from = 0; from < texts.length; from += 256) {
+      const paths = texts.slice(from, from + 256);
+      const read = store.readMany ? await store.readMany(paths)
+        : await Promise.all(paths.map((path) => store.read(path).catch(() => null)));
+      read.forEach((stored, index) => {
+        if (!stored) return;
         try {
-          const stored = await store.read(path);
           const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
-          notes.push({ path, source, revision: stored.revision });
+          notes.push({ path: paths[index], source, revision: stored.revision });
         } catch {
           // Gone or not UTF-8 since listed: it has no links to rewrite.
         }
-      } else if (/\.canvas$/i.test(path)) {
+      });
+    }
+    for (const path of visible) {
+      allPaths.push(path);
+      if (/\.canvas$/i.test(path)) {
         files.push(path);
         try {
           const stored = await store.read(path);
@@ -1174,12 +1179,11 @@ export function browserHost(
       if (await notebookKind(core, store) !== "objects") return null;
       const link = `[[${path}]]`;
       const folder = await templatesFolder(store);
-      for (const note of await store.list()) {
-        if (!/\.md$/i.test(note) || note.startsWith(`${folder}/`)) continue;
-        const source = await readTextFile(store, note).catch(() => null);
-        if (source === null) continue;
-        const values = new Map(core.properties(source).properties ?? []);
-        if (values.get("type") === "File" && values.get("file") === link) return note;
+      for (const note of await allNotes((at) => !at.startsWith(`${folder}/`))) {
+        // Most notes are no File at all; their properties need no reading.
+        if (!note.source.includes("File")) continue;
+        const values = new Map(core.properties(note.source).properties ?? []);
+        if (values.get("type") === "File" && values.get("file") === link) return note.path;
       }
       return null;
     },
@@ -2826,7 +2830,7 @@ export function browserHost(
       if (kind !== null && !kinds.includes(kind)) {
         throw failed("invalid_type", `${JSON.stringify(kind)} is not a property type`);
       }
-      const mismatches = kind ? await propertyMismatches(store, core, property, kind) : [];
+      const mismatches = kind ? propertyMismatches(await allNotes(), core, property, kind) : [];
       if (dryRun) return { property, kind, mismatches, dry_run: true };
       const current = await store.readBytes(PROPERTY_TYPES_PATH);
       let map: Record<string, string> = {};
@@ -3418,18 +3422,8 @@ export function browserHost(
       // Template files are shapes, not objects: a template must not appear
       // as a card or row in Bases/Objects views on any host.
       const templatesFolder = await host.detectConventions?.({ rulesOnly: true }).then((found) => found.templates_folder ?? "Templates").catch(() => null);
-      const paths = (await store.list()).filter((path) =>
-        !path.split("/").some((part) => part.startsWith(".")) && !isTemplatePath(path, templatesFolder));
-      const notes = [];
-      for (const path of paths) {
-        // Read exact bytes, not a note snapshot: `store.read` requires UTF-8
-        // and would make every view fail as soon as the vault holds a binary
-        // File attachment. Base rows take text only from notes.
-        const bytes = await store.readBytes(path);
-        if (bytes === null) continue;
-        const row = baseViewRow(path, bytes);
-        if (row) notes.push(row);
-      }
+      const vault = await allNotes.withFiles();
+      const notes = baseViewRows(vault.files.filter(({ path }) => !isTemplatePath(path, templatesFolder)), vault.notes);
       let source: string | null = options?.source ?? null;
       if (source === null && base !== null) {
         try {
@@ -3462,17 +3456,8 @@ export function browserHost(
       let text = source;
       if (text === undefined) {
         // The same notes the automatic query evaluates, in the same order.
-        const paths = (await store.list()).filter((stored) =>
-          !stored.split("/").some((part) => part.startsWith(".")) && !/\.base$/i.test(stored));
-        const notes = [];
-        for (const stored of paths) {
-          // Exact bytes: reading an attachment as a note fails, and one
-          // picture in the vault then stopped every automatic view from
-          // being saved.
-          const bytes = await store.readBytes(stored);
-          const row = bytes === null ? null : baseViewRow(stored, bytes);
-          if (row) notes.push(row);
-        }
+        const vault = await allNotes.withFiles();
+        const notes = baseViewRows(vault.files.filter(({ path }) => !/\.base$/i.test(path)), vault.notes);
         const sheets = await loadSheets();
         const request = new TextEncoder().encode(JSON.stringify({ view: view ?? 0, notes }));
         const [status, bytes] = sheets.call("pkm_automatic_base_source", [request]);

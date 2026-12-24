@@ -9,22 +9,17 @@ export const MISSING_NOTE_MESSAGE = "This note was moved or deleted. Refresh the
 export const HOST_UNAVAILABLE_MESSAGE = "A browser file is temporarily unavailable. Refresh the file list and try again.";
 
 /**
- * One row for a base view, from exact stored bytes. A file that is not a note
- * contributes its facts only: it must never be read through the note revision
- * path (which requires UTF-8) or decoded, or a single binary attachment would
- * break every view of the vault.
+ * The rows for a base view, by path: notes with their text, other files with
+ * their facts only, which are never read (one large attachment would hold up
+ * every view of the vault). A note that is not UTF-8 is no note, as on the
+ * desktop host, and has no row.
  */
-export function baseViewRow(path: string, bytes: Uint8Array): {
-  path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string;
-} | null {
-  const row = { path, size: bytes.length, mtime_ms: null, ctime_ms: null, text: "" };
-  if (!/\.md$/i.test(path)) return row;
-  try {
-    // A note with invalid UTF-8 is not a note, as on the desktop host.
-    return { ...row, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) };
-  } catch {
-    return null;
-  }
+export function baseViewRows(files: { path: string; size: number | null }[], notes: { path: string; source: string }[]) {
+  const texts = new Map(notes.map(({ path, source }) => [path, source]));
+  return files.flatMap(({ path, size }) => {
+    const text = /\.md$/i.test(path) ? texts.get(path) : "";
+    return text === undefined ? [] : [{ path, size: size ?? 0, mtime_ms: null, ctime_ms: null, text }];
+  }).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
 /**
