@@ -25,10 +25,10 @@ const table = { path: { type: "string", description: "A note with a Markdown tab
 const column = { description: "A column by its header, or its number from 1" };
 const cells = { description: "The new row: an object by column header, or a list in column order" };
 const TABLE_CHANGE = { type: "object", properties: {
-  op: { type: "string", enum: ["set_cell", "add_row", "delete_row", "move_row", "add_column", "delete_column", "move_column", "sort"] },
+  op: { type: "string", enum: ["set_cell", "add_row", "delete_row", "move_row", "add_column", "delete_column", "move_column", "sort", "to_csv"], description: "to_csv: turn a Markdown table into a CSV block of the note, so that it can hold formulas" },
   row: { type: "number", description: "Rows count from 1 below the header; 0 is the header. add_row: where it goes, the end without one" },
   column, value: text, values: cells, header: text, to: { type: "number", description: "move_row, move_column: the new number" },
-  direction: { type: "string", enum: ["ascending", "descending"] },
+  direction: { type: "string", enum: ["ascending", "descending"] }, keep_last: { type: "number", description: "sort: how many rows at the end stay there, such as a total" },
 }, required: ["op"] };
 const FILTERS = { type: "array", items: text, description: "Conditions that must all hold, in the Obsidian Bases language, e.g. file.hasTag(\"book\"), file.inFolder(\"Projects\"), status == \"open\"" };
 const LAYOUT = { type: "string", enum: ["table", "cards", "list", "gallery", "board", "calendar", "timeline"] };
@@ -48,8 +48,8 @@ export const MORE_TOOLS: MoreTool[] = [
   write("history", (host) => host.deleteForever, "delete_forever", `Delete a file in the Trash for good. This cannot be undone. ${ASKS}`,
     { name: { type: "string", description: "Its id, path or name from list_trash" } }, ["name"]),
   // Tables and sheets
-  read("data", () => true, "read_table", "The header and numbered rows of a Markdown table in a note, or of a CSV sheet.", table, ["path"]),
-  write("data", () => true, "edit_table", `Change a Markdown table or a CSV sheet. The changes apply in order, all or none; row numbers are those of the step before. Read it first. ${CARD}`,
+  read("data", () => true, "read_table", "The header and numbered rows of a Markdown table or a CSV sheet. A formula cell comes with its formula and its present value.", table, ["path"]),
+  write("data", () => true, "edit_table", `Change a Markdown table or a CSV sheet. The changes apply in order, all or none; row numbers are those of the step before. Read it first. In CSV a value that starts with = is a formula (load_tools explains them); the answer gives every formula's new value. ${CARD}`,
     { ...table, changes: { type: "array", items: TABLE_CHANGE } }, ["path", "changes"]),
   // Bases
   read("data", () => true, "query_base", "The rows a base (a saved view of notes, .base) shows, or notes matched by conditions. Without path or filters: all notes.",
@@ -119,7 +119,7 @@ export const GROUPS: Record<GroupName, { about: string; tools: string[] }> = {
   find: { about: "links between notes, tags, files by kind, notes changed per day", tools: ["note_links", "list_tags", "notes_with_tag", "count_notes_by_day", "list_files"] },
   tasks: { about: "list, add, edit and complete tasks; task to note; move done tasks to a note", tools: ["list_tasks", "query_tasks", "add_task", "edit_task", "complete_task", "convert_task_to_note", "move_done_tasks"] },
   history: { about: "earlier versions and restoring them; Trash, restore, delete for good", tools: ["list_versions", "read_version", "restore_version", "trash_file", "list_trash", "restore_from_trash", "delete_forever"] },
-  tables: { about: "read and change Markdown tables and CSV sheets (budgets, lists of figures)", tools: ["read_table", "edit_table"] },
+  tables: { about: "read and change Markdown tables and CSV sheets; formulas in CSV (budgets, sums, lists of figures)", tools: ["read_table", "edit_table"] },
   bases: { about: "query, create and change bases (saved views of notes)", tools: ["query_base", "create_base", "change_base"] },
   comments: { about: "read, add, change and remove comments", tools: ["list_comments", "add_comment", "edit_comment", "remove_comment"] },
   daily: { about: "today's daily note; capture to the Inbox and sort it", tools: ["read_daily_note", "create_daily_note", "capture_to_inbox", "list_inbox", "process_inbox"] },

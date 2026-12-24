@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { closeFormula, followMove, FORMULA_FUNCTIONS, functionHint, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "../src/grid-formula.ts";
+import { FORMULA_FUNCTIONS } from "../src/formula-functions.ts";
+import { closeFormula, followMove, functionHint, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "../src/grid-formula.ts";
 
 test("a copied formula shifts its references, and only them", () => {
   assert.equal(shiftFormula("=A1+B2*2", 1, 1), "=B2+C3*2");
@@ -71,10 +72,11 @@ test("functions are suggested by their first letters, with their arguments", () 
   assert.equal(functionHint("=ROUND(SUM(A1,", 14)?.name, "SUM");
   assert.equal(functionHint("=IF(A1=1,2,3)", 13), null);
   assert.equal(functionHint("=(1", 3), null);
+  assert.equal(functionHint("=AVG(A1", 7)?.name, "AVERAGE", "another name of the same function");
 });
 
 test("every function the engine knows is suggested, and no other", () => {
-  const engine = readFileSync(new URL("../../../crates/pkm-formula/src/eval.rs", import.meta.url), "utf8");
+  const engine = readFileSync(new URL("../../../crates/pkm-formula/src/functions.rs", import.meta.url), "utf8");
   for (const { name } of FORMULA_FUNCTIONS) assert.match(engine, new RegExp(`"${name}"`), name);
 });
 

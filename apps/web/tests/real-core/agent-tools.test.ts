@@ -143,6 +143,38 @@ test("tables: Markdown and CSV are read and changed, and every other byte stays"
   await a.refused("edit_table", { path: "Budget", changes: [{ op: "add_row", values: { item: "x" } }, { op: "explode" }] }, /no table change “explode”/);
 });
 
+test("CSV formulas: the model learns them, reads their values, and gets the new values with every change", async () => {
+  const a = await agent({ ...FILES, "Costs.csv": "Item,Qty,Price,Total\r\n\"Tea, green\",2,3.5,=[@Qty]*[@Price]\r\nMilk,4,1,\r\nAll,,,=SUM(D2:D3)\r\n" });
+  assert.match(await a.run("load_tools", { groups: ["tables"] }), /A Markdown table never holds one[\s\S]*LOOKUP\(value, search, result\)/);
+  assert.match(await a.run("read_table", { path: "Costs" }), /"formula":"=\[@Qty\]\*\[@Price\]","value":"7"/);
+
+  const added = await a.wrote("edit_table", { path: "Costs", changes: [{ op: "set_cell", row: 2, column: "Total", value: "=[@Qty]*[@Price]" }] });
+  assert.match(added.result, /row 2 Total \(D3\) =\[@Qty\]\*\[@Price\] is 4; row 3 Total \(D4\) =SUM\(D2:D3\) is 11/);
+  assert.equal(await a.text("Costs.csv"), "Item,Qty,Price,Total\r\n\"Tea, green\",2,3.5,=[@Qty]*[@Price]\r\nMilk,4,1,=[@Qty]*[@Price]\r\nAll,,,=SUM(D2:D3)\r\n");
+
+  // An error comes first, with what it means.
+  assert.match((await a.wrote("edit_table", { path: "Costs", changes: [{ op: "set_cell", row: 1, column: "Price", value: "a lot" }] })).result,
+    /formulas show an error; correct them\. Formulas now: row 1 Total \(D2\).*#VALUE! \(.+\)/);
+
+  // The total stays last when asked.
+  await a.wrote("edit_table", { path: "Costs", changes: [{ op: "set_cell", row: 1, column: "Price", value: "0.5" }, { op: "sort", column: "Total", direction: "descending", keep_last: 1 }] });
+  assert.match(await a.text("Costs.csv"), /Total\r\nMilk,[^\n]*\n"Tea, green",[^\n]*\nAll,,,=SUM\(D2:D3\)\r\n$/);
+
+  await a.refused("edit_table", { path: "Costs", changes: [{ op: "set_cell", row: 1, column: "Total", value: "=VLOOKUP(A2,A2:C4,3)" }] },
+    /There is no function VLOOKUP\. The closest are LOOKUP\(value, search, result\).*All functions: SUM/);
+  await a.refused("edit_table", { path: "Plan", changes: [{ op: "add_column", header: "tax", values: ["=B2*0.2"] }] }, /A Markdown table holds no formulas.*to_csv/);
+});
+
+test("a Markdown table becomes a CSV block, where a formula works", async () => {
+  const a = await agent();
+  const done = await a.wrote("edit_table", { path: "Plan", changes: [{ op: "to_csv" }, { op: "add_row", values: ["all", "=SUM(B2:B3)"] }] });
+  assert.match(done.result, /=SUM\(B2:B3\) is 150/);
+  const [head, tail] = PLAN.split(/\| item[\s\S]*\| 50 \|\n/);
+  const plan = await a.text("Plan.md");
+  assert.ok(plan.startsWith(head) && plan.endsWith(tail), "the rest of the note is byte for byte");
+  assert.match(plan, /```csv\nitem,cost\nrent,100\nfood,50\nall,=SUM\(B2:B3\)\n```/);
+});
+
 test("bases are queried, created and changed", async () => {
   const a = await agent();
   assert.match(await a.run("query_base", { path: "Books" }), /"total":\d+.*"path":"Plan\.md"/);

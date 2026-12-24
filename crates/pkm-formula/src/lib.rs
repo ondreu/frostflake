@@ -7,6 +7,7 @@
 
 pub mod ast;
 mod eval;
+pub mod functions;
 pub mod number;
 pub mod parser;
 pub mod rewrite;

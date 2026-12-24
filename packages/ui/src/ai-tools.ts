@@ -433,9 +433,11 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
     }
     if (call.name === "load_tools") {
       const offered = new Set(allowed(host, context.mode, !!context.web).map((tool) => tool.name));
-      const got = askedGroups(args).flatMap((group) => GROUPS[group].tools.filter((name) => offered.has(name)));
+      const groups = askedGroups(args);
+      const got = groups.flatMap((group) => GROUPS[group].tools.filter((name) => offered.has(name)));
       needs(got.length, `Name one or more of these groups: ${Object.keys(GROUPS).join(", ")}.`);
-      return `Loaded: ${got.join(", ")}. Call them now.`;
+      const { helpFor } = await import("./ai-help.ts");
+      return [`Loaded: ${got.join(", ")}. Call them now.`, ...helpFor(groups)].join("\n\n");
     }
     const area = areaOf(call.name);
     if (area) {

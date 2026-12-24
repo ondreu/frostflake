@@ -6,9 +6,11 @@ import { fileColumn } from "./base-model.ts";
 import { composeBase } from "./base-write.ts";
 import { planCsv, readRows } from "./cell-write.ts";
 import { csvFences } from "./csv-fence.ts";
+import { FORMULA_ERRORS } from "./formula-functions.ts";
+import { columnName } from "./grid.ts";
 import { applyPatches } from "./history.ts";
-import type { BaseFilter, BaseResult, BaseViewEdit, Comment, MermaidOperation, NoteHost, Snapshot, TableEdit } from "./host.ts";
-import { sliceBytes, type Unit } from "./units.ts";
+import type { BaseFilter, BaseResult, BaseViewEdit, Comment, CsvBlockEdit, MermaidOperation, NoteHost, Snapshot, TableEdit } from "./host.ts";
+import { applyPatch, sliceBytes, type Unit } from "./units.ts";
 
 const LIMIT = 40_000;
 const cut = (value: string) => value.length > LIMIT ? `${value.slice(0, LIMIT)}\n[…cut: it is longer]` : value;
@@ -92,46 +94,91 @@ function tableEdit(rows: string[][], change: Record<string, unknown>): TableEdit
     }
     case "delete_column": return { op: "delete_column", column: columnNumber(rows, change.column) };
     case "move_column": return { op: "move_column", from: columnNumber(rows, change.column), to: columnNumber(rows, change.to, "column number") };
-    case "sort": return { op: "sort", column: columnNumber(rows, change.column), direction: change.direction === "descending" ? "descending" : "ascending" };
+    case "sort": return { op: "sort", column: columnNumber(rows, change.column), direction: change.direction === "descending" ? "descending" : "ascending",
+      keep_last: change.keep_last === undefined ? 0 : rowNumber(change.keep_last, 0, body) };
   }
-  throw new Error(`There is no table change “${str(change.op)}”.`);
+  throw new Error(`There is no table change “${str(change.op)}”. The changes are set_cell, add_row, delete_row, move_row, add_column, delete_column, move_column, sort and to_csv.`);
 }
 
-/** What the sheet's cells show, so that sorting goes by a formula's value as in the grid. */
-async function computedRows(host: NoteHost, source: string, blockIndex: number | undefined, rows: string[][]): Promise<string[][]> {
+/** The present value of each formula cell of a sheet; null where a cell is plain. */
+async function formulaValues(host: NoteHost, source: string, blockIndex: number | undefined): Promise<(string | null)[][]> {
   const computed = await core(blockIndex === undefined ? host.sheetFormulas(source) : host.csvBlock(source, blockIndex));
-  if (!("values" in computed)) return rows;
-  return rows.map((row, r) => row.map((raw, c) => computed.values[r]?.[c] ?? raw));
+  return "values" in computed ? computed.values : [];
+}
+
+const isError = (value: string) => Object.hasOwn(FORMULA_ERRORS, value);
+/** What an error means there; other tables of a note are only read together in the workbook view. */
+const errorSaid = (formula: string, value: string) => formula.includes("!") ? "it reads another table of the note, which only the app's workbook view works out" : FORMULA_ERRORS[value];
+
+/** How many formula cells an answer names; the rest are counted. */
+const VALUES_TOLD = 60;
+
+/** The formulas of a sheet as they work out now, errors first, for the answer to a change. */
+async function valuesNow(host: NoteHost, source: string, blockIndex: number | undefined): Promise<string> {
+  const rows = await rowsOf(host, { source } as Snapshot, { kind: "csv", at: 0, blockIndex });
+  const values = await formulaValues(host, source, blockIndex);
+  const cells = values.flatMap((row, r) => row.flatMap((value, c) => value === null ? [] : [{ row: r, name: rows[0]?.[c] || columnName(c), at: `${columnName(c)}${r + 1}`, formula: rows[r]?.[c] ?? "", value }]));
+  if (!cells.length) return "";
+  const wrong = cells.filter((cell) => isError(cell.value));
+  const told = [...wrong, ...cells.filter((cell) => !isError(cell.value))].slice(0, VALUES_TOLD);
+  return `${wrong.length ? `${wrong.length} of ${cells.length} formulas show an error; correct them. ` : ""}Formulas now: ${told.map((cell) =>
+    `row ${cell.row} ${cell.name} (${cell.at}) ${cell.formula} is ${cell.value || "empty"}${isError(cell.value) ? ` (${errorSaid(cell.formula, cell.value)})` : ""}`).join("; ")}${
+    cells.length > told.length ? `; and ${cells.length - told.length} more, see read_table` : ""}.`;
+}
+
+/** Refuses a formula that cannot work, with what to write instead, before anything is proposed. */
+async function checkFormulas(host: NoteHost, kind: Table["kind"], edit: TableEdit) {
+  const texts = edit.op === "set_cell" ? edit.row > 0 ? [edit.value] : [] : edit.op === "insert_row" || edit.op === "insert_column" ? edit.values ?? [] : [];
+  for (const text of texts) {
+    if (!text.startsWith("=")) continue;
+    needs(kind === "csv", `A Markdown table holds no formulas: ${text} would stay plain text. Turn the table into a CSV block first with the change {"op":"to_csv"}, or write the worked-out value.`);
+    const wrong = await host.checkCell?.(text);
+    needs(!wrong, wrong ?? "");
+  }
 }
 
 async function editTable(host: NoteHost, args: Record<string, unknown>): Promise<ProposedChange> {
   const { path, note, index, tables } = await tableNamed(host, args);
   const changes = list(args.changes).map(record);
   needs(changes.length, "Nothing to change.");
-  let source = note.source;
+  let source = note.source, kind = tables[index].kind;
   for (const change of changes) {
     const now = { ...note, source };
     const table = (await tablesIn(host, path, source))[index];
-    needs(table && table.kind === tables[index].kind, "The table is gone after the earlier changes.");
+    needs(table, "The table is gone after the earlier changes.");
+    if (change.op === "to_csv") {
+      needs(table.kind === "markdown", "This table is CSV already; formulas work in it.");
+      const patch = await core(host.tableToCsvBlock(source, table.unit.start, table.unit.end, "csv"));
+      if (patch) source = applyPatch(source, 0, patch);
+      kind = "csv";
+      continue;
+    }
+    needs(table.kind === kind, "The table is gone after the earlier changes.");
     const rows = await rowsOf(host, now, table);
     const edit = tableEdit(rows, change) as TableEdit;
+    await checkFormulas(host, table.kind, edit);
     if (table.kind === "markdown") {
       const patch = await core(host.planTableEdit(source, { start: table.unit.start, end: table.unit.end }, edit));
       if (patch) source = applyPatches(source, [patch]);
       continue;
     }
+    const csv: CsvBlockEdit | null = edit.op === "sort" ? { op: "sort", column: edit.column, descending: edit.direction === "descending", keep_last: edit.keep_last }
+      : edit.op === "insert_column" ? { op: "insert_column", column: edit.column, header: edit.header ?? "", values: edit.values ?? [] } : null;
+    if (csv) {
+      const patch = await core(host.planCsvBlockEdit(source, table.blockIndex, csv));
+      if (patch) source = applyPatch(source, 0, patch);
+      continue;
+    }
     const place = { note: now, blockIndex: table.blockIndex };
-    if (edit.op === "set_cell") source = await core(planCsv(host, place, { cells: [{ at: { row: edit.row, column: edit.column }, value: edit.value }] }));
-    else if (edit.op === "insert_column") {
-      // A sheet's new column comes empty; its header and cells follow.
-      source = await core(planCsv(host, place, { edit: { op: "insert_column", column: edit.column } }));
-      const cells = [edit.header ?? "", ...edit.values ?? []].flatMap((value, row) => value ? [{ at: { row, column: edit.column }, value }] : []);
-      if (cells.length) source = await core(planCsv(host, { note: { ...note, source }, blockIndex: table.blockIndex }, { cells }));
-    } else source = await core(planCsv(host, place, { edit, shown: edit.op === "sort" ? await computedRows(host, source, table.blockIndex, rows) : undefined }));
+    source = await core(planCsv(host, place, edit.op === "set_cell" ? { cells: [{ at: { row: edit.row, column: edit.column }, value: edit.value }] } : { edit }));
   }
   needs(source !== note.source, "Nothing would change.");
   const change = rewriteChange(host, [{ path, revision: note.revision, before: note.source, after: source }], `Edit the table in ${path}`,
     { path, ...changedLines(note.source, source) });
+  const table = (await tablesIn(host, path, source))[index];
+  // The values go back with the answer, so there is nothing left to recalculate or to read again.
+  const said = table?.kind === "csv" ? await valuesNow(host, source, table.blockIndex) : "";
+  if (said) change.said = () => said;
   return changes.some((item) => item.op === "delete_row" || item.op === "delete_column") ? { ...change, ask: true } : change;
 }
 
@@ -255,10 +302,16 @@ export const read: AreaModule["read"] = async (call, { host, report }: AreaConte
   switch (call.name) {
     case "read_table": {
       const { path, note, index, tables } = await tableNamed(host, args);
-      const rows = await rowsOf(host, note, tables[index]);
+      const table = tables[index];
+      const rows = await rowsOf(host, note, table);
+      const values = table.kind === "csv" ? await formulaValues(host, note.source, table.blockIndex) : [];
       report?.({ kind: "read", label: "Read a table of", paths: [path] });
-      return cut(JSON.stringify({ path, table: index + 1, of: tables.length, header: rows[0] ?? [],
-        rows: rows.slice(1).map((cells, at) => ({ row: at + 1, cells })) }));
+      return cut(JSON.stringify({ path, table: index + 1, of: tables.length, kind: table.kind, header: rows[0] ?? [],
+        ...(table.kind === "csv" ? { note: "In a formula the header is row 1, so row 1 here is row 2 there." } : {}),
+        rows: rows.slice(1).map((cells, at) => ({ row: at + 1, cells: cells.map((cell, c) => {
+          const value = values[at + 1]?.[c];
+          return value == null ? cell : { formula: cell, value, ...(isError(value) ? { problem: errorSaid(cell, value) } : {}) };
+        }) })) }));
     }
     case "query_base": {
       const limit = Math.min(Math.max(1, Math.floor(Number(args.limit) || 50)), 200);

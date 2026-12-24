@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod audit_tests;
 mod errors;
+mod help;
 mod http;
 mod mesh;
 
@@ -1718,7 +1719,7 @@ struct RemoveComment {
     reason: Option<String>,
 }
 
-/// One cell or row edit of a CSV/TSV block, as MCP sends it.
+/// One edit of a CSV/TSV block or sheet, as MCP sends it.
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum CsvEditOp {
@@ -1734,6 +1735,77 @@ enum CsvEditOp {
     DeleteRow {
         row: usize,
     },
+    MoveRow {
+        from: usize,
+        to: usize,
+    },
+    /// The new column's name and its cells from row 1 down.
+    InsertColumn {
+        column: usize,
+        #[serde(default)]
+        header: String,
+        #[serde(default)]
+        values: Vec<String>,
+    },
+    DeleteColumn {
+        column: usize,
+    },
+    MoveColumn {
+        from: usize,
+        to: usize,
+    },
+    /// By what the column shows, a formula by its value; empty cells last.
+    Sort {
+        column: usize,
+        #[serde(default)]
+        direction: pkm_core::table::SortDirection,
+        /// How many rows at the end stay where they are, such as a total.
+        #[serde(default)]
+        keep_last: usize,
+    },
+}
+
+impl CsvEditOp {
+    /// Refuses a formula that cannot work before anything is planned. Row 0
+    /// holds names, where `=` is plain text.
+    fn check_formulas(&self) -> Result<(), VaultError> {
+        let cells: Vec<&String> = match self {
+            Self::SetCell { row, value, .. } if *row > 0 => vec![value],
+            Self::InsertRow { row, values } if *row > 0 => values.iter().collect(),
+            Self::InsertColumn { values, .. } => values.iter().collect(),
+            _ => Vec::new(),
+        };
+        cells.into_iter().try_for_each(|value| check_formula(value))
+    }
+}
+
+fn check_formula(value: &str) -> Result<(), VaultError> {
+    pkm_core::sheet::check_cell(value).map_err(|problem| refused_as("invalid_formula", problem))
+}
+
+/// How many formula cells an answer carries; the rest are counted.
+const FORMULAS_TOLD: usize = 100;
+
+/// Adds every formula cell of `text` with its present value, so that a client
+/// never has to work one out or ask for a recalculation.
+fn tell_formulas(answer: &mut Value, text: &str, delimiter: Option<char>) {
+    let Ok(mut cells) = pkm_core::sheet::shown_formulas(text, delimiter) else {
+        return;
+    };
+    if cells.is_empty() {
+        return;
+    }
+    let errors = cells.iter().filter(|cell| cell.problem.is_some()).count();
+    if cells.len() > FORMULAS_TOLD {
+        answer["formulas_total"] = json!(cells.len());
+        // Errors are told before the values that are fine.
+        cells.sort_by_key(|cell| cell.problem.is_none());
+        cells.truncate(FORMULAS_TOLD);
+    }
+    if errors > 0 {
+        answer["formula_errors"] = json!(errors);
+    }
+    answer["formulas"] = json!(cells);
 }
 
 impl From<CsvEditOp> for pkm_core::csv_block::CsvBlockEdit {
@@ -1742,6 +1814,27 @@ impl From<CsvEditOp> for pkm_core::csv_block::CsvBlockEdit {
             CsvEditOp::SetCell { row, column, value } => Self::SetCell { row, column, value },
             CsvEditOp::InsertRow { row, values } => Self::InsertRow { row, values },
             CsvEditOp::DeleteRow { row } => Self::DeleteRow { row },
+            CsvEditOp::MoveRow { from, to } => Self::MoveRow { from, to },
+            CsvEditOp::InsertColumn {
+                column,
+                header,
+                values,
+            } => Self::InsertColumn {
+                column,
+                header,
+                values,
+            },
+            CsvEditOp::DeleteColumn { column } => Self::DeleteColumn { column },
+            CsvEditOp::MoveColumn { from, to } => Self::MoveColumn { from, to },
+            CsvEditOp::Sort {
+                column,
+                direction,
+                keep_last,
+            } => Self::Sort {
+                column,
+                keep_last,
+                descending: direction == pkm_core::table::SortDirection::Descending,
+            },
         }
     }
 }
@@ -1755,14 +1848,19 @@ struct ReadCsvBlock {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct Help {
+    topic: help::Topic,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct EditCsvBlock {
-    /// Path to a Markdown note relative to the vault root.
+    /// Path to a Markdown note or a .csv file relative to the vault root.
     path: String,
-    /// Revision returned by read_note for this note.
+    /// Revision returned by read_note or read_sheet for this file.
     expected_revision: String,
-    /// The block's index in the note, from 0.
-    index: usize,
-    /// The cell or row edit to plan inside the fence.
+    /// The block's index in the note, from 0; leave it out for a .csv file.
+    index: Option<usize>,
+    /// The edit; rows count from 0 (the header), columns from 0.
     edit: CsvEditOp,
     /// Report the byte patch and write nothing (works without --allow-write).
     dry_run: Option<bool>,
@@ -1839,10 +1937,14 @@ fn write_csv_patch(
         &patch.replacement,
         reason,
     )?;
-    Ok(Ok(json!({
+    let mut value = json!({
         "path": path, "dry_run": false, "changed": true, "patch": field,
         "revision": receipt.note.revision().to_string(),
-    })))
+    });
+    if let Some(id) = receipt.recovery_id {
+        value["recovery_id"] = json!(id);
+    }
+    Ok(Ok(value))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1869,7 +1971,7 @@ struct SetCell {
     row: usize,
     /// Column from 0; a column past the end of a row extends that row.
     column: usize,
-    /// The new value, as plain text: quoting is added as needed.
+    /// The new text, or a formula after `=`; quoting is added as needed.
     value: String,
     /// Why you make this change, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
@@ -2096,6 +2198,9 @@ enum EditTableOp {
         /// "ascending" (default) or "descending".
         #[serde(default)]
         direction: pkm_core::table::SortDirection,
+        /// How many rows at the end stay where they are, such as a total.
+        #[serde(default)]
+        keep_last: usize,
     },
     /// Copy the cell at (`from_row`, `column`) into every body row
     /// down to `to_row` (1-based): its value part and its trailing
@@ -2152,7 +2257,15 @@ impl From<EditTableOp> for pkm_core::table::TableEdit {
             },
             EditTableOp::DeleteColumn { column } => Self::DeleteColumn { column },
             EditTableOp::MoveColumn { from, to } => Self::MoveColumn { from, to },
-            EditTableOp::Sort { column, direction } => Self::Sort { column, direction },
+            EditTableOp::Sort {
+                column,
+                direction,
+                keep_last,
+            } => Self::Sort {
+                column,
+                direction,
+                keep_last,
+            },
             EditTableOp::FillDown {
                 column,
                 from_row,
@@ -6760,7 +6873,20 @@ impl Server {
     }
 
     #[tool(
-        description = "Read one `csv`/`tsv` code block in a Markdown note: its grid (cell text), computed display values (formula values are never written), byte range, delimiter and info string. Choose the block by index from 0 in order of appearance. Read-only; works without --allow-write.",
+        description = "What to know before a job, by topic: formulas (functions and syntax of CSV formulas). Read the topic before the first change of its kind.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn help(&self, params: Parameters<Help>) -> CallToolResult {
+        let text = help::text(params.0.topic);
+        CallToolResult::success(vec![rmcp::model::ContentBlock::text(text)])
+    }
+
+    #[tool(
+        description = "Read one `csv`/`tsv` code block of a Markdown note, chosen by index from 0: grid (cell text), values (what formula cells show), formulas (each formula cell with its value and, for an error, what to do), byte range, delimiter and the note's revision. help with topic formulas says what a formula may contain.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -6777,7 +6903,15 @@ impl Server {
             let note = vault.read_note(&input.path)?;
             pkm_core::csv_block::csv_block_json(note.source(), input.index)
                 .map_err(csv_block_refusal)
-                .map(|json| serde_json::from_str::<serde_json::Value>(&json).unwrap_or_default())
+                .map(|json| {
+                    let mut value: Value = serde_json::from_str(&json).unwrap_or_default();
+                    value["revision"] = json!(note.revision().to_string());
+                    if let Ok(block) = pkm_core::csv_block::at(note.source(), input.index) {
+                        let body = &note.source()[block.body.clone()];
+                        tell_formulas(&mut value, body, Some(block.delimiter));
+                    }
+                    value
+                })
         })
         .await
         .map_err(|_| ErrorData::internal_error("CSV block read task failed", None))?;
@@ -6785,7 +6919,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit one cell or row of a `csv`/`tsv` block in a Markdown note with a byte patch inside the fence: set_cell (row, column, value; row 0 is the header), insert_row (row and values), or delete_row (row). A value starting with `=` is stored as a formula; computed values are shown by read_csv_block and never written. dry_run returns the patch without writing and works without --allow-write; a write needs it. A stale expected_revision returns a conflict.",
+        description = "Change a `csv`/`tsv` block of a note (give index), or a .csv file (no index): set_cell, insert_row, delete_row, move_row, insert_column, delete_column, move_column or sort. Rows and columns count from 0 and row 0 is the header, so row 1 here is row 2 in a formula. A value starting with = is a formula: call help with topic formulas before the first one; an unknown function is refused with the closest known ones. References in other formulas follow moved cells. The answer has the present value of every formula cell and any errors, so nothing needs recalculating. dry_run plans without writing.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -6809,15 +6943,53 @@ impl Server {
                 json!({"error": "invalid_revision"}),
             ));
         };
-        let edit: pkm_core::csv_block::CsvBlockEdit = input.edit.into();
         let vault = Arc::clone(&self.vault);
         let path = input.path;
         let reason = input.reason;
         let outcome = tokio::task::spawn_blocking(move || {
+            input.edit.check_formulas()?;
+            let edit: pkm_core::csv_block::CsvBlockEdit = input.edit.into();
             let note = vault.read_note(&path)?;
-            let patch = pkm_core::csv_block::edit(note.source(), input.index, &edit)
-                .map_err(csv_block_refusal)?;
-            write_csv_patch(&vault, &path, revision, patch, dry_run, reason.as_deref())
+            let source = note.source();
+            let is_sheet = pkm_vault_fs::is_sheet_path(&path);
+            let patch = match input.index {
+                None if is_sheet => pkm_core::csv_block::edit_text(source, None, &edit)
+                    .map_err(|error| VaultError::InvalidSheet(error.to_string()))?,
+                None => {
+                    return Err(refused_as(
+                        "invalid_request",
+                        "Give index, the block's number in the note from 0. Only a .csv file goes without one.",
+                    ));
+                }
+                Some(index) => {
+                    pkm_core::csv_block::edit(source, index, &edit).map_err(csv_block_refusal)?
+                }
+            };
+            let next = patch.as_ref().map_or_else(
+                || source.to_owned(),
+                |patch| {
+                    let mut next = source.to_owned();
+                    next.replace_range(patch.start..patch.end, &patch.replacement);
+                    next
+                },
+            );
+            let written =
+                write_csv_patch(&vault, &path, revision, patch, dry_run, reason.as_deref())?;
+            Ok(written.map(|mut value| {
+                match input.index {
+                    None => tell_formulas(&mut value, &next, None),
+                    Some(index) => {
+                        if let Ok(block) = pkm_core::csv_block::at(&next, index) {
+                            tell_formulas(
+                                &mut value,
+                                &next[block.body.clone()],
+                                Some(block.delimiter),
+                            );
+                        }
+                    }
+                }
+                value
+            }))
         })
         .await
         .map_err(|_| ErrorData::internal_error("CSV block edit task failed", None))?;
@@ -7009,7 +7181,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read a .csv sheet as rows of cells (text values, unquoted), a page at a time: start_row and row_limit (100 by default, at most 500), start_column and column_limit (50 by default, at most 200). Returns the revision for set_cell, the delimiter, total_rows and total_columns of the whole sheet, rows, next_row when more rows follow, and more_columns when rows have cells past this page. A file that does not parse as CSV returns invalid_sheet.",
+        description = "Read a .csv sheet a page at a time: start_row and row_limit (100 by default, at most 500), start_column and column_limit (50 by default, at most 200). Returns the revision, delimiter, total_rows and total_columns, rows of cell text (a formula as written), formulas (each formula cell with its value and, for an error, what to do), next_row when more rows follow, and more_columns when rows go on past this page. Change it with set_cell or edit_csv_block.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_sheet(
@@ -7018,13 +7190,23 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            vault.read_sheet(
-                &input.path,
-                input.start_row.unwrap_or(0),
-                input.row_limit.unwrap_or(100).clamp(1, 500),
-                input.start_column.unwrap_or(0),
-                input.column_limit.unwrap_or(50).clamp(1, 200),
-            )
+            vault
+                .read_sheet(
+                    &input.path,
+                    input.start_row.unwrap_or(0),
+                    input.row_limit.unwrap_or(100).clamp(1, 500),
+                    input.start_column.unwrap_or(0),
+                    input.column_limit.unwrap_or(50).clamp(1, 200),
+                )
+                .and_then(|page| {
+                    let note = vault.read_note(&input.path)?;
+                    let mut value = serde_json::to_value(&page).unwrap_or_default();
+                    // Values belong to the page's revision only.
+                    if note.revision().to_string() == page.revision {
+                        tell_formulas(&mut value, note.source(), None);
+                    }
+                    Ok(value)
+                })
         })
         .await
         .map_err(|_| ErrorData::internal_error("Sheet read task failed", None))?;
@@ -7032,7 +7214,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Set one cell of a .csv sheet in the test vault: row and column from 0 (row 0 is the header). The value is plain text, quoted as needed; a short row is extended and a row past the end adds rows; every other byte stays. A stale revision returns a conflict with the current revision: read_sheet again. Returns the new revision, old_value, and changed (false when the cell already had the value and nothing was written).",
+        description = "Set one cell of a .csv sheet: row and column from 0 (row 0 is the header). A value starting with = is a formula (help, topic formulas); anything else is plain text, quoted as needed. A short row is extended and a row past the end adds rows; every other byte stays. Rows, columns and sorting: edit_csv_block. Returns the new revision, old_value, changed, and the present value of every formula cell. A stale revision returns a conflict: read_sheet again.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -7050,6 +7232,9 @@ impl Server {
         };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
+            if input.row > 0 {
+                check_formula(&input.value)?;
+            }
             vault
                 .set_cell(
                     &input.path,
@@ -7067,6 +7252,11 @@ impl Server {
                         value["search_index"] = serde_json::to_value(status).unwrap_or_default();
                     }
                     value["path"] = json!(input.path);
+                    if let Ok(note) = vault.read_note(&input.path)
+                        && note.revision().to_string() == receipt.revision
+                    {
+                        tell_formulas(&mut value, note.source(), None);
+                    }
                     value
                 })
         })
@@ -14447,6 +14637,85 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn csv_formulas_are_answered_with_their_values_and_checked_before_a_write() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Budget.csv");
+        let sheet =
+            "Item,Qty,Price,Total\r\n\"Tea, green\",2,3.5,=[@Qty]*[@Price]\r\nMilk,4,1,\r\n";
+        fs_write(&path, sheet);
+        let server = server(root.path(), true);
+        fn params<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Parameters<T> {
+            Parameters(serde_json::from_value(value).unwrap())
+        }
+        let read = server
+            .read_sheet(params(json!({ "path": "Budget.csv" })))
+            .await
+            .unwrap();
+        let read = read.structured_content.unwrap();
+        assert_eq!(read["formulas"][0]["cell"], "D2", "{read}");
+        assert_eq!(read["formulas"][0]["value"], "7", "{read}");
+
+        // A function that does not exist writes nothing and names the nearest.
+        let revision = read["revision"].as_str().unwrap().to_owned();
+        let refused = server
+            .edit_csv_block(params(json!({
+                "path": "Budget.csv", "expected_revision": revision,
+                "edit": { "op": "set_cell", "row": 2, "column": 3, "value": "=VLOOKUP(A2,A2:C3,3)" },
+            })))
+            .await
+            .unwrap();
+        let refused = refused.structured_content.unwrap();
+        assert_eq!(refused["error"], "invalid_formula", "{refused}");
+        let said = refused["message"].as_str().unwrap();
+        assert!(
+            said.contains("no function VLOOKUP") && said.contains("LOOKUP(value"),
+            "{said}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), sheet);
+
+        let written = server
+            .edit_csv_block(params(json!({
+                "path": "Budget.csv", "expected_revision": revision,
+                "edit": { "op": "set_cell", "row": 2, "column": 3, "value": "=[@Qty]/0" },
+            })))
+            .await
+            .unwrap();
+        let written = written.structured_content.unwrap();
+        assert_eq!(written["formula_errors"], 1, "{written}");
+        assert_eq!(written["formulas"][1]["value"], "#DIV/0!", "{written}");
+        assert!(written["formulas"][1]["problem"].is_string(), "{written}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            sheet.replace("Milk,4,1,", "Milk,4,1,=[@Qty]/0"),
+            "only the cell changed"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_csv_file_is_sorted_and_gets_columns_with_its_total_kept_last() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Costs.csv");
+        fs_write(&path, "Item,Cost\nTea,3\nMilk,9\nAll,=SUM(B2:B3)\n");
+        let server = server(root.path(), true);
+        for edit in [
+            json!({ "op": "sort", "column": 1, "direction": "descending", "keep_last": 1 }),
+            json!({ "op": "insert_column", "column": 2, "header": "Double", "values": ["=[@Cost]*2"] }),
+        ] {
+            let revision = Revision::of(&std::fs::read(&path).unwrap()).to_string();
+            let input = json!({ "path": "Costs.csv", "expected_revision": revision, "edit": edit });
+            let done = server
+                .edit_csv_block(Parameters(serde_json::from_value(input).unwrap()))
+                .await
+                .unwrap();
+            assert!(done.is_error != Some(true), "{done:?}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "Item,Cost,Double\nMilk,9,=[@Cost]*2\nTea,3,\nAll,=SUM(B2:B3),\n"
+        );
     }
 
     #[tokio::test]

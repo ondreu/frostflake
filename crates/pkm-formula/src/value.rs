@@ -20,6 +20,36 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
+    pub const ALL: [Self; 7] = [
+        Self::Error,
+        Self::Name,
+        Self::Ref,
+        Self::Value,
+        Self::Div0,
+        Self::NotAvailable,
+        Self::Cycle,
+    ];
+
+    /// What went wrong and what to do about it, in a few words.
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::Error => "the formula does not read as one; write it anew",
+            Self::Name => {
+                "an unknown function or a bare word; a column is [Header], text goes in double quotes"
+            }
+            Self::Ref => {
+                "it reads a cell or a header that is not in this sheet; check the names and the row numbers"
+            }
+            Self::Value => {
+                "text where a number is needed, or a range where one cell is; check the cells it reads"
+            }
+            Self::Div0 => "it divides by zero or averages no numbers; guard it with IF",
+            Self::NotAvailable => "LOOKUP found no equal value",
+            Self::Cycle => {
+                "it reads its own cell, directly or through others; name a range without it"
+            }
+        }
+    }
     pub fn text(self) -> &'static str {
         match self {
             Self::Error => "#ERROR!",
