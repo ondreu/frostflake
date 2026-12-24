@@ -2,6 +2,7 @@
 // its code is one press away. What it may read or change is asked for by the
 // artifact view, as for an artifact inside a note.
 import { useEffect, useState, type ReactNode } from "react";
+import { cleanArtifactSource } from "./artifact-source.ts";
 import { ArtifactView } from "./artifact-view";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { CodeField } from "./code-field";
@@ -18,9 +19,12 @@ function draftsOf(host: NoteHost): Map<string, Draft> {
   return found;
 }
 
-export default function ArtifactPage({ host, path, title, canWrite, onAskAi, onOpenNote, onOpenTasks, onChanged }: {
+export default function ArtifactPage({ host, path, title, canWrite, onAskAi, onHearth, onOpenNote, onOpenTasks, onChanged }: {
   host: NoteHost; path: string; title: ReactNode; canWrite: boolean;
-  onAskAi?: () => void; onOpenNote: (path: string) => Promise<void> | void; onOpenTasks: () => void; onChanged: () => void;
+  onAskAi?: () => void;
+  /** Puts a copy of the page on Hearth as a card; its saved data stays in the file. */
+  onHearth?: (card: { title: string; source: string }) => void;
+  onOpenNote: (path: string) => Promise<void> | void; onOpenTasks: () => void; onChanged: () => void;
 }) {
   const drafts = draftsOf(host);
   const [code, setCode] = useState(() => drafts.has(path));
@@ -39,6 +43,11 @@ export default function ArtifactPage({ host, path, title, canWrite, onAskAi, onO
     const next = { ...draft, text };
     if (text === draft.base.source) drafts.delete(path); else drafts.set(path, next);
     setDraft(next);
+  }
+  function toHearth() {
+    setProblem("");
+    host.readNote(path).then(({ source }) => onHearth!({ title: (path.split("/").pop() ?? path).replace(/\.artifact\.html$/i, ""), source: cleanArtifactSource(source) }),
+      (error) => setProblem(errorMessage(error)));
   }
   function drop() { drafts.delete(path); setDraft(null); setProblem(""); }
   async function save() {
@@ -63,6 +72,7 @@ export default function ArtifactPage({ host, path, title, canWrite, onAskAi, onO
         {canWrite && <button type="button" className="primary" disabled={busy || !changed} onClick={() => void save()}>{t("artifact.saveCode", "Save and run")}</button>}
       </> : <>
         {onAskAi && canWrite && <button type="button" className="secondary" onClick={onAskAi}><Icon name="spark" /><span>{t("artifact.askAi", "Ask AI")}</span></button>}
+        {onHearth && <button type="button" className="secondary" onClick={toHearth}><Icon name="home" /><span>{t("hearth.library.addToHearth", "Add to Hearth")}</span></button>}
         <button type="button" className="secondary" onClick={() => setCode(true)}><Icon name="code" /><span>{canWrite ? t("artifact.editCode", "Edit code") : t("artifact.viewCode", "View code")}</span></button>
       </>}
     </header>
