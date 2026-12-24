@@ -65,6 +65,9 @@ const files = {
     [{ id: "around", fromNode: "a", fromSide: "left", toNode: "b", toSide: "right", label: "far around" }, { id: "up", fromNode: "a", fromSide: "top", toNode: "b", toSide: "bottom" }]),
   "Sketch.excalidraw": drawing,
   "Empty.canvas": board([]),
+  "Callouts.canvas": board([{ id: "note", type: "file", file: "Ice.md", x: 0, y: 0, width: 360, height: 260 },
+    card("own", 420, 0, 360, 260, { text: "> [!warning]\n> Never ski over dark ice.\n\n> Only a quote." })]),
+  "Ice.md": "Before.\n\n> [!tip]- Clear sky\n> Go out **after nine**.\n>\n> - [ ] Pack a lamp\n\nAfter.\n",
   "Note.md": "# Snow note\n\nBefore the board.\n\n![[Board.canvas]]\n\nAfter it.\n",
 };
 
@@ -481,6 +484,23 @@ async function onPhone(dark) {
   await page.context().close();
 }
 
+async function callouts() {
+  const page = await open();
+  await check("a callout in a card is drawn as one", async () => {
+    await openFile(page, "Callouts.canvas");
+    const note = at(page, "note").locator(".glacier-callout"), own = at(page, "own").locator(".glacier-callout");
+    await note.locator("strong", { hasText: "after nine" }).waitFor();
+    assert.equal(await note.locator("header").innerText(), "Clear sky");
+    assert.equal(await note.locator("li").count(), 1);
+    assert.equal(await own.locator("header").innerText(), "Warning");
+    assert.equal(await at(page, "own").locator("blockquote").innerText(), "Only a quote.");
+    assert.doesNotMatch(await at(page, "note").innerText(), /\[!/);
+    await still(page);
+    await shot(page, "callouts");
+  });
+  await page.context().close();
+}
+
 async function phoneList(dark) {
   const mode = dark ? "dark" : "light";
   const page = await open({ phone: true, dark, objects: true });
@@ -493,7 +513,7 @@ async function phoneList(dark) {
   await page.context().close();
 }
 
-const parts = { webCards, middleButton, sharp, arranging, light: () => embedded(false), dark: () => embedded(true), lists: () => lists(false), listsDark: () => lists(true), phone: () => onPhone(false), phoneDark: () => onPhone(true), phoneList: () => phoneList(false), phoneListDark: () => phoneList(true) };
+const parts = { webCards, callouts, middleButton, sharp, arranging, light: () => embedded(false), dark: () => embedded(true), lists: () => lists(false), listsDark: () => lists(true), phone: () => onPhone(false), phoneDark: () => onPhone(true), phoneList: () => phoneList(false), phoneListDark: () => phoneList(true) };
 const wanted = process.argv.slice(2).filter((name) => name in parts);
 for (const [name, part] of Object.entries(parts)) {
   if (wanted.length && !wanted.includes(name)) continue;

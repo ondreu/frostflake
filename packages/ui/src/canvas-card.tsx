@@ -1,4 +1,7 @@
+import { calloutIcon, calloutLabel } from "./callout-form";
+import { calloutSource } from "./callouts";
 import { closesFence } from "./edit-map";
+import { Icon } from "./icons";
 import { createContext, Fragment, memo, useContext, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { NoteHost, Snapshot, Unit } from "./host";
 import { BaseEmbed, BlockBody, InlineView, PdfEmbed, type PartsContext } from "./preview-parts";
@@ -116,6 +119,16 @@ function fenceView(unit: Unit, content: string, ctx: CardContext, own: OwnText |
   }
 }
 
+/** A callout stands open in a card. Its text has no `>` marks, so nothing in it can be ticked: the places in the note would be wrong. */
+function CardCallout({ raw, ctx }: { raw: string; ctx: CardContext }) {
+  const { name, title, body } = calloutSource(raw)!;
+  const units = useBlocks(ctx.host, body);
+  return <aside className="glacier-callout" data-kind={name}>
+    <header><Icon name={calloutIcon(name)} /><span>{title || calloutLabel(name)}</span></header>
+    {body.trim() && <div>{units ? <Blocks units={units} source={body} ctx={ctx} own={{ host: ctx.host, notePath: ctx.notePath }} /> : body}</div>}
+  </aside>;
+}
+
 /** Blocks as reading-mode HTML: headings, lists (with tasks), quotes, code, rules, tables, paragraphs, embeds. */
 function Blocks({ units, source, ctx, own, plain = false }: {
   units: Unit[]; source: string; ctx: CardContext;
@@ -165,6 +178,10 @@ function Blocks({ units, source, ctx, own, plain = false }: {
         break;
       }
       case "quote":
+        if (!plain && calloutSource(sliceBytes(source, unit.start, unit.end).trimEnd())) {
+          out.push(<CardCallout key={index} raw={sliceBytes(source, unit.start, unit.end).trimEnd()} ctx={ctx} />);
+          break;
+        }
         out.push(<blockquote key={index}><InlineView nodes={unit.inline} ctx={ctx} /></blockquote>);
         break;
       case "fence": {
