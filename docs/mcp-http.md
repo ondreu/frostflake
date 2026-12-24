@@ -128,6 +128,30 @@ Tasks-plugin emoji dates), with a `dry_run` preview first. Every write goes
 through the batch preview and audit path; the default write mode stays
 confirm-before-apply, and dot-folders stay refused (SECRET-01).
 
+`read_note` returns at most 64 KiB of a note at a time (`max_bytes`, up to
+256 KiB). A longer note comes back as `range`, with `total_bytes`,
+`truncated`, `next_start_byte` and a `read_on` sentence saying how to get the
+next part; `revision` is always that of the whole note.
+
+Tools that only prepare a change say so in the first sentence of their
+description.
+
+`move_note` renames or moves one note and rewrites the links to it
+(`dry_run` first; a write is one batch, so `undo_batch` reverses it, and an
+existing target is refused). `create_canvas` writes a new board of cards and
+connections and never overwrites one. `create_base` writes a new `.base` file
+from a view or from source, and `edit_base` changes one with the same editor
+the apps use, keeping every other byte (`dry_run` works on a read-only
+client). `find_broken_links` lists wikilinks, embeds, relative Markdown links
+and canvas file cards that lead to no file, a page at a time.
+`move_done_tasks` takes the finished tasks of a note, with what is indented
+under them, to the end of an archive note: the archive is written first and
+the tasks are removed second, each at the revision read, so a failure in
+between can leave a task in both notes but never loses one.
+`search_by_date` finds notes by the day they are about: the `date` property
+(or one you name), else the daily note's day, else a `YYYY-MM-DD` in the file
+name.
+
 ## Caddy
 
 ```caddyfile
@@ -162,7 +186,9 @@ pkm.example.internal {
 | Body over 1 MiB | `413` |
 
 Tool errors are the same as over stdio: `conflict` with `current_revision`,
-`out_of_scope`, `links_changed`, and the others.
+`out_of_scope`, `links_changed`, and the others. Every one has a stable
+`error` code and a `message` that says in words what is wrong and names the
+path, index or field; it never holds a place outside the vault.
 
 ## Checks
 

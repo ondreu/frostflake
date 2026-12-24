@@ -146,7 +146,9 @@ export function describeHostError(error: unknown, _site?: string): string {
     return `${error.name}: ${error.message}`;
   }
   if (typeof error === "string") return error;
-  return "Something went wrong. Try again.";
+  // The shared core refuses with a plain `{ message }`: that sentence is ours and says what is wrong.
+  const said = (error as { message?: unknown } | null)?.message;
+  return typeof said === "string" && said ? said : "Something went wrong. Try again.";
 }
 
 export type RecoveryNotice = { key: string; defaultText: string };

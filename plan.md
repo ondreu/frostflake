@@ -71,6 +71,7 @@ Frostflake is a local-first, Obsidian-compatible Markdown notes app: notes, grap
 - Pictures and PDFs: annotations only, and cropping a picture; shown in the middle panel as a tab, like the grid (December 23, 2026) — [docs/ui-spec.md](docs/ui-spec.md).
 - On Windows schema changes publish every file with a write-through rename; test bound 45 s Windows vs 2 s elsewhere; durability not traded for speed (December 20, 2026) — [docs/windows.md](docs/windows.md).
 - Workers never commit `apps/web/public/*.wasm` (December 20, 2026) — [AGENTS.md](AGENTS.md).
+- Built-in agent and MCP (one PR, December 23): the agent reaches history, Trash, tables, bases, comments, daily note, Inbox, templates, types, renames, Home, pins, Mermaid, attachments and PDF text through the calls the UI uses; a short tool set per message, the rest by group; deleting, purging and bulk changes ask in every mode. MCP refusals say what is wrong; long notes are read in parts — [docs/design/ai-workspace.md](docs/design/ai-workspace.md), [docs/mcp-http.md](docs/mcp-http.md).
 
 ## Open now
 

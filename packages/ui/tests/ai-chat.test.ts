@@ -438,3 +438,32 @@ test("an applied write tells the model nothing about where the note is, also at 
   assert.equal(bodies.some((body) => body.includes("Private")), false);
   delete (globalThis as any).localStorage;
 });
+
+test("Don't ask writes at once but still asks before text is taken out, undoes its own change, and brings tools by group", async () => {
+  const stop = () => sse([{ choices: [{ delta: { content: "Done." }, finish_reason: "stop" }] }]);
+  const { bodies, fetch } = storeSetup([
+    sse([toolChunk("c1", "append_to_note", { path: "A", text: "new line" })]), stop(),
+    sse([toolChunk("c2", "undo_last_change", {})]), stop(),
+    sse([toolChunk("c3", "replace_in_note", { path: "A", find: "Line", replace: "" })]), stop(),
+    sse([toolChunk("c4", "load_tools", { groups: ["tables"] })]), stop(),
+  ], "auto");
+  const { host, notes } = vault({ "A.md": "Line" });
+  await sendMessage({ host, text: "Add a line", fetch });
+  assert.equal(notes.get("A.md"), "Line\n\nnew line\n", "written without a card to press");
+  await sendMessage({ host, text: "Undo that", fetch });
+  assert.equal(notes.get("A.md"), "Line");
+
+  const removal = sendMessage({ host, text: "Remove the word", fetch });
+  const waiting = () => entries().find((entry) => entry.kind === "change" && entry.status === "pending") as Extract<Entry, { kind: "change" }> | undefined;
+  await until(() => !!waiting());
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(notes.get("A.md"), "Line", "deleting text waits even so");
+  decideChange(waiting()!.id, false);
+  await removal;
+  assert.equal(notes.get("A.md"), "Line");
+
+  await sendMessage({ host, text: "Now the budget", fetch });
+  const offered = (body: string) => (JSON.parse(body) as { tools: { function: { name: string } }[] }).tools.map((tool) => tool.function.name);
+  assert.ok(!offered(bodies.at(-2)!).includes("edit_table"), "not before it was asked for");
+  assert.ok(offered(bodies.at(-1)!).includes("edit_table"), "with the very next request");
+});

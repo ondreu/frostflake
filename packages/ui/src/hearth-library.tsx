@@ -1,3 +1,4 @@
+import { cleanArtifactSource } from "./artifact-source.ts";
 import { newId } from "./id.ts";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useAiSetup } from "./ai-settings";
@@ -48,7 +49,6 @@ const PREFIX = "frostflake-hearth-library:v1:";
 const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 const MAX_STATE_BYTES = 256 * 1024;
 const MAX_ITEMS = 200;
-const STATE_RE = /<script\b(?=[^>]*\bdata-frostflake-state\s*=\s*["']ndjson["'])[^>]*>[\s\S]*?<\/script\s*>/i;
 
 function keyFor(vaultKey: string) { return PREFIX + encodeURIComponent(vaultKey); }
 function isRecord(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object" && !Array.isArray(value); }
@@ -78,9 +78,7 @@ function notifyLibraryChange() {
   if (typeof window !== "undefined") window.dispatchEvent(new Event("frostflake-hearth-library"));
 }
 
-export function cleanArtifactSource(source: string): string {
-  return source.replace(STATE_RE, (section) => section.replace(/>([\s\S]*?)(<\/script\s*>)$/i, ">$2"));
-}
+export { cleanArtifactSource };
 
 export function artifactStateSnapshot(source: string): ArtifactRecord[] | undefined {
   return parseArtifactStateSnapshot(source);

@@ -284,7 +284,8 @@ impl Vault {
         source: &str,
     ) -> Result<crate::NoteReceipt, VaultError> {
         Base::parse(source).map_err(VaultError::InvalidBase)?;
-        let path = self.new_base_path(path)?;
+        self.new_base_path(path)?;
+        let path = self.place_new_file(path)?;
         self.write_new_base(&path, source)
     }
 
@@ -296,7 +297,7 @@ impl Vault {
                 .any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
         {
             return Err(VaultError::InvalidBase(
-                "a base file is a vault path ending in .base".into(),
+                "a base file is a vault path ending in .base, outside hidden folders".into(),
             ));
         }
         Ok(self.notebook_kind()?.file_path(path, None).to_string())
@@ -385,6 +386,11 @@ impl Vault {
 
     /// Reads a `.base` file the client may read, without following links.
     fn read_base(&self, path: &str) -> Result<String, VaultError> {
+        // A hidden folder or file is no part of the vault, whichever
+        // separator the path is written with.
+        if path.split(['/', '\\']).any(|part| part.starts_with('.')) {
+            return Err(VaultError::InvalidNotePath);
+        }
         let path = Path::new(path);
         self.check_read(path)?;
         let mut components = path.components();

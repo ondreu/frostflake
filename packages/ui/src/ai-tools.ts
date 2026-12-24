@@ -8,11 +8,14 @@ import { chartFrom, type Chart } from "./ai-chart-model.ts";
 import type { NoteHost } from "./host.ts";
 import type { SearchAnswer } from "./ai-research.ts";
 import { ARTIFACT_RULES, checkArtifact, REPAIRS, reportText } from "./ai-artifact-rules.ts";
-import { around, bytes, changeId, needs, patchChange, planReplace, removeCreated, resolvePath, str, type ProposedChange } from "./ai-change.ts";
+import { around, bytes, changeId, needs, patchChange, planReplace, problem, removeCreated, resolvePath, str, type ProposedChange } from "./ai-change.ts";
+import type { AreaContext, AreaModule, InboxDevice, LastChange } from "./ai-tool-kit.ts";
+import { askedGroups, GROUPS, groupOf, MORE_TOOLS, type Area, type GroupName } from "./ai-tool-specs.ts";
 import { json, proposeVaultWrite, runVaultRead, taskFacts, VAULT_READS, VAULT_WRITES } from "./ai-vault-tools.ts";
 import type { DailySettings } from "./host.ts";
 
 export { planReplace, resolvePath, type ChangePreview, type NoteEdit, type ProposedChange } from "./ai-change.ts";
+export { loadedGroups, type GroupName } from "./ai-tool-specs.ts";
 
 export type ChangeDecision = { applied: true; path: string } | { applied: false; reason: string };
 
@@ -39,6 +42,13 @@ export type ToolContext = {
   repairs?: { used: number };
   /** Where a task without a note goes: the Daily view's own settings. */
   daily?: DailySettings;
+  /** This device's Inbox settings. */
+  inbox?: InboxDevice;
+  /** The latest change of this chat that can still be taken back. */
+  lastChange?: () => LastChange | null;
+  /** Files the user attached to this chat. */
+  files?: AreaContext["files"];
+  pdfText?: AreaContext["pdfText"];
   signal?: AbortSignal;
   /** Web research; absent while it is off or not set up. Both ask the user first when the settings say so. */
   web?: { search(query: string): Promise<SearchAnswer | null>; read(url: string): Promise<{ url: string; title: string; text: string }> };
@@ -63,6 +73,7 @@ const READ_TOOLS: ToolSpec[] = [
   { name: "list_tasks", description: "Open tasks across the vault with their notes, lines and fields.",
     parameters: { type: "object", properties: { include_done: { type: "boolean" } } } },
   ...VAULT_READS.map((item) => item.spec),
+  ...MORE_TOOLS.filter((item) => !item.write).map((item) => item.spec),
 ];
 
 const WRITE_TOOLS: ToolSpec[] = [
@@ -71,7 +82,10 @@ const WRITE_TOOLS: ToolSpec[] = [
       title: { type: "string", description: "The note's name without .md" },
       folder: { type: "string", description: "Folder path, \"\" for the root" },
       body: { type: "string", description: "Markdown content" },
+      template: { type: "string", description: "Start from this template of the vault, by name" },
     }, required: ["title", "body"] } },
+  { name: "undo_last_change", description: "Take back the latest change you made in this chat. The user sees it first.",
+    parameters: { type: "object", properties: {} } },
   { name: "replace_in_note", description: "Replace one exact passage of a note. `find` must occur exactly once; keep it short but unique. The user sees the change first.",
     parameters: { type: "object", properties: {
       path: { type: "string" }, find: { type: "string" }, replace: { type: "string" },
@@ -81,6 +95,7 @@ const WRITE_TOOLS: ToolSpec[] = [
   { name: "move_note", description: "Rename or move a note; links to it are updated. The user sees it first.",
     parameters: { type: "object", properties: { path: { type: "string" }, new_path: { type: "string" } }, required: ["path", "new_path"] } },
   ...VAULT_WRITES.map((item) => item.spec),
+  ...MORE_TOOLS.filter((item) => item.write).map((item) => item.spec),
 ];
 
 const WEB_TOOLS: ToolSpec[] = [
@@ -110,7 +125,21 @@ ${ARTIFACT_RULES}`,
 
 const WRITE_NAMES = new Set(WRITE_TOOLS.map((tool) => tool.name));
 
-const OWN_RESULTS = new Set([...WEB_TOOLS, ...SHOW_TOOLS].map((tool) => tool.name));
+const OWN_RESULTS = new Set([...WEB_TOOLS, ...SHOW_TOOLS].map((tool) => tool.name).concat("load_tools"));
+
+/** What every message carries; the rest comes by group when the model asks. */
+const CORE = new Set(["search_notes", "read_note", "list_folder", "create_note", "replace_in_note", "append_to_note",
+  "undo_last_change", "show_chart", "web_search", "read_page"]);
+
+const MORE = new Map(MORE_TOOLS.map((tool) => [tool.spec.name, tool]));
+const AREAS: Record<Area, () => Promise<AreaModule>> = {
+  history: () => import("./ai-tools-history.ts"),
+  data: () => import("./ai-tools-data.ts"),
+  notes: () => import("./ai-tools-notes.ts"),
+  organise: () => import("./ai-tools-organise.ts"),
+  extras: () => import("./ai-tools-extras.ts"),
+};
+const areaOf = (name: string): Area | undefined => name === "undo_last_change" ? "history" : MORE.get(name)?.area;
 
 const WRITES_OFF = "Writing is turned off for the AI in Settings. Tell the user what you would change instead.";
 const DECLINED = "The user did not apply this change (declined).";
@@ -133,10 +162,10 @@ export function resultCarriesVaultContent(name: string, result: string): boolean
   return !(result === WRITES_OFF || result === DECLINED || result === APPLIED);
 }
 
-/** The tools offered for a host and write mode. */
-export function toolSpecs(host: NoteHost, mode: AiWriteMode, web = false): ToolSpec[] {
+/** Every tool this host and write mode allow. */
+function allowed(host: NoteHost, mode: AiWriteMode, web: boolean): ToolSpec[] {
   const others = [...web ? WEB_TOOLS : [], ...SHOW_TOOLS];
-  const missing = new Set([...VAULT_READS, ...VAULT_WRITES].filter((item) => !item.offered(host)).map((item) => item.spec.name));
+  const missing = new Set([...VAULT_READS, ...VAULT_WRITES, ...MORE_TOOLS].filter((item) => !item.offered(host)).map((item) => item.spec.name));
   const reads = READ_TOOLS.filter((tool) => !missing.has(tool.name) &&
     (tool.name !== "list_tags" || host.tagTree) && (tool.name !== "notes_with_tag" || host.tagNotes)
     && (tool.name !== "list_tasks" || host.listTasks) && (tool.name !== "count_notes_by_day" || host.noteTimes || host.fileInfo));
@@ -145,6 +174,21 @@ export function toolSpecs(host: NoteHost, mode: AiWriteMode, web = false): ToolS
     (tool.name !== "create_note" || host.createNote) && (tool.name !== "move_note" || host.moveNote));
   const said = (tool: ToolSpec) => mode === "auto" ? { ...tool, description: tool.description.replace(/ The user sees (it|the change)[^.]*\./, " It is written at once; the user can undo it.") } : tool;
   return [...reads, ...others, ...writes.map(said)];
+}
+
+/**
+ * The tools sent with a request: the everyday ones and those of the groups the
+ * chat has asked for, with a tool to ask for more. Without `groups`, all of them.
+ */
+export function toolSpecs(host: NoteHost, mode: AiWriteMode, web = false, groups?: ReadonlySet<GroupName>): ToolSpec[] {
+  const all = allowed(host, mode, web);
+  const names = new Set(all.map((tool) => tool.name));
+  const open = (Object.keys(GROUPS) as GroupName[]).filter((group) => GROUPS[group].tools.some((name) => names.has(name)));
+  const load: ToolSpec = { name: "load_tools",
+    description: `Get the tools of one or more groups, then call them. Ask before saying something cannot be done. Groups:\n${open.map((group) => `${group}: ${GROUPS[group].about}`).join("\n")}`,
+    parameters: { type: "object", properties: { groups: { type: "array", items: { type: "string", enum: open } } }, required: ["groups"] } };
+  const shown = groups ? all.filter((tool) => CORE.has(tool.name) || groups.has(groupOf(tool.name)!)) : all;
+  return [load, ...shown];
 }
 
 /** Test-runs a page. Problems go back to the model a few times; after that the user gets the page with what is still wrong. */
@@ -169,10 +213,20 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
       const folder = str(args.folder).trim().replace(/^\/+|\/+$/g, "");
       const body = str(args.body);
       const path = `${folder ? `${folder}/` : ""}${title}.md`;
+      let templatePath: string | undefined;
+      if (str(args.template).trim()) {
+        const wanted = str(args.template).trim().toLowerCase();
+        const templates = (await host.listTemplates?.())?.templates ?? [];
+        templatePath = templates.find((item) => item.name.toLowerCase() === wanted || item.path.toLowerCase() === wanted)?.path;
+        needs(templatePath, `No template matches “${str(args.template)}”. The templates are: ${templates.map((item) => item.name).join(", ") || "none"}.`);
+      }
+      const preview = { path, before: "", after: templatePath ? `From the template ${templatePath}\n${body}` : body };
       return {
-        id: changeId(), title: `Create ${path}`, preview: { path, before: "", after: body }, reversible: !!host.deleteNote,
+        id: changeId(), title: `Create ${path}`, preview, reversible: !!host.deleteNote, creates: true,
         async apply() {
-          const receipt = await host.createNote!({ title, folder: folder || undefined, body });
+          const receipt = await host.createNote!({ title, folder: folder || undefined, body, ...(templatePath ? { templatePath } : {}) });
+          // The host may choose the folder or a free name itself.
+          preview.path = receipt.path;
           return removeCreated(host, receipt.path, receipt.revision ?? (await host.readNote(receipt.path)).revision);
         },
       };
@@ -187,8 +241,10 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
       needs(plan.ok, plan.ok ? "" : plan.reason);
       const before = around(note.source, plan.index, plan.index + find.length);
       const after = note.source.slice(0, plan.index) + replace + note.source.slice(plan.index + find.length);
-      return patchChange(host, path, note.revision, note.source, plan.startByte, plan.endByte, replace, `Edit ${path}`,
+      const change = patchChange(host, path, note.revision, note.source, plan.startByte, plan.endByte, replace, `Edit ${path}`,
         { path, before, after: around(after, plan.index, plan.index + replace.length) });
+      // Taking a passage out altogether is a deletion.
+      return replace === "" ? { ...change, ask: true } : change;
     }
     case "append_to_note": {
       const path = await resolvePath(host, str(args.path));
@@ -214,7 +270,7 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
       needs(!paths.has(target), `${target} already exists.`);
       const note = await host.readNote(path);
       return {
-        id: changeId(), title: `Move ${path} → ${target}`, preview: { path, before: path, after: target }, reversible: true,
+        id: changeId(), title: `Move ${path} → ${target}`, preview: { path, before: path, after: target }, reversible: true, move: true,
         async apply() {
           const now = await host.readNote(path);
           needs(now.revision === note.revision, `${path} changed since this was proposed; nothing was moved.`);
@@ -224,8 +280,20 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
       };
     }
   }
+  const area = areaOf(call.name);
+  if (area) {
+    needs(MORE.get(call.name)?.offered(host) ?? true, "This vault cannot do that.");
+    const change = await (await AREAS[area]()).propose!(call, areaContext(context));
+    needs(change, `There is no tool named ${call.name}.`);
+    return change;
+  }
   return proposeVaultWrite(call, { host, daily: context.daily });
 }
+
+const areaContext = (context: ToolContext): AreaContext => ({
+  host: context.host, daily: context.daily, inbox: context.inbox, report: context.report,
+  lastChange: context.lastChange, files: context.files, pdfText: context.pdfText,
+});
 
 /** Notes by the day they last changed, from `from` to `to`, in the user's own time zone. */
 async function countByDay(host: NoteHost, from: string, to: string) {
@@ -273,8 +341,9 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
       context.report?.({ kind: "change", label: change.title, change });
       const decision = await context.approve(change);
       if (!decision.applied) return decision.reason === "declined" ? DECLINED : `The user did not apply this change (${decision.reason}).`;
-      context.changed?.(decision.path);
-      return APPLIED;
+      for (const path of new Set([decision.path, ...change.also ?? []])) context.changed?.(path);
+      const said = change.said?.();
+      return said ? `${APPLIED} ${said}` : APPLIED;
     }
     switch (call.name) {
       case "web_search": {
@@ -362,8 +431,20 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
         return json(shown.map(taskFacts));
       }
     }
+    if (call.name === "load_tools") {
+      const offered = new Set(allowed(host, context.mode, !!context.web).map((tool) => tool.name));
+      const got = askedGroups(args).flatMap((group) => GROUPS[group].tools.filter((name) => offered.has(name)));
+      needs(got.length, `Name one or more of these groups: ${Object.keys(GROUPS).join(", ")}.`);
+      return `Loaded: ${got.join(", ")}. Call them now.`;
+    }
+    const area = areaOf(call.name);
+    if (area) {
+      needs(MORE.get(call.name)!.offered(host), "This vault cannot do that.");
+      const answer = await (await AREAS[area]()).read!(call, areaContext(context));
+      return answer ?? `There is no tool named ${call.name}.`;
+    }
     return await runVaultRead(call, context) ?? `There is no tool named ${call.name}.`;
   } catch (error) {
-    return `Failed: ${(error as Error)?.message ?? String(error)}`;
+    return `Failed: ${problem(error)}`;
   }
 }
