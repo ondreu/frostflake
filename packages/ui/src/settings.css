@@ -279,6 +279,9 @@ dialog.phone-settings {
 .phone-settings .set-row .txt span { font-size: .8125rem; }
 /* A switch stays beside its text; a wider control goes under it, full width. */
 .phone-settings .set-row:has(> .set-control > .toggle) { flex-wrap: nowrap; }
+/* With nothing else in it to press, the whole row is the switch. */
+.phone-settings .set-row:has(> .set-control > .toggle:only-child):not(:has(a, input, select, textarea, summary, button:not(.toggle))) { position: relative; }
+.phone-settings .set-row:has(> .set-control > .toggle:only-child):not(:has(a, input, select, textarea, summary, button:not(.toggle))) .toggle::after { content: ""; position: absolute; inset: 0; }
 .phone-settings .set-row:not(:has(> .set-control > .toggle)) > :is(.txt, .set-control) { flex: 1 1 100%; justify-content: flex-start; }
 .phone-settings .set-control :is(.seg, .set-width) { width: 100%; }
 .phone-settings .set-control .seg button { flex: 1 1 auto; }

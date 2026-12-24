@@ -531,7 +531,7 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
               const classes = ["graph-node", node.ghost ? "ghost" : "", node.id === current ? "current" : "", node.id === beside ? "beside" : "", dim ? "dim" : ""]
                 .filter(Boolean).join(" ");
               return <circle key={node.id} ref={(element) => { hitsRef.current[index] = element; }}
-                className={classes} data-id={node.id}
+                className={classes} data-id={node.id} data-note-path={node.ghost ? undefined : node.id}
                 role={node.ghost ? undefined : "button"} tabIndex={node.ghost ? undefined : 0}
                 aria-label={node.ghost ? t("graph.ghostName", "{name}, not created yet", { name: node.name })
                   : node.id === beside ? t("graph.besideNode", "{name}, open in the side panel", { name: node.name })

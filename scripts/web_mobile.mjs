@@ -214,6 +214,17 @@ try {
   await page.goBack();
   await page.locator(".phone-list").waitFor();
 
+  // Back right after a note that was open already is chosen again: the list stays, also on a slow phone.
+  const slow = await page.context().newCDPSession(page);
+  await slow.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+  for (let round = 0; round < 3; round += 1) {
+    await openNote(page);
+    await page.goBack();
+    await page.waitForTimeout(900);
+    assert.equal(await page.locator(".phone-list").count(), 1, "Back leaves the note for good");
+  }
+  await slow.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+
   // Back closes a sheet and stays on the screen; from a tab it goes the way it came, then Home.
   await openNote(page);
   await page.locator('button.phone-icon[aria-label="More"]').click();

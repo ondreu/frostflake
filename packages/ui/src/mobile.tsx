@@ -159,6 +159,8 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   const closing = useRef<string | null>(null);
   const keepSheet = useRef(false);
   const answered = useRef(phone.asked);
+  /** The note that is open already and was chosen in the list: it shows at once, and the editor says so a moment later. */
+  const shown = useRef<{ path: string; at: number } | null>(null);
 
   const scroller = useRef<HTMLDivElement>(null);
   /** Where each document was left; Back returns there. */
@@ -261,6 +263,10 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   useEffect(() => {
     if (!phone.asked || phone.asked === answered.current || phone.asked.path !== docPath) return;
     answered.current = phone.asked;
+    // Someone who went back in that moment is not taken to the note again.
+    const early = shown.current;
+    shown.current = null;
+    if (early?.path === docPath && performance.now() - early.at < 3000) return;
     toNote();
   }, [phone.asked, docPath]);
   useEffect(() => setScrolled(false), [docPath, nav.view]);
@@ -380,7 +386,10 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
           <nav className="phone-list" ref={glide} aria-label={t("phone.notes", "Notes")}
             onClick={(event) => {
               const opened = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-open-path], button[data-open-list]");
-              if (opened && (opened.dataset.openPath ?? opened.dataset.openList) === docPath) toNote();
+              if (opened && (opened.dataset.openPath ?? opened.dataset.openList) === docPath) {
+                shown.current = { path: docPath!, at: performance.now() };
+                toNote();
+              }
             }}>
             <header className="phone-home">
               <h1>{listLabel}</h1>
