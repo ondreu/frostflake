@@ -34,9 +34,18 @@ mod conventions;
 mod daily;
 mod dated;
 mod digest;
+#[cfg(feature = "disk-index")]
+mod disk_index;
+#[cfg(feature = "disk-index")]
+pub use disk_index::{index_size, remove_index};
 mod durable;
 mod edit_sessions;
 pub mod file_lock;
+// Without the index on the disk there is one kind of index.
+#[cfg_attr(
+    not(feature = "disk-index"),
+    allow(irrefutable_let_patterns, unused_variables)
+)]
 mod find;
 pub mod folders;
 mod inbox;
@@ -84,6 +93,7 @@ pub use sync_replica::SyncListing;
 mod tasks;
 mod vector_store;
 mod versions;
+mod walk;
 #[cfg(windows)]
 mod windows;
 pub use access::FolderScope;

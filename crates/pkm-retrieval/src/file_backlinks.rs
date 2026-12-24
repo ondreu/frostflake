@@ -213,42 +213,49 @@ fn broken(path: &str, source: &str, target: String, start: usize, end: usize) ->
     }
 }
 
-/// The links from `notes` (`(path, text)`; files that are not `.md` notes are
-/// skipped) to the vault file `target`. `paths` is every vault file the
-/// caller may read, attachments included: link names resolve against them.
-/// A note's links to itself are dropped. At most `limit` links are returned;
-/// `total` counts them all.
-pub fn file_backlinks<'a>(
-    target: &str,
-    paths: impl IntoIterator<Item = String>,
-    notes: impl IntoIterator<Item = (&'a str, &'a str)>,
-    limit: usize,
-) -> FileBacklinks {
-    let resolver = LinkResolver::new(paths);
-    let filter = Prefilter::new(target);
-    let extension = std::path::Path::new(target)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or("");
-    let extensions: &[&str] = if extension.is_empty() {
-        &[]
-    } else {
-        &[extension]
-    };
-    let mut links = Vec::new();
-    for (path, text) in notes {
-        if path == target || !is_note(path) || !filter.may_link(text) {
-            continue;
+/// Finds the links to one vault file, in one note after another.
+pub struct FileBacklinkFinder {
+    target: String,
+    resolver: LinkResolver,
+    filter: Prefilter,
+    extension: Option<String>,
+    links: Vec<FileBacklink>,
+}
+
+impl FileBacklinks {
+    /// `paths` is every vault file the caller may read, attachments included:
+    /// link names resolve against them.
+    pub fn finder(target: &str, paths: impl IntoIterator<Item = String>) -> FileBacklinkFinder {
+        FileBacklinkFinder {
+            target: target.to_owned(),
+            resolver: LinkResolver::new(paths),
+            filter: Prefilter::new(target),
+            extension: std::path::Path::new(target)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(str::to_owned),
+            links: Vec::new(),
         }
+    }
+}
+
+impl FileBacklinkFinder {
+    /// Looks at the text of the file `path`. One that is no `.md` note is
+    /// skipped, and a note's links to itself are dropped.
+    pub fn look(&mut self, path: &str, text: &str) {
+        if path == self.target || !is_note(path) || !self.filter.may_link(text) {
+            return;
+        }
+        let extensions: Vec<&str> = self.extension.as_deref().into_iter().collect();
         let contexts = backlink_context::Contexts::new(text);
-        for link in metadata::links_to(text, extensions) {
-            if resolve(&resolver, path, &link).as_deref() != Some(target) {
+        for link in metadata::links_to(text, &extensions) {
+            if resolve(&self.resolver, path, &link).as_deref() != Some(self.target.as_str()) {
                 continue;
             }
             let embed =
                 link.kind == LinkKind::Embed || text.as_bytes().get(link.start_byte) == Some(&b'!');
             let context = contexts.link(link.start_byte, link.end_byte);
-            links.push(FileBacklink {
+            self.links.push(FileBacklink {
                 path: path.to_owned(),
                 link,
                 embed,
@@ -256,14 +263,35 @@ pub fn file_backlinks<'a>(
             });
         }
     }
-    links.sort_by(|a, b| {
-        a.path
-            .cmp(&b.path)
-            .then(a.link.start_byte.cmp(&b.link.start_byte))
-    });
-    let total = links.len();
-    links.truncate(limit);
-    FileBacklinks { links, total }
+
+    /// What was found, by path and position: at most `limit` links, while
+    /// `total` counts them all.
+    pub fn finish(self, limit: usize) -> FileBacklinks {
+        let mut links = self.links;
+        links.sort_by(|a, b| {
+            a.path
+                .cmp(&b.path)
+                .then(a.link.start_byte.cmp(&b.link.start_byte))
+        });
+        let total = links.len();
+        links.truncate(limit);
+        FileBacklinks { links, total }
+    }
+}
+
+/// The links from `notes` (`(path, text)`) to the vault file `target`; see
+/// [`FileBacklinks::finder`].
+pub fn file_backlinks<'a>(
+    target: &str,
+    paths: impl IntoIterator<Item = String>,
+    notes: impl IntoIterator<Item = (&'a str, &'a str)>,
+    limit: usize,
+) -> FileBacklinks {
+    let mut finder = FileBacklinks::finder(target, paths);
+    for (path, text) in notes {
+        finder.look(path, text);
+    }
+    finder.finish(limit)
 }
 
 /// A note as [`file_backlinks_json`] reads it.

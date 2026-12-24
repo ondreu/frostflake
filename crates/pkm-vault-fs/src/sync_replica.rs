@@ -84,6 +84,98 @@ impl Stamp {
         }
     }
 
+    /// How many bytes [`Stamp::to_bytes`] gives.
+    #[cfg(feature = "disk-index")]
+    pub(crate) const BYTES: usize = 56;
+
+    /// The stamp as an index on this device keeps it.
+    #[cfg(feature = "disk-index")]
+    pub(crate) fn to_bytes(self) -> [u8; Self::BYTES] {
+        let mut bytes = [0; Self::BYTES];
+        bytes[..8].copy_from_slice(&self.len.to_le_bytes());
+        // A time before 1970 is negative; none is one no clock shows.
+        let modified = self.modified.map_or(i128::MIN, |time| {
+            match time.duration_since(std::time::UNIX_EPOCH) {
+                Ok(since) => since.as_nanos() as i128,
+                Err(before) => -(before.duration().as_nanos() as i128),
+            }
+        });
+        bytes[8..24].copy_from_slice(&modified.to_le_bytes());
+        #[cfg(unix)]
+        {
+            bytes[24..32].copy_from_slice(&self.inode.to_le_bytes());
+            bytes[32..40].copy_from_slice(&self.changed.0.to_le_bytes());
+            bytes[40..48].copy_from_slice(&self.changed.1.to_le_bytes());
+        }
+        #[cfg(windows)]
+        if let Some((file, changed)) = self.identity {
+            bytes[24..32].copy_from_slice(&file.volume.to_le_bytes());
+            bytes[32..48].copy_from_slice(&file.id);
+            bytes[48..].copy_from_slice(&changed.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// The stamp [`Stamp::to_bytes`] was given; None for other bytes.
+    #[cfg(feature = "disk-index")]
+    pub(crate) fn from_bytes(bytes: &[u8; Self::BYTES]) -> Option<Self> {
+        use std::time::{Duration, UNIX_EPOCH};
+        let number = |at: usize| Some(u64::from_le_bytes(bytes[at..at + 8].try_into().ok()?));
+        let nanos = i128::from_le_bytes(bytes[8..24].try_into().ok()?);
+        let time = |nanos: u128| {
+            let seconds = u64::try_from(nanos / 1_000_000_000).ok()?;
+            Some(Duration::new(seconds, (nanos % 1_000_000_000) as u32))
+        };
+        let modified = match nanos {
+            i128::MIN => None,
+            0.. => Some(UNIX_EPOCH.checked_add(time(nanos as u128)?)?),
+            _ => Some(UNIX_EPOCH.checked_sub(time(nanos.unsigned_abs())?)?),
+        };
+        Some(Self {
+            len: number(0)?,
+            modified,
+            #[cfg(unix)]
+            inode: number(24)?,
+            #[cfg(unix)]
+            changed: (number(32)? as i64, number(40)? as i64),
+            #[cfg(windows)]
+            identity: (bytes[24..] != [0; 32]).then_some((
+                crate::windows::FileId {
+                    volume: number(24)?,
+                    id: bytes[32..48].try_into().ok()?,
+                },
+                number(48)? as i64,
+            )),
+        })
+    }
+
+    /// Whether a later change is sure to give the file another stamp: it was
+    /// last written long enough before `now`, when it was read, for the clock
+    /// of its filesystem to have moved on. An index that outlives the app
+    /// must not trust the others.
+    #[cfg(feature = "disk-index")]
+    pub(crate) fn is_settled(&self, now: std::time::SystemTime) -> bool {
+        use std::time::{Duration, UNIX_EPOCH};
+        // A kernel's clock moves every 10 ms at most; a filesystem that keeps
+        // whole seconds only (FAT keeps every other one) needs more.
+        let after = |time: std::time::SystemTime, whole: bool| {
+            let wait = Duration::from_millis(if whole { 2_000 } else { 50 });
+            now.duration_since(time).is_ok_and(|age| age > wait)
+        };
+        let whole = |time: std::time::SystemTime| {
+            time.duration_since(UNIX_EPOCH)
+                .is_ok_and(|since| since.subsec_nanos() == 0)
+        };
+        #[cfg(unix)]
+        if let (Ok(seconds), Ok(nanos)) =
+            (u64::try_from(self.changed.0), u32::try_from(self.changed.1))
+        {
+            let changed = UNIX_EPOCH + Duration::new(seconds, nanos.min(999_999_999));
+            return after(changed, nanos == 0);
+        }
+        self.modified.is_some_and(|time| after(time, whole(time)))
+    }
+
     /// Milliseconds since the Unix epoch of the file's last modification,
     /// when the filesystem reports one.
     pub(crate) fn modified_ms(&self) -> Option<u64> {

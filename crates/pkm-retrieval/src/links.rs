@@ -2,6 +2,7 @@
 //! backlinks, moves) and the note graph, natively and in WebAssembly.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 
 use crate::metadata::{self, Link};
 
@@ -42,29 +43,107 @@ pub fn join(base: &str, target: &str) -> Option<String> {
 /// target matches that path (relative to the source folder for Markdown
 /// links), and a bare name matches the note with that file name, preferring
 /// the source note's folder, then the shortest path.
+///
+/// A vault may have a million paths, so each is kept once, and found by the
+/// hash of its name.
 pub struct LinkResolver {
-    by_path: HashMap<String, String>,
-    by_stem: HashMap<String, Vec<String>>,
+    paths: Vec<String>,
+    hasher: RandomState,
+    /// The last path with this one's lowercase form.
+    by_path: HashMap<u64, u32>,
+    /// Where the paths with a file name begin and end in `named`.
+    by_stem: HashMap<u64, (u32, u32)>,
+    /// All paths: those of one file name together, the shortest first.
+    named: Vec<u32>,
+}
+
+/// Where a link leads.
+pub(crate) enum Resolved {
+    /// To the note it is in.
+    Itself,
+    /// To this path, in the order they were given.
+    At(usize),
 }
 
 impl LinkResolver {
     pub fn new(paths: impl IntoIterator<Item = String>) -> Self {
-        let mut by_path = HashMap::new();
-        let mut by_stem: HashMap<String, Vec<String>> = HashMap::new();
-        for path in paths {
-            by_path.insert(path.to_lowercase(), path.clone());
-            by_stem.entry(stem(&path)).or_default().push(path);
+        let paths: Vec<String> = paths.into_iter().collect();
+        loop {
+            // Two names with one hash are next to impossible; then another
+            // hasher tells them apart.
+            if let Some(resolver) = Self::with(&paths, RandomState::new()) {
+                return Self { paths, ..resolver };
+            }
         }
-        for candidates in by_stem.values_mut() {
-            candidates.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+    }
+
+    fn with(paths: &[String], hasher: RandomState) -> Option<Self> {
+        let mut by_path: HashMap<u64, u32> = HashMap::with_capacity(paths.len());
+        let mut hashed: Vec<(u64, u32)> = Vec::with_capacity(paths.len());
+        for (at, path) in paths.iter().enumerate() {
+            let lower = path.to_lowercase();
+            if let Some(before) = by_path.insert(hasher.hash_one(&lower), at as u32)
+                && paths[before as usize].to_lowercase() != lower
+            {
+                return None;
+            }
+            hashed.push((hasher.hash_one(stem(path)), at as u32));
         }
-        Self { by_path, by_stem }
+        hashed.sort_unstable_by(|(a, first), (b, second)| {
+            let (first, second) = (&paths[*first as usize], &paths[*second as usize]);
+            a.cmp(b)
+                .then_with(|| first.len().cmp(&second.len()))
+                .then_with(|| first.cmp(second))
+        });
+        let mut by_stem: HashMap<u64, (u32, u32)> = HashMap::new();
+        for (at, (hash, path)) in hashed.iter().enumerate() {
+            let at = at as u32;
+            let (first, end) = by_stem.entry(*hash).or_insert((at, at));
+            *end = at + 1;
+            let known = hashed[*first as usize].1;
+            if known != *path && stem(&paths[known as usize]) != stem(&paths[*path as usize]) {
+                return None;
+            }
+        }
+        by_stem.shrink_to_fit();
+        Some(Self {
+            paths: Vec::new(),
+            hasher,
+            by_path,
+            by_stem,
+            named: hashed.into_iter().map(|(_, path)| path).collect(),
+        })
+    }
+
+    fn path(&self, at: u32) -> &str {
+        &self.paths[at as usize]
+    }
+
+    /// The paths with this file name, in the order wanted.
+    fn of_stem(&self, stem_of: &str) -> &[u32] {
+        self.by_stem
+            .get(&self.hasher.hash_one(stem_of))
+            .map(|&(first, end)| &self.named[first as usize..end as usize])
+            .filter(|named| stem(self.path(named[0])) == stem_of)
+            .unwrap_or_default()
     }
 
     pub fn resolve(&self, source: &str, link: &Link) -> Option<String> {
+        self.find(source, link).map(|found| match found {
+            Resolved::Itself => source.to_owned(),
+            Resolved::At(at) => self.paths[at].clone(),
+        })
+    }
+
+    /// [`LinkResolver::resolve`], without a copy of the path.
+    pub(crate) fn find(&self, source: &str, link: &Link) -> Option<Resolved> {
         if link.target.is_empty() {
-            return Some(source.to_owned());
+            return Some(Resolved::Itself);
         }
+        self.leads(source, link).map(|at| Resolved::At(at as usize))
+    }
+
+    fn leads(&self, source: &str, link: &Link) -> Option<u32> {
         let with_extension = |target: &str| {
             if std::path::Path::new(target)
                 .extension()
@@ -93,18 +172,20 @@ impl LinkResolver {
             }
             return None;
         }
-        let candidates = self.by_stem.get(&stem(&target))?;
+        let candidates = self.of_stem(&stem(&target));
         let source_folder = folder(source);
         let pick = |fits: &dyn Fn(&str) -> bool| {
-            let mut fitting = candidates.iter().filter(|candidate| fits(candidate));
+            let mut fitting = candidates
+                .iter()
+                .copied()
+                .filter(|&candidate| fits(self.path(candidate)));
             let first = fitting.next()?;
-            if folder(first) == source_folder {
-                return Some(first.clone());
+            if folder(self.path(first)) == source_folder {
+                return Some(first);
             }
             fitting
-                .find(|candidate| folder(candidate) == source_folder)
+                .find(|&candidate| folder(self.path(candidate)) == source_folder)
                 .or(Some(first))
-                .cloned()
         };
         // `photo.png` is that very file before it is the note `photo.png.md`
         // (a File object is named after its attachment).
@@ -126,17 +207,26 @@ impl LinkResolver {
     }
 
     /// The file at a path: as written before one that differs in case.
-    fn at(&self, path: &str) -> Option<String> {
-        self.by_stem
-            .get(&stem(path))
-            .and_then(|named| named.iter().find(|known| *known == path))
-            .or_else(|| self.by_path.get(&path.to_lowercase()))
-            .cloned()
+    fn at(&self, path: &str) -> Option<u32> {
+        let lower = path.to_lowercase();
+        let last = self
+            .by_path
+            .get(&self.hasher.hash_one(&lower))
+            .copied()
+            .filter(|&at| self.path(at).to_lowercase() == lower)?;
+        if self.path(last) == path {
+            return Some(last);
+        }
+        self.of_stem(&stem(path))
+            .iter()
+            .copied()
+            .find(|&known| self.path(known) == path)
+            .or(Some(last))
     }
 
     /// An exact path or a path suffix such as `folder/doc.docx`, choosing the
     /// shortest match as Obsidian does.
-    fn path_match(&self, target: &str) -> Option<String> {
+    fn path_match(&self, target: &str) -> Option<u32> {
         if let Some(path) = self.at(target) {
             return Some(path);
         }
@@ -144,11 +234,10 @@ impl LinkResolver {
         // A path that ends in the target has its file name, and the notes of
         // one name are already in the order wanted.
         let suffix = format!("/{lower}");
-        self.by_stem
-            .get(&stem(&lower))?
+        self.of_stem(&stem(&lower))
             .iter()
-            .find(|candidate| candidate.to_lowercase().ends_with(&suffix))
-            .cloned()
+            .copied()
+            .find(|&candidate| self.path(candidate).to_lowercase().ends_with(&suffix))
     }
 }
 
