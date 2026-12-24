@@ -229,6 +229,9 @@ const written = (page, words) => page.evaluate(([words, keyboard]) => {
 async function inSight(page, words, what) {
   let state;
   for (let turn = 0; turn < 24; turn += 1) {
+    // The page follows the caret as it is drawn, and a busy machine draws nothing for a while.
+    const drawn = await page.evaluate(() => { const from = performance.now(); return new Promise((done) => requestAnimationFrame(() => done(performance.now() - from))); });
+    if (drawn > 400) console.log(`     no frame for ${Math.round(drawn)} ms`);
     state = await written(page, words);
     if (state.top > 0 && state.bottom <= state.tools) { await page.waitForTimeout(60); state = await written(page, words); if (state.bottom <= state.tools) return; }
     await page.waitForTimeout(50);

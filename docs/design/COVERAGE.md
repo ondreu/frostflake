@@ -265,3 +265,7 @@ The user approved the notebook choice from screenshots, with the choice that is 
 ## Inbox, tasks and daily notes by the vault's own rules (December 23, 2026)
 
 `node scripts/web_rules_probe.mjs --shots DIR` sets and uses the rules as a person does, in a folder notebook (desktop light, phone dark) and an object notebook (desktop dark, phone light) at 1440×900 and 390×844: the Inbox rule with its count and list, what a finished capture does, a new capture, the check, Convert to a task line, a task's own note, a note and an object, Append, Trash, the daily rule and the task tag. It takes 11 pictures of each, compares every note after each Undo, and checks that no screen scrolls sideways and no control covers another. Not tried on a real phone.
+
+## Phone: open notes, caret, bullets and handles (December 24)
+
+`node scripts/web_phone_touch.mjs --shots DIR` (add `--dark` for the dark theme) uses the phone at 412×915 with touch and a stand-in for the keyboard. It opens, switches and closes several notes, opens a pinned note three times, writes low in a note, in Source and in Daily, measures bullets, numbers and boxes against the first line beside them, and presses around the block handle. The home screen widget has no picture: it is drawn by Android, and `scripts/android_capture_test.sh` checks only its size and buttons. Screenshots: `docs/testing/android-phone-2026-12-24/`.
