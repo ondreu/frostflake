@@ -62,7 +62,7 @@ function caretBand(): (Band & { from: Element }) | null {
 }
 
 /** What scrolls around the caret's field. */
-function scrollerOf(from: Element | null): HTMLElement | null {
+export function scrollerOf(from: Element | null): HTMLElement | null {
   let box = from?.parentElement ?? null;
   while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
   return box;

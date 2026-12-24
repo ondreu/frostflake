@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
-import { revealCaret } from "./caret-view";
+import { revealCaret, scrollerOf } from "./caret-view";
 import { t } from "./i18n";
 import { keyboardHeight, nativeInsets, onKeyboard, setKeyboard } from "./phone-insets";
 import { SWIPE_THRESHOLD, sheetRows, stepSheet, tapSheet, type SheetState } from "./sheet-state";
@@ -86,7 +86,16 @@ function useCaretInSight(toolbar: RefObject<HTMLElement | null>) {
     if (toolbar.current) grown.observe(toolbar.current);
     const looked = (event: Event) => { if (!toolbar.current?.contains(event.target as Node)) away = true; };
     const taller = new ResizeObserver(again);
-    const field = () => { taller.disconnect(); if (document.activeElement) taller.observe(document.activeElement); };
+    const field = () => {
+      taller.disconnect();
+      const active = document.activeElement;
+      if (!active) return;
+      taller.observe(active);
+      // What stands above the field may fill in late, such as the head of a day.
+      for (let part: Element | null = active, box = scrollerOf(active); box && part && part !== box; part = part.parentElement) {
+        for (const above of Array.from(part.parentElement?.children ?? [])) if (above !== part) taller.observe(above, { box: "border-box" });
+      }
+    };
     field();
     document.addEventListener("focusin", field);
     for (const event of ["touchmove", "wheel"] as const) document.addEventListener(event, looked, { passive: true });

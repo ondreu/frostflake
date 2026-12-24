@@ -256,6 +256,26 @@ check("low in a daily note the caret stays in sight", async (page, cdp) => {
   await shot(page, "caret-daily");
 });
 
+check("what grows above a daily note does not push the caret out of sight", async (page, cdp) => {
+  await openScreen(page, "Daily");
+  const field = page.locator(".phone-tab .ProseMirror").first();
+  await field.waitFor();
+  await field.tap();
+  await page.locator(".phone-tools").waitFor();
+  await page.evaluate((height) => window.showKeyboard(height), KEYBOARD);
+  for (let line = 1; line <= 3; line += 1) { await page.keyboard.type(`row ${line}.`); if (line < 3) await enterKey(cdp); }
+  await inSight(page, "row 3.", "before");
+  await page.waitForTimeout(600);
+  // The head of the day fills in late on a slow phone. The browser itself makes up for it only once the page is scrolled.
+  await page.evaluate(() => {
+    let part = document.querySelector(".ProseMirror:focus");
+    while (!/auto|scroll/.test(getComputedStyle(part.parentElement).overflowY)) part = part.parentElement;
+    const above = part.previousElementSibling ?? part.firstElementChild;
+    above.style.paddingBottom = "140px";
+  });
+  await inSight(page, "row 3.", "after the head grew");
+});
+
 check("a paste low in a note keeps the caret in sight", async (page) => {
   await openNote(page, "Long");
   await text(page, "Paragraph 9.").waitFor();
