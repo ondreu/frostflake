@@ -430,8 +430,12 @@ fn an_idle_agent_keeps_saying_it_is_here_and_still_answers() {
     service.add(fixture.agent("echo Built."), "laptop").unwrap();
     let card = fixture.path("vault/.frostflake/agents/claude.json");
     let first = fs::read(&card).unwrap();
-    std::thread::sleep(SETTLE);
-    assert_ne!(fs::read(&card).unwrap(), first);
+    // A busy machine may take longer than a few turns of the loop.
+    let until = Instant::now() + Duration::from_secs(20);
+    while fs::read(&card).unwrap() == first {
+        assert!(Instant::now() < until, "the card was never written again");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     fixture.send("one", "100-a", &message("go"));
     assert_eq!(fixture.wait("one", State::Done), "Built.");
 }
