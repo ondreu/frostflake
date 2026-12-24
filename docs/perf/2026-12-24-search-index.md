@@ -53,10 +53,50 @@ Core only, `scripts/gen_large_vault.py`, release build, the same container.
 `cargo run --release -p pkm-vault-fs --example index_bench -- VAULT INDEX`.
 Times are the first and the repeated call; memory is the resident size.
 
-@@TABLE@@
+| 10,000 notes | Before | First start | Next start |
+|---|---|---|---|
+| Search complete | 1.0 s | 0.85 s | **0.02 s** |
+| Search, four queries | 20–26 ms | 8–13 ms | 8–19 ms |
+| Tasks, 20,160 of them | 280 / 31 ms | 30 / 26 ms | 72 / 40 ms |
+| Flake | 283 / 84 ms | 46 / 42 ms | 79 / 40 ms |
+| Backlinks | 76 / 49 ms | 31 / 31 ms | 31 / 32 ms |
+| Tags | 431 / 47 ms | 31 / 31 ms | 29 / 31 ms |
+| A base over all notes | 268 / 84 ms | 91 / 83 ms | 77 / 76 ms |
+| Memory at the end, at most | 350 MB | 87 MB | 62 MB |
+| Index | – | 9 MB | |
 
-- A single search in 100,000 notes takes longer than before for rare words:
-  it looks at the word lists on the disk. In 10,000 notes nothing is slower.
+| 100,000 notes | Before | First start | Next start |
+|---|---|---|---|
+| Search complete | 13.2 s | 11.3 s | **0.15 s** |
+| Search "t", all notes | 40 ms | 65 ms | 65 ms |
+| Search "note 0012", 64 notes | 8 ms | 16 ms | 17 ms |
+| Tasks, 199,780 of them | 2,849 / 350 ms | 453 / 457 ms | 826 / 629 ms |
+| Flake | 3,498 / 1,229 ms | 589 / 619 ms | 803 / 517 ms |
+| Backlinks | 1,009 / 683 ms | 521 / 516 ms | 463 / 454 ms |
+| Tags | 5,373 / 684 ms | 279 / 312 ms | 281 / 278 ms |
+| A base over all notes | 2,811 / 1,076 ms | 1,597 / 1,282 ms | 1,071 / 1,014 ms |
+| Memory at the end, at most | 1,187 MB | 591 MB | 477 MB |
+| Index | – | 84 MB | |
+
+| 1,000,000 notes | Before | First start | Next start |
+|---|---|---|---|
+| Search complete | 583 s | 125–186 s | **1.4–1.9 s** |
+| Search "t", all notes | 0.8–1.4 s | 0.8 s | 0.7 s |
+| Search "note 0012", 247 notes | 0.27 s | 0.25–0.34 s | 0.21–0.32 s |
+| Tasks (no note has a marked one) | 33.0 / 4.8 s | 0.7 / 0.8 s | 0.6 / 0.6 s |
+| Flake | 80.2 / 17.4 s | 11.0 / 11.1 s | 8.7 / 9.0 s |
+| Backlinks | not run | 9.3 / 8.8 s | 8.5 / 10.7 s |
+| Memory, at most | 7,827 MB | **1,747 MB** | **947 MB** |
+| Index | – | 846 MB | |
+
+A walk over the files now and then adds 50 ms at 100,000 and 600 ms at
+1,000,000 notes to one search. The first start of 1,000,000 was measured before
+the last changes to loading and Tasks; both next starts after the loading one.
+
+- Slower than before with 100,000 notes, all under 0.7 s: a single search (8 to
+  25 ms more), and Tasks asked again (0.1 to 0.3 s more).
+- In 10,000 notes nothing is slower. Tasks asked again varies between 26 and
+  40 ms; three runs in turn gave 30 ms, and 33 ms for the code before.
 - The first start still reads every note. Search answers from what is read.
 
 ## Not covered

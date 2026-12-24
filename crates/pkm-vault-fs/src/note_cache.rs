@@ -528,7 +528,11 @@ impl ParsedNote {
     /// What the index on the disk keeps of the note at `path`.
     #[cfg(feature = "disk-index")]
     pub(crate) fn record(&self, path: &str, filter: &str) -> NoteRecord {
-        let NoteTasks { tasks, headings } = self.find_tasks(path, Some(filter));
+        let filter = Some(filter).filter(|filter| !filter.is_empty());
+        // Kept with the note, for who asks for its tasks next.
+        let NoteTasks { tasks, headings } = self
+            .tasks_for(path, filter)
+            .unwrap_or_else(|_| self.find_tasks(path, filter));
         NoteRecord {
             revision: self.revision.to_string(),
             tags: self.tags().to_vec(),
