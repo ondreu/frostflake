@@ -265,15 +265,17 @@ jobs:
           mkdir -p dist-nightly
           for target in aarch64 x86_64; do
             built=0
-            for attempt in 1 2; do
+            for attempt in 1 2 3 4; do
               if (cd apps/desktop && npx tauri android build --target "$target" --apk); then
                 built=1
                 break
               fi
-              [ "$attempt" -eq 2 ] && break
-              # Maven Central occasionally answers Kotlin artifact requests with 429.
-              echo "Android $target build failed on attempt $attempt; retrying once after 30s"
-              sleep 30
+              [ "$attempt" -eq 4 ] && break
+              # Maven Central answers Kotlin artifact requests with 429 at times,
+              # for longer than a minute; what is built by then is kept.
+              wait=$((attempt * attempt * 30))
+              echo "Android $target build failed on attempt $attempt; trying again in ${wait}s"
+              sleep "$wait"
             done
             [ "$built" = 1 ] || { echo "Android $target build failed" >&2; exit 1; }
             # Tauri 2 writes both targets to the same universal/release path.
