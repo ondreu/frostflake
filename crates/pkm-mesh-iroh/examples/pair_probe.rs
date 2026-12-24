@@ -108,6 +108,7 @@ fn member(dir: &Path, seconds: u64) {
         service,
         HostOptions {
             listen_host: "0.0.0.0".into(),
+            listen_port: 0,
             announce: Some(([255, 255, 255, 255], DISCOVERY_PORT).into()),
             lifetime: Duration::from_secs(seconds),
             notebook: "Garden".into(),

@@ -88,6 +88,7 @@ impl Member {
             Arc::clone(&service),
             HostOptions {
                 listen_host: "127.0.0.1".into(),
+                listen_port: 0,
                 announce: Some(call),
                 lifetime,
                 notebook: "Garden".into(),

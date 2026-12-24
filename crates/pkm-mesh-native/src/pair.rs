@@ -303,6 +303,8 @@ fn relay_word(state: RelayState) -> &'static str {
 pub struct HostOptions {
     /// Where to listen, for example `0.0.0.0`.
     pub listen_host: String,
+    /// The port to listen on; 0 takes any free one.
+    pub listen_port: u16,
     /// Where to call on the local network; `None` for nowhere.
     pub announce: Option<SocketAddr>,
     pub lifetime: Duration,
@@ -394,7 +396,7 @@ pub struct PairingHost {
 
 impl PairingHost {
     pub fn open(service: Arc<MeshService>, options: HostOptions) -> io::Result<Arc<Self>> {
-        let listener = TcpListener::bind((options.listen_host.as_str(), 0))?;
+        let listener = TcpListener::bind((options.listen_host.as_str(), options.listen_port))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let code = Code::random();

@@ -219,6 +219,7 @@ pub async fn mesh_add_device(session: tauri::State<'_, Session>) -> Result<HostV
             Arc::clone(&run.service),
             HostOptions {
                 listen_host: run.listen_host.clone(),
+                listen_port: 0,
                 announce: run.announce,
                 lifetime: LIFETIME,
                 notebook: open.info().name,

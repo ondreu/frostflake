@@ -96,6 +96,12 @@ fn pair(
     answer: Option<&str>,
     typed: impl FnOnce(&str) -> String,
 ) -> (Result<String, String>, Result<String, String>) {
+    // A port that is free now, to see that the pairing is where it was asked.
+    let asked = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
     let mut command = Command::new(BIN);
     command.args([
         "pair",
@@ -104,7 +110,7 @@ fn pair(
         "--vault",
         member.1,
         "--listen",
-        "127.0.0.1:0",
+        &asked,
         "--allow-write",
     ]);
     if answer.is_none() {
@@ -130,6 +136,7 @@ fn pair(
             break address.to_owned();
         }
     };
+    assert_eq!(address, asked);
     let mut join = Command::new(BIN)
         .args([
             "join",

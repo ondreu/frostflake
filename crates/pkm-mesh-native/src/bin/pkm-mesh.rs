@@ -149,8 +149,9 @@ fn agreed(args: &Args, question: &str) -> bool {
 
 fn pair(args: &Args, state_dir: &Path) -> Result<(), String> {
     let listen = args.get("--listen")?;
-    let host = listen
+    let (host, port) = listen
         .rsplit_once(':')
+        .and_then(|(host, port)| Some((host, port.parse().ok()?)))
         .ok_or("--listen is not an address")?;
     let vault = open_vault(args)?;
     let mut state = MeshState::open(state_dir).map_err(|error| error.to_string())?;
@@ -159,7 +160,8 @@ fn pair(args: &Args, state_dir: &Path) -> Result<(), String> {
         state,
         vault,
         LanSettings {
-            listen: listen.to_owned(),
+            // The port that was asked for is the pairing's.
+            listen: format!("{host}:0"),
             peers: Vec::new(),
             discover: args.port("--discover")?,
             announce: args.address("--announce")?,
@@ -170,7 +172,8 @@ fn pair(args: &Args, state_dir: &Path) -> Result<(), String> {
     let window = PairingHost::open(
         Arc::clone(&service),
         HostOptions {
-            listen_host: host.0.to_owned(),
+            listen_host: host.to_owned(),
+            listen_port: port,
             announce: args.address("--announce")?.or_else(|| call_on(listen)),
             lifetime: LIFETIME,
             notebook: args.get("--name").unwrap_or("Notebook").to_owned(),

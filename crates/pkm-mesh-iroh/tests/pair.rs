@@ -100,6 +100,7 @@ fn desk_at_once(ca: &[Vec<u8>], relay: Option<RelayLink>, common_relay: Option<R
         Arc::clone(&service),
         HostOptions {
             listen_host: "127.0.0.1".into(),
+            listen_port: 0,
             announce: None,
             lifetime: Duration::from_secs(60),
             notebook: "Garden".into(),
