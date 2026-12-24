@@ -9,7 +9,7 @@
 // stand-in for the visual viewport; the real one is tried in the emulator
 // (docs/testing/android-phone-2026-12-23.md).
 //
-//   node scripts/web_phone_touch.mjs [--dist apps/web/dist] [--shots DIR]
+//   node scripts/web_phone_touch.mjs [--dist apps/web/dist] [--shots DIR] [--only WORDS] [--dark]
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -20,6 +20,8 @@ import { choosePhoneHome, openPhoneSettings, openScreen } from "./web_phone.mjs"
 const option = (name, fallback) => { const at = process.argv.indexOf(name); return at < 0 ? fallback : process.argv[at + 1]; };
 const dist = resolve(option("--dist", "apps/web/dist"));
 const shots = option("--shots", "");
+const only = option("--only", "");
+const dark = process.argv.includes("--dark");
 const { chromium } = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 if (shots) await mkdir(shots, { recursive: true });
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png" };
@@ -43,12 +45,13 @@ const FILES = {
   "Blocks.md": "# Blocks\n\nalpha\n\nbravo\n\ncharlie\n",
   "Plan.md": "# Plan\n\n- [ ] Pack the bag #task\n",
   "Linked.md": "# Linked\n\nGo to [[Blocks]].\n",
+  "Lists.md": "# Lists\n\n- plain words\n- [[Blocks]] first\n- `code` first\n- **bold** first\n- a tag #tag here\n- see [[Blocks]] here\n- $\\frac{a}{b}$ tall\n- <mark>x</mark> $a^2$ sum\n- words that go on for so long that the item needs a second line on a phone\n  - deeper [[Blocks]]\n\n1. one\n2. [[Blocks]] two\n3. `three`\n\n- [ ] box plain\n- [ ] box [[Blocks]]\n",
 };
 const browser = await chromium.launch();
 const failures = [];
 
 async function phone(run, iphone) {
-  const context = await browser.newContext({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true, userAgent: iphone ? IPHONE : UA, deviceScaleFactor: shots ? 2 : 1 });
+  const context = await browser.newContext({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true, userAgent: iphone ? IPHONE : UA, deviceScaleFactor: shots ? 2 : 1, colorScheme: dark ? "dark" : "light" });
   await context.addInitScript(() => {
     const real = window.visualViewport;
     let keyboard = 0;
@@ -77,7 +80,7 @@ async function phone(run, iphone) {
 }
 
 const checks = [];
-const check = (name, run, iphone = false) => checks.push(async () => {
+const check = (name, run, iphone = false) => name.includes(only) && checks.push(async () => {
   try { await phone(run, iphone); console.log(`ok   ${name}`); }
   catch (error) {
     failures.push(name);
@@ -205,6 +208,269 @@ check("the caret stays above the toolbar and the keyboard", async (page, cdp) =>
   await seen("after six new lines");
   await page.locator(".phone-tools .tool-handle").tap();
   await seen("with the taller toolbar");
+});
+
+/** The place of the last `words` in the note being written, and what covers its foot. */
+const written = (page, words) => page.evaluate(([words, keyboard]) => {
+  const page = document.querySelector(".ProseMirror:focus") ?? document.querySelector(".ProseMirror");
+  const walk = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
+  let box = null;
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const at = node.data.lastIndexOf(words);
+    if (at < 0) continue;
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + words.length);
+    box = range.getBoundingClientRect();
+  }
+  const tools = document.querySelector(".phone-tools")?.getBoundingClientRect();
+  return { top: box?.top, bottom: box?.bottom, tools: tools?.top ?? innerHeight - keyboard };
+}, [words, KEYBOARD]);
+async function inSight(page, words, what) {
+  let state;
+  for (let turn = 0; turn < 24; turn += 1) {
+    state = await written(page, words);
+    if (state.top > 0 && state.bottom <= state.tools) { await page.waitForTimeout(60); state = await written(page, words); if (state.bottom <= state.tools) return; }
+    await page.waitForTimeout(50);
+  }
+  assert.fail(`${what}: "${words}" ends at ${state.bottom}, the toolbar starts at ${state.tools}`);
+}
+
+check("low in a daily note the caret stays in sight", async (page, cdp) => {
+  await openScreen(page, "Daily");
+  const field = page.locator(".phone-tab .ProseMirror").first();
+  await field.waitFor();
+  await field.tap();
+  await page.locator(".phone-tools").waitFor();
+  await page.evaluate((height) => window.showKeyboard(height), KEYBOARD);
+  for (let line = 1; line <= 24; line += 1) {
+    await page.keyboard.type(`row ${line}.`);
+    if (line % 6 === 0) await inSight(page, `row ${line}.`, "in the daily note");
+    await enterKey(cdp);
+  }
+  await page.keyboard.type("last");
+  await inSight(page, "last", "at the end");
+  await shot(page, "caret-daily");
+});
+
+check("a paste low in a note keeps the caret in sight", async (page) => {
+  await openNote(page, "Long");
+  await text(page, "Paragraph 9.").waitFor();
+  await tapEnd(page, "Paragraph 9.");
+  await page.evaluate((height) => window.showKeyboard(height), KEYBOARD);
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData("text/plain", `\n\n${Array.from({ length: 25 }, (_, index) => `Pasted ${index + 1}.`).join("\n\n")}`);
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await inSight(page, "Pasted 25.", "after the paste");
+});
+
+check("a picture that loads above the caret does not push it out of sight", async (page) => {
+  await openNote(page, "Long");
+  await text(page, "Paragraph 5.").waitFor();
+  await tapEnd(page, "Paragraph 5.");
+  await page.evaluate((height) => window.showKeyboard(height), KEYBOARD);
+  await inSight(page, "Paragraph 5.", "before");
+  await page.evaluate(() => { document.querySelector(".ProseMirror h1").style.paddingBottom = "300px"; });
+  await inSight(page, "Paragraph 5.", "after the note grew above it");
+});
+
+check("a slide to the caret that something stops halfway still gets there, and a finger's scroll stays", async (page, cdp) => {
+  await openNote(page, "Long");
+  await text(page, "Paragraph 14.").waitFor();
+  await tapEnd(page, "Paragraph 14.");
+  await page.waitForTimeout(500);
+  // Always from the same place: where the keyboard will cover the line.
+  const { bottom: at } = await written(page, "Paragraph 14.");
+  await page.locator(".phone-doc .doc-scroll").evaluate((node, by) => { node.scrollTop += by; }, at - 600);
+  await page.evaluate((height) => {
+    window.showKeyboard(height);
+    const box = document.querySelector(".phone-doc .doc-scroll"), from = box.scrollTop;
+    const stop = () => { if (box.scrollTop > from + 4) box.scrollTop = box.scrollTop; else requestAnimationFrame(stop); };
+    stop();
+  }, KEYBOARD);
+  await inSight(page, "Paragraph 14.", "after the stop");
+  await finger(cdp, "touchStart", 200, 300);
+  for (let step = 1; step <= 10; step += 1) { await finger(cdp, "touchMove", 200, 300 + step * 15); await page.waitForTimeout(16); }
+  await finger(cdp, "touchEnd");
+  await page.waitForTimeout(700);
+  const { bottom, tools } = await written(page, "Paragraph 14.");
+  assert.ok(bottom > tools, "the note stays where the finger put it");
+  await page.keyboard.type("x");
+  await inSight(page, "Paragraph 14.x", "writing goes back to the caret");
+});
+
+check("a new line inside a long block is in sight", async (page) => {
+  await openNote(page, "Long");
+  await text(page, "Paragraph 9.").waitFor();
+  await tapEnd(page, "Paragraph 9.");
+  await page.evaluate((height) => window.showKeyboard(height), KEYBOARD);
+  for (let line = 0; line < 30; line += 1) { await page.keyboard.type("more"); await page.keyboard.press("Shift+Enter"); }
+  // Nothing is typed on the new line yet: the line above it must leave room for it.
+  await page.waitForTimeout(300);
+  const { bottom, tools } = await written(page, "more");
+  assert.ok(bottom + 20 <= tools, `the line before the caret ends at ${bottom}, the toolbar starts at ${tools}`);
+});
+
+check("the keyboard opening and growing under the last line keeps it in sight", async (page) => {
+  await openNote(page, "Long");
+  await text(page, "Paragraph 30.").waitFor();
+  await page.locator(".phone-doc .doc-scroll").evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  await page.waitForTimeout(100);
+  await tapEnd(page, "Paragraph 30.");
+  for (const height of [KEYBOARD - 60, KEYBOARD, KEYBOARD + 40]) {
+    await page.evaluate((height) => window.showKeyboard(height), height);
+    await inSight(page, "Paragraph 30.", `with a keyboard of ${height}`);
+  }
+});
+
+check("writing low in Source stays in sight", async (page, cdp) => {
+  await openNote(page, "Long");
+  await page.locator(".phone-bar").getByRole("button", { name: "More" }).tap();
+  await page.getByRole("menuitemradio", { name: "Source" }).tap();
+  const field = page.locator("textarea[data-markdown-source]");
+  await field.waitFor();
+  await field.evaluate((node) => { node.focus(); node.setSelectionRange(node.value.length, node.value.length); });
+  await page.evaluate((height) => window.showKeyboard(height), KEYBOARD);
+  for (let line = 0; line < 8; line += 1) { await page.keyboard.type("low"); await enterKey(cdp); }
+  await page.keyboard.type("lowest");
+  await page.waitForTimeout(400);
+  await shot(page, "caret-source");
+  const place = await page.evaluate(() => {
+    const layer = document.querySelector(".source-layer");
+    const walk = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+    let box;
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const at = node.data.lastIndexOf("lowest");
+      if (at < 0) continue;
+      const range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + 6); box = range.getBoundingClientRect();
+    }
+    return { bottom: box?.bottom, top: box?.top, tools: document.querySelector(".phone-tools").getBoundingClientRect().top };
+  });
+  assert.ok(place.top > 0 && place.bottom <= place.tools, JSON.stringify(place));
+});
+
+check("bullets, numbers and boxes stand on the first line of their text", async (page) => {
+  await openNote(page, "Lists");
+  await text(page, "plain words").waitFor();
+  await page.waitForTimeout(500);
+  await shot(page, "lists");
+  // The baseline of the mark and of the first letters: an empty inline box stands on it.
+  const rows = await page.locator(".phone-doc .preview .u-item").evaluateAll((items) => items.map((item) => {
+    const base = (into) => { const foot = document.createElement("span"); foot.style.cssText = "display:inline-block;width:0;height:0"; into.prepend(foot); const { bottom } = foot.getBoundingClientRect(); foot.remove(); return bottom; };
+    const words = item.querySelector(".u-text"), mark = item.querySelector(".u-marker"), box = item.querySelector("input[type=checkbox]");
+    const range = document.createRange(); range.selectNodeContents(words);
+    const letters = base(words);
+    const middle = box && box.getBoundingClientRect().top + box.offsetHeight / 2;
+    return { words: words.textContent.slice(0, 20), off: mark ? base(mark) - letters : middle - (letters - 5.5) };
+  }));
+  assert.ok(rows.length >= 12, `${rows.length} items`);
+  assert.deepEqual(rows.filter(({ off }) => Math.abs(off) > 1.5), []);
+});
+
+const pin = (page, path) => page.evaluate((path) => window.pkmSpike.host.pin(path), path);
+check("a pinned note opens every time", async (page) => {
+  await pin(page, "Plan.md");
+  await page.reload();
+  for (let turn = 1; turn <= 3; turn += 1) {
+    await page.locator('.pin-row button[title="Plan.md"]').tap();
+    await page.locator('.phone-doc .note-header[data-path="Plan.md"]').waitFor({ state: "attached" }).catch(() => assert.fail(`tap ${turn} opened nothing`));
+    await page.waitForTimeout(250);
+    await page.goBack();
+    await page.locator('.phone-dock button[aria-current="page"]', { hasText: "Home" }).waitFor();
+  }
+});
+
+const shownNote = (page, path) => page.locator(`.phone-doc .note-header[data-path="${path}"]`).waitFor({ state: "attached" });
+check("several notes stay open, one tap apart", async (page) => {
+  const sheet = page.locator(".tabs-sheet");
+  const tabs = () => page.getByRole("button", { name: /^Open notes: / });
+  await openNote(page, "Plan");
+  await tabs().tap();
+  await shot(page, "tabs-one");
+  await sheet.getByRole("button", { name: "Open another note" }).tap();
+  await page.locator(".phone-find-field input").fill("Blocks");
+  await page.locator(".mobile-search-hit", { hasText: "Blocks" }).first().tap();
+  await shownNote(page, "Blocks.md");
+  await page.waitForTimeout(300);
+  await shot(page, "tabs-bar");
+  await page.getByRole("button", { name: "Open notes: 2" }).tap();
+  assert.deepEqual(await sheet.locator(".tab-choose > span").allTextContents(), ["Plan", "Blocks"]);
+  assert.equal(await sheet.locator('.tab-choose[aria-current="true"]').textContent(), "Blocks");
+  await shot(page, "tabs-two");
+  await sheet.locator(".tab-choose", { hasText: "Plan" }).tap();
+  await shownNote(page, "Plan.md");
+  await page.waitForTimeout(300);
+  // Back retraces the switch.
+  await page.goBack();
+  await shownNote(page, "Blocks.md");
+  await page.waitForTimeout(300);
+  await tabs().tap();
+  await sheet.locator(".tab-choose", { hasText: "Plan" }).tap();
+  await shownNote(page, "Plan.md");
+  await page.waitForTimeout(300);
+  // Closing the open one shows the other, and Back does not get stuck on it.
+  await tabs().tap();
+  await sheet.getByRole("button", { name: "Close Plan" }).tap();
+  await shownNote(page, "Blocks.md");
+  await page.getByRole("button", { name: "Open notes: 1" }).waitFor({ state: "attached" });
+  assert.equal(await sheet.count(), 1, "the sheet stays for the next one");
+  await page.waitForTimeout(300);
+  await sheet.getByRole("button", { name: "Close Blocks" }).tap();
+  await page.locator('.phone-dock button[aria-current="page"]', { hasText: "Home" }).waitFor();
+  assert.equal(await tabs().count(), 0, "nothing is open");
+});
+
+check("open notes are kept for the next start, and Home leads to them", async (page) => {
+  await openNote(page, "Plan");
+  await page.waitForTimeout(200);
+  await page.reload();
+  await page.getByRole("button", { name: "Open notes: 1" }).tap();
+  await shot(page, "tabs-home");
+  await page.locator(".tabs-sheet .tab-choose", { hasText: "Plan" }).tap();
+  await shownNote(page, "Plan.md");
+  await page.waitForTimeout(300);
+  await page.goBack();
+  await page.locator('.phone-dock button[aria-current="page"]', { hasText: "Home" }).waitFor();
+});
+
+check("the block handle has room for a finger and leaves the text alone", async (page) => {
+  for (const name of ["Blocks", "Lists"]) {
+    await openNote(page, name);
+    await page.waitForTimeout(400);
+    const room = () => page.locator(".phone-doc .preview .block-grip").evaluateAll((grips) => grips.slice(0, 8).map((grip) => {
+      const unit = grip.closest(".unit"), box = grip.getBoundingClientRect(), y = box.top + box.height / 2;
+      const words = unit.querySelector("p, h1, .u-marker, input")?.getBoundingClientRect().left;
+      const hit = (x, y) => document.elementFromPoint(x, y)?.closest(".block-grip") === grip;
+      let left = box.left + 4, right = left, top = y, bottom = y;
+      while (left > 0 && hit(left - 1, y)) left -= 1;
+      while (hit(right + 1, y)) right += 1;
+      while (hit(box.left + 4, top - 1)) top -= 1;
+      while (hit(box.left + 4, bottom + 1)) bottom += 1;
+      return { what: unit.dataset.unit, left, wide: right - left, high: bottom - top, over: right - words, above: y - top, below: bottom - y, line: unit.getBoundingClientRect().height };
+    }));
+    const quiet = await room();
+    for (const each of quiet) {
+      assert.ok(each.wide >= 22 && each.left <= 1, `from the edge of the screen: ${JSON.stringify(each)}`);
+      assert.ok(each.high >= Math.min(40, each.line - 2), `high: ${JSON.stringify(each)}`);
+      assert.ok(Math.abs(each.above - each.below) <= 8 || each.high >= 40, `around the handle: ${JSON.stringify(each)}`);
+      assert.ok(each.over <= 9, `only slightly into the line: ${JSON.stringify(each)}`);
+    }
+    await tapEnd(page, name === "Blocks" ? "alpha" : "plain words");
+    for (const each of await room()) assert.ok(each.over <= 0.5, `not over the text while writing: ${JSON.stringify(each)}`);
+    await done(page);
+    await page.waitForTimeout(300);
+  }
+  // The first letter takes the caret.
+  await openNote(page, "Blocks");
+  await tapEnd(page, "charlie");
+  const first = await text(page, "alpha").boundingBox();
+  await page.touchscreen.tap(first.x + 2, first.y + first.height / 2);
+  await page.keyboard.type("Z");
+  await done(page);
+  await becomes(page, "Blocks.md", FILES["Blocks.md"].replace("alpha", "Zalpha"), "the caret is at the start of the line");
 });
 
 check("the toolbar slides up", async (page) => {
@@ -347,7 +613,7 @@ check("the phone's settings have no line width", async (page) => {
 
 // Each check has its own browser context, so three can run side by side.
 const queue = [...checks];
-await Promise.all(Array.from({ length: 3 }, async () => { for (let next = queue.shift(); next; next = queue.shift()) await next(); }));
+await Promise.all(Array.from({ length: 4 }, async () => { for (let next = queue.shift(); next; next = queue.shift()) await next(); }));
 await browser.close();
 server.close();
 if (failures.length) { console.error(`${failures.length} of ${checks.length} failed`); process.exit(1); }
