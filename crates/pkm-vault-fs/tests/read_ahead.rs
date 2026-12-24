@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use pkm_vault_fs::Vault;
+use pkm_vault_fs::{FolderScope, Vault};
 
 fn write(root: &std::path::Path, notes: usize) {
     for index in 0..notes {
@@ -52,4 +52,25 @@ fn a_first_scan_of_many_notes_finds_everything_and_sees_later_edits() {
     )
     .unwrap();
     assert_eq!(vault.index_tasks(None).unwrap().len(), 2501);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_out_of_reach_does_not_stop_a_client_that_may_not_see_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    write(root.path(), 21);
+    let locked = root.path().join("Locked");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&locked).is_ok() {
+        return; // The super user reads everything.
+    }
+    let mut vault = Vault::open(root.path()).unwrap();
+    vault
+        .set_scopes(Some(FolderScope::new(&["F0"]).unwrap()), None)
+        .unwrap();
+    let tasks = vault.index_tasks(None);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(tasks.unwrap().len(), 3);
 }

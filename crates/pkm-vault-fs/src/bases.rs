@@ -118,7 +118,7 @@ impl Vault {
         self.read_ahead("bases", |_, note| {
             note.properties();
             note.tags();
-        })?;
+        });
         visit_files(
             &self.root,
             "",
@@ -219,7 +219,7 @@ impl Vault {
         self.read_ahead("bases", |_, note| {
             note.properties();
             note.tags();
-        })?;
+        });
         visit_files(
             &self.root,
             "",

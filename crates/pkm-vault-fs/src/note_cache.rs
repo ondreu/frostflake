@@ -236,11 +236,7 @@ impl Vault {
     /// large vault does not wait for one thread. Scans that start together
     /// wait for one reading. Only a head start: the scan that follows checks
     /// every note as always, and reads and reports whatever was skipped here.
-    pub(crate) fn read_ahead(
-        &self,
-        purpose: &str,
-        prepare: impl Fn(&str, &ParsedNote) + Sync,
-    ) -> Result<(), VaultError> {
+    pub(crate) fn read_ahead(&self, purpose: &str, prepare: impl Fn(&str, &ParsedNote) + Sync) {
         /// Fewer notes are read sooner than threads are worth.
         const ENOUGH: usize = 1000;
         /// Notes one thread takes at a time.
@@ -251,24 +247,26 @@ impl Vault {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !ahead.insert(purpose.to_owned()) {
-            return Ok(());
+            return;
         }
         // The rest of the machine keeps a core.
         let threads = std::thread::available_parallelism()
             .map_or(1, |cores| cores.get().saturating_sub(1))
             .min(8);
         if threads < 2 {
-            return Ok(());
+            return;
         }
         let mut paths: Vec<String> = Vec::new();
         // The cache holds the whole vault; each scan decides what its client sees.
         let all = crate::access::Access::default();
-        crate::search::visit_notes(&self.root, "", &all, &mut |_, _, path| {
+        let walked = crate::search::visit_notes(&self.root, "", &all, &mut |_, _, path| {
             paths.push(path.to_owned());
             Ok(())
-        })?;
-        if paths.len() < ENOUGH {
-            return Ok(());
+        });
+        // A folder that cannot be read is the scan's to report, if its client
+        // may see it at all.
+        if walked.is_err() || paths.len() < ENOUGH {
+            return;
         }
         let next = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|scope| {
@@ -309,7 +307,6 @@ impl Vault {
             .map(|(path, note)| (path.clone(), Arc::clone(&note.source)))
             .collect();
         self.finder.share_texts(&texts);
-        Ok(())
     }
 
     /// The folder at a vault path, without following links.

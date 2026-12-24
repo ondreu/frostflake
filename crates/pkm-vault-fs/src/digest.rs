@@ -407,7 +407,7 @@ impl Vault {
         let mut visited: Vec<String> = Vec::new();
         self.read_ahead(&format!("tasks {filter}"), |path, note| {
             let _ = note.tasks_for(path, Some(&filter));
-        })?;
+        });
         visit_notes(
             &self.root,
             "",

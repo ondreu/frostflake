@@ -136,7 +136,7 @@ impl Vault {
         let mut under_folder = false;
         self.read_ahead("dates", |_, note| {
             note.properties();
-        })?;
+        });
         visit_notes(
             &self.root,
             "",

@@ -106,7 +106,7 @@ impl Vault {
         let filter = query.global_filter.filter(|filter| !filter.is_empty());
         self.read_ahead(&format!("tasks {}", filter.unwrap_or("")), |path, note| {
             let _ = note.tasks_for(path, filter);
-        })?;
+        });
         visit_notes(
             &self.root,
             "",
@@ -242,7 +242,7 @@ impl Vault {
         let mut visited: Vec<String> = Vec::new();
         self.read_ahead(&format!("tasks {}", filter.unwrap_or("")), |path, note| {
             let _ = note.tasks_for(path, filter);
-        })?;
+        });
         visit_notes(
             &self.root,
             "",

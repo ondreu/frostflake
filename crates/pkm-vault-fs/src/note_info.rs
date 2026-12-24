@@ -77,7 +77,7 @@ impl Vault {
         self.read_note(path)?;
         let mut sources: Vec<(String, std::sync::Arc<crate::note_cache::ParsedNote>)> = Vec::new();
         let mut visited: Vec<String> = Vec::new();
-        self.read_ahead("links", |_, _| ())?;
+        self.read_ahead("links", |_, _| ());
         visit_notes(
             &self.root,
             "",
@@ -131,7 +131,7 @@ impl Vault {
         let paths = self.list_files()?;
         let mut sources: Vec<(String, std::sync::Arc<crate::note_cache::ParsedNote>)> = Vec::new();
         let mut visited: Vec<String> = Vec::new();
-        self.read_ahead("links", |_, _| ())?;
+        self.read_ahead("links", |_, _| ());
         visit_notes(
             &self.root,
             "",
