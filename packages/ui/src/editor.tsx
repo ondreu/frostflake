@@ -21,7 +21,7 @@ import { NewNoteDialog, NewObjectButton, NewObjectDialog, entryId } from "./new-
 import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
 import { initialNoteFolder, moveTargetPath, retargetTabs } from "./note-actions-model";
 import { InsertTemplateDialog } from "./templates";
-import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
+import { BrokenTypes, useObjectTypes } from "./objects-view";
 import { reopenTab } from "./workspace-navigation";
 import { NotebookKindContext, useNotebookKind } from "./notebook-kind";
 import { typeNameOf, typeWord } from "./object-props.ts";
@@ -2060,14 +2060,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           id: "inbox", name: t("settings.inbox", "Inbox"), icon: "inbox" as const,
           render: () => <Suspense fallback={null}><InboxRules host={host} canWrite={canWrite} onSaved={refreshFiles} /></Suspense>,
         }] : []),
-        ...(objects.available ? [{
+        ...(objects.available && objectShell ? [{
           id: "objects", name: "Objects", icon: "objects" as const,
           render: () => <>
-            {objectShell && !objects.error ? <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
+            {!objects.error ? <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
               <TypeSettings host={host} types={objects.types} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onMoved={objectsMoved}
                 onOpen={(path) => { settingsBridge.current.close?.(); void openPath(path); }} open={typeShown} /></Suspense>
-              : <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
-              onOpenTemplate={(path) => { void openPath(path); }} />}
+              : <BrokenTypes state={objects} />}
           </>,
         }] : []),
         ...(host.searchModel ? [{ id: "search", name: t("settings.searchPage", "Search"), icon: "search" as const,
