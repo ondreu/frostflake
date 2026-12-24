@@ -8,6 +8,7 @@
 //
 // Set FROSTFLAKE_TEST_DIST to probe a bundle outside apps/web/dist. Locally a
 // browser executable can be supplied with FF_CHROMIUM_PATH / FF_FIREFOX_PATH.
+import { exampleNotebook } from "./example_notes.mjs";
 import { openScreen } from "./web_phone.mjs";
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
@@ -103,8 +104,8 @@ async function openNote(page, path, phone = false) {
   await settle(page);
 }
 async function openGraph(page, phone = false) {
-  if (phone) await openScreen(page, "Graph");
-  else await page.getByRole("button", { name: "Graph", exact: true }).first().click();
+  if (phone) await openScreen(page, "Flake");
+  else await page.getByRole("button", { name: "Flake", exact: true }).first().click();
   await page.locator(".graph-tools").waitFor({ timeout: 20000 });
   await page.locator(".graph-node").first().waitFor({ timeout: 20000 });
   await settle(page);
@@ -189,7 +190,7 @@ try {
             `${label}: Context view must return with the main note`);
           near((await rect(page, ".right-col")).w, normal.w, 1, `${label}: the normal width returns with Context`);
           // A peek width set by hand is the user's choice and is kept for the next peek.
-          await page.getByRole("tab", { name: "Graph", exact: true }).click();
+          await page.getByRole("tab", { name: "Flake", exact: true }).click();
           await settle(page);
           await clickNode(page, "Leaf A");
           const grip = page.locator('[aria-label="Resize context panel"]');
@@ -199,7 +200,7 @@ try {
           const manual = await rect(page, ".right-col");
           await page.getByRole("tab", { name: "Graph center" }).click();
           await settle(page);
-          await page.getByRole("tab", { name: "Graph", exact: true }).click();
+          await page.getByRole("tab", { name: "Flake", exact: true }).click();
           await settle(page);
           await clickNode(page, "Leaf B");
           const kept = await rect(page, ".right-col");
@@ -251,6 +252,31 @@ try {
           }
           await shot(page, `${viewport.name}-comments`);
           return `text column ${plain.w.toFixed(1)}px -> ${withComments.w.toFixed(1)}px; ${placement}`;
+        });
+        await attempt(`${label} properties beside the graph`, async () => {
+          // The panel's own rules for lists and forms once spread the rows of a note opened in it.
+          await seed(page);
+          await page.evaluate(async (all) => {
+            for (const { path, source } of all) await window.pkmSpike.store.put(path, new TextEncoder().encode(source));
+          }, await exampleNotebook(page, "2026-12-22"));
+          await page.reload();
+          await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
+          const rows = (root) => page.evaluate((at) => {
+            const tops = [...document.querySelectorAll(`${at} .obj-row`)].map((row) => row.getBoundingClientRect().y);
+            return tops.slice(1).map((top, index) => Math.round(top - tops[index]));
+          }, root);
+          await openGraph(page);
+          await page.locator('.graph-node[data-id="People/Ada Example.md"]').evaluate((el) => el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+          await page.locator(".beside-editor .obj-row").nth(3).waitFor({ timeout: 20000 });
+          await settle(page);
+          const side = await rows(".beside-editor");
+          await shot(page, `${viewport.name}-beside-properties`);
+          await page.getByRole("button", { name: "Open in workspace" }).click();
+          await page.locator(".beside-editor").waitFor({ state: "detached" });
+          await page.locator(".preview .obj-row").nth(3).waitFor({ timeout: 20000 });
+          await settle(page);
+          assert.deepEqual(side, await rows(".preview"), `${label}: the rows stand as close as in the main editor`);
+          return `rows every ${side[0]}px`;
         });
         await attempt(`${values.browser}/wide desktop rail`, async () => {
           const wide = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: "reduce" });
@@ -305,7 +331,7 @@ try {
       await attempt(`${label} layout chunk fails to load`, async () => {
         await page.route(/graph-force-[^/]*\.js$/, (route) => route.abort());
         await seed(page);
-        await page.getByRole("button", { name: "Graph", exact: true }).first().click();
+        await page.getByRole("button", { name: "Flake", exact: true }).first().click();
         const alert = page.locator(".graph-engine-failed");
         await page.locator(".graph-node").first().waitFor({ timeout: 20000 }).catch(() => undefined);
         await page.waitForTimeout(1000);

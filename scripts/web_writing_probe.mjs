@@ -136,7 +136,7 @@ async function run({ name, width, height, dark = false }) {
 }
 const OPEN = async (page, phone) => {
   if (phone) { const { openScreen } = await import("./web_phone.mjs"); await openScreen(page, "Explorer"); await page.locator(`[data-open-path="${NOTE}"]`).first().click(); }
-  else { await page.keyboard.press("Control+k"); await page.keyboard.type("Writing"); await page.waitForTimeout(400); await page.keyboard.press("Enter"); }
+  else await page.locator(`[data-open-path="${NOTE}"]`).first().click();
   await page.locator(`.note-header[data-path="${NOTE}"]`).waitFor({ state: "attached" });
 };
 try {

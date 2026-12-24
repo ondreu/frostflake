@@ -9,6 +9,19 @@ import { useSearchModel } from "./use-search.ts";
 const DISMISSED = "pkm-search-model-offer";
 const count = (value: number) => value.toLocaleString("en-US");
 
+/** The most the model was seen to take while it opens, in megabytes. */
+const MEMORY = 700;
+/** What the browser says this device has, in gigabytes; not every one does. */
+const deviceMemory = () => (navigator as { deviceMemory?: number }).deviceMemory;
+
+/** Said before the download and next to the model: its size is not only on the disk. */
+function MemoryWarning() {
+  const has = deviceMemory();
+  return <p className="model-memory"><Icon name="alert" /><span><b>{t("searchModel.memory", "Needs up to {size} MB of memory.", { size: MEMORY })}</b>{" "}
+    {has !== undefined && has <= 4 ? t("searchModel.memoryLow", "This device has little memory: Frostflake may become slow or be closed. Better leave the model off here.")
+      : t("searchModel.memoryWhy", "Leave the model off on a phone or a computer with little memory. Search by words works without it.")}</span></p>;
+}
+
 function problem(error: NonNullable<SearchModelStatus["error"]>): string {
   return error === "network" ? t("searchModel.network", "The download stopped. Check the connection and try again.")
     : error === "wrong_file" ? t("searchModel.wrongFile", "The downloaded file is not the expected one, so it was not kept. Try again later.")
@@ -60,8 +73,9 @@ export function SearchModelCard({ host, wanted }: { host: NoteHost; wanted: bool
     <Icon name="spark" />
     <div>
       <h2>{t("searchModel.offer", "Find notes by meaning, too")}</h2>
-      <p>{t("searchModel.what", "A small model on this device finds notes that say the same in other words. It works best in English. It is downloaded once from {from}, {size}. Your notes and searches never leave this device.",
+      <p>{t("searchModel.what", "A model on this device finds notes that say the same in other words, and links similar notes in Flake. It knows many languages. It is downloaded once from {from}, {size}. Your notes and searches never leave this device.",
         { from: status.from, size: megabytes(status.bytes) })}</p>
+      <MemoryWarning />
       {status.error && <p role="alert" className="notice">{problem(status.error)}</p>}
       <div className="model-actions">
         <button type="button" className="primary" onClick={() => void act("download")}>
@@ -88,11 +102,12 @@ export function SearchModelSettings({ host }: { host: NoteHost }) {
       hint={state === "off" ? t("searchModel.off", "Search by meaning is switched off on this device.")
         : state === "ready" ? read && read.done >= read.total ? t("searchModel.ready", "On this device, {size}. It has read all {count} notes of this vault.", { size, count: count(read.total) })
           : t("searchModel.here", "On this device, {size}.", { size })
-          : t("searchModel.what", "A small model on this device finds notes that say the same in other words. It works best in English. It is downloaded once from {from}, {size}. Your notes and searches never leave this device.",
+          : t("searchModel.what", "A model on this device finds notes that say the same in other words, and links similar notes in Flake. It knows many languages. It is downloaded once from {from}, {size}. Your notes and searches never leave this device.",
             { from: status.from, size })}>
       {state === "missing" && <button type="button" className="secondary" onClick={() => void act("download")}>{t("searchModel.get", "Download {size}", { size })}</button>}
       {state === "ready" && !sure && <button type="button" className="secondary" onClick={() => setSure(true)}>{t("searchModel.remove", "Remove…")}</button>}
     </Row>
+    {state !== "off" && <MemoryWarning />}
     <Progress status={status} cancel={() => void act("cancel")} />
     {status.error && <p role="alert" className="notice">{problem(status.error)}</p>}
     {failed && <p role="alert" className="notice">{t("searchModel.removeFailed", "The model could not be removed. Close other Frostflake windows and try again.")}</p>}

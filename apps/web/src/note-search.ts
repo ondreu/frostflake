@@ -2,7 +2,7 @@
 // switcher and Deep search. A worker holds the index, so typing never waits
 // for it, and answers from what it has read so far while it reads the rest.
 
-import type { Reading, SearchChoices, SearchHit, SearchPage } from "../../../packages/ui/src/host.ts";
+import type { Reading, SearchChoices, SearchHit, SearchPage, SimilarPair } from "../../../packages/ui/src/host.ts";
 import type { SearchRequest } from "../../../packages/ui/src/search-request.ts";
 import type { IndexFile } from "./core.ts";
 import { noteSteps, type Source } from "./note-texts.ts";
@@ -152,6 +152,8 @@ export function noteSearch(store: Source & { name: string; sharedByName?: boolea
     search: (request: SearchRequest) => ask<SearchPage>("find", { request }),
     choices: () => ask<SearchChoices>("choices", {}),
     meaning: (request: SearchRequest, alone: boolean) => ask<{ hits: SearchHit[]; read: Reading }>("meaning", { request, alone }),
+    /** Similar notes by what they mean; null without a model that has read them all. */
+    near: async (perNote?: number, maxPairs?: number): Promise<SimilarPair[] | null> => model ? ask<SimilarPair[]>("near", { perNote, maxPairs }) : null,
     stale() {
       if (fed) fed.stale();
       else worker?.post("stale", {});
