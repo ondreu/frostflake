@@ -419,6 +419,8 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
   text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--color-accent-ink) 35%, transparent); text-underline-offset: 3px;
 }
 .wikilink:hover:not(:disabled) { filter: none; text-decoration-color: var(--color-accent-ink); }
+/* The icon of a linked object, sized and set by the words beside it. */
+svg.icon.link-icon.link-icon { display: inline-block; width: .95em; height: .95em; margin-inline-end: .22em; vertical-align: -.12em; }
 .wikilink:focus-visible { border-radius: 3px; }
 .link-local { color: var(--accent-ink); }
 .unit hr { border: none; border-top: 1px solid var(--line-2); margin: var(--space-4) 0; }

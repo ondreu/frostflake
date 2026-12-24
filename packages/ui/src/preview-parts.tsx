@@ -1,4 +1,4 @@
-import { FileIcon } from "./file-icon";
+import { FileIcon, LinkIcon } from "./file-icon";
 import { createElement, createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { closesFence, readings } from "./edit-map";
@@ -754,7 +754,7 @@ function NoteLink({ node, ctx }: { node: Extract<Inline, { t: "wikilink" }>; ctx
   const date = ctx.settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
   return <button ref={button} type="button" className={date ? "wikilink date" : "wikilink"} title={node.target} onClick={() => void ctx.follow(node.target)}
     {...(actions ? hold : {})}>
-    {date ? relativeDate(date, new Date()) : node.label === node.target ? linkName(node.target) : node.label}
+    <LinkIcon target={node.target} />{date ? relativeDate(date, new Date()) : node.label === node.target ? linkName(node.target) : node.label}
   </button>;
 
 }

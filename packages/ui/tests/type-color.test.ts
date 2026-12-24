@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { colorSlots, slotToken, typeSlots } from "../src/graph-look.ts";
-import { objectTypeOf } from "../src/object-shell-model.ts";
+import { linkTypes, objectTypeOf } from "../src/object-shell-model.ts";
 import type { ObjectType } from "../src/host.ts";
 import { TYPE_COLORS, typeColor } from "../src/type-color.ts";
 
@@ -32,4 +32,14 @@ test("in the graph the folder of a type has the type's colour, and no other fold
   assert.equal(slotToken(slots.get("Notes")!), "--graph-plain");
   assert.equal(slots.get("Drafts"), 0);
   assert.ok(!known.has("People"), "a type that changes its colour changes here too");
+});
+
+test("a link leads to the type of its object, by path, name or heading, and to none when two types share the name", () => {
+  const linked = linkTypes(["People/Ada.md", "Notes/Ada.md", "People/Bo.md", "Free.md"], types);
+  assert.equal(linked("Bo")?.name, "Person");
+  assert.equal(linked("bo#Work")?.name, "Person");
+  assert.equal(linked("People/Ada.md")?.name, "Person");
+  assert.equal(linked("Ada"), undefined);
+  assert.equal(linked("Free"), undefined);
+  assert.equal(linked("Missing"), undefined);
 });

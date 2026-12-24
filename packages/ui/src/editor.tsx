@@ -1,5 +1,5 @@
 import { typeColor } from "./type-color.ts";
-import { FileIcon, ObjectTypes } from "./file-icon";
+import { FileIcon, KnownObjects, useKnownObjects } from "./file-icon";
 import { appMenu } from "./menu-targets";
 import { movesAsNote } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
@@ -222,8 +222,6 @@ const HEARTH: Tab = { id: "hearth", label: hearthLabel, icon: "home" };
 const DAILY: Tab = { id: "daily", label: t("workspace.daily", "Daily"), icon: "calendar" };
 const TRASH: Tab = { id: "trash", label: t("trash.title", "Trash"), icon: "trash" };
 const workspaceKey = (vaultKey: string) => `frostflake.workspace.${vaultKey}`;
-
-const NO_TYPES: never[] = [];
 
 function fileTab(path: string, icon: IconName, baseView?: number): Tab {
   if (icon === "file" && isArtifactPath(path)) icon = "artifact";
@@ -484,6 +482,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const notebook = useNotebookKind(host, filesVersion);
   const objectShell = notebook === "objects";
   /** The switcher names an object's type in an object notebook (and leaves templates out). */
+  const known = useKnownObjects(host, objectShell ? objects.types : null, filesVersion);
   const switcherType = objectShell ? (path: string) => objectTypeLabel(path, objects.types, t) : undefined;
   /** Change type… for the open note (object notebooks). */
   const [changingType, setChangingType] = useState(false);
@@ -1744,7 +1743,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
     <NotebookKindContext.Provider value={notebook}>
     <TaskStoreContext.Provider value={taskStore}>
-    <ObjectTypes.Provider value={objectShell ? objects.types : NO_TYPES}><FileOpening.Provider value={showFileNow}>
+    <KnownObjects.Provider value={known}><FileOpening.Provider value={showFileNow}>
     <Shell
       explorerLabel={objectShell ? t("objects.title", "Objects") : undefined}
       mobileDock={phoneDock}
@@ -2405,7 +2404,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
     </Shell>
-    </FileOpening.Provider></ObjectTypes.Provider>
+    </FileOpening.Provider></KnownObjects.Provider>
     </TaskStoreContext.Provider>
     </NotebookKindContext.Provider>
     </ArtifactRuntimeContext.Provider>

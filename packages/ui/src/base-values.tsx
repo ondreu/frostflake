@@ -1,3 +1,4 @@
+import { LinkIcon } from "./file-icon";
 import { typeColor } from "./type-color.ts";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
@@ -41,7 +42,7 @@ export function Value({ value, kind, relative, onOpen, onUrl, stars }: {
   if (text.includes("[[")) {
     return <span>{cellParts(text).map((part, index) => part.kind === "link"
       ? <button key={index} type="button" className="bv-link base-wikilink" data-wikilink={part.path}
-          onClick={(event) => { event.stopPropagation(); onOpen(part.path); }}>{part.text === part.path.replace(/\.md$/i, "") ? plainLink(`[[${part.text}]]`) : part.text}</button>
+          onClick={(event) => { event.stopPropagation(); onOpen(part.path); }}><LinkIcon target={part.path} />{part.text === part.path.replace(/\.md$/i, "") ? plainLink(`[[${part.text}]]`) : part.text}</button>
       : <span key={index}>{part.text}</span>)}</span>;
   }
   const day = dayOf(text);

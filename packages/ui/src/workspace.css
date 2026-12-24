@@ -1733,7 +1733,7 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
   --graph-5: var(--hue-red, #F08AA6); --graph-6: var(--hue-yellow, #DDBB5C); --graph-7: var(--hue-cyan, #62CDBB); --graph-8: var(--hue-other, #98A8F5);
 }
 
-/* The colour of a type of object: its icon, wherever the type or one of its objects is shown, and a thin stripe where an object names its type. */
+/* The colour of a type of object: its icon, wherever the type or one of its objects is shown. */
 [data-type-color="blue"] { --type-color: var(--graph-1); }
 [data-type-color="orange"] { --type-color: var(--graph-2); }
 [data-type-color="green"] { --type-color: var(--graph-3); }
@@ -1743,4 +1743,3 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 [data-type-color="teal"] { --type-color: var(--graph-7); }
 [data-type-color="gray"] { --type-color: var(--graph-plain); }
 svg.icon[data-type-color][data-type-color], [data-type-color]:is(.bv-tile, .type-chip, .phone-chip, .type-icon) > .icon:first-child { color: var(--type-color); }
-:is(.type-chip, .phone-chip)[data-type-color] { box-shadow: inset 3px 0 0 var(--type-color); }

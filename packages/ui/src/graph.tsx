@@ -1,4 +1,4 @@
-import { ObjectTypes } from "./file-icon";
+import { KnownObjects } from "./file-icon";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, type GraphData, type NoteHost, type SimilarPair } from "./host";
 import { filterGraph, folderOf, withoutNodes, type FilterState } from "./graph-filters";
@@ -91,7 +91,7 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
   /** Where a button sends the camera; the picture glides there. */
   const goalRef = useRef<Camera | null>(null);
   const placesRef = useRef(new Map<string, Point>());
-  const types = useContext(ObjectTypes);
+  const { types } = useContext(KnownObjects);
   const colorsRef = useRef<{ by: GraphColor; known: Map<string, number> }>({ by: look.color, known: new Map() });
   const dragRef = useRef<{ pointer: number; index: number; x: number; y: number; moved: boolean } | null>(null);
   const draggedRef = useRef(false);

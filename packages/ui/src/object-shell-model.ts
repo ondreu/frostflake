@@ -146,6 +146,19 @@ export function objectTypeLabel(path: string, types: readonly ObjectType[], t: T
   return objectTypeOf(path, types)?.name ?? t("objects.untyped", "Note");
 }
 
+/** Finds the type a link leads to, by path or by name. Objects of one name but of different types give none. */
+export function linkTypes(paths: readonly string[], types: readonly ObjectType[]): (target: string) => ObjectType | undefined {
+  const found = new Map<string, ObjectType | undefined>();
+  for (const path of paths) {
+    const type = objectTypeOf(path, types);
+    const full = path.replace(/\.md$/i, "").toLowerCase();
+    const name = full.slice(full.lastIndexOf("/") + 1);
+    if (full !== name) found.set(full, type);
+    found.set(name, found.has(name) && found.get(name) !== type ? undefined : type);
+  }
+  return (target) => found.get(target.split("#")[0].trim().replace(/\.md$/i, "").toLowerCase());
+}
+
 /** The type of the object at `path`, by its folder, or the type whose overview it is. A template is neither. */
 export function objectTypeOf(path: string, types: readonly ObjectType[]): ObjectType | undefined {
   if (TEMPLATES.test(path)) return undefined;
