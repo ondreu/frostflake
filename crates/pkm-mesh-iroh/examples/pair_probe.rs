@@ -16,7 +16,6 @@
 use std::{
     env, fs,
     io::Write,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -70,12 +69,11 @@ fn ca() -> Vec<Vec<u8>> {
 
 fn secret_file(path: PathBuf, text: &str) {
     let aside = path.with_extension("new");
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&aside)
-        .expect("a new file");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&aside).expect("a new file");
     file.write_all(text.as_bytes()).expect("written");
     fs::rename(aside, path).expect("renamed");
 }

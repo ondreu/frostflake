@@ -649,7 +649,7 @@ export function SyncSetup({ host, onStarted, start }: {
   }
   const restore = {
     icon: "key" as const, title: t("sync.restore.heading", "Restore from recovery kit"),
-    hint: t("sync.restore.hint", "You lost your other devices. You need your 24 words and your sync server."),
+    hint: t("sync.restore.hint", "You lost your other devices. You need your 24 words or your passphrase, and your sync server."),
     onChoose: () => setStep("restore"),
   };
   const localHint = labels.explain;
