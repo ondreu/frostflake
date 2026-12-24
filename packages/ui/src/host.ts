@@ -73,6 +73,8 @@ export type TrashEntry = {
   name: string;
   deletedAtMs: number;
   revision: string;
+  /** A capture still named by its time: what it is called. */
+  title?: string;
 };
 
 /** What a restore reports: where the file landed, and whether the
@@ -417,7 +419,10 @@ export type RuleChange = { inbox: InboxRules } | { daily: DailyRule | null };
 export type RulePreview = { count: number; finished: number; undated: number; paths: string[]; next: string | null };
 
 /** One capture of the Inbox listing, as `listInbox` returns it. */
-export type InboxEntry = { path: string; source: string; created: string; preview: string };
+export type InboxEntry = { path: string; source: string; created: string; preview: string; /** Its `title` property, else its file name. */ title?: string };
+
+/** Edits a move of a note needs in the notes that link to it. */
+export type LinkEdits = { edits: { path: string; start_byte: number; end_byte: number; inserted: string }[] };
 
 /** The captures grouped by source, newest first, as `listInbox` returns them. */
 export type InboxGroup = { source: string; notes: InboxEntry[] };
@@ -1236,6 +1241,8 @@ export interface NoteHost {
    * writes nothing on refusal. Optional like `captureNote`.
    */
   processInboxNote?(path: string, revision: string, mode: string, folder?: string): Promise<ProcessedReceipt>;
+  /** The edits that lead every link to `from` to `to` instead, as a move plans them; nothing is written. */
+  planLinks?(from: string, to: string): Promise<LinkEdits>;
   /**
    * The user's own rules in this vault. Throws `{code: "invalid_rules"}`
    * when the file cannot be read. Optional: without it the settings pages
@@ -1649,6 +1656,8 @@ export type DeletedEntry = {
   time: string;
   size: number;
   source: "snapshot" | "trash";
+  /** What a note named by its time is called. */
+  title?: string;
 };
 
 /** One retained version of a note in sync history (T17), newest first as

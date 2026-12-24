@@ -2,6 +2,7 @@
 // file explorer. No host calls, no React: these are the parts the tests pin.
 
 import type { t } from "./i18n.ts";
+import { hasCaptureName, shownLink, titleOf } from "./note-names.ts";
 
 export type CellPart = { kind: "text"; text: string } | { kind: "link"; text: string; path: string };
 
@@ -37,8 +38,9 @@ export function cellParts(text: string): CellPart[] {
 export const opensHere = (path: string): boolean =>
   /\.(md|base|canvas|csv|tsv|pdf|png|jpe?g|gif|webp|svg|excalidraw|artifact\.html)$/i.test(path);
 
-/** A card title is the note's file name without its extension or folders. */
+/** A card title is what the note is called, without its extension or folders. */
 export function cardTitle(path: string, name?: unknown): string {
+  if (name === undefined && titleOf(path)) return titleOf(path)!;
   const raw = name === null || name === undefined ? path : String(name);
   const leaf = raw.split(/[\\/]/).pop() ?? raw;
   return leaf.replace(/(\.excalidraw\.md|\.artifact\.html|\.(md|base|canvas|csv|tsv|excalidraw))$/i, "").trim();
@@ -52,7 +54,7 @@ export function plainSnippet(source: string, limit = 140): string {
   text = text.replace(/\[\[([^\[\]]+)\]\]/g, (_all, inner: string) => {
     const pipe = inner.indexOf("|");
     const target = (pipe < 0 ? inner : inner.slice(0, pipe));
-    return target.split(/[#^]/, 1)[0];
+    return pipe < 0 && hasCaptureName(`${target.split(/[#^]/, 1)[0]}.md`) ? shownLink(target.split(/[#^]/, 1)[0]) : target.split(/[#^]/, 1)[0];
   });
   text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
   text = text.replace(/^\s{0,3}#{1,6}\s+/gm, "").replace(/^\s*[>*+-]\s+/gm, "");

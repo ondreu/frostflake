@@ -70,7 +70,7 @@ import { runSkill, useAiVault, useAiVisible } from "./ai-view";
 import { sendToHearth } from "./hearth-pending";
 import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
-import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
+import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, tabLabel, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
 import { t } from "./i18n";
 import { readHomeStart, useSettings, type SettingsSection } from "./settings";
 import { readPhoneHome, resolveHomeView } from "./home-choice";
@@ -90,6 +90,8 @@ import { TrashView } from "./trash-view";
 import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
 import { showBodyStatus } from "./editor-status.ts";
 import { openCount } from "./tasks-model";
+import { fileStem, hasCaptureName, shownName, shownPath, titleOf } from "./note-names.ts";
+import { onNoteMoved, useNames, useNoteTitles } from "./use-note-names.ts";
 
 export type PanelContext = {
   capabilities: Capabilities;
@@ -232,9 +234,7 @@ function kindOf(path: string): string {
     : isArtifactPath(path) ? t("objects.artifact", "Artifact") : isDrawingPath(path) ? t("panel.kindDrawing", "Drawing") : t("panel.kindNote", "Note");
 }
 
-function noteName(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");
-}
+const noteName = shownName;
 
 function retargetWorkspace(workspace: Workspace, from: string, to: string): Workspace {
   const title = noteName(to);
@@ -429,6 +429,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // A failed open keeps its safe diagnostic beside the plain sentence, so it
   // can be inspected and copied without putting browser text into status.
   const [openFailure, setOpenFailure] = useState<{ message: string; detail: string } | null>(null);
+  useNames();
   const failedOpen = (message: string, detail: unknown) => {
     setStatus(message);
     setOpenFailure({ message, detail: typeof detail === "string" ? detail : "" });
@@ -444,6 +445,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // Notes written by sync are not local edits, so nothing else bumps the
   // version; every host feeds the same applied-change marker here.
   useSyncFileRefresh(syncChanges, refreshFiles);
+  useNoteTitles(host, filesVersion, note);
+  useEffect(() => onNoteMoved(captureMoved));
   const base: BaseTarget | null = activeTab.icon === "table" && activeTab.baseView !== undefined
     ? { base: activeTab.path ?? null, view: activeTab.baseView, ...(activeTab.files ? { files: activeTab.files } : {}) } : null;
   /** Where in the opened note to go: a heading or block a link named. */
@@ -758,6 +761,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setWorkspace((current) => retargetWorkspace(current, from, to));
   }
 
+  /** A finished capture has its title as its name, and after an Undo its old one: what is open goes along. */
+  function captureMoved(from: string, to: string) {
+    retarget(from, to);
+    setRecent((paths) => [...new Set(paths.map((entry) => (entry === from ? to : entry)))]);
+    if (note?.path === from) void host.readNote(to).then(setNote, () => {});
+  }
+
   function selectTab(tab: Tab) {
     setWorkspace((current) => activateTab(current, tab));
   }
@@ -937,7 +947,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       // nothing left to rename: stay quiet rather than overwrite that
       // operation's own status. Only the rename's own failure is reported.
       void host.readNote(path).then((latest) => {
-        const title = titleRenameTarget(latest.source, latest.source, noteName(path), true);
+        const title = titleRenameTarget(latest.source, latest.source, fileStem(path), true);
         return title ? renameTitleRef.current(path, title).catch((reason) => setStatus(errorMessage(reason))) : undefined;
       }, () => undefined)
         .finally(() => setTitleCommit((current) => current === path ? null : current));
@@ -981,6 +991,16 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       }
       throw reason;
     } finally { setBusy(false); }
+  }
+
+  /** A capture's title is its property: the file keeps the name it was saved under until it is finished. */
+  async function retitle(path: string, typed: string) {
+    const title = typed.trim();
+    if (!title) throw new Error(t("note.emptyTitle", "Write a title."));
+    if (busy || blockDrafts[path]?.length) throw new Error(t("note.renamePending", "Finish editing this file before renaming it."));
+    const current = await host.readNote(path);
+    const patch = await host.planPropertyEdit(current.source, { set: { title } });
+    if (patch) acceptNote(await host.editNote({ path, revision: current.revision, patches: [patch] }));
   }
 
   async function restoreMissingNote() {
@@ -1385,14 +1405,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const titleInBody = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing
     && firstTitleHeading(note.source) !== null;
   // The file is named otherwise, and no rename to the title is on its way.
-  const ownFileName = titleInBody && titled !== note.path && titleCommit !== note.path
-    && !firstBlockIsTitleHeading(note.source, noteName(note.path));
+  const ownFileName = titleInBody && !hasCaptureName(note.path) && titled !== note.path && titleCommit !== note.path
+    && !firstBlockIsTitleHeading(note.source, fileStem(note.path));
   // A note shown with its title as the first H1 is tracked for renames.
   useEffect(() => {
     if (!note || !canWrite || !host.moveNote || view !== "preview" || !/\.md$/i.test(note.path)
       || isDrawingPath(note.path) || isDrawing(note.source)) return;
     if (titledRef.current !== note.path && titleCommit !== note.path
-      && firstBlockIsTitleHeading(note.source, noteName(note.path))) {
+      && firstBlockIsTitleHeading(note.source, fileStem(note.path))) {
       titledRef.current = note.path;
       setTitled(note.path);
     }
@@ -1466,7 +1486,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const pinnedNotes = host.listPinned && (!!pins?.length || pinError) && <section aria-label={t("workspace.pinned", "Pinned")}>
       <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2>
       {pins?.map((pin, index) => <div className="pin-row" key={pin.path}>
-        <button type="button" className="row" title={pin.path} disabled={busy || pin.missing}
+        <button type="button" className="row" title={shownPath(pin.path)} disabled={busy || pin.missing}
           aria-current={pin.path === note?.path} onClick={(event) => chooseFile(pin.path, event.ctrlKey)}>
           <Icon name="pin" /><span>{noteName(pin.path)}</span>
           {pin.missing && <small>{t("pins.missing", "Missing")}</small>}
@@ -1765,7 +1785,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       settingsBridge={settingsBridge}
       activeTab={activeTab.id}
       tabPanelId={panelId}
-      tabLabel={activeTab.label}
+      tabLabel={tabLabel(activeTab)}
       contextRequest={contextRequest}
       contextTitle={typePanelOn && !mobile ? t("objects.editType", "Edit type") : panelTitle}
       contextPeek={!!beside}
@@ -1880,7 +1900,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <section aria-labelledby="recent-heading">
               <h2 id="recent-heading" className="cap">Recent</h2>
               {recent.map((recentPath) => (
-                <button key={recentPath} type="button" className="row" title={recentPath} data-open-path={recentPath}
+                <button key={recentPath} type="button" className="row" title={shownPath(recentPath)} data-open-path={recentPath}
                   aria-current={recentPath === (shownAttachment?.path ?? note?.path)} disabled={busy}
                   onClick={(event) => chooseFile(recentPath, event.ctrlKey)}>
                   <Icon name={isArtifactPath(recentPath) ? "artifact" : "file"} /><span>{noteName(recentPath)}</span>
@@ -1988,7 +2008,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {attention?.(context)}
           {beside && <section className="beside-editor" aria-label={t("workspace.beside", "Open beside")}>
             <div className="beside-head">
-              <h3 title={beside.path}>{noteName(beside.path)}</h3>
+              <h3 title={shownPath(beside.path)}>{noteName(beside.path)}</h3>
               {beside.note && <button type="button" className="icobtn"
                 aria-label={t("workspace.beside.promote", "Open in workspace")} title={t("workspace.beside.promote", "Open in workspace")}
                 onClick={() => { const path = beside.path; besideRequest.current++; setBeside(null); void openPath(path); }}><Icon name="square" /></button>}
@@ -2301,7 +2321,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             chip={noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
               onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
               onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />}
-            onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />}
+            onRename={!canWrite ? undefined : titleOf(note.path) !== null ? (title) => retitle(note.path, title) : host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />}
           {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} at={filePlace} canWrite={canWrite} />}
           <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
             revision={note.revision} onChanged={() => setFilesVersion((value: number) => value + 1)} />

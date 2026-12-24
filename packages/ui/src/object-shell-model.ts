@@ -8,6 +8,7 @@
 
 import type { Json, NotebookKind, ObjectProperty, ObjectType, TypeChangeMode } from "./host";
 import { objectListName, templatesOf, typeHint } from "./object-props.ts";
+import { shownName } from "./note-names.ts";
 
 type Translate = (key: string, fallback: string, values?: Record<string, string | number>) => string;
 const plain: Translate = (_key, fallback, values) =>
@@ -123,9 +124,9 @@ function byName(a: string, b: string): number {
   return fileName(a).localeCompare(fileName(b)) || a.localeCompare(b);
 }
 
-/** A row's display name: the file name without the extensions the kind implies. */
+/** A row's display name: the file name without the extensions the kind implies, or a capture's title. */
 export function objectFileTitle(path: string): string {
-  return fileName(path).replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|csv|tsv|canvas|base|excalidraw)$/i, "");
+  return shownName(path);
 }
 
 /**

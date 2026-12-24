@@ -13,6 +13,8 @@ import { stillness } from "./motion";
 import { useDarkMode, useSettings } from "./settings";
 import { t } from "./i18n";
 import "./graph.css";
+import { shownPath, titleOf } from "./note-names.ts";
+import { useNames } from "./use-note-names.ts";
 
 // The note graph: canvas draws the moving notes, a transparent SVG holds the
 // focusable hit targets. The force engine and the drawing are lazy chunks, so
@@ -155,12 +157,14 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
     tags: tagFilter, folders: folderFilter, orphans: !look.lonely, attachments: !look.attachments, ghosts: look.ghosts,
   }), [tagFilter, folderFilter, look.lonely, look.attachments, look.ghosts]);
   const templates = useTemplates(host);
+  const names = useNames();
   const graph = useMemo(() => {
     if (!loaded) return null;
     // A template is a form for notes, not one of them; its own neighbourhood still shows it.
     const forms = new Set((templates?.templates ?? []).map(({ path }) => path).filter((path) => path !== centre));
-    return filterGraph(forms.size ? withoutNodes(loaded, forms) : loaded, filters);
-  }, [loaded, filters, templates, centre]);
+    const shown = filterGraph(forms.size ? withoutNodes(loaded, forms) : loaded, filters);
+    return { ...shown, nodes: shown.nodes.map((node) => ({ ...node, name: titleOf(node.id) ?? node.name })) };
+  }, [loaded, filters, templates, centre, names]);
   const tags = useMemo(() => [...new Set(loaded?.nodes.flatMap((node) => node.tags) ?? [])].sort(), [loaded]);
   const folders = useMemo(() =>
     [...new Set(loaded?.nodes.map((node) => folderOf(node.id)).filter(Boolean) ?? [])].sort(), [loaded]);
@@ -575,7 +579,7 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
                   if (node.ghost) return;
                   if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(node.id); }
                 }}>
-                <title>{node.ghost ? t("graph.ghostName", "{name}, not created yet", { name: node.name }) : node.id}</title>
+                <title>{node.ghost ? t("graph.ghostName", "{name}, not created yet", { name: node.name }) : shownPath(node.id)}</title>
               </circle>;
             })}
           </svg>

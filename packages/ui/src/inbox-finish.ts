@@ -3,13 +3,14 @@
 // fails takes back the ones before it. No React: node --test covers it.
 
 import type { DailySettings, InboxDone, Json, NewTaskDetails, NoteHost, Snapshot, VaultRules } from "./host";
-import { appendCaptureBody, captureBody, moveTarget, type ProcessingMode } from "./inbox-model.ts";
+import { appendCaptureBody, captureBody, finishedPath, hasCaptureName, inboxTitle, moveTarget, numberedTitle, shownTitle, titleFileName, type ProcessingMode } from "./inbox-model.ts";
+import { applyPatches } from "./history.ts";
 import { appendText } from "./object-shell-model.ts";
 import { restorePatch } from "./text-patch.ts";
 
 export type Undo = () => Promise<void>;
-/** Something made of a capture: where it is, and how to take it back. */
-export type Made = { path: string; undo: Undo };
+/** Something made of a capture: where it is, and how to take it back. A `note` made of it is what links to the capture mean from then on. */
+export type Made = { path: string; undo: Undo; note?: boolean };
 
 const failed = (code: string, message: string) => ({ kind: "failed", code, message });
 
@@ -36,6 +37,76 @@ export async function restore(host: NoteHost, written: Snapshot, earlier: string
   return host.editNote({ path: written.path, revision: written.revision, patches: [restorePatch(written.source, earlier)] });
 }
 
+/** Puts a note's exact earlier bytes back. Twice at most: a kept date may follow the first write. */
+async function exactly(host: NoteHost, path: string, earlier: string): Promise<void> {
+  let now = await host.readNote(path);
+  for (let turn = 0; turn < 2 && now.source !== earlier; turn += 1) now = await restore(host, now, earlier);
+}
+
+type Edits = Map<string, { startByte: number; endByte: number; replacement: string }[]>;
+
+/** The edits that lead the links to `from` to `to`, by the note they are in; not those in the two themselves. */
+async function planLinks(host: NoteHost, from: string, to: string): Promise<Edits> {
+  const edits: Edits = new Map();
+  for (const { path, start_byte, end_byte, inserted } of (await host.planLinks?.(from, to))?.edits ?? []) {
+    if (!/\.md$/i.test(path) || path === from || path === to) continue;
+    edits.set(path, [...edits.get(path) ?? [], { startByte: start_byte, endByte: end_byte, replacement: inserted }]);
+  }
+  return edits;
+}
+
+/** The text without the date the app keeps itself, which it may set with any write. */
+const undated = (source: string) => source.replace(/^updated:.*$/m, "");
+
+/** Moves the capture, links included. Taking it back gives it and every note that links to it the bytes they had. */
+async function move(host: NoteHost, note: Snapshot, target: string, folder: string | null): Promise<Made> {
+  if (!host.moveNote) throw failed("move_unavailable", "This app cannot move notes.");
+  const { path } = note;
+  const links = await planLinks(host, path, target);
+  const before = await Promise.all([...links.keys()].map((one) => host.readNote(one)));
+  // The core makes the folder when it is missing.
+  const byCore = folder !== null && host.processInboxNote && (hasCaptureName(path) || target === moveTarget(path, folder));
+  const moved = byCore ? await host.processInboxNote!(path, note.revision, "move", folder) : await host.moveNote(path, note.revision, target);
+  const revisionOf = async (one: string) => (await host.readNote(one).catch(() => null))?.revision;
+  // Only a note that nothing but the move wrote in can get its earlier text back.
+  const after = await Promise.all(before.map(async ({ path: one, source }) => {
+    try {
+      const now = await host.readNote(one);
+      return undated(now.source) === undated(applyPatches(source, links.get(one)!)) ? now.revision : null;
+    } catch { return null; }
+  }));
+  return { path: moved.path, undo: async () => {
+    const same = await Promise.all(before.map(async (one, index) => after[index] !== null && after[index] === await revisionOf(one.path)));
+    await host.moveNote!(moved.path, moved.revision, path);
+    await exactly(host, path, note.source);
+    // One somebody wrote in since keeps that; the move back has set its links right.
+    for (const [index, one] of before.entries()) if (same[index]) await exactly(host, one.path, one.source);
+  } };
+}
+
+/**
+ * Leads the links to `from` to the note at `to` that was made of it. The way
+ * back is planned while that note is still there, and taken once it is gone.
+ */
+async function relink(host: NoteHost, from: string, to: string): Promise<() => Promise<Undo>> {
+  const written: { before: Snapshot; after: Snapshot }[] = [];
+  for (const [path, patches] of await planLinks(host, from, to)) {
+    const before = await host.readNote(path);
+    written.push({ before, after: await host.editNote({ path, revision: before.revision, patches }) });
+  }
+  return async () => {
+    const back = await planLinks(host, to, from);
+    const now = await Promise.all([...back.keys()].map((path) => host.readNote(path)));
+    return async () => {
+      for (const { path, revision } of now) {
+        const own = written.find(({ after }) => after.path === path && after.revision === revision);
+        if (own) await exactly(host, path, own.before.source);
+        else await host.editNote({ path, revision, patches: back.get(path)! });
+      }
+    };
+  };
+}
+
 /** `folder/Name.md`, or `folder/Name 2.md` when that is taken. */
 export function freePath(path: string, folder: string, taken: readonly string[]): string {
   const first = moveTarget(path, folder);
@@ -46,7 +117,10 @@ export function freePath(path: string, folder: string, taken: readonly string[])
   }
 }
 
-/** Finishes the capture at `path`: a property first, then where it goes. */
+/**
+ * Finishes the capture at `path`: a property first, then where it goes. While
+ * it still has the name it was saved under, it gets its title as its name.
+ */
 export async function finishCapture(host: NoteHost, path: string, done: InboxDone, read?: Snapshot): Promise<Made> {
   const before = read ?? await host.readNote(path);
   const patch = done.set ? await host.planPropertyEdit(before.source, { set: { [done.set.property]: typedValue(done.set.value) } }) : null;
@@ -62,20 +136,17 @@ export async function finishCapture(host: NoteHost, path: string, done: InboxDon
         await restore(host, { ...written, path: back.path }, before.source);
       } };
     }
-    if (done.to === "folder") {
-      if (!host.moveNote) throw failed("move_unavailable", "This app cannot move notes.");
-      const target = freePath(path, done.folder ?? "", await host.listPaths());
-      if (target === path) return { path, undo: unmark };
-      // The folder is made when it is missing. A numbered name only happens in one that exists.
-      const moved = host.processInboxNote && target === moveTarget(path, done.folder ?? "")
-        ? await host.processInboxNote(path, written.revision, "move", done.folder)
-        : await host.moveNote(path, written.revision, target);
-      return { path: target, undo: async () => {
-        const back = await host.moveNote!(target, moved.revision, path);
-        // Its own links are rewritten by a move, and back again.
-        if (back.source !== written.source && patch) throw failed("conflict", "The capture is back in its place, but its text changed, so its property stays as it is.");
-        await restore(host, back, before.source);
-      } };
+    const folder = done.to === "folder" ? done.folder ?? "" : null;
+    const named = hasCaptureName(path);
+    // A host that cannot move notes can still mark one where it is.
+    if (folder !== null || named && host.moveNote) {
+      const paths = await host.listPaths();
+      const target = named ? finishedPath(path, shownTitle(path, (await host.properties(before.source)).properties ?? []), folder, paths)
+        : freePath(path, folder!, paths);
+      if (target !== path) {
+        const moved = await move(host, written, target, folder);
+        return { path: moved.path, undo: async () => { await moved.undo(); await exactly(host, path, before.source); } };
+      }
     }
   } catch (error) {
     // It went nowhere, so it is not marked as dealt with either.
@@ -88,21 +159,30 @@ export async function finishCapture(host: NoteHost, path: string, done: InboxDon
 /**
  * Makes something of a capture whose text was `seen`, then moves the capture
  * to the Trash. Without the second, there is no first: what was written into
- * the capture meanwhile must not go to the Trash unseen.
+ * the capture meanwhile must not go to the Trash unseen. Links to a capture
+ * that became a note lead to that note.
  */
 export async function convertCapture(host: NoteHost, path: string, seen: string, make: () => Promise<Made>): Promise<Made> {
   const read = await host.readNote(path);
   if (read.source !== seen) throw failed("capture_changed", "This capture was changed in the meantime. Close this window and open it again.");
   const made = await make();
+  let relinked: (() => Promise<Undo>) | undefined;
   let gone: Made;
   try {
+    if (made.note) relinked = await relink(host, path, made.path);
     gone = await finishCapture(host, path, { to: "trash" }, read);
   } catch (error) {
+    await relinked?.().then((back) => back()).catch(() => undefined);
     await made.undo().catch(() => undefined);
     throw error;
   }
   // First what was made: when somebody changed it since, nothing is taken back.
-  return { path: made.path, undo: async () => { await made.undo(); await gone.undo(); } };
+  return { path: made.path, undo: async () => {
+    const back = await relinked?.();
+    await made.undo();
+    await gone.undo();
+    await back?.();
+  } };
 }
 
 /** The capture's text without a first line that only repeats its title. */
@@ -152,6 +232,24 @@ export async function makeTask(host: NoteHost, { own, text, details, target, dai
 
 const end = (source: string) => new TextEncoder().encode(source).length;
 
+/**
+ * Makes a note called `title` with `create`, numbered while that name is taken.
+ * A title no file can be named by leaves the capture's own name. `set` is the
+ * title as it was typed, when the file cannot say it.
+ */
+export async function createTitled(capture: string, title: string, create: (title: string) => Promise<{ path: string }>): Promise<{ path: string; set: Record<string, Json> }> {
+  const name = titleFileName(title) === null ? inboxTitle(capture) : title;
+  for (let number = 1; ; number += 1) {
+    try {
+      const { path } = await create(numberedTitle(name, number));
+      return { path, set: inboxTitle(path) === title ? {} : { title } };
+    } catch (error) {
+      const { code = "" } = (error ?? {}) as { code?: string };
+      if (number >= 500 || !["exists", "equivalent_exists", "equivalent_candidate", "case_collision"].includes(code)) throw error;
+    }
+  }
+}
+
 /** Fills a note or an object that was just made: properties, the capture's tags, and its text at the end. */
 export async function fillNote(host: NoteHost, path: string, { body, set, tags }: {
   body: string; set?: Record<string, Json>; tags: string[];
@@ -177,7 +275,7 @@ export async function fillNote(host: NoteHost, path: string, { body, set, tags }
     await removed(host, path, revision)().catch(() => undefined);
     throw error;
   }
-  return { path, undo: removed(host, path, note.revision) };
+  return { path, undo: removed(host, path, note.revision), note: true };
 }
 
 /** Adds the text of a capture (its whole `source`) at the end of a note; an object notebook puts it under the day. */

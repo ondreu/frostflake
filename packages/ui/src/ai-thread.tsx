@@ -13,12 +13,13 @@ import { isDrawingPath } from "./drawing-model";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { shownName } from "./note-names.ts";
 
 const ChartCard = lazy(() => import("./ai-chart"));
 const AiArtifact = lazy(() => import("./ai-artifact"));
 const ArtifactPreview = lazy(() => import("./ai-artifact").then((module) => ({ default: module.ArtifactPreview })));
 
-const noteName = (path: string) => (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|canvas)$/i, "");
+const noteName = shownName;
 
 function Diff({ before, after }: { before: string; after: string }) {
   return <div className="ai-diff">

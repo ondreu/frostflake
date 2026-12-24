@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
+import { shownPath } from "./note-names.ts";
 import { noteLabel } from "./search-view.ts";
 
 /** What the phone shell puts on whichever home page is chosen. */
@@ -21,7 +22,7 @@ export function PhoneQuick({ parts, vault, status, recent, typeOf, onOpen }: {
     {parts.pinned}
     <section className="phone-card" aria-labelledby="phone-recent">
       <h2 id="phone-recent" className="cap">{t("quick.recent", "Recent")}</h2>
-      {shown.map((path) => <button key={path} type="button" className="row" title={path} data-open-path={path} onClick={() => onOpen(path)}>
+      {shown.map((path) => <button key={path} type="button" className="row" title={shownPath(path)} data-open-path={path} onClick={() => onOpen(path)}>
         <Icon name={/\.(base|csv)$/i.test(path) ? "table" : "file"} /><span>{noteLabel(path)}</span>
         <small>{typeOf ? typeOf(path) : path.split("/").slice(0, -1).join("/")}</small></button>)}
       {!shown.length && <p className="instruction">{t("phone.noRecent", "Notes you open show up here.")}</p>}

@@ -22,6 +22,7 @@ import { cardHost } from "./canvas-card-host";
 import { hearthFence, soleFence } from "./canvas-embed";
 import type { BackgroundStyle } from "./canvas";
 import { CanvasPicture } from "./canvas-picture";
+import { titleOf } from "./note-names.ts";
 
 // What a canvas card shows: Markdown rendered by the shared core's block
 // parser and the note view's inline renderer (text cards and note cards), and
@@ -321,9 +322,9 @@ function NoteCard({ path, subpath, ctx, saved }: { path: string; subpath?: strin
   return <div className="canvas-md"><Blocks units={section(drawn.units, drawn.source, subpath)} source={drawn.source} ctx={parts} /></div>;
 }
 
-/** The name shown for a file: its last segment, without `.md`. */
+/** The name shown for a file: its last segment, without `.md`, or a capture's title. */
 export function fileName(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/(\.excalidraw)?\.md$/i, "");
+  return titleOf(path) ?? (path.split("/").pop() ?? path).replace(/(\.excalidraw)?\.md$/i, "");
 }
 
 /** What a file card shows of its file, or null for a file the app cannot show. */

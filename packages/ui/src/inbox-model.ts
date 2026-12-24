@@ -11,6 +11,9 @@ import { todayString } from "./daily-model.ts";
 import { clockTime, shortDate, weekday } from "./date-format.ts";
 import { plainSnippet } from "./display-copy.ts";
 import type { Json } from "./host";
+import { hasCaptureName } from "./note-names.ts";
+
+export { hasCaptureName };
 
 export type ProcessingMode = "flag" | "replace" | "move" | "archive";
 
@@ -112,11 +115,12 @@ export function previewLine(source: string): string {
   return heading.replace(/\s+/g, " ").trim();
 }
 
-/** The title as it was written, while the file still has the name made from it. */
-function shownTitle(path: string, properties: [string, Json][]): string {
+/** The title as it was written, while the file is named by its time or still has the name made from the title. */
+export function shownTitle(path: string, properties: [string, Json][]): string {
   const name = inboxTitle(path);
   const title = scalarText(property(properties, "title"));
-  return title && captureFileName(title) === name.replace(/ \d+$/, "") || captureFileName(title) === name ? title : name;
+  const own = title && (hasCaptureName(path) || [name, name.replace(/ \d+$/, "")].includes(titleFileName(title) ?? ""));
+  return own ? title : name;
 }
 
 /** The candidate as a shown capture, or null when it is not one. */
@@ -232,22 +236,71 @@ function yamlKey(key: string): string {
   return key && /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
 }
 
-/** The file-name part of a title, as the Rust `file_name_part` makes it. */
-export function captureFileName(title: string): string {
+// The names below are the core's (`pkm_inbox`); crates/pkm-inbox/tests/names.json
+// holds both to the same answers.
+
+/** The file name of a new capture: `YYYYMMDDHHmm` of the local time `created` spells. */
+export function captureFileName(created: string): string | null {
+  const at = /^(\d{4})-(\d\d)-(\d\d)[Tt ](\d\d):(\d\d)/.exec(created);
+  return at && at.slice(1).join("");
+}
+
+// Rust's idea of white space: JavaScript's also has the byte order mark.
+const SPACES = /[^\S\uFEFF]+/;
+
+/** The file name a finished capture gets from its title; null when the title has nothing a name can use. */
+export function titleFileName(title: string): string | null {
   let name = title
     .replace(/[/\\:*?"<>|]/g, "-")
     .replace(/[#^\[\]]/g, " ")
-    .replace(/[\u0000-\u001F\u007F]/g, " ")
-    .split(/\s+/).filter(Boolean).join(" ");
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, " ")
+    .split(SPACES).filter(Boolean).join(" ");
   name = name.replace(/^[. ]+/, "").replace(/[. ]+$/, "");
-  if (name.length > 120) {
-    name = name.slice(0, 120).replace(/[. ]+$/, "");
-  }
+  name = firstBytes(name, 120).replace(/[. ]+$/, "");
   const stem = (name.split(".")[0] ?? "").toUpperCase();
   if (["CON", "PRN", "AUX", "NUL"].includes(stem) || /^COM[0-9]$/.test(stem) || /^LPT[0-9]$/.test(stem)) {
     name = `_${name}`;
   }
-  return name;
+  return /[\p{Alphabetic}\p{N}]/u.test(name) ? name : null;
+}
+
+/** As much of the start as fits into `limit` UTF-8 bytes, never half a character. */
+function firstBytes(text: string, limit: number): string {
+  let kept = "";
+  let size = 0;
+  for (const character of text) {
+    size += new TextEncoder().encode(character).length;
+    if (size > limit) break;
+    kept += character;
+  }
+  return kept;
+}
+
+/** The title at `number` (1 is the plain one), short enough that the number stays in the file name. */
+export const numberedTitle = (title: string, number: number): string =>
+  number <= 1 ? title : `${firstBytes(titleFileName(title) ?? title, 114).trimEnd()} ${number}`;
+
+/** The title as it was typed, on one line: only line breaks and blank edges are taken out. */
+export const captureTitle = (title: string): string => title.trim().replace(/\r\n|\r|\n/g, " ");
+
+/** Two names one link could mean: they differ only in capitals, accents or spaces. */
+export const sameName = (path: string): string => path.slice(path.lastIndexOf("/") + 1)
+  .normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/\s+/).join(" ");
+
+/**
+ * Where a finished capture goes: `folder`, or where it is, under its title when
+ * it still has the name it was saved under and the title gives one; numbered
+ * while another note anywhere in the vault has that name. As the core does it.
+ */
+export function finishedPath(path: string, title: string, folder: string | null, paths: readonly string[]): string {
+  const kept = folder === null ? path : moveTarget(path, folder);
+  const name = hasCaptureName(path) ? titleFileName(title) : null;
+  if (name === null) return kept;
+  const taken = new Set(paths.filter((other) => other !== path && /\.md$/i.test(other)).map(sameName));
+  for (let number = 1; ; number += 1) {
+    const target = capturePath(kept.slice(0, Math.max(0, kept.lastIndexOf("/"))), name, number);
+    if (!taken.has(sameName(target))) return target;
+  }
 }
 
 /** The exact capture bytes every surface writes (see `pkm_inbox::render_capture`). */
@@ -258,10 +311,9 @@ export function renderCapture(
   created: string,
   tags: string[],
 ): string {
-  const oneLine = title.split(/\s+/).filter(Boolean).join(" ");
   const lines = [
     "---",
-    `${yamlKey("title")}: ${yamlScalar(oneLine)}`,
+    `${yamlKey("title")}: ${yamlScalar(captureTitle(title))}`,
     `${yamlKey("inbox")}: ${yamlScalar(source)}`,
     `${yamlKey("created")}: ${yamlScalar(created)}`,
   ];

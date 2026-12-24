@@ -22,6 +22,7 @@ import { useDailySettings } from "./ai-daily";
 import { FullScreen } from "./fullscreen";
 import { errorMessage, type Json, type NoteHost } from "./host";
 import { t } from "./i18n";
+import { shownName } from "./note-names.ts";
 
 export const ArtifactRuntimeContext = createContext<{
   vaultKey?: string;
@@ -330,7 +331,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     },
     recentNotes: async () => (recentRef.current ?? [])
       .filter((entry) => /\.md$/i.test(entry) && !entry.split("/").some((part) => part.startsWith(".")))
-      .map((entry) => ({ path: entry, title: entry.split("/").pop()?.replace(/\.md$/i, "") ?? entry })),
+      .map((entry) => ({ path: entry, title: shownName(entry) })),
     get frequentNotes() { return bridgeInputs.current.frequentNotes; },
     get selectedNotePath() { return bridgeInputs.current.selectedNotePath; },
     openNote: (path) => {

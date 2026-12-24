@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Json } from "../src/host.ts";
 import {
@@ -10,6 +11,11 @@ import {
   captureBody,
   captureFileName,
   capturePath,
+  captureTitle,
+  finishedPath,
+  hasCaptureName,
+  numberedTitle,
+  titleFileName,
   moveTarget,
   renderCapture,
   byDay,
@@ -110,7 +116,6 @@ test("capture bytes match the Rust bytes exactly", () => {
   // A title with a colon and quotes round-trips.
   assert.ok(renderCapture('Pump: "check"', "Body", "agent", "2026-12-09T08:15:00Z", [])
     .startsWith('---\ntitle: "Pump: \\"check\\""\n'));
-  assert.equal(captureFileName("Pump: check?"), "Pump- check-");
   assert.equal(capturePath("Inbox", "Pump check", 1), "Inbox/Pump check.md");
   assert.equal(capturePath("Inbox", "Pump check", 2), "Inbox/Pump check 2.md");
   assert.equal(capturePath("", "Idea", 1), "Idea.md");
@@ -182,4 +187,38 @@ test("the title is shown as it was written until the file gets another name", ()
   assert.equal(titled("Inbox/Pump- check-.md"), "Pump: check?");
   assert.equal(titled("Inbox/Pump- check- 2.md"), "Pump: check?");
   assert.equal(titled("Inbox/The pump.md"), "The pump");
+});
+
+/** The core's own test reads the same file. */
+test("names are the ones the core gives", () => {
+  const cases = JSON.parse(readFileSync(new URL("../../../crates/pkm-inbox/tests/names.json", import.meta.url), "utf8"));
+  const check = (name: string, run: (...input: any[]) => unknown) => {
+    assert.ok(cases[name].length > 2, name);
+    for (const row of cases[name]) assert.deepEqual(run(...row.slice(0, -1)), row.at(-1), `${name} ${JSON.stringify(row)}`);
+  };
+  check("capture_file_name", captureFileName);
+  check("capture_path", capturePath);
+  check("has_capture_name", hasCaptureName);
+  check("title_file_name", titleFileName);
+  check("capture_title", captureTitle);
+});
+
+test("a capture named by its time is shown by its title, whatever the title is", () => {
+  const shown = (path: string, title: Json) => toInboxNote({ path, properties: [["inbox", "app"], ["title", title]] })?.title;
+  const long = "A title far longer than any file name could ever be, ".repeat(4).trim();
+  assert.equal(shown("Inbox/202612240905.md", long), long);
+  assert.equal(shown("Inbox/202612240905 2.md", "???"), "???");
+  assert.equal(shown("Inbox/202612240905.md", ""), "202612240905");
+  // A name the user gave the file is what it is called.
+  assert.equal(shown("Inbox/Mine.md", "Else"), "Mine");
+  assert.equal(shown("Inbox/a-b 2.md", "a/b"), "a/b");
+});
+
+test("a finished capture is numbered while its name is in use anywhere", () => {
+  const at = "Inbox/202612240905.md";
+  assert.equal(finishedPath(at, "Žluť", null, [at, "A/zlut.md", "B/Žluť 2.md", "Žluť 3.csv"]), "Inbox/Žluť 3.md");
+  assert.equal(finishedPath(at, "Idea", "Filed/", [at, "Inbox/Idea.txt"]), "Filed/Idea.md");
+  assert.equal(finishedPath("Inbox/Idea.md", "Else", "Filed", []), "Filed/Idea.md");
+  const long = numberedTitle("x".repeat(300), 12);
+  assert.ok(titleFileName(long)?.endsWith("x 12"), long);
 });

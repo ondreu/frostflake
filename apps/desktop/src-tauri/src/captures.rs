@@ -46,8 +46,9 @@ const DONE: &str = ".done-";
 const SETTINGS: &str = "capture-settings.json";
 /// The import cap every other attachment path uses.
 pub const MAX_FILE: u64 = 64 * 1024 * 1024;
-/// How much of a long first line becomes the title; the body keeps all of it.
-const TITLE_CHARS: usize = 80;
+/// How much of a first line becomes the title: all of any title somebody types,
+/// but not a whole shared article. The body keeps all of it.
+const TITLE_CHARS: usize = 500;
 
 /// One save at a time in this process: the app and the capture screen share it.
 static SAVING: Mutex<()> = Mutex::new(());
@@ -82,6 +83,8 @@ struct State {
     refused: BTreeMap<String, String>,
     /// The note, once it is written and only refused files are left here.
     note: Option<String>,
+    /// Its title, which becomes its file name when it is finished.
+    title: String,
     /// Files that note shows: only their removal can still be pending.
     placed: BTreeSet<String>,
     /// The user asked to try a refused file again.
@@ -247,15 +250,14 @@ fn portable_name(name: &str) -> String {
         return name.to_owned();
     }
     let (stem, extension) = match name.rsplit_once('.') {
-        Some((stem, extension)) => (stem, pkm_inbox::capture_file_name(extension)),
+        Some((stem, extension)) => (
+            stem,
+            pkm_inbox::title_file_name(extension).unwrap_or_default(),
+        ),
         None => (name, String::new()),
     };
-    let stem = pkm_inbox::capture_file_name(stem);
-    let stem = if stem.is_empty() {
-        "Shared file"
-    } else {
-        &stem
-    };
+    let stem = pkm_inbox::title_file_name(stem);
+    let stem = stem.as_deref().unwrap_or("Shared file");
     [
         format!("{stem}.{extension}"),
         format!("_{stem}.{extension}"),
@@ -267,20 +269,20 @@ fn portable_name(name: &str) -> String {
     .unwrap_or_else(|| "Shared file".into())
 }
 
-/// The note's title: the first line with words, cut at a word when it is
-/// long. Text a file name cannot be made of (only emoji, say) and captures
+/// The note's title: the first line with words as it was typed, cut at a word
+/// when it is very long. Text without words (only emoji, say) and captures
 /// without text are named by what they hold and when they were made, because
 /// a capture is never refused for its wording.
 fn title(text: &str, files: &[PathBuf], created: &str) -> String {
     for line in text.lines() {
-        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = line.trim();
         let mut short: String = line.chars().take(TITLE_CHARS).collect();
         if short.len() < line.len()
             && let Some((words, _)) = short.rsplit_once(' ')
         {
             short = words.to_owned();
         }
-        if names_a_file(&short) {
+        if has_words(&short) {
             return short;
         }
     }
@@ -293,17 +295,15 @@ fn title(text: &str, files: &[PathBuf], created: &str) -> String {
         let stem = stem
             .rsplit_once('.')
             .map_or(stem.as_str(), |(stem, _)| stem);
-        if names_a_file(stem) {
+        if has_words(stem) {
             return stem.to_owned();
         }
     }
     format!("Capture {when}").trim().to_owned()
 }
 
-fn names_a_file(title: &str) -> bool {
-    pkm_inbox::capture_file_name(title)
-        .chars()
-        .any(char::is_alphanumeric)
+fn has_words(title: &str) -> bool {
+    pkm_inbox::title_file_name(title).is_some()
 }
 
 /// Saves every finished or abandoned entry. An entry on screen stays, unless
@@ -518,7 +518,8 @@ fn save(
         .filter(|file| !state.placed.contains(&key(file)))
         .collect();
     let (text, cut_short) = match &earlier {
-        Some(note) => (format!("Belongs to [[{}]]", note_name(note)), Vec::new()),
+        // The link is written once the notebook is open.
+        Some(_) => (String::new(), Vec::new()),
         None => (
             entry.text.trim_end().to_owned(),
             files_in(&path.join(INCOMING))
@@ -533,7 +534,7 @@ fn save(
                 .collect(),
         ),
     };
-    if text.trim().is_empty() && files.is_empty() && cut_short.is_empty() {
+    if earlier.is_none() && text.trim().is_empty() && files.is_empty() && cut_short.is_empty() {
         remove(path).map_err(|error| error.to_string())?;
         return Ok((None, Vec::new()));
     }
@@ -549,6 +550,7 @@ fn save(
         state = State {
             vault: known.id.clone(),
             note: state.note,
+            title: state.title,
             placed: state.placed,
             retry: state.retry,
             ..State::default()
@@ -604,6 +606,13 @@ fn save(
         &named,
         &entry.created,
     );
+    let text = match &earlier {
+        Some(note) => {
+            let name = link_name(vault, note, &state.title, &entry.created);
+            format!("Belongs to [[{name}]]")
+        }
+        None => text,
+    };
     let body = std::iter::once(text)
         .filter(|text| !text.trim().is_empty())
         .chain(embeds)
@@ -625,7 +634,10 @@ fn save(
     state
         .placed
         .extend(std::mem::take(&mut state.embeds).into_keys());
-    state.note = Some(earlier.unwrap_or_else(|| receipt.path.clone()));
+    if earlier.is_none() {
+        state.note = Some(receipt.path.clone());
+        state.title = title;
+    }
     state.retry = false;
     write_state(path, &state)?;
     let refused = tidy(path, &state).map_err(|error| error.to_string())?;
@@ -636,10 +648,45 @@ fn write_state(entry: &Path, state: &State) -> Result<(), String> {
     write_json(&entry.join(STATE), state).map_err(|error| error.to_string())
 }
 
-/// How a note is linked: by its name, which still finds it after it is filed.
-fn note_name(path: &str) -> &str {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.strip_suffix(".md").unwrap_or(name)
+/// How the saved note is linked: by its name, which still finds it after it is
+/// filed. Finishing it names it after its title, so when the name it was saved
+/// under is gone, the note this capture made under its title is meant.
+fn link_name(vault: &Vault, note: &str, title: &str, created: &str) -> String {
+    let name = |path: &str| {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        name.strip_suffix(".md").unwrap_or(name).to_owned()
+    };
+    let saved = name(note);
+    let Some(wanted) = pkm_inbox::title_file_name(title) else {
+        return saved;
+    };
+    let names: Vec<(String, String)> = vault
+        .list_files()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|path| path.ends_with(".md"))
+        .map(|path| (name(&path), path))
+        .collect();
+    if names.iter().any(|(name, _)| *name == saved) {
+        return saved;
+    }
+    let numbered = |name: &str| {
+        name.strip_prefix(&wanted).is_some_and(|rest| {
+            rest.is_empty()
+                || rest.strip_prefix(' ').is_some_and(|number| {
+                    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        })
+    };
+    names
+        .into_iter()
+        .filter(|(name, _)| numbered(name))
+        .find(|(_, path)| {
+            vault.read_note(path).is_ok_and(|note| {
+                pkm_rules::NoteFacts::new(path, note.source()).text("created") == created
+            })
+        })
+        .map_or(saved, |(name, _)| name)
 }
 
 /// Removes what the note shows from a saved entry and lists what is left: the

@@ -16,7 +16,8 @@ import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { ConvertTableDialog } from "./grid-dialog";
 import { EdgeAdd, LineHandle, lineItems, TableDock, useLineDrag, type Line } from "./table-parts";
 import { Icon } from "./icons";
-import { linkName } from "./link-name";
+import { shownLink, shownName, shownPath } from "./note-names.ts";
+import { useNames } from "./use-note-names.ts";
 import { t } from "./i18n";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
 import { pictureData, pictureEntries, picturesAround, useFileOpening } from "./file-opening";
@@ -354,7 +355,7 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
     }, () => { if (live) setNote("missing"); });
     return () => { live = false; };
   }, [host, path, filter, tasks, marked]);
-  const name = (path.split("/").pop() ?? path).replace(/\.md$/i, "") + (anchor.heading ? ` › ${anchor.heading}` : "");
+  const name = shownName(path) + (anchor.heading ? ` › ${anchor.heading}` : "");
   const depthReached = depth >= MAX_EMBED_DEPTH;
   const shown = note && note !== "missing" ? embeddedUnits(note.units, note.source, anchor) : [];
   // What an embedded note shows is not written from here, but for the status of its tasks.
@@ -366,7 +367,7 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
   return (
     <article className="embed-note" data-embed-note="" data-embed-path={path} data-embed-depth={depth}
       data-embed-heading={anchor.heading} data-embed-block={anchor.block}>
-      <header className="embed-head"><button type="button" className="embed-open" title={path} onClick={() => ctx.openPath(path)}>
+      <header className="embed-head"><button type="button" className="embed-open" title={shownPath(path)} onClick={() => ctx.openPath(path)}>
         <Icon name="file" /><span>{name}</span></button></header>
       {depthReached ? <p className="diagram-note">Embedding depth limit reached.</p>
         : note === null ? <p className="att-pending">Loading {path}…</p>
@@ -622,7 +623,7 @@ function NoteCard({ host, path, heading, words, open }: { host: NoteHost; path: 
     return () => { live = false; };
   }, [host, path]);
   const folder = path.split("/").slice(0, -1).join(" / ");
-  const name = (path.split("/").pop() ?? path).replace(/\.md$/i, "") + (heading ? ` › ${heading}` : "");
+  const name = shownName(path) + (heading ? ` › ${heading}` : "");
   return <FileRow host={host} path={path} open={open} inApp title={words ?? name}>
     {text && <span className="file-excerpt">{text}</span>}
     {folder && <small>{folder}</small>}
@@ -735,6 +736,7 @@ export const SoleLinkContext = createContext<((draw: (alone: boolean) => ReactNo
 
 /** A link to a note. One to a task's own note is that task, and can be ticked where it stands. */
 function NoteLink({ node, ctx }: { node: Extract<Inline, { t: "wikilink" }>; ctx: PartsContext }) {
+  useNames();
   const store = useTaskStore();
   const sole = useContext(SoleLinkContext);
   const actions = useContext(EmbedActionsContext);
@@ -751,9 +753,9 @@ function NoteLink({ node, ctx }: { node: Extract<Inline, { t: "wikilink" }>; ctx
     return sole ? sole(draw) : draw(false);
   }
   const date = ctx.settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
-  return <button ref={button} type="button" className={date ? "wikilink date" : "wikilink"} title={node.target} onClick={() => void ctx.follow(node.target)}
+  return <button ref={button} type="button" className={date ? "wikilink date" : "wikilink"} title={shownLink(node.target) === node.target.split("/").pop() ? node.target : shownLink(node.target)} onClick={() => void ctx.follow(node.target)}
     {...(actions ? hold : {})}>
-    {date ? relativeDate(date, new Date()) : node.label === node.target ? linkName(node.target) : node.label}
+    {date ? relativeDate(date, new Date()) : node.label === node.target ? shownLink(node.target) : node.label}
   </button>;
 
 }

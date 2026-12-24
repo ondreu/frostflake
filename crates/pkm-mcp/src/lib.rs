@@ -1283,8 +1283,8 @@ struct EditDrawing {
 
 #[derive(Deserialize, JsonSchema)]
 struct Capture {
-    /// The note's title; the file name is made safe from it (a colon, a
-    /// quote, and the other characters Windows refuses become `-`).
+    /// The note's title, kept in full in its `title` property. The file is
+    /// named by the time (`YYYYMMDDHHmm.md`) until the capture is finished.
     title: String,
     /// Markdown after the frontmatter.
     body: String,
@@ -1301,7 +1301,8 @@ struct Capture {
     /// the same ID and the same inputs reports the first note and changes no
     /// bytes; different inputs need a new ID. One is generated when omitted.
     batch_id: Option<String>,
-    /// The local time written to `created`, RFC 3339. Default: now in UTC.
+    /// The local time written to `created`, RFC 3339; the file is named after
+    /// it. Default: now in UTC, with the file named by this computer's clock.
     /// This is a time hint, not part of the ID: a resend keeps the first
     /// attempt's time, whether this was given or defaulted.
     now: Option<String>,
@@ -5109,7 +5110,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List the vault's unprocessed inbox captures, grouped by source: the same definition and order as the apps' Inbox view (the vault's own rule when it has one, see vault_rules; else a note whose `inbox` property names a source other than `processed` and which carries no `processed: true`), newest first inside each group, groups by their newest note. Each note carries its path, source, `created`, and a one-line preview. Only notes in this client's read scope appear. Read-only.",
+        description = "List the vault's unprocessed inbox captures, grouped by source: the same definition and order as the apps' Inbox view (the vault's own rule when it has one, see vault_rules; else a note whose `inbox` property names a source other than `processed` and which carries no `processed: true`), newest first inside each group, groups by their newest note. Each note carries its path, title (what the user calls it: a capture's file is only numbered), source, `created`, and a one-line preview. Only notes in this client's read scope appear. Read-only.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_inbox(&self) -> Result<CallToolResult, ErrorData> {
@@ -5121,7 +5122,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Process one inbox capture at `path`, still at `revision`: without a mode it does what the vault's own setting says (see vault_rules); mode `trash` moves it to the Trash, `flag` adds `processed: true`, `replace` sets `inbox: processed`, `move` moves it (with `folder`, default Inbox/Processed) rewriting inbound links or refusing with link_problems, and `archive` moves it there and only then flags it. Turn it into a task with add_task first, then flag it here; move its body into a note with apply_batch, then flag it here. A stale revision refuses with a conflict and nothing is written. Returns the capture's path, revision, whether it is processed, and trash_path when it went to the Trash (restore_from_trash brings it back). Writing needs --allow-write and a batch journal.",
+        description = "Process one inbox capture at `path`, still at `revision`: without a mode it does what the vault's own setting says (see vault_rules); mode `trash` moves it to the Trash, `flag` adds `processed: true`, `replace` sets `inbox: processed`, `move` moves it (with `folder`, default Inbox/Processed) rewriting inbound links or refusing with link_problems, and `archive` moves it there and only then flags it. Unless it goes to the Trash, a capture still named by its time (`YYYYMMDDHHmm.md`) gets its title as its file name, numbered when that is taken, with links to it rewritten; the returned path is the new one. Turn it into a task with add_task first, then flag it here; move its body into a note with apply_batch, then flag it here. A stale revision refuses with a conflict and nothing is written. Returns the capture's path, revision, whether it is processed, and trash_path when it went to the Trash (restore_from_trash brings it back). Writing needs --allow-write and a batch journal.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -5537,7 +5538,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Capture a note into the inbox: create `<folder>/<title>.md` (folder default Inbox, created when missing) with frontmatter `title`, `inbox: <source>`, `created` (ISO date-time in UTC), and `tags` when given, or as the vault's own Inbox rule asks (see vault_rules), then the Markdown body. The source is one word of letters, digits, and `-` (default agent). A name collision appends ` 2`, ` 3`, and so on; nothing is ever overwritten. Returns the path and the revision. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
+        description = "Capture a note into the inbox: create `<folder>/YYYYMMDDHHmm.md`, named by the local time (folder default Inbox, created when missing), with frontmatter `title` (in full, as given), `inbox: <source>`, `created` (ISO date-time in UTC), and `tags` when given, or as the vault's own Inbox rule asks (see vault_rules), then the Markdown body. The source is one word of letters, digits, and `-` (default agent). A name collision appends ` 2`, ` 3`, and so on; nothing is ever overwritten. When the capture is finished (process_inbox), the file gets its title as its name. Returns the path and the revision. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -5577,13 +5578,11 @@ impl Server {
                 "message": "The source is one word of letters, digits, and `-`.",
             })));
         }
-        // One line, as a note title is written: whitespace collapsed.
-        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        let name = pkm_profile::file_name_part(&title);
-        if name.is_empty() || !name.chars().any(char::is_alphanumeric) {
+        let title = pkm_inbox::capture_title(&title);
+        if title.is_empty() {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "empty_title",
-                "message": "The title has no name to make a file from.",
+                "message": "The title is empty.",
             })));
         }
         let tags: Vec<String> = tags
@@ -5609,11 +5608,13 @@ impl Server {
                 return rejected_as_error(vault_result(Err::<serde_json::Value, _>(error)));
             }
         };
-        let relative = if folder.is_empty() {
-            format!("{name}.md")
-        } else {
-            format!("{folder}/{name}.md")
+        let name = match pkm_vault_fs::capture_name(&now) {
+            Ok(name) => name,
+            Err(error) => {
+                return rejected_as_error(vault_result(Err::<serde_json::Value, _>(error)));
+            }
         };
+        let relative = pkm_inbox::capture_path(&folder, &name, 1);
         if let Err(error) = pkm_core::portable::check_relative_path(&relative) {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "unportable_path",
@@ -5629,7 +5630,6 @@ impl Server {
                     batch_id: &batch_id,
                     now: &now,
                     folder: &folder,
-                    name: &name,
                     title: &title,
                     source: &source,
                     tags: &tags,
@@ -8731,7 +8731,6 @@ struct CaptureWrite<'a> {
     batch_id: &'a str,
     now: &'a str,
     folder: &'a str,
-    name: &'a str,
     title: &'a str,
     source: &'a str,
     tags: &'a [String],
@@ -8757,7 +8756,6 @@ fn capture_note(
         batch_id,
         now,
         folder,
-        name,
         title,
         source,
         tags,
@@ -8782,16 +8780,9 @@ fn capture_note(
             },
         )?;
         let text = vault.with_new_dates(plan.source, &created)?;
-        let file = if number == 1 {
-            format!("{name}.md")
-        } else {
-            format!("{name} {number}.md")
-        };
-        let path = if folder.is_empty() {
-            file
-        } else {
-            format!("{folder}/{file}")
-        };
+        // A resend has the first attempt's time, and so its name.
+        let name = pkm_vault_fs::capture_name(&created)?;
+        let path = pkm_inbox::capture_path(folder, &name, number);
         let request = BatchRequest {
             batch_id: attempt_id,
             items: vec![BatchItem {
@@ -12328,9 +12319,8 @@ mod tests {
             .unwrap();
         assert_ne!(result.is_error, Some(true), "{result:?}");
         let value = result.structured_content.unwrap();
-        assert_eq!(value["path"], "Inbox/Relay fallback idea.md");
-        let source =
-            std::fs::read_to_string(root.path().join("Inbox/Relay fallback idea.md")).unwrap();
+        let path = value["path"].as_str().unwrap();
+        let source = std::fs::read_to_string(root.path().join(path)).unwrap();
         assert_eq!(
             value["revision"],
             Revision::of(source.as_bytes()).to_string()
@@ -12344,6 +12334,10 @@ mod tests {
         let created = fields["created"].as_str().unwrap();
         assert_eq!(created.len(), 20, "{created}");
         assert!(created.ends_with('Z'), "{created}");
+        // Named by the local minute, not by the title.
+        let name = pkm_vault_fs::capture_name(created).unwrap();
+        assert_eq!(path, format!("Inbox/{name}.md"));
+        assert!(pkm_inbox::has_capture_name(path), "{path}");
     }
 
     #[tokio::test]
@@ -12358,13 +12352,14 @@ mod tests {
                 "body": "Photograph the nameplate on pump two.",
                 "source": "mobile",
                 "tags": ["project/alpha", " photo "],
+                "now": "2026-03-07T09:05:00+01:00",
             })))
             .await
             .unwrap();
         assert_ne!(result.is_error, Some(true), "{result:?}");
         let value = result.structured_content.unwrap();
-        assert_eq!(value["path"], "Inbox/Nameplate photo.md");
-        let source = std::fs::read_to_string(root.path().join("Inbox/Nameplate photo.md")).unwrap();
+        assert_eq!(value["path"], "Inbox/202603070905.md");
+        let source = std::fs::read_to_string(root.path().join("Inbox/202603070905.md")).unwrap();
         let fields = pkm_retrieval::metadata::frontmatter(&source)
             .unwrap()
             .value
@@ -12403,20 +12398,15 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("Inbox")).unwrap();
-        fs_write(
-            &root.path().join("Inbox/Relay fallback idea.md"),
-            "original\n",
-        );
+        fs_write(&root.path().join("Inbox/202603070905.md"), "original\n");
         let server = capture_server(root.path(), state.path(), true);
 
-        for expected in [
-            "Inbox/Relay fallback idea 2.md",
-            "Inbox/Relay fallback idea 3.md",
-        ] {
+        for expected in ["Inbox/202603070905 2.md", "Inbox/202603070905 3.md"] {
             let result = server
                 .capture(capture_request(json!({
                     "title": "Relay fallback idea",
                     "body": "second\n",
+                    "now": "2026-03-07T09:05:59+01:00",
                 })))
                 .await
                 .unwrap();
@@ -12424,7 +12414,7 @@ mod tests {
             assert_eq!(result.structured_content.unwrap()["path"], expected);
         }
         assert_eq!(
-            std::fs::read_to_string(root.path().join("Inbox/Relay fallback idea.md")).unwrap(),
+            std::fs::read_to_string(root.path().join("Inbox/202603070905.md")).unwrap(),
             "original\n"
         );
     }
@@ -12434,10 +12424,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("Inbox")).unwrap();
-        fs_write(
-            &root.path().join("Inbox/Relay fallback idea.md"),
-            "original\n",
-        );
+        fs_write(&root.path().join("Inbox/202603070905.md"), "original\n");
         let server = capture_server(root.path(), state.path(), true);
         let request = |now: &str| {
             capture_request(json!({
@@ -12449,16 +12436,16 @@ mod tests {
         };
 
         let first = server
-            .capture(request("2026-03-07T09:05:00Z"))
+            .capture(request("2026-03-07T09:05:00+01:00"))
             .await
             .unwrap();
         assert_ne!(first.is_error, Some(true), "{first:?}");
         let first = first.structured_content.unwrap();
-        assert_eq!(first["path"], "Inbox/Relay fallback idea 2.md");
-        let bytes = std::fs::read(root.path().join("Inbox/Relay fallback idea 2.md")).unwrap();
+        assert_eq!(first["path"], "Inbox/202603070905 2.md");
+        let bytes = std::fs::read(root.path().join("Inbox/202603070905 2.md")).unwrap();
 
         let again = server
-            .capture(request("2026-03-07T09:07:00Z"))
+            .capture(request("2026-03-07T09:07:00+01:00"))
             .await
             .unwrap();
         assert_ne!(again.is_error, Some(true), "{again:?}");
@@ -12466,7 +12453,7 @@ mod tests {
         assert_eq!(again["path"], first["path"]);
         assert_eq!(again["revision"], first["revision"]);
         assert_eq!(
-            std::fs::read(root.path().join("Inbox/Relay fallback idea 2.md")).unwrap(),
+            std::fs::read(root.path().join("Inbox/202603070905 2.md")).unwrap(),
             bytes
         );
     }
@@ -12476,7 +12463,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
         let server = capture_server(root.path(), state.path(), true);
-        let title = "Pump: \"nameplate\" check";
+        let title = "Pump: \"nameplate\"  check? 100% / done";
 
         let result = server
             .capture(capture_request(json!({
@@ -12487,9 +12474,8 @@ mod tests {
             .unwrap();
         assert_ne!(result.is_error, Some(true), "{result:?}");
         let value = result.structured_content.unwrap();
-        assert_eq!(value["path"], "Inbox/Pump- -nameplate- check.md");
-        let source =
-            std::fs::read_to_string(root.path().join("Inbox/Pump- -nameplate- check.md")).unwrap();
+        let path = root.path().join(value["path"].as_str().unwrap());
+        let source = std::fs::read_to_string(path).unwrap();
         let note = pkm_retrieval::metadata::frontmatter(&source).unwrap();
         assert_eq!(note.error, None, "{:?}", note.raw);
         let fields = note.value.unwrap();
@@ -12541,7 +12527,12 @@ mod tests {
             .unwrap();
         assert_eq!(refused.is_error, Some(true));
         assert_eq!(refused.structured_content.unwrap()["error"], "out_of_scope");
-        assert!(!root.path().join("Private/Salary.md").exists());
+        assert_eq!(
+            std::fs::read_dir(root.path().join("Private"))
+                .unwrap()
+                .count(),
+            0
+        );
 
         let allowed = server
             .capture(capture_request(json!({
@@ -12551,7 +12542,8 @@ mod tests {
             .await
             .unwrap();
         assert_ne!(allowed.is_error, Some(true), "{allowed:?}");
-        assert_eq!(allowed.structured_content.unwrap()["path"], "Inbox/Idea.md");
+        let allowed = allowed.structured_content.unwrap();
+        assert!(allowed["path"].as_str().unwrap().starts_with("Inbox/"));
     }
 
     #[tokio::test]
@@ -12571,7 +12563,7 @@ mod tests {
         };
 
         let first = server
-            .capture(request("2026-03-07T09:05:00Z"))
+            .capture(request("2026-03-07T09:05:00+01:00"))
             .await
             .unwrap();
         assert_ne!(first.is_error, Some(true), "{first:?}");
@@ -12582,12 +12574,12 @@ mod tests {
             .unwrap()
             .value
             .unwrap();
-        assert_eq!(frontmatter["created"], json!("2026-03-07T09:05:00Z"));
+        assert_eq!(frontmatter["created"], json!("2026-03-07T09:05:00+01:00"));
 
         // Two minutes later the caller's `now` differs, but the first
         // attempt's time and result must win.
         let again = server
-            .capture(request("2026-03-07T09:07:00Z"))
+            .capture(request("2026-03-07T09:07:00+01:00"))
             .await
             .unwrap();
         assert_ne!(again.is_error, Some(true), "{again:?}");
@@ -12625,7 +12617,12 @@ mod tests {
             std::fs::read(root.path().join(first["path"].as_str().unwrap())).unwrap(),
             bytes
         );
-        assert!(!root.path().join("Inbox/Second idea.md").exists());
+        assert_eq!(
+            std::fs::read_dir(root.path().join("Inbox"))
+                .unwrap()
+                .count(),
+            1
+        );
     }
 
     /// A vault that declares one `Person` type, its template, and nothing else.

@@ -284,25 +284,25 @@ fn capture_creates_the_mcp_bytes_and_never_overwrites() -> Result<()> {
         Some("2026-12-09T08:15:00+01:00"),
         &[],
     )?;
-    assert_eq!(first.path, "In/Pump check.md");
-    // Same title again: a fresh user action takes the next free name.
+    assert_eq!(first.path, "In/202612090815.md");
+    // The same minute again: a fresh user action takes the next free name.
     let second = vault.capture_note(
         Some("In"),
         "Pump check",
         "Photograph it.\n",
         "mobile",
-        Some("2026-12-09T08:16:00+01:00"),
+        Some("2026-12-09T08:15:59+01:00"),
         &[],
     )?;
-    assert_eq!(second.path, "In/Pump check 2.md");
-    let bytes = String::from_utf8(read(&root, "In/Pump check.md")?)?;
+    assert_eq!(second.path, "In/202612090815 2.md");
+    let bytes = String::from_utf8(read(&root, "In/202612090815.md")?)?;
     assert!(bytes.contains("inbox: mobile"), "{bytes}");
     assert!(
         bytes.contains("created: \"2026-12-09T08:15:00+01:00\""),
         "{bytes}"
     );
     // The first note is untouched by the second capture.
-    assert!(String::from_utf8(read(&root, "In/Pump check.md")?)?.contains("Photograph it."));
+    assert!(String::from_utf8(read(&root, "In/202612090815.md")?)?.contains("Photograph it."));
     Ok(())
 }
 

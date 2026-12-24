@@ -4,6 +4,7 @@ import type { Anchor } from "./preview";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { FoundNote, groupLabel, kindIcon, named, readingText } from "./search-results";
+import { shownPath } from "./note-names.ts";
 import { folderOf, hitPlace, noteLabel } from "./search-view.ts";
 import { matchCommands, type SwitcherCommand } from "./switcher";
 import { useSearch } from "./use-search.ts";
@@ -48,7 +49,7 @@ export function MobileSearch({ host, open, back, recent = [], commands = [], typ
           {groups.map(({ by, hits }, group) => <Fragment key={by}>
             <ul className="mobile-search-hits" aria-label={named(groups) ? groupLabel(by) : t("quick.results", "Results")}>
               {hits.map((hit, at) => <li key={hit.path}>
-                <button type="button" className="mobile-search-hit" data-best={(group === 0 && at === 0) || undefined} title={hit.path}
+                <button type="button" className="mobile-search-hit" data-best={(group === 0 && at === 0) || undefined} title={shownPath(hit.path)}
                   onClick={() => void open(hit.path, hitPlace(hit))}><FoundNote hit={hit} query={term} where={where(hit.path)} /></button>
               </li>)}
             </ul>
@@ -63,7 +64,7 @@ export function MobileSearch({ host, open, back, recent = [], commands = [], typ
           {last.length > 0 && <>
             <ul className="mobile-search-hits" aria-label={t("quick.recent", "Recent")}>
               {last.map((path) => <li key={path}>
-                <button type="button" className="mobile-search-hit is-command" title={path} onClick={() => void open(path)}>
+                <button type="button" className="mobile-search-hit is-command" title={shownPath(path)} onClick={() => void open(path)}>
                   <Icon name={kindIcon(path)} /><span className="mobile-search-title">{noteLabel(path)}</span><small>{where(path)}</small></button>
               </li>)}
             </ul>

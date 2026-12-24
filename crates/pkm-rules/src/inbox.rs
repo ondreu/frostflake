@@ -239,11 +239,13 @@ pub fn inbox_source(inbox: &InboxRules, note: &NoteFacts<'_>) -> Option<String> 
     (!source.is_empty()).then_some(source)
 }
 
-/// One capture of the listing: where it is, where it came from, when it was
-/// captured, and its preview line.
+/// One capture of the listing: where it is, what it is called, where it came
+/// from, when it was captured, and its preview line.
 #[derive(Debug, Serialize)]
 pub struct InboxEntry {
     pub path: String,
+    /// Its `title`, else its file name: a new capture's file is only numbered.
+    pub title: String,
     pub source: String,
     pub created: String,
     pub preview: String,
@@ -259,8 +261,12 @@ pub struct InboxGroup {
 impl InboxRules {
     /// The note as the listing shows it, when it is in the Inbox.
     pub fn entry(&self, templates: &str, note: &NoteFacts<'_>) -> Option<InboxEntry> {
+        let file = note.path.rsplit('/').next().unwrap_or(note.path);
         Some(InboxEntry {
             path: note.path.to_owned(),
+            title: Some(note.text("title"))
+                .filter(|title| !title.is_empty())
+                .unwrap_or_else(|| file.strip_suffix(".md").unwrap_or(file).to_owned()),
             source: self.lists(templates, note)?,
             created: note.text("created"),
             preview: pkm_inbox::plan_turn_into_task(note.source).unwrap_or_default(),

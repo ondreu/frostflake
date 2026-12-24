@@ -5,6 +5,7 @@ import { t } from "./i18n";
 import { isUnsaved, unsavedFiles, watchFiles } from "./open-files";
 
 import type { Tab, Workspace } from "./workspace-navigation";
+import { shownPath, titleOf } from "./note-names.ts";
 export { activateTab, applyHomeChoice, historyTarget, navigateTab } from "./workspace-navigation";
 export type { Tab, Workspace } from "./workspace-navigation";
 
@@ -21,6 +22,9 @@ export function readWorkspace(key: string, home: Tab = QUICK): Workspace {
   } catch { /* Use the default workspace. */ }
   return { tabs: [home], active: home.id };
 }
+
+/** What a tab is called: a note by the title it has now, whatever was remembered with the tab. */
+export const tabLabel = (tab: Tab): string => (!tab.workbook && tab.path ? titleOf(tab.path) : null) ?? tab.label;
 
 export function closeTab(workspace: Workspace, id: string, home: Tab = QUICK): Workspace {
   const index = workspace.tabs.findIndex((tab) => tab.id === id);
@@ -70,7 +74,7 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, p
           const selected = workspace.active === tab.id;
           const close = tab.id === "settings"
             ? t("workspace.closeSettingsTab", "Close tab: Settings")
-            : t("workspace.closeTab", "Close {tab}", { tab: tab.label });
+            : t("workspace.closeTab", "Close {tab}", { tab: tabLabel(tab) });
           return (
             <div className="workspace-tab" role="presentation" data-active={selected} key={tab.id}
               data-workspace-tab={tab.id} data-tab-path={tab.path ?? ""}
@@ -84,8 +88,8 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, p
               <button type="button" className="workspace-tab-label" role="tab" id={`${id}-${index}`}
                 aria-selected={selected} aria-controls={selected ? settingsOpen ? `${panelId}-settings` : panelId : undefined} tabIndex={selected ? 0 : -1}
                 draggable={tab.id !== "settings"} onDragStart={(event) => event.dataTransfer.setData("application/x-frostflake-tab", tab.id)}
-                title={tab.path ?? tab.label} aria-keyshortcuts="Delete" onClick={() => onActivate(tab)} onKeyDown={(event) => keys(event, index)}>
-                <Icon name={tab.icon} /><span>{tab.label}</span>
+                title={tab.path ? shownPath(tab.path) : tab.label} aria-keyshortcuts="Delete" onClick={() => onActivate(tab)} onKeyDown={(event) => keys(event, index)}>
+                <Icon name={tab.icon} /><span>{tabLabel(tab)}</span>
                 {!tab.workbook && isUnsaved(tab.path) && <i className="tab-unsaved" role="img" aria-label={t("workspace.unsavedMarks", "Unsaved marks")} title={t("workspace.unsavedMarks", "Unsaved marks")} />}
               </button>
               <button type="button" className="icobtn workspace-tab-close" aria-label={close} title={close}

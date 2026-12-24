@@ -6,6 +6,7 @@
 import type { BaseDefinition, BaseFilter, BaseLayout, BaseProperty, BaseResult, Json, ObjectType } from "./host";
 import { longDate, monthYear, shortDate, weekday } from "./date-format.ts";
 import { t } from "./i18n.ts";
+import { shownLink } from "./note-names.ts";
 
 export type ValueKind = BaseProperty["kind"] | "choice" | "file";
 
@@ -412,7 +413,7 @@ export function plainLink(text: string): string {
   if (!inner) return text;
   const pipe = inner.indexOf("|");
   if (pipe >= 0) return inner.slice(pipe + 1).trim();
-  return (inner.split("#")[0].split("/").pop() ?? inner).replace(/\.md$/i, "");
+  return shownLink(inner.split("#")[0]).replace(/\.md$/i, "");
 }
 
 // ---------------------------------------------------------------------------

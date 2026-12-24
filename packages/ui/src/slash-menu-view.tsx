@@ -5,6 +5,7 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { anchorFloating } from "./menu-anchor";
 import { SLASH_GROUPS, filterItems, filterLanguages, itemDay, mentionRows, type BaseChoice, type SlashItem } from "./slash-menu";
+import { shownName } from "./note-names.ts";
 
 /** What the editor tells the card to draw. Positions are viewport pixels. */
 export type SlashMenuState = {
@@ -122,7 +123,7 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
           ? mentions.map((each, index) => each.path === null
             ? row(index, "plus", each.name ? t("mention.newNamed", "New object “{name}”…", { name: each.name }) : t("mention.new", "New object…"),
               t("mention.newHint", "Choose a type and a name; the link is inserted here"), "new-object")
-            : row(index, "file", each.path.split("/").pop()!.replace(/\.md$/i, ""),
+            : row(index, "file", shownName(each.path),
               each.path.includes("/") ? each.path.slice(0, each.path.lastIndexOf("/")) : "Vault", each.path))
         : SLASH_GROUPS.flatMap((group) => {
           const inGroup = items.filter((item: SlashItem) => item.group === group);

@@ -12,6 +12,7 @@ import {
   parseQuery, queryText, queryTitle, ruleFor, saysSomething, type QueryDraft, type QueryItem, type Rule, type RuleField, type RuleOp,
 } from "./task-query-model";
 import { groupTitle, isCancelled, isDone, localDate, noteName, plainTitle, priorityLabel, taskKey, urgency } from "./tasks-model";
+import { shownPath } from "./note-names.ts";
 
 // A `tasks` block in a note: a live list from the whole vault, and the window
 // that sets it by clicking. The core reads the query and answers it.
@@ -109,7 +110,7 @@ function Rows({ tasks, result, store, canWrite }: { tasks: VaultTask[]; result: 
     <span className="tchips"><TaskChips task={task} hidden={hidden} created onChange={canWrite ? (change) => void actions.update(task, change) : undefined}
       onWait={(other) => void actions.waitFor(task, other, store.tasks)} />
       {result.show?.includes("urgency") && <span className="tchip">{urgency(task, store.today).toFixed(1)}</span>}</span>
-    {!hidden.has("backlink") && !hidden.has("backlinks") && <button type="button" className="tsrc" title={task.path}
+    {!hidden.has("backlink") && !hidden.has("backlinks") && <button type="button" className="tsrc" title={shownPath(task.path)}
       onClick={() => store.open(task)}>{noteName(task.path)}</button>}
     {canWrite && !hidden.has("edit button") && <TaskMenuButton task={task} actions={actions} open />}
   </div></li>;

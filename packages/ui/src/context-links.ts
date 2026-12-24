@@ -1,5 +1,6 @@
 // Backlinks and outgoing links of one note, read from the local graph.
 import type { BacklinkContext, GraphData } from "./host";
+import { shownName } from "./note-names.ts";
 
 export type ContextLink = {
   /** The target or source note's path (for a missing target, its link name). */
@@ -20,8 +21,8 @@ export type ContextLinks = { backlinks: ContextLink[]; outgoing: ContextLink[] }
 
 function split(id: string): { name: string; folder: string } {
   const parts = id.split("/");
-  const file = parts.pop() ?? id;
-  return { name: file.replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|csv|canvas|excalidraw)$/i, ""), folder: parts.join(" / ") };
+  parts.pop();
+  return { name: shownName(id), folder: parts.join(" / ") };
 }
 
 function byName(a: ContextLink, b: ContextLink): number {

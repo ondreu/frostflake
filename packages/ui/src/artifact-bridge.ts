@@ -5,6 +5,7 @@ import type { VaultManifest } from "./artifact-vault-api.ts";
 import { plainNotePreview } from "./artifact-note-preview.ts";
 import { nextKeptText, taskNotice } from "./task-actions.ts";
 import { foldCompletion } from "./tasks-model.ts";
+import { titleOf } from "./note-names.ts";
 type VaultApiModule = typeof import("./artifact-vault-api.ts");
 
 /** Limits are deliberately small: bridge replies are delivered into a live frame. */
@@ -61,15 +62,10 @@ const pathVisible = (path: string) => !path.split("/").some((part) => part.start
 const isNotePath = (path: string) => pathVisible(path) && !path.startsWith("/") && !path.includes("\\")
   && path.split("/").every((part) => part !== "" && part !== "." && part !== "..") && /\.md$/i.test(path);
 const clip = (value: string, limit: number) => value.length > limit ? value.slice(0, limit) : value;
-/** A captured note gets a name the user recognises: their first line, when
- *  it happened, and a short random suffix so a second capture on the same day
- *  cannot collide with the first on disk. */
-function captureTitle(text: string, createdAt: string, unique: string): string {
-  const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
-  const day = createdAt.slice(0, 10);
-  if (!first) return `Capture ${day} ${unique}`;
-  const clean = first.replace(/[#*_>`~[\]]/g, "").trim().slice(0, 60);
-  return `${clean} — ${day} ${unique}`;
+/** A captured note is called what its first line says; two with the same words are told apart by their files. */
+function captureTitle(text: string, createdAt: string): string {
+  const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
+  return first.replace(/[#*_>`~[\]]/g, "").trim() || `Capture ${createdAt.slice(0, 10)}`;
 }
 /** Host failures are shaped objects, not Error instances. Keep the message
  *  the host already wrote instead of hiding it behind a generic sentence. */
@@ -111,7 +107,7 @@ function randomToken(): string {
   globalThis.crypto.getRandomValues(data);
   return [...data].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
-function safeNoteTitle(path: string) { return clip((path.split("/").pop() ?? path).replace(/\.md$/i, ""), 160); }
+function safeNoteTitle(path: string) { return clip(titleOf(path) ?? (path.split("/").pop() ?? path).replace(/\.md$/i, ""), 160); }
 
 /**
  * Creates a per-frame bridge. Task tokens live only for this dispatcher and
@@ -372,9 +368,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
       if (!await allowed(capability, `Allow this artifact to capture “${clip(text, 120)}” in the Inbox?`)) throw new Error("Permission denied.");
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
-      const createdAt = new Date().toISOString();
-      const unique = `${createdAt.slice(11, 19).replace(/:/g, "-")}-${randomToken().slice(0, 6)}`;
-      const title = captureTitle(text, createdAt, unique);
+      const title = captureTitle(text, new Date().toISOString());
       // The same capture as everywhere else, so the vault's own Inbox rule holds for it.
       const { path, revision: written } = await options.host.captureNote({ title, body: text, source: "hearth" });
       vaultChanged();
@@ -388,7 +382,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
           return undone;
         }, name);
       }
-      return { captured: true, inboxFiled: true, token: rememberNote(path, capability), title: safeNoteTitle(path),
+      return { captured: true, inboxFiled: true, token: rememberNote(path, capability), title: clip(title, 160),
         undoAvailable: !!(options.onUndoAvailable && revision) };
     }
     if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");

@@ -5,6 +5,7 @@ import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { recentFirst } from "./switch.ts";
 import { FoundNote, groupLabel, kindIcon, named, readingText } from "./search-results";
+import { shownPath } from "./note-names.ts";
 import { folderOf, hitPlace, noteLabel, type HitGroup } from "./search-view.ts";
 import { useSearch } from "./use-search.ts";
 import {
@@ -194,7 +195,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
             const where = typeOf ? typeOf(path) : folderOf(path);
             return <Fragment key={path}>
               {heading && item.kind === "note" && <li role="presentation" className="switcher-group">{groupLabel(item.by)}</li>}
-              <li id={`${id}-${at}`} role="option" aria-selected={item === chosen} title={path}
+              <li id={`${id}-${at}`} role="option" aria-selected={item === chosen} title={shownPath(path)}
                 onMouseMove={() => setActive(path)} onClick={() => run(item)}>
                 {item.kind === "note" ? <FoundNote hit={item.hit} query={query} where={where} /> : <>
                   <Icon name={kindIcon(path)} />

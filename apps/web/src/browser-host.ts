@@ -21,7 +21,7 @@ import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { planNewTask, queryResult, readTaskSettings, taskMethods, taskPatch } from "../../../packages/ui/src/task-api.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import { afterMove } from "../../../packages/ui/src/drawing-model.ts";
-import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture } from "../../../packages/ui/src/inbox-model.ts";
+import { captureFileName, capturePath, captureTitle, finishedPath, hasCaptureName, inboxGroups, renderCapture, sameName, shownTitle } from "../../../packages/ui/src/inbox-model.ts";
 import { restorePatch } from "../../../packages/ui/src/text-patch.ts";
 import { inboxCandidates, pairs, previewCandidates, ruledDaily } from "./vault-rules.ts";
 import type { NoteStore } from "./storage.ts";
@@ -175,9 +175,11 @@ const APP_JSON_PATH = ".obsidian/app.json";
 /** The largest attachment a host imports, as the desktop caps it (64 MiB). */
 const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
 
+const hidden = (path: string) => path.split("/").some((part) => part.startsWith("."));
+
 /** Nothing new goes into a hidden folder such as `.obsidian` or `.trash`, as in the desktop core. */
 function refuseHidden(path: string): void {
-  if (path.split("/").some((part) => part.startsWith("."))) throw failed("invalid_path", `${path} is in a hidden folder.`);
+  if (hidden(path)) throw failed("invalid_path", `${path} is in a hidden folder.`);
 }
 
 /** Refuses a file name that is not one plain name (no separators, no traversal, not hidden), as the core does. */
@@ -757,7 +759,6 @@ async function detectionRequest(store: NoteStore): Promise<DetectionRequest> {
   }
   let sampled = 0;
   // The filesystem walk skips dot entries; apply the same scope here.
-  const hidden = (path: string) => path.split("/").some((part) => part.startsWith("."));
   for (const path of await store.list()) {
     if (hidden(path)) continue;
     if (/\.base$/i.test(path)) {
@@ -1563,7 +1564,10 @@ export function browserHost(
         if (!resolved.originalPath) continue;
         // By its bytes: a picture has no text the core could read.
         const bytes = await store.readBytes(entry.trashPath).catch(() => null);
-        if (bytes) out.push({ ...resolved, revision: await sha256(bytes) });
+        if (!bytes) continue;
+        const title = hasCaptureName(resolved.originalPath)
+          ? shownTitle(resolved.originalPath, core.properties(new TextDecoder().decode(bytes)).properties ?? []) : undefined;
+        out.push({ ...resolved, revision: await sha256(bytes), title });
       }
       return out;
     },
@@ -2360,12 +2364,10 @@ export function browserHost(
       if (!source || !/^[A-Za-z0-9-]+$/.test(source)) {
         throw failed("invalid_source", "The capture source is one word of letters, digits, and `-`.");
       }
-      const title = request.title.split(/\s+/).filter(Boolean).join(" ");
-      const name = captureFileName(title);
-      if (!name || ![...name].some((ch) => /[0-9A-Za-z]/.test(ch) || ch.charCodeAt(0) > 127)) {
-        throw failed("empty_title", "The title has no name to make a file from.");
-      }
+      const title = captureTitle(request.title);
+      if (!title) throw failed("empty_title", "The title is empty.");
       const created = noteTime();
+      const name = captureFileName(created)!;
       const rendered = renderCapture(title, request.body, source, created, request.tags ?? []);
       const objects = await notebookKind(core, store) === "objects";
       const rules = await rulesText();
@@ -2381,13 +2383,13 @@ export function browserHost(
       const bytes = new TextEncoder().encode(await sessions.fill(plan.source));
       for (let number = 1; number <= 999; number += 1) {
         const path = capturePath(folder, name, number);
-        const clash = (await store.list()).find((stored) => sameNameKey(stored) === sameNameKey(path));
-        if (clash !== undefined) continue;
+        // In any folder: a link names the note by its file name alone.
+        const taken = async () => (await store.list()).some((stored) => !hidden(stored) && sameName(stored) === sameName(path));
+        if (await taken()) continue;
         try {
           await store.writeIf(path, bytes, null);
         } catch {
-          const retry = (await store.list()).find((stored) => sameNameKey(stored) === sameNameKey(path));
-          if (retry !== undefined) continue;
+          if (await taken()) continue;
           throw failed("storage_failed", "The browser could not save the capture.");
         }
         onWrite();
@@ -2418,7 +2420,7 @@ export function browserHost(
       }
       return inboxGroups(candidates).map((group) => ({
         source: group.source,
-        notes: group.notes.map((note) => ({ path: note.path, source: note.source, created: note.created, preview: note.preview })),
+        notes: group.notes.map((note) => ({ path: note.path, title: note.title, source: note.source, created: note.created, preview: note.preview })),
       }));
     },
     async processInboxNote(path, revision, mode, folder) {
@@ -2428,7 +2430,8 @@ export function browserHost(
       // Planned before anything is written: a note whose properties cannot be edited stays where it is.
       const edit = Object.keys(plan.set).length ? { set: plan.set } as PropertyEdit : null;
       if (edit) await this.planPropertyEdit(note.source, edit);
-      const newPath = plan.folder === null ? path : moveTarget(path, plan.folder);
+      const title = shownTitle(path, (await this.properties(note.source)).properties ?? []);
+      const newPath = plan.trash ? path : finishedPath(path, title, plan.folder, (await store.list()).filter((other) => !hidden(other)));
       let current: Snapshot = note;
       if (newPath !== path) {
         const clash = (await store.list()).find((stored) => sameNameKey(stored) === sameNameKey(newPath));
@@ -2447,6 +2450,11 @@ export function browserHost(
         if (patch) await this.editNote({ path: newPath, revision: current.revision, patches: [restorePatch(current.source, note.source)] }).catch(() => undefined);
         throw error;
       }
+    },
+    async planLinks(from, to) {
+      const { notes, files } = await vaultForMove();
+      // A note already at `to` was made from the one at `from`: the links lead to it.
+      return core.planMoveLinks(notes.filter(({ path }) => path === from || path !== to).map(({ path, source }) => ({ path, source })), files, from, to);
     },
     async vaultRules() {
       const text = await rulesText();

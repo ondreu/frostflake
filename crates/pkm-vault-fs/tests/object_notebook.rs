@@ -307,11 +307,11 @@ fn captures_have_the_inbox_item_shape_in_object_notebooks() {
             "Read notes",
             "Some text",
             "test",
-            Some("2026-12-20T12:00:00Z"),
+            Some("2026-12-20T12:00:00+01:00"),
             &[],
         )
         .unwrap();
-    assert_eq!(made.path, "Inbox/Read notes.md");
+    assert_eq!(made.path, "Inbox/202612201200.md");
     let note = vault.read_note(&made.path).unwrap();
     assert!(
         note.source()
