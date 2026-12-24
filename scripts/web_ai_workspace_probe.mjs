@@ -80,7 +80,7 @@ const FILES = {
   ".frostflake/skills/Make it shorter.md": "---\ndescription: Halves the text, keeps every fact\n---\n\nMake this half as long. Keep every fact.\n",
 };
 const CLAUDE = '{"v":1,"label":"Claude Code","place":"Laptop","seen":SEEN}\n';
-const CHART = { title: "Notes written this week", kind: "bar", unit: "notes", views: [
+const CHART = { title: "Notes written this week", kind: "bar", subtitle: "Notes a day", views: [
   { name: "By day", points: [["Mon", 3], ["Tue", 5], ["Wed", 1], ["Thu", 7], ["Fri", 4]].map(([label, value]) => ({ label, value })) },
   { name: "By folder", points: [["Journal", 9], ["Projects", 11]].map(([label, value]) => ({ label, value })) }] };
 const CARD = `<!doctype html><title>Due this week</title><main id="card"><h2>Due this week</h2><div id="list"></div></main><script>

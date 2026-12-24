@@ -47,7 +47,8 @@ export type ArtifactBridgeMessage = { id?: string | number; type: "query" | "act
 export type ArtifactBridgeReply = { id?: string | number; ok: true; data: unknown } | { id?: string | number; ok: false; error: string };
 
 /** The user said no, or was not asked again after a no. */
-const NOT_ALLOWED = "Permission denied: the user has not allowed this. Show that in the card and go on without it.";
+/** Word for word: cards, also those already in vaults, compare it. */
+const NOT_ALLOWED = "Permission denied.";
 
 const queryNames = new Set<ArtifactQuery>([
   "tasks", "search", "recent-notes", "frequent-notes", "pinned-notes", "selected-note", "daily-note", "frontmatter", "base",

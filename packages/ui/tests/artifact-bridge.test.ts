@@ -306,3 +306,9 @@ test("a base row can be opened, never names a path, and its view is given by nam
   const wrong = await ask("Nope");
   assert.match(JSON.stringify(wrong), /no view “Nope”. Its views are: All, By start/);
 });
+
+test("what a refused question answers stays word for word, because cards in vaults compare it", async () => {
+  const bridge = createArtifactBridge(options({ queryTasks: async () => ({ tasks: [task] }) }, { hasPermission: () => false, approveAction: async () => false }));
+  const result = await bridge.dispatch({ type: "query", name: "tasks", args: { query: "not done" } }, { trustedGesture: false });
+  assert.match(JSON.stringify(result), /"error":"Permission denied\."/);
+});
