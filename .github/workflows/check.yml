@@ -558,9 +558,7 @@ jobs:
           node-version: 22
       - name: Install Playwright with Chromium
         run: |
-          sudo bash scripts/ci_apt_prepare.sh
-          npm install --global playwright@1
-          playwright install --with-deps chromium
+          scripts/ci_playwright.sh chromium
       - uses: actions/download-artifact@v4
         # A download that hangs ends here, not with the whole job.
         timeout-minutes: 6
@@ -582,9 +580,7 @@ jobs:
           node-version: 22
       - name: Install Playwright with Firefox
         run: |
-          sudo bash scripts/ci_apt_prepare.sh
-          npm install --global playwright@1
-          playwright install --with-deps firefox
+          scripts/ci_playwright.sh firefox
       - uses: actions/download-artifact@v4
         # A download that hangs ends here, not with the whole job.
         timeout-minutes: 6
@@ -612,9 +608,7 @@ jobs:
           node-version: 22
       - name: Install Playwright with Chromium
         run: |
-          sudo bash scripts/ci_apt_prepare.sh
-          npm install --global playwright@1
-          playwright install --with-deps chromium
+          scripts/ci_playwright.sh chromium
       - uses: actions/download-artifact@v4
         # A download that hangs ends here, not with the whole job.
         timeout-minutes: 6
@@ -636,9 +630,7 @@ jobs:
           node-version: 22
       - name: Install Playwright with Chromium
         run: |
-          sudo bash scripts/ci_apt_prepare.sh
-          npm install --global playwright@1
-          playwright install --with-deps chromium
+          scripts/ci_playwright.sh chromium
       - uses: actions/download-artifact@v4
         # A download that hangs ends here, not with the whole job.
         timeout-minutes: 6
@@ -660,9 +652,7 @@ jobs:
           node-version: 22
       - name: Install Playwright with Chromium
         run: |
-          sudo bash scripts/ci_apt_prepare.sh
-          npm install --global playwright@1
-          playwright install --with-deps chromium
+          scripts/ci_playwright.sh chromium
       - uses: actions/download-artifact@v4
         # A download that hangs ends here, not with the whole job.
         timeout-minutes: 6
