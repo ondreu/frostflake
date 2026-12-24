@@ -122,6 +122,7 @@ async function changeType(host: NoteHost, args: Record<string, unknown>): Promis
   needs(type, `There is no type “${str(args.type)}”. The types are: ${types.map((item) => item.name).join(", ") || "none"}.`);
   const note = await host.readNote(path);
   const properties = (await host.properties(note.source)).properties ?? [];
+  needs(properties.some(([key, value]) => key === "type" && str(value)), `${path} has no type yet, so there is nothing to carry over: give it one with set_properties, {"path": ${JSON.stringify(path)}, "set": {"type": ${JSON.stringify(type.name)}}}, together with the properties it should have (${type.properties.map((property) => property.key).join(", ") || "none"}).`);
   let rows = carryRows([properties], type);
   for (const [from, to] of Object.entries(record(args.map))) {
     needs(rows.some((row) => row.from === from), `${path} has no property “${from}”.`);

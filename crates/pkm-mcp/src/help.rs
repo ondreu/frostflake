@@ -20,6 +20,9 @@ permissions and a card's last error are in the app's window and are never writte
 say a card or an artifact works. Ask the user to open it, or the app's own assistant to try it (it has \
 try_card and reads the state in read_home), and to tell you the text the card shows when it stops.\n";
 
+const NOT_DRAWN: &str = "- This server has no renderer (it is part of the app), so a diagram is not tried \
+here; ask the user to look at it. The app's own assistant draws it before writing.\n";
+
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Topic {
@@ -37,7 +40,7 @@ pub(crate) fn text(topic: Topic) -> String {
         Topic::Writing => WRITING.to_owned(),
         Topic::Formulas => pkm_core::sheet::formula_help(),
         Topic::Bases => BASES.to_owned(),
-        Topic::Diagrams => DIAGRAMS.to_owned(),
+        Topic::Diagrams => format!("{DIAGRAMS}{NOT_DRAWN}"),
         Topic::Drawings => DRAWINGS.to_owned(),
         Topic::Artifacts => format!("{ARTIFACT_PAGE}{ARTIFACT_DATA}{ONLY_HERE}"),
         Topic::Hearth => {

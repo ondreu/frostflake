@@ -11,6 +11,8 @@ import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
 export async function resolve(specifier, context, next) {
   try { return await next(specifier, context); } catch (error) {
+    // The renderer is a package of the web app, which its bundler finds for the shared sources too.
+    if (specifier === "pele/lazy") return next(specifier, { ...context, parentURL: ${JSON.stringify(new URL("../../package.json", import.meta.url).href)} });
     if (!specifier.startsWith(".")) throw error;
     for (const end of [".ts", ".tsx", "/index.ts"]) {
       const url = new URL(specifier + end, context.parentURL);

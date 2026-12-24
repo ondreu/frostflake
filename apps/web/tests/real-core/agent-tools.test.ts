@@ -357,7 +357,7 @@ test("a tag is renamed everywhere, with a preview, and can be taken back", async
 test("folders, properties and types go through the host's preview, apply and undo", async () => {
   // These need a store with folder journals (the browser probe covers them for real).
   const calls: string[] = [];
-  const base = await agent();
+  const base = await agent({ ...FILES, "Projects/Two.md": (FILES["Projects/Two.md"] as string).replace("---\n", "---\ntype: Note\n") });
   const host: Host = { ...base.host,
     planFolder: async (action) => action.kind === "move" && action.path === "Projects"
       ? { action, from: "Projects", to: action.new_path, entries: [{ path: "Projects", revision: null }, { path: "Projects/One.md", revision: "1" }], links: [], problems: [], collisions: action.new_path === "Templates" ? ["Templates"] : [], revision: "r" }
@@ -510,4 +510,41 @@ test("read-only mode refuses every new write", async () => {
   assert.match(await a.run("undo_last_change"), /Writing is turned off/);
   assert.deepEqual(await snapshot(a), was);
   assert.equal(a.cards.length, 0);
+});
+
+test("a base gets computed columns, tells their values, and a function it does not know is refused", async () => {
+  const a = await agent({ ...FILES, "Trips/Rome.md": "---\nstart: 2026-03-10\nend: 2026-03-14\n---\n# Rome\n", "Trips/Oslo.md": "---\nstart: 2026-04-01\nend: 2026-04-02\n---\n# Oslo\n" });
+  const nights = "((date(end) - date(start)) / 86400000).round(0)";
+  const made = await a.wrote("create_base", { title: "Trips", filters: ['file.inFolder("Trips")'], columns: ["file.name", "start"], formulas: { Nights: nights }, view_name: "All trips" });
+  assert.match(made.result, /It is at Trips\.base and lists 2 notes in the view “All trips”\. Computed now: .*Rome\.md: Nights 4/);
+  assert.match(await a.run("query_base", { path: "Trips" }), /"Nights":4/);
+  const before = await a.text("Trips.base");
+  const wider = await a.wrote("change_base", { path: "Trips", formulas: { Long: "if(formula.Nights > 2, \"yes\", \"no\")" } });
+  assert.match(wider.result, /Oslo\.md: Nights 1, Long no/);
+  assert.match(await a.text("Trips.base"), /name: All trips/);
+  await a.wrote("change_base", { path: "Trips", formulas: { Long: "" } });
+  assert.doesNotMatch(await a.text("Trips.base"), /Long/);
+  assert.ok(before.includes("Nights"));
+  await a.refused("change_base", { path: "Trips", formulas: { Bad: "DAYS(end, start)" } }, /cannot be shown: .*Nothing was written; load_tools with bases/);
+});
+
+test("a diagram that does not draw is refused before it is written, with the reason", async () => {
+  const a = await agent();
+  const bad = "# Trip\n\n```mermaid\nflowchart TD\n  A[Tent (two people)] --> B\n```\n";
+  await a.refused("create_note", { title: "Trip", body: bad }, /“flowchart TD” cannot be drawn, so nothing was written: Parse error on line 2/);
+  await a.refused("append_to_note", { path: "Plan", text: "```mermaid\nnonsense\n```" }, /cannot be drawn/);
+  await a.refused("replace_in_note", { path: "Flow", find: "A[Start]", replace: "A[Start (x)]" }, /cannot be drawn/);
+  await a.wrote("replace_in_note", { path: "Flow", find: "After.", replace: "Later." });
+  await a.wrote("replace_in_note", { path: "Flow", find: "A[Start]", replace: 'A["Start (x)"]' });
+  await a.refused("edit_diagram", { path: "Plan", operations: [{ op: "add_node" }] }, /has no Mermaid diagram\. To make one/);
+  const callout = "> [!note] Way\n> ```mermaid\n> flowchart TD\n>   A --> B\n> ```\n";
+  await a.wrote("append_to_note", { path: "Plan", text: callout });
+});
+
+test("a new file says where it is, and a note without a type is told how to get one", async () => {
+  const a = await agent();
+  assert.match((await a.wrote("create_note", { title: "Visit", folder: "Trips", body: "Text" })).result, /It is at Trips\/Visit\.md\./);
+  assert.match((await a.wrote("create_canvas", { title: "Board", nodes: [{ id: "a", text: "One", x: 0, y: 0, width: 200, height: 80 }] })).result, /It is at Board\.canvas\./);
+  await a.wrote("create_object_type", { name: "Trip", properties: [{ key: "status", kind: "text", choices: ["idea", "booked"] }] });
+  await a.refused("change_note_type", { path: "Plan", type: "Trip" }, /has no type yet.*set_properties.*"type": "Trip"/);
 });

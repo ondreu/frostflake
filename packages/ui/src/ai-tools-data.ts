@@ -2,6 +2,7 @@
 // planned by the shared core, the same planners the app's views use.
 import { bytes, changeId, list, needs, patchChange, planReplace, problem, record, removeCreated, rewriteChange, str, type ProposedChange } from "./ai-change.ts";
 import { allFiles, changedLines, noteNamed, oneFile, type AreaContext, type AreaModule } from "./ai-tool-kit.ts";
+import { checkDiagrams } from "./ai-diagram-check.ts";
 import { fileColumn } from "./base-model.ts";
 import { composeBase } from "./base-write.ts";
 import { planCsv, readRows } from "./cell-write.ts";
@@ -193,6 +194,17 @@ const sortOf = (value: unknown): [string, boolean][] => list(value).map(record).
   return [fileColumn(str(item.property).trim()), !item.descending];
 });
 
+/** Computed columns by name; an empty text takes one away. */
+const formulasOf = (value: unknown): Record<string, string | null> => {
+  const given = Object.entries(record(value)).map(([name, source]) => [name.trim().replace(/^formula\./, ""), str(source).trim() || null] as const);
+  needs(given.every(([name]) => name), "Every formula needs a name.");
+  return Object.fromEntries(given);
+};
+
+/** The columns, with those of new formulas nobody placed at the end. */
+const withFormulas = (order: string[], formulas: BaseViewEdit["formulas"]) =>
+  [...order, ...Object.keys(formulas ?? {}).filter((name) => formulas![name] && !order.includes(`formula.${name}`)).map((name) => `formula.${name}`)];
+
 async function viewNumber(host: NoteHost, path: string, value: unknown): Promise<number> {
   const { views } = await core(host.queryBase(path, 0));
   if (value === undefined || value === null || value === "") return 0;
@@ -210,6 +222,7 @@ function viewFields(args: Record<string, unknown>): Omit<BaseViewEdit, "view" | 
     ...(str(args.layout) ? { kind: str(args.layout) as BaseViewEdit["kind"] } : {}),
     ...(args.filters !== undefined ? { filters: filters.length ? { and: filters } : null } : {}),
     ...(args.columns !== undefined ? { order: columnsOf(args.columns) } : {}),
+    ...(args.formulas !== undefined ? { formulas: formulasOf(args.formulas) } : {}),
     ...(args.sort !== undefined ? { sort: sortOf(args.sort) } : {}),
     ...(args.group_by !== undefined ? { groupBy: str(args.group_by).trim() ? { property: fileColumn(str(args.group_by).trim()), ascending: true } : null } : {}),
     ...(args.limit !== undefined ? { limit: Number(args.limit) > 0 ? Math.floor(Number(args.limit)) : null } : {}),
@@ -219,7 +232,7 @@ function viewFields(args: Record<string, unknown>): Omit<BaseViewEdit, "view" | 
 /** A base the core can read in full, or why not. */
 async function checked(host: NoteHost, source: string, view = 0): Promise<BaseResult> {
   const result = await core(host.queryBase(null, view, { source }));
-  needs(!result.unsupported.length, `This cannot be shown: ${result.unsupported.join("; ")}`);
+  needs(!result.unsupported.length, `This cannot be shown: ${result.unsupported.join("; ")}. Nothing was written; load_tools with bases tells the expressions and functions.`);
   return result;
 }
 
@@ -230,20 +243,29 @@ function shownRows(result: BaseResult, limit: number) {
     ...(result.unsupported.length ? { not_supported: result.unsupported } : {}) };
 }
 
+/** What the computed columns give in the first rows, so that a wrong one is seen at once. */
+function formulaSample(result: BaseResult): string {
+  const at = result.columns.flatMap((column, index) => column.id.startsWith("formula.") ? [index] : []);
+  const rows = result.groups.flatMap((group) => group.rows).slice(0, 5);
+  if (!at.length || !rows.length) return "";
+  const shown = (value: unknown) => value === null || value === "" ? "empty" : typeof value === "string" ? value : JSON.stringify(value);
+  return ` Computed now: ${rows.map((row) => `${row.path.slice(row.path.lastIndexOf("/") + 1)}: ${at.map((index) => `${result.columns[index].name} ${shown(row.cells[index])}`).join(", ")}`).join("; ")}.`;
+}
+
 async function createBase(host: NoteHost, args: Record<string, unknown>): Promise<ProposedChange> {
   const title = str(args.title).trim().replace(/\.base$/i, "");
   needs(title && !/[\\/:*?"<>|#^[\]]/.test(title) && !title.startsWith("."), "The title is empty or has a character a file name cannot hold.");
   const folder = str(args.folder).trim().replace(/^\/+|\/+$/g, "");
   const path = `${folder ? `${folder}/` : ""}${title}.base`;
   needs(!(await host.listPaths()).some((other) => other.toLowerCase() === path.toLowerCase()), `${path} already exists.`);
-  const { kind, order, sort, groupBy } = viewFields(args);
-  const source = await core(composeBase(host, { kind: kind ?? "table", name: "Table", baseFilters: { and: ['file.ext == "md"', ...filtersOf(args.filters)] },
-    order: order?.length ? order : ["file.name"], ...(sort ? { sort } : {}), ...(groupBy ? { groupBy } : {}) }));
+  const { kind, order, sort, groupBy, formulas } = viewFields(args);
+  const source = await core(composeBase(host, { kind: kind ?? "table", name: str(args.view_name).trim() || "Table", baseFilters: { and: ['file.ext == "md"', ...filtersOf(args.filters)] },
+    order: withFormulas(order?.length ? order : ["file.name"], formulas), ...(formulas ? { formulas } : {}), ...(sort ? { sort } : {}), ...(groupBy ? { groupBy } : {}) }));
   const result = await checked(host, source);
   const preview = { path, before: "", after: `${source}\n# ${result.total} notes match` };
   return {
     id: changeId(), title: `Create ${path}`, reversible: !!host.deleteNote, creates: true,
-    preview, said: () => `It is at ${preview.path} and lists ${result.total} notes.`,
+    preview, said: () => `It is at ${preview.path} and lists ${result.total} notes in the view “${result.views[0]?.name}”.${formulaSample(result)} Show it in a note with ![[${preview.path.slice(preview.path.lastIndexOf("/") + 1)}]].`,
     async apply() {
       // A notebook of objects may keep its bases in a folder of its own.
       const saved = await host.createBaseFile!({ path, source });
@@ -260,12 +282,20 @@ async function changeBase(host: NoteHost, args: Record<string, unknown>): Promis
   needs(["change", "add", "delete"].includes(op), `There is no change “${op}”.`);
   const view = op === "add" ? (await core(host.queryBase(path, 0))).views.length : await viewNumber(host, path, args.view);
   const fields = viewFields(args);
-  needs(op !== "change" || Object.keys(fields).length, "Say what changes: name, layout, filters, columns, sort, group_by or limit.");
+  needs(op !== "change" || Object.keys(fields).length, "Say what changes: name, layout, filters, columns, formulas, sort, group_by or limit.");
+  if (fields.formulas) {
+    const shown = op === "add" ? ["file.name"] : (await core(host.queryBase(path, view))).columns.map((column) => fileColumn(column.id));
+    const gone = Object.keys(fields.formulas).filter((name) => fields.formulas![name] === null).map((name) => `formula.${name}`);
+    const order = withFormulas((fields.order ?? shown).filter((id) => !gone.includes(id)), fields.formulas);
+    if (order.join("\n") !== shown.join("\n")) fields.order = order;
+  }
   const patches = await core(host.planBaseViewEdit!(note.source, { view, ...(op === "change" ? {} : { op: op as "add" | "delete" }), ...(op === "delete" ? {} : fields) }));
   needs(patches.length, "Nothing would change.");
   const after = applyPatches(note.source, patches);
-  await checked(host, after, op === "delete" ? 0 : view);
+  const result = await checked(host, after, op === "delete" ? 0 : view);
   const change = rewriteChange(host, [{ path, revision: note.revision, before: note.source, after }], `Edit ${path}`, { path, ...changedLines(note.source, after) });
+  const sample = fields.formulas ? formulaSample(result).trim() : "";
+  if (sample) change.said = () => sample;
   return op === "delete" ? { ...change, ask: true } : change;
 }
 
@@ -293,7 +323,7 @@ async function diagramsOf(host: NoteHost, args: Record<string, unknown>) {
   const path = await noteNamed(host, args.path);
   const note = await host.readNote(path);
   const { fences } = await core(host.mermaidModel!(note.source));
-  needs(fences.length, `${path} has no Mermaid diagram.`);
+  needs(fences.length, `${path} has no Mermaid diagram. To make one, write a \`\`\`mermaid block with create_note, append_to_note or replace_in_note; it is drawn as a test first.`);
   return { path, note, fences };
 }
 
@@ -325,7 +355,7 @@ export const read: AreaModule["read"] = async (call, { host, report }: AreaConte
       const source = filters.length || columns.length || sort.length ? await core(composeBase(host, { kind: "table", name: "Query",
         ...(filters.length ? { baseFilters: { and: filters } } : {}), order: columns.length ? columns : ["file.name"], ...(sort.length ? { sort } : {}) })) : undefined;
       const result = await core(host.queryBase(null, 0, source ? { source } : undefined));
-      needs(!source || !result.unsupported.length, `This cannot be queried: ${result.unsupported.join("; ")}`);
+      needs(!source || !result.unsupported.length, `This cannot be queried: ${result.unsupported.join("; ")}. load_tools with bases tells the expressions and functions.`);
       report?.({ kind: "read", label: "Queried the notes", paths: [] });
       return cut(JSON.stringify(shownRows(result, limit)));
     }
@@ -382,6 +412,7 @@ export const propose: AreaModule["propose"] = async (call, { host }) => {
       const planned = await core(host.planMermaidEdit!(note.source, fence.index, operations));
       needs(planned.changed, "Nothing would change.");
       const after = applyPatches(note.source, planned.patches);
+      await checkDiagrams(note.source, after);
       const change = rewriteChange(host, [{ path, revision: note.revision, before: note.source, after }], `Edit the diagram in ${path}`,
         { path, ...changedLines(note.source, after) });
       return operations.some((operation) => str(operation.op).startsWith("delete")) ? { ...change, ask: true } : change;

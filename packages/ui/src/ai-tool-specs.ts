@@ -31,6 +31,8 @@ const TABLE_CHANGE = { type: "object", properties: {
   direction: { type: "string", enum: ["ascending", "descending"] }, keep_last: { type: "number", description: "sort: how many rows at the end stay there, such as a total" },
 }, required: ["op"] };
 const FILTERS = { type: "array", items: text, description: "Conditions that must all hold, in the Obsidian Bases language, e.g. file.hasTag(\"book\"), file.inFolder(\"Projects\"), status == \"open\"" };
+const COLUMNS = { ...texts, description: "Property names; file.name is the note's name, formula.X a computed column" };
+const FORMULAS = { type: "object", description: "Computed columns: name and expression, e.g. {\"Days left\": \"((date(due) - today()) / 86400000).round(0)\"}. An empty text removes one" };
 const LAYOUT = { type: "string", enum: ["table", "cards", "list", "gallery", "board", "calendar", "timeline"] };
 const SORT = { type: "array", items: { type: "object", properties: { property: text, descending: flag }, required: ["property"] } };
 const date = { type: "string", description: "YYYY-MM-DD; today without one" };
@@ -56,10 +58,10 @@ export const MORE_TOOLS: MoreTool[] = [
     { path: { type: "string", description: "The .base file" }, view: { description: "A view's name or number from 1" }, filters: FILTERS, columns: texts, sort: SORT, limit: number }),
   write("data", (host) => host.createBaseFile && host.planBaseViewEdit, "create_base", `Create a base: a saved table, board, list or calendar of notes. ${CARD}`,
     { title: text, folder: { type: "string", description: "Where the file goes, \"\" for the root" }, layout: LAYOUT, filters: FILTERS,
-      columns: { ...texts, description: "Property names; file.name is the note's name" }, sort: SORT, group_by: text }, ["title"]),
+      columns: COLUMNS, formulas: FORMULAS, sort: SORT, group_by: text, view_name: { type: "string", description: "The view's name; Table without one" } }, ["title"]),
   write("data", (host) => host.planBaseViewEdit, "change_base", `Change one view of a base, or add or delete a view. ${CARD}`,
     { path: text, view: { description: "A view's name or number from 1; the first without one" }, op: { type: "string", enum: ["change", "add", "delete"] },
-      name: text, layout: LAYOUT, filters: FILTERS, columns: texts, sort: SORT, group_by: text, limit: number }, ["path"]),
+      name: text, layout: LAYOUT, filters: FILTERS, columns: COLUMNS, formulas: FORMULAS, sort: SORT, group_by: text, limit: number }, ["path"]),
   // Comments
   read("data", (host) => host.listComments, "list_comments", "The comments of a note, numbered, each with the text it is on.", { path: note }, ["path"]),
   write("data", (host) => host.planCommentAdd, "add_comment", `Comment on a passage of a note. \`quote\` must occur exactly once. ${CARD}`,
@@ -69,8 +71,8 @@ export const MORE_TOOLS: MoreTool[] = [
   // Diagrams
   read("data", (host) => host.mermaidModel, "read_diagram", "The Mermaid diagrams of a note: their nodes, edges or messages with the ids edit_diagram takes.", { path: note }, ["path"]),
   write("data", (host) => host.planMermaidEdit, "edit_diagram",
-    `Change a Mermaid diagram of a note. A new diagram is a \`\`\`mermaid block added with append_to_note. Operations (field op): add_node {id,label,shape}, rename_node {id,new_id}, relabel_node {id,label}, reshape_node {id,shape}, delete_node {id}, add_edge {from,to,label}, relabel_edge {from,to,label}, delete_edge {from,to}, set_direction {direction}, add_participant {id,alias}, add_message {from,to,text,arrow}, edit_message {index,text}, delete_message {index}, add_state {id,description}, add_transition {from,to,label}, delete_transition {from,to}. ${CARD}`,
-    { path: note, diagram: { type: "number", description: "Which diagram of the note, from 1" }, operations: { type: "array", items: { type: "object", properties: { op: text }, required: ["op"] } } }, ["path", "operations"]),
+    `Change a flowchart, sequence, state or class diagram of a note; load_tools lists the operations. A new diagram, or another kind, is written as a \`\`\`mermaid block with the note tools; it is drawn as a test first. ${CARD}`,
+    { path: note, diagram: { type: "number", description: "Which diagram of the note, from 1" }, operations: { type: "array", items: { type: "object", properties: { op: text }, required: ["op"], description: "op and its fields, e.g. {op: \"add_edge\", from: \"A\", to: \"B\", label: \"yes\"}" } } }, ["path", "operations"]),
 
   // Tasks
   write("notes", (host) => host.convertTask, "convert_task_to_note", `Turn a task into a note of its own (an object of type Task); the line becomes a link to it. ${CARD}`,
@@ -90,7 +92,7 @@ export const MORE_TOOLS: MoreTool[] = [
   read("notes", (host) => host.listTemplates, "list_templates", "The vault's templates."),
   write("notes", (host) => host.insertTemplate && host.listTemplates, "insert_template", `Add a template to a note, its dates filled in. ${CARD}`,
     { path: note, template: { type: "string", description: "Name or path from list_templates" }, at: { type: "string", enum: ["start", "end"] } }, ["path", "template"]),
-  write("notes", (host) => host.previewTypeChange && host.objectTypes, "change_note_type", `Make a note an object of another type. Properties the new type lacks stay in the note. ${CARD}`,
+  write("notes", (host) => host.previewTypeChange && host.objectTypes, "change_note_type", `Make a note an object of another type. Properties the new type lacks stay in the note. A note without a type gets one with set_properties: type. ${CARD}`,
     { path: note, type: text, map: { type: "object", description: "Old property name to the new type's property name, or null to leave it out" } }, ["path", "type"]),
 
   // Over the whole vault

@@ -2,6 +2,7 @@
 // calls the app uses. Every write is a proposed change: it is shown to the
 // user and applied through the revision-checked host write only when the
 // write mode allows it (read-only offers no write tools at all).
+import { checkDiagrams } from "./ai-diagram-check.ts";
 import type { AiWriteMode } from "./ai-config.ts";
 import type { ToolCall, ToolSpec } from "./ai-providers.ts";
 import { chartFrom, type Chart } from "./ai-chart-model.ts";
@@ -77,11 +78,11 @@ const READ_TOOLS: ToolSpec[] = [
 ];
 
 const WRITE_TOOLS: ToolSpec[] = [
-  { name: "create_note", description: "Create a new note. The user sees it before it is written.",
+  { name: "create_note", description: "Create a new note. The user sees it before it is written. The answer says where it is.",
     parameters: { type: "object", properties: {
-      title: { type: "string", description: "The note's name without .md" },
+      title: { type: "string", description: "The note's name without .md; it is shown as the heading, so the body starts below it" },
       folder: { type: "string", description: "Folder path, \"\" for the root" },
-      body: { type: "string", description: "Markdown content" },
+      body: { type: "string", description: "Markdown content; with a template it goes after the template's text" },
       template: { type: "string", description: "Start from this template of the vault, by name" },
     }, required: ["title", "body"] } },
   { name: "undo_last_change", description: "Take back the latest change you made in this chat. The user sees it first.",
@@ -220,9 +221,11 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
         templatePath = templates.find((item) => item.name.toLowerCase() === wanted || item.path.toLowerCase() === wanted)?.path;
         needs(templatePath, `No template matches “${str(args.template)}”. The templates are: ${templates.map((item) => item.name).join(", ") || "none"}.`);
       }
+      await checkDiagrams("", body);
       const preview = { path, before: "", after: templatePath ? `From the template ${templatePath}\n${body}` : body };
       return {
         id: changeId(), title: `Create ${path}`, preview, reversible: !!host.deleteNote, creates: true,
+        said: () => `It is at ${preview.path}.${preview.path === path ? "" : ` This notebook files notes by itself${folder ? `, so “${folder}” was not used; move_note moves it there if the user wants it` : ""}.`}`,
         async apply() {
           const receipt = await host.createNote!({ title, folder: folder || undefined, body, ...(templatePath ? { templatePath } : {}) });
           // The host may choose the folder or a free name itself.
@@ -243,6 +246,7 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
       const after = note.source.slice(0, plan.index) + replace + note.source.slice(plan.index + find.length);
       const change = patchChange(host, path, note.revision, note.source, plan.startByte, plan.endByte, replace, `Edit ${path}`,
         { path, before, after: around(after, plan.index, plan.index + replace.length) });
+      await checkDiagrams(note.source, after);
       // Taking a passage out altogether is a deletion.
       return replace === "" ? { ...change, ask: true } : change;
     }
@@ -255,6 +259,7 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
       const joiner = note.source === "" || note.source.endsWith("\n\n") ? "" : note.source.endsWith("\n") ? "\n" : "\n\n";
       const addition = `${joiner}${text}${text.endsWith("\n") ? "" : "\n"}`;
       const end = bytes(note.source);
+      await checkDiagrams("", text);
       // Nothing is removed: the card shows only what is added.
       return patchChange(host, path, note.revision, note.source, end, end, addition, `Add to ${path}`,
         { path, before: "", after: text.replace(/\n+$/, "") });
@@ -352,7 +357,7 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
       const decision = await context.approve(change);
       if (!decision.applied) return decision.reason === "declined" ? DECLINED : `The user did not apply this change (${decision.reason}).`;
       for (const path of new Set([decision.path, ...change.also ?? []])) context.changed?.(path);
-      const said = change.said?.();
+      const said = change.said?.() ?? (change.creates ? `It is at ${change.preview.path}.` : "");
       return said ? `${APPLIED} ${said}` : APPLIED;
     }
     switch (call.name) {

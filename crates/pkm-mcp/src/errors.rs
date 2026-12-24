@@ -48,7 +48,10 @@ pub(crate) fn sentence(code: &str) -> Option<&'static str> {
         "sync_failed" => "The change was written but could not be confirmed on disk.",
         "table_not_found" => "The note has no Markdown table at this index.",
         "not_a_note" => "The path does not name a Markdown note (.md).",
-        "diagram_not_found" => "The note has no mermaid diagram at this index.",
+        "diagram_not_found" => {
+            "The note has no mermaid diagram at this index (from 0). To make one, write a ```mermaid \
+             block with edit_note or create_note; help with topic diagrams says what can be drawn."
+        }
         "unportable_path" => "A file or folder name in the path does not work on every system.",
         "kit_mismatch" => "The recovery kit does not belong to this vault.",
         "invalid_task_query" => "The task query could not be read.",
@@ -75,7 +78,21 @@ pub(crate) fn sentence(code: &str) -> Option<&'static str> {
         "link_problems" => "Some links to this file cannot be rewritten, so nothing was written.",
         "tags_changed" => "The notes with this tag changed since the preview; preview again.",
         "move_not_alone" => "A move is the only item of its batch.",
-        "delete_unavailable" => "Deleting is not available here.",
+        "delete_unavailable" => {
+            "This server runs with a test-recovery directory, where files are not deleted; start it \
+             with PKM_BATCH_STATE instead."
+        }
+        "move_unavailable" => {
+            "This server runs with a test-recovery directory, where files are not moved; start it \
+             with PKM_BATCH_STATE instead."
+        }
+        "untyped_note" => {
+            "The note has no type yet, so there is nothing to carry over; set its property type \
+             with an apply_batch set_frontmatter."
+        }
+        "missing_frontmatter" => {
+            "The note has no properties yet; set its property type with an apply_batch set_frontmatter."
+        }
         "unresolved_type" => "No note type matches this item.",
         "invalid_note_path" => {
             "The path is not a note path: give a path relative to the vault, ending in .md, with \
