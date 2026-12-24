@@ -161,8 +161,24 @@ try {
       const built = new Set(manifestSnapshot.onDemand.map((path) => new URL(path, url).href));
       assert.ok(optional.length > 0 && optional.every((entry) => built.has(entry)),
         `the worker's list names only optional app scripts: ${JSON.stringify(optional)}`);
+      // A window nobody has touched yet starts again as the new build by itself, once.
+      const release = async () => {
+        await page.evaluate(() => { window.__offlineProbe = 43; });
+        await writeFile(manifestPath, JSON.stringify({ ...manifest, version: `probe-${Date.now()}` }));
+        await page.evaluate(async () => {
+          (await navigator.serviceWorker.getRegistration()).active.postMessage({ type: "FF_CHECK_UPDATE" });
+        });
+      };
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike, null, { timeout: 20000 });
+      await release();
+      await page.waitForFunction(() => window.__offlineProbe === undefined && window.pkmSpike, null, { timeout: 20000 });
+      assert.equal(await page.locator("[data-update-notice]").count(), 0);
+      await release();
+      await page.getByText(/New version available/).waitFor({ timeout: 20000 });
+      assert.equal(await page.evaluate(() => window.__offlineProbe), 43, "a second build in one session waits for the user");
       assert.deepEqual(page.errors, []);
-      console.log(`web offline ${store}: offline reload + edit, update notice, cache audit passed`);
+      console.log(`web offline ${store}: offline reload + edit, update by itself and by notice, cache audit passed`);
     } finally {
       if (originalManifest !== null) await writeFile(manifestPath, originalManifest);
       await context.close();

@@ -30,7 +30,7 @@ export function AboutPage() {
       </Row>
     </SetCard>
     <footer className="about-foot">
-      <p>{t("settings.about.love", "Built with love in the EU")}</p>
+      <p>{t("settings.about.love", "Built with ❤️ in 🇪🇺")}</p>
       <p className="about-license">{t("settings.about.license", "License: AGPL-3.0-or-later")}</p>
     </footer>
   </>;

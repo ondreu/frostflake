@@ -405,7 +405,7 @@ const places = [
       await panel.getByText("5", { exact: true }).waitFor();
       assert.equal(await bytesOf(page, "Artifacts/Snake score.artifact.html"), FIXED.replace("score += 10", "score += 5"));
       const row = page.locator('[data-object-row="artifacts"]');
-      if (!await row.isVisible()) await page.getByText("Tables and files", { exact: true }).click();
+      if (!await row.isVisible()) throw new Error("the kind is not in the list of objects");
       await row.waitFor();
       assert.match(await row.innerText(), /Artifacts\s*2/);
       await row.click();

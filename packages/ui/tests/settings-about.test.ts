@@ -26,7 +26,7 @@ test("About exposes a keyboard-focusable Source code link with a safe target", (
 test("About says what the app is for, where it comes from, and how to reach its makers", () => {
   assert.match(about, /assets\/brand\/frostflake\.svg/, "the logo is the master, not a copy");
   assert.match(about, /Preserve your thoughts\. Crystallize your knowledge\./);
-  assert.match(about, /"Built with love in the EU"/);
+  assert.match(about, /"Built with ❤️ in 🇪🇺"/);
   assert.match(about, /"Report a bug"/);
   assert.match(about, /"Suggest a feature"/);
   assert.match(about, /\$\{REPOSITORY\}\/issues\/new\?/, "both open a new issue in the project's repository");

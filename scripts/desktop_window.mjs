@@ -1203,7 +1203,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await calendar.click(await calendar.button("Today"));
   await calendar.until(dailyDay(today));
   assert.equal((await dailyFiles()).length, 3, "going back to today does not make another note");
-  await calendar.click(await calendar.button("Outliner"));
+  await calendar.click(await calendar.button("Timeline"));
   await calendar.until("return document.querySelectorAll('.daily-outliner .daily-day').length === 3");
   assert.deepEqual(
     await calendar.run("return [...document.querySelectorAll('.daily-outliner .daily-day')].map((section) => section.dataset.date)"),

@@ -2922,9 +2922,9 @@ async function daily(kind, url) {
     assert.equal(await settings.getByRole("combobox", { name: "Folder", exact: true }).inputValue(), "Daily");
     assert.equal(await settings.getByRole("textbox", { name: "File name format" }).inputValue(), "YYYY-MM-DD");
     assert.equal(await settings.getByLabel("Daily note template").inputValue(), "");
-    assert.equal(await settings.getByRole("switch", { name: "Outliner" }).getAttribute("aria-checked"), "false");
+    assert.equal(await settings.getByRole("switch", { name: "Timeline" }).getAttribute("aria-checked"), "false");
     assert.equal(await settings.getByRole("switch", { name: "Carry over unfinished tasks" }).getAttribute("aria-checked"), "false");
-    await settings.getByRole("switch", { name: "Outliner" }).click();
+    await settings.getByRole("switch", { name: "Timeline" }).click();
     await settings.getByRole("button", { name: "Close settings" }).click();
     await settings.waitFor({ state: "detached" });
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pkm-settings")).dailyOutliner), true);
@@ -2974,7 +2974,7 @@ async function daily(kind, url) {
     await settings.getByRole("textbox", { name: "File name format" }).fill("YYYY-MM-DD");
     await refused.waitFor({ state: "detached" });
     // Back to one day; a template the vault does not have blocks a new day, with a way to the setting.
-    await settings.getByRole("switch", { name: "Outliner" }).click();
+    await settings.getByRole("switch", { name: "Timeline" }).click();
     await settings.getByLabel("Daily note template").fill("Templates/Nope.md");
     await settings.getByRole("button", { name: "Close settings" }).click();
     await settings.waitFor({ state: "detached" });

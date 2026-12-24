@@ -16,6 +16,7 @@ import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { ConvertTableDialog } from "./grid-dialog";
 import { EdgeAdd, LineHandle, lineItems, TableDock, useLineDrag, type Line } from "./table-parts";
 import { Icon } from "./icons";
+import { linkName } from "./link-name";
 import { t } from "./i18n";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
 import { pictureData, pictureEntries, picturesAround, useFileOpening } from "./file-opening";
@@ -752,7 +753,7 @@ function NoteLink({ node, ctx }: { node: Extract<Inline, { t: "wikilink" }>; ctx
   const date = ctx.settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
   return <button ref={button} type="button" className={date ? "wikilink date" : "wikilink"} title={node.target} onClick={() => void ctx.follow(node.target)}
     {...(actions ? hold : {})}>
-    {date ? relativeDate(date, new Date()) : node.label}
+    {date ? relativeDate(date, new Date()) : node.label === node.target ? linkName(node.target) : node.label}
   </button>;
 
 }

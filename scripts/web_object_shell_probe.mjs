@@ -181,7 +181,6 @@ async function objectNotebook(browser, kind, viewport, theme) {
     }
     // A kind of file opens its list like a type does.
     await showObjects(page, phone);
-    await page.locator('details[data-fold="files"] > summary').click();
     await page.getByRole("navigation", { name: "Objects" }).locator('[data-object-row="views"]').click();
     await page.locator('.base-view [data-path="Views/Tasks.base"]').first().waitFor();
     await showObjects(page, phone);

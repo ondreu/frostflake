@@ -500,7 +500,7 @@ asks for no typed date. The day's name stands once, above its note.
   wheel, a drag or a swipe only looks. The month is that of the day in the
   middle. Pressing a day opens it.
 - **Editor** (default): one day.
-- **Outliner** (optional, Settings → Daily notes; one toolbar over the column,
+- **Timeline** (optional, Settings → Daily notes; one toolbar over the column,
   for the day written in): every daily note in one
   column, newest on top, each day editable in place.
 - **Carry-over** (optional, off by default): unfinished tasks of the last
@@ -572,8 +572,8 @@ explorer and in Obsidian.
 
 In an object notebook (user, December 22):
 
-- **The list** shows types by their plural with counts; tables,
-  drawings, canvases, views and files stand apart under "Tables and files", and
+- **The list** shows types by their plural with counts, and after them tables,
+  drawings, canvases, views and files in the same list (user, December 24);
   every type or kind without anything waits under "Empty · N". The Task type is
   listed as "Task pages", because the Tasks button counts open tasks written in
   any note; its overview gives both numbers and leads to Tasks. The open
