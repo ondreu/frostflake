@@ -1,3 +1,5 @@
+import { typeColor } from "./type-color.ts";
+import { FileIcon, ObjectTypes } from "./file-icon";
 import { appMenu } from "./menu-targets";
 import { movesAsNote } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
@@ -220,6 +222,8 @@ const HEARTH: Tab = { id: "hearth", label: hearthLabel, icon: "home" };
 const DAILY: Tab = { id: "daily", label: t("workspace.daily", "Daily"), icon: "calendar" };
 const TRASH: Tab = { id: "trash", label: t("trash.title", "Trash"), icon: "trash" };
 const workspaceKey = (vaultKey: string) => `frostflake.workspace.${vaultKey}`;
+
+const NO_TYPES: never[] = [];
 
 function fileTab(path: string, icon: IconName, baseView?: number): Tab {
   if (icon === "file" && isArtifactPath(path)) icon = "artifact";
@@ -1618,11 +1622,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** What the phone's add button can create. */
   const phoneItems = (): SheetItem[] => !canWrite ? [] : objectShell
     ? objectEntries().map((entry) => ({ id: entryId(entry), label: entry.label, detail: entry.hint,
-      icon: iconFor(entry.icon), disabled: busy, onSelect: () => newEntry(entry) }))
+      icon: iconFor(entry.icon), iconColor: entry.color, disabled: busy, onSelect: () => newEntry(entry) }))
     : [
       ...(canCreateNote ? [{ id: "note", label: t("note.new", "New note"), icon: "file" as const, disabled: busy, onSelect: () => setCreatingNote(true) }] : []),
       ...(host.addTask ? [{ id: "task", label: t("tasks.new", "New task"), icon: "tasks" as const, disabled: busy, onSelect: () => openTaskDialog() }] : []),
-      ...(canCreateObject ? objects.types.map((type) => ({ id: `type:${type.name}`, label: type.name, icon: iconFor(type.icon), disabled: busy,
+      ...(canCreateObject ? objects.types.map((type) => ({ id: `type:${type.name}`, label: type.name, icon: iconFor(type.icon), iconColor: typeColor(type), disabled: busy,
         onSelect: () => setCreating({ type: type.name }) })) : []),
       ...fileEntries().map((entry) => ({ id: entryId(entry), label: entry.label, icon: iconFor(entry.icon), disabled: busy, onSelect: () => newEntry(entry) })),
     ];
@@ -1740,7 +1744,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
     <NotebookKindContext.Provider value={notebook}>
     <TaskStoreContext.Provider value={taskStore}>
-    <FileOpening.Provider value={showFileNow}>
+    <ObjectTypes.Provider value={objectShell ? objects.types : NO_TYPES}><FileOpening.Provider value={showFileNow}>
     <Shell
       explorerLabel={objectShell ? t("objects.title", "Objects") : undefined}
       mobileDock={phoneDock}
@@ -1880,7 +1884,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 <button key={recentPath} type="button" className="row" title={recentPath} data-open-path={recentPath}
                   aria-current={recentPath === (shownAttachment?.path ?? note?.path)} disabled={busy}
                   onClick={(event) => chooseFile(recentPath, event.ctrlKey)}>
-                  <Icon name={isArtifactPath(recentPath) ? "artifact" : "file"} /><span>{noteName(recentPath)}</span>
+                  <FileIcon path={recentPath} name={isArtifactPath(recentPath) ? "artifact" : "file"} /><span>{noteName(recentPath)}</span>
                 </button>
               ))}
             </section>
@@ -2401,7 +2405,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
     </Shell>
-    </FileOpening.Provider>
+    </FileOpening.Provider></ObjectTypes.Provider>
     </TaskStoreContext.Provider>
     </NotebookKindContext.Provider>
     </ArtifactRuntimeContext.Provider>

@@ -1,3 +1,4 @@
+import { FileIcon } from "./file-icon";
 import { typeColor } from "./type-color.ts";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Json, NoteHost, ObjectProperty, ObjectType, VaultRules } from "./host";
@@ -226,7 +227,7 @@ export function AppendWindow({ host, note, objects, actions, onClose }: {
       {paths && shown.length === 0 && <li role="status">{t("inbox.appendNone", "No note has this name.")}</li>}
       {shown.map((path) => <li key={path}>
         <button type="button" className="row" data-pick-path={path} disabled={busy} onClick={() => void pick(path)}>
-          <Icon name="file" /><span>{objectFileTitle(path)}</span><small>{path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}</small>
+          <FileIcon path={path} /><span>{objectFileTitle(path)}</span><small>{path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}</small>
         </button>
       </li>)}
     </ul>

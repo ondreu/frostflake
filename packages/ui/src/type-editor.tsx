@@ -537,7 +537,7 @@ export function TypeSettings({ host, types, canWrite, refresh, onChanged, onMove
   const type = types.find((item) => item.name === picked);
   return <div className="type-settings">
     <p className="instruction">{t("objects.typesIntro", "A type says what you keep: a person, a book, a recipe. All objects of a type have the same properties.")}</p>
-    {!type && <><div className="bv-menu">{types.map((item) => <MenuItem key={item.name} icon={iconFor(item.icon)} label={item.name}
+    {!type && <><div className="bv-menu">{types.map((item) => <MenuItem key={item.name} icon={iconFor(item.icon)} iconColor={typeColor(item)} label={item.name}
       detail={item.properties.length === 1 ? t("objects.oneProperty", "1 property") : t("objects.propertyCount", "{count} properties", { count: item.properties.length })} onClick={() => { setSaid(null); setPicked(item.name); }} />)}</div>
       {canWrite && host.createObjectType && <button type="button" className="ghost type-add" data-add-type onClick={() => setAdding(true)}><Icon name="plus" />{t("objects.newTypeTitle", "New type")}</button>}
       {canWrite && host.previewBulkChange && undated(datable).length > 0 && <button type="button" className="ghost type-add" data-add-dates onClick={() => setDating(true)}><Icon name="calendar" />{t("bulk.datesOpenAll", "Add dates to the types you have…")}</button>}</>}

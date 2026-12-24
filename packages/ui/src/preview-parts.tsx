@@ -1,3 +1,4 @@
+import { FileIcon } from "./file-icon";
 import { createElement, createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { closesFence, readings } from "./edit-map";
@@ -367,7 +368,7 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
     <article className="embed-note" data-embed-note="" data-embed-path={path} data-embed-depth={depth}
       data-embed-heading={anchor.heading} data-embed-block={anchor.block}>
       <header className="embed-head"><button type="button" className="embed-open" title={path} onClick={() => ctx.openPath(path)}>
-        <Icon name="file" /><span>{name}</span></button></header>
+        <FileIcon path={path} /><span>{name}</span></button></header>
       {depthReached ? <p className="diagram-note">Embedding depth limit reached.</p>
         : note === null ? <p className="att-pending">Loading {path}…</p>
           : note === "missing" ? <p className="att-missing">No file named “{path}” yet.</p>
