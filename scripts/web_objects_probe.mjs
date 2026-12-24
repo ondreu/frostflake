@@ -99,7 +99,7 @@ async function walk(browser, view) {
     const panel = (type) => page.locator(`[data-type-panel="${type}"]`);
     const undoType = async (type) => { await panel(type).locator("[data-schema-undo]").click(); await panel(type).getByText("Undone. Everything is as it was before.").waitFor(); };
 
-    // 0. What a person makes stands apart from files; what is empty waits in one fold.
+    // 0. Files stand in the one list with what a person makes; what is empty waits in one fold.
     await objects();
     const section = (id) => nav.locator(`details[data-fold="${id}"]`);
     const ids = (within) => within.locator("[data-object-row]").evaluateAll((items) => items.map((item) => item.dataset.objectRow));
@@ -107,7 +107,9 @@ async function walk(browser, view) {
     const inEmpty = await ids(section("empty"));
     assert.equal(await section("empty").locator("summary").textContent(), `Empty · ${inEmpty.length}`);
     for (const id of ["tables", "drawings", "canvases", "files"]) assert.ok(inEmpty.includes(id), `${label}: ${id} waits under Empty`);
-    assert.deepEqual(await ids(section("files")), ["views"], `${label}: only a kind with something in it is under Tables and files`);
+    const listed = (await ids(nav)).filter((id) => !inEmpty.includes(id));
+    assert.ok(listed.includes("views") && listed.some((id) => id.startsWith("type:")), `${label}: ${listed}`);
+    assert.equal(await nav.locator("details").count(), 1, `${label}: only what is empty is folded away`);
     const drawn = await nav.locator('[data-object-row^="type:"]').evaluateAll((items) => items.map((item) => [item.dataset.objectRow, item.querySelector(".icon").innerHTML]));
     const icons = ["Book", "Idea", "Note"].map((type) => drawn.find(([id]) => id === `type:${type}`)[1]);
     assert.equal(new Set(icons).size, 3, `${label}: Book, Idea and Note have their own icons`);

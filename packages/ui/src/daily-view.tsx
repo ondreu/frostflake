@@ -395,7 +395,7 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
         )}
         <div className="daily-switch" role="group" aria-label="Daily view">
           <button type="button" aria-pressed={!outliner} onClick={() => update({ dailyOutliner: false })}>Editor</button>
-          <button type="button" aria-pressed={outliner} onClick={() => update({ dailyOutliner: true })}>Outliner</button>
+          <button type="button" aria-pressed={outliner} onClick={() => update({ dailyOutliner: true })}>{t("daily.timeline", "Timeline")}</button>
         </div>
       </header>
       {inlineStatus && status && <p className="status daily-status" role="status">{status}</p>}
@@ -467,15 +467,15 @@ export function DailySettingsSection({ host, canWrite, onSaved }: { host: NoteHo
 
   return (
     <>
-    <Suspense fallback={null}><DailyRules host={host} canWrite={canWrite} settings={core} onSaved={onSaved} /></Suspense>
+    {!objects && <Suspense fallback={null}><DailyRules host={host} canWrite={canWrite} settings={core} onSaved={onSaved} /></Suspense>}
     <SetCard title={t("settings.daily.view", "On this device")} scope={SCOPE.device}>
       {!objects && <Row title={t("settings.daily.template", "Template note")} hint="A note in this vault whose text starts every new daily note, for example Templates/Daily.md. It must exist in this vault. Empty: start with an empty note.">
         <input aria-label="Daily note template" value={settings.dailyTemplate} placeholder="Templates/Daily.md" list={templateListId}
           onChange={(event) => update({ dailyTemplate: event.currentTarget.value })} />
         <datalist id={templateListId}>{(templates?.templates ?? []).map((template) => <option key={template.path} value={template.path} />)}</datalist>
       </Row>}
-      <Row title={t("settings.daily.outliner", "Outliner")} hint="Show every daily note in one column, newest on top, each day editable in place.">
-        <Toggle label="Outliner" on={settings.dailyOutliner} onChange={(dailyOutliner) => update({ dailyOutliner })} />
+      <Row title={t("settings.daily.timeline", "Timeline")} hint="Show every daily note in one column, newest on top, each day editable in place.">
+        <Toggle label={t("settings.daily.timeline", "Timeline")} on={settings.dailyOutliner} onChange={(dailyOutliner) => update({ dailyOutliner })} />
       </Row>
       <Row title={t("settings.daily.carryOver", "Carry over unfinished tasks")} hint="When a new daily note is created, copy the last daily note's unfinished tasks into it.">
         <Toggle label="Carry over unfinished tasks" on={settings.dailyCarryOver}

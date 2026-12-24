@@ -187,6 +187,8 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
   }
 
   const file = target.closest<HTMLElement>("[data-open-path]");
+  const typeName = target.closest<HTMLElement>("[data-object-type]")?.dataset.objectType;
+  const typeSettings = typeName ? appMenu.current?.typeSettings : undefined;
   if (file) {
     const path = file.dataset.openPath!;
     const beside = !sheet && /\.md$/i.test(path) ? appMenu.current?.openBeside : undefined;
@@ -195,7 +197,8 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
       ...(beside ? [{ id: "openBeside", label: t("explorer.openBeside", "Open beside") }] : []),
       { id: "copyPath", label: t("common.copyPath", "Copy path") },
       ...(explorerRoot() ? [{ id: "reveal", label: t("tab.reveal", "Reveal in Explorer") }] : []),
-    ], (id) => id === "open" ? () => file.click() : id === "openBeside" ? () => beside!(path) : id === "reveal" ? () => reveal(path) : copy(path))] };
+      ...(typeSettings ? [{ id: "typeSettings", label: t("objects.typeSettings", "Settings of {type}", { type: typeName! }) }] : []),
+    ], (id) => id === "typeSettings" ? () => typeSettings!(typeName!) : id === "open" ? () => file.click() : id === "openBeside" ? () => beside!(path) : id === "reveal" ? () => reveal(path) : copy(path))] };
   }
 
   const field = fieldOf(target);

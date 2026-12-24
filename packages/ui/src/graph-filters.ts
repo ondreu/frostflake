@@ -36,6 +36,11 @@ export function filterGraph<N extends GraphNodeLike, T extends GraphLike<N>>(gra
     if (filter.folders.length && !filter.folders.includes(folderOf(node.id))) return false;
     return true;
   });
+  return { ...graph, ...only(graph, keep) } as T;
+}
+
+/** The nodes to keep, and the edges between them. */
+function only<N extends GraphNodeLike>(graph: GraphLike<N>, keep: boolean[]) {
   const remap = new Map<number, number>();
   const nodes: N[] = [];
   keep.forEach((yes, index) => { if (yes) { remap.set(index, nodes.length); nodes.push(graph.nodes[index]); } });
@@ -44,5 +49,11 @@ export function filterGraph<N extends GraphNodeLike, T extends GraphLike<N>>(gra
     const target = remap.get(edge.target);
     return source === undefined || target === undefined ? [] : [{ ...edge, source, target }];
   });
-  return { ...graph, nodes, edges } as T;
+  return { nodes, edges };
+}
+
+/** The graph without these notes and their links; they are not counted in the total either. */
+export function withoutNodes<N extends GraphNodeLike, T extends GraphLike<N> & { total: number }>(graph: T, ids: ReadonlySet<string>): T {
+  const left = only(graph, graph.nodes.map((node) => !ids.has(node.id)));
+  return { ...graph, ...left, total: graph.total - (graph.nodes.length - left.nodes.length) };
 }

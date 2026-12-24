@@ -171,7 +171,7 @@ export function InboxRules({ host, canWrite, onSaved }: { host: NoteHost; canWri
 
   return <>
     {problem && <Broken problem={problem} canWrite={canWrite} busy={saving.busy} onReset={() => saving.run(async () => { await save({ inbox: {} }); onSaved(); })} />}
-    <SetCard title={t("rules.inbox", "What belongs to the Inbox")} scope={SCOPE.vault}>
+    {!objects && <SetCard title={t("rules.inbox", "What belongs to the Inbox")} scope={SCOPE.vault}>
       <Conditions says={t("rules.inboxSays", "A note is in the Inbox when it matches")} draft={draft} disabled={!canWrite || saving.busy || !rules} folders={folders} onChange={setDraft}
         fresh={{ this: t("rules.freshCapture", "New captures get this one."), use: t("rules.useCapture", "Use this one for new captures") }} />
       <Foot words={rules && !ready ? t("rules.fillIn", "Fill in each condition to see what matches.") : next.value ? matchWords(next.value.count, dirty ? now.value?.count ?? null : null) : t("rules.counting", "Counting…")}
@@ -182,7 +182,7 @@ export function InboxRules({ host, canWrite, onSaved }: { host: NoteHost; canWri
         ]} paths={ready ? next.value?.paths ?? [] : []} problem={saving.problem || (ready ? next.problem : "")}
         dirty={dirty} busy={saving.busy} canSave={canWrite && ready && !next.asking && !next.problem} onDiscard={() => setDraft(saved)} onSave={() => keep(rule)}
         extra={own && !dirty && canWrite && <button type="button" className="link" disabled={saving.busy} onClick={() => keep(undefined)}>{t("rules.standard", "Use the standard rule")}</button>} />
-    </SetCard>
+    </SetCard>}
     <DoneCard done={done} folders={folders} disabled={!canWrite || saving.busy || !rules} onChange={(done) => saving.run(async () => {
       await save({ inbox: { ...(own ? { rule: own } : {}), done } });
       onSaved();

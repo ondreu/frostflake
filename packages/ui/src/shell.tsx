@@ -68,7 +68,7 @@ export type ShellProps = {
   mobileStatus?: string;
   settingsSections?: SettingsSection[];
   /** Lets an ancestor use the real close callback from inside SettingsProvider. */
-  settingsBridge?: { current: { open?: () => void; close?: () => void } };
+  settingsBridge?: { current: { open?: (section?: string) => void; close?: () => void } };
   initialSettings?: string;
   vaultKey?: string;
   probe?: ReactNode;
@@ -95,11 +95,11 @@ export function Shell(props: ShellProps) {
 }
 
 /** Inside the provider: publish the real close callback for an ancestor. */
-function SettingsBridgePublisher({ settingsBridge }: { settingsBridge?: { current: { open?: () => void; close?: () => void } } }) {
+function SettingsBridgePublisher({ settingsBridge }: { settingsBridge?: { current: { open?: (section?: string) => void; close?: () => void } } }) {
   const { open: openSettings, close: closeSettings } = useSettings();
   useEffect(() => {
     if (!settingsBridge) return;
-    settingsBridge.current.open = () => openSettings();
+    settingsBridge.current.open = (section) => openSettings(section);
     settingsBridge.current.close = closeSettings;
   }, [settingsBridge, openSettings, closeSettings]);
   return null;

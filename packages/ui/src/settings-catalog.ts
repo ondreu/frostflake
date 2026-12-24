@@ -82,7 +82,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "inbox", label: t("rules.doneFolder", "Move to a folder"), words: "inbox capture done process archive" },
   { page: "daily", label: t("settings.daily.format", "File name format"), words: "daily date yyyy-mm-dd journal folder rule" },
   { page: "daily", label: t("settings.daily.template", "Template note"), words: "daily journal" },
-  { page: "daily", label: t("settings.daily.outliner", "Outliner"), words: "daily column journal" },
+  { page: "daily", label: t("settings.daily.timeline", "Timeline"), words: "daily column journal outliner" },
   { page: "daily", label: t("settings.daily.carryOver", "Carry over unfinished tasks"), words: "daily todo" },
   { page: "tasks", label: t("rules.whichTasks", "Which checkboxes are tasks"), words: "tag filter every checkbox rule" },
   { page: "tasks", label: t("rules.taskTag", "Task tag"), words: "filter #task" },
@@ -151,6 +151,7 @@ export function searchSettings(query: string, pages: readonly { id: string; name
 export const SHORTCUTS: readonly { name: string; keys: readonly { label: string; combo: string }[] }[] = [
   { name: t("settings.keys.everywhere", "Everywhere"), keys: [
     { label: t("settings.keys.switcher", "Find a note or run a command"), combo: "Mod K" },
+    { label: t("settings.keys.reopen", "Open the last closed tab (desktop app)"), combo: "Mod Shift T" },
     { label: t("settings.keys.back", "Back"), combo: "Alt ←" },
     { label: t("settings.keys.forward", "Forward"), combo: "Alt →" },
   ] },
