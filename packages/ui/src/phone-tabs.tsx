@@ -1,6 +1,7 @@
 import { t } from "./i18n";
 import { FileIcon } from "./file-icon";
 import { Icon } from "./icons";
+import { shownPath } from "./note-names.ts";
 import { PhoneSheet } from "./phone-sheet";
 import { openTabs } from "./phone-tabs-model.ts";
 import type { Tab, Workspace } from "./workspace-navigation";
@@ -33,7 +34,7 @@ export function TabsSheet({ tabs, current, onChoose, onCloseTab, onAdd, onClose 
   return <PhoneSheet title={t("phone.openNotesTitle", "Open notes")} className="tabs-sheet" onClose={onClose}>
     <ul>
       {open.map((tab) => <li key={tab.id}>
-        <button type="button" className="tab-choose" aria-current={tab.id === current || undefined} title={tab.path} onClick={() => onChoose(tab)}>
+        <button type="button" className="tab-choose" aria-current={tab.id === current || undefined} title={tab.path && shownPath(tab.path)} onClick={() => onChoose(tab)}>
           <FileIcon path={tab.path} name={tab.icon} /><span>{tabLabel(tab)}</span>
           {tab.path?.includes("/") && <small>{tab.path.split("/").slice(0, -1).join("/")}</small>}
         </button>

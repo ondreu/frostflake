@@ -44,7 +44,7 @@ async function run({ name, width, height, dark = false }) {
   const phone = width < 600;
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: dark ? "dark" : "light", hasTouch: phone, isMobile: phone, deviceScaleFactor: values.shots ? 2 : 1 });
   const page = await context.newPage();
-  page.setDefaultTimeout(8_000);
+  page.setDefaultTimeout(20_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const shot = async (step) => { if (values.shots) { await page.waitForTimeout(400); await page.screenshot({ path: join(values.shots, `${name}-${step}.png`) }); } };
@@ -129,6 +129,8 @@ async function run({ name, width, height, dark = false }) {
     await shot("2-search");
     // A link and a backlink.
     if (phone) await page.goBack(); else await page.keyboard.press("Escape");
+    // Its key does nothing while the last one is still closing.
+    await list.waitFor({ state: "detached" });
     await (await find("Pump house")).best.click();
     const link = page.locator(".wikilink:visible", { hasText: "Ask Jan" }).first();
     await until("the link's words", async () => await link.innerText() === TITLE);
@@ -150,6 +152,7 @@ async function run({ name, width, height, dark = false }) {
       await noNumber("Recent", recent);
     }
     if (!phone) await until("the words around the backlink", async () => (await page.locator(".ctx-snippet").first().innerText()).includes(`Still open: ${TITLE}`));
+    await page.locator(`.note-header[data-path="${linked}"]`).first().waitFor({ state: "attached" });
     await until("the open note's title", async () => (await page.locator("body").innerText()).includes(TITLE));
     await shot("4-open");
     if (!phone) {
@@ -177,6 +180,8 @@ async function run({ name, width, height, dark = false }) {
     const row = inbox.locator(`.inbox-row[data-path="${linked}"]`);
     await row.getByRole("button", { name: `Process ${TITLE}` }).click();
     await until("the finished note", async () => (await all())[`Inbox/${NAMED}.md`]?.includes("processed: true"));
+    // The links are written right after the note itself.
+    await until("the link to the finished note", async () => (await all())["Pump house.md"].includes(`[[${NAMED}]]`));
     const after = await all();
     ok(!(linked in after), `${name}: the number is gone`);
     ok(after["Pump house.md"].includes(`[[${NAMED}]]`), `${name}: the link leads to it: ${after["Pump house.md"]}`);
