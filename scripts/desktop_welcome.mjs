@@ -113,7 +113,7 @@ async function launch(pick) {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   const wrapper = join(workspace, `pkm-desktop-${Date.now()}`);
   await writeFile(wrapper, `#!/bin/sh\nexport PKM_CONFIG_DIR='${join(workspace, "config")}'\n`
-    + `export PKM_TEST_PICK_FOLDER='${pick}'\n`
+    + `export PKM_TEST_PICK_FOLDER='${pick}' XDG_DATA_HOME='${join(workspace, "data")}'\n`
     + `export PKM_TEST_MESH_HOST=127.0.0.1 PKM_TEST_MESH_DISCOVERY=off PKM_TEST_PAIR_SEARCH=2\nexec '${desktopBinary}'\n`);
   await chmod(wrapper, 0o755);
   session = (await webdriver("POST", "/session", {
@@ -426,6 +426,43 @@ try {
   assert.match(report, /Poznámka\.md/);
   assert.match(report, /Sub\/Page\.md/);
 
+  // 5c. What search keeps is in the app's own data, shown in Settings, made
+  // again on request, and deleted with the vault, whose files stay.
+  window = await launch(places);
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
+  const { id: vaultId } = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8")).find((vault) => vault.name === "Obsidian vault");
+  const [appData] = await readdir(join(workspace, "data"));
+  const indexes = join(workspace, "data", appData, "index");
+  const readForSearch = async () => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const { ok } = await window.invoke("search_index_status");
+      if (ok?.bytes > 0 && ok.reading === null) return ok;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    throw new Error("the notes were never read for search");
+  };
+  await readForSearch();
+  const kept = (await readdir(join(indexes, vaultId))).filter((name) => name.endsWith(".db"));
+  assert.equal(kept.length, 1, `one index for the vault: ${kept}`);
+  assert.equal((await stat(join(indexes, vaultId, kept[0]))).mode & 0o777, 0o600, "only its owner may read it");
+  const beforeRebuild = await files(obsidian);
+  await window.click(await window.css(".side-foot button[aria-label='Settings']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Search']"));
+  await window.until("return /^1 MB for this vault/.test(document.querySelector('[data-setting=\"Saved for search\"] .txt span')?.textContent ?? '')");
+  await snap(window, "desktop-search-index");
+  await window.click(await window.button("Rebuild"));
+  await window.until("return !document.querySelector('[data-setting=\"Saved for search\"] button').disabled");
+  await readForSearch();
+  const rebuilt = (await readdir(join(indexes, vaultId))).filter((name) => name.endsWith(".db"));
+  assert.ok(rebuilt.length === 1 && rebuilt[0] !== kept[0], `a new index in place of the old: ${rebuilt}`);
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
+  await window.click(await window.button("Switch vault…"));
+  await window.click(await window.css("button[aria-label='Remove Obsidian vault from this list']"));
+  await window.until("return document.querySelector('.welcome') !== null && document.querySelector('button[aria-label=\"Remove Obsidian vault from this list\"]') === null");
+  assert.equal((await readdir(indexes)).includes(vaultId), false, "removing the vault deletes its index");
+  assert.deepEqual(await files(obsidian), beforeRebuild, "and none of its files");
+  assert.ok((await window.invoke("open_vault", { folder: obsidian })).ok, "it opens again");
+
   // 6. Joining needs no notebook: the start screen itself asks for a code,
   // and a search that finds nobody ends with what to do.
   window = await launch(places);
@@ -451,7 +488,7 @@ try {
   await window.until("return document.querySelector(\"form[aria-label='Restore from recovery kit']\") !== null");
 
   console.log("Desktop welcome checks passed: an object notebook created in the chosen folder (marker, "
-    + "writable entry), reopened from Recent vaults after a restart; a non-empty folder refused with nothing written; "
+    + "writable entry), reopened from Recent vaults after a restart; the search index kept, rebuilt and deleted with its vault; a non-empty folder refused with nothing written; "
     + "a folder from another app opened read-only and left byte for byte.");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});

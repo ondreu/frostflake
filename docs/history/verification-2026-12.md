@@ -2742,3 +2742,31 @@ so `run_heavy.sh` ran without its memory scope. Pictures:
   `… (2).md`, which still counts as a capture's name; sync between devices
   shows one and asks about the other, as for any two new files with one name.
   Read in the code, not tried with two devices.
+
+## Search index on disk (December 24, 2026)
+
+Branch `claude/happy-volta-sprl50`, synthetic vaults only.
+
+- **Same answers.** 24 random runs of up to 40 changes (write, delete, rename,
+  touch, other files, a moved folder, restart, kill) compare search with pages,
+  filters, tasks, Flake, backlinks, similar notes, tags, bases and broken links
+  with the index in memory, after each look and after a last restart.
+- **Damage.** 40 rounds of cut, overwritten and flipped bytes; a file of another
+  version; another task mark; an index deleted and built again.
+- **Changes from outside.** Changed, new, deleted and moved notes while the app
+  was closed: only those are read. The same length and time do not hide a
+  change. A file written in the moment it was read is read again.
+- **Two windows** take over each other's rows, begin at once from four threads,
+  and find what the other swept out.
+- **The real Linux window** (`desktop_welcome.mjs`, Xvfb): the index is in the
+  app's data with 0600, Settings shows it, Rebuild makes a new file, removing
+  the vault deletes it, and the vault's files stay byte for byte.
+- **The tests notice.** Each of these was broken on purpose and at least one
+  test failed: the checksum, the version, the stamp, the wait for a stamp to
+  settle, and the record of deleted rows. The last two passed at first; their
+  tests were made sharper.
+- **Found on the way.** The first Tasks query after the first read parsed every
+  note a second time (580 ms with 10,000 notes, now 30 ms). The card in Settings
+  said to rebuild "if search misses something"; the user asked why it would, and
+  it now says what is kept in plain words.
+- **Not verified.** 1,000,000 notes in the real app, Android, a cold disk.
