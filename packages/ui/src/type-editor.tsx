@@ -1,3 +1,4 @@
+import { TYPE_COLORS, typeColor, type TypeColor } from "./type-color.ts";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import "./type-editor.css";
 import { isBlank, toneOf, type ValueKind } from "./base-model.ts";
@@ -40,19 +41,31 @@ function useUsage(host: NoteHost, type: ObjectType | undefined, version: number)
   return usage;
 }
 
-function IconPicker({ value, disabled, onPick }: { value: string; disabled?: boolean; onPick: (icon: string) => void }) {
+/** Without `color` the app picks one, which `auto` is. */
+function IconPicker({ value, color, auto, disabled, onPick, onColor }: {
+  value: string; color?: string; auto: TypeColor; disabled?: boolean; onPick: (icon: string) => void; onColor: (color: TypeColor | null) => void;
+}) {
   const [at, setAt] = useState<Box | null>(null);
   const mobile = useIsMobile();
-  const label = t("objects.icon", "Icon");
+  const label = t("objects.iconAndColor", "Icon and colour");
+  const chosen = TYPE_COLORS.find((item) => item === color);
   return <>
-    <button type="button" className="type-icon" aria-label={label} title={label} aria-haspopup="dialog" disabled={disabled} onClick={(event) => setAt(boxOf(event.currentTarget))}>
+    <button type="button" className="type-icon" data-type-color={chosen ?? auto} aria-label={label} title={label} aria-haspopup="dialog" disabled={disabled} onClick={(event) => setAt(boxOf(event.currentTarget))}>
       <Icon name={iconFor(value)} /><Icon name="chevron" className="bv-caret" /></button>
     {at && <Popover label={label} title={label} anchor={at} sheet={mobile} onClose={() => setAt(null)}>
+      <div className="type-colors" role="group" aria-label={t("objects.color", "Colour")}>
+        <button type="button" className="ghost" aria-pressed={!chosen} onClick={() => { setAt(null); if (chosen) onColor(null); }}>{t("objects.colorAuto", "Auto")}</button>
+        {TYPE_COLORS.map((item) => <button key={item} type="button" className="type-color" data-type-color={item} aria-label={COLOR_NAMES[item]} title={COLOR_NAMES[item]}
+          aria-pressed={item === chosen} onClick={() => { setAt(null); if (item !== chosen) onColor(item); }} />)}</div>
       <div className="type-icons">{TYPE_ICONS.map((icon) => <button key={icon} type="button" className="icobtn" aria-label={icon} aria-pressed={icon === value}
         data-autofocus={icon === value || undefined} onClick={() => { setAt(null); onPick(icon); }}><Icon name={icon} /></button>)}</div>
     </Popover>}
   </>;
 }
+const COLOR_NAMES: Record<TypeColor, string> = {
+  blue: t("color.blue", "Blue"), teal: t("color.teal", "Teal"), green: t("color.green", "Green"), amber: t("color.amber", "Amber"),
+  orange: t("color.orange", "Orange"), rose: t("color.rose", "Rose"), violet: t("color.violet", "Violet"), gray: t("color.gray", "Gray"),
+};
 
 /** Rows a person can put in another order: by dragging, or with Alt and the arrow keys. */
 function useReorder(count: number, onMove: (from: number, to: number) => void) {
@@ -327,8 +340,8 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
     const { id } = await host.applyBulkChange!(change, (await host.previewBulkChange!(change)).id);
     return { text: t("objects.didDefault", "A new {type} now starts from {template}.", { type: typeWord(type), template: objectName(path) }), undo: async () => { await host.undoBulkChange!(id); } };
   };
-  const setField = (fields: { icon?: string; file_name?: string }, text: string) => run(async () => {
-    const before = { ...(fields.icon ? { icon: type.icon } : {}), ...(fields.file_name ? { file_name: type.file_name } : {}) };
+  const setField = (fields: { icon?: string; color?: string | null; file_name?: string }, text: string) => run(async () => {
+    const before = { ...(fields.icon ? { icon: type.icon } : {}), ...(fields.color !== undefined ? { color: type.color ?? null } : {}), ...(fields.file_name ? { file_name: type.file_name } : {}) };
     await updateType(host, type, fields);
     return { text, undo: async () => {
       const now = (await host.objectTypes!()).types.find((item) => item.name === type.name);
@@ -348,7 +361,9 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
         return { text, undo: async () => { await undo(); if (change.to !== type.name || change.plural !== typePlural(type)) await onRenamed?.(change.to, type.name); } };
       }, (next) => { void Promise.resolve(onRenamed?.(type.name, change.to)).finally(() => changed(next)); });
     }}>
-      <IconPicker value={type.icon} disabled={!usable || busy} onPick={(icon) => { if (icon !== type.icon) void setField({ icon }, t("objects.didIcon", "The icon is changed.")); }} />
+      <IconPicker value={type.icon} color={type.color} auto={typeColor({ ...type, color: undefined })} disabled={!usable || busy}
+        onColor={(color) => void setField({ color }, t("objects.didColor", "The colour is changed."))}
+        onPick={(icon) => { if (icon !== type.icon) void setField({ icon }, t("objects.didIcon", "The icon is changed.")); }} />
       <label>{t("objects.oneName", "Name")}<input value={name} disabled={!usable || busy} data-type-name onChange={(event) => retype(event.currentTarget.value)} /></label>
       <label>{t("objects.manyName", "Several")}<input value={plural} disabled={!usable || busy} data-type-plural onChange={(event) => setPlural(event.currentTarget.value)} /></label>
       {renaming && <div className="type-rename"><span className="bv-faint" data-effect>{t("objects.effectRenameType", "Changes {count}, their overview and the links between types.", { count: countOf(total, type) })}</span>
@@ -364,7 +379,7 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
           {usable && !mobile && <Grip />}
           <button type="button" disabled={!usable || busy} title={mobile ? undefined : t("objects.reorderHint", "Drag, or press Alt and an arrow, to move it")}
             onClick={(event) => setEditing({ key: property.key, at: boxOf(event.currentTarget) })}>
-            <Icon name={target ? iconFor(target.icon) : LOOK_ICONS[lookOf(property)]} /><span>{propertyLabel(property.key)}</span><small>{propertyDetail(property)}</small><Icon name="chevron" /></button></li>;
+            <Icon name={target ? iconFor(target.icon) : LOOK_ICONS[lookOf(property)]} color={target && typeColor(target)} /><span>{propertyLabel(property.key)}</span><small>{propertyDetail(property)}</small><Icon name="chevron" /></button></li>;
       })}
     </ul>
     {type.properties.length === 0 && <p className="bv-faint">{t("objects.noProperties", "No properties yet.")}</p>}
@@ -454,6 +469,7 @@ export function NewType({ host, types, onClose, onCreated }: { host: NoteHost; t
   const mobile = useIsMobile();
   const [name, setName] = useState("");
   const [icon, setIcon] = useState<string>(() => TYPE_ICONS.find((item) => !types.some((type) => iconFor(type.icon) === item)) ?? "star");
+  const [color, setColor] = useState<TypeColor | null>(null);
   const [dates, setDates] = useState<string[]>([...DATE_KEYS]);
   const [drafts, setDrafts] = useState<(PropertyDraft & { id: number; text: string })[]>([]);
   const [problem, setProblem] = useState("");
@@ -479,14 +495,14 @@ export function NewType({ host, types, onClose, onCreated }: { host: NoteHost; t
         const { action: _action, ...property } = propertyChanges(null, { ...draft, options })[0] as Extract<SchemaChange, { action: "add" }>;
         return property;
       });
-      await host.createObjectType!({ name: wanted, plural: pluralOf(wanted), icon, properties, dates });
+      await host.createObjectType!({ name: wanted, plural: pluralOf(wanted), icon, ...(color ? { color } : {}), properties, dates });
       onCreated(wanted);
     } catch (failure) { setProblem(operationProblem(failure, t)); setBusy(false); }
   }
 
   return <Popover label={title} title={title} sheet={mobile} wide={false} onClose={() => { if (!busy) onClose(); }}>
     <form className="bv-form type-new" onSubmit={(event) => { event.preventDefault(); if (name.trim() && !busy) void create(); }}>
-      <div className="type-head"><IconPicker value={icon} onPick={setIcon} />
+      <div className="type-head"><IconPicker value={icon} color={color ?? undefined} auto={typeColor({ name: name.trim(), icon })} onPick={setIcon} onColor={setColor} />
         <label>{t("objects.oneName", "Name")}<input data-autofocus autoFocus value={name} disabled={busy} data-new-type-name placeholder={t("objects.typeExample", "For example Recipe")} onChange={(event) => { setProblem(""); setName(event.currentTarget.value); }} /></label></div>
       <h3>{t("objects.newTypeAsk", "What do you want to note about it?")}</h3>
       <p className="bv-faint">{t("objects.newTypeOptional", "Nothing is fine too. You can add properties any time later.")}</p>
@@ -521,7 +537,7 @@ export function TypeSettings({ host, types, canWrite, refresh, onChanged, onMove
   const type = types.find((item) => item.name === picked);
   return <div className="type-settings">
     <p className="instruction">{t("objects.typesIntro", "A type says what you keep: a person, a book, a recipe. All objects of a type have the same properties.")}</p>
-    {!type && <><div className="bv-menu">{types.map((item) => <MenuItem key={item.name} icon={iconFor(item.icon)} label={item.name}
+    {!type && <><div className="bv-menu">{types.map((item) => <MenuItem key={item.name} icon={iconFor(item.icon)} iconColor={typeColor(item)} label={item.name}
       detail={item.properties.length === 1 ? t("objects.oneProperty", "1 property") : t("objects.propertyCount", "{count} properties", { count: item.properties.length })} onClick={() => { setSaid(null); setPicked(item.name); }} />)}</div>
       {canWrite && host.createObjectType && <button type="button" className="ghost type-add" data-add-type onClick={() => setAdding(true)}><Icon name="plus" />{t("objects.newTypeTitle", "New type")}</button>}
       {canWrite && host.previewBulkChange && undated(datable).length > 0 && <button type="button" className="ghost type-add" data-add-dates onClick={() => setDating(true)}><Icon name="calendar" />{t("bulk.datesOpenAll", "Add dates to the types you have…")}</button>}</>}

@@ -1200,6 +1200,7 @@ fn type_kind_from_request(
     Ok(pkm_objects::ObjectType {
         name: text("name").unwrap_or_default(),
         icon: text("icon").unwrap_or_else(|| "file".into()),
+        color: text("color"),
         plural: text("plural").unwrap_or_default(),
         folder: text("folder").unwrap_or_default(),
         file_name: text("file_name").unwrap_or_else(|| "{{title}}".into()),

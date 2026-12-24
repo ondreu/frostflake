@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { KnownObjects } from "./file-icon";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, type GraphData, type NoteHost, type SimilarPair } from "./host";
 import { filterGraph, folderOf, withoutNodes, type FilterState } from "./graph-filters";
 import { useTemplates } from "./templates";
 import type { Simulation } from "./graph-force";
 import type { FarSimulation } from "./graph-far";
 import {
-  DEFAULT_LOOK, LARGE, LOOK_RANGE, RESTED, colorSlots, fitCamera, forcesOf, groupOf, keepPlace, noteAt, reachOf, readLook, withoutLinks, zoomAt,
+  DEFAULT_LOOK, LARGE, LOOK_RANGE, RESTED, colorSlots, slotToken, typeSlots, fitCamera, forcesOf, groupOf, keepPlace, noteAt, reachOf, readLook, withoutLinks, zoomAt,
   type Camera, type GraphColor, type GraphLook, type GraphNames, type GraphShape, type LookSlider,
 } from "./graph-look";
 import { Icon } from "./icons";
@@ -90,6 +91,7 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
   /** Where a button sends the camera; the picture glides there. */
   const goalRef = useRef<Camera | null>(null);
   const placesRef = useRef(new Map<string, Point>());
+  const { types } = useContext(KnownObjects);
   const colorsRef = useRef<{ by: GraphColor; known: Map<string, number> }>({ by: look.color, known: new Map() });
   const dragRef = useRef<{ pointer: number; index: number; x: number; y: number; moved: boolean } | null>(null);
   const draggedRef = useRef(false);
@@ -182,8 +184,8 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
   const groups = useMemo(() => graph?.nodes.map((node) => groupOf(node, look.color)) ?? [], [graph, look.color]);
   const slots = useMemo(() => {
     if (colorsRef.current.by !== look.color) colorsRef.current = { by: look.color, known: new Map() };
-    return colorSlots(groups, colorsRef.current.known);
-  }, [groups, look.color]);
+    return colorSlots(groups, colorsRef.current.known, look.color === "folder" ? typeSlots(types) : undefined);
+  }, [groups, look.color, types]);
   const shownGroup = picked !== null && slots.has(picked) ? picked : null;
 
   const neighbours = useMemo(() => {
@@ -582,7 +584,7 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
           {legend.length > 0 && <div className="graph-legend" ref={legendRef} role="group" aria-label={t("graph.legend", "Color groups")}>
             {legend.map(([name, slot]) => <button key={name} type="button" className="ghost" aria-pressed={shownGroup === name}
               onClick={() => setPicked(shownGroup === name ? null : name)}>
-              <i style={{ background: `var(--graph-${slot + 1})` }} aria-hidden="true" />{name}</button>)}
+              <i style={{ background: `var(${slotToken(slot)})` }} aria-hidden="true" />{name}</button>)}
             {others && <span><i aria-hidden="true" />{t("graph.otherNotes", "Other notes")}</span>}
           </div>}
         </div>

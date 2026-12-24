@@ -1,3 +1,4 @@
+import { FileIcon } from "./file-icon";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type NoteHost, type SearchHit } from "./host";
 import type { Anchor } from "./preview";
@@ -197,7 +198,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
               <li id={`${id}-${at}`} role="option" aria-selected={item === chosen} title={path}
                 onMouseMove={() => setActive(path)} onClick={() => run(item)}>
                 {item.kind === "note" ? <FoundNote hit={item.hit} query={query} where={where} /> : <>
-                  <Icon name={kindIcon(path)} />
+                  <FileIcon path={path} name={kindIcon(path)} />
                   <span className="switcher-name">{noteLabel(path)}</span>
                   {where && <span className="switcher-folder" data-object-type={typeOf ? "" : undefined}>{where}</span>}
                 </>}

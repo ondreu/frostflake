@@ -2529,6 +2529,7 @@ export function browserHost(
       const kind: any = {
         name,
         icon: String(request.icon ?? "file"),
+        ...(request.color ? { color: String(request.color) } : {}),
         plural,
         folder,
         file_name: String(request.file_name ?? "{{title}}"),
@@ -2603,6 +2604,7 @@ export function browserHost(
         name: String(request.name ?? before.name),
         plural: String(request.plural ?? before.plural),
         icon: String(request.icon ?? before.icon),
+        color: request.color === undefined ? before.color : request.color ?? undefined,
         folder: String(request.folder ?? before.folder),
         file_name: String(request.file_name ?? before.file_name),
         template: String(request.template ?? before.template),
