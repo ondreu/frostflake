@@ -28,7 +28,7 @@ const edgeOpacity = (score: number) => score <= 0.3 ? 0 : Math.min(0.7, score - 
 const STOPS = 200;
 type Point = { x: number; y: number };
 
-export function GraphView({ host, current, beside = null, refresh, onOpen, onSummary }: {
+export function GraphView({ host, current: open, beside = null, refresh, onOpen, onSummary }: {
   host: NoteHost;
   /** The open note, the centre of the local graph. */
   current: string | null;
@@ -38,6 +38,8 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
   onOpen: (path: string) => void;
   onSummary?: (summary: { notes: number; links: number; similar: number }) => void;
 }) {
+  // A canvas, a table or a picture has no place among the notes: the whole vault then.
+  const current = open && /\.md$/i.test(open) ? open : null;
   const [scope, setScope] = useState<"local" | "vault">(current ? "local" : "vault");
   const [depth, setDepth] = useState(1);
   const [loaded, setGraph] = useState<GraphData | null>(null);

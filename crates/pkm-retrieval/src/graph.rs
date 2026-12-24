@@ -170,6 +170,9 @@ const ATTACHMENTS: &[&str] = &[
     "canvas",
     "base",
     "csv",
+    "tsv",
+    "html",
+    "htm",
     "excalidraw",
     "zip",
 ];

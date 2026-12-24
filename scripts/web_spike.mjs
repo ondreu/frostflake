@@ -1231,6 +1231,11 @@ async function scenario(kind, url, workspace) {
   assert.ok(conventions.tasks.checkboxes > 0, "task counts come from the sampled notes");
   assert.ok(conventions.read_files.includes(".obsidian/daily-notes.json"));
   assert.ok(conventions.read_files.includes("Daily/2026-12-05.md"));
+  // The daily rule alone needs no note to be read: in a large vault Daily would wait for it.
+  const rules = await page.evaluate(() => window.pkmSpike.host.detectConventions({ rulesOnly: true }));
+  assert.deepEqual(rules.daily, conventions.daily);
+  assert.equal(rules.templates_folder, conventions.templates_folder);
+  assert.deepEqual(rules.read_files.filter((path) => /\.md$/.test(path)), []);
 
   // A BOM'd config is rejected as invalid_json on both hosts; hidden notes are
   // outside the same read scope as the desktop filesystem walk.

@@ -442,7 +442,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     }
     const title = boundedString(args.title, 120), template = boundedString(args.template, 160);
     if (!title || !template || /[/\\]/.test(template) || !options.host.createNote) throw new Error("A title and named template are required.");
-    const folder = (await options.host.detectConventions()).templates_folder;
+    const folder = (await options.host.detectConventions({ rulesOnly: true })).templates_folder;
     if (!folder) throw new Error("The vault has no configured templates folder.");
     let cursor: string | null = null;
     let match: FolderEntry | undefined;

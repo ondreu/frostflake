@@ -333,10 +333,50 @@ const EMPTY: Record<FilterChip, string> = {
   week: t("tasks.noneWeek", "Nothing is due in the next 7 days."), done: t("tasks.noneDone", "No finished tasks yet."),
 };
 
-function Group({ group, store }: { group: TaskGroup; store: TaskStore }) {
+const ROOM = 100;
+
+/** The end of what is drawn of a long list: asks for more a screen or two before it comes into sight. */
+function ListEnd({ onNear }: { onNear: () => void }) {
+  const end = useRef<HTMLSpanElement>(null);
+  const near = useRef(onNear);
+  near.current = onNear;
+  useEffect(() => {
+    let root = end.current?.parentElement ?? null;
+    while (root && !/auto|scroll/.test(getComputedStyle(root).overflowY)) root = root.parentElement;
+    const watch = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) near.current(); }, { root, rootMargin: "1600px 0px" });
+    watch.observe(end.current!);
+    return () => watch.disconnect();
+  }, []);
+  return <span ref={end} className="tasks-end" aria-hidden="true" />;
+}
+
+/** How many of a long list's tasks are drawn: thousands at once would hold the page for seconds. */
+function useRoom(total: number): [number, ReactNode] {
+  const [room, setRoom] = useState(ROOM);
+  // A new end for each step: one that stays in sight is seen again.
+  return [room, total > room && <ListEnd key={room} onNear={() => setRoom(room + 2 * ROOM)} />];
+}
+
+function Cards({ tasks, store, brief }: { tasks: VaultTask[]; store: TaskStore; brief?: boolean }) {
+  const [room, end] = useRoom(tasks.length);
+  return <>{tasks.slice(0, room).map((task) => <Card key={taskKey(task)} task={task} store={store} brief={brief} />)}{end}</>;
+}
+
+/** Groups under each other, as many tasks of them as there is room for. */
+function Groups({ groups, store }: { groups: TaskGroup[]; store: TaskStore }) {
+  const [room, end] = useRoom(groups.reduce((sum, group) => sum + group.tasks.length, 0));
+  let left = room;
+  return <>{groups.map((group) => {
+    const count = left;
+    left -= group.tasks.length;
+    return count > 0 && <Group key={group.key} group={group} room={count} store={store} />;
+  })}{end}</>;
+}
+
+function Group({ group, store, room }: { group: TaskGroup; store: TaskStore; room: number }) {
   return <section className="tgroup" aria-label={group.title || undefined}>
     {group.title && <h3 className={group.key === "overdue" ? "tgroup-head overdue" : "tgroup-head"}>{group.title}<span className="n">{group.tasks.length}</span></h3>}
-    <ul className="tlist">{group.tasks.map((task) => <Row key={taskKey(task)} task={task} store={store} />)}</ul>
+    <ul className="tlist">{group.tasks.slice(0, room).map((task) => <Row key={taskKey(task)} task={task} store={store} />)}</ul>
   </section>;
 }
 
@@ -381,7 +421,7 @@ function Board({ tasks, store, cancelled, sort }: { tasks: VaultTask[]; store: T
       {columns.map((column) => <section key={column.key} className="tcol" data-column={column.key} aria-label={column.title}
         {...dropZone(tasks, canWrite, (task) => { if (columnOf(task) !== column.key) void actions.setStatus(task, columnStatus(column.key)); })}>
         <h3 className="tcol-head"><i className={column.key} />{column.title}<span className="n">{column.tasks.length}</span></h3>
-        {column.tasks.map((task) => <Card key={taskKey(task)} task={task} store={store} />)}
+        <Cards tasks={column.tasks} store={store} />
         {column.tasks.length === 0 && <p className="tcol-empty">{t("tasks.columnEmpty", "Nothing here.")}</p>}
         {canWrite && store.host.addTask && column.key !== "cancelled" && (adding === column.key
           ? <QuickAdd autoFocus start={column.key === "todo" ? undefined : { status: columnStatus(column.key) }} onAdded={() => setAdding(null)} />
@@ -423,14 +463,14 @@ function Matrix({ tasks, store, sort }: { tasks: VaultTask[]; store: TaskStore; 
           {quadrant.tasks.length > 2 && <small>{t("tasks.more", "and {count} more", { count: quadrant.tasks.length - 2 })}</small>}
         </button>)}
       </div>
-      {open.tasks.length ? <Group group={open} store={store} /> : <p className="tasks-empty">{t("tasks.columnEmpty", "Nothing here.")}</p>}
+      {open.tasks.length ? <Groups key={open.key} groups={[open]} store={store} /> : <p className="tasks-empty">{t("tasks.columnEmpty", "Nothing here.")}</p>}
     </>;
   }
   return <div className="tmatrix">
     {quadrants.map((quadrant) => <section key={quadrant.key} className={`tquad ${quadrant.key}`} aria-label={quadrant.title}
       {...dropZone(tasks, canWrite, (task, event) => drop(task, quadrant.key, event))}>
       <header><b>{quadrant.title}</b><span>{quadrant.hint}</span><span className="n">{quadrant.tasks.length}</span></header>
-      {quadrant.tasks.map((task) => <Card key={taskKey(task)} task={task} store={store} brief />)}
+      <Cards tasks={quadrant.tasks} store={store} brief />
       {quadrant.tasks.length === 0 && <p className="tcol-empty">{canWrite ? t("tasks.dropHere", "Drag a task here. Its priority sets itself.") : t("tasks.columnEmpty", "Nothing here.")}</p>}
     </section>)}
     {popover}
@@ -504,7 +544,7 @@ export function TasksView({ state }: { state: TasksState }) {
     const cancelled = filters.cancelled ? doneFirst(shown.filter(isCancelled)) : [];
     if (cancelled.length) groups.push({ key: "cancelled", title: t("tasks.status.cancelled", "Cancelled"), tasks: cancelled });
     if (!groups.length) return <p className="tasks-empty">{day ? t("tasks.noneDay", "Nothing is due that day.") : inUse ? t("tasks.noneFilter", "No task matches the filter.") : EMPTY[chip]}</p>;
-    return groups.map((group) => <Group key={group.key} group={group} store={store!} />);
+    return <Groups groups={groups} store={store!} />;
   }
   const modes = <div className="seg tasks-modes" role="group" aria-label={t("tasks.viewAs", "Tasks view")}>
     {MODES.map((entry) => <button key={entry.id} type="button" aria-pressed={mode === entry.id} onClick={() => setMode(entry.id)}><Icon name={entry.icon} />{entry.label}</button>)}

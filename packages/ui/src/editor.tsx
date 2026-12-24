@@ -2042,7 +2042,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 aria-label={t("workspace.beside.promote", "Open in workspace")} title={t("workspace.beside.promote", "Open in workspace")}
                 onClick={() => { const path = beside.path; besideRequest.current++; setBeside(null); void openPath(path); }}><Icon name="square" /></button>}
               <button type="button" className="icobtn" aria-label={t("workspace.beside.close", "Close second editor")}
-                onClick={() => { besideRequest.current++; setBeside(null); }}><Icon name="x" /></button>
+                onClick={(event) => {
+                  // The button goes away with the note: the focus stays in the panel.
+                  const panel = event.currentTarget.closest(".right-col");
+                  besideRequest.current++;
+                  setBeside(null);
+                  requestAnimationFrame(() => panel?.querySelector<HTMLElement>(".context-control button")?.focus({ preventScroll: true }));
+                }}><Icon name="x" /></button>
             </div>
             {beside.error ? <p role="alert" className="notice">{beside.error}</p> : beside.note ?
               <Preview key={beside.path} host={host} note={beside.note} canWrite={canWrite} vaultKey={vaultKey}

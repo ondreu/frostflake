@@ -41,7 +41,8 @@ try {
   await ready();
   const files = [...await exampleNotebook(page, "2026-12-22"),
     { path: "Notes/Alpha.md", source: "---\ntype: Note\ntags: [garden/roses]\n---\n# Alpha\n\nSee [[Beta]] today.\n" },
-    { path: "Notes/Beta.md", source: "---\ntype: Note\n---\n# Beta\n\nBack to [[Alpha]].\n" }];
+    { path: "Notes/Beta.md", source: "---\ntype: Note\n---\n# Beta\n\nBack to [[Alpha]].\n" },
+    { path: "Garden map.canvas", source: JSON.stringify({ nodes: [{ id: "a", type: "text", text: "Bed", x: 0, y: 0, width: 200, height: 80 }], edges: [] }) }];
   await page.evaluate(async (all) => {
     for (const file of all) await window.pkmSpike.store.put(file.path, new TextEncoder().encode(file.source));
   }, files);
@@ -88,7 +89,9 @@ try {
   // The side panel.
   const beside = page.locator(".beside-editor");
   const shows = (name) => beside.locator(".beside-head h3", { hasText: name }).waitFor();
-  const closeBeside = async () => { await beside.getByRole("button", { name: "Close second editor" }).click(); await beside.waitFor({ state: "detached" }); };
+  const closeBeside = async () => { await beside.getByRole("button", { name: "Close second editor" }).click(); await beside.waitFor({ state: "detached" });
+    // The focus stays in the panel, not on a page without a place.
+    await page.waitForFunction(() => document.activeElement?.closest(".right-col"), null, { timeout: 3000 }); };
   const link = page.locator(".doc-scroll button.wikilink", { hasText: "Beta" });
   await link.click({ modifiers: ["Control"] });
   await shows("Beta");
@@ -128,6 +131,14 @@ try {
   await part("objects").locator('[data-object-row="type:Note"]').click();
   await page.locator('.bv-title[data-note-path="Notes/Beta.md"]').first().click({ modifiers: ["Control"] });
   await shows("Beta");
+  // Flake from a canvas, which is no note: the whole vault, not an empty "This note".
+  await page.keyboard.press("Control+K");
+  await page.getByRole("dialog", { name: "Go to file" }).getByRole("combobox").fill("Garden map");
+  await page.getByRole("dialog", { name: "Go to file" }).getByRole("option", { name: /Garden map/ }).first().click();
+  await tab("Garden map.canvas").waitFor();
+  await page.locator(".side").getByRole("button", { name: "Flake" }).click();
+  await page.locator('.graph-tools button[aria-pressed="true"]', { hasText: "Whole vault" }).waitFor();
+  assert.equal(await page.locator(".graph-tools").getByRole("button", { name: "This note" }).isDisabled(), true);
   assert.deepEqual(errors, []);
   console.log("PASS panels: folded parts, the Settings tab, the side panel");
 } finally {

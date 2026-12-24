@@ -352,7 +352,7 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
   const [conventionChecked, setConventionChecked] = useState(false);
   useEffect(() => {
     let live = true;
-    void host.detectConventions().then((found) => {
+    void host.detectConventions({ rulesOnly: true }).then((found) => {
       if (!live) return;
       setConventionChecked(true);
       const detected = found.daily;
