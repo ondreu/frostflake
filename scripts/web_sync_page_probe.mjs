@@ -3,7 +3,7 @@
 // with made-up statuses, devices and codes (no server and no vault). Checks
 // what each state says first, that nothing scrolls sideways, and that every
 // button on a phone is large enough to tap.
-//   node scripts/web_sync_page_probe.mjs [--browser chromium|firefox|webkit] [--shots DIR]
+//   node scripts/web_sync_page_probe.mjs [--browser chromium|firefox|webkit] [--shots DIR] [--swap-themes]
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -17,6 +17,8 @@ const playwright = require("playwright");
 const { createServer } = require("vite");
 const option = (name) => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1]; };
 const shots = option("--shots");
+// Desktop is light and the phone dark; the other way round on request.
+const swapped = process.argv.includes("--swap-themes");
 if (shots) mkdirSync(shots, { recursive: true });
 
 const ui = join(root, "packages/ui/src");
@@ -114,7 +116,7 @@ const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
 const browser = await playwright[option("--browser") ?? "chromium"].launch();
 let checked = 0;
 try {
-  for (const [shell, viewport, theme] of [["desktop", { width: 1160, height: 900 }, "light"], ["phone", { width: 390, height: 844 }, "dark"]]) {
+  for (const [shell, viewport, theme] of [["desktop", { width: 1160, height: 900 }, swapped ? "dark" : "light"], ["phone", { width: 390, height: 844 }, swapped ? "light" : "dark"]]) {
     const phone = shell === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
     const visit = async (state, more = "") => {
