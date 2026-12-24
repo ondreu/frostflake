@@ -82,12 +82,14 @@ try {
   await tags.locator('[data-tag-note="Projects/Glacier.md"]').waitFor();
   assert.equal(await tags.locator('[data-tag-note]').count() >= 2, true,
     "a parent tag lists notes carrying it and its descendants");
+  await tags.locator('[data-tag-note="Similar A.md"]').click();
+  await page.getByRole("tab", { name: "Similar A", selected: true }).waitFor();
+  const similar = page.getByRole("group", { name: "Similar notes" });
+  const alike = similar.locator('[data-note-path="Similar B.md"] .ctx-score');
+  await alike.waitFor();
+  assert.match(await alike.innerText(), /^9\d%$/, "a note with nearly the same words is found, with its score");
   await tags.locator('[data-tag-note="Knowledge.md"]').click();
   await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
-  const similar = page.getByRole("group", { name: "Similar notes" });
-  await similar.waitFor();
-  assert.match(await similar.locator(".ctx-score").first().innerText(), /^\d+%$/,
-    "similar notes are ranked by score");
 
   assert.equal(await tags.locator("[data-rename-tag]").count(), 0,
     "the Tags view lists and browses tags but has no Rename button");

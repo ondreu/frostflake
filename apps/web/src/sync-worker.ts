@@ -223,6 +223,9 @@ const noCore: Core = {
   findPassages() {
     throw new Error("the sync worker does not search notes");
   },
+  findSimilar() {
+    throw new Error("the sync worker does not search notes");
+  },
   findWords() {
     throw new Error("the sync worker does not search notes");
   },

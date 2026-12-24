@@ -1538,6 +1538,26 @@ pub fn find_passages(path: &[u8]) -> (i32, String) {
     (status::OK, serde_json::Value::from(passages).to_string())
 }
 
+#[derive(serde::Deserialize)]
+struct SimilarRequest {
+    path: String,
+    limit: usize,
+}
+
+/// The notes in the index most like one of them: `{"path","limit"}`.
+pub fn find_similar(request: &[u8]) -> (i32, String) {
+    match serde_json::from_slice::<SimilarRequest>(request) {
+        Ok(asked) => INDEX.with(|index| {
+            found(Ok(index.borrow().similar_to(
+                &asked.path,
+                asked.limit,
+                |_| true,
+            )))
+        }),
+        Err(error) => invalid_request(error),
+    }
+}
+
 /// What a model is asked for a query: its words without filters.
 pub fn find_words(query: &[u8]) -> (i32, String) {
     match std::str::from_utf8(query) {
@@ -1608,6 +1628,16 @@ pub extern "C" fn pkm_find_choices() -> i32 {
 pub unsafe extern "C" fn pkm_find_passages(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     reply(find_passages(unsafe { input(ptr, len) }))
+}
+
+/// See [`find_similar`].
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_find_similar(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    reply(find_similar(unsafe { input(ptr, len) }))
 }
 
 /// See [`find_words`].

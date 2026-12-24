@@ -87,6 +87,20 @@ for (const still of [false, true]) {
   await row("Zebra.md").waitFor({ timeout: 60000 });
   await page.waitForTimeout(500);
 
+  // The editor is fetched ahead, so the first note is drawn at once and never says that it is being read: React would
+  // keep those words for 300 ms.
+  await page.waitForFunction(() => performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\/rich-editor-/.test(name) && responseEnd), null, { timeout: 20000 });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    window.waited = false;
+    new MutationObserver(() => { window.waited ||= document.querySelector("[data-loading=editor]") !== null; })
+      .observe(document.body, { childList: true, subtree: true });
+  });
+  await row("Zebra.md").click();
+  await page.locator(".ProseMirror").first().waitFor();
+  if (await page.evaluate(() => window.waited)) failures.push(say("the first note waited for the editor"));
+  await page.waitForTimeout(500);
+
   await track(page, say("rows under a folder that opens"), "box", '[data-explorer-note="Zebra.md"]',
     () => page.locator(".tree-row", { hasText: "Folder" }).first().click(), { still });
   await track(page, say("rows under a folder that closes"), "box", '[data-explorer-note="Zebra.md"]',
@@ -102,6 +116,18 @@ for (const still of [false, true]) {
   await page.waitForTimeout(500);
   await track(page, say("the file list when a note is pinned"), "box", '[data-explorer-note="Zebra.md"]',
     () => page.getByRole("button", { name: "Pin note", exact: true }).first().click(), { still });
+  // A panel that opens or closes: the text goes along, and the page is laid out once, not in every frame.
+  for (const [name, button] of [["the sidebar closes", "Collapse sidebar"], ["the sidebar opens", "Expand sidebar"], ["the context closes", "Close context"], ["the context opens", "Show context"]]) {
+    await page.evaluate(() => {
+      window.widthWatch?.disconnect();
+      const widths = window.widths = [];
+      window.widthWatch = new ResizeObserver(([entry]) => widths.push(Math.round(entry.contentRect.width)));
+      window.widthWatch.observe(document.querySelector("main.doc"));
+    });
+    await track(page, say(`the text when ${name}`), "box", ".doc-inner", () => page.getByRole("button", { name: button, exact: true }).first().click(), { still });
+    const widths = await page.evaluate(() => window.widths);
+    if (widths.length > 3) failures.push(say(`the page was laid out again and again when ${name}: ${widths}`));
+  }
   await row("Board.canvas").click();
   const b = page.locator('.canvas-node[data-id="b"]');
   await b.waitFor();

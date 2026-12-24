@@ -458,14 +458,7 @@ export const tauriHost: NoteHost = {
       conflicts: outcome.tag_conflicts ?? [],
     } satisfies TagRenameReceipt;
   },
-  async similar(path, limit) {
-    const pairs = await tauriHost.similarPairs!(Math.max(limit, 5), 2000);
-    return pairs
-      .filter((pair) => pair.a === path || pair.b === path)
-      .map((pair) => ({ path: pair.a === path ? pair.b : pair.a, score: pair.score }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
-  },
+  similar: (path, limit) => invoke<{ path: string; score: number }[]>("similar_notes", { path, limit }),
   async mermaidModel(source, index) {
     const request = JSON.stringify(index === undefined ? {} : { index });
     const result = JSON.parse(await invoke<string>("mermaid_model", { source, request }));

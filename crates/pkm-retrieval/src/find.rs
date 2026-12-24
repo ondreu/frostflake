@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::metadata::{TagMatch, frontmatter, normalize_tag, tags_pass};
 use crate::search::{SearchCriteria, SearchError};
+use crate::similar::MIN_SIMILARITY;
 use crate::{BM25_B, BM25_K1, STOPWORDS, fold, parse_note, stem};
 
 /// Longest excerpt, in characters.
@@ -148,6 +149,13 @@ pub struct ModelPassage {
     /// One or two words: never shown as found by meaning, so a host that
     /// keeps vectors only for this search need not compute one.
     pub brief: bool,
+}
+
+/// A note like another one, and how much: `0.30..=1.00`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SimilarHit {
+    pub path: String,
+    pub score: f64,
 }
 
 struct Doc {
@@ -1207,6 +1215,92 @@ impl FindIndex {
                 range: passage.start..passage.end,
                 chunk: parsed.chunk_text(passage),
                 brief: is_brief(&passage.text),
+            })
+            .collect()
+    }
+
+    /// The notes whose words are most like those of `path`, best first: the
+    /// cosine of their words, each weighted by how rare it is, at least
+    /// [`MIN_SIMILARITY`]. One look over the index, whatever the vault's size.
+    pub fn similar_to(
+        &self,
+        path: &str,
+        limit: usize,
+        readable: impl Fn(&str) -> bool,
+    ) -> Vec<SimilarHit> {
+        let Some(own) = self.by_path.get(path).copied().filter(|_| readable(path)) else {
+            return Vec::new();
+        };
+        let is_note = |doc: u32| {
+            self.docs[doc as usize]
+                .as_ref()
+                .filter(|doc| doc.source.is_some())
+        };
+        if is_note(own).is_none() {
+            return Vec::new();
+        }
+        let count = self.docs.iter().flatten().count() as f64;
+        // A name finds a note, but says less about what is in it: here it
+        // counts as one more word, so that a copy under another name is alike.
+        let mut named: Vec<(u32, u32)> = Vec::new();
+        for (doc, name) in self.docs.iter().enumerate() {
+            let Some(name) = name.as_ref().map(|doc| doc.name.as_str()) else {
+                continue;
+            };
+            each_word(name, |_, word| {
+                if let Some(term) = self.vocabulary.get(word) {
+                    named.push((*term, doc as u32));
+                }
+            });
+        }
+        named.sort_unstable();
+        let mut named = named.into_iter().peekable();
+        let mut less = vec![0.0f32; self.docs.len()];
+        let mut shared = vec![0.0f64; self.docs.len()];
+        let mut lengths = vec![0.0f64; self.docs.len()];
+        for (term, postings) in self.postings.iter().enumerate() {
+            let mut touched: Vec<u32> = Vec::new();
+            while let Some((_, doc)) = named.next_if(|(named, _)| *named as usize == term) {
+                less[doc as usize] += IN_NAME - IN_TEXT;
+                touched.push(doc);
+            }
+            let share = |posting: &Posting, rare: f64| {
+                f64::from(posting.weight - less[posting.doc as usize]) * rare
+            };
+            let n = postings.len() as f64;
+            let rare = (1.0 + (count - n + 0.5) / (n + 0.5)).ln();
+            let mine = postings
+                .iter()
+                .find(|posting| posting.doc == own)
+                .map(|posting| share(posting, rare));
+            for posting in postings {
+                let weight = share(posting, rare);
+                lengths[posting.doc as usize] += weight * weight;
+                if let Some(mine) = mine {
+                    shared[posting.doc as usize] += weight * mine;
+                }
+            }
+            for doc in touched {
+                less[doc as usize] = 0.0;
+            }
+        }
+        let mut hits: Vec<(f64, &str)> = shared
+            .iter()
+            .enumerate()
+            .filter(|(doc, shared)| *doc != own as usize && **shared > 0.0)
+            .filter_map(|(doc, shared)| {
+                let score = shared / (lengths[doc] * lengths[own as usize]).sqrt();
+                (score >= MIN_SIMILARITY).then_some(())?;
+                let path = is_note(doc as u32)?.path.as_str();
+                readable(path).then_some((score.min(1.0), path))
+            })
+            .collect();
+        hits.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+        hits.truncate(limit);
+        hits.into_iter()
+            .map(|(score, path)| SimilarHit {
+                path: path.to_owned(),
+                score,
             })
             .collect()
     }

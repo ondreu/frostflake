@@ -67,6 +67,8 @@ export default function AiInNote({ editor, root, base, revision, rangeOf, onChan
   const [caret, setCaret] = useState<{ left: number; top: number; height: number; travel: boolean } | null>(null);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [compared, setCompared] = useState<string | null>(null);
+  /** While one change is taken back the button waits: a second press would be about the same change, and lost. */
+  const [undoing, setUndoing] = useState(false);
   const latest = useRef({ base, rangeOf });
   latest.current = { base, rangeOf };
 
@@ -250,7 +252,7 @@ export default function AiInNote({ editor, root, base, revision, rangeOf, onChan
     : done ? <><span className="ai-bar-text" role="status"><Icon name="chat" />{t("ai.note.changed", "AI changed this note")}</span>
       <button type="button" className="link" aria-pressed={comparing} onClick={() => setCompared(comparing ? null : done.entry.id)}>
         {comparing ? t("ai.note.hideChange", "Hide change") : t("ai.note.showChange", "Show change")}</button>
-      <button type="button" className="secondary" onClick={() => void undoChange(done.entry.id, onChanged)}>{t("ai.change.undo", "Undo")}</button>
+      <button type="button" className="secondary" disabled={undoing} onClick={() => { setUndoing(true); void undoChange(done.entry.id, onChanged).finally(() => setUndoing(false)); }}>{t("ai.change.undo", "Undo")}</button>
       <button type="button" className="icobtn" aria-label={t("common.dismiss", "Dismiss")}
         onClick={() => setDismissed(new Set([...dismissed, ...here.map(({ entry }) => entry.id)]))}><Icon name="x" /></button></>
     : null;

@@ -159,16 +159,16 @@ impl Projector<'_> {
                 _ => {}
             }
         }
-        let end = nested.first().map_or_else(
-            || range.end,
-            |&child| {
+        let end = match nested.first() {
+            None => range.end,
+            Some(&child) => {
                 let at = line_start(self.source, self.tree.range(child).start);
                 start
                     + self.source[start..at.max(start)]
                         .trim_end_matches(['\r', '\n', ' ', '\t'])
                         .len()
-            },
-        );
+            }
+        };
         let content_end = line_end(self.source, end).0.max(content_start);
         self.push(
             BlockKind::ListItem.name(),

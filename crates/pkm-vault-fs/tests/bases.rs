@@ -409,3 +409,68 @@ fn a_new_base_is_written_once_and_only_as_a_base() {
     );
     assert_eq!(snapshot(root.path()), before);
 }
+
+/// Nodes and links by name: the two walk the files in different orders.
+fn drawn(graph: &pkm_retrieval::graph::Graph) -> (Vec<String>, Vec<String>, usize) {
+    let mut nodes: Vec<String> = graph.nodes.iter().map(|node| format!("{node:?}")).collect();
+    let mut edges: Vec<String> = graph
+        .edges
+        .iter()
+        .map(|edge| {
+            format!(
+                "{} > {}: {:?}",
+                graph.nodes[edge.source].id, graph.nodes[edge.target].id, edge.context
+            )
+        })
+        .collect();
+    nodes.sort();
+    edges.sort();
+    (nodes, edges, graph.total)
+}
+
+#[test]
+fn the_kept_graph_answers_as_one_read_anew() {
+    let root = fixture();
+    let write = |path: &str, text: &str| fs::write(root.path().join(path), text).unwrap();
+    write(
+        "Projects/Valve.md",
+        "---\ntags: [work]\n---\nLinks to [[Pump]] and [[Salary]].\n\nAgain [[Pump|the pump]] here, and [[Nowhere]].\n",
+    );
+    fs::write(root.path().join("Projects/bad.md"), b"\xff [[Pump]]").unwrap();
+    let mut vault = Vault::open(root.path()).unwrap();
+    let same = |vault: &Vault, when: &str| {
+        for center in [
+            None,
+            Some("Projects/Valve.md"),
+            Some("Projects/Alpha/Pump.md"),
+            Some("Gone.md"),
+        ] {
+            for depth in [1, 2] {
+                let options = GraphOptions::for_app(center.map(str::to_owned), depth);
+                assert_eq!(
+                    drawn(&vault.kept_graph(&options).unwrap()),
+                    drawn(&vault.graph(&options).unwrap()),
+                    "{when}, {center:?}, {depth}"
+                );
+            }
+        }
+    };
+    same(&vault, "at first");
+    let links = |vault: &Vault| {
+        let options = GraphOptions::for_app(Some("Projects/Valve.md".into()), 1);
+        vault.kept_graph(&options).unwrap().edges.len()
+    };
+    assert_eq!(links(&vault), 4);
+    // A link just written, a note that came and one that went are there at once.
+    write("Projects/Valve.md", "Only [[Pump]] now, not [[New one]].\n");
+    same(&vault, "after a change");
+    assert_eq!(links(&vault), 2);
+    write("Projects/New one.md", "Back to [[Valve]].\n");
+    same(&vault, "after a new note");
+    fs::remove_file(root.path().join("Projects/New one.md")).unwrap();
+    same(&vault, "after a deleted note");
+    vault
+        .set_scopes(Some(FolderScope::new(&["Projects"]).unwrap()), None)
+        .unwrap();
+    same(&vault, "with a read scope");
+}

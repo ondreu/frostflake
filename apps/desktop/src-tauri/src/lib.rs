@@ -17,6 +17,8 @@ mod backup_settings;
 mod captures;
 mod drafts;
 mod durable_file;
+#[cfg(target_os = "linux")]
+mod frame_rate;
 mod imports;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod memory;
@@ -801,6 +803,17 @@ async fn find_notes(
 ) -> Result<pkm_vault_fs::Found, CommandError> {
     let vault = Arc::clone(&session.current()?.vault);
     vault_task(move || vault.find_notes(&request, SEARCH_BUDGET)).await
+}
+
+/// The notes most like one of them, best first.
+#[tauri::command]
+async fn similar_notes(
+    session: tauri::State<'_, Session>,
+    path: String,
+    limit: usize,
+) -> Result<Vec<pkm_retrieval::find::SimilarHit>, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || vault.similar_notes(&path, limit.min(50))).await
 }
 
 /// Notes near the query in meaning; null without a model on this device.
@@ -4525,7 +4538,7 @@ async fn note_graph(
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     let options = pkm_retrieval::graph::GraphOptions::for_app(center, depth);
-    vault_task(move || vault.graph(&options)).await
+    vault_task(move || vault.kept_graph(&options)).await
 }
 
 /// The top similar-note pairs over the notes this session may read
@@ -5505,6 +5518,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         detect_conventions,
         note_graph,
         note_similar_pairs,
+        similar_notes,
         note_properties,
         plan_property_edit,
         task_api,
@@ -5756,6 +5770,8 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             // have no `set_decorations`, so this must not compile there.
             #[cfg(not(mobile))]
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                frame_rate::follow_screen(&window);
                 // Test-only refusal switch for the desktop window harness.
                 // Debug builds can simulate a refusing WM; release builds do
                 // not read it, so it is never a user option.
