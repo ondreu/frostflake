@@ -70,8 +70,8 @@ async function run({ name, width, height, dark = false, still = false }) {
     await page.reload();
     await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
     const openGraph = async () => {
-      if (phone) await openScreen(page, "Graph");
-      else await page.getByRole("button", { name: "Graph", exact: true }).first().click();
+      if (phone) await openScreen(page, "Flake");
+      else await page.getByRole("button", { name: "Flake", exact: true }).first().click();
       await page.locator(".graph-node").first().waitFor({ timeout: 20000 });
     };
     await openGraph();
@@ -129,7 +129,7 @@ async function run({ name, width, height, dark = false, still = false }) {
 
     // The panel stands beside the graph (under it on a phone), and the graph stays in view.
     await graph.getByRole("button", { name: "Customize" }).click();
-    const panel = graph.getByRole("region", { name: "Customize graph" });
+    const panel = graph.getByRole("region", { name: "Customize Flake" });
     await page.waitForTimeout(500);
     const small = await graph.locator(".graph-stage").boundingBox();
     const box = await panel.boundingBox();
@@ -155,6 +155,22 @@ async function run({ name, width, height, dark = false, still = false }) {
     await page.waitForTimeout(still ? 1200 : 3000);
     await shot("tags");
     ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name}: nothing scrolls sideways`);
+
+    // As a snowflake: every note is in view, on one of six arms.
+    await panel.getByRole("button", { name: "Snowflake", exact: true }).click();
+    assert.equal(await panel.getByRole("slider", { name: "Repulsion" }).count(), 0, "nothing pushes notes that have a place");
+    await page.waitForTimeout(still ? 1500 : 5000);
+    await shot("flake");
+    ok(await panel.getByRole("button", { name: "Snowflake", exact: true, pressed: true }).count() === 1, `${name}: the shape can be picked`);
+    ok(inside(await places(), await graph.locator(".graph-stage").boundingBox()), `${name}: the whole snowflake is in view`);
+    const arms = await page.evaluate(() => {
+      const list = [...document.querySelectorAll(".graph-node")].map((node) => [Number(node.dataset.x), Number(node.dataset.y)]);
+      const far = Math.max(...list.map(([x, y]) => Math.hypot(x, y)));
+      return new Set(list.filter(([x, y]) => Math.hypot(x, y) > far / 3).map(([x, y]) => (Math.round((Math.atan2(y, x) + Math.PI / 2) / (Math.PI / 3)) + 6) % 6)).size;
+    });
+    ok(arms >= 5, `${name}: the notes stand on the arms (${arms})`);
+
+    await panel.getByRole("button", { name: "Free", exact: true }).click();
 
     // The choices are kept, and one button brings the usual look back.
     await page.reload();

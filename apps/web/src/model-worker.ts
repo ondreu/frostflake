@@ -3,7 +3,7 @@
 // answers texts with vectors over the ports it is given, one at a time. It
 // uses no network, and no text is kept or logged.
 
-import { MODEL_CACHE, MODEL_FILES } from "./search-model.ts";
+import { MODEL_CACHE, MODEL_FILES, sha256 } from "./search-model.ts";
 
 type Exports = {
   memory: WebAssembly.Memory;
@@ -27,15 +27,16 @@ async function open(runtime: string): Promise<ModelReply> {
   if (!code || files.some((file) => !file)) return { failed: "disk" };
   const { instance } = await WebAssembly.instantiateStreaming(code, {});
   model = instance.exports as unknown as Exports;
+  // Checked here again after its time in the cache; the module trusts it.
+  for (const [at, file] of (files as ArrayBuffer[]).entries()) if (await sha256(file) !== MODEL_FILES[at].sha256) return { failed: "wrong_file" };
   const inputs = (files as ArrayBuffer[]).map((file) => {
     const ptr = model.pkm_alloc(file.byteLength);
     new Uint8Array(model.memory.buffer, ptr, file.byteLength).set(new Uint8Array(file));
     return [ptr, file.byteLength] as const;
   });
-  // The module checks each file against its pinned SHA-256 again.
   const status = model.pkm_model_open(inputs[0][0], inputs[0][1], inputs[1][0], inputs[1][1]);
   for (const [ptr, len] of inputs) model.pkm_free(ptr, len);
-  return status === 0 ? { opened: true } : { failed: status === 2 ? "wrong_file" : "disk" };
+  return status === 0 ? { opened: true } : { failed: "disk" };
 }
 
 function embed(text: string, query: boolean): Float32Array | null {

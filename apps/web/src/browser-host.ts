@@ -905,8 +905,8 @@ export function browserHost(
     runtime: modelRuntime(),
     start: () => new Worker(new URL("./model-worker.ts", import.meta.url), { type: "module" }),
     forget: removeVectors,
-    // One each on a phone or a small laptop: reading must not be felt.
-    workers: (navigator.hardwareConcurrency ?? 2) >= 8 ? 2 : 1,
+    // Each one holds the whole model in memory.
+    workers: 1,
   });
   // The vault is read ahead, so that the first search has its answer.
   if (draftVaultId !== null && typeof Worker !== "undefined") setTimeout(() => void desk.search(searchRequest("")).catch(() => undefined), 0);
@@ -2267,6 +2267,8 @@ export function browserHost(
         .slice(0, limit);
     },
     async similarPairs(perNote, maxPairs) {
+      const near = await desk.near(perNote, maxPairs).catch(() => null);
+      if (near) return near;
       const notes = (await allNotes()).map(({ path, source }) => ({ path, text: source }));
       try {
         return await core.similarPairs(notes, perNote, maxPairs);
