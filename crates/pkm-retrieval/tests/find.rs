@@ -462,3 +462,59 @@ fn a_note_finds_the_others_that_share_its_rare_words() {
     );
     assert_eq!(index.similar_to("Bread.md", 1, |_| true).len(), 1);
 }
+
+/// Notes are added, changed and removed in a long mixed order; the index must
+/// end up as if it had been given only the last text of each.
+#[test]
+fn a_long_life_leaves_the_same_index_as_a_fresh_start() {
+    const WORDS: [&str; 12] = [
+        "ice", "snow", "hut", "ski", "wax", "tea", "lake", "map", "rope", "stove", "north", "pass",
+    ];
+    let mut seed = 7u64;
+    let mut next = move |below: usize| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % below
+    };
+    let mut living: std::collections::BTreeMap<String, Option<String>> = Default::default();
+    let mut index = FindIndex::new();
+    for _ in 0..3000 {
+        let path = format!("{}/{} {}.md", WORDS[next(3)], WORDS[next(12)], next(6));
+        if next(5) == 0 {
+            index.remove(&path);
+            living.remove(&path);
+            continue;
+        }
+        let source = (next(6) > 0).then(|| {
+            let body: Vec<&str> = (0..next(9)).map(|_| WORDS[next(12)]).collect();
+            format!(
+                "---\nkind: {}\n---\n# {}\n\n{}\n",
+                WORDS[next(4)],
+                WORDS[next(12)],
+                body.join(" ")
+            )
+        });
+        index.upsert(FindFile {
+            path: &path,
+            source: source.as_deref(),
+            modified: None,
+        });
+        living.insert(path, source);
+    }
+    let mut fresh = FindIndex::new();
+    for (path, source) in &living {
+        fresh.upsert(FindFile {
+            path,
+            source: source.as_deref(),
+            modified: None,
+        });
+    }
+    for query in WORDS
+        .iter()
+        .map(|word| (*word).to_owned())
+        .chain(["ice hut".into(), "kind:snow tea".into()])
+    {
+        assert_eq!(ask(&index, &query), ask(&fresh, &query), "{query}");
+    }
+}

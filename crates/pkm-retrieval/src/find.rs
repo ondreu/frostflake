@@ -185,6 +185,14 @@ struct Posting {
     weight: f32,
 }
 
+/// A file read for [`FindIndex::put`]. Reading is the slow part and touches
+/// nothing shared, so a host may do it on several threads.
+pub struct ReadFile {
+    /// Without its terms, which only the index knows.
+    doc: Doc,
+    weights: HashMap<String, f32>,
+}
+
 /// The notes of one vault, ready to be searched by words.
 #[derive(Default)]
 pub struct FindIndex {
@@ -192,6 +200,7 @@ pub struct FindIndex {
     free: Vec<u32>,
     by_path: HashMap<String, u32>,
     vocabulary: BTreeMap<Box<str>, u32>,
+    /// By document, so that one is found without going through them all.
     postings: Vec<Vec<Posting>>,
     total_length: u64,
     /// Property keys (folded) and how many notes have them.
@@ -491,8 +500,19 @@ impl FindIndex {
             return;
         };
         for term in &doc.terms {
-            self.postings[*term as usize].retain(|posting| posting.doc != id);
+            self.leave(*term, id);
         }
+        self.forget(&doc);
+        self.free.push(id);
+        // Words nobody uses any more go once they are the larger part.
+        if self.vocabulary.len() > 4096 && self.free.len() > self.by_path.len() {
+            self.vocabulary
+                .retain(|_, term| !self.postings[*term as usize].is_empty());
+        }
+    }
+
+    /// Takes back what `doc` added to the counts.
+    fn forget(&mut self, doc: &Doc) {
         for (key, _) in &doc.properties {
             if let Some(count) = self.keys.get_mut(key) {
                 *count -= 1;
@@ -502,17 +522,23 @@ impl FindIndex {
             }
         }
         self.total_length -= u64::from(doc.length);
-        self.free.push(id);
-        // Words nobody uses any more go once they are the larger part.
-        if self.vocabulary.len() > 4096 && self.free.len() > self.by_path.len() {
-            self.vocabulary
-                .retain(|_, term| !self.postings[*term as usize].is_empty());
+    }
+
+    /// Says that the word `term` is not in `doc` any more.
+    fn leave(&mut self, term: u32, doc: u32) {
+        let postings = &mut self.postings[term as usize];
+        if let Ok(at) = postings.binary_search_by_key(&doc, |posting| posting.doc) {
+            postings.remove(at);
         }
     }
 
     /// Adds a file, or replaces the one at its path.
     pub fn upsert(&mut self, file: FindFile<'_>) {
-        self.remove(file.path);
+        self.put(Self::read(file));
+    }
+
+    /// Reads a file for [`FindIndex::put`].
+    pub fn read(file: FindFile<'_>) -> ReadFile {
         let name = label(file.path);
         let mut weights: HashMap<String, f32> = HashMap::new();
         let mut length = 0u32;
@@ -578,9 +604,7 @@ impl FindIndex {
                             other => other.to_string(),
                         },
                     ));
-                    let key = fold(key);
-                    *self.keys.entry(key.clone()).or_default() += 1;
-                    doc.properties.push((key, text));
+                    doc.properties.push((fold(key), text));
                 }
             }
             doc.drawing = drawing;
@@ -613,12 +637,40 @@ impl FindIndex {
             }
         }
         doc.length = length;
-        self.total_length += u64::from(length);
-        let id = match self.free.pop() {
-            Some(id) => id,
+        ReadFile { doc, weights }
+    }
+
+    /// Adds a read file, or replaces the one at its path. A note is usually
+    /// replaced by itself with a few words more or less, and at the start by
+    /// its text after its name: the words that stay are left where they are.
+    /// Taking them out of the long lists of common words first made the
+    /// first reading of a vault take time by the square of its size.
+    pub fn put(&mut self, file: ReadFile) {
+        let ReadFile { mut doc, weights } = file;
+        for (key, _) in &doc.properties {
+            *self.keys.entry(key.clone()).or_default() += 1;
+        }
+        self.total_length += u64::from(doc.length);
+        let (id, before) = match self.by_path.get(&doc.path) {
+            Some(&id) => {
+                let old = self.docs[id as usize].take();
+                if let Some(old) = &old {
+                    self.forget(old);
+                }
+                let mut before = old.map_or_else(Vec::new, |old| old.terms);
+                before.sort_unstable();
+                (id, before)
+            }
             None => {
-                self.docs.push(None);
-                (self.docs.len() - 1) as u32
+                let id = match self.free.pop() {
+                    Some(id) => id,
+                    None => {
+                        self.docs.push(None);
+                        (self.docs.len() - 1) as u32
+                    }
+                };
+                self.by_path.insert(doc.path.clone(), id);
+                (id, Vec::new())
             }
         };
         for (word, weight) in weights {
@@ -634,10 +686,26 @@ impl FindIndex {
                     term
                 }
             };
-            self.postings[term as usize].push(Posting { doc: id, weight });
+            let postings = &mut self.postings[term as usize];
+            if postings.last().is_none_or(|last| last.doc < id) {
+                postings.push(Posting { doc: id, weight });
+            } else {
+                match postings.binary_search_by_key(&id, |posting| posting.doc) {
+                    Ok(at) => postings[at].weight = weight,
+                    Err(at) => postings.insert(at, Posting { doc: id, weight }),
+                }
+            }
             doc.terms.push(term);
         }
-        self.by_path.insert(doc.path.clone(), id);
+        if !before.is_empty() {
+            let mut now = doc.terms.clone();
+            now.sort_unstable();
+            for term in before {
+                if now.binary_search(&term).is_err() {
+                    self.leave(term, id);
+                }
+            }
+        }
         self.docs[id as usize] = Some(doc);
     }
 
