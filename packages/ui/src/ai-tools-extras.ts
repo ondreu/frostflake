@@ -5,6 +5,8 @@ import { addCardGeometry, EMPTY_HEARTH } from "./hearth-grid.ts";
 import { removeCardFromLayout } from "./hearth-layout-flow.ts";
 import type { HearthLayout, HearthSnapshot } from "./hearth-types.ts";
 import type { NoteHost } from "./host.ts";
+import { cleanArtifactSource } from "./artifact-source.ts";
+import { resolveFile } from "./ai-vault-tools.ts";
 import { newId } from "./id.ts";
 import { wholeNotePatches } from "./units.ts";
 
@@ -21,8 +23,11 @@ const putBack = (host: NoteHost, layout: HearthLayout, revision: string | null) 
 };
 
 async function addCard(host: NoteHost, args: Record<string, unknown>): Promise<ProposedChange> {
-  const title = str(args.title).replace(/\s+/g, " ").trim(), html = str(args.html);
+  const title = str(args.title).replace(/\s+/g, " ").trim();
   needs(title, "The card needs a title.");
+  // A saved artifact goes there as a copy of its page; its saved data stays in the file.
+  const html = str(args.html).trim() || !str(args.path).trim() ? str(args.html)
+    : cleanArtifactSource((await core(host.readNote(await resolveFile(host, str(args.path), "artifact")))).source);
   needs(html.trim() && html.length <= 500_000, "The page is empty or too long.");
   const was = await home(host);
   const card = addCardGeometry(was.layout, { id: newId(), title });

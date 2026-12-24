@@ -411,10 +411,11 @@ function WaitPicker({ value, task, onWait, onRemove }: {
 }
 
 /** Everything that can be done to one task. */
-export function taskMenu(task: VaultTask, store: TaskStore, actions: TaskActions, options: { open?: boolean } = {}): PopItem[] {
+export function taskMenu(task: VaultTask, store: TaskStore, actions: TaskActions, options: { open?: boolean; describe?: () => void } = {}): PopItem[] {
   const { host } = actions;
   return [
     { id: "task-edit", label: t("tasks.edit", "Edit"), icon: "drawing", run: () => store.edit(task, actions) },
+    ...(options.describe ? [{ id: "task-describe", label: t("tasks.editDescription", "Edit the description"), icon: "type" as const, run: options.describe }] : []),
     ...(options.open ? [{ id: "task-open", label: task.object ? t("tasks.openObject", "Open its page") : t("tasks.openIn", "Open in {note}", { note: noteName(task.path) }),
       icon: "external" as const, run: () => store.open(task) }] : []),
     { id: "task-postpone", label: t("tasks.postpone", "Move to tomorrow"), icon: "clock", disabled: !isOpen(task), run: () => void actions.postpone(task) },
@@ -428,19 +429,19 @@ export function taskMenu(task: VaultTask, store: TaskStore, actions: TaskActions
   ];
 }
 
-export function TaskMenuButton({ task, actions, open = false }: { task: VaultTask; actions: TaskActions; open?: boolean }) {
+export function TaskMenuButton({ task, actions, open = false, describe }: { task: VaultTask; actions: TaskActions; open?: boolean; describe?: () => void }) {
   const store = useTaskStore();
   const [menu, setMenu] = useState<Box | null>(null);
   if (!store) return null;
   return <>
     <button type="button" className="icobtn" aria-haspopup="menu" aria-label={t("tasks.optionsFor", "Options for {task}", { task: plainTitle(task) })}
       onClick={(event) => { event.stopPropagation(); setMenu(boxOf(event.currentTarget)); }}><Icon name="dots" /></button>
-    {menu && <PopMenu at={menu} label={t("tasks.options", "Task options")} items={taskMenu(task, store, actions, { open })} onClose={() => setMenu(null)} />}
+    {menu && <PopMenu at={menu} label={t("tasks.options", "Task options")} items={taskMenu(task, store, actions, { open, describe })} onClose={() => setMenu(null)} />}
   </>;
 }
 
 /** A task in a note: its name, its chips and its menu. The name is edited in place. */
-export function TaskPanel({ task, actions, canWrite, setsStatus = canWrite, title, extra, linked = false }: {
+export function TaskPanel({ task, actions, canWrite, setsStatus = canWrite, title, extra, description, linked = false }: {
   task: VaultTask; actions: TaskActions; canWrite: boolean;
   /** The status can be set where the rest is only shown: a task in an embedded note. */
   setsStatus?: boolean;
@@ -448,12 +449,16 @@ export function TaskPanel({ task, actions, canWrite, setsStatus = canWrite, titl
   title?: ReactNode;
   /** Words that continue the task on the lines under it. */
   extra?: ReactNode;
+  /** Those lines as Markdown without their indentation, and how to save them. */
+  description?: { value: string; save: (value: string) => void };
   /** The panel stands for a link to the task's own note. */
   linked?: boolean;
 }) {
   const store = useTaskStore();
   const [draft, setDraft] = useState<string | null>(null);
   const [menu, setMenu] = useState<Box | null>(null);
+  const [about, setAbout] = useState<string | null>(null);
+  const describe = canWrite && description ? () => setAbout(description.value) : undefined;
   const words = taskWords(task).title;
   const closed = isDone(task) || isCancelled(task);
   const editable = canWrite && !task.object;
@@ -461,6 +466,10 @@ export function TaskPanel({ task, actions, canWrite, setsStatus = canWrite, titl
     const text = draft?.trim().replace(/\s+/g, " ");
     setDraft(null);
     if (text && text !== words) void actions.update(task, { text });
+  }
+  function saveAbout() {
+    setAbout(null);
+    if (about !== null && about !== description?.value) description?.save(about);
   }
   return <div className="task-panel" data-task={taskKey(task)} data-object={task.object || undefined} contentEditable={false}
     onContextMenu={(event) => { if (!canWrite || !store) return; event.preventDefault(); event.stopPropagation(); setMenu(pointBox(event.clientX, event.clientY)); }}>
@@ -482,12 +491,24 @@ export function TaskPanel({ task, actions, canWrite, setsStatus = canWrite, titl
           {title ?? plainTitle(task)}</div>}
       {linked && <button type="button" className="icobtn" aria-label={t("tasks.openTask", "Open {task}", { task: plainTitle(task) })}
         onClick={() => store?.open(task)}><Icon name="arrowRight" /></button>}
-      {canWrite && <TaskMenuButton task={task} actions={actions} />}
+      {canWrite && <TaskMenuButton task={task} actions={actions} describe={describe} />}
     </div>
-    {extra && <div className="task-panel-extra">{extra}</div>}
+    {about !== null
+      ? <textarea className="task-panel-extra" autoFocus aria-label={t("tasks.description", "Description")} value={about}
+        rows={Math.max(2, about.split("\n").length)} onChange={(event) => setAbout(event.currentTarget.value)}
+        onFocus={(event) => { const end = event.currentTarget.value.length; event.currentTarget.setSelectionRange(end, end); }}
+        onBlur={saveAbout} onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); saveAbout(); }
+          if (event.key === "Escape") { event.preventDefault(); setAbout(null); }
+        }} />
+      : extra && <div className="task-panel-extra" role={describe ? "button" : undefined} tabIndex={describe ? 0 : undefined}
+        title={describe ? t("tasks.editDescription", "Edit the description") : undefined}
+        onClick={describe && ((event) => { if (!(event.target as Element).closest("a, button, input, .wikilink")) describe(); })}
+        onKeyDown={describe && ((event) => { if (event.target === event.currentTarget && event.key === "Enter") { event.preventDefault(); describe(); } })}>{extra}</div>}
     <div className="tchips"><TaskChips task={task} add={canWrite} onChange={canWrite ? (change) => void actions.update(task, change) : undefined}
       onWait={(other) => void actions.waitFor(task, other, store?.tasks ?? [])} /></div>
-    {menu && store && <PopMenu at={menu} label={t("tasks.options", "Task options")} items={taskMenu(task, store, actions)} onClose={() => setMenu(null)} />}
+    {menu && store && <PopMenu at={menu} label={t("tasks.options", "Task options")} items={taskMenu(task, store, actions, { describe })} onClose={() => setMenu(null)} />}
   </div>;
 }
 

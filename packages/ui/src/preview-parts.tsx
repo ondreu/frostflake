@@ -16,6 +16,7 @@ import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { ConvertTableDialog } from "./grid-dialog";
 import { EdgeAdd, LineHandle, lineItems, TableDock, useLineDrag, type Line } from "./table-parts";
 import { Icon } from "./icons";
+import { linkName } from "./link-name";
 import { t } from "./i18n";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
 import { pictureData, pictureEntries, picturesAround, useFileOpening } from "./file-opening";
@@ -214,7 +215,7 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
   const size = imageSizeFromAlt(alt);
   const actions = useContext(EmbedActionsContext);
   if (embed) {
-    return <WebEmbed embed={embed} load={loadRemote} openUrl={(url) => void host.openUrl(url)} />;
+    return <WebEmbed embed={embed} host={host} load={loadRemote} openUrl={(url) => void host.openUrl(url)} />;
   }
   if (isRemoteSource(src)) {
     const url = safeWebUrl(src, location.origin)?.href;
@@ -572,12 +573,12 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     return <CsvFileEmbed host={host} path={found.path} canWrite={canWrite} open={open} />;
   }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "canvas") {
-    return <Suspense fallback={<span className="att-pending">{label}</span>}>
+    return <FramedEmbed host={host} path={found.path} open={open}><Suspense fallback={<span className="att-pending">{label}</span>}>
       <CanvasEmbed host={host} path={found.path} label={label} width={width} onOpen={() => open(found.path)} />
-    </Suspense>;
+    </Suspense></FramedEmbed>;
   }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "artifact") {
-    return <FramedEmbed host={host} path={found.path} open={open}><ArtifactView host={host} path={found.path} selection={{ kind: "file" }} /></FramedEmbed>;
+    return <FramedEmbed host={host} path={found.path} open={open}><ArtifactView host={host} path={found.path} selection={{ kind: "file" }} fit /></FramedEmbed>;
   }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "pdf") {
     return <PdfEmbed host={host} path={found.path} page={pageOf(target)} open={open} />;
@@ -752,7 +753,7 @@ function NoteLink({ node, ctx }: { node: Extract<Inline, { t: "wikilink" }>; ctx
   const date = ctx.settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
   return <button ref={button} type="button" className={date ? "wikilink date" : "wikilink"} title={node.target} onClick={() => void ctx.follow(node.target)}
     {...(actions ? hold : {})}>
-    {date ? relativeDate(date, new Date()) : node.label}
+    {date ? relativeDate(date, new Date()) : node.label === node.target ? linkName(node.target) : node.label}
   </button>;
 
 }
@@ -1090,7 +1091,7 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
       // markup, with no scripts, event handlers, styles or remote loads.
       const result = iframeEmbed(content, location.origin);
       if (result && "embed" in result) {
-        return <WebEmbed embed={result.embed} load={ctx.settings.loadRemote}
+        return <WebEmbed embed={result.embed} host={ctx.host} load={ctx.settings.loadRemote}
           openUrl={(url) => void ctx.host.openUrl(url)} />;
       }
       if (result && "refused" in result) {

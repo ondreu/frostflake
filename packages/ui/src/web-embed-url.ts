@@ -139,11 +139,35 @@ export function markdownImageEmbed(src: string, appOrigin?: string): WebEmbedSpe
   return spec.provider === "page" ? null : spec;
 }
 
-const ENTITY = /&(#[xX][0-9a-fA-F]+|#\d+|amp|quot|lt|gt);/g;
-const NAMED_ENTITIES: Record<string, string> = { amp: "&", quot: '"', lt: "<", gt: ">" };
+/** Whether an address is made to stand in another page, so it is shown without asking first. */
+export function isEmbedAddress(raw: string): boolean {
+  const url = safeWebUrl(raw);
+  if (!url) return false;
+  return /^(player|embed)\./.test(url.hostname) || /(^|\/)(embed|pubembed)(\/|\.|$)/i.test(url.pathname)
+    || (url.hostname === "docs.google.com" && /\/preview$/.test(url.pathname))
+    || /^(1|true)$/.test(url.searchParams.get("embedded") ?? url.searchParams.get("embed") ?? "");
+}
+
+/**
+ * Well-known sites whose pages refuse to stand in a frame (X-Frame-Options or
+ * frame-ancestors, read on December 24, 2026). A browser never says that a
+ * frame was refused, so without this list the app could only offer to try.
+ */
+const REFUSERS = ("google.com youtube.com github.com gitlab.com brave.com bing.com duckduckgo.com wikipedia.org facebook.com instagram.com"
+  + " linkedin.com reddit.com x.com twitter.com stackoverflow.com developer.mozilla.org medium.com nytimes.com netflix.com amazon.com"
+  + " notion.so spotify.com chatgpt.com claude.ai seznam.cz").split(" ");
+
+/** Whether a site is known to refuse frames; its embed addresses still work. */
+export function refusesFrames(raw: string): boolean {
+  const host = safeWebUrl(raw)?.hostname;
+  return !!host && !isEmbedAddress(raw) && REFUSERS.some((site) => host === site || host.endsWith(`.${site}`));
+}
+
+const ENTITY = /&(#[xX][0-9a-fA-F]+|#\d+|amp|quot|lt|gt|apos|nbsp);/g;
+const NAMED_ENTITIES: Record<string, string> = { amp: "&", quot: '"', lt: "<", gt: ">", apos: "'", nbsp: " " };
 
 /** Decodes the entities an attribute value may use. One pass, so "&amp;lt;" reads as "&lt;". */
-function decodeEntities(value: string): string {
+export function decodeEntities(value: string): string {
   return value.replace(ENTITY, (whole, body: string) => {
     if (body[0] === "#") {
       const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
@@ -160,7 +184,7 @@ const UNQUOTED_VALUE = /[^\s>]+/y;
  * Reads the attributes of a start tag, from `from` (just after the tag name) to its `>`.
  * The first occurrence of a repeated attribute wins, as in HTML. Null when the tag never ends.
  */
-function readStartTag(text: string, from: number): { attrs: Map<string, string>; end: number } | null {
+export function readStartTag(text: string, from: number): { attrs: Map<string, string>; end: number } | null {
   const attrs = new Map<string, string>();
   let i = from;
   while (i < text.length) {

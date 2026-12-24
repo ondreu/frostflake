@@ -46,11 +46,12 @@ const server = createServer(async (request, response) => {
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
-const today = (() => {
+const date = () => {
   const now = new Date();
   const pad = (value) => String(value).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-})();
+};
+const today = date();
 // A Task written by another app: BOM, CRLF, a comment and a body that must keep its bytes.
 const BYTE_CHECK = "Tasks/Byte check.md";
 const BYTE_SOURCE = "\uFEFF---\r\ntype: Task\r\nstatus: Todo # kept as typed\r\ndue:\r\npriority: low\r\ndone: false\r\nproject:\r\n---\r\n# Byte check\r\n\r\nCafé — keep these bytes.\r\n";
@@ -181,7 +182,6 @@ async function objectNotebook(browser, kind, viewport, theme) {
     }
     // A kind of file opens its list like a type does.
     await showObjects(page, phone);
-    await page.locator('details[data-fold="files"] > summary').click();
     await page.getByRole("navigation", { name: "Objects" }).locator('[data-object-row="views"]').click();
     await page.locator('.base-view [data-path="Views/Tasks.base"]').first().waitFor();
     await showObjects(page, phone);
@@ -254,6 +254,8 @@ async function objectNotebook(browser, kind, viewport, theme) {
     const follow = await capture(page, inbox, "Follow up\nCall the vendor about Atlas.");
     const atlasBefore = await text(page, "Projects/Atlas.md");
     const followBefore = await text(page, follow.path);
+    // Midnight may pass during the run, or between the click and the write.
+    const days = [date()];
     await follow.row.locator("[data-inbox-append]").click();
     const picker = page.getByRole("dialog", { name: "Append to…" });
     await picker.getByRole("searchbox").fill("Atlas");
@@ -264,7 +266,9 @@ async function objectNotebook(browser, kind, viewport, theme) {
     assert.equal(dated.match(/^updated: 20.*\n/gm)?.length, 1, `${label}: Atlas says when it was changed`);
     const atlasAfter = dated.replace(/^updated: 20.*\n/m, atlasBefore.match(/^updated:.*\n/m)?.[0] ?? "");
     assert.ok(atlasAfter.startsWith(atlasBefore), `${label}: Atlas kept its bytes`);
-    assert.equal(atlasAfter.slice(atlasBefore.length), `\n## ${today}\n\nFollow up\nCall the vendor about Atlas.\n`);
+    days.push(date());
+    const added = atlasAfter.slice(atlasBefore.length);
+    assert.ok(days.some((day) => added === `\n## ${day}\n\nFollow up\nCall the vendor about Atlas.\n`), `${label}: ${JSON.stringify(added)} on ${days[1]}`);
     await trashed(follow.path);
     await shot(page, `${label}-10-appended`);
     // Undo the append: both files return to their exact bytes.

@@ -23,8 +23,22 @@ function showUpdateNotice(): void {
   document.body.append(banner);
 }
 
+const RELOADED = "ff-update-reload";
+
+/** Nothing was touched yet, so the page can start again as the new build. Once, or a broken deploy would go round. */
+function startsAgain(touched: boolean): boolean {
+  try {
+    if (touched || sessionStorage.getItem(RELOADED)) return false;
+    sessionStorage.setItem(RELOADED, "1");
+  } catch { return false; }
+  location.reload();
+  return true;
+}
+
 export function registerAppServiceWorker(): void {
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+  let touched = false;
+  for (const kind of ["pointerdown", "keydown"]) window.addEventListener(kind, () => { touched = true; }, { capture: true, once: true, passive: true });
   const script = new URL("sw.js", document.baseURI);
   const scope = new URL(".", document.baseURI).href;
   void navigator.serviceWorker.register(script.href, { scope }).then(async (registration) => {
@@ -35,7 +49,7 @@ export function registerAppServiceWorker(): void {
     check();
     window.addEventListener("online", check);
     navigator.serviceWorker.addEventListener("message", (event: MessageEvent) => {
-      if (event.data?.type === UPDATE_MESSAGE) showUpdateNotice();
+      if (event.data?.type === UPDATE_MESSAGE && !startsAgain(touched)) showUpdateNotice();
     });
   }).catch(() => {
     // The online app still works without a worker; offline needs registration.

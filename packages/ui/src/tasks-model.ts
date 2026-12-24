@@ -489,6 +489,8 @@ export function newTaskId(taken: Iterable<string | undefined>): string {
 /** Whether a wikilink's target names one of these objects: by path, or by its name when only one has it. */
 export function linkedObject(target: string, objects: VaultTask[]): VaultTask | null {
   if (target.includes("#")) return null;
+  // A note that only holds tasks is a note, and a link to it stays a link.
+  objects = objects.filter((task) => task.object);
   const wanted = target.replace(/\.md$/i, "").toLowerCase();
   const path = objects.find((task) => task.path.replace(/\.md$/i, "").toLowerCase() === wanted);
   if (path || wanted.includes("/")) return path ?? null;
@@ -552,6 +554,26 @@ export function continuation(unit: Unit): Inline[] {
   const rest = unit.inline.filter((node) => node.start >= end);
   while (rest[0]?.t === "br") rest.shift();
   return rest;
+}
+
+/** The description of a task's block, the lines after its own, without the indentation that ties them to the task. */
+export function taskDescription(raw: string, lineEnd: number): string {
+  return raw.slice(lineEnd).replace(/^\r?\n/, "").replace(/\s+$/, "").split(/\r?\n/).map((line) => line.trimStart()).join("\n");
+}
+
+/**
+ * The same block with another description. Empty lines go: after one the text
+ * would be a paragraph of its own, not the task's. No description leaves the task's line alone.
+ */
+export function withTaskDescription(raw: string, lineEnd: number, text: string): string {
+  const head = raw.slice(0, lineEnd).replace(/[ \t]+$/, "");
+  const old = raw.slice(lineEnd);
+  const tail = /\s*$/.exec(old)![0].replace(/^[ \t]+/, "");
+  const lead = /^[ \t]*/.exec(raw)![0];
+  const marker = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.exec(raw)?.[0].length ?? 2;
+  const indent = /^\r?\n([ \t]+)\S/.exec(old)?.[1] ?? lead + " ".repeat(marker - lead.length);
+  const lines = text.split(/\r?\n/).map((line) => line.trimStart()).filter(Boolean);
+  return [head, ...lines.map((line) => indent + line)].join("\n") + tail;
 }
 
 /** Whether a unit's text is one link and nothing else but a block id. */

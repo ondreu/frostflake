@@ -949,6 +949,13 @@ export interface NoteHost {
   localAgents?: LocalAgents;
   /** Reads one public web page as HTML, without cookies or scripts; absent where the browser forbids it. */
   fetchPage?(url: string): Promise<{ url: string; html: string }>;
+  /**
+   * The start of a public web page, and whether the site lets the app show it
+   * in a frame (`null` when nobody can tell); absent where the browser forbids it.
+   */
+  pageCard?(url: string): Promise<{ url: string; frames: boolean | null; html: string }>;
+  /** The address a frame loads to play a YouTube embed; absent where that is the embed itself. */
+  videoFrame?(src: string): Promise<string | null>;
   /** When each note last changed, in ms; absent where files carry no time. */
   noteTimes?(): Promise<{ path: string; modified: number }[]>;
   /**
@@ -1302,6 +1309,10 @@ export interface NoteHost {
    * read_only.
    */
   importPaths?(request: { paths: string[]; folder?: string; notePath?: string }): Promise<ImportedAttachment[]>;
+  /** The picture on the system clipboard as PNG, or null. Only where a paste does not hand the page the file itself. */
+  clipboardPicture?(): Promise<Uint8Array | null>;
+  /** System paths of the files on the clipboard, for `importPaths`. */
+  clipboardFiles?(): Promise<string[]>;
   /**
    * One definition template's raw text and revision.
    */
@@ -1762,14 +1773,17 @@ export type CanvasColor = string;
 
 /** What to change on one canvas card; leave out what stays. `color: null` removes the color. */
 export type CanvasCardEdit = {
-  id: string; x?: number; y?: number; width?: number; height?: number; text?: string; color?: CanvasColor | null;
+  id: string; x?: number; y?: number; width?: number; height?: number; text?: string;
+  /** The size of a text card's words; `null` gives them the usual size. */
+  textSize?: "large" | null;
+  color?: CanvasColor | null;
 };
 
 /** A node to add to a canvas, in JSON Canvas form; the caller chooses the id. */
 export type CanvasNewNode = {
   id: string; x: number; y: number; width: number; height: number; color?: CanvasColor;
 } & (
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; textSize?: "large" }
   | { type: "file"; file: string; subpath?: string }
   | { type: "link"; url: string }
   | { type: "group"; label?: string }

@@ -285,7 +285,7 @@ await check("settings: dates follow the system, or the form chosen, short and lo
 await check("About: logo, motto, and links that open GitHub", async () => {
   await settingsPage("About");
   const about = page.locator(".settings");
-  await about.getByText("Built with love in the EU").waitFor();
+  await about.getByText("Built with ❤️ in 🇪🇺").waitFor();
   await about.getByText("Preserve your thoughts. Crystallize your knowledge.").waitFor();
   assert.ok(await about.locator(".about-mark svg, .about svg").first().isVisible(), "the logo");
   await page.context().route("https://github.com/**", (route) => route.fulfill({ body: "ok", contentType: "text/html" }));
@@ -502,7 +502,7 @@ await check("right click in a field: paste reaches the app, and a dialog has the
 });
 
 // ---- Daily -----------------------------------------------------------------
-await check("Daily: Editor and Outliner only; the strip goes on by one day and names the month", async () => {
+await check("Daily: Editor and Timeline only; the strip goes on by one day and names the month", async () => {
   await sideOpen(page);
   await page.locator('.side button[aria-label="Daily"], .side .row:has-text("Daily")').first().click();
   const daily = page.locator(".date-strip").first();
@@ -567,6 +567,62 @@ await check("start: the app opens the last vault; the picker leads to the welcom
 });
 await page.context().close();
 
+// ---- Small findings of December 24 ------------------------------------------
+if (!only || "folder vault".includes(only)) {
+  page = await open({}, {});
+  await page.evaluate(() => window.pkmSpike.store.put("Welcome links.md", new TextEncoder().encode("# Welcome links\n")));
+  await page.reload();
+  await page.locator('nav[aria-label="Files"]').waitFor();
+  await check("folder vault: closed tabs come back with the keys, where they were", async () => {
+    const plus = () => page.getByRole("button", { name: "New tab", exact: true }).click();
+    await openNote(page, "Garden plan.md");
+    await plus();
+    await openNote(page, "Seed list.md");
+    await plus();
+    await openNote(page, "Welcome links.md");
+    const tabs = () => page.locator("[data-workspace-tab^='file:']").evaluateAll((all) => all.map((one) => one.dataset.workspaceTab));
+    const before = await tabs();
+    const keys = () => page.evaluate(() => dispatchEvent(new KeyboardEvent("keydown", { key: "T", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true })));
+    const middle = page.locator('[data-workspace-tab="file:Seed list.md"]');
+    await middle.getByRole("tab").click();
+    await page.locator('[data-workspace-tab="file:Seed list.md"][data-active="true"]').waitFor();
+    await middle.locator(".workspace-tab-close").click();
+    await until(async () => (await tabs()).length === before.length - 1, "the tab is closed");
+    // The next note is open before the keys: until then the app is busy with it.
+    await page.locator('[data-workspace-tab][data-active="true"]').waitFor();
+    await page.waitForTimeout(300);
+    await keys();
+    await until(async () => JSON.stringify(await tabs()) === JSON.stringify(before), "the tab is back in its place").catch(async (error) => { throw new Error(`${error.message}: ${before} -> ${await tabs()}`); });
+    await page.locator('[data-workspace-tab="file:Seed list.md"][data-active="true"]').waitFor();
+    await page.locator(".ProseMirror:visible", { hasText: "Beans, peas, chard." }).waitFor();
+  });
+  await check("folder vault: a link shows the note's name, and the file keeps the whole path", async () => {
+    await page.waitForFunction(() => window.pkmSpike);
+    const text = "# Paths\n\nSee [[Projects/Greenhouse]] now.\n";
+    await page.evaluate((text) => window.pkmSpike.store.put("Paths.md", new TextEncoder().encode(text)), text);
+    await page.reload();
+    await page.locator('nav[aria-label="Files"]').waitFor();
+    await openNote(page, "Paths.md");
+    const link = page.locator(".ProseMirror:visible").getByText("Greenhouse", { exact: true });
+    await link.waitFor();
+    assert.equal(await page.locator(".ProseMirror:visible").getByText("Projects/Greenhouse").count(), 0);
+    await shot(page, "link-name");
+    assert.equal(await saved(page, "Paths.md"), text);
+  });
+  await check("folder vault: a closed choice has the app's own look", async () => {
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+    await page.locator(".settings").getByRole("button", { name: "Daily notes", exact: true }).first().click();
+    const box = page.locator(".settings select:visible").first();
+    await box.waitFor();
+    const look = await box.evaluate((node) => { const style = getComputedStyle(node); return [style.appearance, style.backgroundImage.includes("gradient"), style.backgroundColor]; });
+    await box.focus();
+    assert.deepEqual(look.slice(0, 2), ["none", true]);
+    assert.ok(await box.evaluate((node) => getComputedStyle(node).backgroundImage.includes("gradient")), "the arrow stays when it has the keyboard");
+    await shot(page, "select");
+  });
+  await page.context().close();
+}
+
 // ---- An object vault -------------------------------------------------------
 if (!only || "object vault".includes(only)) {
   page = await open({}, {}, true);
@@ -587,9 +643,26 @@ if (!only || "object vault".includes(only)) {
   await check("object vault: the daily note offers no place for a template", async () => {
     await show("Daily notes");
     await page.waitForTimeout(400);
-    assert.ok(await settings.getByRole("combobox", { name: "Folder" }).first().isVisible());
+    await settings.getByRole("heading", { name: "Daily notes", level: 2 }).waitFor();
+    assert.equal(await settings.getByText("What is a daily note", { exact: true }).count(), 0);
+    assert.equal(await settings.getByRole("button", { name: "Files", exact: true }).count(), 0, "an object notebook has its own places for files");
     assert.equal(await settings.getByText("Template note", { exact: true }).count(), 0);
     await shot(page, "settings-daily-objects");
+  });
+  await check("object vault: files and objects are one list, and a type leads to its settings", async () => {
+    await page.keyboard.press("Escape");
+    await settings.getByRole("button", { name: "Close settings" }).click().catch(() => {});
+    const nav = page.locator('nav[aria-label="Objects"]');
+    await nav.locator('[data-object-row^="type:"]').first().waitFor();
+    assert.deepEqual(await nav.locator("details").evaluateAll((all) => all.map((one) => one.dataset.fold)), ["empty"]);
+    await shot(page, "objects-list");
+    const row = nav.locator('[data-object-row="type:Person"]');
+    await row.click({ button: "right" });
+    await shot(page, "type-menu");
+    await page.getByRole("menuitem", { name: "Settings of Person" }).click();
+    await settings.getByText("Person", { exact: true }).first().waitFor();
+    await page.locator('[data-type-panel="Person"]').waitFor();
+    await shot(page, "type-settings");
   });
   await check("object vault: a tab's Rename opens the dialog, there is no Explorer to do it", async () => {
     await page.keyboard.press("Escape");

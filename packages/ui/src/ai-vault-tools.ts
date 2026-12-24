@@ -349,7 +349,7 @@ export async function proposeVaultWrite(call: ToolCall, { host, daily }: { host:
       const states = [...note.source.matchAll(/<script\b[^>]*data-frostflake-state[\s\S]*?<\/script\s*>/gi)];
       needs(states.every((state) => plan.index + find.length <= state.index || plan.index >= state.index + state[0].length), "That passage is the artifact's saved data, not its page.");
       const change = patchOf(host, path, note, { startByte: plan.startByte, endByte: plan.startByte + bytes(find), replacement: replace }, `Edit ${path}`, find, replace);
-      return { ...change, page: note.source.slice(0, plan.index) + replace + note.source.slice(plan.index + find.length) };
+      return { ...change, ...(replace.trim() ? {} : { ask: true }), page: note.source.slice(0, plan.index) + replace + note.source.slice(plan.index + find.length) };
     }
     case "create_object": {
       const { types } = await host.objectTypes!();

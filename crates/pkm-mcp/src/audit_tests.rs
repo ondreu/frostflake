@@ -1045,6 +1045,10 @@ async fn the_new_tools_stay_out_of_hidden_folders() {
     let mut client = fixture.client(true).await;
     for (tool, arguments) in [
         ("find_broken_links", json!({"folder": ".obsidian"})),
+        ("query_base", json!({"base": ".obsidian/B.base"})),
+        ("query_base", json!({"base": ".obsidian\\B.base"})),
+        ("query_base", json!({"base": "Notes/.B.base"})),
+        ("read_note", json!({"path": ".obsidian/B.base"})),
         (
             "search_by_date",
             json!({"from": "2026-01-01", "folder": ".obsidian"}),

@@ -68,7 +68,8 @@ export function FileFrame<T extends string>(props: {
   // Nothing has the focus after a tab opened, or after the button that had it went dark (the last Undo): the keys are the page's then.
   const keys = useRef(onKey);
   keys.current = onKey;
-  useEffect(() => {
+  // Before the page is painted: the next key can come as soon as the next file shows.
+  useLayoutEffect(() => {
     const lost = (event: globalThis.KeyboardEvent) => {
       const nobody = event.target === document.body || event.target === document.documentElement;
       if (nobody && page.current?.getClientRects().length && !document.querySelector("dialog:modal")) keys.current(event as unknown as KeyboardEvent);
@@ -163,7 +164,7 @@ export function useAnchor(file: { anchor: Anchor | null }, scroller: RefObject<H
       if (all[middle].getBoundingClientRect().bottom <= box.top) low = middle + 1; else high = middle;
     }
     const page = all[low].getBoundingClientRect();
-    if (page.height) file.anchor = { page: low, down: (box.top - page.top) / page.height, across: (box.left + box.width / 2 - page.left) / page.width };
+    if (page.height) file.anchor = { ...file.anchor, page: low, down: (box.top - page.top) / page.height, across: (box.left + box.width / 2 - page.left) / page.width };
   }, [file, scroller]);
   useLayoutEffect(() => {
     const box = scroller.current;

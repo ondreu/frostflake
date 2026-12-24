@@ -69,3 +69,15 @@ export function openerOf(tabs: readonly Tab[], tab: Tab, opener: string | null):
   return tabs.find((other) => other !== tab && other.id === opener)
     ?? (before?.path ? tabs.find((other) => other !== tab && other.path === before.path && !other.workbook) : undefined);
 }
+
+/** The tab that was closed last and is not open again, put back where it was; the list loses it and those above it. */
+export function reopenTab(workspace: Workspace, closed: { tab: Tab; index: number }[]): { workspace: Workspace; tab: Tab } | null {
+  for (let last = closed.pop(); last; last = closed.pop()) {
+    const { tab, index } = last;
+    if (workspace.tabs.some((each) => each.id === tab.id || (tab.path !== undefined && each.path === tab.path))) continue;
+    const tabs = [...workspace.tabs];
+    tabs.splice(index, 0, tab);
+    return { workspace: { tabs, active: tab.id }, tab };
+  }
+  return null;
+}

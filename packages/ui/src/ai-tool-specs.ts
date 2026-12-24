@@ -100,9 +100,9 @@ export const MORE_TOOLS: MoreTool[] = [
     { path: text, new_path: { type: "string", description: "The folder's whole new path" } }, ["path", "new_path"]),
 
   // Home, pins, attachments, PDF
-  read("extras", (host) => host.hearthRead, "read_home", "The cards of the Home dashboard."),
-  write("extras", (host) => host.hearthRead && host.hearthWrite && host.hearthCardWrite, "add_home_card", `Add a card to Home: a small page, like an artifact. It is test-run first. ${CARD}`,
-    { title: text, html: text }, ["title", "html"]),
+  read("extras", (host) => host.hearthRead, "read_home", "The cards of Home, the start page. The user may call it Hearth or the dashboard."),
+  write("extras", (host) => host.hearthRead && host.hearthWrite && host.hearthCardWrite, "add_home_card", `Add a card to Home (Hearth, the start page): a small page, like an artifact. Give html, or path to put a copy of a saved artifact there. It is test-run first. ${CARD}`,
+    { title: text, html: text, path: { type: "string", description: "A saved .artifact.html file, instead of html" } }, ["title"]),
   write("extras", (host) => host.hearthRead && host.hearthWrite, "remove_home_card", `Take a card off Home; its page is kept. ${ASKS}`, { card: { type: "string", description: "Title or id from read_home" } }, ["card"]),
   read("extras", (host) => host.listPinned, "list_pins", "The pinned notes, in order."),
   write("extras", (host) => host.pin && host.listPinned, "pin_note", `Pin a note, or move a pinned one. ${CARD}`, { path: note, position: { type: "number", description: "From 1; last without one" } }, ["path"]),

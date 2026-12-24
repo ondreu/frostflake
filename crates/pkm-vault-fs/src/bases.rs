@@ -386,6 +386,11 @@ impl Vault {
 
     /// Reads a `.base` file the client may read, without following links.
     fn read_base(&self, path: &str) -> Result<String, VaultError> {
+        // A hidden folder or file is no part of the vault, whichever
+        // separator the path is written with.
+        if path.split(['/', '\\']).any(|part| part.starts_with('.')) {
+            return Err(VaultError::InvalidNotePath);
+        }
         let path = Path::new(path);
         self.check_read(path)?;
         let mut components = path.components();

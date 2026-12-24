@@ -360,10 +360,11 @@ function Card({ row, gallery, props, drag, tools }: {
   const cover = result.definition.coverImage;
   const board = result.views[result.view]?.layout === "board";
   const { ref, near, preview } = usePreview(props.host, row.path, !board, result);
-  const covers = !board && (gallery || !!cover);
-  // A canvas, a drawing and a picture show themselves.
-  const picture = !board && !covers && /\.(canvas|excalidraw|excalidraw\.md)$/i.test(row.path);
-  const ownImage = !board && !covers && isImageName(row.path);
+  const own = !board && !(cover && imageName(cellOf(result, row, cover)));
+  // A canvas, a drawing and a picture show themselves, unless the view has a cover for them.
+  const picture = own && /\.(canvas|excalidraw|excalidraw\.md)$/i.test(row.path);
+  const ownImage = own && isImageName(row.path);
+  const covers = !board && !picture && !ownImage && (gallery || !!cover);
   const image = !covers ? null : (cover ? imageName(cellOf(result, row, cover)) : null) ?? (gallery ? preview?.image ?? null : null);
   return <article ref={ref} className="bv-card base-card" data-path={row.path} draggable={!!drag} onDragStart={drag}>
     {covers && (image && near ? <Cover host={props.host} from={row.path} name={image} fit={result.definition.imageFit} loadRemote={props.loadRemote} />

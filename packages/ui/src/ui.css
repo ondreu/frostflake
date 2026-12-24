@@ -169,10 +169,17 @@ button:disabled { opacity: .5; cursor: default; }
 label { display: grid; align-content: start; gap: var(--space-3); font-size: 11.5px; font-weight: 550; color: var(--ink-2); }
 input, textarea, select {
   width: 100%; min-height: var(--control-height); padding: var(--space-2) var(--control-pad);
-  background: var(--panel-2); border: 1px solid transparent; border-radius: var(--r-ctrl);
+  background-color: var(--panel-2); border: 1px solid transparent; border-radius: var(--r-ctrl);
   font-size: 12.5px; font-weight: 400; color: var(--ink);
 }
-:is(input:not(:where([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"])), textarea, select):focus { outline: none; border-color: var(--color-focus); background: var(--panel); }
+:is(input:not(:where([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"])), textarea, select):focus { outline: none; border-color: var(--color-focus); background-color: var(--panel); }
+/* The closed box is the app's own too; without this some systems draw their own over it. */
+select:not([multiple], [size]) {
+  appearance: none; padding-inline-end: calc(var(--control-pad) + var(--space-5));
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right calc(var(--control-pad) + 5px) center, right var(--control-pad) center;
+  background-size: 5px 5px; background-repeat: no-repeat;
+}
 input::placeholder, textarea::placeholder { color: var(--faint); }
 textarea, pre, code { font-family: var(--mono); font-size: 12px; line-height: 1.6; }
 textarea { min-height: 120px; padding-block: var(--space-3); resize: vertical; }
@@ -602,7 +609,7 @@ figure.mermaid {
 .embed-window:is(:hover, :focus-within) > .embed-full { opacity: .92; }
 @media (hover: none) { .embed-window > .embed-full { opacity: .92; } }
 .artefact-tools { display: flex; justify-content: flex-end; padding: var(--space-2) var(--space-4) 0; }
-.artefact-frame { display: block; width: 100%; height: 320px; border: 0; background: var(--panel); }
+.artefact-frame { display: block; width: 100%; height: var(--artifact-height, 320px); border: 0; background: var(--panel); }
 
 /* Full screen: an overlay for an artefact frame or a Markdown table. */
 .fullscreen { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); }
@@ -809,7 +816,8 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 }
 .inbox-capture:focus-within { border-color: var(--color-focus); }
 .inbox-capture textarea { flex: 1; min-width: 0; min-height: 0; max-height: 40vh; padding: var(--space-3); border: 0; outline: none; box-shadow: none; background: transparent; resize: none; font-family: inherit; font-size: var(--type-ui); line-height: 1.5; }
-.inbox-capture button { flex: none; }
+/* One line is as high as the button; a longer text keeps it at the bottom. */
+.inbox-capture button { flex: none; min-height: calc(1.5 * var(--type-ui) + 2 * var(--space-3)); }
 .inbox-status { display: flex; align-items: center; gap: var(--space-3); min-height: 28px; margin-block: calc(-1 * var(--space-2)); color: var(--color-text-secondary); font-size: var(--type-ui); }
 .inbox-status p { margin: 0; overflow-wrap: anywhere; }
 .inbox-day h3, .inbox-processed > summary { margin: 0 0 var(--space-2); font-size: var(--type-meta); font-weight: 600; color: var(--color-text-muted); }

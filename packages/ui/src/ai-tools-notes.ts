@@ -186,7 +186,7 @@ export const propose: AreaModule["propose"] = async (call, context) => {
       const line = sliceBytes(note.source, task.start_byte, task.end_byte);
       let made = "";
       return {
-        id: changeId(), title: `Make a note of the task “${task.text}”`, reversible: !!host.deleteNote,
+        id: changeId(), title: `Make a note of the task “${task.text}”`, reversible: !!host.deleteNote, creates: true,
         preview: { path, before: line, after: `A note for “${task.text}”, with a link to it in this line` },
         said: () => `The task's note is ${made}.`,
         async apply() {

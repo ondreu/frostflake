@@ -6372,6 +6372,7 @@ impl Server {
                 width: input.width,
                 height: input.height,
                 text: input.text,
+                text_size: None,
                 color: None,
             };
             vault
@@ -6394,7 +6395,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Change a .canvas file (JSON Canvas 1.0) in the test vault with a list of operations, applied in order and written as one edit: edit (id; x, y, width, height, or a text card's text), move (ids, dx, dy; a group also moves every node entirely inside it, nested groups included, and each node moves once), add (node: id, type text with text, file with file and an optional subpath starting with #, link with url, or group with an optional label; x, y, width, height; optional color \"1\" to \"6\" or #RRGGBB), remove (id: the node and every edge from or to it), connect (edge: id, fromNode, toNode; optional fromSide and toSide top, right, bottom, or left; fromEnd and toEnd none or arrow; label; color), reconnect (id of an edge; end from or to, node, and an optional side: moves that end to another node or side and keeps the rest of the edge), and disconnect (id of an edge). Later operations see earlier ones, so you can add a node and connect to it. New nodes and edges are written in the file's own layout; key order, spacing, and other fields stay. Read the canvas with read_note first and choose ids that no node or edge has. A stale revision returns a conflict with the current revision. If any operation fails (node_not_found, edge_not_found, duplicate_id, invalid_value, not_a_text_card), nothing is written. Returns the new revision and changed (false when the canvas already looked like this).",
+        description = "Change a .canvas file (JSON Canvas 1.0) in the test vault with a list of operations, applied in order and written as one edit: edit (id; x, y, width, height, or a text card's text and textSize, \"large\" or null), move (ids, dx, dy; a group also moves every node entirely inside it, nested groups included, and each node moves once), add (node: id, type text with text and an optional textSize \"large\", file with file and an optional subpath starting with #, link with url, or group with an optional label; x, y, width, height; optional color \"1\" to \"6\" or #RRGGBB), remove (id: the node and every edge from or to it), connect (edge: id, fromNode, toNode; optional fromSide and toSide top, right, bottom, or left; fromEnd and toEnd none or arrow; label; color), reconnect (id of an edge; end from or to, node, and an optional side: moves that end to another node or side and keeps the rest of the edge), and disconnect (id of an edge). Later operations see earlier ones, so you can add a node and connect to it. New nodes and edges are written in the file's own layout; key order, spacing, and other fields stay. Read the canvas with read_note first and choose ids that no node or edge has. A stale revision returns a conflict with the current revision. If any operation fails (node_not_found, edge_not_found, duplicate_id, invalid_value, not_a_text_card), nothing is written. Returns the new revision and changed (false when the canvas already looked like this).",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

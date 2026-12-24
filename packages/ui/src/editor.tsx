@@ -16,12 +16,13 @@ import { usePhoneLayer, type SheetItem } from "./phone-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
-import { fileKindOfBase } from "./file-bases.ts";
+import { chosenFileView, fileKindOfBase, keepFileView } from "./file-bases.ts";
 import { NewNoteDialog, NewObjectButton, NewObjectDialog, entryId } from "./new-object";
 import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
 import { initialNoteFolder, moveTargetPath, retargetTabs } from "./note-actions-model";
 import { InsertTemplateDialog } from "./templates";
-import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
+import { BrokenTypes, useObjectTypes } from "./objects-view";
+import { reopenTab } from "./workspace-navigation";
 import { NotebookKindContext, useNotebookKind } from "./notebook-kind";
 import { typeNameOf, typeWord } from "./object-props.ts";
 import { TypeChip } from "./object-chip";
@@ -471,7 +472,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
   const { settings: settingsState } = useSettings();
   /** Shell publishes the live Settings close callback here (N7). */
-  const settingsBridge = useRef<{ open?: () => void; close?: () => void }>({});
+  const settingsBridge = useRef<{ open?: (section?: string) => void; close?: () => void }>({});
+  /** The type whose settings were asked for from its row; a new object each time. */
+  const [typeShown, setTypeShown] = useState<{ name: string } | null>(null);
   const objects = useObjectTypes(host, filesVersion);
   /** Object notebook (Objects only, typed New, schema in Settings) or folder notebook (Explorer). */
   const notebook = useNotebookKind(host, filesVersion);
@@ -512,6 +515,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         setFinding((count) => count + 1);
         return;
       }
+      // A browser keeps these keys for its own tabs; the app's window has them.
+      if (event.key.toLowerCase() === "t" && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && !event.defaultPrevented) {
+        event.preventDefault();
+        void menuState.current.reopenClosed();
+        return;
+      }
       if (isQuickSwitcherShortcut(event)) {
         event.preventDefault();
         setSwitching(true);
@@ -531,8 +540,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // Slice 2 menus hand tab and link commands back to the existing app paths.
   // A ref keeps the listener stable while the closures stay current; no menu
   // writes a file or changes a workspace directly.
-  const menuState = useRef({ workspace, note, busy, removeTab, restoreTab, selectTab, openBeside, saveWorkbook, host });
-  menuState.current = { workspace, note, busy, removeTab, restoreTab, selectTab, openBeside, saveWorkbook, host };
+  const menuState = useRef({ workspace, note, busy, removeTab, reopenClosed, rememberClosed, restoreTab, selectTab, openBeside, saveWorkbook, host });
+  menuState.current = { workspace, note, busy, removeTab, reopenClosed, rememberClosed, restoreTab, selectTab, openBeside, saveWorkbook, host };
   useEffect(() => {
     const onTabCommand = (event: Event, saved = false) => {
       const detail = (event as CustomEvent<{ command: string; id: string; path: string }>).detail;
@@ -554,6 +563,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         return;
       }
       const next = closing.reduce((all, entry) => closeTab(all, entry.id), live.workspace);
+      live.rememberClosed(live.workspace.tabs, closing.map((entry) => entry.id));
       setWorkspace(next);
       if (closing.some((entry) => entry.id === live.workspace.active)) {
         const target = next.tabs.find((entry) => entry.id === detail.id) ?? QUICK;
@@ -835,7 +845,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const { entries, index } = activeTab.history ?? { entries: [], index: 0 };
     const steps = entries.flatMap((entry, at) => (entry.path ?? `files:${entry.files}`) === path && at !== index ? [at - index] : []).sort((a, b) => Math.abs(a) - Math.abs(b));
     if (steps.length) return goHistory(steps[0]);
-    if (path.startsWith("files:")) { setBase({ base: null, view: 0, files: path.slice(6) as ListedKind }); return true; }
+    if (path.startsWith("files:")) { openFiles(path.slice(6) as ListedKind); return true; }
     const tab = workspace.tabs.find((each) => each.path === path && !each.workbook) ?? [GRAPH, TASKS, INBOX, DAILY, TRASH].find(({ id }) => id === path);
     if (tab) void restoreTab(tab);
     else void openPath(path);
@@ -865,6 +875,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       window.removeEventListener("mouseup", onMouse);
     };
   }, []);
+
+  /** The list of one kind of file, in the view that was last chosen there. */
+  function openFiles(files: ListedKind) {
+    setBase({ base: null, view: chosenFileView(files, localStorage), files });
+  }
+
+  /** A view chosen in a list the app makes is kept: no base holds it. */
+  function pickBaseView(target: BaseTarget) {
+    if (!target.base && target.files) keepFileView(target.files, target.view, localStorage);
+    setBase(target);
+  }
 
   function setBase(target: BaseTarget) {
     if (target.base) openFileTab(fileTab(target.base, "table", target.view));
@@ -1225,6 +1246,21 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     else selectView(tab);
   }
 
+  /** Tabs closed in this window, the last one at the end. */
+  const closedTabs = useRef<{ tab: Tab; index: number }[]>([]);
+  function rememberClosed(tabs: readonly Tab[], ids: readonly string[]) {
+    tabs.forEach((tab, index) => { if (ids.includes(tab.id) && !tab.workbook && tab.id !== homeTab.id) closedTabs.current.push({ tab, index }); });
+    closedTabs.current = closedTabs.current.slice(-20);
+  }
+  async function reopenClosed() {
+    const { workspace, busy } = menuState.current;
+    if (busy || (activeTab.workbook && !await saveWorkbook())) return;
+    const back = reopenTab(workspace, closedTabs.current);
+    if (!back) return;
+    setWorkspace(back.workspace);
+    await restoreTab(back.tab);
+  }
+
   async function removeTab(id: string) {
     if (busy || (id === activeTab.id && activeTab.workbook && !await saveWorkbook())) return;
     const file = findFile(menuState.current.workspace.tabs.find((tab) => tab.id === id && !tab.workbook)?.path);
@@ -1232,6 +1268,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     // As they are after that question.
     const { workspace } = menuState.current;
     const next = closeTab(workspace, id, homeTab);
+    rememberClosed(workspace.tabs, [id]);
     if (workspace.active === id && next.active !== id) {
       const closed = workspace.tabs.find((tab) => tab.id === id)!;
       const target = (file && openerOf(next.tabs, closed, file.opener)) ?? next.tabs.find((tab) => tab.id === next.active) ?? QUICK;
@@ -1421,7 +1458,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     refreshFiles, openTrash: () => { settingsBridge.current.close?.(); selectView(TRASH); },
   };
   const vaultTop = <VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
-    kind={!canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
+    kind={capabilityHost !== host ? t("vault.opening", "Opening…") : !canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
     current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />;
   const pinnedNotes = host.listPinned && (!!pins?.length || pinError) && <section aria-label={t("workspace.pinned", "Pinned")}>
       <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2>
@@ -1660,6 +1697,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         ];
       },
       openBeside: nativeDesktop && !mobile ? (path) => void openBeside(path) : undefined,
+      typeSettings: objectShell ? (name) => { setTypeShown({ name }); settingsBridge.current.open?.("objects"); } : undefined,
       openLinkBeside: mobile ? undefined : (target) => void host.resolveLink(note?.path ?? "", target).then((found) => {
         if (found) return openBeside(found.path, true);
         setStatus(t("link.missing", "There is no note named {target}.", { target }));
@@ -1807,7 +1845,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       sidebar={(
         <>
-          <ExplorerPanel host={host} files={base?.files} onFiles={(files) => setBase({ base: null, view: 0, files })} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
+          <ExplorerPanel host={host} files={base?.files} onFiles={openFiles} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             canWrite={canWrite} newDrawing={(folder) => void newDrawingIn(folder)}
             objects={objects.available && !objects.error ? objects.types : null} notebook={notebook}
             onNewObject={canCreateObject ? (type) => { rememberObjectType(type); setCreating({ type, ask: true }); } : undefined}
@@ -2022,14 +2060,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           id: "inbox", name: t("settings.inbox", "Inbox"), icon: "inbox" as const,
           render: () => <Suspense fallback={null}><InboxRules host={host} canWrite={canWrite} onSaved={refreshFiles} /></Suspense>,
         }] : []),
-        ...(objects.available ? [{
+        ...(objects.available && objectShell ? [{
           id: "objects", name: "Objects", icon: "objects" as const,
           render: () => <>
-            {objectShell && !objects.error ? <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
+            {!objects.error ? <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
               <TypeSettings host={host} types={objects.types} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onMoved={objectsMoved}
-                onOpen={(path) => { settingsBridge.current.close?.(); void openPath(path); }} /></Suspense>
-              : <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} objectNotebook={objectShell}
-              onOpenTemplate={(path) => { void openPath(path); }} />}
+                onOpen={(path) => { settingsBridge.current.close?.(); void openPath(path); }} open={typeShown} /></Suspense>
+              : <BrokenTypes state={objects} />}
           </>,
         }] : []),
         ...(host.searchModel ? [{ id: "search", name: t("settings.searchPage", "Search"), icon: "search" as const,
@@ -2201,7 +2238,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }} />}
       {base && !overlay && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
-          onOpen={(next) => void openPath(next)} onTarget={setBase} onChanged={refreshFiles} files={filesOverview}
+          onOpen={(next) => void openPath(next)} onTarget={pickBaseView} onChanged={refreshFiles} files={filesOverview}
           object={overviewType && { type: overviewType, types: objects.types, onChanged: refreshFiles, onMoved: objectsMoved, editing: typePanelOn,
             elsewhere: overviewType.name === "Task" && tasks.tasks ? { open: () => { selectView(TASKS); void tasks.reload(); },
               label: t("objects.openTasks", "{count} open tasks in all notes", { count: openCount(tasks.tasks) }) } : undefined,

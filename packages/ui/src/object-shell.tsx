@@ -54,17 +54,15 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
   const typeRows = rows.filter((row) => row.kind === "type");
   // A type without an object waits in a fold, unless it is open or nothing else would show.
   const waiting = (row: ObjectRow) => !!paths && row.count === 0 && !here(row);
-  const filled = typeRows.every(waiting) ? typeRows : typeRows.filter((row) => !waiting(row));
-  const empty = typeRows.filter((row) => !filled.includes(row));
-  // Tables, drawings and files stand apart from what a person makes; a kind without any waits with the empty types.
-  const files = rows.filter((row) => row.kind === "files" && !waiting(row));
-  const emptyFiles = rows.filter((row) => row.kind === "files" && waiting(row));
+  const fileRows = rows.filter((row) => row.kind === "files" && !waiting(row));
+  const filled = [...typeRows.every(waiting) ? typeRows : typeRows.filter((row) => !waiting(row)), ...fileRows];
+  const empty = rows.filter((row) => !filled.includes(row));
 
   const list = (items: ObjectRow[]) => <ul className="tree">{items.map((row) => {
     const target = saved(row);
     const on = here(row);
     return <li key={row.id} className="object-item" data-kind={row.kind}>
-      <button type="button" className="row tree-row object-row" data-object-row={row.id} data-row-kind={row.kind}
+      <button type="button" className="row tree-row object-row" data-object-row={row.id} data-row-kind={row.kind} data-object-type={row.type?.name}
         data-base={target} data-open-path={target} data-open-list={target || row.kind !== "files" ? undefined : `files:${row.id}`} aria-current={on} onClick={() => choose(row)}>
         <Icon name={iconFor(row.icon)} /><span>{row.label}</span>
         {paths && <em className="count" aria-label={t("objects.count", "{count} items", { count: row.count })}>{row.count}</em>}
@@ -73,9 +71,9 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
         aria-label={t("objects.newType", "New {type}", { type: row.type.name })} title={t("objects.newType", "New {type}", { type: row.type.name })} onClick={() => onNew(row.type.name)}><Icon name="plus" /></button>}
     </li>;
   })}</ul>;
-  const fold = (id: string, label: string, count: number, items: ObjectRow[], more: ObjectRow[] = []) => items.length + more.length > 0 && <details className="objects-fold" data-fold={id} open={isOpen(id)}
+  const fold = (id: string, label: string, items: ObjectRow[]) => items.length > 0 && <details className="objects-fold" data-fold={id} open={isOpen(id)}
     onToggle={(event) => { try { localStorage.setItem(`pkm-objects-${id}`, event.currentTarget.open ? "open" : ""); } catch { /* not kept */ } }}>
-    <summary><Icon name="chevron" /><span>{label}</span>{!!count && <em className="count">{count}</em>}</summary>{items.length > 0 && list(items)}{more.length > 0 && list(more)}</details>;
+    <summary><Icon name="chevron" /><span>{label}</span></summary>{list(items)}</details>;
 
   useEffect(() => { setMissing(null); setProblem(""); }, [refresh]);
 
@@ -153,8 +151,7 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
         <h2 className="cap object-kind-head">{t("objects.title", "Objects")}</h2>
         {list(filled)}
         {onNewType && canWrite && <button type="button" className="row object-new-type" data-new-type onClick={onNewType}><Icon name="plus" /><span>{t("objects.newTypeTitle", "New type")}</span></button>}
-        {fold("files", t("objects.tablesAndFiles", "Tables and files"), files.reduce((sum, row) => sum + row.count, 0), files)}
-        {fold("empty", t("objects.empty", "Empty · {count}", { count: empty.length + emptyFiles.length }), 0, empty, emptyFiles)}
+        {fold("empty", t("objects.empty", "Empty · {count}", { count: empty.length }), empty)}
       {missing && <p className="tree-note" role="status">
         {t("objects.noBaseYet", "{name} has no list yet.", { name: missing.name })}
         {host.ensureObjectBase && canWrite && <> <button type="button" className="secondary" disabled={creating}

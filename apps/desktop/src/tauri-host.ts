@@ -123,6 +123,8 @@ export const tauriHost: NoteHost = {
     pickFolder: (title: string) => invoke<string | null>("pick_folder", { title }),
   } }),
   fetchPage: (url) => invoke<{ url: string; html: string }>("fetch_page", { url }),
+  pageCard: (url) => invoke<{ url: string; frames: boolean | null; html: string }>("page_card", { url }),
+  videoFrame: (src) => invoke<string | null>("video_frame", { src }),
   detectConventions: () => invoke<Conventions>("detect_conventions"),
   editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches }),
   async moveNote(path, revision, newPath) {
@@ -357,6 +359,11 @@ export const tauriHost: NoteHost = {
   replaceAttachment: ({ path, bytes, expectedRevision }) => invoke<string>("replace_attachment", {
     request: { path, expectedRevision, bytesBase64: base64(bytes) },
   }),
+  async clipboardPicture() {
+    const bytes = new Uint8Array(await invoke<ArrayBuffer>("clipboard_picture"));
+    return bytes.length ? bytes : null;
+  },
+  clipboardFiles: () => invoke<string[]>("clipboard_files"),
   importPaths: (request) => invoke<ImportedAttachment[]>("import_paths", { request }),
   async importFolder(files) {
     const encoded = files.map(([path, bytes]) => ({ path, bytesBase64: base64(bytes) }));

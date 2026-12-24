@@ -26,7 +26,7 @@ const OLD = {
   dailyTemplate: "Templates/Day.md", dailyOutliner: true, dailyCarryOver: true, excalidrawFolder: "Sketches", tasksView: "board",
   tasksCompletedInList: true, tasksUrgencyDays: 7, fromAnotherVersion: { kept: true },
 };
-const PAGES = ["Appearance", "Workspace", "Editor", "Daily notes", "Tasks", "Inbox", "Objects", "Files", "Search", "Vault", "Sync", "Safety", "AI", "Privacy"];
+const PAGES = ["Appearance", "Workspace", "Editor", "Daily notes", "Tasks", "Inbox", "Files", "Search", "Vault", "Sync", "Safety", "AI", "Privacy"];
 
 const server = await createServer({ root: webRoot, configFile: resolve(webRoot, "vite.config.ts"),
   server: { host: "127.0.0.1", port: 0 }, logLevel: "error" });

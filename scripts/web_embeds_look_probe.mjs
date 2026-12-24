@@ -207,6 +207,20 @@ async function run(phone, dark) {
     await count("1 of 2");
     await page.keyboard.press("ArrowRight");
     await count("2 of 2");
+    // A key that comes as soon as the other picture shows is not lost.
+    const quick = (key, want) => page.evaluate(([key, want]) => new Promise((done) => {
+      const press = (key) => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      const now = () => document.querySelector(".file-page [data-viewer-count]")?.textContent;
+      const watch = new MutationObserver(() => {
+        if (now() !== want) return;
+        watch.disconnect();
+        press(key === "ArrowLeft" ? "ArrowRight" : "ArrowLeft");
+        setTimeout(() => done(now()), 600);
+      });
+      watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+      press(key);
+    }), [key, want]);
+    assert.equal(await quick("ArrowLeft", "1 of 2"), "2 of 2", "the second of two quick keys");
     assert.equal(await viewer.getAttribute("aria-label"), "valve.png");
     // Until the new picture is loaded the box still has the size of the one before.
     await viewer.locator("img").evaluate((image) => image.decode());

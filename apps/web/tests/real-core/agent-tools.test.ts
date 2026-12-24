@@ -265,6 +265,7 @@ test("a task becomes a note and back", async () => {
   const a = await agent();
   const made = await a.wrote("convert_task_to_note", { path: "Plan", task: "open task" });
   assert.match(made.result, /The task's note is .*open task\.md/);
+  assert.equal(made.change.creates, true, "taking it back deletes the note, so that asks first");
   assert.match(await a.text("Plan.md"), /\[\[.*open task.*\]\]/);
   await made.undo!();
   assert.equal(await a.text("Plan.md"), PLAN);
@@ -369,6 +370,12 @@ test("Home cards and pins are added, listed and taken away", async () => {
   assert.match(await a.run("read_home"), /Clock/);
   await a.refused("remove_home_card", { card: "Radio" }, /no card “Radio”\. The cards are: Clock/);
   assert.ok(card.change.page);
+  // A saved artifact goes on Home as a copy, without the data it saved.
+  const state = '<script type="application/json" data-frostflake-state="ndjson">';
+  await a.wrote("create_artifact", { title: "Score", html: `<!doctype html><title>Score</title><p>0</p>${state}{"id":"a"}</script>` });
+  const copied = await a.wrote("add_home_card", { title: "Score", path: "Score" });
+  assert.equal(copied.change.page, `<!doctype html><title>Score</title><p>0</p>${state}</script>`);
+  await a.refused("add_home_card", { title: "Radio", path: "Radio" }, /Radio/);
 
   assert.equal(await a.run("list_pins"), "Nothing is pinned.");
   await a.wrote("pin_note", { path: "Plan" });

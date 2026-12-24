@@ -1203,7 +1203,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await calendar.click(await calendar.button("Today"));
   await calendar.until(dailyDay(today));
   assert.equal((await dailyFiles()).length, 3, "going back to today does not make another note");
-  await calendar.click(await calendar.button("Outliner"));
+  await calendar.click(await calendar.button("Timeline"));
   await calendar.until("return document.querySelectorAll('.daily-outliner .daily-day').length === 3");
   assert.deepEqual(
     await calendar.run("return [...document.querySelectorAll('.daily-outliner .daily-day')].map((section) => section.dataset.date)"),
@@ -1305,36 +1305,24 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
   assert.equal(await objectsWindow.run("return document.querySelector('.side button.new-obj-arrow') !== null"), true, "without types the arrow offers the files a notebook can hold");
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New note\"]') !== null");
-  const setValue = async (selector, value) => {
-    const element = await objectsWindow.css(selector);
-    await objectsWindow.run(`
-      const field = arguments[0];
-      const prototype = field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, arguments[1]);
-      field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
-    `, { [ELEMENT]: element }, value);
-  };
   const inDialog = (name, text) => `//*[@aria-label='${name}' and (self::dialog or self::section)]//button[normalize-space()='${text}']`;
+  const typeCommand = async (command, request) => {
+    const answer = await objectsWindow.invoke(command, { request });
+    assert.equal(answer.error, undefined, JSON.stringify(answer));
+    return answer.ok;
+  };
+  const revisionOf = async (path) => (await objectsWindow.invoke("object_template_file", { path })).ok.revision;
+  const propertiesOf = async (name) => (await objectsWindow.invoke("object_types")).ok.types.find((type) => type.name === name).properties;
+  // Types are edited in object notebooks; a folder vault has no page for them.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Settings']"));
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
-  await objectsWindow.until("return document.body.innerText.includes('No object types yet')");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a type")));
-  const form = "form[aria-label='New type']";
-  const editForm = "form[aria-label='Edit Person']";
-  await setValue(`${form} input[placeholder='Person']`, "Person");
-  await setValue(`${form} input[placeholder='People']`, "People");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 1 key']", "company");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 2 key']", "met");
-  await setValue("select[aria-label='Property 2 kind']", "date");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 3 key']", "active");
-  await setValue("select[aria-label='Property 3 kind']", "checkbox");
-  await setValue("select[aria-label='Property 3 default']", "true");
-  await setValue(`${form} input:is([list], [data-suggestions]):not([aria-label])`, "user");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add type")));
-  await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
+  await objectsWindow.find("xpath", inDialog("Settings", "Daily notes"));
+  assert.equal(await objectsWindow.run("return [...document.querySelectorAll('.settings-workspace nav button')].some((one) => one.textContent.trim() === 'Objects')"), false);
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
+  const properties = [
+    { key: "company", kind: "text" }, { key: "met", kind: "date" },
+    { key: "active", kind: "checkbox", default: true },
+  ];
+  await typeCommand("create_object_type", { name: "Person", plural: "People", icon: "user", properties });
   const templatePath = join(objectsVault, TEMPLATE);
   const templateText = await readFile(templatePath, "utf8");
   assert.match(templateText, /frostflake:\n  plural: People\n/);
@@ -1342,20 +1330,18 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.match(await readFile(join(objectsVault, "People/Person.base"), "utf8"), /type == "Person"/);
   const templateBytes = await readFile(templatePath);
   // The core refuses a key with a space, in words, and writes nothing.
-  await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 6 key']", "bad key");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
-  await objectsWindow.until(`return /^This type definition is not valid: .*bad key/.test(
-    document.querySelector(".settings-workspace [role=alert]")?.textContent ?? "")`);
+  const refused = await objectsWindow.invoke("update_object_type", { request: { type: "Person", name: "Person", plural: "People", icon: "user",
+    properties: [...await propertiesOf("Person"), { key: "bad key", kind: "text" }], expected_revision: await revisionOf(TEMPLATE) } });
+  assert.match(JSON.stringify(refused.error ?? ""), /bad key/);
   assert.ok((await readFile(templatePath)).equals(templateBytes), "a refused edit writes nothing");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Cancel")));
-  await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
 
   // A conditional section in the type template renders through the same Knap
   // engine as the web and MCP hosts.
   const knapTemplate = templateText + "\n{% if active %}Active: yes{% endif %}\n";
   await writeFile(templatePath, knapTemplate);
+  // The window starts again with the type there.
+  await objectsWindow.run("location.reload()");
+  await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
 
   // New object: from the sidebar button, the note is made from the template
   // as soon as a type is picked; no title/frontmatter form appears first.
@@ -1401,31 +1387,19 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.until(`return [...document.querySelectorAll('table.bv-table tbody tr[data-path]')].map((row) => row.dataset.path).includes('${ada}')`);
 
   // Add a field: the template gains its line and the base its column.
-  await objectsWindow.click(await objectsWindow.css("button[aria-label='Settings']"));
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
-  await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 6 key']", "rating");
-  await setValue("select[aria-label='Property 6 kind']", "number");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
-  await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
+  await typeCommand("update_object_type", { type: "Person", name: "Person", plural: "People", icon: "user",
+    properties: [...await propertiesOf("Person"), { key: "rating", kind: "number" }], expected_revision: await revisionOf(TEMPLATE) });
   assert.match(await readFile(templatePath, "utf8"), /\nrating:\n/);
   assert.match(await readFile(join(objectsVault, "People/Person.base"), "utf8"), /- rating\n/);
 
-  // Rename the type in Settings: the preview counts Ada, Apply rename
-  // updates her type line, moves her folder, and rewrites the base filter.
-  await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
-  await setValue(`${editForm} input[placeholder='Person']`, "Contact");
-  await objectsWindow.until("return /notes have type: Person/.test(document.body.innerText)");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Apply rename")));
-  await objectsWindow.until("return /Renamed Person to Contact/.test(document.body.innerText)");
+  // Rename the type: her type line changes, her folder moves, and the base filter follows.
+  await typeCommand("rename_object_type", { type: "Person", new_name: "Contact", expected_revision: await revisionOf(TEMPLATE) });
   const movedAda = "Contacts/New Person.md";
   const movedText = await readFile(join(objectsVault, movedAda), "utf8");
   assert.match(movedText, /type: Contact\n/);
   assert.match(movedText, /company:\n/);
   assert.match(await readFile(join(objectsVault, "Contacts/Contact.base"), "utf8"), /type == "Contact"/);
   assert.match(await readFile(join(objectsVault, "Templates/Contact.md"), "utf8"), /frostflake:\n  plural: Contacts\n/);
-  await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
 
   // Rename and delete on a synthetic vault through the app's own commands
@@ -1719,6 +1693,60 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.deepEqual(await readFile(join(t5Vault, "Attachments/side.png")), pngBytes);
   assert.deepEqual((await readdir(join(t5Vault, "Attachments"))).sort(), ["pixel 1.png", "pixel.png", "side.png"]);
 
+  // A file let go under the last line goes to the end of the note.
+  const noteText = async (wanted) => {
+    let text = "";
+    for (let attempt = 0; attempt < 100; attempt++) {
+      text = await readFile(join(t5Vault, "T5 plain note.md"), "utf8");
+      if (wanted.test(text)) return text;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    throw new Error(`The note never got ${wanted}: ${JSON.stringify(text)}; ${await t5.status()}`);
+  };
+  const endImage = join(dropDir, "end.png");
+  await writeFile(endImage, pngBytes);
+  await t5.run(`const preview = document.querySelector('.beside-editor .preview');
+    const box = preview.querySelector('.ProseMirror').getBoundingClientRect();
+    window.dispatchEvent(new CustomEvent('pkm-import-paths', { detail: {
+      paths: [arguments[0]], x: box.left + 40, y: box.bottom + 200, preview,
+    } }));`, endImage);
+  assert.match(await noteText(/end\.png/), /Hello body\.\n\n!\[\[Attachments\/end\.png\]\]\n$/);
+
+  // A picture on the system clipboard, pasted with the keyboard, lands in the note.
+  await t5.run(`const copy = document.createElement('button');
+    copy.id = 'copy-picture';
+    copy.style.cssText = 'position:fixed;left:40%;top:40%;width:80px;height:40px;z-index:99999';
+    copy.onclick = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 8;
+      canvas.getContext('2d').fillRect(0, 0, 8, 8);
+      const blob = new Promise((done) => canvas.toBlob(done, 'image/png'));
+      // As a browser copies one: the picture and the page's words for it.
+      const html = new Blob(['<img src="https://example.org/a.png" alt="A">'], { type: 'text/html' });
+      navigator.clipboard.write([new ClipboardItem({ 'image/png': blob, 'text/html': html })])
+        .then(() => { copy.dataset.done = 'yes'; }, (error) => { copy.dataset.done = String(error); });
+    };
+    document.body.append(copy);`);
+  await t5.click(await t5.css("#copy-picture"));
+  assert.equal(await t5.until("return document.querySelector('#copy-picture').dataset.done"), "yes");
+  await t5.run("document.querySelector('#copy-picture').remove()");
+  const native = await t5.call("POST", "/execute/async", {
+    script: `const done = arguments[arguments.length - 1];
+      window.__TAURI_INTERNALS__.invoke('clipboard_picture')
+        .then((bytes) => done([...new Uint8Array(bytes).slice(1, 4)]), (error) => done(String(error)));`, args: [],
+  });
+  assert.deepEqual(native, [0x50, 0x4e, 0x47], "the app reads the clipboard's picture as PNG");
+  await t5.click(await t5.css(".beside-editor .preview [data-unit=paragraph]"));
+  await t5.type(await t5.css(".beside-editor .preview .ProseMirror"), "\uE009v\uE000");
+  await noteText(/!\[\[Attachments\/(?!side|end)[^\]]+\.png\]\]/);
+  // WebKitGTK names a JPEG it cannot read as a file of no bytes; the app then reads the clipboard itself.
+  await t5.run(`const clip = new DataTransfer();
+    clip.items.add(new File([], 'empty.png', { type: 'image/png' }));
+    document.querySelector('.beside-editor .preview .ProseMirror')
+      .dispatchEvent(new ClipboardEvent('paste', { clipboardData: clip, bubbles: true, cancelable: true }));`);
+  await noteText(/!\[\[Attachments\/Pasted image\.png\]\]/);
+  assert.deepEqual([...(await readFile(join(t5Vault, "Attachments/Pasted image.png"))).subarray(1, 4)], [0x50, 0x4e, 0x47]);
+
   // Read-only: a vault opened without --allow-write refuses both creates.
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   session = undefined;
@@ -1839,25 +1867,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await savedAs(patched.replace("name: Projects", "name: Work"));
 
   // 4. Generate a template from the fields of the Base's type.
-  const setSheetValue = async (selector, value) => {
-    const element = await sheets.css(selector);
-    await sheets.run(`const field = arguments[0];
-      const prototype = field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, arguments[1]);
-      field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));`,
-    { [ELEMENT]: element }, value);
-  };
-  await sheets.click(await sheets.css("button[aria-label='Settings']"));
-  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Objects")));
-  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add a type")));
-  const typeForm = "form[aria-label='New type']";
-  await setSheetValue(`${typeForm} input[placeholder='Person']`, "Project");
-  await sheets.until(`return document.querySelector("${typeForm} input[placeholder='Projects']") !== null`);
-  await setSheetValue(`${typeForm} input[placeholder='Projects']`, "Projects");
-  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add a property")));
-  await setSheetValue("input[aria-label='Property 1 key']", "status");
-  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add type")));
-  await sheets.until("return document.body.innerText.includes('Saved Project.')");
+  const made = await sheets.invoke("create_object_type", { request: { name: "Project", plural: "Projects", icon: "folder", properties: [{ key: "status", kind: "text" }] } });
+  assert.equal(made.error, undefined, JSON.stringify(made));
   const generated = await sheets.invoke("template_from_fields", {
     typeName: "Project", properties: [["status", "text"]],
   });
