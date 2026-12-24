@@ -139,6 +139,20 @@ try {
   await page.locator(".side").getByRole("button", { name: "Flake" }).click();
   await page.locator('.graph-tools button[aria-pressed="true"]', { hasText: "Whole vault" }).waitFor();
   assert.equal(await page.locator(".graph-tools").getByRole("button", { name: "This note" }).isDisabled(), true);
+  // A type with two templates asks which one, in a window with margins like any other.
+  await page.evaluate(async () => {
+    for (const file of await window.pkmSpike.core.seedPlan("2026-12-22", true, true)) await window.pkmSpike.store.put(file.path, new TextEncoder().encode(file.source));
+  });
+  await page.reload();
+  await ready();
+  await part("objects").locator('[data-object-row="type:Book"]').click();
+  await part("objects").locator('[data-object-add="Book"]').click();
+  const ask = page.locator("dialog.new-object[open]");
+  await ask.locator("[data-start-from]").nth(1).waitFor();
+  const inset = await ask.evaluate((dialog) => [...dialog.querySelectorAll("h2, .instruction, [data-start-from], .actions button")]
+    .map((part) => Math.round(part.getBoundingClientRect().left - dialog.getBoundingClientRect().left)));
+  assert.ok(inset.every((left) => left >= 12), `nothing touches the edge (${inset.join(", ")})`);
+  await ask.getByRole("button", { name: "Cancel" }).click();
   assert.deepEqual(errors, []);
   console.log("PASS panels: folded parts, the Settings tab, the side panel");
 } finally {
