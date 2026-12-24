@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use pkm_retrieval::find::{
-    Choices, FindFile, FindIndex, FindPage, FindRequest, NoteHit, SimilarHit,
+    Choices, FindFile, FindIndex, FindPage, FindRequest, NoteHit, ReadFile, SimilarHit,
 };
 use pkm_retrieval::graph::{Graph, GraphOptions, NoteLinks, ReadNote};
 use pkm_retrieval::similar::{DEFAULT_PER_NOTE, MAX_PAIRS, NearNotes, SimilarOptions, SimilarPair};
@@ -55,6 +55,39 @@ struct ReadPassage {
     range: Range<usize>,
     key: String,
     vector: Arc<[f32]>,
+}
+
+/// When a file was last written, as the index keeps it.
+fn written(stamp: &Stamp) -> Option<i64> {
+    stamp.modified_ms().and_then(|ms| i64::try_from(ms).ok())
+}
+
+/// `work` for every item, in their order, on several threads when there are
+/// enough of them. One core stays free for everything else.
+fn spread<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    /// Fewer are done sooner than threads are worth.
+    const EACH: usize = 32;
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |cores| cores.get().saturating_sub(1))
+        .min(8)
+        .min(items.len() / EACH);
+    if threads < 2 {
+        return items.iter().map(work).collect();
+    }
+    let work = &work;
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = items
+            .chunks(items.len().div_ceil(threads))
+            .map(|part| scope.spawn(move || part.iter().map(work).collect::<Vec<R>>()))
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|part| match part.join() {
+                Ok(done) => done,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    })
 }
 
 #[derive(Default)]
@@ -112,11 +145,33 @@ impl State {
     }
 
     fn read_waiting(&mut self, vault: &Vault, budget: Duration) -> Result<(), VaultError> {
+        /// As many as take a few milliseconds.
+        const PIECE: usize = 256;
         let started = Instant::now();
-        while started.elapsed() < budget
-            && let Some(path) = self.waiting.pop_front()
-        {
-            self.read_note(vault, &path)?;
+        while started.elapsed() < budget && !self.waiting.is_empty() {
+            let count = self.waiting.len().min(PIECE);
+            let paths: Vec<String> = self.waiting.drain(..count).collect();
+            let read = spread(&paths, |path| {
+                vault.load_for_search(path).map(|(source, after)| {
+                    let file = FindIndex::read(FindFile {
+                        path,
+                        source: Some(&source),
+                        modified: written(&after),
+                    });
+                    (source, after, file)
+                })
+            });
+            let mut left = paths.into_iter();
+            for one in read {
+                let Some(path) = left.next() else { break };
+                if let Err(error) = self.keep(&path, one) {
+                    // The others are still to be read.
+                    for path in left.rev() {
+                        self.waiting.push_front(path);
+                    }
+                    return Err(error);
+                }
+            }
         }
         Ok(())
     }
@@ -163,7 +218,7 @@ impl State {
             self.pruned = false;
         }
         for (path, stamp, note) in changed {
-            let modified = stamp.modified_ms().and_then(|ms| i64::try_from(ms).ok());
+            let modified = written(&stamp);
             if self.stamps.insert(path.clone(), stamp).is_none() || !note {
                 self.index.upsert(FindFile {
                     path: &path,
@@ -178,39 +233,38 @@ impl State {
         Ok(())
     }
 
-    fn read_note(&mut self, vault: &Vault, path: &str) -> Result<(), VaultError> {
-        // Deleted or already read again since it was put on the list.
-        let Some(stamp) = self.stamps.get(path) else {
+    fn keep(
+        &mut self,
+        path: &str,
+        loaded: Result<(String, Stamp, ReadFile), VaultError>,
+    ) -> Result<(), VaultError> {
+        // Deleted since it was put on the list.
+        let Some(stamp) = self.stamps.get(path).copied() else {
             return Ok(());
         };
-        let modified = stamp.modified_ms().and_then(|ms| i64::try_from(ms).ok());
-        let source = match vault.load_for_search(path) {
-            Ok((note, after)) => {
-                if after != *stamp {
+        let file = match loaded {
+            Ok((source, after, file)) => {
+                if after != stamp {
                     // Changed while it was read: the next walk reads it again.
                     self.stamps.insert(path.to_owned(), Stamp::NEVER);
                 }
-                Some(note)
+                if self.index.source(path) == Some(source.as_str()) {
+                    return Ok(());
+                }
+                file
             }
-            Err(VaultError::NotRegularFile) => None,
+            Err(VaultError::NotRegularFile) => self.unread(path, stamp),
             Err(VaultError::Io(error))
                 if matches!(
                     error.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::InvalidData
                 ) =>
             {
-                None
+                self.unread(path, stamp)
             }
             Err(error) => return Err(error),
         };
-        if source.is_some() && self.index.source(path) == source.as_deref() {
-            return Ok(());
-        }
-        self.index.upsert(FindFile {
-            path,
-            source: source.as_deref(),
-            modified,
-        });
+        self.index.put(file);
         self.links.remove(path);
         self.read.remove(path);
         self.near.remove(path);
@@ -218,19 +272,35 @@ impl State {
         Ok(())
     }
 
+    /// A note whose text cannot be read is found by its name.
+    fn unread(&self, path: &str, stamp: Stamp) -> ReadFile {
+        FindIndex::read(FindFile {
+            path,
+            source: None,
+            modified: written(&stamp),
+        })
+    }
+
     /// Reads the links of notes that have none yet for up to `budget`; whether all have them now.
     fn read_links(&mut self, budget: Duration) -> bool {
-        let started = Instant::now();
+        const PIECE: usize = 512;
         let State { index, links, .. } = self;
-        for path in index.notes() {
-            if links.contains_key(path) {
-                continue;
-            }
-            if started.elapsed() >= budget {
+        let missing: Vec<&str> = index
+            .notes()
+            .filter(|path| !links.contains_key(*path))
+            .collect();
+        // Looking for them takes longer than the budget in a very large vault:
+        // it does not count, and every call reads some.
+        let started = Instant::now();
+        for (at, piece) in missing.chunks(PIECE).enumerate() {
+            if at > 0 && started.elapsed() >= budget {
                 return false;
             }
-            if let Some(text) = index.source(path) {
-                links.insert(path.to_owned(), NoteLinks::read(text));
+            let read = spread(piece, |path| index.source(path).map(NoteLinks::read));
+            for (path, read) in piece.iter().zip(read) {
+                if let Some(read) = read {
+                    links.insert((*path).to_owned(), read);
+                }
             }
         }
         true
