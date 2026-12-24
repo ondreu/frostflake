@@ -2489,57 +2489,47 @@ impl Store {
         let path = self.blob_path(vault, blob);
         let directory = path.parent().expect("blob paths have a folder");
         fs::create_dir_all(directory)?;
-        if !path.exists() {
-            let mut suffix = [0u8; 8];
-            getrandom::fill(&mut suffix).map_err(|error| io::Error::other(error.to_string()))?;
-            let staged = directory.join(format!(
-                ".upload-{}",
-                suffix
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>()
-            ));
-            let result = (|| -> io::Result<()> {
-                let mut file = File::create_new(&staged)?;
-                file.write_all(bytes)?;
-                file.sync_all()?;
-                fs::rename(&staged, &path)?;
-                // Windows cannot open a directory as a file to flush it.
-                #[cfg(unix)]
-                File::open(directory)?.sync_all()?;
-                Ok(())
-            })();
-            if result.is_err() {
-                let _ = fs::remove_file(&staged);
+        // Two devices may send the same bytes at once, and the cleanup of old
+        // blobs may take the file between the look and the row. So the row is
+        // written only while the file is there and nothing else can remove it.
+        for _ in 0..8 {
+            if !path.exists() {
+                store_file(directory, &path, bytes)?;
             }
-            result?;
-        }
-        let stored: Option<String> = self
-            .database()
-            .query_row(
+            let database = self.database();
+            if !path.exists() {
+                continue;
+            }
+            // The file may be another upload's, moved there and not flushed
+            // yet: the row must not outlive a power cut that the file does
+            // not. Under the lock, so that no cleanup comes in between.
+            #[cfg(unix)]
+            File::open(directory)?.sync_all()?;
+            database.execute(
+                "INSERT INTO blobs (vault_id, blob_id, size, key_epoch, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
+                params![
+                    vault.to_string(),
+                    blob.to_string(),
+                    bytes.len() as i64,
+                    epoch.to_string(),
+                    now() as i64
+                ],
+            )?;
+            let stored: String = database.query_row(
                 "SELECT key_epoch FROM blobs WHERE vault_id = ?1 AND blob_id = ?2",
                 params![vault.to_string(), blob.to_string()],
                 |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(stored) = stored {
-            if stored != epoch.to_string() {
-                return Err(StoreError::BadBlob);
-            }
-            return Ok(());
+            )?;
+            return if stored == epoch.to_string() {
+                Ok(())
+            } else {
+                Err(StoreError::BadBlob)
+            };
         }
-        self.database().execute(
-            "INSERT INTO blobs (vault_id, blob_id, size, key_epoch, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                vault.to_string(),
-                blob.to_string(),
-                bytes.len() as i64,
-                epoch.to_string(),
-                now() as i64
-            ],
-        )?;
-        Ok(())
+        Err(StoreError::Io(io::Error::other(
+            "the stored file keeps disappearing",
+        )))
     }
 
     /// Reads a legacy-epoch blob. New code uses [`Store::get_blob_for`].
@@ -2919,6 +2909,33 @@ fn private_database(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Writes `bytes` beside `path` and moves them into place, flushed.
+fn store_file(directory: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut suffix = [0u8; 8];
+    getrandom::fill(&mut suffix).map_err(|error| io::Error::other(error.to_string()))?;
+    let staged = directory.join(format!(
+        ".upload-{}",
+        suffix
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    ));
+    let result = (|| {
+        let mut file = File::create_new(&staged)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&staged, path)?;
+        // Windows cannot open a directory as a file to flush it.
+        #[cfg(unix)]
+        File::open(directory)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&staged);
+    }
+    result
+}
+
 fn write_private(path: &Path, text: &str) -> io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -3152,6 +3169,93 @@ fn head_of(transaction: &Transaction<'_>, vault: VaultId, file: FileId) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two devices that save the same text send the same bytes, often at the
+    /// same moment. Neither may be refused.
+    #[test]
+    fn the_same_blob_sent_twice_at_once_is_stored_once() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let vault = store.create_vault().unwrap();
+        let bytes = b"the same bytes";
+        let blob = BlobId::of(bytes);
+        store.put_blob(vault, blob, bytes).unwrap();
+        // The moment is short, so there are many: the row goes away again and
+        // again while four devices send.
+        let sending = std::sync::atomic::AtomicUsize::new(4);
+        std::thread::scope(|scope| {
+            let sent: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let refused = (0..1500)
+                            .filter_map(|_| store.put_blob(vault, blob, bytes).err())
+                            .next();
+                        sending.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                        refused
+                    })
+                })
+                .collect();
+            while sending.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                store.database().execute("DELETE FROM blobs", []).unwrap();
+            }
+            for one in sent {
+                assert!(one.join().unwrap().is_none(), "a device was refused");
+            }
+        });
+        store.put_blob(vault, blob, bytes).unwrap();
+        assert_eq!(store.get_blob(vault, blob).unwrap(), bytes);
+    }
+
+    /// The cleanup may take a file away while the same bytes are sent again:
+    /// a row must never stand for a file that is gone.
+    #[test]
+    fn a_blob_sent_during_the_cleanup_keeps_its_file() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let vault = store.create_vault().unwrap();
+        let bytes = b"the same bytes";
+        let blob = BlobId::of(bytes);
+        let path = store.blob_path(vault, blob);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let mut kept = true;
+        let mut stored = 0;
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // What the cleanup does with a blob that nothing names; now and
+                // then slowly enough for an upload to get through.
+                let mut turn = 0;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    let database = store.database();
+                    database
+                        .execute(
+                            "DELETE FROM blobs WHERE vault_id = ?1 AND blob_id = ?2",
+                            params![vault.to_string(), blob.to_string()],
+                        )
+                        .unwrap();
+                    let _ = fs::remove_file(&path);
+                    drop(database);
+                    turn += 1;
+                    std::thread::sleep(Duration::from_micros(if turn % 4 == 0 {
+                        5_000 * turn
+                    } else {
+                        200
+                    }));
+                }
+            });
+            for _ in 0..200 {
+                // Losing the race eight times in a row is an answer, too.
+                stored += u32::from(store.put_blob(vault, blob, bytes).is_ok());
+                let database = store.database();
+                let rows: i64 = database
+                    .query_row("SELECT COUNT(*) FROM blobs", [], |row| row.get(0))
+                    .unwrap();
+                kept &= rows == 0 || path.exists();
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        assert!(kept, "a row without its file");
+        assert!(stored > 0, "no upload got through");
+    }
 
     #[test]
     fn heads_pages_are_indexed_by_sequence() {
