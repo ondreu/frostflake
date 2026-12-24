@@ -335,9 +335,20 @@ try {
   // versions are merged there, and the selected local version has a preview.
   await window.goTo(DAILY);
   await window.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
-  await window.click(await window.css("[aria-label='View options']"));
-  await window.click(await window.find("xpath", "//button[normalize-space()='Version history']"));
-  await window.until("return !!document.querySelector('dialog[aria-label=\"Version history\"] [data-version-source=\"local\"]')");
+  // The note was open, so its path says nothing about the second opening. When
+  // that one ends it takes the focus, and a menu opened before it closes.
+  await window.until("return document.querySelector('.reload-action')?.disabled === false");
+  try {
+    await window.click(await window.css("[aria-label='View options']"));
+    await window.until("return !!document.querySelector('.editor-options[open]')");
+    await window.click(await window.find("xpath", "//button[normalize-space()='Version history']"));
+    await window.until("return !!document.querySelector('dialog[aria-label=\"Version history\"] [data-version-source=\"local\"]')");
+  } catch (error) {
+    throw new Error(`${error.message}; on the screen: ${JSON.stringify(await window.run(`return {
+      menu: !!document.querySelector('.editor-options[open]'), focus: document.activeElement?.outerHTML.slice(0, 200),
+      dialogs: [...document.querySelectorAll('dialog[open]')].map((dialog) => dialog.innerText.slice(0, 200)),
+      status: document.querySelector('p.status')?.textContent }`))}`);
+  }
   const localVersions = await window.run(
     "return document.querySelectorAll('dialog[aria-label=\"Version history\"] [data-version-source=\"local\"]').length");
   assert.ok(localVersions > 0, "local snapshots appear in the shared timeline");
