@@ -17,7 +17,8 @@ const STYLE = `
 html, body { margin: 0; min-height: 100%; background: var(--ff-canvas); color: var(--ff-text); font-family: Inter, system-ui, sans-serif; }
 #boot-shell { --wait: .15s; position: fixed; inset: 0; z-index: 1000; background: var(--ff-canvas); color: var(--ff-text); display: grid; place-items: center; padding: 24px; box-sizing: border-box; transition: opacity 220ms ease; }
 #boot-shell[hidden] { display: none; }
-#boot-shell[data-stage="done"] { opacity: 0; pointer-events: none; }
+#boot-shell[inert], #boot-shell[data-stage="done"] { pointer-events: none; }
+#boot-shell[data-stage="done"] { opacity: 0; }
 /* Another vault or the welcome screen: only a slow one needs the mark. */
 :root[data-ff-again] #boot-shell { --wait: .7s; }
 .ff-boot-card { display: grid; gap: 16px; justify-items: center; text-align: center; max-width: 320px; }
