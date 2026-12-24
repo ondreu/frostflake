@@ -240,7 +240,11 @@ try {
   assert.equal(await thought.inputValue(), "Buy milk\nand bread", "the unsent capture is still there");
   await page.getByRole("button", { name: "Save to Inbox" }).click();
   await thought.waitFor({ state: "detached" });
-  const captured = (await page.evaluate(() => window.pkmSpike.store.list())).filter((path) => /^Inbox\/.*Buy milk/i.test(path));
+  const captured = [];
+  for (const path of await page.evaluate(() => window.pkmSpike.store.list())) {
+    // Named by its time; its words are in it.
+    if (/^Inbox\/\d{12}( \d+)?\.md$/.test(path) && (await bytes(page, path)).includes("title: Buy milk")) captured.push(path);
+  }
   assert.equal(captured.length, 1, `one capture was saved: ${captured}`);
   assert.match((await bytes(page, captured[0])).toString("utf8"), /and bread/);
   assert.equal(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("pkm-capture-draft")).length), 0, "the draft is gone once saved");
