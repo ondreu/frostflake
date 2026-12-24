@@ -134,6 +134,9 @@ impl Vault {
         let mut found = Vec::new();
         let mut visited = Vec::new();
         let mut under_folder = false;
+        self.read_ahead("dates", |_, note| {
+            note.properties();
+        })?;
         visit_notes(
             &self.root,
             "",

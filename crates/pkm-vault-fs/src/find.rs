@@ -122,6 +122,14 @@ impl Finder {
         })
     }
 
+    /// Uses the texts `known` has instead of copies of the same.
+    pub(crate) fn share_texts(&self, known: &[(String, Arc<str>)]) {
+        let mut state = self.lock();
+        for (path, source) in known {
+            state.index.share(path, source);
+        }
+    }
+
     pub(crate) fn forget_vectors(&self) {
         let mut state = self.lock();
         state.read.clear();
@@ -152,12 +160,23 @@ impl State {
             let count = self.waiting.len().min(PIECE);
             let paths: Vec<String> = self.waiting.drain(..count).collect();
             let read = spread(&paths, |path| {
-                vault.load_for_search(path).map(|(source, after)| {
+                // A scan of the vault may have read it already.
+                let known = self
+                    .stamps
+                    .get(path)
+                    .filter(|stamp| **stamp != Stamp::NEVER)
+                    .and_then(|stamp| Some((vault.note_cache.get(path, *stamp)?, *stamp)));
+                let loaded = match known {
+                    Some((note, stamp)) => Ok((Arc::clone(&note.source), stamp)),
+                    None => vault.load_for_search(path),
+                };
+                loaded.map(|(source, after)| {
                     let file = FindIndex::read(FindFile {
                         path,
                         source: Some(&source),
                         modified: written(&after),
-                    });
+                    })
+                    .sharing(Arc::clone(&source));
                     (source, after, file)
                 })
             });
@@ -236,7 +255,7 @@ impl State {
     fn keep(
         &mut self,
         path: &str,
-        loaded: Result<(String, Stamp, ReadFile), VaultError>,
+        loaded: Result<(Arc<str>, Stamp, ReadFile), VaultError>,
     ) -> Result<(), VaultError> {
         // Deleted since it was put on the list.
         let Some(stamp) = self.stamps.get(path).copied() else {
@@ -248,7 +267,7 @@ impl State {
                     // Changed while it was read: the next walk reads it again.
                     self.stamps.insert(path.to_owned(), Stamp::NEVER);
                 }
-                if self.index.source(path) == Some(source.as_str()) {
+                if self.index.source(path) == Some(&*source) {
                     return Ok(());
                 }
                 file
@@ -322,14 +341,14 @@ impl State {
 }
 
 impl Vault {
-    fn load_for_search(&self, path: &str) -> Result<(String, Stamp), VaultError> {
+    fn load_for_search(&self, path: &str) -> Result<(Arc<str>, Stamp), VaultError> {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         let mut directory = self.root.try_clone()?;
         for part in parent.split('/').filter(|part| !part.is_empty()) {
             directory = cap_fs_ext::DirExt::open_dir_nofollow(&directory, part)?;
         }
         let (note, file) = load_note(&directory, name.as_ref())?;
-        Ok((note.source().to_owned(), Stamp::of_file(&file)?))
+        Ok((Arc::from(note.source()), Stamp::of_file(&file)?))
     }
 
     /// Notes, tables, drawings and bases this client may read that match,

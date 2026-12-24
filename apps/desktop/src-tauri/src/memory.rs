@@ -12,11 +12,16 @@ const START: [(&str, &str); 3] = [
     ("MALLOC_TRIM_THRESHOLD_", "131072"),
 ];
 
+/// Pools of this program itself. Reading a large notebook on eight threads
+/// with two pools took twice as long, because the threads waited for each
+/// other; what the pools keep is given back below.
+const POOLS: libc::c_int = 8;
+
 /// Free memory below this is left for the next work.
 const SPARE: usize = 16 * 1024 * 1024;
 
 /// Call it first in the program: no other thread may run yet. The web view's
-/// processes start later and get the same settings from the environment.
+/// processes start later and get theirs from the environment.
 pub fn keep_small() {
     for (name, value) in START {
         if std::env::var_os(name).is_none() {
@@ -26,7 +31,7 @@ pub fn keep_small() {
     }
     // SAFETY: plain calls into the C library, with values it documents.
     unsafe {
-        libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_ARENA_MAX, POOLS);
         libc::mallopt(libc::M_MMAP_THRESHOLD, 131_072);
         libc::mallopt(libc::M_TRIM_THRESHOLD, 131_072);
     }
