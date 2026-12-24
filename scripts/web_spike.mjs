@@ -2676,7 +2676,8 @@ async function scenario(kind, url, workspace) {
     [DAILY, "Research/Café sources.md"]);
   assert.equal(await graphView.locator(".graph-node").count(), 2);
   await graphView.getByRole("button", { name: "Whole vault" }).click();
-  await graphView.getByText("13 notes").waitFor();
+  // The template is not one of them.
+  await graphView.getByText("12 notes", { exact: true }).waitFor();
   await graphView.getByRole("button", { name: "Open 2026-12-05" }).dispatchEvent("click");
   const beside = page.getByRole("region", { name: "Open beside" });
   await beside.getByRole("heading", { name: "2026-12-05", level: 3 }).waitFor();
