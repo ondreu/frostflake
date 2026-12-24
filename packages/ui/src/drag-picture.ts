@@ -9,7 +9,7 @@ import type { DragEvent } from "react";
 export function carryCard(event: DragEvent, card = event.currentTarget as HTMLElement): void {
   const box = card.getBoundingClientRect();
   const copy = card.cloneNode(true) as HTMLElement;
-  for (const node of [copy, ...copy.querySelectorAll("[id]")]) node.removeAttribute("id");
+  for (const node of [copy, ...Array.from(copy.querySelectorAll("[id]"))]) node.removeAttribute("id");
   copy.classList.add("drag-picture");
   copy.setAttribute("aria-hidden", "true");
   copy.inert = true;
