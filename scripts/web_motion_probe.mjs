@@ -137,7 +137,7 @@ for (const still of [false, true]) {
   await track(page, say("the rows under a checked-off capture"), "box", '[data-path="Inbox/Capture 1.md"]',
     () => page.locator('[data-path="Inbox/Capture 3.md"] .inbox-process').click(), { still });
 
-  await page.getByRole("button", { name: "Graph", exact: true }).first().click();
+  await page.getByRole("button", { name: "Flake", exact: true }).first().click();
   await page.getByRole("button", { name: "Whole vault" }).click();
   await page.locator(".graph-node").first().waitFor();
   await page.waitForTimeout(3500);

@@ -1,18 +1,17 @@
 //! The search model's runtime for the browser: the same pinned model and code
 //! as the desktop (`pkm-embed`), as a module of its own that a browser loads
 //! only after its user has asked for search by meaning. It has no imports: no
-//! network, no storage, no clock. The host hands it the model's bytes, which
-//! it checks against their pinned SHA-256 before use.
+//! network, no storage, no clock. The host hands it the model's bytes after
+//! checking them against their pinned SHA-256, which a browser does natively.
 
 use std::cell::RefCell;
 
-use pkm_embed::{EmbedError, Embedder, Role, SNOWFLAKE_ARCTIC_EMBED_XS};
+use pkm_embed::{Embedder, MODEL as SEARCH_MODEL, Role};
 
 /// What a call answered; the same numbers as `apps/web/src/model-worker.ts`.
 pub mod status {
     pub const OK: i32 = 0;
     pub const NOT_OPEN: i32 = 1;
-    pub const WRONG_FILE: i32 = 2;
     pub const FAILED: i32 = 3;
 }
 
@@ -27,12 +26,11 @@ fn set_result(bytes: Vec<u8>) {
 
 /// Opens the model from its two files, in the order of `ModelSpec::files`.
 pub fn open(model: &[u8], tokenizer: &[u8]) -> i32 {
-    match Embedder::from_bytes(&SNOWFLAKE_ARCTIC_EMBED_XS, &[model, tokenizer]) {
+    match Embedder::from_checked(&SEARCH_MODEL, &[model, tokenizer]) {
         Ok(embedder) => {
             MODEL.with(|slot| *slot.borrow_mut() = Some(embedder));
             status::OK
         }
-        Err(EmbedError::Checksum { .. } | EmbedError::Missing(_)) => status::WRONG_FILE,
         Err(_) => status::FAILED,
     }
 }
@@ -144,8 +142,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn altered_model_files_are_refused_and_nothing_embeds_without_a_model() {
-        assert_eq!(open(b"not the model", b"{}"), status::WRONG_FILE);
+    fn files_that_are_no_model_are_refused_and_nothing_embeds_without_one() {
+        assert_eq!(open(b"not the model", b"{}"), status::FAILED);
         assert_eq!(embed("pump", Role::Query), Err(status::NOT_OPEN));
     }
 }

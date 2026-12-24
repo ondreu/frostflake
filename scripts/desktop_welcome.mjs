@@ -113,7 +113,8 @@ async function launch(pick) {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   const wrapper = join(workspace, `pkm-desktop-${Date.now()}`);
   await writeFile(wrapper, `#!/bin/sh\nexport PKM_CONFIG_DIR='${join(workspace, "config")}'\n`
-    + `export PKM_TEST_PICK_FOLDER='${pick}'\nexec '${desktopBinary}'\n`);
+    + `export PKM_TEST_PICK_FOLDER='${pick}'\n`
+    + `export PKM_TEST_MESH_HOST=127.0.0.1 PKM_TEST_MESH_DISCOVERY=off PKM_TEST_PAIR_SEARCH=2\nexec '${desktopBinary}'\n`);
   await chmod(wrapper, 0o755);
   session = (await webdriver("POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
@@ -425,23 +426,29 @@ try {
   assert.match(report, /Poznámka\.md/);
   assert.match(report, /Sub\/Page\.md/);
 
-  // 6. Join enters real sync setup with an empty folder for incoming files.
+  // 6. Joining needs no notebook: the start screen itself asks for a code,
+  // and a search that finds nobody ends with what to do.
   window = await launch(places);
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  // Join is one of the two secondary Welcome tools under the short copy.
-  await window.click(await window.button("Join a synced notebook"));
-  const localName = await window.css("form.welcome-card input:not([type])");
-  await window.clear(localName);
-  await window.type(localName, "Paired notes");
-  await window.click(await window.button("Choose a folder…"));
-  await window.until("return document.querySelector('.welcome-location') !== null");
-  await window.click(await window.button("Create local copy"));
-  await window.until("return document.querySelector('.sync-setup[aria-label=\"Join a synced vault\"]') !== null");
-  assert.deepEqual(await files(join(places, "Paired notes")), {});
+  const placesBefore = await readdir(places);
+  await window.click(await window.css('button.welcome-choice[aria-label="Join a synced notebook"]'));
+  const joinForm = "form[aria-label='Join a synced notebook']";
+  await window.until(`return document.querySelector("${joinForm} input[required]")?.value`);
+  await window.type(await window.css(`${joinForm} .pair-input`), "000000000");
+  await window.click(await window.button("Continue"));
+  await window.until("return document.querySelector('.pair-failure p')?.textContent === 'Your other device was not found.'");
+  assert.ok(await window.run("return document.querySelectorAll('.pair-failure li').length") >= 2, "it says what to do");
+  assert.deepEqual(await readdir(places), placesBefore, "a failed join leaves no folder");
+  await window.click(await window.button("Back"));
+  // The other ways in are under the code; a sync server's needs a folder.
+  await window.click(await window.css('button.welcome-choice[aria-label="Join a synced notebook"]'));
+  await window.run("window.__TAURI_INTERNALS__.invoke('set_default_vault_folder', { folder: arguments[0] })", places);
+  await window.click(await window.button("Restore from recovery kit"));
+  await window.until("return document.querySelector(\"form[aria-label='Restore from recovery kit']\") !== null");
 
   console.log("Desktop welcome checks passed: an object notebook created in the chosen folder (marker, "
     + "writable entry), reopened from Recent vaults after a restart; a non-empty folder refused with nothing written; "

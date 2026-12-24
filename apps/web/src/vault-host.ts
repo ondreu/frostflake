@@ -44,7 +44,9 @@ export function webVaultHost(
       // Seed a new vault from the shared core plan; the host only writes
       // bytes through the store. A store that was already used is refused
       // by the empty check, as on desktop, and the vault is not listed.
-      if (core && options?.intent !== "join") {
+      // An empty notebook for the notes of a sync server.
+      const setup = options && options.intent !== "create" ? options.intent : null;
+      if (core && !setup) {
         const { store } = await openStore(core, vault.store, vault.location);
         if ((await store.list()).length > 0) {
           list.forget(vault.id);
@@ -59,8 +61,8 @@ export function webVaultHost(
           await store.writeIf(file.path, encoder.encode(file.source), null);
         }
       }
-      if (options?.intent !== "join") initializeHearthOnDevice(vault.id, Boolean(core && options?.style !== "folders"));
-      go(`${vaultUrl(vault)}${options?.intent === "join" ? "&setup=join" : ""}`);
+      if (!setup) initializeHearthOnDevice(vault.id, Boolean(core && options?.style !== "folders"));
+      go(`${vaultUrl(vault)}${setup ? `&setup=${setup}` : ""}`);
     },
     ...(core && currentVault ? {
       async copyHearthArtifact(cardId: string, targetId: string, fileName: string) {

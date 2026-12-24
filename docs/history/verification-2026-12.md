@@ -2633,6 +2633,37 @@ Fix: `scripts/draft_restart_wait.mjs` polls the vault file for the complete rest
 ## Combined gate c7 (`claude/gate-c7`, `6af05b88`, December 15, 2026)
 Run 49458193008: check, web, desktop, docker, windows, supply-chain all green. Contents: `iris/fix-editor-1214`, `iris/conflict-resolver`, `iris/draft-restart-flake`, `iris/twotabs-reload`. Draft-restart: `scripts/desktop_window.mjs` waits for the restored bytes (`scripts/draft_restart_wait.mjs`, unit-tested with an injected clock). Two tabs: the web drafts harness accepts `beforeunload`; `scripts/web_drafts_twotabs_loop.sh` 60/60.
 
+## Adding a device, and recovery by words or passphrase (`claude/practical-gates-o7hi1m`, December 24, 2026)
+
+Reproduced on `56d8f64` with the old build, two processes in network namespaces:
+
+| Network | Discovery | Typed address |
+|---|---|---|
+| Plain | works | works |
+| Router that drops broadcasts | nothing | works, 1.4 s |
+| VPN with a kill switch on the desk | nothing | times out after 15 s |
+| VPN with a kill switch on the phone | works | refused at once |
+| Desk asleep | nothing | hangs 60.8 s, then "Resource temporarily unavailable" |
+| Android 17 without the local-network permission (rules of the same effect) | nothing | times out |
+
+A relay at a home address was unreachable behind the kill switch and under the
+Android 17 rules; pairing never used a relay. A stray first connection ended the
+pairing window.
+
+New build, `scripts/pairing_networks.py`, 13 of 13 in 20 s: plain 1.1 s; quiet
+router scanned 1.7 s, typed 3.5 s, a later note 5.2 s; relay only 1.2 s; VPN on
+the desk 1.2 s and on the phone 2.2 s, both by relay; VPN without a relay and a
+sleeping desk "not found" with the reasons (the search is cut to 8 s there, 30 s in the app); a desk that falls asleep
+while confirming after 10.8 s; expired and wrong codes named at once. The relay
+there is a local one; no test uses the project's relay.
+
+After the review of the same day:
+- With relays off or an own relay, no device asks for the project's relay, also after a restart (`the_public_relay_is_asked_only_when_the_user_chose_nothing`, `a_relay_is_adopted_only_when_nothing_was_chosen`, and Off chosen in the real app in `desktop_mesh_two_apps.mjs`).
+- One code gives ten guesses in all, five at each device, also with retries and restarts (`one_code_gives_ten_guesses_in_all_and_trying_again_gives_no_more`).
+- The core makes no box for a passphrase under 16 characters; a failed join removes only the folder it made; the QR code's text is not in what the core sends to the page.
+- `crates/pkm-sync-server/tests/passphrase.rs`: the same passphrase twice on one server, and a database with the tables of the release before.
+- Each of these tests was seen to fail with its fix taken out.
+
 ## Canvas cards (`claude/kind-rubin-ri70ds`, December 24, 2026)
 
 Session container; `scripts/run_heavy.sh` needs a systemd user session, which it
@@ -2673,3 +2704,19 @@ lacks, so heavy jobs ran directly with the same limits.
 - **Not verified.** A real Android phone; WebKitGTK with a real graphics card;
   `page_card` against real sites from the desktop app (the container lets the
   app reach none), only its rules in unit tests.
+
+## Marks in the same file, and links to a PDF's annotations (December 24, 2026, `claude/trusting-dirac-qay6f3`)
+
+Run in a session container on synthetic vaults, Chromium only.
+
+- **Browser.** `web_annotate_probe.mjs`: pictures, PDFs, tabs, copies, links,
+  phone and large files, on OPFS; pictures and PDFs on IndexedDB as well. Also
+  the attachment, embed, embed look, canvas card, safety net and object shell checks.
+- **Found and fixed.** A PDF was written over also when its original could not
+  be stored, or where no history is kept; originals were pruned after 90 days
+  and lost by a rename; an empty file left by an interrupted store counted as a
+  stored version.
+- **Rust.** `pkm-vault-fs`: an original that cannot be stored is not written
+  over; it comes back byte for byte after edits, pruning and a rename.
+- **Not verified.** The desktop window and Android by hand; other PDF programs
+  renumbering objects, only in a unit test.

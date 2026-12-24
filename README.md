@@ -55,8 +55,9 @@ disk. No account, no subscription, no lock-in.
   captures that you sort later by your own rules.
 - **Spreadsheets.** Tables with formulas, filters and Excel export.
 - **Canvas and drawings.** Lay notes out on an endless board, or sketch by hand.
-- **Pictures and PDFs.** Draw, highlight, write and blur. The original of a
-  picture is never changed.
+- **Pictures and PDFs.** Draw, highlight, write and blur, in the same file. The
+  original is kept in its version history, and a mark in a PDF can be linked
+  from any note.
 - **Search.** One search over names, text, tags and properties. Search by
   meaning runs on your own device.
 - **Hearth.** A home page made of cards, which you or an AI can build.
@@ -88,8 +89,9 @@ itself. The
 
 ## Sync and security
 
-- **Between your devices**, directly on the same network, or through your own
-  relay.
+- **Between your devices**, directly on the same network or through a relay.
+  Scan a QR code or type a short code, confirm on both, done. A new device can
+  join from the start screen, without a notebook of its own.
 - **Through your own server**, with a small container: see
   [self-hosting](docs/self-hosting.md).
 

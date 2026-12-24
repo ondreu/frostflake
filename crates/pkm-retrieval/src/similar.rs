@@ -11,8 +11,10 @@
 //! That is the similarity available on every host without an embedding
 //! index: the dense fusion in native search is a query-to-passage z-score
 //! (unbounded, and it would embed the whole vault for one graph call),
-//! while the web host has no index at all. A dense note-to-note score can
-//! replace the vectors here later behind the same pair selection.
+//! while the web host has no index at all.
+//!
+//! Where a model reads the notes, [`NearNotes`] compares what they mean
+//! instead: two texts that share no word can still say the same.
 
 use std::collections::HashMap;
 
@@ -226,24 +228,171 @@ pub fn similar_pairs(notes: &[SimilarNote], options: &SimilarOptions) -> Vec<Sim
             .then_with(|| ordered[a.1].path.cmp(&ordered[b.1].path))
             .then_with(|| ordered[a.2].path.cmp(&ordered[b.2].path))
     });
-    let mut neighbours: Vec<usize> = vec![0; ordered.len()];
+    let found = candidates
+        .into_iter()
+        .map(|(score, i, j)| (score, ordered[i].path.as_str(), ordered[j].path.as_str()));
+    choose(found, per_note, max_pairs)
+}
+
+/// The pairs that fit the bounds, from candidates in order, best first.
+fn choose<'a>(
+    candidates: impl IntoIterator<Item = (f64, &'a str, &'a str)>,
+    per_note: usize,
+    max_pairs: usize,
+) -> Vec<SimilarPair> {
+    let mut neighbours: HashMap<&str, usize> = HashMap::new();
     let mut pairs: Vec<SimilarPair> = Vec::new();
-    for (score, i, j) in candidates {
+    for (score, a, b) in candidates {
         if pairs.len() >= max_pairs {
             break;
         }
-        if neighbours[i] >= per_note || neighbours[j] >= per_note {
+        let of = |path| neighbours.get(path).copied().unwrap_or(0);
+        if of(a) >= per_note || of(b) >= per_note {
             continue;
         }
-        neighbours[i] += 1;
-        neighbours[j] += 1;
+        *neighbours.entry(a).or_default() += 1;
+        *neighbours.entry(b).or_default() += 1;
         pairs.push(SimilarPair {
-            a: ordered[i].path.clone(),
-            b: ordered[j].path.clone(),
+            a: a.to_owned(),
+            b: b.to_owned(),
             score,
         });
     }
     pairs
+}
+
+/// How many of its nearest notes each note keeps.
+const KEPT: usize = 32;
+
+struct NearNote {
+    /// The direction of all its passages together, of length one.
+    vector: Vec<f32>,
+    /// The nearest other notes with their cosine, best first.
+    near: Vec<(f32, String)>,
+}
+
+/// Which notes mean much the same, from the vectors a model gave for their
+/// passages. A note is compared with the others when it is read, so the
+/// answer is there when it is asked for and a changed note costs one pass.
+#[derive(Default)]
+pub struct NearNotes {
+    notes: HashMap<String, NearNote>,
+}
+
+/// Puts `path` in its place among the nearest, if it is near enough.
+fn keep(near: &mut Vec<(f32, String)>, score: f32, path: &str) {
+    if near.len() == KEPT && near.last().is_some_and(|(last, _)| score <= *last) {
+        return;
+    }
+    let at = near.partition_point(|(other, _)| *other >= score);
+    near.insert(at, (score, path.to_owned()));
+    near.truncate(KEPT);
+}
+
+impl NearNotes {
+    /// Takes the vectors of a note's passages; `floor` is the cosine below
+    /// which two notes have nothing to do with each other.
+    pub fn set<'a>(
+        &mut self,
+        path: &str,
+        passages: impl IntoIterator<Item = &'a [f32]>,
+        floor: f32,
+    ) {
+        self.remove(path);
+        let mut vector: Vec<f32> = Vec::new();
+        for passage in passages {
+            if vector.is_empty() {
+                vector = passage.to_vec();
+            } else {
+                vector.iter_mut().zip(passage).for_each(|(a, b)| *a += b);
+            }
+        }
+        let norm = vector.iter().map(|value| value * value).sum::<f32>().sqrt();
+        if norm <= f32::EPSILON {
+            return;
+        }
+        vector.iter_mut().for_each(|value| *value /= norm);
+        let mut near = Vec::new();
+        for (other, note) in &mut self.notes {
+            let score = dot(&vector, &note.vector);
+            if score >= floor {
+                keep(&mut near, score, other);
+                keep(&mut note.near, score, path);
+            }
+        }
+        self.notes
+            .insert(path.to_owned(), NearNote { vector, near });
+    }
+
+    pub fn remove(&mut self, path: &str) {
+        if self.notes.remove(path).is_none() {
+            return;
+        }
+        for note in self.notes.values_mut() {
+            note.near.retain(|(_, other)| other != path);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.notes.clear();
+    }
+
+    /// The most similar pairs of the notes `can_read` allows, within the same
+    /// bounds and order as [`similar_pairs`]. `floor` becomes the lowest score.
+    pub fn pairs(
+        &self,
+        options: &SimilarOptions,
+        floor: f32,
+        can_read: impl Fn(&str) -> bool,
+    ) -> Vec<SimilarPair> {
+        let (per_note, max_pairs) = options.bounded();
+        let mut found: HashMap<(&str, &str), f64> = HashMap::new();
+        for (path, note) in &self.notes {
+            if !can_read(path) {
+                continue;
+            }
+            for (score, other) in &note.near {
+                if can_read(other) {
+                    let pair = if path < other {
+                        (path.as_str(), other.as_str())
+                    } else {
+                        (other.as_str(), path.as_str())
+                    };
+                    found.insert(pair, shown(*score, floor));
+                }
+            }
+        }
+        let mut candidates: Vec<(f64, &str, &str)> = found
+            .into_iter()
+            .map(|((a, b), score)| (score, a, b))
+            .collect();
+        candidates.sort_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| (a.1, a.2).cmp(&(b.1, b.2)))
+        });
+        choose(candidates, per_note, max_pairs)
+    }
+}
+
+/// Models differ in how close unrelated texts are, the graph does not know
+/// that: `floor..=1` becomes [`MIN_SIMILARITY`]`..=1`.
+fn shown(score: f32, floor: f32) -> f64 {
+    let part = f64::from((score - floor) / (1.0 - floor).max(f32::EPSILON)).clamp(0.0, 1.0);
+    round6(MIN_SIMILARITY + part * (1.0 - MIN_SIMILARITY))
+}
+
+/// Eight sums side by side, which the compiler turns into vector code.
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let mut sums = [0.0_f32; 8];
+    let (left, left_rest) = a.as_chunks::<8>();
+    let (right, right_rest) = b.as_chunks::<8>();
+    let rest: f32 = left_rest.iter().zip(right_rest).map(|(a, b)| a * b).sum();
+    for (a, b) in left.iter().zip(right) {
+        for at in 0..8 {
+            sums[at] += a[at] * b[at];
+        }
+    }
+    sums.iter().sum::<f32>() + rest
 }
 
 /// The request [`similar_pairs_json`] reads.
@@ -285,6 +434,28 @@ mod tests {
     }
 
     #[test]
+    fn notes_near_in_meaning_pair_up_and_follow_every_change() {
+        let mut near = NearNotes::default();
+        let all = |near: &NearNotes| {
+            near.pairs(&SimilarOptions::default(), 0.5, |_| true)
+                .into_iter()
+                .map(|pair| format!("{}-{} {:.2}", pair.a, pair.b, pair.score))
+                .collect::<Vec<_>>()
+        };
+        near.set("Tide", [&[1.0, 0.0][..], &[0.8, 0.6]], 0.5);
+        near.set("Moon", [&[1.0, 0.0][..]], 0.5);
+        near.set("Tax", [&[0.0, 1.0][..]], 0.5);
+        near.set("Empty", [], 0.5);
+        assert_eq!(all(&near), ["Moon-Tide 0.93"]);
+        near.set("Moon", [&[0.0, 1.0][..]], 0.5);
+        assert_eq!(all(&near), ["Moon-Tax 1.00"]);
+        let shut = near.pairs(&SimilarOptions::default(), 0.5, |path| path != "Tax");
+        assert!(shut.is_empty(), "a client learns only of notes it may read");
+        near.remove("Tax");
+        assert!(all(&near).is_empty());
+    }
+
+    #[test]
     fn bounds_are_clamped() {
         assert_eq!(
             SimilarOptions {
@@ -303,6 +474,28 @@ mod tests {
             (MAX_PER_NOTE, MAX_PAIRS)
         );
         assert_eq!(pair("A.md", "B.md", 1.0).score, 1.0);
+    }
+
+    #[test]
+    #[ignore = "timing measurement, run explicitly"]
+    fn ten_thousand_notes_in_meaning() {
+        let mut near = NearNotes::default();
+        let vector = |seed: usize| -> Vec<f32> {
+            (0..384)
+                .map(|at| (((seed / 10 * 7919 + at * 104_729 + seed) % 997) as f32 - 498.0) / 498.0)
+                .collect()
+        };
+        let start = std::time::Instant::now();
+        for note in 0..10_000 {
+            near.set(&format!("Note {note}.md"), [vector(note).as_slice()], 0.45);
+        }
+        eprintln!("10000 notes compared in {:?}", start.elapsed());
+        let start = std::time::Instant::now();
+        near.set("Note 5.md", [vector(7).as_slice()], 0.45);
+        eprintln!("one change in {:?}", start.elapsed());
+        let start = std::time::Instant::now();
+        let pairs = near.pairs(&SimilarOptions::default(), 0.45, |_| true);
+        eprintln!("{} pairs in {:?}", pairs.len(), start.elapsed());
     }
 
     /// 1,000-note synthetic vault timing; run with `--ignored`.

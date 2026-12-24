@@ -347,11 +347,7 @@ async function main() {
   }
   await fill(`${RESTORE_FORM} label:nth-of-type(1) input`, "Android B", "device name");
   await fill(`${RESTORE_FORM} label:nth-of-type(2) input`, server, "server address");
-  // The setup code field: restoring must not need a fresh code. Fill the
-  // (already consumed) original code to prove the flow does not depend on
-  // a new one; the server-side fix ignores it on restore.
-  await fill(`${RESTORE_FORM} label:nth-of-type(3) input`, setupCode, "setup code");
-  await fill(`${RESTORE_FORM} textarea`, words.join(" "), "recovery words");
+  // Only the passphrase: neither the words nor a new setup code.
 
   // Wrong passphrase first: refused in words, restore form stays.
   // The shell snapshots B's vault tree before this submit (b-before) and

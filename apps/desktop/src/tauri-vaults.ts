@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { phoneJoin, tauriJoin } from "./tauri-sync-setup";
 import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-history";
 import type { AtRestStatus } from "../../../packages/ui/src/at-rest";
 import { setImportHost, type ImportHost } from "../../../packages/ui/src/import-host";
@@ -42,13 +43,14 @@ async function showWelcome(): Promise<void> {
 
 /** Vaults on the desktop: folders, the system's picker, `vaults.json` in app config. */
 export const tauriVaults: VaultHost = {
+  joining: tauriJoin,
   listVaults: () => invoke<KnownVault[]>("known_vaults"),
   pickFolder: (title) => invoke<string | null>("pick_folder", { title }),
   defaultFolder: defaultVaultFolder,
   setDefaultFolder: setDefaultVaultFolder,
   async createVault(folder, name, options) {
-    const vault = await invoke<VaultInfo>("create_vault", { folder, name, guide: options?.guide === true, folders: options?.style === "folders", joining: options?.intent === "join" });
-    if (options?.intent !== "join") initializeHearthOnDevice(vault.id ?? vault.path, options?.style !== "folders");
+    const vault = await invoke<VaultInfo>("create_vault", { folder, name, guide: options?.guide === true, folders: options?.style === "folders", joining: options !== undefined && options.intent !== "create" });
+    if (!options || options.intent === "create") initializeHearthOnDevice(vault.id ?? vault.path, options?.style !== "folders");
   },
   copyHearthArtifact: (cardId, targetId, fileName) =>
     invoke<void>("hearth_export_to_vault", { cardId, targetId, fileName }),
@@ -72,6 +74,7 @@ export const tauriVaults: VaultHost = {
  * because the user cannot reach it any other way.
  */
 export const mobileVaults: VaultHost = {
+  joining: phoneJoin,
   listVaults: tauriVaults.listVaults,
   createVault: tauriVaults.createVault,
   copyHearthArtifact: tauriVaults.copyHearthArtifact,

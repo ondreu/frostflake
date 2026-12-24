@@ -1,5 +1,5 @@
 import { AppContextMenu } from "./context-menu";
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { dateTime } from "./date-format.ts";
 import { errorMessage } from "./host";
 import { Icon, type IconName } from "./icons";
@@ -7,6 +7,7 @@ import { t } from "./i18n";
 import { WELCOME_COPY } from "./welcome-copy.ts";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
+import type { JoinHost } from "./pairing";
 import { ChoiceCards, type ChoiceCard } from "./choice-cards";
 import { useSettings } from "./settings";
 import hexafold from "../../../assets/brand/frostflake.svg?raw";
@@ -30,7 +31,12 @@ export type KnownVault = {
   location: string;
 };
 
-export type VaultIntent = "create" | "join";
+// Loaded when it is needed: the start screen itself stays small.
+const JoinDevice = lazy(() => import("./pairing").then((module) => ({ default: module.JoinDevice })));
+const JoinOtherWays = lazy(() => import("./pairing").then((module) => ({ default: module.JoinOtherWays })));
+
+/** What happens next in the notebook: nothing, or Settings → Sync with a sync server's join link or a recovery kit. */
+export type VaultIntent = "create" | "server-join" | "restore";
 /** What a new notebook is: typed objects, or an empty folder the person arranges. */
 export type NotebookStyle = "objects" | "folders";
 
@@ -70,6 +76,8 @@ export interface VaultHost {
   forgetDeletes?: boolean;
   /** Why this host cannot open a local folder, in words; null when it can. */
   folderUnavailableReason?(): string;
+  /** Joins a notebook on another device; missing where devices cannot reach each other (the browser). */
+  joining?: JoinHost;
   /** Joins a parent folder and a name the way the platform does. */
   join(parent: string, name: string): string;
   /** Optional host progress for a slow create; web shows it in the boot shell. */
@@ -119,12 +127,11 @@ const NOTEBOOK_STYLES: ChoiceCard<NotebookStyle>[] = [
   { value: "folders", icon: "folder", label: WELCOME_COPY.ownWay, detail: WELCOME_COPY.ownWayDescription },
 ];
 
-function CreateVault({ host, intent, guide, onCancel, onDone }: {
-  host: VaultHost; intent: VaultIntent; onCancel: () => void; onDone: () => void;
+function CreateVault({ host, guide, onCancel, onDone }: {
+  host: VaultHost; onCancel: () => void; onDone: () => void;
   /** The Guide could not be made by itself: where it goes and what it is called are asked, with the reason. */
   guide?: { problem: string };
 }) {
-  const joining = intent === "join";
   const [parent, setParent] = useState<string | null>(null);
   const [defaultFolder, setDefaultFolder] = useState<string | null>(null);
   const [name, setName] = useState(guide ? WELCOME_COPY.guide : t("welcome.defaultName", "Notes"));
@@ -160,7 +167,7 @@ function CreateVault({ host, intent, guide, onCancel, onDone }: {
     setMessage("");
     host.onProgress?.("creating");
     try {
-      await host.createVault(folder, name.trim(), guide ? { intent, style: "objects", guide: true } : { intent, style });
+      await host.createVault(folder, name.trim(), guide ? { intent: "create", style: "objects", guide: true } : { intent: "create", style });
       onDone();
     } catch (error) {
       host.onProgress?.("error");
@@ -174,7 +181,7 @@ function CreateVault({ host, intent, guide, onCancel, onDone }: {
       <button type="button" className="ghost welcome-back" onClick={onCancel} disabled={working}>
         <Icon name="chevron" />{t("common.back", "Back")}
       </button>
-      <h2 id="create-heading">{joining ? joinLabel : guide ? WELCOME_COPY.guide : createLabel}</h2>
+      <h2 id="create-heading">{guide ? WELCOME_COPY.guide : createLabel}</h2>
       <label>
         {t("welcome.vaultName", "Name")}
         <input value={name} autoFocus onChange={(event) => setName(event.target.value)} required />
@@ -189,12 +196,12 @@ function CreateVault({ host, intent, guide, onCancel, onDone }: {
           {defaultFolder && !folder && <output className="welcome-default">{defaultFolder}</output>}
         </div>
       ) : null}
-      {!joining && !guide && <ChoiceCards legend={t("welcome.style", "How do you want to keep your notes?")} name="notebook-style"
+      {!guide && <ChoiceCards legend={t("welcome.style", "How do you want to keep your notes?")} name="notebook-style"
         value={style} onChange={setStyle} disabled={working} options={NOTEBOOK_STYLES} />}
       {message && <p role="alert">{message}</p>}
       <div className="welcome-actions">
         <button type="submit" className="primary" disabled={!folder || working}>
-          {joining ? t("welcome.createLocalCopy", "Create local copy") : guide ? t("welcome.createGuide", "Create the guide") : t("welcome.createSubmit", "Create notebook")}
+          {guide ? t("welcome.createGuide", "Create the guide") : t("welcome.createSubmit", "Create notebook")}
         </button>
       </div>
     </form>
@@ -223,7 +230,7 @@ const snow = Array.from({ length: 48 }, (_, index) => ({
 export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent?: VaultIntent) => void }) {
   const { settings, update } = useSettings();
   const [vaults, setVaults] = useState<KnownVault[] | null>(null);
-  const [intent, setIntent] = useState<VaultIntent | null>(null);
+  const [step, setStep] = useState<"create" | "join" | null>(null);
   const [importing, setImporting] = useState(false);
   /** Why the Guide could not be made without asking. */
   const [guideAsks, setGuideAsks] = useState<{ problem: string } | null>(null);
@@ -273,6 +280,41 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
     }
   }
 
+  function back() {
+    setStep(null);
+    setGuideAsks(null);
+    setMessage("");
+    requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
+  }
+
+  /** An empty notebook for notes that come from a sync server: its name and place are not worth a question. */
+  async function openEmpty(intent: VaultIntent) {
+    setWorking(true);
+    setMessage("");
+    try {
+      const folder = host.pickFolder ? await host.defaultFolder?.() ?? null : "";
+      if (folder === null) throw new Error(t("welcome.noPlace", "Create a notebook first, then join from Settings → Sync."));
+      const taken = new Set(vaults?.map((vault) => vault.name));
+      for (let number = 1; ; number++) {
+        const name = number === 1 ? t("welcome.defaultName", "Notes") : `${t("welcome.defaultName", "Notes")} ${number}`;
+        if (taken.has(name)) continue;
+        host.onProgress?.("creating");
+        try {
+          await host.createVault(folder ? host.join(folder, name) : name, name, { intent });
+          break;
+        } catch (error) {
+          // The folder is there with something else in it.
+          if (number >= 20) throw error;
+        }
+      }
+      onOpened(intent);
+    } catch (error) {
+      host.onProgress?.("error");
+      setMessage(errorMessage(error));
+      setWorking(false);
+    }
+  }
+
   async function openOther() {
     try {
       const picked = host.openExternalFolder
@@ -317,11 +359,12 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
         {importing ? <ImportWizard host={getImportHost()} onClose={() => {
           setImporting(false);
           requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
-        }} onDone={() => onOpened()} /> : intent || guideAsks ? <CreateVault host={host} intent={intent ?? "create"} guide={guideAsks ?? undefined} onCancel={() => {
-          setIntent(null);
-          setGuideAsks(null);
-          requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
-        }} onDone={() => onOpened(intent ?? "create")} /> : <div className="welcome-home">
+        }} onDone={() => onOpened()} /> : step === "join" && host.joining ? <div className="welcome-card">
+          <Suspense fallback={null}><JoinDevice host={host.joining} here={false} onJoined={() => onOpened()} onBack={back}>
+            <JoinOtherWays disabled={working} onServer={() => void openEmpty("server-join")} onRestore={() => void openEmpty("restore")} />
+          </JoinDevice></Suspense>
+          {message && <p role="alert">{message}</p>}
+        </div> : step || guideAsks ? <CreateVault host={host} guide={guideAsks ?? undefined} onCancel={back} onDone={() => onOpened("create")} /> : <div className="welcome-home">
           {/* Coming back is what this screen is for most of the time, so it stands first. */}
           {!!vaults?.length && <section aria-label={t("welcome.vaults", "Vaults")} className="quiet-recent">
             <h2>{t("welcome.yourNotebooks", "Your notebooks")}</h2>
@@ -358,7 +401,9 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
           {message && <p role="alert" className="notice">{message}</p>}
           <div className="welcome-choices">
             <WelcomeChoice icon="plus" label={createLabel} description={WELCOME_COPY.newNotebookDescription}
-              primary={!vaults?.length} disabled={working} onClick={() => setIntent("create")} />
+              primary={!vaults?.length} disabled={working} onClick={() => setStep("create")} />
+            <WelcomeChoice icon="devices" label={joinLabel} description={WELCOME_COPY.joinDescription}
+              disabled={working || vaults === null} onClick={() => { if (host.joining) setStep("join"); else void openEmpty("server-join"); }} />
             <WelcomeChoice icon="folder" label={host.openExternalFolder || host.pickFolder ? WELCOME_COPY.openFolder : t("welcome.externalPlanned", "Open a folder · Planned")}
               description={host.openExternalFolder || host.pickFolder ? WELCOME_COPY.openDescription
                 : t("welcome.folderUnavailable", host.folderUnavailableReason?.() ?? "Local folders are unavailable in this app")}
@@ -367,7 +412,6 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
               disabled={working || vaults === null} onClick={() => void openGuide()} />
           </div>
           <div className="welcome-tools">
-            <button type="button" className="ghost" disabled={working} onClick={() => setIntent("join")}>{joinLabel}</button>
             <button type="button" className="ghost" disabled={working} onClick={() => setImporting(true)}>{t("welcome.import", "Import notes…")}</button>
           </div>
         </div>}

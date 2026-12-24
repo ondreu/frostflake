@@ -191,7 +191,9 @@ up; add devices from the app` on stderr, and exits with 1.
 
 In the apps, Settings → Sync offers the same first-device setup: enter the
 server address, this code, and a device name, and the app claims the server
-(recovery kit, then done). The `curl` request above remains the manual path
+(recovery kit, then done). A recovery passphrase set there opens the vault
+without the 24 words; the server stores the words sealed with it, so choose a long
+one ([crypto.md](crypto.md) 4.12). The `curl` request above remains the manual path
 for headless or scripted setup.
 
 ## 4. HTTPS
@@ -526,7 +528,9 @@ or file and device names.
 
 Without a server of your own, Settings → Sync → Outside your home network →
 Frostflake relay uses the project's relay at `relay.frostflake.dev`. It is off
-until you turn it on, on each device. It is the same program with
+until you turn it on. One exception: while you have chosen nothing there,
+adding a device also tries it, and if the two devices could meet only there,
+both keep it on. With Off or an own relay it is never used. The app says so on both screens, and you can turn it off. It is the same program with
 `serve-open`: no token, at most 200 connections, 32 from one address, and
 1 MB a second for each. It keeps who is connected in memory only. When slow
 receivers fill 96 MB, it disconnects every device and takes them back once the

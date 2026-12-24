@@ -6,11 +6,11 @@
 // was found by words or by meaning. The model is offered once with its size,
 // its download shows progress and can be stopped, a wrong file is refused, and
 // nothing is fetched before the click. With --model (a folder with the pinned
-// onnx/model_quantized.onnx and tokenizer.json) the real model is downloaded from a local
+// onnx/model.onnx and tokenizer.json) the real model is downloaded from a local
 // stand-in, reads the notes, answers, and is removed in Settings.
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, extname, join, resolve } from "node:path";
@@ -25,9 +25,10 @@ const playwright = createRequire(new URL("../apps/web/package.json", import.meta
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, "http://localhost").pathname;
-  const file = resolve(dist, `.${path === "/" ? "/index.html" : path}`);
+  const base = values.model && path.startsWith("/the-model/") ? resolve(values.model) : dist;
+  const file = resolve(base, `.${path === "/" ? "/index.html" : base === dist ? path : path.slice("/the-model".length)}`);
   const info = await stat(file).catch(() => null);
-  if (!file.startsWith(`${dist}/`) || !info?.isFile()) { response.writeHead(404).end(); return; }
+  if (!file.startsWith(`${base}/`) || !info?.isFile()) { response.writeHead(404).end(); return; }
   response.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" });
   createReadStream(file).pipe(response);
 });
@@ -159,6 +160,7 @@ try {
   assert.match(words, /\d+ MB/);
   assert.match(words, /huggingface\.co/);
   assert.match(words, /never leave this device/);
+  assert.match(words, /Needs up to 700 MB of memory/, "its memory is said before the download");
   await shot(page, "desktop-deep-start");
   for (const query of queries) {
     await deepField.fill(query);
@@ -213,12 +215,10 @@ try {
 
   // The download: stopped by the user, cut off, and with a wrong file. None of them is kept.
   let mode = "slow";
-  const files = values.model ? { onnx: await readFile(join(values.model, "onnx/model_quantized.onnx")), json: await readFile(join(values.model, "tokenizer.json")) } : null;
   await context.route(hub, async (route) => {
     if (mode === "slow") return;
     if (mode === "cut") return route.abort("connectionreset");
-    if (mode === "wrong" || !files) return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, body: "not the model" });
-    return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, body: route.request().url().endsWith("json") ? files.json : files.onnx });
+    return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, body: "not the model" });
   });
   const get = offer.getByRole("button", { name: /^Download/ });
   await get.click();
@@ -226,20 +226,24 @@ try {
   await deep.getByRole("progressbar").waitFor();
   await deep.getByRole("button", { name: "Cancel" }).click();
   await get.waitFor();
-  assert.equal(await offer.getByRole("alert").count(), 0, "stopping is no error");
+  assert.deepEqual(await offer.getByRole("alert").allTextContents(), [], "stopping is no error");
   mode = "cut";
   await get.click();
   await offer.getByText("The download stopped.").waitFor();
   mode = "wrong";
   await get.click();
   await offer.getByText("not the expected one").waitFor();
-  assert.equal(await page.evaluate(() => caches.has("frostflake-search-model-v1")), false, "a file that fails its check is not kept");
+  assert.equal(await page.evaluate(() => caches.has("frostflake-search-model-v2")), false, "a file that fails its check is not kept");
   await deep.getByRole("button", { name: "Words", exact: true }).click();
   assert.ok((await listed(deep.locator(".deep-hit"))).length > 0, "search by words goes on");
-  for (const address of outside) assert.match(address, /^https:\/\/huggingface\.co\/Snowflake\/snowflake-arctic-embed-xs\/resolve\//, "only the model is fetched");
+  for (const address of outside) assert.match(address, /^https:\/\/huggingface\.co\/hotchpotch\/bekko-embedding-v1-a8m\/resolve\//, "only the model is fetched");
 
-  if (files) {
-    mode = "right";
+  if (values.model) {
+    // Too big for route.fulfill: the page gets them from this server instead.
+    await page.evaluate(() => {
+      const real = window.fetch.bind(window);
+      window.fetch = (url, init) => real(String(url).replace(/^https:\/\/huggingface\.co\/.*\/resolve\/[0-9a-f]+\//, "/the-model/"), init);
+    });
     await deep.getByRole("button", { name: "Words and meaning" }).click();
     await deepField.fill("");
     await deep.getByRole("button", { name: "Meaning", exact: true }).click();
@@ -274,7 +278,7 @@ try {
     await settings.getByRole("button", { name: "Remove…" }).click();
     await settings.getByRole("button", { name: "Remove the model" }).click();
     await settings.getByRole("button", { name: /^Download/ }).waitFor();
-    assert.equal(await page.evaluate(() => caches.has("frostflake-search-model-v1")), false);
+    assert.equal(await page.evaluate(() => caches.has("frostflake-search-model-v2")), false);
     assert.equal(await page.evaluate(async () => (await indexedDB.databases?.() ?? []).some(({ name }) => name === "frostflake-search-vectors")), false, "what it computed is gone too");
     await page.keyboard.press("Escape");
   }

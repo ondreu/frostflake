@@ -67,13 +67,17 @@ def pair(bin_dir, root):
          "--allow-write", "--yes"], stdout=subprocess.PIPE, text=True)
     code = None
     for line in host.stdout:
-        found = re.search(r"\b\d{3} ?\d{3}\b", line.replace(address, ""))
+        found = re.fullmatch(r"pairing code: (\S+)", line.strip())
         if found:
-            code = found.group().replace(" ", "")
+            code = found.group(1)
             break
     assert code, "pair printed no code"
-    run(mesh, "join", "--state", root / "b.state", "--vault", root / "b", "--peer", address,
-        "--code", code, "--name", "Laptop", "--allow-write")
+    # The code goes in on standard input, so that it is in no process list.
+    joined = subprocess.run(
+        [mesh, "join", "--state", root / "b.state", "--vault", root / "b", "--peer", address,
+         "--name", "Laptop", "--allow-write", "--yes"], input=f"{code}\n", text=True,
+        capture_output=True, timeout=60)
+    assert joined.returncode == 0, joined.stderr
     host.communicate(timeout=60)
 
 

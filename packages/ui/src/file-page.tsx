@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import "./file-page.css";
 import { isRemoteSource } from "./attachment-paths";
 import type { FileTools } from "./file-opening";
@@ -14,6 +14,8 @@ import { t } from "./i18n";
 // wheel and two fingers, and strokes of a mouse, a pen or a finger. The tools
 // lie as the page's own width allows, not the window's.
 
+const FileVersions = lazy(() => import("./file-versions"));
+
 export type FilePageProps = { file: OpenFile; canWrite: boolean; tools: FileTools };
 
 export type Tool<T extends string> = { id: T; label: string; icon: IconName };
@@ -23,6 +25,7 @@ export type Notice = { text: string; alert?: boolean; actions?: { label: string;
 export function FileFrame<T extends string>(props: {
   file: OpenFile;
   tools: FileTools;
+  canWrite: boolean;
   title: string;
   /** Its tools are shown. */
   annotating: boolean;
@@ -47,9 +50,13 @@ export function FileFrame<T extends string>(props: {
   menu: PopItem[];
   children: ReactNode;
 }) {
-  const { title, annotating, onAnnotate, savable, busy, history, zoom, onSave, file, tools, toolList, tool, onTool, choices, notices, detail, onStep, menu, children } = props;
+  const { title, annotating, onAnnotate, savable, busy, history, zoom, onSave, file, tools, canWrite, toolList, tool, onTool, choices, notices, detail, onStep, menu, children } = props;
   const page = useRef<HTMLDivElement>(null);
   const [menuAt, setMenuAt] = useState<MenuPoint | null>(null);
+  const [versions, setVersions] = useState(false);
+  const { host } = tools;
+  const items: PopItem[] = host.attachmentVersions && host.readAttachmentVersion && !isRemoteSource(file.state.path)
+    ? [{ id: "versions", icon: "history", label: t("versions.open", "Version history"), run: () => setVersions(true) }, "-", ...menu] : menu;
   function onKey(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "target" | "preventDefault" | "stopPropagation">) {
     if (event.altKey || (event.target as Element).closest?.("textarea, input")) return;
     const command = event.ctrlKey || event.metaKey;
@@ -104,7 +111,8 @@ export function FileFrame<T extends string>(props: {
       <button type="button" className="annotate-button" data-annotate="more" aria-haspopup="menu" aria-expanded={menuAt !== null}
         aria-label={t("embed.more", "More for {name}", { name: title })} title={t("embed.moreShort", "More")}
         onClick={(event) => setMenuAt(event.currentTarget.getBoundingClientRect())}><Icon name="dots" /></button>
-      {menuAt && <PopMenu at={menuAt} items={menu} label={title} onClose={() => setMenuAt(null)} />}
+      {menuAt && <PopMenu at={menuAt} items={items} label={title} onClose={() => setMenuAt(null)} />}
+      {versions && <Suspense><FileVersions file={file} tools={tools} canWrite={canWrite} onClose={() => setVersions(false)} /></Suspense>}
     </header>
     <div className="annotate-body">
       <div className="annotate-notices">

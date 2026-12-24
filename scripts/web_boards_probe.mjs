@@ -451,8 +451,8 @@ const notesOnScreen = (page) => page.evaluate(() => {
     .filter(({ x, y }) => x > stage.x + 30 && x < stage.right - 30 && y > stage.y + 30 && y < stage.bottom - 60);
 });
 async function openGraph(page, phone) {
-  if (phone) await openScreen(page, "Graph");
-  else await page.getByRole("button", { name: "Graph", exact: true }).first().click();
+  if (phone) await openScreen(page, "Flake");
+  else await page.getByRole("button", { name: "Flake", exact: true }).first().click();
   await page.locator(".graph-node[cx]").first().waitFor({ timeout: 20000 });
   const vault = page.getByRole("button", { name: "Whole vault" });
   if (await vault.getAttribute("aria-pressed") !== "true") await vault.click();
@@ -503,7 +503,7 @@ async function graphDesktop(dark) {
     });
     await check("switches for links, similar notes, and similar but not linked", async () => {
       await page.getByRole("button", { name: "Customize" }).click();
-      const panel = page.getByRole("region", { name: "Customize graph" });
+      const panel = page.getByRole("region", { name: "Customize Flake" });
       await panel.getByRole("checkbox", { name: "Links between notes" }).waitFor({ timeout: 3000 });
       const label = () => page.locator("svg.graph-hits").getAttribute("aria-label");
       assert.doesNotMatch(await label(), / 0 links/);

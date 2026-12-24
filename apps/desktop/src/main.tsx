@@ -14,9 +14,11 @@ import { Welcome } from "../../../packages/ui/src/welcome";
 import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel";
 import { DefaultFolderSection } from "../../../packages/ui/src/vault-location";
 import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
+import { allowNetwork, startPhoneShell } from "./phone-shell";
+import { tauriSyncSetup } from "./tauri-sync-setup";
+import { setupStart, type SetupStart } from "../../../packages/ui/src/sync-setup";
 import { tauriHost } from "./tauri-host";
 import { collectCaptures, startPhoneNative, watchCaptures } from "./capture";
-import { startPhoneShell } from "./phone-shell";
 import { listenForFileDrop } from "./drop";
 import { appPlatform, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo } from "./tauri-vaults";
 import { openLinksWith } from "../../../packages/ui/src/external-links.ts";
@@ -114,15 +116,15 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
 }
 
 /** The editor for the open vault. */
-function App({ vault, mobile, joining, nativeChrome }: {
-  vault: VaultInfo; mobile: boolean; joining: boolean; nativeChrome: boolean;
+function App({ vault, mobile, setup, nativeChrome }: {
+  vault: VaultInfo; mobile: boolean; setup?: SetupStart; nativeChrome: boolean;
 }) {
   const syncChanges = useSyncChanges();
   useEffect(() => mobile ? undefined : askBeforeClosing(), [mobile]);
   return (
   <Editor host={tauriHost} subtitle={vault.name} vaultKey={vault.id ?? vault.path} vaultLocation={vault.path}
     vaultSwitcher={mobile ? mobileVaults : tauriVaults} onVaultOpened={() => window.location.reload()}
-    externalVault={vault.kind === "external" && vault.id !== null} initialSettings={joining ? "sync" : undefined}
+    externalVault={vault.kind === "external" && vault.id !== null} initialSettings={setup ? "sync" : undefined}
     nativeDesktop={!mobile} titleBar={mobile || nativeChrome ? undefined : <WindowBar />}
     searchExtras={(context) => <SearchPanel open={context.openPath} busy={context.busy} />}
     syncChanges={syncChanges} syncedVault={syncChanges !== undefined}
@@ -134,8 +136,8 @@ function App({ vault, mobile, joining, nativeChrome }: {
       render: () => <VaultSettings vault={vault} />,
     }, {
       id: "sync", name: "Sync", icon: "sync",
-      render: () => <SyncSettings open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
-        refreshFiles={context.refreshFiles} joining={joining} />,
+      render: () => <SyncSettings mobile={mobile} open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
+        refreshFiles={context.refreshFiles} setup={setup} />,
     }, {
       id: "safety", name: t("safety.title", "Safety"), icon: "shield",
       render: () => <SafetySettings host={tauriHost} native canPick={!mobile} onRecentlyDeleted={context.openTrash} />,
@@ -155,10 +157,10 @@ function App({ vault, mobile, joining, nativeChrome }: {
 // over with it, so nothing from the screen before lingers. Mobile uses the
 // app-storage host (no folder picker); desktop keeps the system picker.
 const url = new URL(location.href);
-const joining = url.searchParams.get("setup") === "join";
+const setup = setupStart(url.searchParams.get("setup"));
 const welcomeRequested = url.searchParams.get("welcome") === "1" || sessionStorage.getItem("pkm-welcome") === "1";
 if (welcomeRequested) sessionStorage.removeItem("pkm-welcome");
-if (joining || welcomeRequested) {
+if (setup || welcomeRequested) {
   url.searchParams.delete("setup");
   url.searchParams.delete("welcome");
   history.replaceState(history.state, "", url);
@@ -178,7 +180,7 @@ void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform
     startPhoneShell();
   }
   // Open the most recent vault at launch; the welcome screen is for none.
-  if (!vault && !joining && !welcomeRequested) {
+  if (!vault && !setup && !welcomeRequested) {
     try {
       const known = await tauriVaults.listVaults();
       if (known[0]) {
@@ -188,14 +190,16 @@ void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform
     } catch { /* fall through to the welcome screen */ }
   }
   if (!vault && platform.mobile) void collectCaptures().catch(() => undefined);
+  // Asked again for a notebook that syncs: the permission can be taken back, and older versions never asked.
+  if (vault && platform.mobile) void tauriSyncSetup.state().then((sync) => { if (sync.mode !== "off") void allowNetwork(); }, () => undefined);
   root.render(vault
-  ? <App vault={vault} mobile={platform.mobile} joining={joining}
+  ? <App vault={vault} mobile={platform.mobile} setup={setup}
       nativeChrome={platform.native_window_chrome} />
   : <SettingsProvider>{!platform.mobile && !platform.native_window_chrome && <WindowBar />}
     <Welcome host={platform.mobile ? mobileVaults : tauriVaults} onOpened={(intent) => {
-      if (intent === "join") {
+      if (intent && intent !== "create") {
         const next = new URL(location.href);
-        next.searchParams.set("setup", "join");
+        next.searchParams.set("setup", intent);
         location.assign(next);
       } else location.reload();
     }} />
