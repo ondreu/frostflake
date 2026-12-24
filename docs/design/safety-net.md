@@ -92,7 +92,8 @@ the exact vault-relative string.
 Retention: all records from the last 7 days, then the first record of each UTC day for
 90 days, then a size cap configured in Settings. Pruning is oldest-first over *cache
 bytes* only, and it skips the last retained copy of a path inside the deletion window
-(30 days by default) even if the cap is exceeded. Retention never touches `.trash`,
+(30 days by default) even if the cap is exceeded. The original of a picture or PDF
+that was written over with marks is never pruned. Retention never touches `.trash`,
 the batch journal, sync versions, or anything in the vault.
 
 Coverage: the hook sits at the durable-write boundary in `Vault` (desktop, MCP,

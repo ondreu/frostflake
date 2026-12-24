@@ -294,10 +294,23 @@ What the person sees is in [ui-spec.md](ui-spec.md) under "Annotations".
 
 - **Writing.** `replaceAttachment` replaces a whole file only while its SHA-256
   is still the one that was read (`readAttachment`); otherwise it returns the
-  typed `conflict` and writes nothing. The native vault keeps a local snapshot
-  first (`Vault::replace_attachment`).
-- **Pictures.** The marks, the crop and the original's name are stored in the
-  edited file: an `iTXt` chunk in PNG, an `APP9` segment in JPEG. A blurred part
+  typed `conflict` and writes nothing. Before that the bytes it replaces go into
+  the local snapshot store and are read back; when that fails, or there is no
+  store, it answers `original_not_kept` and writes nothing. Only a marked copy,
+  whose original is another file, is written without (`ownCopy`).
+- **Versions.** A snapshot row made this way has `next`, the hash written in its
+  place, and `origin`, the hash of the original. `attachmentVersions` follows
+  them, so a renamed file keeps its history. Rows of kind `original` are never
+  pruned, nor is the last such row of a file. The history is per device: it is
+  not synced, and marks made elsewhere can be read but not changed here.
+- **Links to an annotation.** `annotation` is its object number, as in Obsidian;
+  `mark` is a hash of its kind and place (`pdf-annotations.ts`). The mark finds
+  it when another program renumbered the objects, and keeps another annotation
+  with that number from being shown for it. One that was moved counts as gone.
+- **Pictures.** The marks, the crop and the original's name and hash are stored in the
+  edited file: an `iTXt` chunk in PNG, an `APP9` segment in JPEG, an `FFed`
+  chunk in WebP. The original comes from the version history, or for a copy from
+  the file beside it. A marked JPEG has no EXIF; the original keeps its own. A blurred part
   is stored as a place, never as the pixels it hides. If the original is moved
   or missing, the edited picture is the new base and the page says so.
 - **Blur** keeps the rounded average colours of large blocks. For a secret,

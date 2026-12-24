@@ -36,8 +36,8 @@ export interface NoteStore {
    * must not exist; throws otherwise and changes nothing.
    */
   renameIf(from: string, to: string, expected: string): Promise<void>;
-  /** Writes `bytes` if the file still has the `expected` revision (null: must not exist); throws otherwise. */
-  writeIf(path: string, bytes: Uint8Array, expected: string | null): Promise<void>;
+  /** Writes `bytes` if the file still has the `expected` revision (null: must not exist); throws otherwise. `kept`: the caller saw to the version it replaces. */
+  writeIf(path: string, bytes: Uint8Array, expected: string | null, kept?: boolean): Promise<void>;
   /** Removes the file if it still has the `expected` revision; throws otherwise. */
   removeIf(path: string, expected: string): Promise<void>;
   /** Reads, checks the revision, and writes as one critical section. */
