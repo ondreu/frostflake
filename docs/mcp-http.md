@@ -94,8 +94,10 @@ checkbox); `list_tasks` uses it when `global_filter` is omitted. `add_task`
 appends a task line to today's daily note, creating the note through the
 daily-notes path when it is missing, and adds the filter tag. `capture` drops
 a note into the inbox folder (`Inbox` by default) with `inbox: <source>`,
-`created` in UTC, and optional tags, and appends ` 2` to a name that is taken;
-it needs `--allow-write` and batch state, like the other batch writers. A vault
+`created` in UTC, and optional tags. The file is named by the time of the
+server's zone (`YYYYMMDDHHmm.md`), with ` 2` after a name that is taken, and
+the title is the `title` property; `process_inbox` names it by the title.
+`capture` needs `--allow-write` and batch state, like the other batch writers. A vault
 can say for itself what its Inbox, tasks and daily notes are; `vault_rules`
 reports that, and `capture`, `list_inbox`, `process_inbox`, `add_task` and
 `daily_note` follow it.

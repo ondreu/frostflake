@@ -2,6 +2,7 @@
 // read when the message is sent, and the consent card lists what fits.
 import type { TurnImage } from "./ai-providers.ts";
 import type { NoteHost } from "./host.ts";
+import { shownName } from "./note-names.ts";
 
 export type Attachment =
   | { kind: "note"; path: string }
@@ -28,7 +29,7 @@ export const TOTAL_LIMIT = 60_000;
 
 export type Prepared = { items: ShareItem[]; documents: string[]; images: TurnImage[] };
 
-const short = (path: string) => (path.split("/").pop() ?? path).replace(/\.md$/i, "");
+const short = (path: string) => /\.md$/i.test(path) ? shownName(path) : path.split("/").pop() ?? path;
 export const attachmentName = (item: Attachment) => item.kind === "image" ? item.name : item.path === "" ? "All notes" : short(item.path);
 export const attachmentKey = (item: Attachment) => item.kind === "image" ? `image:${item.path ?? item.name}` : `${item.kind}:${item.path}`;
 

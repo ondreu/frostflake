@@ -125,6 +125,9 @@ impl Vault {
     /// example `file.inFolder("Data")` or `file.path == "Data/Parts.csv"`),
     /// but they are YAML expressions this plan does not edit, so a base
     /// that names the moved file by path keeps naming its old path.
+    ///
+    /// A note already at `to` (one made from the note at `from`) is what the
+    /// links should lead to: it is planned as if `from` became it.
     pub fn plan_move_links(&self, from: &str, to: &str) -> Result<LinkPlan, VaultError> {
         // Notes and canvases read through the stamp-keyed parse cache
         // (`cached_note_links`), which on a cache miss fills only the link
@@ -194,6 +197,12 @@ impl Vault {
             },
         )?;
         self.evict_note_cache(&visited)?;
+        if from != to {
+            notes.retain(|(path, _, _)| path != to);
+            canvases.retain(|(path, _)| path != to);
+            files.retain(|path| path != to);
+            paths.retain(|path| path != to);
+        }
         // The planner borrows the cached sources and link slices directly:
         // cloning every note's source and links into owned copies here
         // cost ~300 ms of the cold preview on the 10,000-note vault on top

@@ -13,14 +13,15 @@ import { storeSections, usePanelSections } from "./panel-sections";
 import { attachmentKind, fileBacklinkRows, fileSize, modifiedTime, type FileBacklinkRow } from "./attachment-info";
 export { CustomiseSections } from "./panel-sections";
 import { useSettings } from "./settings";
+import { shownName, shownPath } from "./note-names.ts";
 import { useNoteWords } from "./task-parts";
 
 type Similar = { path: string; score: number }[];
 
 function nameOf(path: string): { name: string; folder: string } {
   const parts = path.split("/");
-  const file = parts.pop() ?? path;
-  return { name: file.replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|csv|canvas|excalidraw)$/i, ""), folder: parts.join(" / ") };
+  parts.pop();
+  return { name: shownName(path), folder: parts.join(" / ") };
 }
 
 /** One block around a link, with the link's words marked. */
@@ -45,7 +46,7 @@ function Row({ link, onOpen }: { link: ContextLink; onOpen: (path: string) => vo
     );
   }
   return (
-    <button type="button" className="ctx-row" data-note-path={link.path} onClick={() => onOpen(link.path)} title={link.path}>
+    <button type="button" className="ctx-row" data-note-path={link.path} onClick={() => onOpen(link.path)} title={shownPath(link.path)}>
       <FileIcon path={link.path} /><span className="ctx-row-name">{link.name}</span>
       {link.folder && <span className="ctx-row-meta">{link.folder}</span>}
     </button>
@@ -57,7 +58,7 @@ function Backlink({ link, onOpen }: { link: ContextLink; onOpen: (path: string) 
   if (link.missing) return <Row link={link} onOpen={onOpen} />;
   return <article className="ctx-backlink">
     <div className="ctx-backlink-head">
-      <button type="button" className="ctx-backlink-title" data-note-path={link.path} onClick={() => onOpen(link.path)} title={link.path}><FileIcon path={link.path} /><span>{link.name}</span></button>
+      <button type="button" className="ctx-backlink-title" data-note-path={link.path} onClick={() => onOpen(link.path)} title={shownPath(link.path)}><FileIcon path={link.path} /><span>{link.name}</span></button>
       {link.folder && <small>{link.folder}</small>}
     </div>
     {link.contexts.slice(0, 2).map((context, index) => <Snippet key={index} context={context} />)}
@@ -270,7 +271,7 @@ export function NoteSections({ host, path, revision, refresh, onOpen, properties
             const { name, folder } = nameOf(row.path);
             const score = Math.max(0, Math.min(1, row.score));
             return (
-              <button key={row.path} type="button" className="ctx-row ctx-similar" data-note-path={row.path} onClick={() => onOpen(row.path)} title={row.path}>
+              <button key={row.path} type="button" className="ctx-row ctx-similar" data-note-path={row.path} onClick={() => onOpen(row.path)} title={shownPath(row.path)}>
                 <FileIcon path={row.path} /><span className="ctx-row-name">{name}</span>
                 {folder && <span className="ctx-row-meta">{folder}</span>}
                 <span className="ctx-score">{Math.round(score * 100)}%</span>

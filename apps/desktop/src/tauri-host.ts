@@ -3,7 +3,7 @@ import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPla
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, RulePreview, VaultRules, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
+import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkEdits, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, RulePreview, VaultRules, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { taskFailure, taskMethods, type TaskCall } from "../../../packages/ui/src/task-api.ts";
@@ -191,7 +191,7 @@ export const tauriHost: NoteHost = {
   async listTrash() {
     const listed = await invoke<Array<{
       trash_path: string; original_path: string; original_folder: string;
-      name: string; deleted_at_ms: number; revision: string;
+      name: string; deleted_at_ms: number; revision: string; title?: string | null;
     }>>("list_trash");
     return listed.map((entry) => ({
       trashPath: entry.trash_path,
@@ -200,6 +200,7 @@ export const tauriHost: NoteHost = {
       name: entry.name,
       deletedAtMs: entry.deleted_at_ms,
       revision: entry.revision,
+      title: entry.title ?? undefined,
     }));
   },
   async restoreFromTrash(trashPath: string) {
@@ -286,6 +287,7 @@ export const tauriHost: NoteHost = {
   listInbox: () => invoke<InboxGroup[]>("list_inbox"),
   processInboxNote: (path, revision, mode, folder) =>
     invoke<ProcessedReceipt>("process_inbox_note", { request: { path, revision, mode, folder: folder ?? null } }),
+  planLinks: (from, to) => invoke<LinkEdits>("plan_links", { from, to }),
   vaultRules: () => invoke<VaultRules>("vault_rules"),
   saveVaultRules: (change) => invoke<VaultRules>("save_vault_rules", { change }),
   previewVaultRule: (change, settings, day) => invoke<RulePreview>("preview_vault_rule", { change, settings, day }),

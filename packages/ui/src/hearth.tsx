@@ -27,6 +27,7 @@ import type { HearthCard, HearthGridRect, HearthLayout, HearthSnapshot } from ".
 import { artifactMarkdown } from "./artifact-markdown";
 import { onHearthCard, takeHearthCard } from "./hearth-pending";
 import "./hearth.css";
+import { shownName } from "./note-names.ts";
 
 const mark = new URL("../../../assets/brand/flamefold.svg", import.meta.url).href;
 export const hearthSymbol = new URL("../../../assets/brand/flamefold-symbolic.svg", import.meta.url).href;
@@ -102,7 +103,7 @@ function validNotePath(path: string): boolean {
   return /\.md$/i.test(path) && !path.includes("\\") && !path.split("/").some((part) => !part || part.startsWith("."));
 }
 
-function noteTitle(path: string): string { return (path.split("/").pop() ?? path).replace(/\.md$/i, ""); }
+const noteTitle = shownName;
 
 function exportName(title: string): string {
   const name = title.replace(/[^\p{L}\p{N} _-]/gu, "").trim().replace(/^[ _-]+/, "");

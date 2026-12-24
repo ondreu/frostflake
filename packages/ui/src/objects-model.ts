@@ -1,5 +1,6 @@
 import type { CreateObjectRequest, DetectedObjectCandidate, Json, ObjectBase, ObjectProperty, ObjectReceipt, ObjectType } from "./host";
 import { t } from "./i18n.ts";
+import { shownLink } from "./note-names.ts";
 
 // Object types in the UI: the Settings form's state, the file it writes, the
 // values a "New object" dialog sends, and the sentences for the core's codes.
@@ -559,7 +560,7 @@ export function linkValueTitle(value: string): string {
   let text = value.trim();
   if (text.startsWith("[[") && text.endsWith("]]")) text = text.slice(2, -2).trim();
   text = text.split("|")[0].split("#")[0].trim();
-  const last = text.split("/").pop() ?? text;
+  const last = shownLink(text);
   return last.replace(/\.md$/i, "").trim();
 }
 

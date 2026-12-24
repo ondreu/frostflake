@@ -139,9 +139,12 @@ async function capture(page, inbox, body) {
   await inbox.locator(".inbox-capture textarea").fill(body);
   await inbox.getByRole("button", { name: "Save to Inbox" }).click();
   const title = body.split("\n")[0];
-  const row = inbox.locator(`ul[aria-label^="To process"] li[data-path="Inbox/${title}.md"]`);
-  await row.waitFor();
-  return { row, path: `Inbox/${title}.md` };
+  // The file is named by its time; the row by its title.
+  const found = inbox.locator('ul[aria-label^="To process"] li[data-path]', { hasText: title }).first();
+  await found.waitFor();
+  const path = await found.getAttribute("data-path");
+  assert.match(path, /^Inbox\/\d{12}( \d+)?\.md$/, "a capture's file is named by its time");
+  return { row: inbox.locator(`ul[aria-label^="To process"] li[data-path="${path}"]`), path };
 }
 
 async function objectNotebook(browser, kind, viewport, theme) {
@@ -281,7 +284,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
     const laterBefore = await text(page, later.path);
     await later.row.locator("button.inbox-done").click();
     await inbox.locator("[data-inbox-undo]").waitFor();
-    assert.match(await text(page, later.path), /processed: true\n/);
+    assert.match(await text(page, "Inbox/Read later.md"), /processed: true\n/);
     await shot(page, `${label}-11-marked`);
     await inbox.locator("[data-inbox-undo]").click();
     await inbox.getByText("Undone.").waitFor();

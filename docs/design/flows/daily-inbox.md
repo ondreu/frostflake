@@ -316,7 +316,7 @@ existing template surfaces.
      `created`, `tags`), through the shared core planner and the
      host's create path, with the same collision suffixing (` 2`,
      ` 3`, …) and never an overwrite. The dialog says where it went
-     ("Captured to Inbox/….md") and offers Open. On a read-only host
+     ("Saved to your Inbox"), never the file's number. On a read-only host
      the command is hidden (like New note).
    - *Phone dock*: a Capture dock item (icon `inbox`, label
      "Capture") between Inbox and Tasks in `DOCK_ORDER`, visible when

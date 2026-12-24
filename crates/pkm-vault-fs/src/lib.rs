@@ -118,7 +118,7 @@ pub use digest::{
 };
 pub use durable::SYNC_POINTS;
 pub use find::{Found, FoundByMeaning, Reading};
-pub use inbox::ProcessedReceipt;
+pub use inbox::{ProcessedReceipt, capture_name};
 pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use mermaids::MermaidReceipt;

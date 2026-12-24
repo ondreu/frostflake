@@ -9,6 +9,7 @@ import { NewBaseDialog } from "./base-new";
 import { useIsMobile } from "./mobile";
 import { savedFileBase } from "./file-bases.ts";
 import { databaseRows, objectFileTitle, objectRows, type DatabaseRow, type FileKind, type ObjectRow } from "./object-shell-model.ts";
+import { shownPath } from "./note-names.ts";
 
 // The left panel of an object notebook (Objects: one row per type, then the
 // file kinds) and of a folder notebook's Databases mode. Loaded on demand:
@@ -183,7 +184,7 @@ export function DatabasesList({ host, current, open, refresh, canWrite }: {
       <ul className="tree">
         {rows.map((row) => <li key={row.path}>
           <button type="button" className="row tree-row" data-open-path={row.path} data-base={row.path}
-            title={row.path} aria-current={row.path === current} onClick={() => open(row.path)}>
+            title={shownPath(row.path)} aria-current={row.path === current} onClick={() => open(row.path)}>
             <Icon name="table" /><span>{row.label}</span>{row.detail && <small>{row.detail}</small>}
           </button>
         </li>)}

@@ -4,6 +4,7 @@ import type { NoteHost } from "./host";
 import { habitKeys, habitSource, MAX_HABITS, type Habit } from "./hearth-habit-template";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { shownName } from "./note-names.ts";
 
 /** What a card needs before it is added. `source` is made later, once a new file has its final name. */
 export type CardSetup = { title?: string; notePath?: string; habits?: Habit[]; habitFile?: boolean };
@@ -32,7 +33,7 @@ export function NoteChooser({ host, recent = [], value, onPick, label = t("heart
   }, [host]);
   const shown = useMemo(() => {
     const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
-    return (paths ?? []).filter((path) => words.every((word) => path.toLocaleLowerCase().includes(word))).slice(0, 60);
+    return (paths ?? []).filter((path) => words.every((word) => `${path} ${shownName(path)}`.toLocaleLowerCase().includes(word))).slice(0, 60);
   }, [paths, query]);
   return <div className="hearth-notes">
     <label className="hearth-library__search"><Icon name="search" /><span className="visually-hidden">{label}</span>
@@ -54,7 +55,7 @@ export function NoteChooser({ host, recent = [], value, onPick, label = t("heart
       {paths !== null && !shown.length && <li className="hearth-notes__none">{query ? t("hearth.noNote", "No note matches.") : t("hearth.noNotes", "This vault has no notes yet.")}</li>}
       {shown.map((path, index) => <li key={path} id={`hearth-note-${index}`} role="option" aria-selected={index === active} data-chosen={path === value || undefined}
         onPointerMove={() => setActive(index)} onClick={() => onPick(path)}>
-        <FileIcon path={path} /><span>{(path.split("/").pop() ?? path).replace(/\.md$/i, "")}</span>
+        <FileIcon path={path} /><span>{shownName(path)}</span>
         <small>{path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}</small>
       </li>)}
     </ul>

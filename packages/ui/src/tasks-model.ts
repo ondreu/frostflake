@@ -2,6 +2,7 @@ import type { CustomTaskStatus, NoteHost, Patch, TaskPriority, VaultTags, VaultT
 import { monthYear, shortDate, weekday } from "./date-format.ts";
 import { t } from "./i18n.ts";
 import type { Inline, Unit } from "./units";
+import { fileStem, shownLink, shownName } from "./note-names.ts";
 
 // The Tasks view's logic, pure and tested: grouping, filters, board columns,
 // the Eisenhower matrix, sorting, date labels, and the status edit. The core
@@ -128,7 +129,7 @@ export function taskWords(task: Pick<VaultTask, "text" | "tags" | "object">): { 
 /** The words as plain text: links read as their labels. For names, sorting and the overview. */
 export function plainTitle(task: Pick<VaultTask, "text" | "tags" | "object">): string {
   const { title } = taskWords(task);
-  return title.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_all, target: string, label?: string) => label ?? target.split("/").pop()!)
+  return title.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_all, target: string, label?: string) => label ?? shownLink(target))
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|~~|==|`)/g, "") || t("tasks.untitled", "Untitled task");
 }
 
@@ -234,9 +235,7 @@ export function applyFilters(tasks: VaultTask[], filters: TaskFilters): VaultTas
     && (!filters.folder || folderOf(task.path) === filters.folder || task.path.startsWith(`${filters.folder}/`)));
 }
 
-export function noteName(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.md$/i, "");
-}
+export const noteName = shownName;
 
 export function folderOf(path: string): string {
   return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
@@ -494,7 +493,7 @@ export function linkedObject(target: string, objects: VaultTask[]): VaultTask | 
   const wanted = target.replace(/\.md$/i, "").toLowerCase();
   const path = objects.find((task) => task.path.replace(/\.md$/i, "").toLowerCase() === wanted);
   if (path || wanted.includes("/")) return path ?? null;
-  const named = objects.filter((task) => noteName(task.path).toLowerCase() === wanted);
+  const named = objects.filter((task) => fileStem(task.path).toLowerCase() === wanted);
   return named.length === 1 ? named[0] : null;
 }
 

@@ -224,6 +224,19 @@ impl Vault {
         Ok(Revision::of(&bytes))
     }
 
+    /// The title of a trashed capture that still has the name it was saved
+    /// under: a list of numbers says nothing about what may come back.
+    pub fn trash_title(&self, trash_path: &str) -> Option<String> {
+        let original = self.trash_original(trash_path)?;
+        if !pkm_inbox::has_capture_name(&original) || !self.access.can_read(&original) {
+            return None;
+        }
+        let (directory, name) = self.open_parent(trash_path, false).ok()?;
+        let source = String::from_utf8(read_in(&directory, &name).ok()?).ok()?;
+        let title = pkm_rules::NoteFacts::new(&original, &source).text("title");
+        (!title.trim().is_empty()).then(|| title.trim().to_owned())
+    }
+
     pub(crate) fn trash_original(&self, trash_path: &str) -> Option<String> {
         if let Some(meta_path) = trash_meta_path(trash_path)
             && let Ok(Some(bytes)) = self.read_vault_file(&meta_path, 64 * 1024)

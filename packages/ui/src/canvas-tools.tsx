@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import type { NoteHost } from "./host";
 import { t } from "./i18n";
 import { hearthText, TASKS_TEXT } from "./canvas-embed";
+import { shownName } from "./note-names.ts";
 
 // The canvas's floating controls: icon buttons with tooltips, the color
 // swatches of the selection bar, and the pickers for note, file and link
@@ -129,7 +130,7 @@ export function PathPicker({ host, kind, onPick, onClose }: {
   }, [host, kind]);
   const shown = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return (paths ?? []).filter((path) => words.every((word) => path.toLowerCase().includes(word))).slice(0, 60);
+    return (paths ?? []).filter((path) => words.every((word) => `${path} ${shownName(path)}`.toLowerCase().includes(word))).slice(0, 60);
   }, [paths, query]);
   const label = kind === "note" ? t("canvas.pickNote", "Add note card") : t("canvas.pickFile", "Add media or file card");
   return (
@@ -147,7 +148,7 @@ export function PathPicker({ host, kind, onPick, onClose }: {
         {shown.map((path, index) => (
           <li key={path} role="option" aria-selected={index === active}
             onPointerEnter={() => setActive(index)} onClick={() => onPick(path)}>
-            <span>{(path.split("/").pop() ?? path).replace(/\.md$/i, "")}</span>
+            <span>{/\.md$/i.test(path) ? shownName(path) : path.split("/").pop()}</span>
             <small>{path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}</small>
           </li>
         ))}

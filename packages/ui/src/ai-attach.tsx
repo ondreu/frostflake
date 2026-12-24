@@ -7,6 +7,7 @@ import { vaultFiles } from "./canvas-tools";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { shownName } from "./note-names.ts";
 
 export type AttachKind = "note" | "folder" | "image";
 
@@ -33,7 +34,7 @@ export default function AttachPicker({ host, kind, current, onAdd, onClose }: {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const all = kind !== "folder" ? paths ?? []
       : [...new Set((paths ?? []).flatMap((path) => { const parts = path.split("/").slice(0, -1); return parts.map((_, index) => parts.slice(0, index + 1).join("/")); }))].sort();
-    return all.filter((path) => !have.has(`${kind}:${path}`) && words.every((word) => path.toLowerCase().includes(word)));
+    return all.filter((path) => !have.has(`${kind}:${path}`) && words.every((word) => `${path} ${shownName(path)}`.toLowerCase().includes(word)));
   }, [paths, query, kind, have]);
   const add = (item: Attachment) => { onAdd([item]); onClose(); };
   function choose(path: string) {
@@ -48,7 +49,7 @@ export default function AttachPicker({ host, kind, current, onAdd, onClose }: {
     {problem && <p className="ai-error" role="alert">{problem}</p>}
     {paths === null ? <p className="ai-quiet">{t("common.loading", "Loading…")}</p> : rows.length === 0 ? <p className="ai-quiet">{t("ai.attach.none", "Nothing found")}</p>
       : <ul className="ai-pick">{rows.slice(0, SHOWN).map((path) => {
-        const parts = path.split("/"), name = parts.pop()!.replace(/\.md$/i, "");
+        const parts = path.split("/").slice(0, -1), name = kind === "note" ? shownName(path) : path.split("/").pop();
         return <li key={path}><button type="button" aria-pressed={kind === "note" ? picked.includes(path) : undefined} onClick={() => choose(path)}>
           <FileIcon path={path} name={kind === "note" ? (picked.includes(path) ? "check" : "file") : kind} /><span>{name}</span>
           <small>{kind === "folder" ? t("ai.attach.count", "{count} notes", { count: String(folderNotes(paths, path).length) }) : parts.join("/")}</small></button></li>;

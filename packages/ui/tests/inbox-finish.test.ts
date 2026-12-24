@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxDone, NoteHost, Snapshot, VaultRules } from "../src/host.ts";
+import { applyPatches } from "../src/history.ts";
+import { finishedPath } from "../src/inbox-model.ts";
 import { createInboxActions } from "../src/inbox-actions.ts";
 import {
   appendCapture, captureRest, captureTags, convertCapture, fillNote, finishCapture, freePath, inboxDone, makeTask, typedValue,
@@ -50,6 +52,44 @@ function vault(start: Record<string, string>, refuse: { move?: boolean; trash?: 
     },
   };
   return { files, trash, host: host as unknown as NoteHost };
+}
+/** The same vault with links: `[[Name]]` and `[[Name|words]]`, moved as the core moves them, and Inbox acts by the core. */
+function linked(start: Record<string, string>) {
+  const made = vault(start);
+  const { files, host } = made;
+  const stem = (path: string) => path.split("/").pop()!.replace(/\.md$/, "");
+  const plan = (from: string, to: string) => ({ edits: [...files].flatMap(([path, source]) =>
+    [...source.matchAll(/\[\[([^\]|]+)/g)].filter((link) => link[1] === stem(from)).map((link) => {
+      const start_byte = Buffer.byteLength(source.slice(0, link.index + 2));
+      return { path, start_byte, end_byte: start_byte + Buffer.byteLength(link[1]), inserted: stem(to) };
+    })) });
+  const plain = host.moveNote!;
+  const move = async (path: string, revision: string, to: string) => {
+    const { edits } = plan(path, to);
+    const moved = await plain(path, revision, to);
+    for (const at of new Set(edits.map((edit) => edit.path))) {
+      files.set(at, applyPatches(files.get(at)!, edits.filter((edit) => edit.path === at)
+        .map((edit) => ({ startByte: edit.start_byte, endByte: edit.end_byte, replacement: edit.inserted }))));
+    }
+    return moved;
+  };
+  Object.assign(host, {
+    planLinks: async (from: string, to: string) => plan(from, to),
+    moveNote: move,
+    editNote: async ({ path, revision, patches }: Parameters<NoteHost["editNote"]>[0]) => {
+      const note = await host.readNote(path);
+      if (note.revision !== revision) throw { kind: "conflict" };
+      files.set(path, applyPatches(note.source, patches));
+      return host.readNote(path);
+    },
+    processInboxNote: async (path: string, revision: string, mode: string, folder: string) => {
+      assert.equal(mode, "move");
+      const title = files.get(path)!.match(/^title: (.*)$/m)?.[1] ?? "";
+      const moved = await move(path, revision, finishedPath(path, title, folder, [...files.keys()]));
+      return { path: moved.path, revision: moved.revision, processed: false };
+    },
+  });
+  return made;
 }
 const flag = { property: "processed", value: "true" };
 const IDEA = "tags: [\"inbox\",\"garden\"]\n\nIdea\nMore žluť\n";
@@ -197,4 +237,67 @@ test("one thing at a time, and a refusal keeps the Undo before it", async () => 
   assert.equal(actions.read().said?.text, "Undone.");
   await assert.rejects(actions.run("d", async () => { throw new Error("in the window"); }, true), /in the window/);
   assert.equal(actions.read().said?.text, "Undone.", "a window says it itself");
+});
+
+const AT = "Inbox/202612240905.md";
+const NOTE = "title: What? A/B\n\nMore žluť\r\n";
+const LINKS = { "Log.md": "Žluť [[202612240905]] and [[202612240905|this]].\r\nEnd", "Other.md": "[[Idea]]\n" };
+
+test("a finished capture is called what its title says, and one Undo brings every byte back", async () => {
+  const ways: [InboxDone, string, string][] = [
+    [{ to: "stay", set: flag }, "Inbox/What- A-B.md", `processed: true\n${NOTE}`],
+    [{ to: "stay" }, "Inbox/What- A-B.md", NOTE],
+    [{ to: "folder", folder: "Filed" }, "Filed/What- A-B.md", NOTE],
+    [{ to: "folder", folder: "Filed", set: flag }, "Filed/What- A-B.md", `processed: true\n${NOTE}`],
+  ];
+  for (const [done, at, text] of ways) {
+    const start = { [AT]: NOTE, ...LINKS };
+    const { host, files } = linked(start);
+    const { path, undo } = await finishCapture(host, AT, done);
+    assert.equal(path, at);
+    assert.deepEqual(Object.fromEntries(files), { [at]: text, ...LINKS,
+      "Log.md": "Žluť [[What- A-B]] and [[What- A-B|this]].\r\nEnd" }, JSON.stringify(done));
+    await undo();
+    assert.deepEqual(Object.fromEntries(files), start, JSON.stringify(done));
+  }
+});
+
+test("a taken title gets a number, and a title that names nothing leaves the name alone", async () => {
+  const taken = linked({ [AT]: "title: Idea\n", "Notes/idea.md": "Theirs\n" });
+  assert.equal((await finishCapture(taken.host, AT, { to: "stay", set: flag })).path, "Inbox/Idea 2.md");
+  assert.equal(taken.files.get("Notes/idea.md"), "Theirs\n");
+  for (const title of ["???", ""]) {
+    const { host, files } = linked({ [AT]: `title: ${title}\n`, ...LINKS });
+    assert.equal((await finishCapture(host, AT, { to: "folder", folder: "Filed" })).path, "Filed/202612240905.md");
+    assert.equal(files.get("Log.md"), LINKS["Log.md"]);
+  }
+  // A name somebody chose, or an older capture, is not touched.
+  const own = linked({ "Inbox/Mine.md": "title: Else\n" });
+  assert.equal((await finishCapture(own.host, "Inbox/Mine.md", { to: "stay", set: flag })).path, "Inbox/Mine.md");
+});
+
+test("Undo keeps what somebody wrote since in a note that links to the capture", async () => {
+  const { host, files } = linked({ [AT]: NOTE, ...LINKS });
+  const { undo } = await finishCapture(host, AT, { to: "stay", set: flag });
+  files.set("Log.md", `${files.get("Log.md")} More.`);
+  await undo();
+  assert.equal(files.get(AT), NOTE);
+  assert.equal(files.get("Log.md"), `${LINKS["Log.md"]} More.`);
+});
+
+test("links to a capture lead to the note made of it, and come back with it", async () => {
+  const start = { [AT]: NOTE, ...LINKS };
+  const { host, files, trash } = linked(start);
+  const { path, undo } = await convertCapture(host, AT, NOTE, async () => {
+    files.set("Garden.md", "");
+    return fillNote(host, "Garden.md", { body: "More", tags: [] });
+  });
+  assert.equal(path, "Garden.md");
+  assert.equal(files.get("Log.md"), "Žluť [[Garden]] and [[Garden|this]].\r\nEnd");
+  assert.deepEqual([...trash.values()].map((one) => one.path), [AT]);
+  await undo();
+  assert.deepEqual(Object.fromEntries(files), start);
+  // What is only added to a note is not that note.
+  await convertCapture(host, AT, NOTE, () => appendCapture(host, NOTE, "Other.md", null));
+  assert.equal(files.get("Log.md"), LINKS["Log.md"]);
 });

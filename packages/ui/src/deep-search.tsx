@@ -9,6 +9,7 @@ import { useTaskStore } from "./task-parts";
 import { GLOBAL_FILTER, localDate } from "./tasks-model.ts";
 import { t } from "./i18n";
 import { useSearch, type SearchMode } from "./use-search.ts";
+import { shownPath } from "./note-names.ts";
 
 const title = t("workspace.deepSearch", "Deep search");
 const DATES: [DateChoice, string][] = [
@@ -150,7 +151,7 @@ export function DeepSearch({ host, open, initialQuery = "", active = true, recen
           <ul>{hits.map((hit) => {
             const place = typeOf ? typeOf(hit.path) : folderOf(hit.path);
             return <li key={hit.path}>
-              <button type="button" className="deep-hit" data-note-path={hit.path} title={hit.path} onClick={() => open(hit.path, hitPlace(hit))}>
+              <button type="button" className="deep-hit" data-note-path={hit.path} title={shownPath(hit.path)} onClick={() => open(hit.path, hitPlace(hit))}>
                 <FoundNote hit={hit} query={query} where={[place, !typeOf && hit.note_type, hit.updated].filter(Boolean).join(" · ")} />
               </button>
             </li>;

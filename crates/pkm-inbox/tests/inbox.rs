@@ -119,15 +119,19 @@ fn capture_bytes_are_the_mcp_bytes() {
         "{quoted}"
     );
     assert!(quoted.ends_with("Body\n"));
-    // Invalid source and empty-after-sanitising title refuse.
+    // An invalid source and an empty title refuse; any other title is kept
+    // as it was typed, also when no file could be called that.
     assert!(matches!(
         render_capture("Idea", "", "bad source", "2026-12-09T08:15:00Z", &[]),
         Err(CaptureError::InvalidSource(_))
     ));
     assert!(matches!(
-        render_capture("!!!", "", "agent", "2026-12-09T08:15:00Z", &[]),
+        render_capture(" \n", "", "agent", "2026-12-09T08:15:00Z", &[]),
         Err(CaptureError::EmptyTitle)
     ));
+    let odd = render_capture("a/b  c?", "", "agent", "2026-12-09T08:15:00Z", &[]).unwrap();
+    assert!(odd.starts_with("---\ntitle: \"a/b  c?\"\n"), "{odd}");
+    assert!(render_capture("!!!", "", "agent", "2026-12-09T08:15:00Z", &[]).is_ok());
 }
 
 #[test]
@@ -157,4 +161,46 @@ fn move_into_note_strips_frontmatter_and_appends() {
     // CRLF target keeps its endings; the append uses LF after the blank line.
     let crlf = plan_move_into_note("Notes.md", "# Notes\r\n", capture).unwrap();
     assert_eq!(crlf.replacement, "\r\nIdea body.\n");
+}
+
+/// The cases the web's own copy of these rules is held to as well.
+#[test]
+fn names_are_the_ones_every_surface_gives() {
+    let cases: serde_json::Value = serde_json::from_str(include_str!("names.json")).unwrap();
+    let rows = |name: &str| cases[name].as_array().unwrap().clone();
+    for row in rows("capture_file_name") {
+        assert_eq!(
+            pkm_inbox::capture_file_name(row[0].as_str().unwrap()).as_deref(),
+            row[1].as_str(),
+            "{row}"
+        );
+    }
+    for row in rows("capture_path") {
+        let number = usize::try_from(row[2].as_u64().unwrap()).unwrap();
+        assert_eq!(
+            pkm_inbox::capture_path(row[0].as_str().unwrap(), row[1].as_str().unwrap(), number),
+            row[3].as_str().unwrap()
+        );
+    }
+    for row in rows("has_capture_name") {
+        assert_eq!(
+            pkm_inbox::has_capture_name(row[0].as_str().unwrap()),
+            row[1].as_bool().unwrap(),
+            "{row}"
+        );
+    }
+    for row in rows("title_file_name") {
+        assert_eq!(
+            pkm_inbox::title_file_name(row[0].as_str().unwrap()).as_deref(),
+            row[1].as_str(),
+            "{row}"
+        );
+    }
+    for row in rows("capture_title") {
+        assert_eq!(
+            pkm_inbox::capture_title(row[0].as_str().unwrap()),
+            row[1].as_str().unwrap(),
+            "{row}"
+        );
+    }
 }

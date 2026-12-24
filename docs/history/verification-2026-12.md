@@ -2720,3 +2720,25 @@ Run in a session container on synthetic vaults, Chromium only.
   over; it comes back byte for byte after edits, pruning and a rename.
 - **Not verified.** The desktop window and Android by hand; other PDF programs
   renumbering objects, only in a unit test.
+
+## Capture file names (December 24, 2026, `claude/lucid-tesla-or6dse`)
+
+Synthetic vaults only, in a session container without a user service manager,
+so `run_heavy.sh` ran without its memory scope. Pictures:
+`docs/testing/capture-names-2026-12-24/`.
+
+- **Browser.** `web_capture_names_probe.mjs`, desktop and phone, light and
+  dark, on OPFS. Also `web_rules_probe.mjs`, `web_inbox_look_probe.mjs` and
+  `web_object_shell_probe.mjs`, changed because captures have other names now.
+- **Found and fixed on the way.** A title with `/` or `#` was cut in the words
+  around a backlink; Trash showed numbers after a restart; Hearth's quick
+  capture put a date and random letters into the title to keep files apart;
+  the assistant could not find a capture by its title; a link's own menu took
+  the shown title for the address.
+- **Not verified.** `android_capture_smoke.sh` was adapted but not run; no
+  phone or emulator. The Linux desktop window by hand.
+- **Known.** Two devices that are offline and capture in the same minute make
+  the same path. Nothing is lost: sync over a server names one of them
+  `… (2).md`, which still counts as a capture's name; sync between devices
+  shows one and asks about the other, as for any two new files with one name.
+  Read in the code, not tried with two devices.

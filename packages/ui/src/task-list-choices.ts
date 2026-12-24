@@ -2,11 +2,12 @@
 import type { VaultTask } from "./host.ts";
 import { t } from "./i18n.ts";
 import { isOpen } from "./tasks-model.ts";
+import { titleOf } from "./note-names.ts";
 
 export type TaskListChoice = { id: string; label: string; detail?: string; count: number; source: string };
 
 const block = (title: string, ...lines: string[]) => ["```tasks", `# ${title}`, "not done", ...lines, "sort by due", "```"].join("\n");
-const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+const nameOf = (path: string) => titleOf(path) ?? path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 /** A title is one line and must not end the block. */
 const said = (text: string) => text.replace(/[\r\n`#]+/g, " ").trim();
 

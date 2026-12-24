@@ -19,6 +19,8 @@ import { t } from "./i18n";
 import { inboxGroups, inboxNotes, type InboxGroup, type InboxNote } from "./inbox-model";
 import { useSettings } from "./settings";
 import type { InboxDone } from "./host";
+import { shownPath } from "./note-names.ts";
+import { noteMoved } from "./use-note-names.ts";
 
 const MakeWindow = lazy(() => import("./inbox-convert").then((module) => ({ default: module.MakeWindow })));
 const AppendWindow = lazy(() => import("./inbox-convert").then((module) => ({ default: module.AppendWindow })));
@@ -85,7 +87,8 @@ function useInbox(host: NoteHost, refresh: number): {
     const { title } = note;
     void actions.run(note.path, () => withDrawingSaved(note.path, async () => {
       const made = await finishCapture(host, note.path, how);
-      const said: InboxSaid = { undo: made.undo, undoes: t("inbox.undoProcess", "Undo process"), text: how.to === "trash" ? t("inbox.movedToTrash", "Moved {title} to Trash.", { title })
+      noteMoved(note.path, made.path);
+      const said: InboxSaid = { undo: async () => { await made.undo(); noteMoved(made.path, note.path); }, undoes: t("inbox.undoProcess", "Undo process"), text: how.to === "trash" ? t("inbox.movedToTrash", "Moved {title} to Trash.", { title })
         : how.to === "folder" ? t("inbox.movedTo", "Moved {title} to {folder}.", { title, folder: how.folder ?? "" })
         : t("inbox.processedOne", "Processed {title}.", { title }) };
       return { path: made.path, ...said };
@@ -219,7 +222,7 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
     if (!host.captureNote) return false;
     let saved = false;
     await actions.run("capture", async (before) => {
-      const first = text.split(/\r?\n/)[0].replace(/^#+\s*/, "").trim().slice(0, 80);
+      const first = text.split(/\r?\n/)[0].replace(/^#+\s*/, "").trim();
       // A plain new note would get properties of its own and never show up here.
       await host.captureNote!({ title: first || "Untitled capture", body: text, source: "app" });
       saved = true;
@@ -315,7 +318,7 @@ export function InboxDetails({ host, note, canWrite, onOpen, onClose }: {
         <div className="inbox-card-head"><h3>{note.title}</h3>
           {onClose && <button type="button" className="icobtn" aria-label={t("common.close", "Close")} onClick={onClose}><Icon name="x" /></button>}</div>
         {note.excerpt && <p>{words(note.excerpt)}</p>}
-        <p className="ctx-path">{note.path}</p>
+        <p className="ctx-path">{shownPath(note.path)}</p>
         <div className="actions">
           {canWrite && (
             <button type="button" className="primary" disabled={busy} title={doneWords(done)} onClick={() => finish(note)}>
@@ -361,7 +364,7 @@ export function CaptureDialog({ host, source, onClose, onCaptured }: {
   const [tagsText, setTagsText] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState("");
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     const trigger = document.activeElement;
@@ -384,7 +387,7 @@ export function CaptureDialog({ host, source, onClose, onCaptured }: {
         try {
           const tags = tagsText.split(",").map((tag) => tag.trim()).filter(Boolean);
           const receipt = await host.captureNote({ title: finalTitle, body, source, tags });
-          setSaved(receipt.path);
+          setSaved(true);
           onCaptured?.(receipt.path);
         } catch (problem) {
           setError(errorMessage(problem));
@@ -404,7 +407,7 @@ export function CaptureDialog({ host, source, onClose, onCaptured }: {
           <input value={tagsText} disabled={saving} onChange={(event) => setTagsText(event.currentTarget.value)} />
         </label>
         {error && <p role="alert" className="notice">{error}</p>}
-        {saved && <p role="status" title={saved}>{t("inbox.capturedTo", "Saved to your Inbox. Open Inbox to process it.")}</p>}
+        {saved && <p role="status">{t("inbox.capturedTo", "Saved to your Inbox. Open Inbox to process it.")}</p>}
         <div className="actions">
           <button type="submit" disabled={saving}>{saving ? t("inbox.capturing", "Capturing…") : t("inbox.capture", "Capture")}</button>
           <button type="button" className="secondary" disabled={saving} onClick={() => dialog.current?.close()}>

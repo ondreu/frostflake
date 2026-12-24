@@ -10,6 +10,7 @@ import type { Json, NoteHost, ObjectType } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor, type IconName } from "./icons";
 import { relativeDate } from "./units";
+import { shownName, shownPath } from "./note-names.ts";
 
 // How one property value looks in every layout, and the control that edits it.
 
@@ -239,7 +240,7 @@ function LinkEditor({ host, name, target, value, onSave }: { host: NoteHost; nam
   }, [host]);
   const query = text.trim().toLowerCase();
   const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
-  const shown = paths.filter((path) => leaf(path).toLowerCase().includes(query))
+  const shown = paths.filter((path) => (leaf(path).toLowerCase().includes(query) || shownName(path).toLowerCase().includes(query)))
     .sort((a, b) => Number(!leaf(a).toLowerCase().startsWith(query)) - Number(!leaf(b).toLowerCase().startsWith(query)) || leaf(a).localeCompare(leaf(b)))
     .slice(0, 30);
   // A name two notes share is linked by its whole path.
@@ -260,8 +261,8 @@ function LinkEditor({ host, name, target, value, onSave }: { host: NoteHost; nam
       onKeyDown={(event) => { if (event.key === "Enter" && shown[0]) { event.preventDefault(); onSave(link(shown[0])); } }} />
     <div className="bv-list">
       {!isBlank(value) && !query && <PickRow label={plainLink(String(value))} on onClick={() => onSave(value!)} />}
-      {shown.map((path) => <button key={path} type="button" className="bv-item" title={path} onClick={() => onSave(link(path))}>
-        <Icon name={target ? iconFor(target.icon) : "file"} color={target && typeColor(target)} /><span className="bv-item-label">{leaf(path)}</span>
+      {shown.map((path) => <button key={path} type="button" className="bv-item" title={shownPath(path)} onClick={() => onSave(link(path))}>
+        <Icon name={target ? iconFor(target.icon) : "file"} color={target && typeColor(target)} /><span className="bv-item-label">{shownName(path)}</span>
         {!folder && path.includes("/") && <span className="bv-item-detail">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>)}
       {query && host.createNote && !paths.some((path) => leaf(path).toLowerCase() === query) && <button type="button" className="bv-item"
         onClick={() => void create()}><Icon name="plus" />

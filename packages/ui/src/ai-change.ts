@@ -3,6 +3,7 @@
 // revision-checked host calls the app itself uses.
 import { undoPatches, type BytePatch } from "./history.ts";
 import type { NoteHost } from "./host.ts";
+import { readTitles, titleOf } from "./note-names.ts";
 import { wholeNotePatches } from "./units.ts";
 
 export type ChangePreview = { path: string; before: string; after: string };
@@ -57,7 +58,7 @@ export function problem(error: unknown): string {
   return String(shaped?.message || shaped?.code || shaped?.kind || error);
 }
 
-/** A vault path for what the model named: the path itself, with `.md` added, or a unique note name. */
+/** A vault path for what the model named: the path itself, with `.md` added, a unique note name, or the title of one waiting capture. */
 export async function resolvePath(host: NoteHost, named: string): Promise<string | null> {
   const wanted = named.trim().replace(/^\/+/, "").replace(/^\[\[|\]\]$/g, "").split("|")[0].split("#")[0];
   if (!wanted) return null;
@@ -69,7 +70,13 @@ export async function resolvePath(host: NoteHost, named: string): Promise<string
   const byName = paths.filter((path) => (path.split("/").pop() ?? "").toLowerCase().replace(/\.md$/, "") === lower);
   if (byName.length === 1) return byName[0];
   const byPath = paths.filter((path) => path.toLowerCase().replace(/\.md$/, "") === lower);
-  return byPath.length === 1 ? byPath[0] : null;
+  if (byPath.length === 1) return byPath[0];
+  if (byName.length || byPath.length) return null;
+  // A capture's file is a number; people, and so the model, say its title.
+  await readTitles(host, paths, () => true);
+  const title = named.trim().replace(/^\[\[|\]\]$/g, "").toLowerCase();
+  const titled = paths.filter((path) => titleOf(path)?.toLowerCase() === title);
+  return titled.length === 1 ? titled[0] : null;
 }
 
 /** The byte patch that replaces `find` (which must occur exactly once) in `source`. */

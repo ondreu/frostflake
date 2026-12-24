@@ -18,6 +18,7 @@ import { t } from "./i18n";
 import { SheetMenu } from "./phone-sheet";
 import { useDailySettings, useInboxDevice } from "./ai-daily";
 import type { Skill } from "./ai-skills";
+import { shownName } from "./note-names.ts";
 
 const AttachPicker = lazy(() => import("./ai-attach"));
 
@@ -164,7 +165,7 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
       </ul>}
       {(skill || attach || (!forAgent && attachments.length > 0)) && <div className="ai-chips">
         {skill && chip("skill", "spark", skill.name, t("skills.detach", "Don't run {name}", { name: skill.name }), () => setDraft({ skill: null }))}
-        {attach && !(forAgent && chat?.events.some((event) => event.note?.path === attach)) && chip("open", "file", attach.split("/").pop()!.replace(/\.md$/i, ""), t("ai.detach", "Don't send the open note"), () => setSkipNote(attach))}
+        {attach && !(forAgent && chat?.events.some((event) => event.note?.path === attach)) && chip("open", "file", shownName(attach), t("ai.detach", "Don't send the open note"), () => setSkipNote(attach))}
         {!forAgent && attachments.map((item) => chip(attachmentKey(item), item.kind === "folder" ? "folder" : item.kind === "image" ? "image" : "file", attachmentName(item),
           t("ai.detachItem", "Don't send {name}", { name: attachmentName(item) }), () => setDraft({ attachments: attachments.filter((other) => other !== item) })))}
       </div>}

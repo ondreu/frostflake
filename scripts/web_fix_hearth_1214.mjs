@@ -224,7 +224,7 @@ try {
 
       const captureCard = await importCopy(page, "quick-capture", "Copied capture", "Write something first.", "Write something.");
       const prompt = page.locator("dialog.artifact-permission-dialog");
-      const captured = () => page.evaluate(async () => (await window.pkmSpike.host.listPaths()).filter((path) => path.includes("art project")));
+      const captured = () => page.evaluate(async () => (await window.pkmSpike.host.listInbox()).flatMap((group) => group.notes).filter((note) => note.title.includes("art project")));
       await captureCard.getByPlaceholder("Write a quick note").fill("My first note: art project ideas for class");
       await captureCard.getByRole("button", { name: "Capture", exact: true }).click();
       await prompt.getByRole("button", { name: "Cancel", exact: true }).click();

@@ -10,10 +10,11 @@ import { useIsMobile } from "./mobile";
 import { KIND_ICONS } from "./base-values";
 import { propertyKeyProblem } from "./object-shell-model.ts";
 import { kindLabel, PROPERTY_KINDS, type PropertyKind } from "./objects-model";
-import { countOf, objectName, propertyKey, pluralWord, propertyLabel, shownPair, shownValue, typePlural } from "./object-props.ts";
+import { countOf, propertyKey, pluralWord, propertyLabel, shownPair, shownValue, typePlural } from "./object-props.ts";
 import { pluralOf } from "./objects-model";
 import type { Said } from "./said";
 import { typeUsage, type Usage } from "./type-changes.ts";
+import { shownName } from "./note-names.ts";
 
 // Changes to many objects at once. Every window shows what will happen
 // before anything is written, writes all of it or nothing, and can be undone.
@@ -45,7 +46,7 @@ function usePlan(host: NoteHost, change: BulkChange | null, round: number): Chec
 function Names({ paths }: { paths: readonly string[] }) {
   const [all, setAll] = useState(false);
   if (!paths.length) return null;
-  return <div className="bulk-names"><ul>{(all ? paths : paths.slice(0, LISTED)).map((path) => <li key={path} data-bulk-object={path}>{objectName(path)}</li>)}</ul>
+  return <div className="bulk-names"><ul>{(all ? paths : paths.slice(0, LISTED)).map((path) => <li key={path} data-bulk-object={path}>{shownName(path)}</li>)}</ul>
     {paths.length > LISTED && !all && <button type="button" className="ghost type-add" onClick={() => setAll(true)}>{t("objects.lostMore", "Show {count} more", { count: paths.length - LISTED })}</button>}</div>;
 }
 
@@ -238,7 +239,7 @@ function MergeTwo({ host, change, picks, setPicks, onSwap, onClose, onDone }: {
   onSwap: () => void; onClose: () => void; onDone: (said: Said, merged: { keep: string; other: string }) => void;
 }) {
   const { keep, other } = change;
-  const [first, second] = [objectName(keep), objectName(other)];
+  const [first, second] = [shownName(keep), shownName(other)];
   // The questions stay on screen while an answer is checked.
   const [asked, setAsked] = useState<BulkPlan["differences"]>([]);
   const open = asked.filter((item) => !picks[item.key]).length;
@@ -277,15 +278,15 @@ function PickObject({ host, types, path, onPick, onClose }: { host: NoteHost; ty
       const filter = own ? `type == ${JSON.stringify(String(own))}` : 'file.ext == "md" && !type';
       const result = await host.queryBase(null, 0, { source: `filters: '${filter.replace(/'/g, "''")}'\nviews:\n  - type: table\n    name: All\n    order:\n      - file.name\n` });
       const found = result.groups.flatMap((group) => group.rows.map((row) => row.path)).filter((item) => item !== path && !templates.has(item));
-      if (live) setPaths(found.sort((a, b) => objectName(a).localeCompare(objectName(b))));
+      if (live) setPaths(found.sort((a, b) => shownName(a).localeCompare(shownName(b))));
     })().catch((failure) => { if (live) setProblem(bulkProblem(failure, t)); });
     return () => { live = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const title = t("bulk.pickTitle", "Merge “{name}” with…", { name: objectName(path) });
-  const found = (paths ?? []).filter((item) => objectName(item).toLowerCase().includes(query.trim().toLowerCase()));
+  const title = t("bulk.pickTitle", "Merge “{name}” with…", { name: shownName(path) });
+  const found = (paths ?? []).filter((item) => shownName(item).toLowerCase().includes(query.trim().toLowerCase()));
   return <Popover label={title} title={title} sheet={mobile} onClose={onClose}><div className="bv-form bulk-change">
     <input autoFocus data-autofocus data-merge-find aria-label={t("bulk.find", "Find an object")} placeholder={t("bulk.find", "Find an object")} value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
-    <div className="bv-menu bulk-found">{found.slice(0, FOUND).map((item) => <button type="button" key={item} className="ghost" data-merge-with={item} onClick={() => onPick(item)}><Icon name="file" /><span>{objectName(item)}</span></button>)}</div>
+    <div className="bv-menu bulk-found">{found.slice(0, FOUND).map((item) => <button type="button" key={item} className="ghost" data-merge-with={item} onClick={() => onPick(item)}><Icon name="file" /><span>{shownName(item)}</span></button>)}</div>
     {found.length > FOUND && <p className="bv-faint">{t("bulk.findMore", "{count} more. Type a part of the name.", { count: found.length - FOUND })}</p>}
     {paths && !found.length && <p className="bv-faint">{t("bulk.findNone", "There is no other object of this type with that name.")}</p>}
     {problem && <p className="bv-problem" role="alert">{problem}</p>}
