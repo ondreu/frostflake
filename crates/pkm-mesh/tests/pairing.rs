@@ -1,14 +1,15 @@
-//! Pairing a new device with a six-digit code and approval on screen,
+//! Pairing a new device with a code that both users confirm,
 //! over channels standing in for a connection.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use pkm_mesh::{
     Device, RecoveryKit,
+    handshake::{Answer, Gift, GreetError, Host, Info, Joiner, Notice, PairError, Say},
     membership::{DeviceKey, MemberKey},
-    pairing::{PairError, host, host_with_server_key, join, join_with_server_key, new_code},
     session::{Conn, NoSave, run},
 };
+use pkm_pairing::Code;
 
 struct Pipe {
     tx: Sender<Vec<u8>>,
@@ -50,37 +51,70 @@ fn pipes(bindings: ([u8; 32], [u8; 32])) -> (Pipe, Pipe) {
 }
 
 struct Run {
-    joined: Result<Device, PairError>,
+    joined: Result<(Device, Gift), Why>,
     hosted: Result<MemberKey, PairError>,
     /// What the member device's user was asked to approve.
     asked: Vec<(String, MemberKey)>,
 }
 
+#[derive(Debug)]
+enum Why {
+    Greeting(GreetError),
+    Pairing(PairError),
+}
+
+fn gift() -> Gift {
+    Gift {
+        server_key: Some([7; 32]),
+        relay: None,
+        port: 7420,
+    }
+}
+
 /// Pairs over one connection and, when both sides succeed, syncs over the
-/// same connection, as the tool does.
+/// same connection, as the app does. `users` are what the member's and the
+/// new device's users say.
 fn pair(
     member: &mut Device,
-    codes: (&str, &str),
+    codes: (&Code, &Code),
     name: &str,
-    answer: Option<&str>,
+    users: (Say, Say),
     bindings: ([u8; 32], [u8; 32]),
 ) -> Run {
     let (mut left, mut right) = pipes(bindings);
     let mut asked = Vec::new();
     let (joined, hosted) = std::thread::scope(|scope| {
         let joiner = scope.spawn(move || {
-            let mut device = join(&mut left, codes.0, name, DeviceKey::generate())?;
+            let key = DeviceKey::generate();
+            let joiner = Joiner::greet(&mut left, codes.0, &key, name).map_err(Why::Greeting)?;
+            assert_eq!(
+                (&*joiner.info.device, &*joiner.info.notebook),
+                ("Desktop", "Garden")
+            );
+            let (mut device, gift) = joiner
+                .confirm(&mut left, key, &mut |_| users.1)
+                .map_err(Why::Pairing)?;
             run(&mut device, &mut NoSave, &mut left, true).expect("session after pairing");
-            Ok(device)
+            Ok((device, gift))
         });
         let asked = &mut asked;
         let hosted = (|| {
-            let key = host(member, &mut right, codes.1, &mut |name, key| {
-                asked.push((name.to_owned(), *key));
-                answer.map(str::to_owned)
+            let host = Host::greet(&mut right, codes.1, &mut |right| Some(right()))?;
+            asked.push((host.name.clone(), host.key));
+            let info = Info {
+                device: "Desktop".into(),
+                notebook: "Garden".into(),
+            };
+            host.confirm(&mut right, &info, &mut |theirs| match (users.0, theirs) {
+                (Say::Yes, Say::Yes) => Answer::Admit,
+                (mine, _) => Answer::Say(mine),
             })?;
+            member
+                .approve(host.key, &host.name)
+                .map_err(|_| PairError::NotAMember)?;
+            host.admit(&mut right, member.roster.create_op(), &gift())?;
             run(member, &mut NoSave, &mut right, false).expect("session after pairing");
-            Ok(key)
+            Ok(host.key)
         })();
         drop(right);
         (joiner.join().unwrap(), hosted)
@@ -92,6 +126,9 @@ fn pair(
     }
 }
 
+const SAME: ([u8; 32], [u8; 32]) = ([5; 32], [5; 32]);
+const BOTH: (Say, Say) = (Say::Yes, Say::Yes);
+
 fn member() -> Device {
     let mut device = Device::first(&RecoveryKit::generate().root_key("pass"), "Desktop");
     device
@@ -101,79 +138,49 @@ fn member() -> Device {
 }
 
 #[test]
-fn the_right_code_and_an_approval_bring_the_new_device_in_with_the_vault() {
+fn the_right_code_and_two_confirmations_bring_the_new_device_in_with_the_vault() {
     let mut desktop = member();
-    let code = new_code();
-    let run = pair(
-        &mut desktop,
-        (&code, &code),
-        "Phone",
-        Some("My phone"),
-        ([5; 32], [5; 32]),
-    );
-    let phone = run.joined.unwrap();
+    let code = Code::random();
+    let run = pair(&mut desktop, (&code, &code), "Phone", BOTH, SAME);
+    let (phone, received) = run.joined.map_err(|why| format!("{why:?}")).unwrap();
     let key = run.hosted.unwrap();
     assert_eq!(key, phone.member_key());
     assert_eq!(run.asked, vec![("Phone".to_owned(), key)]);
     // The approval and the notes arrived in the same connection.
     assert!(phone.roster.is_member(&key));
-    assert_eq!(
-        phone
-            .roster
-            .members()
-            .get(&key)
-            .map(|member| member.name.as_str()),
-        Some("My phone")
-    );
     assert_eq!(phone.replica.view(), desktop.replica.view());
+    assert_eq!((received.server_key, received.port), (Some([7; 32]), 7420));
 }
 
 #[test]
 fn a_wrong_code_is_refused_before_anyone_is_asked() {
     let mut desktop = member();
     let before = desktop.roster.members();
-    let run = pair(
-        &mut desktop,
-        ("123456", "654321"),
-        "Intruder",
-        Some("Intruder"),
-        ([5; 32], [5; 32]),
-    );
-    assert!(
-        matches!(run.hosted, Err(PairError::WrongCode)),
-        "{:?}",
-        run.hosted
-    );
-    // The new device's user is told why (Iris saw only a closed
-    // connection on the LAN).
-    assert!(
-        matches!(run.joined, Err(PairError::WrongCode)),
-        "{:?}",
-        run.joined.err()
-    );
+    let codes = (Code::random(), Code::random());
+    let run = pair(&mut desktop, (&codes.0, &codes.1), "Intruder", BOTH, SAME);
+    assert!(matches!(run.hosted, Err(PairError::WrongCode)));
+    // The new device's user is told why, not only cut off.
+    assert!(matches!(
+        run.joined,
+        Err(Why::Greeting(GreetError::Refused(Notice::WrongCode)))
+    ));
     assert!(run.asked.is_empty());
     assert_eq!(desktop.roster.members(), before);
 }
 
+/// The right code is not enough: each side's user has to confirm.
 #[test]
-fn a_declined_device_learns_nothing_of_the_vault() {
-    let mut desktop = member();
-    let before = desktop.roster.members();
-    let run = pair(
-        &mut desktop,
-        ("111111", "111111"),
-        "Unknown laptop",
-        None,
-        ([5; 32], [5; 32]),
-    );
-    assert!(
-        matches!(run.joined, Err(PairError::Declined)),
-        "{:?}",
-        run.joined.err()
-    );
-    assert!(matches!(run.hosted, Err(PairError::Declined)));
-    assert_eq!(run.asked.len(), 1);
-    assert_eq!(desktop.roster.members(), before);
+fn either_user_can_decline_and_nothing_is_shared() {
+    for users in [(Say::No, Say::Yes), (Say::Yes, Say::No)] {
+        let mut desktop = member();
+        let before = desktop.roster.members();
+        let code = Code::random();
+        let run = pair(&mut desktop, (&code, &code), "Unknown laptop", users, SAME);
+        assert!(matches!(run.joined, Err(Why::Pairing(PairError::Declined))));
+        assert!(matches!(run.hosted, Err(PairError::Declined)));
+        assert_eq!(run.asked.len(), 1);
+        assert_eq!(desktop.roster.members(), before);
+    }
 }
 
 #[test]
@@ -181,102 +188,38 @@ fn a_relay_between_two_connections_cannot_complete_a_pairing() {
     // The relay knows the code (shoulder-surfed) but terminated two
     // separate encrypted connections: the tags bind each one.
     let mut desktop = member();
+    let code = Code::random();
     let run = pair(
         &mut desktop,
-        ("222222", "222222"),
+        (&code, &code),
         "Phone",
-        Some("Phone"),
+        BOTH,
         ([1; 32], [2; 32]),
     );
-    assert!(
-        matches!(run.hosted, Err(PairError::WrongCode)),
-        "{:?}",
-        run.hosted
-    );
-    assert!(run.asked.is_empty());
+    assert!(matches!(run.hosted, Err(PairError::WrongCode)));
+    assert!(run.joined.is_err() && run.asked.is_empty());
 }
 
 #[test]
 fn names_with_control_characters_are_never_shown() {
     let mut desktop = member();
-    let run = pair(
-        &mut desktop,
-        ("333333", "333333"),
-        "Phone\u{1b}[2J",
-        Some("Phone"),
-        ([5; 32], [5; 32]),
-    );
-    assert!(matches!(run.joined, Err(PairError::Protocol)));
-    assert!(run.asked.is_empty());
+    let code = Code::random();
+    let run = pair(&mut desktop, (&code, &code), "Phone\u{1b}[2J", BOTH, SAME);
+    assert!(matches!(run.hosted, Err(PairError::Protocol)));
+    assert!(run.joined.is_err() && run.asked.is_empty());
 }
 
 #[test]
 fn a_removed_device_cannot_approve_a_new_one() {
-    let root = RecoveryKit::generate().root_key("pass");
+    let root = RecoveryKit::generate().root_key("");
     let mut desktop = Device::first(&root, "Desktop");
     let mut laptop = Device::joining(desktop.roster.create_op().clone()).unwrap();
     desktop.approve(laptop.member_key(), "Laptop").unwrap();
     pkm_mesh::connect(&mut desktop, &mut laptop, None).unwrap();
     desktop.remove(laptop.member_key()).unwrap();
     pkm_mesh::connect(&mut desktop, &mut laptop, None).ok();
-    let (mut left, mut right) = pipes(([5; 32], [5; 32]));
-    let hosted = host(&mut laptop, &mut right, "444444", &mut |_, _| {
-        Some("x".into())
-    });
-    assert!(matches!(hosted, Err(PairError::NotAMember)), "{hosted:?}");
-    drop(right);
-    assert!(join(&mut left, "444444", "Phone", DeviceKey::generate()).is_err());
-}
-
-#[test]
-fn a_version_one_host_still_pairs_without_a_server_key() {
-    let root = RecoveryKit::generate().root_key("pass");
-    let mut desktop = Device::first(&root, "Desktop");
-    let (mut left, mut right) = pipes(([5; 32], [5; 32]));
-    let (joined, hosted) = std::thread::scope(|scope| {
-        let joiner = scope.spawn(move || {
-            join_with_server_key(&mut left, "654321", "Phone", DeviceKey::generate())
-        });
-        let hosted = host(&mut desktop, &mut right, "654321", &mut |_, _| {
-            Some("Phone".into())
-        });
-        (joiner.join().expect("joiner thread"), hosted)
-    });
-    assert!(hosted.is_ok(), "{hosted:?}");
-    let (_, received) = joined.expect("the phone joins");
-    assert_eq!(received, None);
-}
-
-#[test]
-fn a_version_two_response_carries_the_server_content_key() {
-    let root = RecoveryKit::generate().root_key("pass");
-    let mut desktop = Device::first(&root, "Desktop");
-    let (mut left, mut right) = pipes(([6; 32], [6; 32]));
-    let server_key = [7u8; 32];
-    let (joined, hosted) = std::thread::scope(|scope| {
-        let joiner = scope.spawn(move || {
-            join_with_server_key(&mut left, "123456", "Phone", DeviceKey::generate())
-        });
-        let hosted = host_with_server_key(
-            &mut desktop,
-            &mut right,
-            "123456",
-            Some(server_key),
-            &mut |_, _| Some("Phone".into()),
-        );
-        (joiner.join().expect("joiner thread"), hosted)
-    });
-    assert!(hosted.is_ok(), "{hosted:?}");
-    let (_, received) = joined.expect("the phone joins");
-    assert_eq!(received, Some(server_key));
-}
-
-#[test]
-fn codes_are_six_digits_and_vary() {
-    let codes: Vec<String> = (0..20).map(|_| new_code()).collect();
-    for code in &codes {
-        assert!(code.len() == 6 && code.bytes().all(|byte| byte.is_ascii_digit()));
-    }
-    let distinct: std::collections::BTreeSet<&String> = codes.iter().collect();
-    assert!(distinct.len() > 10);
+    let code = Code::random();
+    let run = pair(&mut laptop, (&code, &code), "Phone", BOTH, SAME);
+    assert!(matches!(run.hosted, Err(PairError::NotAMember)));
+    assert!(run.joined.is_err());
 }

@@ -2,10 +2,11 @@
 //! vaults until the prototype exists.
 //!
 //!   pkm-mesh create  --state DIR --name NAME --kit-file FILE
-//!   pkm-mesh pair    --state DIR --vault DIR --listen ADDR --allow-write [--yes]
-//!                    (prints a six-digit code, asks before approving)
-//!   pkm-mesh join    --state DIR --vault DIR --peer ADDR --code CODE
-//!                    --name NAME --allow-write
+//!   pkm-mesh pair    --state DIR --vault DIR --listen ADDR [--name NOTEBOOK]
+//!                    [--discover PORT] [--announce ADDR] --allow-write [--yes]
+//!                    (prints a code, asks before approving)
+//!   pkm-mesh join    --state DIR --vault DIR --name NAME [--peer ADDR]
+//!                    --allow-write [--yes]  (reads the code from stdin)
 //!   pkm-mesh approve --state DIR --device KEY --name NAME
 //!   pkm-mesh remove  --state DIR --device KEY     (and what it admitted)
 //!   pkm-mesh add     --state DIR --device KEY --name NAME (re-admit a
@@ -21,11 +22,12 @@
 //!                    [--interval SECONDS] [--rounds N] [--discover PORT
 //!                    [--announce ADDR]] --allow-write
 //!
-//! `pair` and `join` bring a new device in: the member device shows a
-//! code, the new device's user types it, the member device's user approves
-//! the named device, and both sync over the same connection. A wrong code
-//! ends the pairing; the next one needs a new code. `--yes` approves
-//! without asking, for tests. `approve` adds a device by its key instead.
+//! `pair` and `join` bring a new device in, also with the app at the other
+//! end: the member device shows a code, the new device's user types it,
+//! both confirm the same fingerprint, and the notes come over the same
+//! connection. Without `--peer` the new device calls on the local network.
+//! `--yes` confirms without asking, for tests. `approve` adds a device by
+//! its key instead.
 //!
 //! `serve` reconciles the vault, accepts one peer, syncs, and reconciles
 //! again; `sync` does the same as the connecting side. `run` keeps going:
@@ -40,17 +42,25 @@
 
 use std::{
     collections::HashMap,
-    net::{TcpListener, TcpStream},
-    path::PathBuf,
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    path::{Path, PathBuf},
     process::ExitCode,
+    sync::Arc,
+    thread,
+    time::Duration,
 };
 
-use pkm_mesh::{MemberKey, MembershipError, RecoveryKit, membership::DeviceKey, pairing};
+use pkm_mesh::{MemberKey, MembershipError, RecoveryKit};
 use pkm_mesh_native::{
     contacts::Via,
     noise::NoiseConn,
+    pair::{
+        HostOptions, Invite, JoinOptions, JoinStatus, Joiner, LIFETIME, PairingHost, PairingStatus,
+        SEARCH,
+    },
     running::report,
     service::{LanSettings, MeshService},
+    setup::DISCOVERY_PORT,
     state::{DeviceStatus, MeshState, status},
 };
 use pkm_vault_fs::Vault;
@@ -87,6 +97,22 @@ impl Args {
             .map(String::as_str)
             .ok_or(format!("missing {name}"))
     }
+    fn port(&self, name: &str) -> Result<Option<u16>, String> {
+        let Ok(text) = self.get(name) else {
+            return Ok(None);
+        };
+        text.parse()
+            .map(Some)
+            .map_err(|_| format!("{name} is not a port"))
+    }
+    fn address(&self, name: &str) -> Result<Option<SocketAddr>, String> {
+        let Ok(text) = self.get(name) else {
+            return Ok(None);
+        };
+        text.parse()
+            .map(Some)
+            .map_err(|_| format!("{name} is not an address"))
+    }
     fn path(&self, name: &str) -> Result<PathBuf, String> {
         self.get(name).map(PathBuf::from)
     }
@@ -101,6 +127,153 @@ fn open_vault(args: &Args) -> Result<Vault, String> {
 
 fn print(message: &str) {
     println!("{message}");
+}
+
+/// The local network's broadcast address, unless `listen` is one address
+/// only, such as `127.0.0.1` in a test.
+fn call_on(listen: &str) -> Option<SocketAddr> {
+    listen
+        .starts_with("0.0.0.0")
+        .then(|| (Ipv4Addr::BROADCAST, DISCOVERY_PORT).into())
+}
+
+/// Asks on the terminal, unless `--yes` was given.
+fn agreed(args: &Args, question: &str) -> bool {
+    if args.flags.iter().any(|flag| flag == "--yes") {
+        return true;
+    }
+    println!("{question}? [y/N]");
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).is_ok() && matches!(answer.trim(), "y" | "Y" | "yes")
+}
+
+fn pair(args: &Args, state_dir: &Path) -> Result<(), String> {
+    let listen = args.get("--listen")?;
+    let host = listen
+        .rsplit_once(':')
+        .ok_or("--listen is not an address")?;
+    let vault = open_vault(args)?;
+    let mut state = MeshState::open(state_dir).map_err(|error| error.to_string())?;
+    report(&mut state, &vault, "before", &print)?;
+    let service = MeshService::start(
+        state,
+        vault,
+        LanSettings {
+            listen: listen.to_owned(),
+            peers: Vec::new(),
+            discover: args.port("--discover")?,
+            announce: args.address("--announce")?,
+            interval: 5,
+        },
+        Box::new(|message| println!("{message}")),
+    )?;
+    let window = PairingHost::open(
+        Arc::clone(&service),
+        HostOptions {
+            listen_host: host.0.to_owned(),
+            announce: args.address("--announce")?.or_else(|| call_on(listen)),
+            lifetime: LIFETIME,
+            notebook: args.get("--name").unwrap_or("Notebook").to_owned(),
+            server_key: None,
+            relay: None,
+            common_relay: None,
+            meeting: None,
+            adopt: None,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    if let PairingStatus::Waiting { code, invite, .. } = window.status() {
+        println!("pairing code: {code}");
+        let invite = Invite::parse(&invite).map_err(|_| "no address to listen on")?;
+        for address in invite.addresses {
+            println!("listening on {address}");
+        }
+    }
+    let mut asked = false;
+    loop {
+        match window.status() {
+            PairingStatus::Approve {
+                name, fingerprint, ..
+            } if !asked => {
+                asked = true;
+                window.answer(agreed(
+                    args,
+                    &format!("approve device \"{name}\" ({fingerprint})"),
+                ));
+            }
+            // The new device went away before both confirmed.
+            PairingStatus::Waiting { .. } => asked = false,
+            PairingStatus::Added { name, .. } => {
+                println!("added \"{name}\"");
+                // Its notes, if it brought any, are on disk before the end.
+                let _quiet = service.quiet();
+                std::process::exit(0);
+            }
+            PairingStatus::Failed { problem } => return Err(format!("pairing: {problem:?}")),
+            PairingStatus::Ended => return Err("pairing: closed".into()),
+            _ => {}
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn join(args: &Args, state_dir: &Path) -> Result<(), String> {
+    let vault = open_vault(args)?;
+    if MeshState::exists(state_dir) {
+        return Err("a device already lives in this state folder".into());
+    }
+    let name = args.get("--name")?.to_owned();
+    // From the terminal: other users of the machine can read arguments.
+    println!("type the code from the other device:");
+    let mut code = String::new();
+    std::io::stdin()
+        .read_line(&mut code)
+        .map_err(|error| error.to_string())?;
+    let mut invite = Invite::parse(&code).map_err(|error| format!("code: {error:?}"))?;
+    let mut call = call_on("0.0.0.0");
+    if let Ok(peer) = args.get("--peer") {
+        call = None;
+        invite.addresses = vec![peer.parse().map_err(|_| "peer is not an address")?];
+    }
+    let joiner = Joiner::new(JoinOptions {
+        invite,
+        name,
+        call,
+        common_relay: None,
+        meeting: None,
+        search: SEARCH,
+    });
+    let mut asked = false;
+    let admitted = thread::scope(|scope| {
+        let search = scope.spawn(|| joiner.run());
+        while !search.is_finished() {
+            if let JoinStatus::Confirm {
+                device,
+                notebook,
+                fingerprint,
+                ..
+            } = joiner.status()
+                && !asked
+            {
+                asked = true;
+                joiner.answer(agreed(
+                    args,
+                    &format!("join \"{notebook}\" from \"{device}\" as ({fingerprint})"),
+                ));
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        search.join().expect("the search does not panic")
+    })
+    .map_err(|problem| format!("pairing: {problem:?}"))?;
+    let (state, synced) = admitted
+        .settle(state_dir, &vault)
+        .map_err(|error| error.to_string())?;
+    println!("joined; this device is {}", state.device.member_key().hex());
+    if !synced {
+        println!("the notes did not all arrive; the next sync brings the rest");
+    }
+    Ok(())
 }
 
 fn run() -> Result<(), String> {
@@ -130,76 +303,8 @@ fn run() -> Result<(), String> {
                 state.device.member_key().hex()
             );
         }
-        "pair" => {
-            let vault = open_vault(&args)?;
-            let mut state = MeshState::open(&state_dir).map_err(|error| error.to_string())?;
-            report(&mut state, &vault, "before", &print)?;
-            let listener =
-                TcpListener::bind(args.get("--listen")?).map_err(|error| error.to_string())?;
-            let code = pairing::new_code();
-            println!("pairing code: {code}");
-            println!(
-                "listening on {}",
-                listener.local_addr().map_err(|e| e.to_string())?
-            );
-            let stream = listener.accept().map_err(|error| error.to_string())?.0;
-            let mut conn =
-                NoiseConn::handshake(stream, false).map_err(|error| error.to_string())?;
-            let yes = args.flags.iter().any(|flag| flag == "--yes");
-            let approved = pairing::host(&mut state.device, &mut conn, &code, &mut |name, key| {
-                if yes {
-                    return Some(name.to_owned());
-                }
-                println!("approve device \"{name}\" ({})? [y/N]", &key.hex()[..16]);
-                let mut answer = String::new();
-                std::io::stdin().read_line(&mut answer).ok()?;
-                matches!(answer.trim(), "y" | "Y" | "yes").then(|| name.to_owned())
-            })
-            .map_err(|error| format!("pairing: {error:?}"))?;
-            state.flush().map_err(|error| error.to_string())?;
-            println!("approved {}", approved.hex());
-            let outcome = state
-                .sync_over(&mut conn, false)
-                .map_err(|error| format!("session: {error:?}"))?;
-            if let Err(error) = state.record_contact(outcome.peer, Via::Lan, &outcome) {
-                println!("contacts not saved: {error}");
-            }
-            println!(
-                "synced: {} received, {} sent",
-                outcome.received, outcome.sent
-            );
-            report(&mut state, &vault, "after", &print)?;
-        }
-        "join" => {
-            let vault = open_vault(&args)?;
-            if MeshState::exists(&state_dir) {
-                return Err("a device already lives in this state folder".into());
-            }
-            let stream =
-                TcpStream::connect(args.get("--peer")?).map_err(|error| error.to_string())?;
-            let mut conn = NoiseConn::handshake(stream, true).map_err(|error| error.to_string())?;
-            let device = pairing::join(
-                &mut conn,
-                args.get("--code")?,
-                args.get("--name")?,
-                DeviceKey::generate(),
-            )
-            .map_err(|error| format!("pairing: {error:?}"))?;
-            let mut state = MeshState::create_paired(&state_dir, device)
-                .map_err(|error| format!("{error:?}"))?;
-            println!("joined; this device is {}", state.device.member_key().hex());
-            let outcome = state
-                .sync_over(&mut conn, true)
-                .map_err(|error| format!("session: {error:?}"))?;
-            if let Err(error) = state.record_contact(outcome.peer, Via::Lan, &outcome) {
-                println!("contacts not saved: {error}");
-            }
-            println!(
-                "synced: {} received, {} sent",
-                outcome.received, outcome.sent
-            );
-            report(&mut state, &vault, "after", &print)?;
-        }
+        "pair" => pair(&args, &state_dir)?,
+        "join" => join(&args, &state_dir)?,
         "approve" => {
             let mut state = MeshState::open(&state_dir).map_err(|error| error.to_string())?;
             let device = MemberKey::from_hex(args.get("--device")?).ok_or("device is not a key")?;
@@ -274,14 +379,8 @@ fn run() -> Result<(), String> {
                     .get("--peers")
                     .map(|list| list.split(',').map(str::to_owned).collect())
                     .unwrap_or_default(),
-                discover: match args.get("--discover") {
-                    Ok(port) => Some(port.parse().map_err(|_| "discover is not a port")?),
-                    Err(_) => None,
-                },
-                announce: match args.get("--announce") {
-                    Ok(to) => Some(to.parse().map_err(|_| "announce is not an address")?),
-                    Err(_) => None,
-                },
+                discover: args.port("--discover")?,
+                announce: args.address("--announce")?,
                 interval: args
                     .get("--interval")
                     .unwrap_or("5")

@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pkm_mesh::{DeviceKey, MemberKey, disk::Report, pairing::PairError};
+use pkm_mesh::{DeviceKey, MemberKey, disk::Report, handshake::PairError};
 use pkm_vault_fs::Vault;
 
 use crate::{

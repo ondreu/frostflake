@@ -288,7 +288,7 @@ dialog.phone-settings {
 .phone-settings .scheme-tools > * { flex: 1 1 100%; }
 .phone-settings .schemes { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: 56dvh; }
 .phone-settings .kit-words { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.phone-settings .sync-settings-view :is(.sync-setup-actions button, .sync-setup > button, .add-device button, .device-list button, .sync-form > button, .sync-restore button, .conflict-actions button) { min-height: var(--target-touch); }
+.phone-settings .sync-settings-view :is(.sync-setup-actions button, .sync-setup > button, .add-device button, .device-list button, .pair-join button, .pair-others button, .sync-form > button, .sync-restore button, .conflict-actions button) { min-height: var(--target-touch); }
 .phone-settings .sync-fold > summary { min-height: var(--target-touch); }
 .phone-settings .sync-setup label > :is(input:not([type="radio"]), textarea) { max-width: none; font-size: 1rem; }
 

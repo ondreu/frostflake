@@ -22,7 +22,7 @@ use pkm_mesh_native::{
     config::MeshConfig,
     pair::{
         Admitted, HostOptions, Invite, InviteError, JoinOptions, JoinProblem, JoinStatus, Joiner,
-        PairingHost, PairingStatus, Way,
+        LIFETIME, PairingHost, PairingStatus, Way,
     },
     relay::{PUBLIC, RelayLink},
 };
@@ -35,9 +35,6 @@ use crate::{
     sync_setup::{self, Busy, MeshRun, SyncFiles},
     vaults::{self, VaultKind},
 };
-
-/// How long a pairing window stays open.
-const LIFETIME: Duration = Duration::from_secs(10 * 60);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -111,7 +108,8 @@ fn read_enlarged(width: usize, grey: &[u8], halves: usize) -> Option<String> {
         let at = at.min((length - 1) * 256);
         (at / 256, at % 256)
     };
-    let pixel = |x: usize, y: usize| usize::from(grey[y.min(height - 1) * width + x.min(width - 1)]);
+    let pixel =
+        |x: usize, y: usize| usize::from(grey[y.min(height - 1) * width + x.min(width - 1)]);
     let mut picture = rqrr::PreparedImage::prepare_from_greyscale(
         width * halves / 2,
         height * halves / 2,
@@ -327,7 +325,9 @@ enum End {
     },
     Failed(JoinProblem),
     /// This device could not save what it got.
-    NotSaved { message: String },
+    NotSaved {
+        message: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -344,7 +344,9 @@ pub enum JoinView {
         folder: Option<String>,
     },
     Searching(JoinStatus),
-    Copying { state: &'static str },
+    Copying {
+        state: &'static str,
+    },
     #[allow(private_interfaces)]
     Ended(End),
 }

@@ -25,7 +25,8 @@ import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import "${ui}/tokens.css"; import "${ui}/ui.css"; import "${ui}/workspace.css";
 import { SettingsProvider, SettingsWorkspace, SetCard, useSettings } from "${ui}/settings.tsx";
-import { SyncSetup, ServerDevices, ServerAddDevice, AddDevice } from "${ui}/sync-setup.tsx";
+import { SyncSetup, ServerDevices, ServerAddDevice } from "${ui}/sync-setup.tsx";
+import { AddDevice } from "${ui}/pairing.tsx";
 import { SyncStatusCard } from "${ui}/sync-page.tsx";
 import { SyncRules } from "${ui}/sync-rules.tsx";
 import { OutsideNetwork } from "${ui}/outside-network.tsx";
@@ -36,13 +37,34 @@ const words = Array.from({ length: 24 }, (_, at) => "sample" + (at + 1));
 const pair = query.get("pair");
 const pairing = pair === "waiting" ? { state: "waiting", code: "123456", join_url: "https://sync.example.com/v1/pairing/made-up", addresses: ["192.0.2.4:5000"], expires_at: Math.floor(Date.now() / 1000) + 280 }
   : pair === "approve" ? { state: "approve", name: "Phone", fingerprint: "0000111122223333" } : null;
-let looks = 0;
+// A made-up code: no device waits for it.
+const squares = BigInt("0x1fc4b717f82e51b20dd4342976e932c6bb75dfd85d82ad20a0ff55555fc02d8c001a6349576a15f4d724f8c79fbeb7f6915dd669cb3ce91608c643eb04f893142fcb864d2237e01caf8b95bbe5150046b634c98fcd71a178d3206def103eb81d304a4e164ddeff800bbc48aff574bd6209bd9e3974f89dffbaa6053c5d1460e160bd6758bfd7e3db8").toString(2).padStart(33 * 33, "0");
+const number = "0000111122223333", show = query.get("show"), home = "192.0.2.7", own = "relay.example.com", publicHost = "relay.frostflake.dev";
+const showing = {
+  waiting: { state: "waiting", code: "ABC-DEF-GHJ", qr: { size: 33, squares }, expires_at: Math.floor(Date.now() / 1000) + 590, wrong: 0, left: false, relays: [{ host: publicHost, state: "connected" }] },
+  wrong: { state: "waiting", code: "ABC-DEF-GHJ", qr: { size: 33, squares }, expires_at: Math.floor(Date.now() / 1000) + 40, wrong: 2, left: true, relays: [{ host: own, state: "unreachable" }] },
+  approve: { state: "approve", name: "Phone", fingerprint: number, way: "relay", relay_added: publicHost, confirmed: false },
+  confirmed: { state: "approve", name: "Phone", fingerprint: number, way: "network", relay_added: null, confirmed: true },
+  syncing: { state: "syncing", name: "Phone" }, added: { state: "added", name: "Phone", relay_added: null },
+  "host-expired": { state: "failed", problem: "expired" }, guessed: { state: "failed", problem: "too_many_wrong" },
+}[show] ?? null;
+const lost = (more) => ({ state: "failed", problem: "not_found", network: "silent", vpn: false, relay: null, ...more });
+const joinStatus = {
+  searching: { state: "searching", seconds: 21 },
+  confirm: { state: "confirm", device: "Desk", notebook: "Garden", fingerprint: number, way: "network", confirmed: false, folder: "/home/me/Documents/Frostflake/Garden" },
+  copying: { state: "copying" }, joined: { state: "joined", location: null, synced: false, relay: publicHost },
+  lost: lost({}), "lost-vpn": lost({ vpn: true, relay: { host: own, state: "unreachable" } }),
+  "lost-permission": lost({ network: "blocked", relay: { host: publicHost, state: "connected" } }),
+  expired: { state: "failed", problem: "expired" }, "wrong-code": { state: "failed", problem: "wrong_code" }, declined: { state: "failed", problem: "declined" },
+}[show] ?? null;
+const joining = { deviceName: async () => "Laptop", start: async (code) => { if (code === "ABC-DEF-GHK") throw new Error("That code has a typing mistake. Compare it with the other screen."); window.joined = code; },
+  status: async () => joinStatus, answer: async () => {}, cancel: async () => {}, open: async () => {}, pickPlace: phone ? undefined : async () => true,
+  readCode: phone ? async () => ({ seen: "nothing" }) : undefined };
 const host = {
   state: async () => ({ mode: "off", can_set_up: true, reason: null, suggested_name: "Laptop", problem: null }),
   discardKit: async () => {}, serverNeedsKit: async () => true, serverNewKit: async () => ({ words, challenge: [3, 9, 20] }),
-  newKit: async () => ({ words, challenge: [3, 9, 20] }), // The other device starts waiting only after the first look.
-  findDevices: async () => ++looks > 1 ? ["192.0.2.4:5000"] : [], addDevice: async () => pairing,
-  pairing: async () => pairing, serverPairing: async () => pairing, serverAddDevice: async () => pairing, serverCancelPairing: async () => {}, cancelPairing: async () => {},
+  newKit: async () => ({ words, challenge: [3, 9, 20] }), addDevice: async () => showing, answerPairing: async () => {},
+  pairing: async () => showing, serverPairing: async () => pairing, serverAddDevice: async () => pairing, serverCancelPairing: async () => {}, cancelPairing: async () => {},
   serverDevices: async () => [{ device: "1", name: "Laptop", revoked: false }, { device: "2", name: "Phone", revoked: false }, { device: "3", name: "Old tablet", revoked: true }],
 };
 const notes = { listPaths: async () => [], readText: async () => { throw new Error("none"); }, writeConfig: async () => {} };
@@ -62,8 +84,8 @@ const relayHost = { relay: async () => relay, setRelay: async (link) => {
 const devices = h(SetCard, { title: "Devices" }, h(ServerDevices, { host, thisDevice: "Laptop" }), h(ServerAddDevice, { host }));
 const server = (change, extra = {}) => [h(SyncStatusCard, { glance: serverGlance({ ...base, ...change }, "sync.example.com"), ...extra }), devices];
 const states = {
-  "off-web": () => [h(SyncSetup, { host, peerAvailable: false, onStarted() {} })],
-  "off-desktop": () => [h(SyncSetup, { host, onStarted() {} })],
+  "off-web": () => [h(SyncSetup, { host, onStarted() {} })],
+  "off-desktop": () => [h(SyncSetup, { host: { ...host, joining }, onStarted() {} })],
   "server-ok": () => server({}),
   "server-offline": () => server({ state: "retrying", retry_in_seconds: 30, last_error: "The server refused the connection." },
     { tooLarge: ["Attachments/A very long video name from the summer.mp4"], restore: { old_sequence: 42, new_sequence: 7 } }),
@@ -142,18 +164,66 @@ try {
     // The desktop asks how to sync only after what the user wants.
     tab = await visit("off-desktop");
     await choose(tab, "Set up sync on this device");
-    assert.deepEqual(await tab.locator(".sync-options button").allTextContents(), ["Set up local network sync", "Use my sync server"]);
+    assert.deepEqual(await tab.locator(".sync-options button").allTextContents(), ["Between my devices", "Use my sync server"]);
     await look(tab, "how");
     await choose(tab, "Back");
-    await choose(tab, "Join my other device");
-    assert.deepEqual(await tab.locator(".sync-options button").allTextContents(), ["Join over the local network", "Join a server vault", "Restore from recovery kit"]);
-    // A device that starts to wait later is found without another click.
-    const joining = await visit("off-desktop");
-    await choose(joining, "Join my other device");
-    await choose(joining, "Join over the local network");
-    await joining.getByText("Found it.").waitFor({ timeout: 5000 });
-    await joining.close();
     await tab.close();
+
+    // Joining asks for the code and nothing about how to connect.
+    tab = await visit("off-desktop", "&show=searching");
+    await choose(tab, "Join my other device");
+    const code = tab.locator(".pair-input");
+    await code.fill("abc def ghk");
+    assert.equal(await code.inputValue(), "ABC-DEF-GHK", "typed as it is written");
+    assert.equal(await tab.getByLabel("Name of this device").inputValue(), "Laptop");
+    assert.equal(await tab.getByRole("button", { name: "Scan the code" }).count(), phone ? 1 : 0);
+    await choose(tab, "Continue");
+    await tab.getByRole("alert").filter({ hasText: "typing mistake" }).waitFor();
+    await look(tab, "join");
+    await code.fill("ABCDEFGHJ");
+    await choose(tab, "Continue");
+    await tab.getByText("Looking for your other device…").waitFor();
+    assert.equal(await tab.evaluate(() => window.joined), "ABC-DEF-GHJ");
+    await look(tab, "join-searching");
+    await choose(tab, "Cancel");
+    await code.waitFor();
+    await tab.close();
+    for (const [show, step, text] of [
+      ["confirm", "Confirm", "Join Garden from Desk?"], ["copying", "Copy notes", "Copying your notes…"], ["joined", null, "The rest comes by itself"],
+      ["lost", "Find it", "Put both devices on the same Wi-Fi."], ["lost-vpn", "Find it", "A VPN is on here"],
+      ["lost-permission", "Find it", "does not let Frostflake use the local network"], ["expired", "Find it", "This code has expired."],
+      ["wrong-code", "Find it", "the code does not match"], ["declined", "Confirm", "This was declined on your other device."],
+    ]) {
+      tab = await visit("off-desktop", `&show=${show}`);
+      await choose(tab, "Join my other device");
+      await tab.locator(".pair-input").fill("ABCDEFGHJ");
+      await choose(tab, "Continue");
+      await tab.getByText(text).first().waitFor();
+      if (step) assert.equal(await tab.locator(".sync-steps [aria-current=step]").textContent().then((shown) => shown.includes(step)), true, `${show}: the step that failed is marked`);
+      await look(tab, `join-${show}`);
+      await tab.close();
+    }
+    // The other ways in: a sync server's link, and the recovery kit.
+    tab = await visit("off-desktop");
+    await choose(tab, "Join my other device");
+    await choose(tab, "Restore from recovery kit");
+    const kitForm = tab.locator("form[aria-label='Restore from recovery kit']");
+    await kitForm.getByLabel("Sync server address").fill("https://sync.example.com");
+    assert.equal(await kitForm.getByRole("button", { name: "Restore this vault" }).isEnabled(), false);
+    await look(tab, "restore");
+    await kitForm.getByLabel("Or your recovery passphrase").fill("made up for this check");
+    assert.equal(await kitForm.getByRole("button", { name: "Restore this vault" }).isEnabled(), true, "the passphrase alone is enough");
+    await tab.close();
+    // The device that shows the code.
+    for (const [show, text] of [["waiting", "Works for 10 more minutes."], ["wrong", "typed 2 times"], ["approve", "Add Phone to your devices?"],
+      ["confirmed", "Now confirm on Phone, too."], ["syncing", "Sending it your notes…"], ["added", "It now syncs with your devices."],
+      ["host-expired", "The code expired before a device used it."], ["guessed", "typed wrong five times"]]) {
+      tab = await visit("mesh", `&show=${show}`);
+      await tab.getByText(text).first().waitFor();
+      await tab.locator(".add-device").scrollIntoViewIfNeeded();
+      await look(tab, `add-${show}`);
+      await tab.close();
+    }
 
     tab = await visit("server-ok");
     assert.equal(await tab.locator(".sync-glance h3").textContent(), "Everything is synced");
@@ -266,12 +336,6 @@ try {
     assert.equal(await unsaved.locator(".sync-glance h3").textContent(), "The removal is not saved yet");
     await look(unsaved, "mesh-unsaved");
     await unsaved.close();
-    // Pairing between devices, with the address help open.
-    const pairing = await visit("mesh", "&pair=waiting");
-    await pairing.getByText("The new device cannot find this one?").click();
-    await pairing.getByText("192.0.2.4:5000").scrollIntoViewIfNeeded();
-    await look(pairing, "mesh-pairing");
-    await pairing.close();
     // Search opens a folded rule.
     if (phone) await tab.getByRole("button", { name: "Back to settings sections" }).click();
     await tab.getByRole("searchbox", { name: "Search settings" }).fill("exclude");

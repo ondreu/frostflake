@@ -302,13 +302,12 @@ try {
   assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), [...newFiles, created, "Templates/Entry.md"].sort());
   assert.equal(await page.getByRole("dialog", { name: "New note" }).count(), 0, "no untyped New note dialog");
 
-  // 9. Join makes a local copy only after confirmation and enters the real pairing form.
+  // 9. Join goes straight to the sync server's form in an empty notebook: a
+  // browser cannot reach another device itself.
   await page.goto(welcome);
   await page.getByRole("button", { name: "Join a synced notebook", exact: true }).click();
-  assert.deepEqual((await vaultList()).map(({ name }) => name).sort(), ["Garden", "Scratch"]);
-  await page.getByLabel("Name", { exact: true }).fill("Paired notes");
-  await page.getByRole("button", { name: "Create local copy" }).click();
   await page.getByRole("form", { name: "Join a server vault" }).waitFor();
+  assert.deepEqual((await vaultList()).map(({ name }) => name).sort(), ["Garden", "Notes", "Scratch"]);
   assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), []);
   assert.notEqual(openedId(), second);
   assert.equal(new URL(page.url()).searchParams.has("setup"), false, "the one-time join entry is consumed");
@@ -372,7 +371,7 @@ try {
     });
     const mark = await place(".welcome-mark");
     const column = await place(".welcome-choice");
-    for (const step of ["New notebook", "Join a synced notebook", "Import notes…"]) {
+    for (const step of ["New notebook", "Import notes…"]) {
       await page.getByRole("button", { name: step, exact: true }).click();
       await page.locator("form.welcome-card").waitFor();
       assert.deepEqual(await place(".welcome-mark"), mark, `${width}: the mark stays for ${step}`);

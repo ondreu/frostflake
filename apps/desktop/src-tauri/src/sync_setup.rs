@@ -24,9 +24,9 @@ use pkm_mesh_iroh::{Node, Relay, check_relay};
 use pkm_mesh_native::{
     config::MeshConfig,
     internet::{Internet, RelayState},
+    pair::PairingHost,
     relay::{PUBLIC_HOST, RelayLink},
     service::{MeshService, RemoveError},
-    pair::PairingHost,
     setup::{self, KitDraft},
     state::MeshState,
 };
@@ -504,10 +504,12 @@ pub struct KitRestoreInput {
     pub passphrase: Option<String>,
 }
 
+const KIT_NOT_CONFIRMED: &str =
+    "Those words do not match the recovery kit. Check them and try again.";
+
 /// The one error shown for any refused kit, so a wrong passphrase cannot be
 /// told apart from wrong words.
-const KIT_MISMATCH: &str =
-    "The words or passphrase do not match the recovery kit. Check both and try again.";
+const KIT_MISMATCH: &str = "The words or passphrase do not match. Check both and try again.";
 
 /// Claims a server as its first device, derives the server content key from
 /// the recovery kit, and starts syncing. With `restore`, an existing kit is
@@ -539,107 +541,31 @@ pub async fn server_setup(
                 "This vault already has a server setup.",
             ));
         }
-        // An existing kit restores its keys from the words and optional
-        // passphrase. Nothing about it is stored outside the draft on screen.
-        let restoring = restore.is_some();
-        // Kept only while this call runs, to unwrap the restored vault's
-        // epoch keys from their recovery wraps below; never stored.
-        let mut restore_material: Option<(String, String)> = None;
-        if let Some(restore) = restore {
-            restore_material = Some((
-                restore.words.clone(),
-                restore.passphrase.clone().unwrap_or_default(),
-            ));
-            let draft = KitDraft::restore(
-                &restore.words,
-                restore.passphrase.as_deref().unwrap_or(""),
-            )
-            .map_err(|_| failed("kit_mismatch", KIT_MISMATCH))?;
-            let mut setup = lock(&open.setup);
-            setup.kit = Some(draft);
-            setup.saved = false;
-        }
-        // The recovery kit derives both the content key and the owner
-        // signing key for the chained claim (docs 4.9), so claiming
-        // always needs the kit.
-        let (key, recovery_public, owner_secret) = {
-            let setup = lock(&open.setup);
-            let kit = setup.kit.as_ref().ok_or_else(|| {
-                failed(
-                    "kit_required",
-                    "Create a recovery kit to use a sync server.",
-                )
-            })?;
-            let confirmed = restoring
-                || setup.saved
-                || answers
-                    .as_ref()
-                    .is_some_and(|answers| kit.confirms(answers));
-            if !confirmed {
-                return Err(failed("kit_not_confirmed", KIT_MISMATCH));
-            }
-            let key = kit.server_content_key();
-            let recovery_public = kit.recovery_public();
-            let owner_secret = kit.owner_signing_key();
-            drop(setup);
-            // A claim spends the one-time setup code, so the key is saved
-            // before it is used. A restore spends nothing and must write
-            // nothing when the kit is refused, so its key is saved only
-            // after the server admits this device.
-            if !restoring {
-                save_server_key(&files.id, key)?;
-            }
-            (key, Some(recovery_public), owner_secret)
-        };
-        let credentials = {
-            let recovery = recovery_public.expect("kit recovery public");
-            if restoring {
-                // Re-admit this device to the vault the kit names: the
-                // owner-signed Add is the credential, and a wrong
-                // passphrase derives a kit no vault here knows. Every
-                // refusal gets the one plain kit answer.
-                server_setup::recover_device(&server, &name, key, &recovery, owner_secret)
-                    .map_err(|_| failed("kit_mismatch", KIT_MISMATCH))?
-            } else {
-                let owner = pkm_sync_native::DeviceSigningKey::from_bytes(owner_secret);
-                let signing = pkm_sync_native::DeviceSigningKey::generate()
-                    .map_err(|error| failed("server_setup_failed", error.to_string()))?;
-                let wrapping = pkm_sync_native::WrappingKey::generate()
-                    .map_err(|error| failed("server_setup_failed", error.to_string()))?;
-                let device_id = pkm_sync::DeviceId::from_bytes({
-                    let mut bytes = [0u8; 16];
-                    getrandom::fill(&mut bytes)
-                        .map_err(|error| failed("server_setup_failed", format!("{error}")))?;
-                    bytes
-                });
-                let genesis = owner.sign_create(
-                    &owner.public_hex(),
-                    device_id,
-                    &signing.public_hex(),
-                    &wrapping.public_hex(),
-                );
-                server_setup::first_device_genesis(
-                    server_setup::ClaimParams {
-                        server,
-                        setup_code,
-                        device_name: name.clone(),
-                        key,
-                        recovery_public: Some(recovery),
-                    },
-                    genesis,
-                    server_setup::ClaimKeys {
-                        wrapping,
-                        signing,
-                        device_id,
-                    },
+        // An existing kit opens its vault with the words, the passphrase, or
+        // both. Neither is stored anywhere.
+        let (credentials, restored) = match restore {
+            Some(restore) => {
+                // It spends nothing and writes nothing when the kit is
+                // refused: the key is saved only once the server let this
+                // device in.
+                let (kit, credentials) = server_setup::restore_vault(
+                    &server,
+                    &name,
+                    &restore.words,
+                    restore.passphrase.as_deref().unwrap_or(""),
                     None,
                 )
-                .map_err(|error| failed("server_setup_failed", error.to_string()))?
+                .map_err(|error| match error {
+                    server_setup::SetupError::RecoverRefused => {
+                        failed("kit_mismatch", KIT_MISMATCH)
+                    }
+                    other => failed("server_setup_failed", other.to_string()),
+                })?;
+                save_server_key(&files.id, kit.server_content_key(""))?;
+                (credentials, Some(kit))
             }
+            None => (claim(&open, files, server, setup_code, &name, answers)?, None),
         };
-        if restoring {
-            save_server_key(&files.id, key)?;
-        }
         // `credentials.server` is the normalized URL (a typed bare address
         // gains its http:// scheme there); keep that form in the config.
         let meta = server_meta(credentials.server.clone(), &credentials, &name);
@@ -649,7 +575,7 @@ pub async fn server_setup(
         if let Some(trust) = &credentials.trust {
             store_trust(files, &meta, trust)?;
         }
-        if restoring {
+        if let Some(kit) = restored {
             // Epochs published before this restore have no wrap for this
             // fresh device; unwrap them from their recovery wraps with
             // the kit while it is still in hand, and keep the keys (and
@@ -660,13 +586,6 @@ pub async fn server_setup(
                     "The restored vault keys could not be read. Check the server address, then try again.",
                 )
             };
-            let (words, passphrase) = restore_material.expect("restore material");
-            let kit = if passphrase.is_empty() {
-                pkm_mesh::RecoveryKit::from_words(&words)
-            } else {
-                pkm_mesh::RecoveryKit::from_words_with_passphrase(&words, &passphrase)
-            }
-            .map_err(|_| failed("kit_mismatch", KIT_MISMATCH))?;
             let seeded = credentials.trust.clone().ok_or_else(keys_failed)?;
             let (epoch_keys, advanced) = server_setup::recover_epoch_keys(
                 &credentials.server,
@@ -708,6 +627,74 @@ pub async fn server_setup(
     })
     .await
     .map_err(|error| worker_failed("sync_start_server", &error))?
+}
+
+/// Claims the server with the kit on the screen, which derives both the
+/// content key and the owner's signing key (docs 4.9).
+fn claim(
+    open: &Open,
+    files: &SyncFiles,
+    server: String,
+    setup_code: String,
+    name: &str,
+    answers: Option<Vec<String>>,
+) -> Result<server_setup::ServerCredentials, CommandError> {
+    let setup_failed = |error: String| failed("server_setup_failed", error);
+    let setup = lock(&open.setup);
+    let draft = setup.kit.as_ref().ok_or_else(|| {
+        failed(
+            "kit_required",
+            "Create a recovery kit to use a sync server.",
+        )
+    })?;
+    let confirmed = setup.saved || answers.is_some_and(|answers| draft.confirms(&answers));
+    if !confirmed {
+        return Err(failed("kit_not_confirmed", KIT_NOT_CONFIRMED));
+    }
+    let passphrase = match draft.passphrase() {
+        "" => None,
+        passphrase => Some(
+            server_setup::seal_for_passphrase(&server, draft.kit(), passphrase, None)
+                .map_err(|error| setup_failed(error.to_string()))?,
+        ),
+    };
+    let key = draft.server_content_key();
+    let recovery_public = draft.recovery_public();
+    let owner = pkm_sync_native::DeviceSigningKey::from_bytes(draft.owner_signing_key());
+    drop(setup);
+    // A claim spends the one-time setup code, so the key is saved before it.
+    save_server_key(&files.id, key)?;
+    let signing = pkm_sync_native::DeviceSigningKey::generate()
+        .map_err(|error| setup_failed(error.to_string()))?;
+    let wrapping = pkm_sync_native::WrappingKey::generate()
+        .map_err(|error| setup_failed(error.to_string()))?;
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|error| setup_failed(error.to_string()))?;
+    let device_id = pkm_sync::DeviceId::from_bytes(bytes);
+    let genesis = owner.sign_create(
+        &owner.public_hex(),
+        device_id,
+        &signing.public_hex(),
+        &wrapping.public_hex(),
+    );
+    server_setup::first_device_genesis(
+        server_setup::ClaimParams {
+            server,
+            setup_code,
+            device_name: name.to_owned(),
+            key,
+            recovery_public: Some(recovery_public),
+            passphrase,
+        },
+        genesis,
+        server_setup::ClaimKeys {
+            wrapping,
+            signing,
+            device_id,
+        },
+        None,
+    )
+    .map_err(|error| setup_failed(error.to_string()))
 }
 
 /// Runs blocking work (secret store, sockets, HTTP) off Tauri's main thread.
@@ -754,7 +741,13 @@ pub async fn server_new_kit(
                 "This vault already has a server key from its recovery kit.",
             ));
         }
-        let kit = KitDraft::new_with_passphrase(passphrase.as_deref().unwrap_or(""));
+        let kit =
+            KitDraft::new_with_passphrase(passphrase.as_deref().unwrap_or("")).map_err(|_| {
+                failed(
+                    "passphrase_short",
+                    server_setup::SetupError::PassphraseShort.to_string(),
+                )
+            })?;
         let view = KitView {
             words: kit.words(),
             challenge: kit.challenge().map(|position| position + 1),
@@ -1188,9 +1181,7 @@ pub struct KitView {
 /// Makes a new recovery kit for a group to be created (replacing one not
 /// yet used).
 #[tauri::command]
-pub async fn mesh_new_kit(
-    session: tauri::State<'_, Session>,
-) -> Result<KitView, CommandError> {
+pub async fn mesh_new_kit(session: tauri::State<'_, Session>) -> Result<KitView, CommandError> {
     let open = session.current()?;
     run_blocking(move || {
         refuse_setup(&open)?;
@@ -1395,14 +1386,14 @@ pub async fn mesh_discard_kit(session: tauri::State<'_, Session>) -> Result<(), 
 pub fn checked_name(name: &str) -> Result<String, CommandError> {
     let name = name.trim();
     if name.is_empty()
-        || name.len() > pkm_mesh::pairing::MAX_NAME
+        || name.len() > pkm_mesh::handshake::MAX_NAME
         || name.chars().any(char::is_control)
     {
         return Err(failed(
             "invalid_name",
             format!(
                 "Name this device with 1 to {} characters.",
-                pkm_mesh::pairing::MAX_NAME
+                pkm_mesh::handshake::MAX_NAME
             ),
         ));
     }
@@ -1599,6 +1590,6 @@ mod tests {
         assert_eq!(checked_name("  Laptop ").ok().as_deref(), Some("Laptop"));
         assert!(checked_name(" ").is_err());
         assert!(checked_name("a\u{7}b").is_err());
-        assert!(checked_name(&"x".repeat(pkm_mesh::pairing::MAX_NAME + 1)).is_err());
+        assert!(checked_name(&"x".repeat(pkm_mesh::handshake::MAX_NAME + 1)).is_err());
     }
 }

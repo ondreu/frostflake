@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "./host";
-import { KIT_RESTORE_WRONG_KEY, kitRestoreError, submitRestoreKit, type KitRestore } from "./kit-restore";
+import { canRestore, MIN_PASSPHRASE, passphraseFits, submitRestoreKit, type KitRestore } from "./kit-restore";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { groupedFingerprint, JoinDevice, JoinOtherWays, type JoinHost, type ShowCodeHost } from "./pairing";
@@ -184,35 +184,36 @@ function CreateGroup({ host, suggested, onDone, onBack }: {
   );
 }
 
-/** An optional kit passphrase. The warning is shown before a kit is made. */
+/** An optional passphrase that opens the vault without the words. */
 function PassphraseField({ value, onChange }: {
   value: string; onChange: (value: string) => void;
 }) {
   return (
     <label>
       {t("sync.kit.passphrase", "Optional recovery passphrase")}
-      <input type="password" autoComplete="new-password" value={value}
+      <input type="password" autoComplete="new-password" value={value} aria-invalid={!passphraseFits(value)}
         onChange={(event) => onChange(event.target.value)} />
       <span className="instruction">
-        {t("sync.kit.passphrase.warning",
-          "Leave this empty to use only the 24 words. If you forget a passphrase you set here, the kit is useless: the words alone cannot restore your notes or add devices.")}
+        {t("sync.kit.passphrase.either",
+          "Opens your notes without the 24 words, which always work too. Use at least {count} characters, such as five random words. Anyone who knows it and reaches your server can read your notes.",
+          { count: MIN_PASSPHRASE })}
       </span>
     </label>
   );
 }
 
-/** Settings → Sync and first-run: restore an existing kit by typing its
- *  words and, when it was made with one, its passphrase. */
+/** Settings → Sync and first-run: open an existing vault with its recovery
+ *  words, its passphrase, or both. */
 function RestoreKit({ host, suggested, onDone, onBack }: {
   host: SyncSetupHost; suggested: string; onDone: () => void; onBack: () => void;
 }) {
   const [name, setName] = useState(suggested);
   const [address, setAddress] = useState("");
-  const [code, setCode] = useState("");
   const [words, setWords] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
+  const fields = { name, address, words, passphrase };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -220,7 +221,7 @@ function RestoreKit({ host, suggested, onDone, onBack }: {
     setMessage("");
     // The words and passphrase go to the host only, never to a log, status
     // or a page URL. Any kit refusal gets the same plain answer.
-    void submitRestoreKit(host, { name, address, code, words, passphrase }).then(onDone, () => setMessage(t(KIT_RESTORE_WRONG_KEY, kitRestoreError)))
+    void submitRestoreKit(host, fields).then(onDone, (error) => setMessage(errorMessage(error)))
       .finally(() => setWorking(false));
   };
 
@@ -228,8 +229,7 @@ function RestoreKit({ host, suggested, onDone, onBack }: {
     <form className="sync-setup restore-kit" aria-label={t("sync.restore.heading", "Restore from recovery kit")} onSubmit={submit}>
       <h3>{t("sync.restore.heading", "Restore from recovery kit")}</h3>
       <p className="instruction">
-        {t("sync.restore.intro",
-          "Type the 24 words from your recovery kit. If you protected the kit with a passphrase, type it too; leave the passphrase empty if you did not set one. Keep the words private: anyone who has them can read your notes.")}
+        {t("sync.restore.either", "Type your 24 words or your passphrase: one of them is enough. Keep both private.")}
       </p>
       <p className="kit-group-title">{t("sync.restore.where", "Where to restore")}</p>
       <DeviceName value={name} onChange={setName} />
@@ -237,31 +237,26 @@ function RestoreKit({ host, suggested, onDone, onBack }: {
         {t("sync.restore.address", "Sync server address")}
         <input value={address} required onChange={(event) => setAddress(event.target.value)} />
       </label>
-      <label>
-        {t("sync.restore.code", "One-time setup code")}
-        <input value={code} required onChange={(event) => setCode(event.target.value)} />
-      </label>
       <p className="kit-group-title">{t("sync.restore.kit", "Your recovery kit")}</p>
       <label className="kit-recovery-words">
         {t("sync.restore.words", "Recovery words")}
-        <textarea value={words} rows={4} required autoComplete="off" spellCheck={false}
+        <textarea value={words} rows={4} autoComplete="off" spellCheck={false}
           onChange={(event) => setWords(event.target.value)} />
         <span className="instruction">
           {t("sync.restore.words.hint", "All 24 words, separated by spaces, in the order you saved them.")}
         </span>
       </label>
       <label className="kit-passphrase">
-        {t("sync.restore.passphrase", "Recovery passphrase (optional)")}
+        {t("sync.restore.passphraseOr", "Or your recovery passphrase")}
         <input type="password" autoComplete="off" value={passphrase}
           onChange={(event) => setPassphrase(event.target.value)} />
         <span className="instruction">
-          {t("sync.restore.passphrase.hint",
-            "Only fill this in if you set a passphrase when you made the kit. Without it, the words alone cannot restore your notes.")}
+          {t("sync.restore.passphrase.older", "If the kit is from before December 2026 and has a passphrase, type both.")}
         </span>
       </label>
       {message && <p role="alert">{message}</p>}
       <div className="sync-setup-actions">
-        <button type="submit" className="primary" disabled={working || !name.trim() || !address.trim() || !code.trim() || !words.trim()}>
+        <button type="submit" className="primary" disabled={working || !canRestore(fields)}>
           {t("sync.restore.submit", "Restore this vault")}
         </button>
         <button type="button" className="ghost" onClick={onBack} disabled={working}>
@@ -401,7 +396,7 @@ export function ServerCreate({ host, suggested, onDone, onBack }: {
       <PassphraseField value={passphrase} onChange={setPassphrase} />
       {message && <p role="alert">{message}</p>}
       <div className="sync-setup-actions">
-        <button type="submit" className="primary" disabled={working || !address.trim() || !setupCode.trim() || !name.trim()}>Set up</button>
+        <button type="submit" className="primary" disabled={working || !address.trim() || !setupCode.trim() || !name.trim() || !passphraseFits(passphrase)}>Set up</button>
         {onBack && <button type="button" className="ghost" onClick={onBack} disabled={working}>Back</button>}
       </div>
     </form>

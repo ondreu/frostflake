@@ -165,7 +165,7 @@ impl Argon2Params {
         }
     }
 
-    fn params(self) -> Params {
+    pub(crate) fn params(self) -> Params {
         Params::new(
             self.memory_kib,
             self.iterations,
@@ -194,8 +194,10 @@ impl RecoveryKit {
         Self::build(None, Argon2Params::PRODUCTION)
     }
 
-    /// A kit whose keys need both the words and this passphrase. Forgetting
-    /// the passphrase makes the kit unusable; there is no recovery of it.
+    /// A kit of the old form, whose keys need both the words and this
+    /// passphrase. New vaults never get one: their keys come from the words
+    /// alone, and a passphrase opens a box with the words in it
+    /// (`passphrase.rs`). Kept so that vaults made with one still open.
     pub fn generate_with_passphrase(passphrase: &str) -> Self {
         Self::build(Some(passphrase), Argon2Params::PRODUCTION)
     }
@@ -251,6 +253,22 @@ impl RecoveryKit {
     /// passphrase produces different keys, so the vault refuses them.
     pub fn from_words_with_passphrase(words: &str, passphrase: &str) -> Result<Self, InvalidKit> {
         Self::parse(words, Some(passphrase), Argon2Params::PRODUCTION)
+    }
+
+    /// The kit's 256 bits, for the box a passphrase opens.
+    pub(crate) fn entropy(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(self.mnemonic.to_entropy())
+    }
+
+    pub(crate) fn from_entropy(entropy: &[u8]) -> Result<Self, InvalidKit> {
+        if entropy.len() != 32 {
+            return Err(InvalidKit);
+        }
+        Ok(Self {
+            mnemonic: bip39::Mnemonic::from_entropy(entropy).map_err(|_| InvalidKit)?,
+            passphrase: Zeroizing::default(),
+            params: Argon2Params::PRODUCTION,
+        })
     }
 
     /// Test-only constructor with cheaper Argon2id parameters.

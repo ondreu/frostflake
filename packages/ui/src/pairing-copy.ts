@@ -44,7 +44,7 @@ export function joinFailure(problem: JoinProblem, t: Translate): Failure & { ste
         steps.push(t("pair.do.vpnHere", "A VPN is on here, which can hide this device from your own network. Pause it, or allow local network access in it."));
       }
       steps.push(problem.vpn ? t("pair.do.vpnThereToo", "Check the same on the other device.")
-        : t("pair.do.vpnThere", "If a VPN is on on the other device, pause it, or allow local network access in it."));
+        : t("pair.do.vpnThere", "If the other device uses a VPN, pause it, or allow local network access in it."));
       const { relay } = problem;
       if (relay?.state === "connected") {
         steps.push(t("pair.do.relayAlone", "This device reached {relay}, but the other one is not there. Check that it is online.", { relay: relayName(relay, t) }));

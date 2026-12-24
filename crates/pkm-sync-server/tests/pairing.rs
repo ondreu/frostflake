@@ -1080,7 +1080,9 @@ fn revoke_device_says_when_the_device_is_unknown_and_exits_nonzero() {
         &"aa".repeat(32),
     );
     let code = store.ensure_setup_code().unwrap().unwrap();
-    store.setup_vault(&code, "Member", None, &genesis).unwrap();
+    store
+        .setup_vault(&code, "Member", None, None, &genesis)
+        .unwrap();
     let device = pkm_sync::DeviceId::random().unwrap().to_string();
     let output = Command::new(binary)
         .arg(root.path())
@@ -1106,7 +1108,9 @@ fn setup_code_after_a_vault_exists_says_the_server_is_already_set_up() {
         &"aa".repeat(32),
     );
     let code = store.ensure_setup_code().unwrap().unwrap();
-    store.setup_vault(&code, "Member", None, &genesis).unwrap();
+    store
+        .setup_vault(&code, "Member", None, None, &genesis)
+        .unwrap();
     let output = Command::new(binary)
         .arg(root.path())
         .arg("setup-code")

@@ -248,6 +248,7 @@ try {
   await first.window.fill("form[aria-label='Set up this server'] input[autocomplete=off]", setupCode.stdout.trim());
   await first.window.fill("form[aria-label='Set up this server'] label:nth-of-type(3) input", "Desktop");
   await first.window.fill("form[aria-label='Set up this server'] input[type=password]", KIT_PASSPHRASE);
+  await first.window.run("document.querySelector(\"form[aria-label='Set up this server'] .primary\").scrollIntoView({ block: 'center' })");
   await first.window.click(await first.window.button("Set up"));
   await first.window.until("return document.querySelectorAll('.kit-words li').length === 24");
   const words = await first.window.run("return [...document.querySelectorAll('.kit-words li')].map((li) => li.textContent)");
@@ -289,7 +290,7 @@ try {
   const secondVault = join(secondPlaces, "Second");
   await openSync(second.window);
   await second.window.click(await second.window.button("Join my other device"));
-  await second.window.click(await second.window.button("Join a server vault"));
+  await second.window.click(await second.window.button("I have a join link from a sync server"));
   await second.window.fill("form[aria-label='Join a server vault'] input[placeholder]", joinUrl);
   await second.window.fill("form[aria-label='Join a server vault'] input[inputmode=numeric]", code);
   await second.window.fill("form[aria-label='Join a server vault'] label:last-of-type input", "Laptop");
@@ -350,8 +351,8 @@ try {
   await webdriver("DELETE", `/session/${firstSession}`).catch(() => {});
   firstSession = undefined;
 
-  // 6. First-run restore: a new vault restores the synthetic kit from its
-  // words and passphrase through Settings → Sync → Restore from recovery
+  // 6. First-run restore: a new vault opens the synthetic vault with its
+  // passphrase alone, through Settings → Sync → Restore from recovery
   // kit, against the SAME server the first window claimed. A wrong
   // passphrase is refused in words and admits nothing; the right one
   // re-admits this device to that vault, and the note the first window
@@ -370,11 +371,7 @@ try {
   await restored.window.until(`return document.querySelector("${kitForm}") !== null`);
   await setInput(restored.window, `${kitForm} label:nth-of-type(1) input`, "Restored desktop");
   await setInput(restored.window, `${kitForm} label:nth-of-type(2) input`, proxy.address);
-  // No fresh setup code exists for this server any more; restoring must
-  // not need one. The field stays in the shared form, so send the spent
-  // code the first window used.
-  await setInput(restored.window, `${kitForm} label:nth-of-type(3) input`, setupCode.stdout.trim());
-  await setInput(restored.window, `${kitForm} textarea`, words.join(" "));
+  // Only the passphrase: neither the words nor a new setup code.
   await setInput(restored.window, `${kitForm} input[type=password]`, "a wrong synthetic passphrase");
   await restored.window.click(await restored.window.button("Restore this vault"));
   await restored.window.until(`return document.querySelector("${kitForm} p[role='alert']")?.textContent

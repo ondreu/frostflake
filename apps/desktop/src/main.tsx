@@ -135,7 +135,7 @@ function App({ vault, mobile, setup, nativeChrome }: {
       render: () => <VaultSettings vault={vault} />,
     }, {
       id: "sync", name: "Sync", icon: "sync",
-      render: () => <SyncSettings open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
+      render: () => <SyncSettings mobile={mobile} open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
         refreshFiles={context.refreshFiles} setup={setup} />,
     }, {
       id: "safety", name: t("safety.title", "Safety"), icon: "shield",

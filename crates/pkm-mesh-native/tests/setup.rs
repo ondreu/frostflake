@@ -81,6 +81,6 @@ fn the_app_settings_round_trip_with_a_private_file_and_relative_state() {
 fn a_device_name_is_short_and_safe_to_show() {
     let name = suggested_device_name();
     assert!(!name.is_empty());
-    assert!(name.len() <= pkm_mesh::pairing::MAX_NAME);
+    assert!(name.len() <= pkm_mesh::handshake::MAX_NAME);
     assert!(!name.chars().any(char::is_control));
 }

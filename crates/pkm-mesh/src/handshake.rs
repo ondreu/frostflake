@@ -24,18 +24,49 @@
 
 use std::time::Duration;
 
-use pkm_pairing::{Code, Pake, PakeHost, PakeJoiner, acceptable};
+pub use pkm_pairing::MAX_NAME;
+use pkm_pairing::{Code, Pake, PakeError, PakeHost, PakeJoiner, acceptable};
 
 use crate::{
     Device,
-    membership::{DeviceKey, MemberKey, Op, Signer},
-    pairing::PairError,
+    membership::{DeviceKey, MemberKey, Op, RosterError, Signer},
     session::Conn,
     store::{Reader, put_bytes, put_op},
 };
 
 const JOINER: &[u8] = b"pkm-mesh pairing v2: new device";
 const MEMBER: &[u8] = b"pkm-mesh pairing v2: member device";
+
+#[derive(Debug)]
+pub enum PairError {
+    Io(std::io::Error),
+    /// A message that does not parse or comes out of order.
+    Protocol,
+    /// The two sides used different codes (or someone guessed): the tag
+    /// does not match. The code is used up either way.
+    WrongCode,
+    /// The member device's user did not approve.
+    Declined,
+    /// The approving device is no longer a member itself.
+    NotAMember,
+    Roster(RosterError),
+}
+
+impl From<std::io::Error> for PairError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<PakeError> for PairError {
+    fn from(error: PakeError) -> Self {
+        match error {
+            PakeError::Io(error) => Self::Io(error),
+            PakeError::Protocol => Self::Protocol,
+            PakeError::WrongCode => Self::WrongCode,
+        }
+    }
+}
 
 /// How long a device may stay silent while pairing.
 pub const PATIENCE: Duration = Duration::from_secs(10);

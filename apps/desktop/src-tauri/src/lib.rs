@@ -18,10 +18,10 @@ mod captures;
 mod drafts;
 mod durable_file;
 mod imports;
+mod pairing;
 pub mod panic_log;
 mod search_model;
 mod secret_store;
-mod pairing;
 mod sync_setup;
 mod vaults;
 

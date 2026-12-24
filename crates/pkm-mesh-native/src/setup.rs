@@ -11,7 +11,8 @@ use std::{
     path::Path,
 };
 
-use pkm_mesh::{InvalidKit, RecoveryKit};
+use pkm_mesh::{RecoveryKit, TooShort, check_passphrase};
+use zeroize::Zeroizing;
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -42,6 +43,7 @@ pub fn kit_file_bytes(words: &[&str]) -> Vec<u8> {
 /// group exists. It deliberately has no Debug, Display, or Serialize.
 pub struct KitDraft {
     kit: RecoveryKit,
+    passphrase: Zeroizing<String>,
     challenge: [usize; 3],
 }
 
@@ -49,36 +51,25 @@ impl KitDraft {
     pub fn new() -> Self {
         Self {
             kit: RecoveryKit::generate(),
+            passphrase: Zeroizing::default(),
             challenge: random_challenge(),
         }
     }
 
-    /// Restores an existing kit from its words and optional passphrase.
-    /// The derived keys are exactly the ones the kit was made with; a wrong
-    /// passphrase derives different ones and the vault refuses them, so no
-    /// local check can tell a wrong passphrase from a different kit.
-    pub fn restore(words: &str, passphrase: &str) -> Result<Self, InvalidKit> {
-        let kit = if passphrase.is_empty() {
-            RecoveryKit::from_words(words)?
-        } else {
-            RecoveryKit::from_words_with_passphrase(words, passphrase)?
-        };
-        Ok(Self {
-            kit,
-            challenge: random_challenge(),
-        })
+    /// A draft for a vault that a passphrase opens too. The keys come from
+    /// the words alone; an empty passphrase leaves the words as the only way.
+    pub fn new_with_passphrase(passphrase: &str) -> Result<Self, TooShort> {
+        let mut draft = Self::new();
+        if !passphrase.trim().is_empty() {
+            check_passphrase(passphrase)?;
+            draft.passphrase = Zeroizing::new(passphrase.to_owned());
+        }
+        Ok(draft)
     }
 
-    /// A draft whose keys need the words and this passphrase. An empty
-    /// passphrase is the ordinary, unprotected kit.
-    pub fn new_with_passphrase(passphrase: &str) -> Self {
-        if passphrase.is_empty() {
-            return Self::new();
-        }
-        Self {
-            kit: RecoveryKit::generate_with_passphrase(passphrase),
-            challenge: random_challenge(),
-        }
+    /// Empty when the words are the only way in.
+    pub fn passphrase(&self) -> &str {
+        &self.passphrase
     }
 
     /// The 24 words, for the screen only.
@@ -187,7 +178,8 @@ pub fn suggested_device_name() -> String {
         .unwrap_or_default();
     let mut name = String::new();
     for character in raw.trim().chars() {
-        if character.is_control() || name.len() + character.len_utf8() > pkm_mesh::pairing::MAX_NAME
+        if character.is_control()
+            || name.len() + character.len_utf8() > pkm_mesh::handshake::MAX_NAME
         {
             continue;
         }
@@ -246,31 +238,17 @@ mod tests {
     }
 
     #[test]
-    fn restoring_a_kit_round_trips_its_derived_keys() {
-        let made = KitDraft::new_with_passphrase("a private phrase");
-        let words = made.words().join(" ");
-        let restored = KitDraft::restore(&words, "a private phrase").expect("the kit restores");
-        assert_eq!(restored.server_content_key(), made.server_content_key());
-        assert_eq!(restored.recovery_public(), made.recovery_public());
-        assert_eq!(restored.owner_signing_key(), made.owner_signing_key());
-
-        let plain = KitDraft::new();
-        let plain_words = plain.words().join(" ");
-        let restored =
-            KitDraft::restore(&plain_words, "").expect("a kit without a passphrase restores");
-        assert_eq!(restored.server_content_key(), plain.server_content_key());
-        assert_eq!(restored.recovery_public(), plain.recovery_public());
-    }
-
-    #[test]
-    fn a_wrong_or_missing_passphrase_derives_different_keys() {
-        let made = KitDraft::new_with_passphrase("a private phrase");
-        let words = made.words().join(" ");
-        let wrong = KitDraft::restore(&words, "another phrase").expect("the words still parse");
-        assert_ne!(wrong.recovery_public(), made.recovery_public());
-        assert_ne!(wrong.server_content_key(), made.server_content_key());
-        let missing = KitDraft::restore(&words, "").expect("the words still parse");
-        assert_ne!(missing.recovery_public(), made.recovery_public());
+    fn a_passphrase_changes_no_key() {
+        let made = KitDraft::new_with_passphrase("a private phrase").unwrap();
+        let words = RecoveryKit::from_words(&made.words().join(" ")).unwrap();
+        assert_eq!(words.recovery_public(""), made.recovery_public());
+        assert_eq!(words.server_content_key(""), made.server_content_key());
+        assert_eq!(made.passphrase(), "a private phrase");
+        assert!(KitDraft::new_with_passphrase("too short").is_err());
+        assert_eq!(
+            KitDraft::new_with_passphrase("  ").unwrap().passphrase(),
+            ""
+        );
     }
 
     #[test]

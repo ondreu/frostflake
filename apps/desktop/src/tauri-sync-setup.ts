@@ -56,6 +56,7 @@ export const tauriSyncSetup: SyncSetupHost = {
   answerPairing: (approve) => invoke("mesh_pairing_answer", { approve }),
   cancelPairing: () => invoke("mesh_pairing_cancel"),
   awake: keepAwake,
+  joining: tauriJoin,
   removeDevices: (fingerprints) => invoke("mesh_remove_devices", { fingerprints }),
   serverNeedsKit: () => invoke<boolean>("server_needs_kit"),
   serverNewKit: (passphrase = "") => invoke<KitView>("server_new_kit", { passphrase }),
@@ -69,6 +70,9 @@ export const tauriSyncSetup: SyncSetupHost = {
   serverDevices: () => invoke<ServerDevice[]>("server_devices"),
   serverRemoveDevice: (device) => invoke("server_remove_device", { device }),
 };
+
+/** The same on a phone, which can scan a code. */
+export const phoneSyncSetup: SyncSetupHost = { ...tauriSyncSetup, joining: phoneJoin };
 
 /** The path beyond the local network. The link holds the relay's token: it goes in, never out. */
 export const tauriRelay: RelayHost = {

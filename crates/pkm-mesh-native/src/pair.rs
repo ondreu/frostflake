@@ -26,8 +26,7 @@ use std::{
 
 use pkm_mesh::{
     Device, DeviceKey, MemberKey, Signer,
-    handshake::{self, Answer, Gift, GreetError, Host, Info, Notice, Say},
-    pairing::PairError,
+    handshake::{self, Answer, Gift, GreetError, Host, Info, Notice, PairError, Say},
     session::Conn,
 };
 use pkm_pairing::{Code, CodeError, MAX_WRONG};
@@ -45,6 +44,8 @@ use crate::{
     state::{MeshState, StateError},
 };
 
+/// How long a code works.
+pub const LIFETIME: Duration = Duration::from_secs(10 * 60);
 /// How long after its end a window still tells callers that it is over.
 const AFTERWARDS: Duration = Duration::from_secs(10 * 60);
 /// How many connections a window serves at once.
