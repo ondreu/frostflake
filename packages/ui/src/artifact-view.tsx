@@ -303,8 +303,10 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   useEffect(() => {
     let live = true;
     if (!(hearthId ? host.hearthArtifactRead || fallbackSource : host.readArtifact && path)) return;
+    const was = current.current;
     readCurrentArtifact().then((next) => {
-      if (!live) return;
+      // Data the page saved meanwhile is newer than what was read here.
+      if (!live || current.current !== was) return;
       current.current = next;
       setSnapshot(next);
       setMessage(null);
@@ -315,15 +317,22 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       setMessage(errorMessage(error) ?? t("artifact.readFailed", "The artifact could not be read."));
     });
     return () => { live = false; };
-  }, [host, path, target, hearthId, fallbackSource, sessionOnly, refresh]);
+    // A card that follows a file reads it again after any change in the vault.
+  }, [host, path, target, hearthId, fallbackSource, sessionOnly, refresh, path ? refreshKey : ""]);
 
   const templateTrusted = useMemo(() => Boolean(hearthId && templateId && snapshot && isTrustedHearthTemplate(templateId, snapshot.source)),
     [hearthId, templateId, snapshot?.source]);
   // A changed page may ask for more than the user allowed the one before. Then
   // it waits: old permissions never carry new requests along.
-  const allowed = !hash ? null : permissionVaultKey ? allowedAsks(permissionVaultKey, instance) : sessionRun.current;
+  const allowedNow = () => !hash ? null : permissionVaultKey ? allowedAsks(permissionVaultKey, instance) : sessionRun.current;
+  // Read at each request too: the bridge lives longer than one picture of this view.
+  const asksMore = () => {
+    const last = allowedNow();
+    return last && last.contentHash !== hash && source && !templateTrusted ? newAsks(source, last.asks) : [];
+  };
+  const allowed = allowedNow();
   const changed = Boolean(allowed && allowed.contentHash !== hash);
-  const more = allowed && changed && source && !templateTrusted ? newAsks(source, allowed.asks) : [];
+  const more = asksMore();
   const waiting = more.length
     ? { text: t("artifact.changedAsksMore", "This page was changed and now also asks for this: {asks}. It waits for your OK.", { asks: describeAsks(more).map((ask) => ask.text).join("; ") }), run: t("artifact.runNew", "Run the new version") }
     : changed && permissionVaultKey && !hasArtifactPermission(permissionVaultKey, instance, "run", hash)
@@ -384,7 +393,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
 
   function permitted(capability: ArtifactCapability): boolean {
     if (!hash) return false;
-    if (capability === "run" && more.length) return false;
+    if (capability === "run" && asksMore().length) return false;
     if (capability !== "run" && builtInMay(templateId, templateTrusted, permitted("run"), capability)) return true;
     const binding = vaultApiRef.current ?? vaultApi;
     if (binding && binding.module.isVaultCapability(capability)) {

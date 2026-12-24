@@ -339,7 +339,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     if (name === "open-note") {
       const token = boundedString(args.token, 64), note = token ? noteTokens.get(token) : undefined;
       if (!note || !options.hasPermission(note.source) || !isNotePath(note.path) || !options.openNote) throw new Error("frostflake.action.openNote() was refused: this token is not from a query of this page. Pass { token } as a query such as tasks, search or recentNotes returned it (for a task: task.note.token). A path or a title is not a token.");
-      if (!await allowed(capability, "Allow this card to open the note it just saved?")) throw new Error(NOT_ALLOWED);
+      if (!await allowed(capability, "Allow this card to open the note you choose?")) throw new Error(NOT_ALLOWED);
       await options.host.readNote(note.path);
       await options.openNote(note.path);
       return { opened: true, title: safeNoteTitle(note.path) };
