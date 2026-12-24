@@ -174,10 +174,11 @@ button.ai-chart-hit.on, button.ai-chart-hit:hover { background: color-mix(in srg
 .ai-chart-table th:last-child, .ai-chart-table td:last-child { text-align: end; font-variant-numeric: tabular-nums; }
 
 /* The AI writing in the open note: the app's own smooth caret, with a name on it. */
-.smooth-caret.ai-caret { z-index: 6; animation: none; }
+/* While it writes it is moved every frame; easing on top of that left it behind its own words. */
+.smooth-caret.ai-caret { z-index: 6; animation: none; transition: none; }
 .smooth-caret.ai-caret > b { position: absolute; left: 0; bottom: 100%; padding: 0 var(--space-2); border-radius: 6px 6px 6px 0; background: var(--color-accent-ink); color: var(--color-surface);
   font: 600 11px/16px Inter, sans-serif; }
-.smooth-caret.ai-caret.travel { transition-duration: 420ms; }
+.smooth-caret.ai-caret.travel { transition: transform 420ms var(--ease-ui); }
 .ai-selected { background: color-mix(in srgb, var(--color-accent-ink) 22%, transparent); }
 .ai-suggested { border-radius: 4px; background: var(--color-accent-soft); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .ai-struck + .ai-suggested { margin-inline-start: var(--space-2); }

@@ -1,19 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Popover } from "./base-popover";
 import type { NoteHost, ObjectType } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { objectErrorMessage } from "./objects-model";
-import { DatePicker } from "./task-parts";
+import { SymbolPicker } from "./symbol-picker";
+import { taskListChoices } from "./task-list-choices.ts";
+import { DatePicker, useTaskStore } from "./task-parts";
 import type { Box } from "./menu-anchor";
 
 // The cards a note opens at the caret to ask for one thing: a day, or the type
 // and the name of a new object. Loaded when one is first asked for.
 
-export type InsertCard = { kind: "date" | "object"; name: string; x: number; y: number };
+export type InsertCard = { kind: "date" | "object" | "symbol" | "tasks"; name: string; x: number; y: number };
 
-export default function InsertCards({ card, host, sheet, onDone }: {
+export default function InsertCards({ card, host, note, sheet, onDone }: {
   card: InsertCard; host: NoteHost; sheet: boolean;
+  /** The note it is opened in. */
+  note: string;
   /** The Markdown to insert, or null when the card is closed without an answer. */
   onDone: (raw: string | null, created?: boolean) => void;
 }) {
@@ -21,7 +25,35 @@ export default function InsertCards({ card, host, sheet, onDone }: {
   if (card.kind === "date") return <Popover label={t("insert.chooseDate", "Choose a date")} anchor={at} sheet={sheet} onClose={() => onDone(null)}>
     <DatePicker value={null} onPick={(day) => onDone(day && `[[${day}]]`)} />
   </Popover>;
+  if (card.kind === "symbol") return <Popover label={t("symbols.title", "Insert a symbol")} anchor={at} sheet={sheet} onClose={() => onDone(null)}>
+    <SymbolPicker onPick={onDone} />
+  </Popover>;
+  if (card.kind === "tasks") return <TaskListCard note={note} anchor={at} sheet={sheet} onDone={onDone} />;
   return <NewObjectCard host={host} name={card.name} anchor={at} sheet={sheet} onDone={onDone} />;
+}
+
+/** Which tasks a new list shows. More can be set in the list itself, by its "Edit overview". */
+function TaskListCard({ note, anchor, sheet, onDone }: { note: string; anchor: Box; sheet: boolean; onDone: (raw: string | null) => void }) {
+  const store = useTaskStore();
+  const [words, setWords] = useState("");
+  const [at, setAt] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  const choices = useMemo(() => store ? taskListChoices(store.tasks, note, store.today, words).slice(0, 60) : [], [store, note, words]);
+  useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [at]);
+  return <Popover label={t("tasklist.title", "Insert a task list")} title={t("tasklist.title", "Insert a task list")} anchor={anchor} sheet={sheet} onClose={() => onDone(null)}>
+    <input type="search" data-autofocus="" aria-label={t("tasklist.find", "Find a note, a folder or a tag")} placeholder={t("tasklist.find", "Find a note, a folder or a tag")} value={words}
+      onChange={(event) => { setWords(event.currentTarget.value); setAt(0); }} onKeyDown={(event) => {
+        const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+        if (step && choices.length) { event.preventDefault(); setAt((at + step + choices.length) % choices.length); }
+        if (event.key === "Enter") { event.preventDefault(); if (choices[at]) onDone(choices[at].source); }
+      }} />
+    <div className="bv-list task-list-choices" ref={list} role="listbox" aria-label={t("tasklist.lists", "Lists")}>
+      {choices.map((choice, index) => <button key={choice.id} type="button" role="option" aria-selected={index === at} className="bv-item" data-task-list={choice.id}
+        onPointerMove={() => setAt(index)} onClick={() => onDone(choice.source)}>
+        <span className="bv-item-label">{choice.label}</span>{choice.detail && <small>{choice.detail}</small>}<span className="count">{choice.count}</span></button>)}
+    </div>
+    {!choices.length && <p role="status">{t("tasklist.none", "No open tasks there.")}</p>}
+  </Popover>;
 }
 
 function NewObjectCard({ host, name, anchor, sheet, onDone }: {

@@ -8,7 +8,7 @@ import { loadSkills, parseSkill, saveSkill, skillText, trashSkill } from "../src
 import { chartArtifact, chartFrom, chartScale, chartTable } from "../src/ai-chart-model.ts";
 import { cardAsks, cardSource, CARD_RULES, makeCard, previewData } from "../src/ai-card.ts";
 import { readPage, searchReady, searchWeb, urlsIn, webUrl } from "../src/ai-research.ts";
-import { announceWriting, takeWriting } from "../src/ai-writing.ts";
+import { announceWriting, movedBy, takeWriting } from "../src/ai-writing.ts";
 import { artifactMarkdown } from "../src/artifact-markdown.ts";
 import { chatState, decideSearch, decideShare, newChat, resetChatStore, sendMessage, undoChange, type Entry } from "../src/ai-chat-store.ts";
 import type { AiFiles, NoteHost } from "../src/host.ts";
@@ -366,8 +366,26 @@ test("the cursor plays only for the saved bytes of its own note, once", () => {
   const edit = { path: "A.md", revision: "r", startByte: 5, endByte: 5, removed: "", added: "hé" };
   const bytes = new TextEncoder().encode("12345hé rest");
   announceWriting("1", edit);
-  assert.equal(takeWriting("B.md", bytes), null);
-  assert.equal(takeWriting("A.md", new TextEncoder().encode("12345other")), null);
-  assert.equal(takeWriting("A.md", bytes)?.id, "1");
-  assert.equal(takeWriting("A.md", bytes), null);
+  assert.deepEqual(takeWriting("B.md", bytes), []);
+  assert.equal(takeWriting("A.md", new TextEncoder().encode("12345other")).length, 0);
+  assert.equal(takeWriting("A.md", bytes)[0]?.id, "1");
+  assert.equal(takeWriting("A.md", bytes).length, 0);
+});
+
+test("two changes saved before the note is read again are both shown, each where it lies now", () => {
+  const encode = (text: string) => new TextEncoder().encode(text);
+  const edit = (startByte: number, endByte: number, added: string, removed = "") => ({ path: "A.md", revision: "r", startByte, endByte, added, removed });
+  // "One\nTwo\n" -> "One\nčaj\nTwo\n" -> "Zero\nOne\nčaj\nTwo\n"
+  announceWriting("1", edit(4, 4, "čaj\n") as never);
+  announceWriting("2", edit(0, 0, "Zero\n") as never);
+  assert.deepEqual(takeWriting("A.md", encode("One\nčaj\nTwo\n")).map(({ id, start, end }) => [id, start, end]), [["1", 4, 9]], "only the first is there yet");
+  assert.deepEqual(takeWriting("A.md", encode("Zero\nOne\nčaj\nTwo\n")).map(({ id, start }) => [id, start]), [["2", 0]]);
+  announceWriting("1", edit(4, 4, "čaj\n") as never);
+  announceWriting("2", edit(0, 0, "Zero\n") as never);
+  assert.deepEqual(takeWriting("A.md", encode("Zero\nOne\nčaj\nTwo\n")).map(({ id, start, end }) => [id, start, end]), [["1", 9, 14], ["2", 0, 5]]);
+  announceWriting("lost", edit(2, 2, "never seen") as never);
+  announceWriting("3", edit(0, 0, "Zero\n") as never);
+  assert.deepEqual(takeWriting("A.md", encode("Zero\nOne\n")).map(({ id }) => id), ["3"], "one the note never showed holds nothing up");
+  assert.deepEqual(movedBy({ start: 4, end: 9 }, edit(9, 12, "x") as never), { start: 4, end: 9 });
+  assert.equal(movedBy({ start: 4, end: 9 }, edit(6, 7, "x") as never), null, "a change inside it takes its place");
 });

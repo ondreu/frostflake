@@ -42,6 +42,8 @@ export const SLASH_ITEMS: SlashItem[] = [
     description: "An ordered list item", keywords: ["ordered", "ol", "number"], insert: "1. " },
   { id: "task", label: "Task", group: "Lists", icon: "tasks",
     description: "A task with a date, a priority and a repeat", keywords: ["todo", "done", "new", "create"], insert: "" },
+  { id: "task-list", label: "Task list", group: "Lists", icon: "tasks",
+    description: "Open tasks from a note, a folder, a tag or everywhere", keywords: ["tasks", "todo", "project", "overview", "query", "due"], insert: "" },
   { id: "checkbox", label: "Checkbox", group: "Lists", icon: "checkbox",
     description: "A plain checkbox in this note", keywords: ["check", "tick", "todo"], insert: "- [ ] " },
   { id: "code", label: "Code block", group: "Blocks", icon: "code",
@@ -55,6 +57,8 @@ export const SLASH_ITEMS: SlashItem[] = [
     insert: "```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```" },
   { id: "math", label: "Math block", group: "Blocks", icon: "spark",
     description: "A display equation", keywords: ["formula", "latex", "equation"], insert: "$$\n$$" },
+  { id: "symbol", label: "Symbol…", group: "Blocks", icon: "type",
+    description: "An arrow, a unit, a Greek letter, found by its name", keywords: ["character", "sign", "arrow", "degree", "greek", "currency", "special"], insert: "" },
   { id: "drawing", label: "Excalidraw drawing", group: "Blocks", icon: "drawing",
     description: "A new drawing in the configured folder", keywords: ["excalidraw", "sketch", "diagram"], insert: "" },
   { id: "canvas", label: "Canvas", group: "Blocks", icon: "canvas",
@@ -152,12 +156,16 @@ export function insertFor(item: SlashItem, language?: string): string {
 
 /**
  * The slash being typed in the text before the caret: start of a line or just
- * after whitespace, followed only by filter characters. `from` is the slash's
+ * after whitespace, followed only by filter characters, or by the words of an
+ * entry's name with their spaces ("/task list"). `from` is the slash's
  * position in that text, so the caller can replace exactly "/query".
  */
 export function slashQuery(before: string): { from: number; query: string } | null {
   const match = /(^|\s)\/([^\s/]*)$/.exec(before);
-  return match ? { from: match.index + match[1].length, query: match[2] } : null;
+  if (match) return { from: match.index + match[1].length, query: match[2] };
+  const words = /(^|\s)\/([^\s/]+(?: [^\s/]*)+)$/.exec(before);
+  const query = words?.[2].toLowerCase();
+  return words && SLASH_ITEMS.some(({ label }) => label.toLowerCase().startsWith(query!)) ? { from: words.index + words[1].length, query: words[2] } : null;
 }
 
 /** Up/Down movement with wrapping; zero length keeps the selection at zero. */
