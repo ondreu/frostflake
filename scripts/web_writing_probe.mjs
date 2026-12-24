@@ -186,7 +186,7 @@ async function run({ name, width, height, dark = false }) {
     await preview.getByRole("searchbox", { name: "Find a symbol" }).press("Enter");
     await page.keyboard.type("1");
     same(await formula.inputValue(), "\\frac{a}{b}\\neq 1", "pieces and symbols make a formula");
-    await preview.locator(".block-source .katex").first().waitFor();
+    await preview.locator(".block-source > :first-child .katex").first().waitFor();
     await shot("formula");
     await preview.locator(".block-source").getByRole("button", { name: "Done" }).click();
     for (let tries = 0; tries < 40 && !(await read("Insert.md")).includes("\\neq 1"); tries += 1) await page.waitForTimeout(100);
