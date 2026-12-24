@@ -2493,19 +2493,18 @@ impl Store {
         // blobs may take the file between the look and the row. So the row is
         // written only while the file is there and nothing else can remove it.
         for _ in 0..8 {
-            if path.exists() {
-                // Another upload may have just moved it there and not flushed
-                // the folder yet: the row must not outlive a power cut that
-                // the file does not.
-                #[cfg(unix)]
-                File::open(directory)?.sync_all()?;
-            } else {
+            if !path.exists() {
                 store_file(directory, &path, bytes)?;
             }
             let database = self.database();
             if !path.exists() {
                 continue;
             }
+            // The file may be another upload's, moved there and not flushed
+            // yet: the row must not outlive a power cut that the file does
+            // not. Under the lock, so that no cleanup comes in between.
+            #[cfg(unix)]
+            File::open(directory)?.sync_all()?;
             database.execute(
                 "INSERT INTO blobs (vault_id, blob_id, size, key_epoch, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
@@ -3237,7 +3236,7 @@ mod tests {
                     drop(database);
                     turn += 1;
                     std::thread::sleep(Duration::from_micros(if turn % 4 == 0 {
-                        20_000
+                        5_000 * turn
                     } else {
                         200
                     }));
