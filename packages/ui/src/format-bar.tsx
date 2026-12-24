@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { focusLater } from "./focus-later";
 import type { BlockKindTarget } from "./host";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
@@ -116,7 +117,7 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
   };
   function closeLink() {
     setDialog(null);
-    requestAnimationFrame(() => linkTrigger.current?.focus());
+    focusLater(() => linkTrigger.current);
   }
   function choose(kind: BlockKindTarget) {
     setMenu(null);

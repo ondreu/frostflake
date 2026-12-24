@@ -7,6 +7,7 @@ import { ReplaceStep } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { Fragment, type Node as PMNode, type Mark as PMMark, type ResolvedPos, type Schema } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
+import { focusLater } from "./focus-later";
 import { t } from "./i18n";
 import { typeWord } from "./object-props.ts";
 import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type VaultTask, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
@@ -5555,7 +5556,7 @@ export default function RichEditor(props: PreviewProps) {
       <button type="button" className="secondary" disabled={blockSaving} onClick={() => {
         setBlockDraft(null);
         setBlockProblem(false);
-        requestAnimationFrame(() => { if (sourceTrigger.current?.isConnected) sourceTrigger.current.focus(); });
+        focusLater(() => sourceTrigger.current?.isConnected ? sourceTrigger.current : null);
       }}>{t("common.cancel", "Cancel")}</button>
     </div>
   </form>;
