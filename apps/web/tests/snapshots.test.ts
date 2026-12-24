@@ -148,3 +148,46 @@ test("a patched edit runs once and can delegate to the original", async () => {
   await hooked.edit({ path: "Plan.md", revision: "r0", patches: [] });
   assert.equal(calls, 1, "the patched edit must not recurse through the hook");
 });
+
+const DAY = 86_400_000;
+const keepAll = async (store: WebSnapshotStore, path: string, versions: Uint8Array[], from = 1_000) => {
+  for (let i = 0; i + 1 < versions.length; i += 1) await store.keep(path, versions[i], await sha256Hex(versions[i + 1]), from + i * DAY, "t");
+};
+
+test("the original of a file written over comes back byte for byte after edits, pruning and a new name", async () => {
+  const store = new WebSnapshotStore(new MemoryBackend());
+  const versions = [v1, v2, v3, new Uint8Array([1, 2, 3])];
+  await keepAll(store, "a.pdf", versions);
+  await store.prune(DEFAULT_RETENTION, 1_000 + 4000 * DAY);
+  for (const path of ["a.pdf", "renamed.pdf"]) {
+    const rows = await store.lineage(path, await sha256Hex(versions[3]));
+    const originals = rows.filter(({ kind }) => kind === "original");
+    assert.equal(originals.length, 1, path);
+    assert.deepEqual(await store.bytes(originals[0]), v1, path);
+  }
+  assert.deepEqual(await store.lineage("other.pdf", await sha256Hex(new Uint8Array([9]))), []);
+});
+
+test("a version that cannot be stored whole is refused, and what an earlier try left does not count", async () => {
+  const backend = new MemoryBackend();
+  const store = new WebSnapshotStore(backend);
+  const hash = await sha256Hex(v1);
+  await backend.writeBlob(hash, new Uint8Array());
+  // This backend keeps the first bytes of a name, as a full disk would.
+  await assert.rejects(store.keep("a.pdf", v1, "next", 1, "t"));
+  const full = new MemoryBackend();
+  full.writeBlob = async () => { throw new DOMException("full", "QuotaExceededError"); };
+  await assert.rejects(new WebSnapshotStore(full).keep("a.pdf", v1, "next", 1, "t"));
+  assert.deepEqual(await new WebSnapshotStore(full).list("a.pdf"), []);
+});
+
+test("the write hook leaves a version alone that its caller has kept, also where none can be", async () => {
+  const backend = new MemoryBackend();
+  backend.writeBlob = async () => { throw new Error("full"); };
+  const inner = fakeStore(v1);
+  const hooked = withSnapshots(inner as never, new WebSnapshotStore(backend));
+  await assert.rejects(hooked.writeIf("Plan.md", v2, "r"));
+  assert.deepEqual(inner.files.get("Plan.md"), v1);
+  await hooked.writeIf("Plan.md", v2, "r", true);
+  assert.deepEqual(inner.files.get("Plan.md"), v2);
+});

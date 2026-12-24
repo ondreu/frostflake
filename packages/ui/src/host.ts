@@ -427,8 +427,16 @@ export type ImportAttachmentRequest = { bytes: Uint8Array; name: string; folder?
 
 /** A whole file's bytes, and the revision (their hash) a replacement of it must name. */
 export type AttachmentBytes = { bytes: Uint8Array<ArrayBuffer>; revision: string };
-/** A picture or PDF written over the file its bytes were made from. */
-export type ReplaceAttachmentRequest = { path: string; bytes: Uint8Array; expectedRevision: string };
+/**
+ * A picture or PDF written over the file its bytes were made from. The file as
+ * it was is stored first; `{kind: "failed", code: "original_not_kept"}` when it
+ * cannot be, and nothing is written.
+ */
+export type ReplaceAttachmentRequest = {
+  path: string; bytes: Uint8Array; expectedRevision: string;
+  /** A marked copy, whose original is another file: it may be written over where no versions are kept. */
+  ownCopy?: boolean;
+};
 
 /** An imported attachment: its vault path and the text a note inserts for it. */
 export type ImportedAttachment = { path: string; embed: string };
@@ -1300,6 +1308,14 @@ export interface NoteHost {
    * too_large, not_replaceable.
    */
   replaceAttachment?(request: ReplaceAttachmentRequest): Promise<string>;
+  /**
+   * The earlier versions of a picture or PDF on this device, newest first,
+   * also those kept before it was renamed; `kind: "original"` is the file as
+   * it came. Absent where no versions are kept: marks go into a copy there.
+   */
+  attachmentVersions?(path: string): Promise<LocalVersion[]>;
+  /** The exact bytes of one of them. Throws `{kind: "failed", code: "version_not_found"}`. */
+  readAttachmentVersion?(path: string, revision: string): Promise<Uint8Array<ArrayBuffer>>;
   /**
    * Imports files given by absolute system paths (desktop drag and drop):
    * each file's bytes are read natively, never following a symbolic link,

@@ -400,14 +400,17 @@ impl Vault {
     /// checked once more, and renamed over it. A file changed or removed
     /// since it was read is refused and stays as it is. Notes and the other
     /// text formats have their own writers, so they are refused here. The
-    /// replaced bytes go to the local snapshots first. Returns the new
-    /// revision.
+    /// replaced bytes go to the local versions first, and when they cannot be
+    /// stored there nothing is written (`original_not_kept`). Only `own_copy`,
+    /// a marked copy whose original is another file, needs no such place.
+    /// Returns the new revision.
     pub fn replace_attachment(
         &self,
         path: &str,
         bytes: &[u8],
         expected: pkm_core::Revision,
         limit: u64,
+        own_copy: bool,
     ) -> Result<pkm_core::Revision, VaultError> {
         let planned = pkm_core::Revision::of(bytes);
         if bytes.len() as u64 > limit {
@@ -470,7 +473,11 @@ impl Vault {
         if planned == expected {
             return Ok(planned);
         }
-        self.snapshot_before_write(path, &current, "edit", false);
+        if own_copy {
+            self.snapshot_before_write(path, &current, "edit", false);
+        } else {
+            self.keep_replaced(path, &current, planned)?;
+        }
         drop(current);
         self.audited(
             crate::audit::PlannedWrite {
@@ -851,7 +858,7 @@ mod tests {
         let file = root.path().join("Attachments/a b.pdf");
         let read = pkm_core::Revision::of(b"%PDF-1.7\n");
         let next = vault
-            .replace_attachment("Attachments/a b.pdf", b"%PDF-1.7\nnote", read, 64)
+            .replace_attachment("Attachments/a b.pdf", b"%PDF-1.7\nnote", read, 64, false)
             .unwrap();
         assert_eq!(fs::read(&file).unwrap(), b"%PDF-1.7\nnote");
         assert_eq!(next, pkm_core::Revision::of(b"%PDF-1.7\nnote"));
@@ -861,7 +868,7 @@ mod tests {
 
         // Changed by another program: refused with the revision it has now.
         fs::write(&file, b"%PDF-1.7\nelsewhere").unwrap();
-        match vault.replace_attachment("Attachments/a b.pdf", b"%PDF-1.7\nlost", next, 64) {
+        match vault.replace_attachment("Attachments/a b.pdf", b"%PDF-1.7\nlost", next, 64, false) {
             Err(VaultError::Edit(pkm_core::EditError::StaleRevision { actual })) => {
                 assert_eq!(actual, pkm_core::Revision::of(b"%PDF-1.7\nelsewhere"));
             }
@@ -874,7 +881,7 @@ mod tests {
         fs::remove_file(&file).unwrap();
         assert!(
             vault
-                .replace_attachment("Attachments/a b.pdf", b"%PDF-1.7\nx", now, 64)
+                .replace_attachment("Attachments/a b.pdf", b"%PDF-1.7\nx", now, 64, false)
                 .is_err()
         );
         assert!(!file.exists());
@@ -891,13 +898,102 @@ mod tests {
     }
 
     #[test]
+    fn an_original_that_cannot_be_stored_is_not_written_over() {
+        let root = fixture();
+        let file = root.path().join("Attachments/a b.pdf");
+        let read = pkm_core::Revision::of(b"%PDF-1.7\n");
+        let mut vault = Vault::open(root.path()).unwrap();
+        let refused = |vault: &Vault| {
+            let error = vault
+                .replace_attachment("Attachments/a b.pdf", b"%PDF-1.7\nnote", read, 64, false)
+                .unwrap_err();
+            assert_eq!(error.code(), "original_not_kept");
+            assert_eq!(fs::read(&file).unwrap(), b"%PDF-1.7\n");
+        };
+        // No place for versions at all.
+        refused(&vault);
+        // A place that takes nothing: its folder for bytes is gone.
+        let snapshots = tempfile::tempdir().unwrap();
+        vault.set_snapshot_root(snapshots.path()).unwrap();
+        fs::remove_dir(snapshots.path().join("blobs")).unwrap();
+        fs::write(snapshots.path().join("blobs"), b"").unwrap();
+        refused(&vault);
+        // A copy whose original is another file may be written all the same.
+        vault
+            .replace_attachment("Attachments/a b.pdf", b"%PDF-1.7\nnote", read, 64, true)
+            .unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"%PDF-1.7\nnote");
+    }
+
+    #[test]
+    fn the_original_comes_back_byte_for_byte_after_edits_pruning_and_a_rename() {
+        let root = fixture();
+        let snapshots = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(root.path()).unwrap();
+        vault.set_snapshot_root(snapshots.path()).unwrap();
+        let original = b"%PDF-1.7\n\x00\xff first".to_vec();
+        let old = root.path().join("Attachments/a b.pdf");
+        fs::write(&old, &original).unwrap();
+        let mut now = pkm_core::Revision::of(&original);
+        for bytes in [b"%PDF-1.7\none".as_slice(), b"%PDF-1.7\ntwo"] {
+            now = vault
+                .replace_attachment("Attachments/a b.pdf", bytes, now, 64, false)
+                .unwrap();
+        }
+        // Another program gives it another name, and it is marked again.
+        fs::rename(&old, root.path().join("Attachments/new.pdf")).unwrap();
+        now = vault
+            .replace_attachment("Attachments/new.pdf", b"%PDF-1.7\nthree", now, 64, false)
+            .unwrap();
+        let kinds = |vault: &Vault| -> Vec<String> {
+            vault
+                .attachment_versions("Attachments/new.pdf")
+                .unwrap()
+                .into_iter()
+                .map(|row| row.kind)
+                .collect()
+        };
+        assert_eq!(kinds(&vault), ["edit", "edit", "original"]);
+        // Years later the first name still has what leads to the original, and
+        // it is there under the new name too, whatever went between.
+        let retention = crate::Retention {
+            recent_days: -1,
+            daily_days: -1,
+            max_bytes: 0,
+            deleted_days: 0,
+        };
+        for bytes in [b"%PDF-1.7\nfour".as_slice(), b"%PDF-1.7\nfive"] {
+            now = vault
+                .replace_attachment("Attachments/new.pdf", bytes, now, 64, false)
+                .unwrap();
+        }
+        vault.prune_snapshots(&retention).unwrap();
+        assert_eq!(kinds(&vault), ["edit", "original"]);
+        let first = pkm_core::Revision::of(&original).to_string();
+        let bytes = vault
+            .attachment_version("Attachments/new.pdf", &first)
+            .unwrap();
+        assert_eq!(bytes, original);
+        // Restoring is a write like any other: what it replaces is kept too.
+        vault
+            .replace_attachment("Attachments/new.pdf", &bytes, now, 64, false)
+            .unwrap();
+        assert_eq!(
+            fs::read(root.path().join("Attachments/new.pdf")).unwrap(),
+            original
+        );
+    }
+
+    #[test]
     fn replace_attachment_refuses_notes_links_scopes_and_large_files() {
         let root = fixture();
+        let snapshots = tempfile::tempdir().unwrap();
         let mut vault = Vault::open(root.path()).unwrap();
+        vault.set_snapshot_root(snapshots.path()).unwrap();
         let note = pkm_core::Revision::of(b"# Note\n");
         for bytes in [b"%PDF-1.7\n".as_slice(), b"# Changed\n"] {
             let error = vault
-                .replace_attachment("Note.md", bytes, note, 64)
+                .replace_attachment("Note.md", bytes, note, 64, false)
                 .unwrap_err();
             assert_eq!(error.code(), "not_replaceable");
         }
@@ -905,7 +1001,7 @@ mod tests {
         let pdf = pkm_core::Revision::of(b"%PDF-1.7\n");
         assert_eq!(
             vault
-                .replace_attachment("Attachments/a b.pdf", b"%PDF-1.7\nlong", pdf, 4)
+                .replace_attachment("Attachments/a b.pdf", b"%PDF-1.7\nlong", pdf, 4, false)
                 .unwrap_err()
                 .code(),
             "too_large"
@@ -919,18 +1015,20 @@ mod tests {
             ("Attachments/a b.pdf", b"\x89PNG\r\n\x1a\n", pdf),
             ("Note.md", b"\x89PNG\r\n\x1a\n", note),
         ] {
-            let error = vault.replace_attachment(path, bytes, read, 64).unwrap_err();
+            let error = vault
+                .replace_attachment(path, bytes, read, 64, false)
+                .unwrap_err();
             assert_eq!(error.code(), "not_replaceable", "{path}");
         }
         assert_eq!(fs::read(&picture).unwrap(), b"\x89PNG\r\n\x1a\n");
         // A picture may change its format.
         vault
-            .replace_attachment("Attachments/form.png", b"\xff\xd8\xff\xe0", png, 64)
+            .replace_attachment("Attachments/form.png", b"\xff\xd8\xff\xe0", png, 64, false)
             .unwrap();
         // A picture's or PDF's bytes never become something else.
         assert_eq!(
             vault
-                .replace_attachment("Attachments/raw.bin", b"%PDF-1.7\n", pdf, 64)
+                .replace_attachment("Attachments/raw.bin", b"%PDF-1.7\n", pdf, 64, false)
                 .unwrap_err()
                 .code(),
             "not_replaceable"
@@ -939,7 +1037,7 @@ mod tests {
             .set_scopes(None, Some(FolderScope::new(&["Projects"]).unwrap()))
             .unwrap();
         assert!(matches!(
-            vault.replace_attachment("Attachments/a b.pdf", b"%PDF-1.7\nx", pdf, 64),
+            vault.replace_attachment("Attachments/a b.pdf", b"%PDF-1.7\nx", pdf, 64, false),
             Err(VaultError::OutOfScope)
         ));
         assert_eq!(

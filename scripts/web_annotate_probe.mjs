@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 // Marks on pictures and PDFs in the built web app, on a synthetic vault: every
-// tool, Undo and Redo, the edited picture beside its original, "Edit again" and
-// the way back, a blur that takes the pixels out, the PDF's own annotations,
-// quotes with a link to a page, fingers and a pen on a phone, a file changed
-// elsewhere that is not written over, and a 20 MP photo and a 200-page PDF.
+// tool, Undo and Redo, marks saved into the same file with the original in its
+// version history and back again byte for byte, a copy with the reason where
+// the original cannot be stored, a blur that takes the pixels out, the PDF's
+// own annotations, quotes, their list in the PDF's File object and links to
+// them, fingers and a pen on a phone, a file changed elsewhere that is not
+// written over, and a 20 MP photo and a 200-page PDF.
 // Pictures and PDFs have a tab of their own in the middle panel: with both side
 // panels open and in a narrow one, unsaved marks when tabs are switched or
 // closed, and the file or its note renamed, deleted or changed meanwhile.
 // Screenshots and the saved files go to test-results/annotate/.
 //
-//   scripts/run_heavy.sh --exclusive --wait -- node scripts/web_annotate_probe.mjs [--only desktop|pdf|tabs|phone|large]
+//   scripts/run_heavy.sh --exclusive --wait -- node scripts/web_annotate_probe.mjs [--only desktop|pdf|tabs|copies|links|phone|large]
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
 import { mkdir, stat, writeFile } from "node:fs/promises";
@@ -18,6 +20,7 @@ import { createRequire } from "node:module";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { exampleNotebook } from "./example_notes.mjs";
 
 const { values: options } = parseArgs({ options: { only: { type: "string" }, store: { type: "string", default: "opfs" }, bail: { type: "boolean" } } });
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -113,7 +116,7 @@ async function until(what, find, want = true) {
   assert.fail(`${what}: ${JSON.stringify(found)?.slice(0, 500)}`);
 }
 
-async function start(name, { phone = false, dark = false, compact = false, kept = false } = {}) {
+async function start(name, { phone = false, dark = false, compact = false, kept = false, folder = false, objects = null } = {}) {
   const context = await browser.newContext({ viewport: phone ? { width: 412, height: 915 } : { width: 1440, height: 900 }, deviceScaleFactor: 2,
     colorScheme: dark ? "dark" : "light", hasTouch: phone, isMobile: phone, permissions: ["clipboard-read", "clipboard-write"] });
   const page = await context.newPage();
@@ -129,9 +132,33 @@ async function start(name, { phone = false, dark = false, compact = false, kept 
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });
   await page.evaluate(async (files) => {
     for (const [path, base64] of files) await window.pkmSpike.store.put(path, Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)));
-  }, Object.entries(vault).map(([path, bytes]) => [path, Buffer.from(bytes).toString("base64")]));
-  await pictures(page);
-  await page.reload();
+  }, Object.entries(objects ? { ...Object.fromEntries((await exampleNotebook(page, "2026-12-24")).map(({ path, source }) => [path, source])), ...objects } : vault).map(([path, bytes]) => [path, Buffer.from(bytes).toString("base64")]));
+  if (!objects) await pictures(page);
+  if (folder) {
+    // The same files as a folder the person picked on their disk, which has no version history.
+    await context.addInitScript(() => {
+      window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle("picked", { create: true });
+    });
+    await page.evaluate(async () => {
+      const picked = await (await navigator.storage.getDirectory()).getDirectoryHandle("picked", { create: true });
+      for (const path of await window.pkmSpike.store.list()) {
+        const parts = path.split("/"), name = parts.pop();
+        let at = picked;
+        for (const part of parts) at = await at.getDirectoryHandle(part, { create: true });
+        const file = await (await at.getFileHandle(name, { create: true })).createWritable();
+        await file.write(await window.pkmSpike.store.readBytes(path));
+        await file.close();
+      }
+    });
+    await page.goto(new URL(url).origin);
+    await page.getByRole("button", { name: "Open a folder" }).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.has("dir") && window.pkmSpike?.host);
+    await page.getByRole("button", { name: "Settings" }).click();
+    const settings = page.getByRole("region", { name: "Settings" });
+    await settings.getByRole("button", { name: "Vault", exact: true }).click();
+    await settings.getByRole("button", { name: "Allow editing this folder…" }).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("write") === "1");
+  } else await page.reload();
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });
   if (compact) await page.evaluate(() => { document.documentElement.dataset.density = "compact"; });
   const shot = async (what) => { await page.waitForTimeout(250); await page.screenshot({ path: join(evidence, `${name}-${what}.png`) }); };
@@ -250,7 +277,7 @@ const inked = (page) => page.evaluate(() => {
 async function pictureChecks(session, name) {
   const { page, shot, check } = session;
   const original = await bytesOf(page, "Files/pump.png");
-  const EDITED = "Files/pump (edited).png";
+  const PUMP = "Files/pump.png";
   await check("the pages are not loaded before a file is opened", async () => {
     await openNote(session, "Pump.md");
     await page.locator('img[data-name="pump.png"]').waitFor();
@@ -294,28 +321,28 @@ async function pictureChecks(session, name) {
     const box = await sheet(page).boundingBox();
     assert.ok(Math.abs(box.width / box.height - 1200 / 720) < 0.02, `the cropped shape is shown: ${box.width / box.height}`);
   });
-  await check("saving makes a file beside the original, and only the embed's name changes in the note", async () => {
+  await check("saving writes the same file: the note keeps its text and shows the marks at once", async () => {
     await button(page, "save").click();
     await saved(page);
-    await tabOf(page, EDITED).waitFor();
-    assert.equal(await tabOf(page, "Files/pump.png").count(), 0, "the tab goes on with the edited picture");
+    assert.equal(await tabOf(page, PUMP).count(), 1);
     await leaveFile(session);
-    await until("the note shows the edited picture", () => textOf(page, "Pump.md"), NOTE.replace("Files/pump.png", "Files/pump (edited).png"));
-    assert.ok(original.equals(await bytesOf(page, "Files/pump.png")), "the original keeps every byte");
-    await page.locator('img[data-name="pump (edited).png"]').waitFor();
+    assert.equal(await textOf(page, "Pump.md"), NOTE, "nothing in the note was written");
+    await until("the note shows the cropped picture", () => embedded(page, "pump.png").evaluate((img) => img.naturalHeight), 720);
     // The phone number was at x 60–430, y 240–270 of the original; the crop took 80 lines off the top.
     const row = Array.from({ length: 60 }, (_, i) => [180 + i * 4, 172]);
-    const [before, after] = [await pixels(page, "Files/pump.png", row.map(([x, y]) => [x, y + 80])), await pixels(page, EDITED, row)];
+    await page.evaluate((base64) => window.pkmSpike.store.put("Files/before.png", Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))), original.toString("base64"));
+    const [before, after] = [await pixels(page, "Files/before.png", row.map(([x, y]) => [x, y + 80])), await pixels(page, PUMP, row)];
     assert.deepEqual([after.width, after.height], [1200, 720]);
     const jumps = (colours) => colours.slice(1).reduce((sum, colour, i) => sum + Math.abs(colour[0] - colours[i][0]), 0);
     assert.ok(jumps(before.colours) > 1000 && jumps(after.colours) < 120, `the letters are gone: ${jumps(before.colours)} to ${jumps(after.colours)}`);
-    const { colours: [line] } = await pixels(page, EDITED, [[Math.round(0.56 * 1200), 300]]);
+    const { colours: [line] } = await pixels(page, PUMP, [[Math.round(0.56 * 1200), 300]]);
     assert.ok(close(line, [31, 111, 235]), `the blue box is in the file: ${line}`);
-    await writeFile(join(evidence, `${name}-pump-edited.png`), await bytesOf(page, EDITED));
+    assert.equal(await bytesOf(page, "Files/pump (edited).png"), null, "no copy");
+    await writeFile(join(evidence, `${name}-pump-edited.png`), await bytesOf(page, PUMP));
     await shot("picture-in-note");
   });
   await check("edit again has every mark back, and writes the same file", async () => {
-    await annotate(session, "pump (edited).png");
+    await annotate(session, "pump.png");
     assert.equal(await button(page, "redo").isDisabled(), true);
     await button(page, "undo").click();
     await button(page, "undo").click();
@@ -323,26 +350,56 @@ async function pictureChecks(session, name) {
     await button(page, "save").click();
     await saved(page);
     await leaveFile(session);
-    const { height, colours } = await pixels(page, EDITED, Array.from({ length: 60 }, (_, i) => [180 + i * 4, 252]));
+    const { height, colours } = await pixels(page, PUMP, Array.from({ length: 60 }, (_, i) => [180 + i * 4, 252]));
     assert.equal(height, 800);
     assert.ok(new Set(colours.map(([red]) => red)).size > 3, "the words the blur covered are read again: they came from the original");
-    assert.equal(await bytesOf(page, "Files/pump (edited) 1.png"), null);
   });
-  await check("an edited picture changed elsewhere meanwhile is not written over", async () => {
-    await annotate(session, "pump (edited).png");
+  await check("the version history has the original, and Restore brings back every byte of it", async () => {
+    await embedded(page, "pump.png").click();
+    await filePage(page).waitFor();
+    const marked = await bytesOf(page, PUMP);
+    assert.ok(!original.equals(marked));
+    await openVersions(page);
+    await page.locator('[data-version-kind="original"]').click();
+    await page.locator(".file-versions .history-preview img").waitFor();
+    await shot("versions");
+    await restore(page);
+    assert.ok(original.equals(await bytesOf(page, PUMP)), "byte for byte");
+    // The marked one was kept in turn, so the restore can be undone.
+    await openVersions(page);
+    await page.locator(".history-revision").first().click();
+    await restore(page);
+    assert.ok(marked.equals(await bytesOf(page, PUMP)));
+    await leaveFile(session);
+  });
+  await check("a picture changed elsewhere meanwhile is not written over, by Save or by Restore", async () => {
+    await annotate(session, "pump.png");
     await drag(page, sheet(page), [[0.1, 0.9], [0.3, 0.9]]);
     const theirs = await bytesOf(page, "Files/photo.jpg");
-    await page.evaluate(async () => window.pkmSpike.store.put("Files/pump (edited).png", await window.pkmSpike.store.readBytes("Files/photo.jpg")));
+    await page.evaluate(async () => window.pkmSpike.store.put("Files/pump.png", await window.pkmSpike.store.readBytes("Files/photo.jpg")));
     await button(page, "save").click();
     await page.getByRole("alert").getByText("was changed elsewhere").waitFor();
     await shot("picture-conflict");
-    assert.ok(theirs.equals(await bytesOf(page, EDITED)));
+    assert.ok(theirs.equals(await bytesOf(page, PUMP)));
     await page.getByRole("button", { name: "Save as another file" }).click();
-    await tabOf(page, "Files/pump (edited) 1.png").waitFor();
+    await tabOf(page, "Files/pump (edited).png").waitFor();
     await saved(page);
     await leaveFile(session);
-    assert.ok(theirs.equals(await bytesOf(page, EDITED)));
-    await until("the note shows the new file", () => textOf(page, "Pump.md"), NOTE.replace("Files/pump.png", "Files/pump (edited) 1.png"));
+    assert.ok(theirs.equals(await bytesOf(page, PUMP)));
+    await until("the note shows the new file", () => textOf(page, "Pump.md"), NOTE.replace("Files/pump.png", "Files/pump (edited).png"));
+    await row(page, PUMP).click().catch(async () => { await page.locator('[data-explorer-folder="Files"]').click(); await row(page, PUMP).click(); });
+    await filePage(page).waitFor();
+    await openVersions(page);
+    await page.locator('[data-version-kind="original"]').click();
+    await page.locator('[data-version="restore"]').click();
+    const other = await bytesOf(page, "Files/before.png");
+    await page.evaluate(async () => window.pkmSpike.store.put("Files/pump.png", await window.pkmSpike.store.readBytes("Files/before.png")));
+    await page.locator('[data-version="confirm"]').click();
+    await page.getByRole("alert").getByText("was changed meanwhile").waitFor();
+    assert.ok(other.equals(await bytesOf(page, PUMP)));
+    await page.keyboard.press("Escape");
+    await leaveFile(session);
+    await openNote(session, "Pump.md");
   });
   await check("a picture or a PDF never replaces a file of another kind, even at its right revision", async () => {
     const said = await page.evaluate(async () => {
@@ -363,26 +420,43 @@ async function pictureChecks(session, name) {
     assert.deepEqual(said, [["Quotes.md", "not_replaceable", true], ["Quotes.md", "not_replaceable", true], ["Files/pump.png", "not_replaceable", true], ["Files/manual.pdf", "not_replaceable", true], ["Files/kind.png", "written", true]]);
   });
   await check("Back to the original", async () => {
-    const picture = page.locator('.media-resize:has(img[data-name="pump (edited) 1.png"])');
+    const picture = page.locator('.media-resize:has(img[data-name="pump (edited).png"])');
     await picture.hover();
     await picture.locator(".embed-more").click();
     await shot("picture-menu");
     await page.locator('[data-menu-item="original-picture"]').click();
     await until("the note is as it was", () => textOf(page, "Pump.md"), NOTE);
-    assert.ok(await bytesOf(page, "Files/pump (edited) 1.png"), "the edited picture stays");
+    assert.ok(await bytesOf(page, "Files/pump (edited).png"), "the edited picture stays");
   });
-  await check("a Markdown image keeps its words, width and title", async () => {
+  await check("a Markdown image shows its marks, and the note keeps every letter", async () => {
     await annotate(session, "photo.jpg");
     await drag(page, sheet(page), [[0.2, 0.2], [0.6, 0.6]]);
     await button(page, "save").click();
     await saved(page);
     await leaveFile(session);
-    await until("the note", () => textOf(page, "Pump.md"), NOTE.replace("(Files/photo.jpg", "(Files/photo%20%28edited%29.jpg"));
-    await page.locator('img[data-name="photo (edited).jpg"]').waitFor();
-    assert.equal((await pixels(page, "Files/photo (edited).jpg", [])).width, 1600);
+    assert.equal(await textOf(page, "Pump.md"), NOTE);
+    const { width, colours: [line] } = await pixels(page, "Files/photo.jpg", [[640, 427]]);
+    assert.equal(width, 1600);
+    assert.ok(close(line, [229, 52, 43], 40), `the line is in the file: ${line}`);
   });
 }
 
+/** Restores the version that is shown, and waits until the page shows it. */
+async function restore(page) {
+  await page.locator('[data-version="restore"]').click();
+  const pdf = await page.locator(".annotate-pages").evaluateAll(([pages]) => { if (pages) pages.dataset.before = ""; return Boolean(pages); });
+  await page.locator('[data-version="confirm"]').click();
+  await page.locator(".file-versions").waitFor({ state: "detached" });
+  if (pdf) await page.locator(".annotate-pages:not([data-before]) [data-page=\"1\"] .textLayer[data-ready]").waitFor({ state: "attached" });
+}
+async function openVersions(page) {
+  // The file may just be read again, which puts the menu away.
+  await until("the version history", async () => {
+    if (!await page.locator('[data-menu-item="versions"]').count()) await button(page, "more").click();
+    return page.locator('[data-menu-item="versions"]').click({ timeout: 600 }).then(() => true, () => false);
+  });
+  await page.locator(".file-versions .history-revision").first().waitFor();
+}
 const page1 = (page, number = 1) => page.locator(`.file-page [data-page="${number}"]`);
 const words = (page, number) => page.locator(`.file-page [data-page="${number}"] .textLayer[data-ready]`);
 async function openPdf({ page, phone }) {
@@ -401,6 +475,19 @@ const letter = (page, number, text, end) => page.evaluate(([at, wanted, last]) =
   const box = range.getBoundingClientRect();
   return [last ? box.right - 0.5 : box.left + 0.5, box.top + box.height / 2];
 }, [number, text, end]);
+
+/** The link the card of the mark in the PDF copies. */
+async function copiedLink(page) {
+  if (!await button(page, "link").count()) await until("the saved mark is found", async () => {
+    await page.mouse.click(...await letter(page, 1, "bolts in", false));
+    return button(page, "link").isVisible();
+  });
+  await button(page, "link").click();
+  await page.getByText("Link copied.").waitFor();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(link, /^\[\[[^[\]|]+\.pdf#page=\d+&annotation=\d+R&mark=[0-9a-f]{8}\|[^[\]|]+\]\]$/);
+  return link;
+}
 
 async function pdfChecks(session, name) {
   const { page, shot, check } = session;
@@ -448,8 +535,21 @@ async function pdfChecks(session, name) {
     await shot("pdf-saved-mark");
     await button(page, "quote").click();
     await page.getByText("Copied as a quote").waitFor();
-    assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
-      "> Wait until the pressure gauge shows zero, then loosen the four bolts in the order shown. Keep the seal ring\n>\n> — [[Files/manual.pdf#page=1|manual, page 1]]\n");
+    const quoted = await page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(quoted,
+      `> Wait until the pressure gauge shows zero, then loosen the four bolts in the order shown. Keep the seal ring\n>\n> — [[${(await copiedLink(page)).slice(2).split("|")[0]}|manual, page 1]]\n`);
+  });
+  await check("the version history has the original PDF, and Restore brings back every byte of it", async () => {
+    await openVersions(page);
+    await page.locator(".file-versions canvas[data-pdf-page]").waitFor();
+    await shot("pdf-versions");
+    await page.locator('[data-version-kind="original"]').click();
+    await restore(page);
+    assert.ok(original.equals(await bytesOf(page, "Files/manual.pdf")), "byte for byte");
+    await openVersions(page);
+    await page.locator(".history-revision").first().click();
+    await restore(page);
+    assert.ok(once.equals(await bytesOf(page, "Files/manual.pdf")));
   });
   await check("words selected with the browser's own selection can be quoted or highlighted", async () => {
     const [from, to] = [await letter(page, 1, "Close the inlet", false), await letter(page, 1, "inlet valve", true)];
@@ -606,8 +706,9 @@ async function phoneChecks(session, name) {
     await button(page, "save").tap();
     await saved(page);
     await leaveFile(session);
-    await until("the note", () => textOf(page, "Pump.md"), NOTE.replace("Files/pump.png", "Files/pump (edited).png"));
-    await page.locator('img[data-name="pump (edited).png"]').waitFor();
+    assert.equal(await textOf(page, "Pump.md"), NOTE);
+    await until("the mark is in the file", async () => close((await pixels(page, "Files/pump.png", [[360, 336]])).colours[0], [229, 52, 43], 60), true);
+    await embedded(page, "pump.png").waitFor();
     await shot("picture-in-note");
   });
   await check("the phone's Back puts the tools away, asks about the marks, and returns to the same place", async () => {
@@ -704,12 +805,12 @@ async function largeChecks(session) {
     });
     const saving = Date.now();
     await button(page, "save").click();
-    await tabOf(page, "Files/large (edited).jpg").waitFor({ timeout: 30000 });
+    await page.waitForFunction(() => /Save$/.test(document.querySelector('.file-page [data-annotate="save"]').textContent), null, { timeout: 30000 });
     await saved(page);
     const took = Date.now() - saving;
     console.log(`     20 MP photo: open ${opened} ms, save ${took} ms, frames while drawing ${JSON.stringify(drawing)}, while zooming ${JSON.stringify(zooming)}`);
     await leaveFile(session);
-    const { width, height } = await pixels(page, "Files/large (edited).jpg", []);
+    const { width, height } = await pixels(page, "Files/large.jpg", []);
     assert.deepEqual([width, height], [5472, 3648]);
     // Generous, for a loaded test machine without a graphics card: a stroke that stutters takes far longer.
     assert.ok(drawing.usual <= 34 && drawing.high <= 100, `drawing: ${JSON.stringify(drawing)}`);
@@ -814,6 +915,13 @@ async function tabChecks(session) {
     if (!await row(page, "Files/pump.png").count()) await page.locator('[data-explorer-folder="Files"]').click();
     await openNote(session, path);
   };
+  /** Save meets a file that was changed elsewhere, and goes into another one. */
+  const saveAsAnother = async (path) => {
+    await page.evaluate(async (at) => { const { store } = window.pkmSpike; await store.put(at, new Uint8Array([...await store.readBytes(at), 0])); }, path);
+    await button(page, "save").click();
+    await page.getByRole("button", { name: "Save as another file" }).click();
+    await page.waitForFunction((name) => document.querySelector(".file-page header b").textContent !== name && !/Saving/.test(document.querySelector('.file-page [data-annotate="save"]').textContent), path.split("/").pop());
+  };
   const stroke = async (places = [[0.2, 0.2], [0.6, 0.6]]) => {
     await drag(page, sheet(page), places);
     return until("the stroke", () => inked(page), (count) => count > 0);
@@ -904,6 +1012,7 @@ async function tabChecks(session) {
   await check("closing the tab, the window or the vault asks about unsaved marks", async () => {
     const leaves = () => page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
     const marks = await until("the marks", () => inked(page), (count) => count > 0);
+    const clean = await bytesOf(page, "Files/pump.png"), photo = await bytesOf(page, "Files/photo.jpg");
     assert.equal(await leaves(), false, "the browser asks");
     await closeTab(page, "Files/pump.png");
     await question(page).waitFor();
@@ -926,15 +1035,16 @@ async function tabChecks(session) {
     await closeTab(page, "Files/pump.png");
     await page.locator("[data-save-marks]").click();
     await tabOf(page, "Files/pump.png").waitFor({ state: "detached" });
-    await until("the note shows the saved picture", () => textOf(page, "Both.md"), both.replace("Files/pump.png", "Files/pump (edited).png"));
-    await embedded(page, "pump (edited).png").waitFor();
+    assert.equal(await textOf(page, "Both.md"), both);
+    await until("the marks are in the file", async () => !(await bytesOf(page, "Files/pump.png")).equals(clean));
+    await embedded(page, "pump.png").waitFor();
     assert.equal(await leaves(), true, "nothing left to ask about");
     await annotate(session, "photo.jpg");
     await stroke();
     await closeTab(page, "Files/photo.jpg");
     await page.locator("[data-discard]").click();
     await tabOf(page, "Files/photo.jpg").waitFor({ state: "detached" });
-    assert.equal(await bytesOf(page, "Files/photo (edited).jpg"), null);
+    assert.ok(photo.equals(await bytesOf(page, "Files/photo.jpg")));
     await embedded(page, "photo.jpg").waitFor();
     // Several tabs at once are asked about together.
     await annotate(session, "photo.jpg");
@@ -948,16 +1058,15 @@ async function tabChecks(session) {
     await page.locator("[data-discard]").click();
     await tabOf(page, "Files/photo.jpg").waitFor({ state: "detached" });
   });
-  await check("saved after the note's tab was left, the note still gets the picture, beside what was written meanwhile", async () => {
+  await check("a copy saved after the note's tab was left still gets into the note, beside what was written meanwhile", async () => {
     await fresh("Later.md", "# Later\n\nA line.\n\n![[Files/pump.png|400]]\n");
     await annotate(session, "pump.png");
-    await stroke();
+    await stroke([[0.1, 0.7], [0.5, 0.7]]);
     await closeTab(page, "Later.md");
     await openNote(session, "Quotes.md");
     await store(page, "Later.md", "# Later\n\nWritten elsewhere.\n\nA line.\n\n![[Files/pump.png|400]]\n");
     await tabOf(page, "Files/pump.png").locator(".workspace-tab-label").click();
-    await button(page, "save").click();
-    await saved(page);
+    await saveAsAnother("Files/pump.png");
     const edited = await page.locator(".file-page header b").textContent();
     await until("the note", () => textOf(page, "Later.md"), `# Later\n\nWritten elsewhere.\n\nA line.\n\n![[Files/${edited}|400]]\n`);
     assert.equal(await textOf(page, "Quotes.md"), vault["Quotes.md"], "no other note is touched");
@@ -968,18 +1077,18 @@ async function tabChecks(session) {
     await annotate(session, "photo.jpg");
     await stroke();
     await store(page, "Gone.md", "# Gone\n\nNo picture now.\n");
-    await button(page, "save").click();
+    await saveAsAnother("Files/photo.jpg");
     await page.getByRole("alert").getByText("the note still shows the other picture").waitFor();
     await shot("note-changed");
     assert.equal(await textOf(page, "Gone.md"), "# Gone\n\nNo picture now.\n");
     assert.ok(await bytesOf(page, "Files/photo (edited).jpg"), "the marks are in a file");
     await leaveFile(session);
   });
-  await check("a file renamed meanwhile keeps its marks, and saving goes beside its new name", async () => {
+  await check("a file renamed meanwhile keeps its marks, is saved under its new name, and keeps its history", async () => {
     await fresh("Name.md", "# Name\n\n![[Files/pump.png]]\n");
-    const original = await bytesOf(page, "Files/pump.png");
+    const before = await bytesOf(page, "Files/pump.png");
     await annotate(session, "pump.png");
-    const marks = await stroke();
+    const marks = await stroke([[0.1, 0.3], [0.5, 0.3]]);
     await command(page, "Files/pump.png", "rename");
     const field = page.locator("[data-explorer-inline]");
     await field.fill("station");
@@ -989,25 +1098,29 @@ async function tabChecks(session) {
     await until("the note follows", () => textOf(page, "Name.md"), "# Name\n\n![[Files/station.png]]\n");
     await button(page, "save").click();
     await saved(page);
-    await until("the note", () => textOf(page, "Name.md"), "# Name\n\n![[Files/station (edited).png]]\n");
-    assert.ok(original.equals(await bytesOf(page, "Files/station.png")));
+    assert.equal(await textOf(page, "Name.md"), "# Name\n\n![[Files/station.png]]\n");
+    assert.ok(!before.equals(await bytesOf(page, "Files/station.png")));
     assert.equal(await bytesOf(page, "Files/pump.png"), null, "nothing is written under the old name");
+    // What was kept under the old name is found under the new one.
+    await openVersions(page);
+    assert.equal(await page.locator('[data-version-kind="original"]').count(), 1);
+    await page.keyboard.press("Escape");
     await leaveFile(session);
   });
   await check("a file deleted meanwhile keeps its tab and its marks, and Save makes another file", async () => {
-    await fresh("Name.md", "# Name\n\n![[Files/station (edited).png]]\n");
-    await annotate(session, "station (edited).png");
+    await fresh("Name.md", "# Name\n\n![[Files/station.png]]\n");
+    await annotate(session, "station.png");
     await stroke([[0.1, 0.8], [0.5, 0.8]]);
-    await command(page, "Files/station (edited).png", "delete");
+    await command(page, "Files/station.png", "delete");
     await page.getByRole("alert").getByText("Its marks are still here").waitFor();
     await shot("deleted");
-    assert.equal(await bytesOf(page, "Files/station (edited).png"), null);
+    assert.equal(await bytesOf(page, "Files/station.png"), null);
     assert.ok(await inked(page) > 0);
     await button(page, "save").click();
     await saved(page);
     const path = `Files/${await page.locator(".file-page header b").textContent()}`;
-    assert.notEqual(path, "Files/station (edited).png", "the deleted file does not come back");
-    assert.equal(await bytesOf(page, "Files/station (edited).png"), null);
+    assert.notEqual(path, "Files/station.png", "the deleted file does not come back");
+    assert.equal(await bytesOf(page, "Files/station.png"), null);
     assert.ok(await bytesOf(page, path), path);
     await until("the note", () => textOf(page, "Name.md"), `# Name\n\n![[${path}]]\n`);
     await leaveFile(session);
@@ -1080,6 +1193,174 @@ async function tabChecks(session) {
   });
 }
 
+/** Where the original cannot be stored, its file is never written over: the marks go into a copy, and the app says why. */
+async function copyChecks(session, { none }) {
+  const { page, shot, check } = session;
+  const why = page.locator(".file-page .annotate-notices").getByText("original could not be stored in the version history here");
+  /** The browser refuses every new version of a picture or a PDF, as one with a full disk does. */
+  if (!none) await page.evaluate(() => {
+    const create = FileSystemFileHandle.prototype.createWritable;
+    FileSystemFileHandle.prototype.createWritable = async function (options) {
+      const stream = await create.call(this, options);
+      const write = stream.write.bind(stream);
+      // A version is a file named by its hash. Those of notes are small and still fit.
+      if (/^[0-9a-f]{64}$/.test(this.name)) stream.write = (data) => data.length > 1500 ? Promise.reject(new DOMException("full", "QuotaExceededError")) : write(data);
+      return stream;
+    };
+  });
+  const label = none ? "no version history" : "a version that cannot be stored";
+  await check(`${label}: a picture is saved as a copy, with the reason, and the copy goes on being written`, async () => {
+    const original = await bytesOf(page, "Files/pump.png");
+    await openNote(session, "Pump.md");
+    await annotate(session, "pump.png");
+    await drag(page, sheet(page), [[0.1, 0.4], [0.6, 0.4]]);
+    if (none) await page.getByText("No version history is kept for this vault here").waitFor();
+    await button(page, "save").click();
+    await tabOf(page, "Files/pump (edited).png").waitFor();
+    await saved(page);
+    await why.waitFor();
+    await shot(none ? "copy-no-history" : "copy-not-stored");
+    assert.ok(original.equals(await bytesOf(page, "Files/pump.png")), "the original keeps every byte");
+    await until("the note shows the copy", () => textOf(page, "Pump.md"), NOTE.replace("Files/pump.png", "Files/pump (edited).png"));
+    const first = await bytesOf(page, "Files/pump (edited).png");
+    await drag(page, sheet(page), [[0.1, 0.6], [0.6, 0.6]]);
+    await button(page, "save").click();
+    await saved(page);
+    assert.ok(!first.equals(await bytesOf(page, "Files/pump (edited).png")));
+    assert.equal(await bytesOf(page, "Files/pump (edited) 1.png"), null);
+    await leaveFile(session);
+  });
+  await check(`${label}: a PDF is saved as a copy, with the reason, and the copy goes on being written`, async () => {
+    const original = await bytesOf(page, "Files/manual.pdf");
+    await openNote(session, "Manual.md");
+    await openPdf(session);
+    const note = async (y, text) => {
+      await tool(page, "note");
+      await page1(page).click({ position: { x: 420, y } });
+      await page.keyboard.type(text);
+      await page.locator('.annotate-card [data-annotate="done"]').click();
+      await button(page, "save").click();
+    };
+    await note(130, "First");
+    await tabOf(page, "Files/manual (marked).pdf").waitFor();
+    await why.waitFor();
+    assert.ok(original.equals(await bytesOf(page, "Files/manual.pdf")), "the original keeps every byte");
+    await note(230, "Second");
+    await page.getByText("Saved in manual (marked).pdf").waitFor();
+    assert.equal(await bytesOf(page, "Files/manual (marked) 1.pdf"), null);
+    assert.ok((await bytesOf(page, "Files/manual (marked).pdf")).toString("latin1").includes("(Second)"));
+    if (none) { await button(page, "more").click(); assert.equal(await page.locator('[data-menu-item="versions"]').count(), 0, "no history is offered"); await page.keyboard.press("Escape"); }
+    await leaveFile(session);
+  });
+}
+
+const WRAPPER = "---\ntype: File\nfile: \"[[Files/manual.pdf]]\"\n---\n# Pump manual\n\nMy own words about it, kept as typed.\n";
+/** The list of a PDF's annotations in its File object, and links to them from any note, in an object notebook. */
+async function linkChecks(session, name) {
+  const { page, shot, check, phone } = session;
+  const press = (locator) => phone ? locator.tap() : locator.click();
+  const show = async (path) => {
+    // The app's own way to a note, whatever panel is in sight.
+    // Right after a reload nobody hears the keys yet.
+    await until("the switcher", async () => { await page.keyboard.press("Control+k"); return page.getByRole("combobox").last().waitFor({ timeout: 700 }).then(() => true, () => false); });
+    await page.getByRole("combobox").last().fill(path.split("/").pop().replace(".md", ""));
+    await press(page.locator(`[role="option"]:has-text("${path.split("/").pop().replace(".md", "")}")`).first());
+    await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
+  };
+  const list = page.locator(".pdf-annotations:visible");
+  const lit = page.locator(".annotate-lit");
+  const inView = async () => {
+    await lit.first().waitFor({ state: "attached" });
+    const [mark, room] = [await lit.first().boundingBox(), await page.locator(".annotate-stage").boundingBox()];
+    assert.ok(mark.y > room.y && mark.y + mark.height < room.y + room.height, `${JSON.stringify(mark)} in ${JSON.stringify(room)}`);
+  };
+  const back = () => phone ? page.evaluate(() => history.back()) : page.locator('.workspace-tab[data-active="true"] .workspace-tab-close').click();
+  let link;
+  await check("a PDF without annotations has no list", async () => {
+    await show("Files/Pump manual.md");
+    await page.locator('[data-pdf-embed="Files/manual.pdf"] canvas[data-pdf-page]').waitFor();
+    assert.equal(await list.count(), 0);
+  });
+  await check("saved marks are listed in the File object at once: page, kind, words or comment", async () => {
+    const embed = page.locator('[data-pdf-embed="Files/manual.pdf"]');
+    if (phone) { await embed.locator(".embed-more").tap(); await page.locator('[data-menu-item="annotate"]').tap(); }
+    else await embed.getByRole("button", { name: "Annotate" }).click();
+    const field = page.locator(".annotate-at input");
+    await field.fill("3"); await field.press("Enter");
+    await words(page, 3).waitFor({ state: "attached" });
+    await tool(page, "highlight");
+    const line = [await letter(page, 3, "Wait until", false), await letter(page, 3, "seal ring", true)];
+    if (phone) await touch(session, [way(...line)]);
+    else { await page.mouse.move(...line[0]); await page.mouse.down(); await page.mouse.move(...line[1], { steps: 8 }); await page.mouse.up(); }
+    await page.locator('[data-pdf-mark="highlight"]').waitFor({ state: "attached" });
+    await tool(page, "note");
+    const box = await page1(page, 3).boundingBox();
+    const at = [box.x + box.width * 0.8, box.y + box.height * 0.16];
+    if (phone) await page.touchscreen.tap(...at); else await page.mouse.click(...at);
+    await page.keyboard.type("Ask Jana which bolts");
+    await press(page.locator('.annotate-card [data-annotate="done"]'));
+    await press(button(page, "save"));
+    await page.getByText("Saved in manual.pdf").waitFor();
+    if (phone) { await press(button(page, "done")); await page.waitForTimeout(300); }
+    await back();
+    await list.waitFor();
+    assert.deepEqual((await list.locator(".pdf-annotation").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim()).sort(), [
+      "Page 3 · Highlight Wait until the pressure gauge shows zero, then loosen the four bolts in the order shown. Keep the seal ring",
+      "Page 3 · Note Ask Jana which bolts"].sort());
+    assert.equal(await textOf(page, "Files/Pump manual.md"), WRAPPER, "the note itself is not written");
+    await list.scrollIntoViewIfNeeded();
+    await shot("list");
+  });
+  await check("a click on one opens the PDF there and lights it up", async () => {
+    await press(list.locator(".pdf-annotation", { hasText: "Wait until" }));
+    await filePage(page).waitFor();
+    await inView();
+    assert.equal(await lit.count(), 2, "one box for each line");
+    await shot("shown");
+    link = await (async () => { await press(button(page, "link")); await page.getByText("Link copied.").waitFor(); return page.evaluate(() => navigator.clipboard.readText()); })();
+    await press(page.locator('.annotate-card [data-annotate="done"]'));
+    assert.equal(await lit.count(), 0);
+    await back();
+    await list.waitFor();
+    await press(list.locator("li", { hasText: "Wait until" }).locator("[data-copy-link]"));
+    await list.getByText("Link copied.").waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), link, "the same link from both places");
+    assert.match(link, /^\[\[Files\/manual\.pdf#page=3&annotation=\d+R&mark=[0-9a-f]{8}\|manual, page 3: Wait until the pressure gauge shows zero, then…\]\]$/);
+  });
+  await check("the link in another note opens the PDF itself at the annotation", async () => {
+    await page.evaluate(([at, text]) => window.pkmSpike.store.put(at, new TextEncoder().encode(text)), ["Notes/Service.md", `---\ntype: Note\n---\n# Service\n\nFirst see ${link}.\n\nThen the [manual](../Files/manual.pdf#${link.split("#")[1].split("|")[0]}).\n`]);
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await show("Notes/Service.md");
+    await shot("link-in-note");
+    for (const text of ["manual, page 3", "manual"]) {
+      await press(page.locator(".preview").locator(".wikilink, a").filter({ hasText: text }).last());
+      await filePage(page).waitFor();
+      await inView();
+      if (text === "manual, page 3") await shot("link-shown");
+      await back();
+      await filePage(page).waitFor({ state: "detached" });
+      await page.locator('.note-header[data-path="Notes/Service.md"]').waitFor({ state: "attached" });
+    }
+  });
+  await check("an annotation that is gone: the PDF opens at its page and says so, and another one is never shown for it", async () => {
+    await page.evaluate(async () => {
+      const { host } = window.pkmSpike;
+      const [original] = (await host.attachmentVersions("Files/manual.pdf")).filter(({ kind }) => kind === "original");
+      await host.replaceAttachment({ path: "Files/manual.pdf", bytes: await host.readAttachmentVersion("Files/manual.pdf", original.revision), expectedRevision: (await host.readAttachment("Files/manual.pdf")).revision });
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await show("Notes/Service.md");
+    await press(page.locator(".preview .wikilink").first());
+    await page.getByText("This annotation is no longer in manual.pdf. Page 3 is shown instead.").waitFor();
+    assert.equal(await page.locator(".annotate-at input").inputValue(), "3");
+    assert.equal(await lit.count(), 0);
+    await shot("gone");
+    assert.equal(await textOf(page, "Files/Pump manual.md"), WRAPPER);
+  });
+}
+
 const wanted = (what) => !options.only || options.only === what;
 if (wanted("desktop")) {
   const session = await start("desktop");
@@ -1095,6 +1376,20 @@ if (wanted("tabs")) {
   const session = await start("tabs", { kept: true });
   await tabChecks(session);
   await session.context.close();
+}
+if (wanted("copies")) {
+  for (const none of [true, false]) {
+    const session = await start(none ? "none" : "full", none ? { folder: true } : {});
+    await copyChecks(session, { none });
+    await session.context.close();
+  }
+}
+if (wanted("links")) {
+  for (const phone of [false, true]) {
+    const session = await start(phone ? "links-phone" : "links", { phone, dark: phone, objects: { "Files/manual.pdf": pdf(4), "Files/Pump manual.md": WRAPPER } });
+    await linkChecks(session, phone ? "links-phone" : "links");
+    await session.context.close();
+  }
 }
 if (wanted("phone")) {
   const session = await start("phone", { phone: true, dark: true, compact: true });

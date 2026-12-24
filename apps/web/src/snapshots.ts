@@ -12,9 +12,14 @@ export type SnapshotRow = {
   hash: string;
   at: number;
   time: string;
-  kind: "edit" | "delete" | "sync" | "external";
+  /** `original`: bytes no write of this app made, the file as it came. Never pruned: the file itself was written over since. */
+  kind: "edit" | "delete" | "sync" | "external" | "original";
   deleted: boolean;
   size: number;
+  /** The hash of the bytes written in place of these, where `keep` stored them. It ties a file to its earlier versions whatever its name became. */
+  next?: string;
+  /** The hash of the original these bytes were made from, or their own: found by it also when the rows between were pruned. */
+  origin?: string;
 };
 
 export type DeletedRow = Omit<SnapshotRow, "path" | "kind"> & { path: string; source: string };
@@ -310,6 +315,67 @@ export class WebSnapshotStore {
     return row;
   }
 
+  /**
+   * Stores `bytes` of the file at `path` before `next` (a SHA-256) takes their
+   * place, and reads them back. Rejects when they are not safe here: the file
+   * must not be written over then.
+   */
+  async keep(path: string, bytes: Uint8Array, next: string, at: number, time: string): Promise<SnapshotRow> {
+    return this.locked(async () => {
+      if (!validPath(path)) throw new Error("snapshot path must be vault-relative");
+      const hash = await sha256Hex(bytes);
+      const rows = await this.listUnlocked(path);
+      const madeHere = (row: SnapshotRow) => row.next === hash;
+      const parent = rows.find(madeHere) ?? (await this.rowsUnlocked()).find(madeHere);
+      // An interrupted write can leave a blob of the right name with other bytes.
+      const kept = await this.backend.hasBlob(hash) ? await this.backend.readBlob(hash).then(sha256Hex, () => null) : null;
+      if (kept !== hash) await this.backend.writeBlob(hash, bytes);
+      const kind = parent ? "edit" : "original";
+      const row: SnapshotRow = {
+        id: `${hash}-${at}-${kind}-${rows.length}`, path, hash, at, time, kind, deleted: false, size: bytes.length,
+        next, origin: parent?.origin ?? hash,
+      };
+      const lines = (await this.backend.readIndex(path)).filter((line) => parse(line));
+      await this.backend.writeIndex(path, [...lines, JSON.stringify(row)]);
+      // Read back in a step of its own: a full disk can fail a write only when it is closed.
+      const listed = (await this.listUnlocked(path)).some(({ id }) => id === row.id);
+      if (!listed || (await this.bytesUnlocked(row)).length !== bytes.length) throw new Error("the snapshot could not be read back");
+      return row;
+    });
+  }
+
+  private async rowsUnlocked(): Promise<SnapshotRow[]> {
+    const rows: SnapshotRow[] = [];
+    for (const path of await this.backend.indexPaths()) rows.push(...await this.listUnlocked(path));
+    return rows;
+  }
+
+  /** The earlier versions of the file at `path`, whose bytes have the hash `current` now, newest first: under this name and the names it had before. */
+  async lineage(path: string, current: string): Promise<SnapshotRow[]> {
+    return this.locked(async () => {
+      const found = new Map<string, SnapshotRow>();
+      const take = (rows: SnapshotRow[]) => { for (const row of rows) found.set(`${row.path}\n${row.id}`, row); };
+      take(await this.listUnlocked(path));
+      let all: SnapshotRow[] | undefined;
+      const find = async (wanted: (row: SnapshotRow) => boolean) =>
+        [...found.values()].find(wanted) ?? (all ??= await this.rowsUnlocked()).find(wanted);
+      const names = new Set([path]);
+      const seen = new Set<string>();
+      for (let hash = current; !seen.has(hash);) {
+        seen.add(hash);
+        const row = await find(({ next }) => next === hash);
+        if (!row) break;
+        if (!names.has(row.path)) { names.add(row.path); take(await this.listUnlocked(row.path)); }
+        // The rows between may be pruned; the original is not.
+        const first = await find((other) => other.kind === "original" && other.hash === row.origin);
+        if (first) take([first]);
+        if (row.kind === "original") break;
+        hash = row.hash;
+      }
+      return [...found.values()].sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
+    });
+  }
+
   async list(path: string): Promise<SnapshotRow[]> {
     return this.locked(() => this.listUnlocked(path));
   }
@@ -374,9 +440,12 @@ export class WebSnapshotStore {
     all.sort((a, b) => a.row.at - b.row.at);
     const protectedIds = new Set<string>();
     const lastForPath = new Map<string, string>();
+    const lastKept = new Map<string, string>();
     const firstOfDay = new Map<string, string>();
     for (const { path, row } of all) {
       lastForPath.set(path, row.id);
+      if (row.kind === "original") protectedIds.add(row.id);
+      if (row.next) lastKept.set(path, row.id);
       if (row.at >= now - retention.recentDays * DAY_MS) protectedIds.add(row.id);
       else if (row.at >= now - retention.dailyDays * DAY_MS) {
         const key = `${path}:${Math.floor(row.at / DAY_MS)}`;
@@ -393,6 +462,8 @@ export class WebSnapshotStore {
         if (last) protectedIds.add(last);
       }
     }
+    // The last one kept of each file names the original it was made from.
+    for (const id of lastKept.values()) protectedIds.add(id);
     const kept = all.filter(({ row }) => protectedIds.has(row.id));
     for (const path of await this.backend.indexPaths()) {
       await this.backend.writeIndex(
@@ -446,8 +517,8 @@ export function withSnapshots(
       await snapshot(path, await before(path), "edit", false);
       return original.put(path, bytes);
     },
-    writeIf: async (path, bytes, expected) => {
-      await snapshot(path, await before(path), "edit", false);
+    writeIf: async (path, bytes, expected, kept) => {
+      if (!kept) await snapshot(path, await before(path), "edit", false);
       return original.writeIf(path, bytes, expected);
     },
     remove: async (path) => {

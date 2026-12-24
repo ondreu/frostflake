@@ -3316,7 +3316,22 @@ export function browserHost(
       // A copy: the caller may hand the bytes to a worker, which takes them away.
       return { bytes: new Uint8Array(bytes), revision: await sha256(bytes) };
     },
-    async replaceAttachment({ path, bytes, expectedRevision }) {
+    // Only where versions are kept: a picked folder and a server's vault have none.
+    ...(snapshots ? {
+      async attachmentVersions(path: string) {
+        const now = await store.readBytes(path);
+        return (await snapshots.lineage(path, now ? await sha256(now) : "")).map((row) => ({
+          revision: row.hash, time: row.time, device: "Local", size: row.size, kind: row.kind, deleted: row.deleted,
+        }));
+      },
+      async readAttachmentVersion(path: string, revision: string) {
+        const now = await store.readBytes(path);
+        const row = (await snapshots.lineage(path, now ? await sha256(now) : "")).find(({ hash }) => hash === revision);
+        if (!row) throw failed("version_not_found", "That version is not kept on this device.");
+        return new Uint8Array(await snapshots.bytes(row));
+      },
+    } : {}),
+    async replaceAttachment({ path, bytes, expectedRevision, ownCopy }) {
       if (!(await this.capabilities()).write) throw failed("read_only", "This vault is read-only.");
       refuseHidden(path);
       if (bytes.length > MAX_ATTACHMENT_BYTES) {
@@ -3336,8 +3351,20 @@ export function browserHost(
       };
       const before = await conflict();
       if (before) throw before;
+      const at = Date.now();
+      const time = new Date(at).toISOString();
+      const now = await store.readBytes(path);
+      if (now === null || await sha256(now) !== expectedRevision) throw await conflict() ?? failed("not_found", "The file is gone.");
+      // A marked copy is written over also where that cannot be kept: its original is another file.
+      if (ownCopy) await snapshots?.record(path, now, "edit", at, time, false).catch(() => undefined);
+      else {
+        // A gate, unlike the versions of notes: there is no other copy of the original.
+        const notKept = (why: unknown) => failed("original_not_kept", `The file as it is could not be stored first. ${describe(why)}`);
+        if (!snapshots) throw notKept("This vault keeps no versions here.");
+        await snapshots.keep(path, now, await sha256(bytes), at, time).catch((error) => { throw notKept(error); });
+      }
       try {
-        await store.writeIf(path, bytes, expectedRevision);
+        await store.writeIf(path, bytes, expectedRevision, true);
       } catch (error) {
         throw await conflict() ?? error;
       }
