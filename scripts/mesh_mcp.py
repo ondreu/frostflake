@@ -85,12 +85,15 @@ async def main(directory):
             line = pairing.stdout.readline()
             assert line, pairing.stderr.read()
             outputs.append(line)
-            if found := re.match(r"pairing code: (\d+)", line):
+            if found := re.match(r"pairing code: (\S+)", line):
                 code = found.group(1)
             if found := re.match(r"listening on (\S+)", line):
                 address = found.group(1)
-        outputs.append(run(mesh, "join", "--state", laptop_state, "--vault", laptop, "--peer",
-                           address, "--code", code, "--name", "Laptop", "--allow-write"))
+        joined = subprocess.run([mesh, "join", "--state", str(laptop_state), "--vault", str(laptop),
+                                 "--peer", address, "--name", "Laptop", "--allow-write", "--yes"],
+                                input=code + "\n", capture_output=True, text=True, timeout=60)
+        assert joined.returncode == 0, joined.stderr
+        outputs.append(joined.stdout)
         rest, errors = pairing.communicate(timeout=30)
         assert pairing.returncode == 0, (rest, errors)
         outputs += [rest, errors]

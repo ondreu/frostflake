@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use pkm_retrieval::PassageEmbedder;
 use pkm_retrieval::find::{FindRequest, FoundBy, Place};
-use pkm_vault_fs::{FolderScope, Vault};
+use pkm_vault_fs::{FolderScope, Vault, VaultError};
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 const LONG: Duration = Duration::from_secs(60);
@@ -124,6 +124,39 @@ fn a_client_finds_only_what_it_may_read() -> Outcome {
     let near = scoped.find_by_meaning(&ask("soggy"), false)?.unwrap();
     assert_eq!(near.hits.len(), 1);
     assert_eq!(near.hits[0].path, "Open/A.md");
+    Ok(())
+}
+
+#[test]
+fn notes_that_share_no_word_are_similar_once_the_model_has_read_them() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    write(dir.path(), "Garden.md", "The lawn is soggy after rain.\n");
+    write(dir.path(), "Pump.md", "A pump runs all day.\n");
+    write(dir.path(), "Tax.md", "Paid in March this year.\n");
+    let vault = Vault::open(dir.path())?;
+    let pairs = || -> Result<Vec<String>, VaultError> {
+        let found = vault.similar_pairs(&Default::default())?;
+        Ok(found
+            .iter()
+            .map(|pair| format!("{} {}", pair.a, pair.b))
+            .collect())
+    };
+    assert!(pairs()?.is_empty(), "their words are all different");
+    vault.set_embedder(Arc::new(Water::default()));
+    vault.meaning_step(LONG)?;
+    assert_eq!(pairs()?, ["Garden.md Pump.md"]);
+    // A note written later is read in the next step.
+    write(dir.path(), "Drain.md", "Clear the drain.\n");
+    vault.meaning_step(LONG)?;
+    assert_eq!(pairs()?.len(), 3);
+    fs::remove_file(dir.path().join("Pump.md"))?;
+    vault.meaning_step(LONG)?;
+    assert_eq!(pairs()?, ["Drain.md Garden.md"]);
+    let mut scoped = vault.view()?;
+    scoped.set_scopes(Some(FolderScope::new(&["Other"])?), None)?;
+    assert!(scoped.similar_pairs(&Default::default())?.is_empty());
+    vault.clear_embedder();
+    assert!(pairs()?.is_empty());
     Ok(())
 }
 

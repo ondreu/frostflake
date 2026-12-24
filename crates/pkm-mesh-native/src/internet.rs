@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use pkm_mesh::{MemberKey, session::Conn};
 
+use crate::relay::RelayLink;
+
 /// How this device stands with its relay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelayState {
@@ -37,3 +39,8 @@ pub trait Internet: Send + Sync {
 
 /// Opens the path with this device's secret key.
 pub type OpenInternet<'a> = &'a dyn Fn([u8; 32]) -> Result<Arc<dyn Internet>, String>;
+
+/// Opens a path that goes through `relay` and nowhere else, under a key
+/// made for it: how two devices that are not in one group yet can meet.
+pub type OpenMeeting =
+    Arc<dyn Fn(&RelayLink, [u8; 32]) -> Result<Arc<dyn Internet>, String> + Send + Sync>;

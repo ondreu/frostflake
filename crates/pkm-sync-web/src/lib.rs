@@ -148,6 +148,10 @@ struct Settings {
     /// The pinned key-chain trust as JSON, when chained.
     #[serde(default)]
     trust: Option<String>,
+    /// The keys of the epochs from before this browser restored the vault,
+    /// sealed for its own wrapping key: `[[epoch, sealed], ...]` as JSON.
+    #[serde(default)]
+    wraps: Option<String>,
     /// Web server mode only: attachments are fetched when opened.
     #[serde(default)]
     lazy: bool,
@@ -161,6 +165,7 @@ struct Device {
     signing: Option<DeviceSigningKey>,
     device_id: Option<pkm_sync::DeviceId>,
     trust: Option<PinnedTrust>,
+    wraps: Vec<(pkm_sync::KeyEpoch, String)>,
     lazy: bool,
     server: String,
     token: String,
@@ -209,6 +214,7 @@ fn settings(json: &str) -> Result<Device, JsError> {
             serde_json::from_str::<PinnedTrust>(text).map_err(|_| JsError::new("invalid trust"))
         })
         .transpose()?;
+    let wraps = parse_wraps(settings.wraps.as_deref())?;
     Ok(Device {
         vault,
         device: settings.device,
@@ -217,10 +223,43 @@ fn settings(json: &str) -> Result<Device, JsError> {
         signing,
         device_id,
         trust,
+        wraps,
         lazy: settings.lazy,
         server: settings.server,
         token: settings.token,
     })
+}
+
+fn parse_wraps(json: Option<&str>) -> Result<Vec<(pkm_sync::KeyEpoch, String)>, JsError> {
+    let wraps: Vec<(String, String)> = json
+        .map_or(Ok(Vec::new()), serde_json::from_str)
+        .map_err(|_| JsError::new("invalid epoch wraps"))?;
+    wraps
+        .into_iter()
+        .map(|(epoch, sealed)| {
+            Ok((
+                epoch.parse().map_err(|_| JsError::new("invalid epoch"))?,
+                sealed,
+            ))
+        })
+        .collect()
+}
+
+/// Adds this browser's own wraps for the epochs the server has none for: it
+/// restored the vault after they were published.
+fn with_own_wraps(
+    mut epochs: pkm_sync::Epochs,
+    own: &[(pkm_sync::KeyEpoch, String)],
+) -> pkm_sync::Epochs {
+    for info in &mut epochs.epochs {
+        if info.wrapped.is_none() {
+            info.wrapped = own
+                .iter()
+                .find(|(epoch, _)| *epoch == info.epoch)
+                .map(|(_, sealed)| sealed.clone());
+        }
+    }
+    epochs
 }
 
 trait ClassifyName {
@@ -300,11 +339,13 @@ pub fn wrap_epochs_for(
     wrapping_secret: &str,
     epochs_json: &str,
     recipient_public: &str,
+    own_wraps: Option<String>,
 ) -> Result<String, JsError> {
     let wrapping = wrapping::WrappingKey::from_hex(wrapping_secret)
         .ok_or_else(|| JsError::new("the wrapping key must be 64 hex digits"))?;
     let epochs: pkm_sync::Epochs =
         serde_json::from_str(epochs_json).map_err(|_| JsError::new("invalid epochs"))?;
+    let epochs = with_own_wraps(epochs, &parse_wraps(own_wraps.as_deref())?);
     let wraps = wrapping::wraps_for_new_device(&wrapping, &epochs, recipient_public)
         .map_err(|error| JsError::new(&error))?;
     serde_json::to_string(&wraps).map_err(|error| JsError::new(&error.to_string()))
@@ -448,7 +489,7 @@ fn web_keyring(
         (Some(trust), Some(id)) => wrapping::keyring_from_epochs(
             wrapping,
             device.key.clone(),
-            epochs,
+            &with_own_wraps(epochs.clone(), &device.wraps),
             trust,
             device.vault,
             id,
@@ -1687,6 +1728,52 @@ impl SetupSession {
         Ok(Self { state: Some(state) })
     }
 
+    /// Lets a passphrase open the claimed vault too; both values come from
+    /// `SetupKit.sealFor`.
+    #[wasm_bindgen(js_name = withPassphrase)]
+    pub fn with_passphrase(&mut self, sealed_json: &str) -> Result<(), JsError> {
+        let invalid = || JsError::new("invalid passphrase box");
+        let (shown, sealed): (String, String) =
+            serde_json::from_str(sealed_json).map_err(|_| invalid())?;
+        let sealed = STANDARD.decode(sealed).map_err(|_| invalid())?;
+        self.state = self
+            .state
+            .take()
+            .map(|state| state.with_passphrase(shown, sealed));
+        Ok(())
+    }
+
+    /// Opens an existing vault with its kit (docs 4.9): this browser's `Add`
+    /// op, signed by the kit's owner key, is the only credential.
+    #[wasm_bindgen(js_name = recover)]
+    pub fn recover(
+        server: &str,
+        name: &str,
+        kit: &SetupKit,
+        signing_public: &str,
+        wrapping_public: &str,
+        device_id: &str,
+    ) -> Result<SetupSession, JsError> {
+        let device = device_id
+            .parse()
+            .map_err(|_| JsError::new("invalid device id"))?;
+        let add = DeviceSigningKey::from_bytes(kit.kit.owner_signing_secret("")).sign_add(
+            Vec::new(),
+            device,
+            signing_public,
+            wrapping_public,
+        );
+        let state = SetupState::recover(
+            server,
+            name,
+            kit.kit.server_content_key(""),
+            kit.kit.recovery_public(""),
+            add,
+        )
+        .map_err(|error| JsError::new(&error.to_string()))?;
+        Ok(Self { state: Some(state) })
+    }
+
     /// Builds the genesis op JSON for a first device (docs 4.9): owner
     /// secret, signing secret, wrapping public, and device id as hex.
     #[wasm_bindgen(js_name = genesisFor)]
@@ -2050,18 +2137,81 @@ impl SetupKit {
         })
     }
 
-    /// A kit whose keys also need a passphrase. Empty means the ordinary kit.
-    #[wasm_bindgen(js_name = newWithPassphrase)]
-    pub fn new_with_passphrase(passphrase: &str) -> Result<SetupKit, JsError> {
-        let kit = if passphrase.is_empty() {
-            RecoveryKit::generate()
-        } else {
-            RecoveryKit::generate_with_passphrase(passphrase)
-        };
-        Ok(Self {
-            kit,
-            challenge: Self::random_challenge()?,
-        })
+    /// The words sealed so that `passphrase` alone opens them too (docs
+    /// 4.12), for `SetupSession.withPassphrase`. `salt` is the server's.
+    #[wasm_bindgen(js_name = sealFor)]
+    pub fn seal_for(&self, passphrase: &str, salt: &str) -> Result<String, JsError> {
+        let key = passphrase_key(passphrase, salt)?;
+        self.sealed_with(&key)
+            .map_err(|_| JsError::new("Use a passphrase of at least 16 characters."))
+    }
+
+    /// What the passphrase shows the server to get its box.
+    #[wasm_bindgen(js_name = shownFor)]
+    pub fn shown_for(passphrase: &str, salt: &str) -> Result<String, JsError> {
+        Ok(passphrase_key(passphrase, salt)?.shown())
+    }
+
+    /// The kit a passphrase opened, or nothing when the box is not for it.
+    #[wasm_bindgen(js_name = fromPassphrase)]
+    pub fn from_passphrase(
+        passphrase: &str,
+        salt: &str,
+        sealed: &str,
+    ) -> Result<Option<SetupKit>, JsError> {
+        let sealed = STANDARD
+            .decode(sealed)
+            .map_err(|_| JsError::new("invalid passphrase box"))?;
+        Ok(passphrase_key(passphrase, salt)?
+            .open(&sealed)
+            .map(|kit| Self {
+                kit,
+                challenge: [0, 7, 23],
+            }))
+    }
+
+    /// After a restore: the key of every epoch, read with the kit and sealed
+    /// for this browser's own wrapping key, and the trust the server's chain
+    /// was checked against. `{wraps, trust}` as JSON.
+    #[wasm_bindgen(js_name = recoverEpochs)]
+    pub fn recover_epochs(
+        &self,
+        vault: &str,
+        epochs_json: &str,
+        chain_json: &str,
+        wrapping_secret: &str,
+    ) -> Result<String, JsError> {
+        let failed = || JsError::new("The restored vault's keys could not be read.");
+        let vault: VaultId = vault.parse().map_err(|_| failed())?;
+        let epochs: pkm_sync::Epochs = serde_json::from_str(epochs_json).map_err(|_| failed())?;
+        let chain: pkm_sync::api::ChainResponse =
+            serde_json::from_str(chain_json).map_err(|_| failed())?;
+        let wrapping = wrapping::WrappingKey::from_hex(wrapping_secret).ok_or_else(failed)?;
+        // The kit says who the owner is; the server's word is not taken.
+        let mut trust = PinnedTrust::new_from_root(self.owner_signing_public());
+        trust
+            .verify_chain(&chain.ops, vault)
+            .map_err(|_| failed())?;
+        let ring = wrapping::keyring_from_recovery(
+            &self.kit,
+            VaultKey::from_bytes(self.kit.server_content_key("")),
+            &epochs,
+            &trust,
+            vault,
+        )
+        .map_err(|_| failed())?;
+        let wraps = epochs
+            .epochs
+            .iter()
+            .map(|info| {
+                let key = ring.get(info.epoch).ok_or_else(failed)?;
+                let sealed = wrapping
+                    .wrap_for(&wrapping.public_hex(), info.epoch, key.as_bytes())
+                    .map_err(|_| failed())?;
+                Ok((info.epoch.to_string(), sealed))
+            })
+            .collect::<Result<Vec<_>, JsError>>()?;
+        Ok(serde_json::json!({"wraps": wraps, "trust": serde_json::to_string(&trust).map_err(|_| failed())?}).to_string())
     }
 
     fn random_challenge() -> Result<[usize; 3], JsError> {
@@ -2089,7 +2239,7 @@ impl SetupKit {
         Ok(Self { kit, challenge })
     }
 
-    /// Restores a passphrase-protected kit. A missing passphrase is refused.
+    /// The kit of a vault made when the passphrase was mixed into its keys.
     #[wasm_bindgen(js_name = fromWordsWithPassphrase)]
     pub fn from_words_with_passphrase(words: &str, passphrase: &str) -> Result<SetupKit, JsError> {
         let kit = RecoveryKit::from_words_with_passphrase(words, passphrase)
@@ -2156,6 +2306,28 @@ impl SetupKit {
     }
 }
 
+impl SetupKit {
+    fn sealed_with(&self, key: &pkm_mesh::PassphraseKey) -> Result<String, pkm_mesh::TooShort> {
+        let sealed = STANDARD.encode(key.seal(&self.kit)?);
+        Ok(serde_json::to_string(&(key.shown(), sealed)).expect("two strings are JSON"))
+    }
+}
+
+fn passphrase_key(passphrase: &str, salt: &str) -> Result<pkm_mesh::PassphraseKey, JsError> {
+    let salt: [u8; 32] = STANDARD
+        .decode(salt)
+        .ok()
+        .and_then(|salt| salt.try_into().ok())
+        .ok_or_else(|| JsError::new("invalid salt"))?;
+    Ok(pkm_mesh::PassphraseKey::derive(passphrase, &salt))
+}
+
+/// Whether a passphrase is long enough for a new vault.
+#[wasm_bindgen(js_name = passphraseFits)]
+pub fn passphrase_fits(passphrase: &str) -> bool {
+    pkm_mesh::check_passphrase(passphrase).is_ok()
+}
+
 #[cfg(test)]
 mod kit_tests {
     use super::*;
@@ -2171,5 +2343,16 @@ mod kit_tests {
             "748407e9fb823425a2fa1e5533c2966be73cb43bc8c2c2adeb4d9ed118fb11d6"
         );
         assert!(kit.confirms(vec!["abandon".into(), "abandon".into(), "art".into()]));
+    }
+
+    /// Whatever the page checked before.
+    #[test]
+    fn a_short_passphrase_seals_nothing() {
+        let kit = SetupKit::from_words(WORDS).unwrap();
+        let seal = |passphrase| {
+            kit.sealed_with(&passphrase_key(passphrase, &STANDARD.encode([7; 32])).unwrap())
+        };
+        assert!(seal("fifteen letters").is_err());
+        assert!(seal("sixteen letters!").is_ok());
     }
 }

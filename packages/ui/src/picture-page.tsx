@@ -305,8 +305,13 @@ export default function PicturePage({ file, canWrite, tools }: FilePageProps) {
     : t("annotate.goneRead", "{name} is not in the vault any more.", { name: nameOf(path) }) });
   if (work && annotating) {
     const { session } = work;
-    if (session.lost) notices.push({ text: t("annotate.lost", "The original of this picture is not beside it any more, so its earlier marks cannot be changed. New ones can be added.") });
-    if (blurs.length) notices.push({ text: t("annotate.blurNotice", "The original, {name}, still shows the blurred part.", { name: nameOf(session.original.path) }) });
+    if (session.lost) notices.push({ text: t("annotate.lost", "The original of this picture is not on this device, so its earlier marks cannot be changed. New ones can be added.") });
+    if (session.copies && !session.edited) notices.push({ text: session.copies === "history"
+      ? t("annotate.willCopyHistory", "No version history is kept for this vault here, so the original could not be brought back. Save makes a copy and leaves this file as it is.")
+      : t("annotate.willCopyFormat", "This kind of picture cannot be written with marks. Save makes a copy and leaves this file as it is.") });
+    if (blurs.length) notices.push({ text: session.edited && !session.edited.own
+      ? t("annotate.blurHistory", "The original in the version history still shows the blurred part.")
+      : t("annotate.blurNotice", "The original, {name}, still shows the blurred part.", { name: nameOf(session.original.path) }) });
     if (session.other && !session.edited && !unsaved) notices.push({ text: t("annotate.other", "An edited picture of this one is already there."),
       actions: [{ label: t("annotate.continue", "Continue with it"), run: () => tools.instead(file, { path: session.other!, annotate: true, spot: noteSpot, pictures }) }] });
     // It stays while the part is drawn: a line that goes would move the picture under the finger.
@@ -325,7 +330,7 @@ export default function PicturePage({ file, canWrite, tools }: FilePageProps) {
   const looks = { style: { visibility: image ? "hidden" : undefined } as const, alt: nameOf(path), className: "file-picture" };
   const twice = (event: MouseEvent) => { if (!annotating) zoom.set(zoom.now.current > 1.01 ? 1 : 2, { x: event.clientX, y: event.clientY }); };
 
-  return <FileFrame file={file} tools={tools} title={nameOf(path)} annotating={annotating} onAnnotate={markable ? annotate : null} savable={Boolean(work) && (unsaved || work!.elsewhere())} busy={busy}
+  return <FileFrame file={file} tools={tools} canWrite={canWrite} title={nameOf(path)} annotating={annotating} onAnnotate={markable ? annotate : null} savable={Boolean(work) && (unsaved || work!.elsewhere())} busy={busy}
     history={history} zoom={{ value: zoom.value, step: zoom.step }} onSave={() => void work?.save(true)} toolList={TOOLS()} tool={tool} onTool={(next) => { work?.commit(); held !== IDLE && held.set({ tool: next }); }}
     choices={choices} notices={notices} menu={items} onStep={row.length > 1 && index >= 0 ? go : undefined}
     detail={row.length > 1 && index >= 0 && !annotating ? <span className="file-steps">

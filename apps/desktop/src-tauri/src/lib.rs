@@ -18,6 +18,7 @@ mod captures;
 mod drafts;
 mod durable_file;
 mod imports;
+mod pairing;
 pub mod panic_log;
 mod search_model;
 mod secret_store;
@@ -1880,10 +1881,14 @@ struct ReplaceAttachmentRequest {
     path: String,
     expected_revision: String,
     bytes_base64: String,
+    /// A marked copy, whose original is another file.
+    #[serde(default)]
+    own_copy: bool,
 }
 
 /// Replaces a picture or PDF still at `expected_revision`; a file changed
-/// meanwhile answers `conflict` and keeps its bytes. Returns the new revision.
+/// meanwhile answers `conflict`, and one whose bytes cannot be stored first
+/// `original_not_kept`; both keep their bytes. Returns the new revision.
 #[tauri::command]
 async fn replace_attachment(
     session: tauri::State<'_, Session>,
@@ -1896,7 +1901,13 @@ async fn replace_attachment(
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         vault
-            .replace_attachment(&request.path, &data, expected, 64 * 1024 * 1024)
+            .replace_attachment(
+                &request.path,
+                &data,
+                expected,
+                64 * 1024 * 1024,
+                request.own_copy,
+            )
             .map(|revision| revision.to_string())
     })
     .await;
@@ -2215,6 +2226,10 @@ fn default_vault_folder(
     app: tauri::AppHandle,
     config: tauri::State<'_, AppConfig>,
 ) -> Option<String> {
+    default_folder(&app, &config)
+}
+
+fn default_folder(app: &tauri::AppHandle, config: &AppConfig) -> Option<String> {
     pkm_vault_fs::load_vault_location(&config.dir)
         .default_folder
         .or_else(|| {
@@ -2224,6 +2239,19 @@ fn default_vault_folder(
                     .to_string()
             })
         })
+}
+
+/// The folder that gets a notebook joined from another device.
+fn new_vaults_folder(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let config = app.state::<AppConfig>();
+    #[cfg(mobile)]
+    {
+        Some(pkm_vault_fs::vaults_root(&config.data))
+    }
+    #[cfg(not(mobile))]
+    {
+        default_folder(app, &config).map(PathBuf::from)
+    }
 }
 
 /// Saves the chosen folder in app config (outside every vault).
@@ -3104,6 +3132,19 @@ struct LocalVersionRow {
     deleted: bool,
 }
 
+impl From<pkm_vault_fs::Snapshot> for LocalVersionRow {
+    fn from(row: pkm_vault_fs::Snapshot) -> Self {
+        Self {
+            revision: row.hash,
+            time: row.time,
+            device: "Local".to_owned(),
+            size: row.size,
+            kind: row.kind,
+            deleted: row.deleted,
+        }
+    }
+}
+
 /// A vault-level deleted file row for the shared Recently deleted view.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -3137,17 +3178,41 @@ async fn note_local_versions(
         Ok(vault
             .note_snapshots(&path)
             .into_iter()
-            .map(|row| LocalVersionRow {
-                revision: row.hash,
-                time: row.time,
-                device: "Local".to_owned(),
-                size: row.size,
-                kind: row.kind,
-                deleted: row.deleted,
-            })
+            .map(LocalVersionRow::from)
             .collect())
     })
     .await
+}
+
+/// The earlier versions of a picture or PDF, newest first, also those kept
+/// before it was renamed.
+#[tauri::command]
+async fn attachment_versions(
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<Vec<LocalVersionRow>, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || {
+        Ok(vault
+            .attachment_versions(&path)?
+            .into_iter()
+            .map(LocalVersionRow::from)
+            .collect())
+    })
+    .await
+}
+
+/// The exact bytes of one of `attachment_versions`.
+#[tauri::command]
+async fn read_attachment_version(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+) -> Result<tauri::ipc::Response, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || vault.attachment_version(&path, &revision))
+        .await
+        .map(tauri::ipc::Response::new)
 }
 
 /// Exact bytes of one local snapshot, as text for the diff and restore.
@@ -5214,7 +5279,9 @@ async fn clipboard_files(window: tauri::WebviewWindow) -> Result<Vec<String>, Co
 }
 
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    let builder = builder.manage(imports::Imports::default());
+    let builder = builder
+        .manage(imports::Imports::default())
+        .manage(pairing::Joining::default());
     builder.invoke_handler(tauri::generate_handler![
         open_url,
         paste,
@@ -5250,12 +5317,17 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sync_setup::mesh_save_kit,
         sync_setup::mesh_discard_kit,
         sync_setup::mesh_create_group,
-        sync_setup::mesh_add_device,
-        sync_setup::mesh_pairing,
-        sync_setup::mesh_pairing_answer,
-        sync_setup::mesh_pairing_cancel,
-        sync_setup::mesh_find_devices,
-        sync_setup::mesh_join,
+        pairing::mesh_add_device,
+        pairing::mesh_pairing,
+        pairing::mesh_pairing_answer,
+        pairing::mesh_pairing_cancel,
+        pairing::mesh_device_name,
+        pairing::mesh_read_code,
+        pairing::mesh_join_start,
+        pairing::mesh_join_status,
+        pairing::mesh_join_place,
+        pairing::mesh_join_answer,
+        pairing::mesh_join_cancel,
         sync_setup::mesh_remove_devices,
         sync_setup::mesh_relay,
         sync_setup::mesh_set_relay,
@@ -5436,6 +5508,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         restore_note_version,
         note_local_versions,
         read_local_version,
+        attachment_versions,
+        read_attachment_version,
         recently_deleted,
         restore_deleted,
         attachments::file_kind,

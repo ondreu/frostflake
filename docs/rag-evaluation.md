@@ -270,3 +270,23 @@ The first embedding costs about 17 ms per passage, so a large vault needs minute
 After Iris's review on December 6 the file format moved to major version 2, with the codec in `pkm_retrieval::vector_codec` (no I/O) so mobile and web hosts share it: a header with magic, major and minor version, element type, dimension, the full model identity (repository, full revision, file SHA-256s, pooling, prefixes, token limit), and a header CRC-32; records carry a CRC-32, so a damaged record is skipped instead of yielding a wrong vector, and an unknown major version is rejected. Appends and compaction take a separate lock file with a short non-blocking retry; when another process holds it, the vectors stay in memory and a later call writes them. The cache directory is 0700 and its files 0600. Agent services such as Hermes should set `PKM_INDEX_CACHE` to persistent local storage, not to the vault's share; otherwise every restart embeds the vault again. Per-path folder names can duplicate a vault seen through different mounts, which costs space, not correctness. A rename re-embeds a note's passages only when its title comes from the file name.
 
 Write results from `edit_note` and `apply_batch` now carry `search_index`: the ranking, `dense` (`unavailable` without a model, `pending` when passages of the written notes have no vector yet, `current` otherwise), and `pending_passages`. Lexical search has no index to report because every query reads the saved Markdown. After a write MCP embeds the pending passages in the background; a hybrid search that runs first embeds them itself, so results always reflect the saved text.
+
+## The model since December 24: Bekko
+
+`MODEL` in `crates/pkm-embed` is now [bekko-embedding-v1-a8m](https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m) (MIT), pinned by revision and SHA-256 as before. It replaces snowflake-arctic-embed-xs, an English model. The sections above describe the old one; the golden scores and `golden_check` still use it, as they test the Rust fusion against Python.
+
+Measured with tract on one thread, on 115 passages and 78 questions; the Czech ones are few and were written for this comparison:
+
+| | Arctic XS | Bekko a8m | Granite 97m | e5-small |
+| --- | ---: | ---: | ---: | ---: |
+| One passage | 20 ms | 3.8 ms | 51 ms | 56 ms |
+| English, answer in the top 3 | 48/48 | 47/48 | 48/48 | 47/48 |
+| Czech, answer in the top 3 | 4/24 | 13/24 | 22/24 | 18/24 |
+| Download | 24 MB | 164 MB | 123 MB | 135 MB |
+| Memory while opening | 97 MB | 574 MB | about 490 MB | 667 MB |
+
+In the browser Bekko takes 631 MB. Memory is its price, so the app says it before the download, and the browser opens one model, not two. On desktop Linux the memory only needed while opening is given back.
+
+Search by meaning keeps a passage above a cosine of 0.20 and no further than 0.25 behind the best one (`cargo run --release -p pkm-embed --example meaning_floor`).
+
+Similar notes in Flake use the model too, once it has read every note: a note's passages are averaged, and `unrelated` (0.45 for Bekko) is the cosine from which two notes count as similar. Two texts about tides that share no telling word were pair 371 of 2,145 with Arctic and pair 4 with Bekko. Without the model, shared words decide as before.

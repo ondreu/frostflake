@@ -11,7 +11,9 @@ export const LARGE = 1_000;
 
 export type GraphColor = "folder" | "tag" | "none";
 export type GraphNames = "auto" | "all" | "hover";
+export type GraphShape = "free" | "flake";
 export type GraphLook = {
+  shape: GraphShape;
   /** Links to notes that do not exist yet. */
   ghosts: boolean;
   /** The lines of the links between notes. */
@@ -35,6 +37,7 @@ export type GraphLook = {
 };
 
 export const DEFAULT_LOOK: GraphLook = {
+  shape: "free",
   ghosts: true, links: true, similar: true, unlinked: false, lonely: true, attachments: true, arrows: false,
   names: "auto", color: "folder",
   noteSize: 100, linkWidth: 100, repulsion: 100, linkLength: 100, linkStrength: 100, gravity: 100,
@@ -61,6 +64,7 @@ export function readLook(text: string | null): GraphLook {
     if (typeof saved[key] === "boolean") look[key] = saved[key];
   }
   if (["auto", "all", "hover"].includes(saved.names as string)) look.names = saved.names as GraphNames;
+  if (["free", "flake"].includes(saved.shape as string)) look.shape = saved.shape as GraphShape;
   if (["folder", "tag", "none"].includes(saved.color as string)) look.color = saved.color as GraphColor;
   for (const key of Object.keys(LOOK_RANGE) as LookSlider[]) {
     const value = saved[key];
@@ -76,6 +80,7 @@ export function forcesOf(look: GraphLook) {
     linkDistance: BASE_FORCES.linkDistance * look.linkLength / 100,
     linkStrength: BASE_FORCES.linkStrength * look.linkStrength / 100,
     gravity: BASE_FORCES.gravity * look.gravity / 100,
+    flake: look.shape === "flake",
   };
 }
 

@@ -1066,7 +1066,7 @@ async def hybrid_smoke(command, root):
         assert lexical["ranking"].startswith("bm25-") and lexical["hits"] == [], lexical
     async with connect(command, root, search="hybrid") as client:
         page = (await client.tool("search", {"query": query, "limit": 3}))["structuredContent"]
-        assert page["ranking"].startswith("hybrid-snowflake-arctic-embed-xs@d8c86521100d-z0.7-"), page
+        assert page["ranking"].startswith("hybrid-bekko-embedding-v1-a8m@c721113d59a1-z0.7-"), page
         top = {hit["citation"]["path"] for hit in page["hits"][:2]}
         assert top == {"Field/Pump.md", "Archive/Pump 2025.md"}, page
         current = next(hit for hit in page["hits"] if hit["citation"]["path"] == "Field/Pump.md")

@@ -8,6 +8,7 @@ pub mod discovery;
 pub mod internet;
 pub mod map;
 pub mod noise;
+pub mod pair;
 pub mod relay;
 pub mod running;
 pub mod service;

@@ -8,20 +8,30 @@ import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import type { Desk } from "./note-search.ts";
 import type { ModelReply } from "./model-worker.ts";
 
-export const MODEL_CACHE = "frostflake-search-model-v1";
+export const MODEL_CACHE = "frostflake-search-model-v2";
 
-/** The files of `SNOWFLAKE_ARCTIC_EMBED_XS` in crates/pkm-embed/src/lib.rs, which a test compares. */
-const REPOSITORY = "https://huggingface.co/Snowflake/snowflake-arctic-embed-xs/resolve/d8c86521100d3556476a063fc2342036d45c106f/";
+/** Where the model before this one was kept. */
+const BEFORE = "frostflake-search-model-v1";
+
+/** The files of `MODEL` in crates/pkm-embed/src/lib.rs, which a test compares. */
+const REPOSITORY = "https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m/resolve/c721113d59a1d91b447450324f51c4b3332c924a/";
 export const MODEL_FILES = [
-  { url: `${REPOSITORY}onnx/model_quantized.onnx`, bytes: 22_972_992, sha256: "e6aa5e656466a73d7c3111e9a3378bd13e5b93af30eaac2b3f13fd56692589a1" },
-  { url: `${REPOSITORY}tokenizer.json`, bytes: 711_649, sha256: "91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854" },
+  { url: `${REPOSITORY}onnx/model.onnx`, bytes: 130_099_079, sha256: "96d8cc6199e96357b21b2fb12f6d7ffd2d4abc7b182fe94b5468fbd6dc819af7" },
+  { url: `${REPOSITORY}tokenizer.json`, bytes: 34_363_442, sha256: "8bd47075711f75a143d1b78e01a41cc65c1c591b00d3cfeffc23db07adce1392" },
 ] as const;
+
+/** `unrelated` of the same model: the cosine below which two notes have nothing to do with each other. */
+export const UNRELATED = 0.45;
 
 type Failure = NonNullable<SearchModelStatus["error"]>;
 class Stopped extends Error {}
 class Refused extends Error {
   readonly why: Failure;
   constructor(why: Failure) { super(why); this.why = why; }
+}
+
+export async function sha256(bytes: ArrayBuffer): Promise<string> {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** Reads one file whole, counting its bytes; a pinned one must have its size and SHA-256. */
@@ -57,8 +67,7 @@ export async function fetchChecked(file: { url: string; bytes?: number; sha256?:
   }
   const blob = new Blob(pieces, { type: file.sha256 === undefined ? "application/wasm" : "application/octet-stream" });
   if (file.sha256 !== undefined) {
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
-    if (Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("") !== file.sha256) throw new Refused("wrong_file");
+    if (await sha256(await blob.arrayBuffer()) !== file.sha256) throw new Refused("wrong_file");
   }
   return blob;
 }
@@ -90,6 +99,7 @@ export function searchModel(desk: Desk, vault: string, parts: ModelParts): Searc
   let starting: Promise<boolean> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
+  void caches.delete(BEFORE).catch(() => undefined);
   const cached = async () => {
     if (!await caches.has(MODEL_CACHE)) return false;
     const cache = await caches.open(MODEL_CACHE);

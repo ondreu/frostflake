@@ -299,7 +299,7 @@ impl MeshState {
         Self::create(dir, |_| Device::joining(create).map_err(StateError::Roster))
     }
 
-    /// A device that pairing just brought in ([`pkm_mesh::pairing::join`]).
+    /// A device that pairing just brought in ([`pkm_mesh::handshake`]).
     pub fn create_paired(dir: &Path, device: Device) -> Result<Self, StateError> {
         Self::create(dir, |_| Ok(device))
     }

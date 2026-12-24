@@ -34,11 +34,11 @@ const MAX_QUERY_WORDS: usize = 16;
 
 /// Below this cosine similarity a passage has nothing to do with a query, and
 /// this far behind the nearest one neither. Measured with the pinned model on
-/// the retrieval fixtures (`pkm-embed`'s `meaning_floor` example): this spread
-/// keeps every answer (53 of 53) with 2.3 other notes a question, 0.15 lets in
-/// 4.7 and 0.05 loses an answer.
-const MEANING_FLOOR: f32 = 0.35;
-const MEANING_SPREAD: f32 = 0.10;
+/// the retrieval fixtures (`pkm-embed`'s `meaning_floor` example): together
+/// they keep every answer (53 of 53) with 2.1 other notes a question. A spread
+/// of 0.20 or a floor of 0.25 loses an answer.
+const MEANING_FLOOR: f32 = 0.20;
+const MEANING_SPREAD: f32 = 0.25;
 
 const IN_NAME: f32 = 8.0;
 const IN_HEADING: f32 = 3.0;

@@ -50,9 +50,13 @@ pub struct ModelSpec {
     pub query_prefix: &'static str,
     pub document_prefix: &'static str,
     pub max_tokens: usize,
+    /// The cosine below which two notes have nothing to do with each other,
+    /// from the notes of the retrieval fixtures.
+    pub unrelated: f32,
 }
 
-/// The default retrieval model chosen by the held-out evaluation.
+/// The default model until December 2026, an English one. Its files are removed
+/// once [`MODEL`] is here, and the retrieval fixtures compare with it.
 pub const SNOWFLAKE_ARCTIC_EMBED_XS: ModelSpec = ModelSpec {
     name: "snowflake-arctic-embed-xs",
     repo: "Snowflake/snowflake-arctic-embed-xs",
@@ -75,7 +79,38 @@ pub const SNOWFLAKE_ARCTIC_EMBED_XS: ModelSpec = ModelSpec {
     query_prefix: BGE_QUERY,
     document_prefix: "",
     max_tokens: 512,
+    unrelated: 0.86,
 };
+
+/// A model for many languages: seven times the download and a fifth of the
+/// time per passage, as most of its size is the vocabulary.
+pub const BEKKO_EMBEDDING_V1_A8M: ModelSpec = ModelSpec {
+    name: "bekko-embedding-v1-a8m",
+    repo: "hotchpotch/bekko-embedding-v1-a8m",
+    revision: "c721113d59a1d91b447450324f51c4b3332c924a",
+    license: "MIT",
+    onnx: "onnx/model.onnx",
+    files: &[
+        ModelFile {
+            name: "onnx/model.onnx",
+            sha256: "96d8cc6199e96357b21b2fb12f6d7ffd2d4abc7b182fe94b5468fbd6dc819af7",
+            bytes: 130_099_079,
+        },
+        ModelFile {
+            name: "tokenizer.json",
+            sha256: "8bd47075711f75a143d1b78e01a41cc65c1c591b00d3cfeffc23db07adce1392",
+            bytes: 34_363_442,
+        },
+    ],
+    pooling: Pooling::Mean,
+    query_prefix: "",
+    document_prefix: "",
+    max_tokens: 512,
+    unrelated: 0.45,
+};
+
+/// The model behind search by meaning and similar notes, on every platform.
+pub const MODEL: ModelSpec = BEKKO_EMBEDDING_V1_A8M;
 
 impl ModelSpec {
     /// The cache layout shared with `scripts/local_embeddings.py`:
@@ -240,6 +275,15 @@ impl Embedder {
                 });
             }
         }
+        Self::from_checked(spec, files)
+    }
+
+    /// [`Embedder::from_bytes`] for a caller that has just checked the files:
+    /// the browser does it seven times faster than this code can there.
+    pub fn from_checked(spec: &'static ModelSpec, files: &[&[u8]]) -> Result<Self, EmbedError> {
+        if files.len() < spec.files.len() {
+            return Err(EmbedError::Missing(spec.files[files.len()].name.into()));
+        }
         let bytes_of = |name: &str| {
             let at = spec.files.iter().position(|file| file.name == name);
             at.map(|at| files[at])
@@ -389,6 +433,10 @@ impl pkm_retrieval::PassageEmbedder for Embedder {
         )
     }
 
+    fn unrelated(&self) -> f32 {
+        self.spec.unrelated
+    }
+
     fn embed_query(&self, text: &str) -> Result<Vec<f32>, String> {
         self.embed(text, Role::Query)
             .map_err(|error| error.to_string())
@@ -423,7 +471,7 @@ pub fn open_default() -> Result<Option<Embedder>, EmbedError> {
         return Ok(None);
     }
     match default_cache() {
-        Some(cache) => Embedder::open(&SNOWFLAKE_ARCTIC_EMBED_XS, &cache).map(Some),
+        Some(cache) => Embedder::open(&MODEL, &cache).map(Some),
         None => Ok(None),
     }
 }

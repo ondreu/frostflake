@@ -7,7 +7,7 @@ import type { Simulation } from "./graph-force";
 import type { FarSimulation } from "./graph-far";
 import {
   DEFAULT_LOOK, LARGE, LOOK_RANGE, RESTED, colorSlots, slotToken, typeSlots, fitCamera, forcesOf, groupOf, keepPlace, noteAt, reachOf, readLook, withoutLinks, zoomAt,
-  type Camera, type GraphColor, type GraphLook, type GraphNames, type LookSlider,
+  type Camera, type GraphColor, type GraphLook, type GraphNames, type GraphShape, type LookSlider,
 } from "./graph-look";
 import { Icon } from "./icons";
 import { stillness } from "./motion";
@@ -128,16 +128,29 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
   useEffect(() => {
     if (!host.similarPairs || !look.similar) return;
     let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setSimilarError("");
-    // Among the most similar notes many are linked: to show the others, more are asked for.
-    void host.similarPairs(look.unlinked ? 20 : 4, look.unlinked ? 2000 : 150).then((result) => {
-      if (active) setPairs(result);
-    }, (problem) => {
+    const reading = async () => {
+      const model = await host.searchModel?.status().catch(() => null);
+      return model?.state === "opening" || (model?.state === "ready" && (!model.read || model.read.done < model.read.total));
+    };
+    const ask = async (again: boolean) => {
+      const early = await reading();
+      // While the model reads, words alone decide; once it has read all notes, what they mean does.
+      if (active && !(again && early)) {
+        // Among the most similar notes many are linked: to show the others, more are asked for.
+        const result = await host.similarPairs!(look.unlinked ? 20 : 4, look.unlinked ? 2000 : 150);
+        if (active) setPairs(result);
+      }
+      if (active && early) timer = setTimeout(() => void ask(true).catch(failed), 1_500);
+    };
+    const failed = (problem: unknown) => {
       if (!active) return;
       setPairs([]);
       setSimilarError(errorMessage(problem));
-    });
-    return () => { active = false; };
+    };
+    void ask(false).catch(failed);
+    return () => { active = false; clearTimeout(timer); };
   }, [host, refresh, look.similar, look.unlinked]);
 
   const filters = useMemo<FilterState>(() => ({
@@ -194,11 +207,11 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
     if (graph) onSummary?.({ notes: graph.nodes.length, links: links.length, similar: similar.length });
   }, [graph, links.length, similar.length, onSummary]);
 
-  const { repulsion, linkLength, linkStrength, gravity } = look;
+  const { shape, repulsion, linkLength, linkStrength, gravity } = look;
   useEffect(() => {
     simRef.current?.setOptions(forcesOf(viewRef.current.look));
     simRef.current?.reheat(0.8);
-  }, [repulsion, linkLength, linkStrength, gravity]);
+  }, [shape, repulsion, linkLength, linkStrength, gravity]);
 
   // The engine is rebuilt only when the visible notes or the centre change.
   // Sliders use setOptions; dragging uses pin/release.
@@ -401,7 +414,7 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
   const others = [...slots].some(([, slot]) => slot < 0) || groups.some((group, index) => group === null && !graph?.nodes[index].ghost);
 
   return (
-    <section className="graph-view glacier-graph" aria-label={t("graph.title", "Graph")}>
+    <section className="graph-view glacier-graph" aria-label={t("graph.title", "Flake")}>
       <header className="graph-tools">
         <div className="seg" role="group" aria-label={t("graph.scope", "Graph scope")}>
           <button type="button" aria-pressed={scope === "local"} disabled={!current}
@@ -576,9 +589,9 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
           </div>}
         </div>
       )}
-      {customizing && <div className="graph-panel" id="graph-panel" role="region" aria-label={t("graph.customizeTitle", "Customize graph")}
+      {customizing && <div className="graph-panel" id="graph-panel" role="region" aria-label={t("graph.customizeTitle", "Customize Flake")}
         onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setCustomizing(false); } }}>
-        <header><h3>{t("graph.customizeTitle", "Customize graph")}</h3>
+        <header><h3>{t("graph.customizeTitle", "Customize Flake")}</h3>
           <button type="button" className="icobtn" aria-label={t("graph.closeCustomize", "Close")} onClick={() => setCustomizing(false)}><Icon name="x" /></button>
         </header>
         <fieldset><legend>{t("graph.look", "Look")}</legend>
@@ -600,10 +613,14 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
           {check("attachments", t("graph.attachments", "Attachments"))}
         </fieldset>
         <fieldset><legend>{t("graph.layout", "Layout")}</legend>
-          {slider("repulsion", t("graph.repulsion", "Repulsion"))}
-          {slider("linkLength", t("graph.linkLength", "Link length"))}
-          {slider("linkStrength", t("graph.linkStrength", "Link strength"))}
-          {slider("gravity", t("graph.gravity", "Pull to center"))}
+          {choice<GraphShape>(t("graph.shape", "Shape"), look.shape, [["free", t("graph.shapeFree", "Free")],
+            ["flake", t("graph.shapeFlake", "Snowflake")]], (next) => { change({ shape: next }); fit(); })}
+          {look.shape === "free" && <>
+            {slider("repulsion", t("graph.repulsion", "Repulsion"))}
+            {slider("linkLength", t("graph.linkLength", "Link length"))}
+            {slider("linkStrength", t("graph.linkStrength", "Link strength"))}
+            {slider("gravity", t("graph.gravity", "Pull to center"))}
+          </>}
         </fieldset>
         {!!folders.length && <details><summary>{folderFilter.length ? t("graph.onlyFoldersCount", "Only these folders ({count})", { count: folderFilter.length })
           : t("graph.onlyFolders", "Only these folders")}</summary>

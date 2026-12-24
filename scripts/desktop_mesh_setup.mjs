@@ -17,20 +17,22 @@
 // 1. First device: a new vault sets up sync with the recovery kit; wrong
 //    words are refused, the right ones create the group; the words are gone
 //    from the page afterwards and in no file of the app's configuration.
-// 2. Add a device: the desktop shows a code; `pkm-mesh join` types it; the
-//    desktop asks to approve "Laptop" with its fingerprint; once approved,
+// 2. Add a device: the desktop shows a QR code; `pkm-mesh join` gets what
+//    the app's own reader sees in it; the desktop asks to approve "Laptop" with its fingerprint; once approved,
 //    the laptop has the desktop's notes byte for byte and the device map
 //    lists it.
 // 3. After a restart the vault opens from Recent vaults and syncs again
 //    without any setup.
-// 4. Join: a second app configuration creates a vault and joins a
-//    `pkm-mesh pair` member by its address and code; the member's notes
-//    arrive byte for byte.
+// 4. Join: a second app configuration with no vault joins a `pkm-mesh pair`
+//    member from the start screen by its short code; the notebook appears in
+//    the chosen folder byte for byte. A mistyped code is told at once.
 // 5. Saving the kit: a third vault saves the kit to a file (0600, the words
 //    shown) and creates its group; an existing file is refused.
 import { ARRIVE } from "./desktop_still.mjs";
+import { scanShownCode } from "./desktop_pairing.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createSocket } from "node:dgram";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -57,7 +59,10 @@ class Window {
     // Wait up to 10 s for the element: React may not have rendered it yet.
     for (let attempt = 0; ; attempt++) {
       try { return (await this.call("POST", "/element", { using, value }))[ELEMENT]; } catch (error) {
-        if (attempt >= 100 || !/no such element|no such frame|before the unload event/.test(String(error))) throw error;
+        if (attempt >= 100 || !/no such element|no such frame|before the unload event/.test(String(error))) {
+          if (attempt >= 100) error.message += `; looking for ${value}; page: ${(await this.run("return document.body.innerText")).replace(/\s+/g, " ").slice(-700)}`;
+          throw error;
+        }
       }
       await new Promise((done) => setTimeout(done, 100));
     }
@@ -151,9 +156,10 @@ function run(...args) {
   return result.stdout;
 }
 
-/** Starts `pkm-mesh` with `args`; resolves with the process and the lines it printed up to `until`. */
-function start(args, until) {
-  const child = spawn(mesh, args, { stdio: ["ignore", "pipe", "pipe"] });
+/** Starts `pkm-mesh` with `args`, typing `input`; resolves with the process and the lines it printed up to `until`. */
+function start(args, until, input = "") {
+  const child = spawn(mesh, args, { stdio: ["pipe", "pipe", "pipe"] });
+  child.stdin.end(`${input}\n`);
   children.push(child);
   const lines = [];
   let errors = "";
@@ -175,12 +181,22 @@ function start(args, until) {
   return { child, lines, ready, exited, errors: () => errors };
 }
 
+const CODE_SHOWN = "return /^[0-9A-Z]{3}-[0-9A-Z]{3}-[0-9A-Z]{3}$/.test(document.querySelector('.pairing-code')?.textContent ?? '')";
+
+async function freePort() {
+  const socket = createSocket("udp4");
+  await new Promise((done) => socket.bind(0, "127.0.0.1", done));
+  const { port } = socket.address();
+  await new Promise((done) => socket.close(done));
+  return port;
+}
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-mesh-setup-"));
 const children = [];
 let session;
 
 /** Starts the desktop with no vault, app config `config`, picker answers, and test sync settings. */
-async function launch(config, pick, saveFile = join(workspace, "unused-kit.txt")) {
+async function launch(config, pick, saveFile = join(workspace, "unused-kit.txt"), discovery = "off") {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   const wrapper = join(workspace, `pkm-desktop-${Date.now()}`);
   await writeFile(wrapper, "#!/bin/sh\n"
@@ -189,7 +205,7 @@ async function launch(config, pick, saveFile = join(workspace, "unused-kit.txt")
     + `export PKM_TEST_PICK_FOLDER='${pick}'\n`
     + `export PKM_TEST_SAVE_FILE='${saveFile}'\n`
     + "export PKM_TEST_MESH_HOST=127.0.0.1\n"
-    + "export PKM_TEST_MESH_DISCOVERY=off\n"
+    + `export PKM_TEST_MESH_DISCOVERY=${discovery}\n`
     + `exec '${desktopBinary}' 2>>'${join(config + ".log")}'\n`);
   await chmod(wrapper, 0o755);
   session = (await webdriver("POST", "/session", {
@@ -216,11 +232,11 @@ async function openSync(window) {
     .find((button) => button.textContent === 'Sync').click()`);
 }
 
-/** Settings → Sync → Set up local network sync, named `name`; returns the kit's words and asked positions. */
+/** Settings → Sync → Between my devices, named `name`; returns the kit's words and asked positions. */
 async function beginGroup(window, name) {
   await openSync(window);
   await window.click(await window.button("Set up sync on this device"));
-  await window.click(await window.button("Set up local network sync"));
+  await window.click(await window.button("Between my devices"));
   await window.fill("form[aria-label='Set up the first device'] input", name);
   await window.click(await window.button("Continue"));
   await window.until("return document.querySelectorAll('.kit-words li').length === 24");
@@ -278,15 +294,13 @@ try {
 
   // 2. Group creation already opened the pairing window; the laptop types
   // the code and the desktop approves it. Never capture a screen with a code.
-  await window.until("return /^\\d{3} \\d{3}$/.test(document.querySelector('.pairing-code')?.textContent ?? '')");
-  const code = (await window.run("return document.querySelector('.pairing-code').textContent")).replace(" ", "");
-  const address = await window.run("return document.querySelector('.pairing-address')?.textContent ?? ''");
-  assert.match(address, /^127\.0\.0\.1:\d+$/);
+  await window.until(CODE_SHOWN);
+  const code = await scanShownCode(window);
   const laptop = { state: join(workspace, "laptop.mesh"), vault: join(workspace, "Laptop") };
   await mkdir(laptop.vault);
-  const joining = start(["join", "--state", laptop.state, "--vault", laptop.vault, "--peer", address,
-    "--code", code, "--name", "Laptop", "--allow-write"], /^joined; this device is /);
-  await window.until("return document.querySelector(\"section[aria-label='Add a device'] strong\")?.textContent === 'Laptop'");
+  const joining = start(["join", "--state", laptop.state, "--vault", laptop.vault,
+    "--name", "Laptop", "--allow-write", "--yes"], /^joined; this device is /, code);
+  await window.until("return document.querySelector(\"section[aria-label='Add a device'] h3\")?.textContent === 'Add Laptop to your devices?'");
   const shown = await window.run("return document.querySelector(\"section[aria-label='Add a device'] .device-fingerprint\").textContent");
   await snap(window, "desktop-approve-device");
   await window.click(await window.button("Add Laptop"));
@@ -323,34 +337,41 @@ try {
   assert.deepEqual(await files(vault), await files(laptop.vault));
   await window.run(`document.querySelector('.settings-workspace button[aria-label="Close settings"]')?.click()`);
 
-  // 4. Join: another app configuration joins the laptop's group.
+  // 4. Join from the start screen, with no notebook yet: the code is typed,
+  // and the laptop is found by calling on the (loopback) network.
   const otherConfig = join(workspace, "phone-config");
   const otherPlaces = join(workspace, "Phone");
   await mkdir(otherPlaces);
-  window = await launch(otherConfig, otherPlaces);
-  await createVault(window, "Joined");
-  const joined = join(otherPlaces, "Joined");
+  const port = await freePort();
   const pairing = start(["pair", "--state", laptop.state, "--vault", laptop.vault, "--listen", "127.0.0.1:0",
-    "--allow-write", "--yes"], /^listening on /);
+    "--name", "Shared notes", "--discover", String(port), "--announce", `127.0.0.1:${port}`, "--allow-write", "--yes"], /^listening on /);
   await pairing.ready;
   const pairCode = pairing.lines.find((line) => line.startsWith("pairing code: ")).slice("pairing code: ".length);
-  const pairAddress = pairing.lines.find((line) => line.startsWith("listening on ")).slice("listening on ".length);
-  await openSync(window);
-  await window.click(await window.button("Join my other device"));
-  await window.click(await window.button("Join over the local network"));
-  await window.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent.startsWith('Still looking.')");
-  await window.click(await window.button("Type its address"));
-  await window.fill("form[aria-label='Join your other device'] input[placeholder]", pairAddress);
-  await window.fill("form[aria-label='Join your other device'] input[inputmode=numeric]", pairCode);
-  await window.fill("form[aria-label='Join your other device'] label:first-of-type input", "Phone");
+  window = await launch(otherConfig, otherPlaces, undefined, port);
+  await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
+  await window.click(await window.css('button.welcome-choice[aria-label="Join a synced notebook"]'));
+  const form = "form[aria-label='Join a synced notebook']";
+  // A slip of one character is told at once, without a search.
+  const slip = pairCode.slice(0, -1) + (pairCode.endsWith("A") ? "B" : "A");
+  await window.fill(`${form} .pair-input`, slip);
+  await window.fill(`${form} input[required]`, "Phone");
+  await window.click(await window.button("Continue"));
+  await window.until(`return document.querySelector("${form} [role=alert]") !== null`);
+  await window.fill(`${form} .pair-input`, pairCode.toLowerCase());
+  await window.click(await window.button("Continue"));
+  await window.until("return document.querySelector('.pair-join h3')?.textContent === 'Join Shared notes from Laptop?'");
+  assert.deepEqual(await readdir(otherPlaces), [], "nothing is made before the user says yes");
+  await window.click(await window.button("Change…"));
+  await window.until("return document.querySelector('.pair-place span')?.textContent.endsWith(arguments[0])", join(otherPlaces, "Shared notes"));
   await snap(window, "desktop-join");
   await window.click(await window.button("Join"));
   assert.equal(await pairing.exited, 0, pairing.errors());
-  await window.until("return [...document.querySelectorAll('.device-list .device-name')].some((name) => name.textContent === 'Phone (this device)')");
-  // Both vaults start seeded; the join is done once the joined vault holds
-  // exactly the laptop's files, byte for byte.
-  await waitFor(async () => sameFiles(await files(joined), await files(laptop.vault)), "the laptop's notes in the joined vault");
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Shared notes'");
+  const joined = join(otherPlaces, "Shared notes");
+  await waitFor(async () => sameFiles(await files(joined), await files(laptop.vault)), "the laptop's notes in the joined notebook");
   assert.deepEqual(await files(joined), await files(laptop.vault));
+  await openSync(window);
+  await window.until("return [...document.querySelectorAll('.device-list .device-name')].some((name) => name.textContent === 'Phone (this device)')");
 
   // 5. Saving the kit to a file instead of typing words.
   const thirdConfig = join(workspace, "third-config");
@@ -374,7 +395,7 @@ try {
   console.log("Desktop mesh setup checks passed: a new vault set up sync with its recovery kit (wrong words refused, "
     + "the words gone from the page and the app configuration afterwards), added a laptop by code with approval and "
     + "fingerprint (its vault byte for byte), restarted into syncing without setup, a second app configuration joined "
-    + "the group by address and code (the notes byte for byte), and a third saved the kit to a new private file.");
+    + "the group from the start screen by its short code (the notes byte for byte), and a third saved the kit to a new private file.");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   for (const child of children) child.kill("SIGKILL");

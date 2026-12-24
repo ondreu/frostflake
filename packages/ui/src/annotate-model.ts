@@ -124,12 +124,12 @@ export function cellMeans(data: Uint8ClampedArray, width: number, height: number
 
 // ---- Names ----
 
-const EDITED = /^(.*?) \(edited\)(?: \d+)?\.(png|jpg)$/i;
+const EDITED = /^(.*?) \(edited\)(?: \d+)?\.(png|jpg|webp)$/i;
 
 /** The name an edited picture asks for beside its original. */
-export function editedName(name: string, type: "image/png" | "image/jpeg"): string {
+export function editedName(name: string, type: PictureType): string {
   const stem = EDITED.exec(name)?.[1] ?? name.replace(/\.[^.]+$/, "");
-  return `${stem} (edited).${type === "image/png" ? "png" : "jpg"}`;
+  return `${stem} (edited).${type === "image/jpeg" ? "jpg" : type.slice(6)}`;
 }
 
 /** Whether a file's name says it is an edited picture. */
@@ -195,8 +195,67 @@ function joined(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
 const isPng = (bytes: Uint8Array) => bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47;
 const isJpeg = (bytes: Uint8Array) => bytes[0] === 0xFF && bytes[1] === 0xD8;
 const latin = (bytes: Uint8Array) => String.fromCharCode(...bytes);
+const isWebp = (bytes: Uint8Array) => latin(bytes.subarray(0, 4)) === "RIFF" && latin(bytes.subarray(8, 12)) === "WEBP";
 
-/** `bytes` (a PNG or JPEG just written, without marks inside) with `edit` in it; other programs pass it by. */
+/** The formats a marked picture can be written in. */
+export type PictureType = "image/png" | "image/jpeg" | "image/webp";
+
+/** The chunks of a WebP: where each one's name, and where its content, starts and ends. */
+function webpChunks(bytes: Uint8Array): { name: string; at: number; from: number; to: number }[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const chunks = [];
+  for (let at = 12; at + 8 <= bytes.length;) {
+    const size = view.getUint32(at + 4, true);
+    if (at + 8 + size > bytes.length) break;
+    chunks.push({ name: latin(bytes.subarray(at, at + 4)), at, from: at + 8, to: at + 8 + size });
+    at += 8 + size + (size & 1);
+  }
+  return chunks;
+}
+
+/**
+ * The format of a picture's own bytes, whatever its name says, when a marked
+ * picture can take its place in the same file. Null for the others, and for
+ * one that moves: written again it would stand still.
+ */
+export function writableType(bytes: Uint8Array): PictureType | null {
+  if (isJpeg(bytes)) return "image/jpeg";
+  if (isWebp(bytes)) return webpChunks(bytes).some(({ name }) => name === "ANIM") ? null : "image/webp";
+  if (!isPng(bytes)) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let at = 8; at + 12 <= bytes.length; at += 12 + view.getUint32(at)) {
+    const type = latin(bytes.subarray(at + 4, at + 8));
+    if (type === "acTL") return null;
+    if (type === "IDAT") break;
+  }
+  return "image/png";
+}
+
+const WEBP_CHUNK = "FFed";
+/** A WebP with one more chunk after the picture. Only its extended form may have others, so a simple one is put into that. */
+function webpWith(bytes: Uint8Array, content: Uint8Array): Uint8Array<ArrayBuffer> {
+  const chunk = (name: string, body: Uint8Array) => {
+    const head = new Uint8Array(8);
+    head.set(encoder.encode(name));
+    new DataView(head.buffer).setUint32(4, body.length, true);
+    return [head, body, new Uint8Array(body.length & 1)];
+  };
+  const [first] = webpChunks(bytes);
+  if (!first) throw new Error("Not a WebP.");
+  const parts: Uint8Array[] = [];
+  if (first.name !== "VP8X") {
+    const view = new DataView(bytes.buffer, bytes.byteOffset + first.from, first.to - first.from);
+    const lossless = first.name === "VP8L";
+    const packed = lossless ? view.getUint32(1, true) : 0;
+    const [width, height] = lossless ? [packed & 0x3FFF, packed >>> 14 & 0x3FFF] : [(view.getUint16(6, true) & 0x3FFF) - 1, (view.getUint16(8, true) & 0x3FFF) - 1];
+    parts.push(...chunk("VP8X", Uint8Array.of(packed >>> 28 & 1 ? 0x10 : 0, 0, 0, 0, width & 255, width >> 8, 0, height & 255, height >> 8, 0)));
+  }
+  const all = joined([bytes.subarray(0, 12), ...parts, bytes.subarray(12), new Uint8Array(bytes.length & 1), ...chunk(WEBP_CHUNK, content)]);
+  new DataView(all.buffer).setUint32(4, all.length - 8, true);
+  return all;
+}
+
+/** `bytes` (a PNG, JPEG or WebP just written, without marks inside) with `edit` in it; other programs pass it by. */
 export function withEdit(bytes: Uint8Array, edit: Edit): Uint8Array<ArrayBuffer> {
   const round = (value: number) => Math.round(value * 10) / 10;
   const text = encoder.encode(JSON.stringify({ v: 1, ...edit }, (_key, value) => typeof value === "number" ? round(value) : value));
@@ -210,7 +269,8 @@ export function withEdit(bytes: Uint8Array, edit: Edit): Uint8Array<ArrayBuffer>
     view.setUint32(4 + body.length, crc(body));
     return joined([bytes.subarray(0, 33), chunk, bytes.subarray(33)]);
   }
-  if (!isJpeg(bytes)) throw new Error("Not a PNG or JPEG.");
+  if (isWebp(bytes)) return webpWith(bytes, text);
+  if (!isJpeg(bytes)) throw new Error("Not a PNG, JPEG or WebP.");
   // APP9 segments after the picture's first ones (JFIF must stay first).
   let at = 2;
   while (bytes[at] === 0xFF && bytes[at + 1] === 0xE0) at += 2 + bytes[at + 2] * 256 + bytes[at + 3];
@@ -223,7 +283,7 @@ export function withEdit(bytes: Uint8Array, edit: Edit): Uint8Array<ArrayBuffer>
   return joined([bytes.subarray(0, at), ...segments, bytes.subarray(at)]);
 }
 
-/** The text of the edit in a PNG or JPEG, or null. */
+/** The text of the edit in a PNG, JPEG or WebP, or null. */
 function editText(bytes: Uint8Array): string | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const parts: Uint8Array[] = [];
@@ -239,6 +299,9 @@ function editText(bytes: Uint8Array): string | null {
       }
       at += 12 + size;
     }
+  } else if (isWebp(bytes)) {
+    const own = webpChunks(bytes).find(({ name }) => name === WEBP_CHUNK);
+    if (own) parts.push(bytes.subarray(own.from, own.to));
   } else if (isJpeg(bytes)) {
     for (let at = 2; at + 4 <= bytes.length && bytes[at] === 0xFF && bytes[at + 1] !== 0xDA;) {
       const size = view.getUint16(at + 2);
@@ -303,11 +366,11 @@ export function originalPlaces(path: string, original: string): string[] {
 }
 
 /** Text of a PDF as a quote in a note, with a link to its page. */
-export function quoteMarkdown(text: string, path: string, page: number): string {
+export function quoteMarkdown(text: string, path: string, page: number, place = `page=${page}`): string {
   const lines = text.replace(/\r\n?/g, "\n").split("\n").map((line) => line.trim()).filter(Boolean);
   // What would be a heading, list, table or link in the note stays plain text.
   const plain = (line: string) => line.replace(/([\\`*_[\]<>|~$])/g, "\\$1").replace(/^([#+-]|\d+[.)])(?=\s)/, (sign) => sign.length > 1 ? `${sign.slice(0, -1)}\\${sign.at(-1)}` : `\\${sign}`)
     .replace(/#(?=[\p{L}\p{N}])/gu, "\\#");
   const name = nameOf(path).replace(/\.pdf$/i, "").replace(/[[\]|]/g, " ").trim();
-  return `${lines.map((line) => `> ${plain(line)}`).join("\n")}\n>\n> — [[${path}#page=${page}|${name}, page ${page}]]\n`;
+  return `${lines.map((line) => `> ${plain(line)}`).join("\n")}\n>\n> — [[${path}#${place}|${name}, page ${page}]]\n`;
 }

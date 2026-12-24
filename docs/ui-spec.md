@@ -177,18 +177,36 @@ event itself (the canvas, tasks).
 - **Annotations** (user, December 23). Undo and Redo cover every mark. A finger
   or pen draws, two fingers move and zoom; after a pen was used, fingers only
   move.
-  - *Picture*: pen, arrow, box, text, highlighter, blur and crop. Save writes
-    `name (edited).png` (or `.jpg`) beside the original, and only the file's
-    name changes in the note, also when its tab is closed; a note that lost the
-    picture meanwhile is left alone, and the app says so. The marks are kept in the edited file, so
-    Annotate has them back; **Back to the original** shows the original again
-    and keeps the edited file. Blur replaces the pixels in the edited file, and
-    the page says that the original still shows them. SVG is not offered.
+  - **The same file** (user, December 24). Save writes the marks into the file
+    itself, so every note that shows it or links to it shows the new version at
+    once and no note is changed. The file as it was is stored in the version
+    history first and read back. Where that fails, or where no history is kept
+    (a picked folder in the browser, a server's vault), the file is not written:
+    the marks go into a copy, `name (edited).png` or `name (marked).pdf`, and the
+    app says why. So do marks on a picture that cannot be written again without
+    loss of what it is (GIF, animated, HEIC and the like).
+  - **Version history** in the three dots of a picture or a PDF lists the
+    versions kept on this device, the first one as Original, shows each, and
+    restores one byte for byte after a question. A restore can be undone the
+    same way. It is refused over a file that changed meanwhile.
+  - *Picture*: pen, arrow, box, text, highlighter, blur and crop; PNG, JPEG and
+    WebP. The marks are kept in the file, so Annotate has them back as long as
+    the original is on this device. Taking them all away brings the original's
+    own bytes back. Of a blurred part the page says that the original in the
+    version history still shows it. When a copy was made, the note it was opened
+    from shows that copy, and **Back to the original** returns. SVG is not offered.
   - *PDF*: highlight, note and drawing, saved into the file as standard
     annotations after its own bytes. The PDF's text is never edited. A PDF that
     forbids annotations is refused; a signed one says so first.
-  - **Copy as quote** gives the words and a link to the page,
-    `[[file.pdf#page=3]]`, which opens the PDF there.
+  - *A PDF's annotations* (user, December 24) are listed under it in its File
+    object: page, kind, the marked words or the comment. The list is read from
+    the PDF each time and never written into the note. A click opens the PDF's
+    own tab at the annotation, outlined, with its card.
+  - **Copy link**, in the list and on the card of a saved mark, gives a link for
+    any note, `[[file.pdf#page=3&annotation=12R&mark=1a2b3c4d|…]]`, that does the
+    same. If the annotation is gone, the PDF opens at the page and says so.
+  - **Copy as quote** gives the words and a link: to the annotation for a saved
+    mark, else to the page, `[[file.pdf#page=3]]`.
   - A file changed elsewhere since it was opened is not written over: a picture
     can be saved as another file, a PDF says what happened.
 - **Version history** (user request, December 10). A note's earlier versions
@@ -699,19 +717,36 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   have that mode. A choice applies at once; a note says so when it is for the
   mode not shown now. A scheme is one entry in `THEMES` (`theme.ts`), data only:
   notes, code, Hearth, graph, canvas, tasks, tables, diagrams and AI follow it.
+- **Adding a device** (`pairing.tsx`, December 24). The member shows a QR code
+  and the same code to type, with the time left. The new device scans (phone) or
+  types it, then names itself. Three steps are always visible: Find it, Confirm,
+  Copy notes. Nobody is asked how to connect. Both screens show the same number
+  and each person confirms. A search ends after 30 seconds and counts down. A
+  failure names what happened and lists what to do, most likely first, from what
+  both devices know (VPN, local-network permission, relay, expired or wrong
+  code), with Try again. If the relay was the way, the confirm screen says it
+  stays in use and where to turn it off.
+- **Joining needs no vault.** The start screen has "Join a synced notebook"
+  beside making and opening one, at the same size. The notebook's folder is made
+  only once the other person confirmed.
+- **Restore from the recovery kit** takes the 24 words or the passphrase; only
+  kits from before December 24, 2026 with a passphrase need both.
 - **Saved settings** keep their keys when a setting moves to another page.
 - **Sync** (`sync-page.tsx`, `sync-view.ts`) opens with one card that says how
   sync is doing: synced, waiting, offline with the next try, or stopped with
   the reason. Conflicts, a server restore to confirm and files that are too
   large stand at the top, never in a fold. While sync is off there are three
-  choices: set it up here, join another device, restore from the recovery kit.
-  Only the desktop then asks how (local network or a server). Setup shows its
+  choices: set it up here, join a synced notebook, restore from the recovery kit.
+  Only the desktop and Android then ask where, and only for setting up (between
+  my devices or a server). Setup shows its
   steps. Below come Devices, with Add a device in the same card, and What syncs.
   With device-to-device
   sync each other device has Remove, which asks first and offers the devices
   that one added. A removal that could not be saved stays in the status card
-  until it is. On the desktop, "Outside your home network" follows: Off
-  (default) or Own relay. Own relay opens three steps (what you need and your
+  until it is. On the desktop, "Outside your home network" follows: Off,
+  Frostflake relay or Own relay. Nothing is marked until the user chooses, and a
+  line says that adding a device then also tries the Frostflake relay; a pairing that
+  needed it turns it on and says so. With Off or an own relay it is never used. Own relay opens three steps (what you need and your
   domain; the file and two commands for the server; paste the link, tested
   before it counts) with a way straight to the last step for the next device.
   Once on, it shows the relay's host and state, never the link. The device map, key fingerprints, own file rules, values by hand and details

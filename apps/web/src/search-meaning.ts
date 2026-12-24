@@ -2,9 +2,11 @@
 // the background, keeps their vectors, and compares a question with them. A
 // question never waits for a note to be read.
 
-import type { Reading, SearchHit } from "../../../packages/ui/src/host.ts";
+import type { Reading, SearchHit, SimilarPair } from "../../../packages/ui/src/host.ts";
 import type { SearchRequest } from "../../../packages/ui/src/search-request.ts";
 import type { Core } from "./core.ts";
+import { NearNotes } from "./near-notes.ts";
+import { UNRELATED } from "./search-model.ts";
 import type { NoteVectors, PassageVector } from "./search-vectors.ts";
 
 /** Less similar passages are not worth handing to the core, which has the real limit. */
@@ -67,6 +69,7 @@ export class Meaning {
   /** Counts the changes of each note, to drop what was read of an older text. */
   private versions = new Map<string, number>();
   private running = 0;
+  private near = new NearNotes(UNRELATED);
   private asked = new Map<string, Float32Array>();
   private told = 0;
   private breathed = 0;
@@ -87,6 +90,7 @@ export class Meaning {
     this.ended = true;
     this.waiting.clear();
     this.read.clear();
+    this.near = new NearNotes(UNRELATED);
   }
 
   progress(): Reading {
@@ -99,6 +103,7 @@ export class Meaning {
       this.versions.set(path, (this.versions.get(path) ?? 0) + 1);
       const known = [this.waiting.delete(path), this.read.delete(path), this.before.delete(path)].includes(true);
       if (known) void this.saved.remove(path);
+      this.near.remove(path);
     }
     for (const path of paths) {
       this.versions.set(path, (this.versions.get(path) ?? 0) + 1);
@@ -138,6 +143,7 @@ export class Meaning {
           if (this.ended) return;
           if (this.versions.get(path) === version) {
             this.read.set(path, vectors);
+            this.near.set(path, vectors);
             this.before.delete(path);
           }
         } catch {
@@ -168,6 +174,12 @@ export class Meaning {
     }
     if (computed && !this.ended) await this.saved.put(path, vectors);
     return vectors;
+  }
+
+  /** The pairs of notes that mean much the same; null until every note is read. */
+  pairs(perNote?: number, maxPairs?: number): SimilarPair[] | null {
+    const { done, total } = this.progress();
+    return done < total ? null : this.near.pairs(perNote, maxPairs);
   }
 
   async find(request: SearchRequest, alone: boolean): Promise<{ hits: SearchHit[]; read: Reading }> {

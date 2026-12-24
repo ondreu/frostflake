@@ -18,11 +18,15 @@
 //! QUIC connection, so a relay or a man in the middle cannot pass a device
 //! proof from one connection to another.
 
+mod dns;
+
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
+use dns::SystemDns;
 use iroh::{
     Endpoint, EndpointAddr, PublicKey, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey,
     TransportAddr, Watcher,
+    dns::DnsResolver,
     endpoint::{Connection, Incoming, RecvStream, SendStream, presets},
     tls::CaTlsConfig,
 };
@@ -31,7 +35,7 @@ use pkm_mesh::{
     session::{AUTH_CAP, Conn, PRE_AUTH_CAP, ROSTER_CAP},
 };
 use pkm_mesh_native::{
-    internet::{Internet, InternetConn, RelayState},
+    internet::{Internet, InternetConn, OpenMeeting, RelayState},
     relay::RelayLink,
 };
 use tokio::{
@@ -185,6 +189,7 @@ impl Node {
                 .alpns(vec![ALPN.to_vec()])
                 .relay_mode(relay_mode)
                 .ca_tls_config(ca)
+                .dns_resolver(DnsResolver::custom(SystemDns::default()))
                 .clear_address_lookup();
             let builder = if relay_only {
                 builder.clear_ip_transports()
@@ -363,6 +368,19 @@ pub fn certificates(file: &std::path::Path) -> Result<Vec<Vec<u8>>, String> {
         .map_err(|error| error.to_string())
 }
 
+/// How two devices that are not in one group yet meet on a relay. They stay
+/// on it: a stranger who guesses where they meet learns no address of
+/// theirs. `ca` as in [`Relay::from_link`].
+pub fn open_meeting(ca: Vec<Vec<u8>>) -> OpenMeeting {
+    Arc::new(move |link: &RelayLink, secret| {
+        let relay = Relay::from_link(link, ca.clone()).map_err(|error| format!("{error:?}"))?;
+        let any = SocketAddr::from(([0, 0, 0, 0], 0));
+        let node = Node::bind_with(secret, any, Some(relay), true)
+            .map_err(|error| format!("{error:?}"))?;
+        Ok(Arc::new(node) as Arc<dyn Internet>)
+    })
+}
+
 /// Whether a relay answers and accepts the link's token, before the link
 /// is saved: [`RelayState::Connected`], `Refused` or `Unreachable`. It
 /// connects under a key made for this check, so the relay sees no device
@@ -399,6 +417,8 @@ pub struct IrohConn {
     /// itself grows only as bytes arrive (see `recv`), never in
     /// proportion to the announced length.
     cap: u64,
+    /// How long the peer may stay silent; see [`Conn::patience`].
+    patience: Duration,
     /// Its place among [`MAX_INCOMING`], for a connection from outside.
     _place: Option<OwnedSemaphorePermit>,
 }
@@ -422,6 +442,7 @@ impl IrohConn {
             recv,
             binding,
             cap: PRE_AUTH_CAP,
+            patience: IDLE_TIMEOUT,
             _place: place,
         })
     }
@@ -440,8 +461,11 @@ fn io(error: impl std::fmt::Display) -> std::io::Error {
 }
 
 /// Fails a step the other side does not get on with.
-async fn within<T>(step: impl Future<Output = std::io::Result<T>>) -> std::io::Result<T> {
-    timeout(IDLE_TIMEOUT, step)
+async fn within<T>(
+    limit: Duration,
+    step: impl Future<Output = std::io::Result<T>>,
+) -> std::io::Result<T> {
+    timeout(limit, step)
         .await
         .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
 }
@@ -454,24 +478,37 @@ impl InternetConn for IrohConn {
 
 impl Conn for IrohConn {
     fn send(&mut self, message: &[u8]) -> std::io::Result<()> {
-        let Self { runtime, send, .. } = self;
+        let Self {
+            runtime,
+            send,
+            patience,
+            ..
+        } = self;
+        let patience = *patience;
         runtime.block_on(async {
             let header = (message.len() as u64).to_be_bytes();
-            within(async { send.write_all(&header).await.map_err(io) }).await?;
+            within(patience, async {
+                send.write_all(&header).await.map_err(io)
+            })
+            .await?;
             for part in message.chunks(64 * 1024) {
-                within(async { send.write_all(part).await.map_err(io) }).await?;
+                within(patience, async { send.write_all(part).await.map_err(io) }).await?;
             }
-            within(async { send.flush().await.map_err(io) }).await
+            within(patience, async { send.flush().await.map_err(io) }).await
         })
     }
 
     fn recv(&mut self) -> std::io::Result<Vec<u8>> {
         let Self {
-            runtime, recv, cap, ..
+            runtime,
+            recv,
+            cap,
+            patience,
+            ..
         } = self;
-        let cap = *cap;
+        let (cap, patience) = (*cap, *patience);
         runtime.block_on(async {
-            let length = within(recv.read_u64()).await?;
+            let length = within(patience, recv.read_u64()).await?;
             if length > cap {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -487,7 +524,7 @@ impl Conn for IrohConn {
             while remaining > 0 {
                 let want = usize::try_from(remaining.min(chunk.len() as u64))
                     .map_err(|_| std::io::ErrorKind::InvalidData)?;
-                let read = within(AsyncReadExt::read(recv, &mut chunk[..want])).await?;
+                let read = within(patience, AsyncReadExt::read(recv, &mut chunk[..want])).await?;
                 if read == 0 {
                     return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
@@ -496,6 +533,10 @@ impl Conn for IrohConn {
             }
             Ok(message)
         })
+    }
+
+    fn patience(&mut self, limit: Duration) {
+        self.patience = limit;
     }
 
     fn proved(&mut self) {
