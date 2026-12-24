@@ -293,7 +293,7 @@ const slash = [
       const field = r.page.getByRole("textbox", { name: "Formula in LaTeX" });
       await field.waitFor();
       await r.type("E = mc^2");
-      await r.page.locator(".block-source .katex").waitFor();
+      await r.page.locator(".block-source > :first-child .katex").first().waitFor();
       await r.shot(`math-writing-${phone ? "phone" : "desktop"}`);
       await r.page.locator(".block-source").getByRole("button", { name: "Done" }).click();
       await r.saved("One.\n\n$$\nE = mc^2\n$$\n\nTwo.\n");

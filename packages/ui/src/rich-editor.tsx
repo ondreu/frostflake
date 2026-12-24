@@ -1,5 +1,5 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { Editor, Extension, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { Plugin, PluginKey, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
@@ -36,6 +36,7 @@ import { PhoneFormatBar } from "./phone-format-bar";
 import { phoneNative, photoIntoNote } from "./phone-native.ts";
 import { ObjectLinks, ObjectProperties } from "./object-page";
 import { PhoneNoteChips } from "./phone-note";
+import { insertTex, nextHole } from "./symbols.ts";
 import { codeIndentUnit, codeOutdent, listIndent } from "./editor-indent";
 import { useIsMobile } from "./mobile";
 import { Icon } from "./icons";
@@ -84,6 +85,7 @@ import { openAi } from "./ai-open";
 
 const AiInNote = lazy(() => import("./ai-in-note"));
 const InsertCards = lazy(() => import("./insert-cards"));
+const SymbolPicker = lazy(() => import("./symbol-picker").then((module) => ({ default: module.SymbolPicker })));
 const AgentLines = lazy(() => import("./agent-lines"));
 
 // The live-preview editor. The note's units become a ProseMirror document with
@@ -4571,7 +4573,8 @@ class NoteController {
       this.closeMenu();
       return true;
     }
-    if (item.id === "date") { this.openCard("date", "", menu); return true; }
+    if (item.id === "date" || item.id === "symbol") { this.openCard(item.id, "", menu); return true; }
+    if (item.id === "task-list") { this.openCard("tasks", "", menu); return true; }
     const day = itemDay(item.id, new Date());
     if (day) {
       this.menu = null;
@@ -4683,7 +4686,7 @@ class NoteController {
     const { doc } = this.editor.state;
     const at = card.at <= doc.content.size && doc.resolve(card.at).depth === 1 ? card.at : this.editor.state.selection.from;
     if (raw && this.env.canWrite) {
-      this.noteLink(raw, at, at);
+      if (card.kind === "tasks") this.insertMarkdownAt(raw, at, at); else this.noteLink(raw, at, at);
       this.editor.view.dispatch(this.editor.state.tr.setSelection(Selection.near(this.editor.state.doc.resolve(at + 1), -1)).setMeta("frostflake", "local"));
     } else void this.flush();
     this.editor.view.focus();
@@ -4949,6 +4952,7 @@ export default function RichEditor(props: PreviewProps) {
   }, [commentSheet]);
   const [blockDraft, setBlockDraft] = useState<{ unit: Unit; raw: string; value: string; math?: boolean } | null>(null);
   const pendingBlockSource = useRef(blockDraft);
+  const sourceField = useRef<HTMLTextAreaElement>(null);
   pendingBlockSource.current = blockDraft;
   const [blockSaving, setBlockSaving] = useState(false);
   const [blockProblem, setBlockProblem] = useState(false);
@@ -5507,7 +5511,22 @@ export default function RichEditor(props: PreviewProps) {
     <textarea aria-label={blockDraft.math ? t("math.formula", "Formula in LaTeX") : t("block.sourceMarkdown", "Block Markdown")} autoFocus
       placeholder={blockDraft.math ? "E = mc^2" : undefined} value={blockDraft.value}
       readOnly={!canWrite || blockSaving} spellCheck={false} rows={Math.min(14, Math.max(3, blockDraft.value.split("\n").length))}
-      onChange={(event) => setBlockDraft({ ...blockDraft, value: event.currentTarget.value })} />
+      ref={sourceField} onChange={(event) => setBlockDraft({ ...blockDraft, value: event.currentTarget.value })}
+      onKeyDown={blockDraft.math ? (event) => {
+        // Tab goes through the places a piece left to fill in, then on as everywhere.
+        const hole = event.key === "Tab" && !event.shiftKey ? nextHole(blockDraft.value, event.currentTarget.selectionEnd) : null;
+        if (hole === null) return;
+        event.preventDefault();
+        event.currentTarget.setSelectionRange(hole, hole);
+      } : undefined} />
+    {blockDraft.math && canWrite && <Suspense fallback={null}><SymbolPicker tex onPick={(piece) => {
+      const field = sourceField.current;
+      if (!field || blockSaving) return;
+      const next = insertTex(blockDraft.value, field.selectionStart, field.selectionEnd, piece);
+      flushSync(() => setBlockDraft({ ...blockDraft, value: next.value }));
+      field.focus();
+      field.setSelectionRange(next.at, next.at);
+    }} /></Suspense>}
     {blockProblem && <p role="alert">{t("block.keepSource", "The source could not be saved. You can copy or keep editing your draft.")}</p>}
     <div className="actions">
       <button type="submit" disabled={!canWrite || blockSaving}>{blockSaving ? t("block.saving", "Saving…") : t("block.done", "Done")}</button>
@@ -5723,7 +5742,7 @@ export default function RichEditor(props: PreviewProps) {
       {boxMenu && <PopMenu start at={boxMenu.at} label={t("tasks.field.status", "Status")} onClose={() => setBoxMenu(null)}
         items={checkboxChoices(boxMenu.mark, boxMenu.set)} />}
       {canWrite && controller.card && <Suspense fallback={null}>
-        <InsertCards card={controller.card} host={host} sheet={phone} onDone={(raw, created) => {
+        <InsertCards card={controller.card} host={host} note={note.path} sheet={phone} onDone={(raw, created) => {
           controller.closeCard(raw);
           if (created) controller.noteCreated();
         }} />

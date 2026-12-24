@@ -67,6 +67,8 @@ const SEARCH = "https://search.probe.test";
 const TRIP = "# Winter trip\n\nThree days in the hills with Tomas.\n\n## Notes\n\nThe hut has twelve beds and no shower. The last train back leaves at 18:42, so we pack on Saturday evening.\n\n## Plan\n\n- Book the hut\n- Wax the skis\n";
 const OLD = "The hut has twelve beds and no shower. The last train back leaves at 18:42, so we pack on Saturday evening.";
 const NEW = "Twelve beds, no shower. Last train back at 18:42; pack on Saturday evening.";
+const FIRST = "Three days in the hills with Tomas.";
+const LONGER = `Three days in the hills with Tomas. ${"We walk slowly and stop at every hut on the way. ".repeat(5).trim()}`;
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 const FILES = {
   "Winter trip.md": TRIP,
@@ -103,6 +105,8 @@ function script(body) {
   const done = messages.slice(at).filter((message) => message.role === "tool").length;
   if (/half as long/i.test(asked)) return done ? sse({ text: "Shorter now." })
     : sse({ calls: [{ name: "replace_in_note", args: { path: "Winter trip.md", find: OLD, replace: NEW } }] });
+  if (/both parts/i.test(asked)) return done > 1 ? sse({ text: "Both are new." })
+    : sse({ calls: [{ name: "replace_in_note", args: { path: "Winter trip.md", ...(done ? { find: OLD, replace: NEW } : { find: FIRST, replace: LONGER }) } }] });
   if (/chart/i.test(asked)) return done ? sse({ text: "You wrote 20 notes this week, most on Thursday." }) : sse({ calls: [{ name: "show_chart", args: CHART }] });
   if (/look up/i.test(asked)) return done ? sse({ text: "Larch lasts about 25 years outside [Larch in gardens](https://wood.probe.test/larch)." })
     : sse({ calls: [{ name: "web_search", args: { query: "larch outdoor lifespan" } }] });
@@ -406,6 +410,33 @@ const places = [
       await page.locator(".ai-note-bar").getByRole("button", { name: "Undo" }).click();
       await eventually(async () => await bytesOf(page, "Winter trip.md") === TRIP, "Undo restores every byte");
       return "one save, a moving cursor marked AI, Undo";
+    });
+    await attempt("desktop a second change waits for the cursor", async () => {
+      await page.evaluate(({ longer, next }) => {
+        window.__frames = [];
+        const look = () => {
+          const hidden = [...document.querySelectorAll(".ai-unseen")].map((node) => node.textContent).join("");
+          const caret = document.querySelector(".smooth-caret.ai-caret:not(.travel)");
+          window.__frames.push({
+            there: document.querySelector(".ProseMirror").textContent.includes(next),
+            first: hidden.includes(longer.slice(-12)), second: hidden.includes(next.slice(-12)),
+            eased: !!caret && getComputedStyle(caret).transitionDuration !== "0s",
+          });
+          window.__looking = requestAnimationFrame(look);
+        };
+        look();
+      }, { longer: LONGER, next: NEW });
+      await send(page.locator(".agent-dock"), "Write both parts anew");
+      await eventually(async () => await bytesOf(page, "Winter trip.md") === TRIP.replace(FIRST, LONGER).replace(OLD, NEW), "both changes are saved");
+      await page.locator(".ai-note-bar").getByText("AI changed this note").waitFor({ timeout: 15000 });
+      const frames = await page.evaluate(() => { cancelAnimationFrame(window.__looking); return window.__frames; });
+      assert.ok(frames.some((frame) => frame.first && frame.second), "the second change came while the first was still being written");
+      assert.ok(frames.every((frame) => !(frame.first && frame.there && !frame.second)), "it never shows before its turn");
+      assert.ok(frames.every((frame) => !frame.eased), "the cursor stands at its text, not on the way to it");
+      assert.equal(await page.locator(".ai-unseen, .ai-unseen-block").count(), 0, "all of the text shows at the end");
+      for (let left = 2; left > 0; left -= 1) await page.locator(".ai-note-bar").getByRole("button", { name: "Undo" }).click();
+      await eventually(async () => await bytesOf(page, "Winter trip.md") === TRIP, "two times Undo restores every byte");
+      return "one after another, the cursor at its text";
     });
     await attempt("desktop typing ends the animation", async () => {
       await send(page.locator(".agent-dock"), "Make this half as long");
