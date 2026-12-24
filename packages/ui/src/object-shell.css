@@ -13,7 +13,6 @@ dialog.object-dialog .seg { margin: var(--space-3) 0; }
 .object-picker { list-style: none; margin: var(--space-3) 0 0; padding: 0; max-height: 50dvh; overflow: auto; }
 .object-picker small { margin-left: auto; color: var(--muted); }
 .objects-panel.dropping { outline: 2px dashed var(--color-accent-ink); outline-offset: -4px; border-radius: var(--radius-card); }
-.object-kind-head { margin: var(--space-3); }
 .object-drop-hint { color: var(--muted); }
 .file-object-preview { margin-bottom: var(--space-5); }
 @media (max-width: 820px) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { AgentDock, aiLabel, useAiAnswers, type AgentProps } from "./agent-dock";
 import { onOpenAiBeside } from "./ai-open";
 import { AppContextMenu } from "./context-menu";
@@ -35,7 +35,9 @@ export type ShellProps = {
   sidebarTop2?: ReactNode;
   sidebarBottom?: ReactNode;
   titleBar?: ReactNode;
-  tabs?: (settingsOpen: boolean, closeSettings: () => void) => ReactNode;
+  tabs?: (settings: SettingsTab) => ReactNode;
+  /** A tab was dropped on the side panel. */
+  onTabToSide?: (id: string) => void;
   tabPanelId?: string;
   tabLabel?: string;
   activeTab?: string;
@@ -68,7 +70,7 @@ export type ShellProps = {
   mobileStatus?: string;
   settingsSections?: SettingsSection[];
   /** Lets an ancestor use the real close callback from inside SettingsProvider. */
-  settingsBridge?: { current: { open?: (section?: string) => void; close?: () => void } };
+  settingsBridge?: { current: SettingsBridge };
   initialSettings?: string;
   vaultKey?: string;
   probe?: ReactNode;
@@ -95,15 +97,22 @@ export function Shell(props: ShellProps) {
 }
 
 /** Inside the provider: publish the real close callback for an ancestor. */
-function SettingsBridgePublisher({ settingsBridge }: { settingsBridge?: { current: { open?: (section?: string) => void; close?: () => void } } }) {
-  const { open: openSettings, close: closeSettings } = useSettings();
+function SettingsBridgePublisher({ settingsBridge }: { settingsBridge?: { current: SettingsBridge } }) {
+  const { open: openSettings, leave } = useSettings();
   useEffect(() => {
     if (!settingsBridge) return;
     settingsBridge.current.open = (section) => openSettings(section);
-    settingsBridge.current.close = closeSettings;
-  }, [settingsBridge, openSettings, closeSettings]);
+    settingsBridge.current.leave = leave;
+  }, [settingsBridge, openSettings, leave]);
   return null;
 }
+
+/** What a tab carries while it is dragged. */
+export const TAB_DRAG = "application/x-frostflake-tab";
+/** What the editor may ask of Settings from outside their provider. */
+export type SettingsBridge = { open?: (section?: string) => void; leave?: () => void };
+/** The Settings tab: open, and in front. */
+export type SettingsTab = { open: boolean; shown: boolean; close: () => void; leave: () => void; back: () => void };
 
 function ShellButton({ icon, label, onClick, expanded }: {
   icon: IconName; label: string; onClick: () => void; expanded?: boolean;
@@ -113,9 +122,9 @@ function ShellButton({ icon, label, onClick, expanded }: {
 
 function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
-  contextPeek = false, contextCustomise, onOpenAi, agent, settingsSections = [] }: ShellProps) {
+  contextPeek = false, contextCustomise, onTabToSide, onOpenAi, agent, settingsSections = [] }: ShellProps) {
   const aiAvailable = useAiAnswers(agent?.host);
-  const { open: openSettings, close: closeSettings, shown } = useSettings();
+  const { open: openSettings, close: closeSettings, leave: leaveSettings, back: backToSettings, shown, held, visit } = useSettings();
   const [layout, setLayout] = useState(loadLayout);
   const [width, setWidth] = useState(window.innerWidth);
   const [narrowOpen, setNarrowOpen] = useState<"side" | "ctx" | "ai" | null>(null);
@@ -123,6 +132,8 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   const customiseButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (!contextCustomise) setCustomising(false); }, [contextCustomise]);
   const [dragging, setDragging] = useState<Size | null>(null);
+  const [tabOver, setTabOver] = useState(false);
+  const holdsTab = (event: DragEvent) => !!onTabToSide && event.dataTransfer.types.includes(TAB_DRAG);
   const drag = useRef<{ pointer: number; position: number; initial: number; height: number } | null>(null);
   const side = useRef<HTMLElement>(null);
   // Rows, folds and sections of both side panels glide when something above them comes or goes.
@@ -304,7 +315,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
       <main className="doc panel" ref={documentArea} onKeyDown={(event) => {
         if (shown && event.key === "Escape" && !event.defaultPrevented) closeSettings();
       }}>
-        <div className="doc-head">{tabs?.(!!shown, closeSettings)}{!shown && docHead}</div>
+        <div className="doc-head">{tabs?.({ open: !!held, shown: !!shown, close: closeSettings, leave: leaveSettings, back: backToSettings })}{!shown && docHead}</div>
         <div className="doc-scroll" ref={scroll} hidden={!!shown} id={tabPanelId} role={tabPanelId ? "tabpanel" : undefined}
           aria-label={tabLabel} tabIndex={tabPanelId ? 0 : undefined}
           onScroll={(event) => {
@@ -320,12 +331,21 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
           }}>
           <div className="doc-inner">{children}</div>
         </div>
-        {shown && <div className="settings-tabpanel" id={`${tabPanelId}-settings`} role="tabpanel" aria-label={settingsLabel}>
-          <SettingsWorkspace key={shown} initial={shown} extra={settingsSections} />
+        {held && <div className="settings-tabpanel" hidden={!shown} id={`${tabPanelId}-settings`} role="tabpanel" aria-label={settingsLabel}>
+          <SettingsWorkspace key={`${held}:${visit}`} initial={held} extra={settingsSections} />
         </div>}
       </main>
       {context !== undefined && (
-        <div ref={right} hidden={contextHidden || !!shown} className={`right-col${column === "rail" ? " right-collapsed" : ""}${column === "ai" ? " ai-alone" : ""}`}>
+        <div ref={right} data-tab-over={tabOver || undefined}
+          onDragOver={(event) => { if (holdsTab(event)) { event.preventDefault(); setTabOver(true); } }}
+          onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTabOver(false); }}
+          onDrop={(event) => {
+            setTabOver(false);
+            if (!holdsTab(event)) return;
+            event.preventDefault();
+            onTabToSide!(event.dataTransfer.getData(TAB_DRAG));
+          }}
+          hidden={contextHidden || !!shown} className={`right-col${column === "rail" ? " right-collapsed" : ""}${column === "ai" ? " ai-alone" : ""}`}>
           {column !== "rail" && !narrowContext && grip(widthKind, t("workspace.resizeContext", "Resize context panel"), rightWidth)}
           <aside className="ctx panel" aria-label={contextTitle} hidden={!showContext} inert={!showContext}>
             <div className="ctx-head"><h2>{contextTitle}</h2><div className="context-control">

@@ -368,7 +368,7 @@ await check("right click on text: only what can be done, and each does it", asyn
 await check("right click on a link: inside the vault, and to the web", async () => {
   await openNote(page, "Garden plan.md");
   await rightOn(page.locator("button.wikilink").first());
-  assert.deepEqual((await entries()).slice(0, 3), ["Open link", "Open link beside", "Copy link"]);
+  assert.deepEqual((await entries()).slice(0, 3), ["Open link", "Open in side panel", "Copy link"]);
   await shot(page, "menu-link");
   await command("copyLink").click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Seed list");
@@ -413,7 +413,7 @@ await check("right click on a table: the table's own menu, one only", async () =
 await check("right click on a file and a folder: file actions, nothing about text", async () => {
   await sideOpen(page);
   await rightOn(page.locator('[data-explorer-note="Seed list.md"]'));
-  assert.deepEqual(await entries(), ["Open", "Rename", "Copy path", "Delete (to Trash)"]);
+  assert.deepEqual(await entries(), ["Open", "Open in side panel", "Rename", "Copy path", "Delete (to Trash)"]);
   await shot(page, "menu-file");
   await rightOn(page.locator('[data-explorer-folder="Projects"]'));
   const folder = await entries();

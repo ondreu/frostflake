@@ -75,6 +75,16 @@ for kind, name in set(re.findall(r"(?:@|R\.)(string|color|drawable|layout|xml)[/
         continue
     found = f'name="{name}"' in values if kind in ("string", "color") else (res / kind / f"{name}.xml").is_file()
     assert found, f"{kind}/{name} is missing"
+# The widget is one cell wide and two high, on launchers that read cells and on those that count dp.
+widget = ET.parse(res / "xml/frostflake_capture_widget.xml").getroot()
+cells = [widget.get(android + key) for key in ("targetCellWidth", "targetCellHeight")]
+assert cells == ["1", "2"], f"the widget takes {cells} cells"
+width, height = (int(widget.get(android + key).removesuffix("dp")) for key in ("minWidth", "minHeight"))
+assert width <= 40 and 56 < height <= 110, (width, height)
+# Whichever layout it draws, both buttons are in it.
+for name in ("frostflake_capture_widget", "frostflake_capture_widget_wide"):
+    ids = {part.get(android + "id") for part in ET.parse(res / f"layout/{name}.xml").iter()}
+    assert {"@+id/widget_text", "@+id/widget_photo"} <= ids, (name, ids)
 night = set(re.findall(r'<color name="(\w+)"', (res / "values-night/frostflake_capture.xml").read_text()))
 assert night == set(re.findall(r'<color name="(\w+)"', values)), "a colour lacks its dark or light value"
 PY

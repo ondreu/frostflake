@@ -20,6 +20,8 @@ mod durable_file;
 #[cfg(target_os = "linux")]
 mod frame_rate;
 mod imports;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod memory;
 mod pairing;
 pub mod panic_log;
 mod search_model;
@@ -5675,6 +5677,8 @@ fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, A
 /// --mesh FILE] [--profile FILE]]`. Without a vault the welcome screen
 /// opens one.
 pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    memory::keep_small();
     let arguments = arguments()?;
     let session = match arguments.vault.clone() {
         Some(path) => open_from_arguments(path, arguments)

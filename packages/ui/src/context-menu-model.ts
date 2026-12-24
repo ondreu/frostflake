@@ -59,6 +59,8 @@ export function menuPlacement(
 
 export type TabMenuKind = "document" | "view";
 export type TabMenuCaps = {
+  /** The note can move to the side panel. */
+  hasBeside?: boolean;
   hasRename: boolean;
   hasTrash: boolean;
   /** The Explorer is there to show the file in. */
@@ -77,6 +79,7 @@ export function tabMenuItems(kind: TabMenuKind, caps: TabMenuCaps): ExplorerMenu
   if (caps.othersCount > 0) entries.push({ id: "closeOthers", label: t("tab.closeOthers", "Close others") });
   if (caps.rightCount > 0) entries.push({ id: "closeToRight", label: t("tab.closeToRight", "Close to the right") });
   if (kind !== "document") return entries;
+  if (caps.hasBeside) entries.push({ id: "openBeside", label: t("explorer.openBeside", "Open in side panel") });
   entries.push({ id: "copyPath", label: t("common.copyPath", "Copy path") });
   if (caps.hasReveal) entries.push({ id: "reveal", label: t("tab.reveal", "Reveal in Explorer") });
   if (caps.hasRename) entries.push({ id: "rename", label: t("common.rename", "Rename") });
@@ -94,7 +97,7 @@ export function linkMenuItems(kind: LinkMenuKind, hasBeside: boolean): ExplorerM
   ];
   return [
     { id: "openLink", label: t("link.open", "Open link") },
-    ...(hasBeside ? [{ id: "openLinkBeside", label: t("link.openBeside", "Open link beside") }] : []),
+    ...(hasBeside ? [{ id: "openLinkBeside", label: t("link.openBeside", "Open in side panel") }] : []),
     { id: "copyLink", label: t("link.copyLink", "Copy link") },
   ];
 }
@@ -141,7 +144,7 @@ export function explorerMenuItems(kind: ExplorerMenuKind, caps: ExplorerMenuCaps
   const copyPath = { id: "copyPath", label: t("common.copyPath", "Copy path") };
   if (kind === "note") return [
     { id: "open", label: t("common.open", "Open") },
-    ...(caps.hasBeside ? [{ id: "openBeside", label: t("explorer.openBeside", "Open beside") }] : []),
+    ...(caps.hasBeside ? [{ id: "openBeside", label: t("explorer.openBeside", "Open in side panel") }] : []),
     ...(write && caps.hasRename ? [{ id: "rename", label: t("common.rename", "Rename"), shortcut: "F2" }] : []),
     copyPath,
     ...(write && caps.hasTrash ? [{ id: "delete", label: t("explorer.moveToTrash", "Delete (to Trash)"), shortcut: "Delete" }] : []),
