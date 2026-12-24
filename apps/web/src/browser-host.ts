@@ -734,7 +734,7 @@ const DETECTION_CONFIG_BYTES = 64 * 1024;
  * `readBytes` sees hidden paths such as `.obsidian/`, so no store exception is
  * needed: a missing config means the vault has no such setting.
  */
-async function detectionRequest(store: NoteStore): Promise<DetectionRequest> {
+async function detectionRequest(store: NoteStore, rulesOnly = false): Promise<DetectionRequest> {
   const files: [string, string][] = [];
   const noteNames: string[] = [];
   const skipped: { path: string; reason: string }[] = [];
@@ -764,7 +764,7 @@ async function detectionRequest(store: NoteStore): Promise<DetectionRequest> {
       files.push([path, ""]);
     } else if (/\.md$/i.test(path)) {
       noteNames.push(path);
-      if (sampled >= DETECTION_NOTES) continue;
+      if (rulesOnly || sampled >= DETECTION_NOTES) continue;
       const bytes = await store.readBytes(path);
       if (bytes === null) {
         skipped.push({ path, reason: "unreadable: missing" });
@@ -1321,9 +1321,9 @@ export function browserHost(
     async planArtifactDailyAppend(source, line) {
       return core.planArtifactDailyAppend(source, line);
     },
-    async detectConventions(): Promise<Conventions> {
+    async detectConventions(want): Promise<Conventions> {
       try {
-        return await core.detectConventions(await detectionRequest(store));
+        return await core.detectConventions(await detectionRequest(store, want?.rulesOnly));
       } catch (error) {
         const shaped = error as { code?: string; message?: string };
         throw failed(shaped.code ?? "invalid_request", shaped.message ?? "The conventions could not be detected.");
@@ -3141,7 +3141,7 @@ export function browserHost(
       // come from the store, which the scope already filtered.
       let folder: string | null = null;
       try {
-        folder = (await this.detectConventions()).templates_folder;
+        folder = (await this.detectConventions({ rulesOnly: true })).templates_folder;
       } catch { /* fall through to the root fallback below */ }
       const listed = folder ?? "Templates";
       const paths = (await store.list()).filter((path) =>
@@ -3417,7 +3417,7 @@ export function browserHost(
       const offset = -new Date().getTimezoneOffset() * 60_000;
       // Template files are shapes, not objects: a template must not appear
       // as a card or row in Bases/Objects views on any host.
-      const templatesFolder = await host.detectConventions?.().then((found) => found.templates_folder ?? "Templates").catch(() => null);
+      const templatesFolder = await host.detectConventions?.({ rulesOnly: true }).then((found) => found.templates_folder ?? "Templates").catch(() => null);
       const paths = (await store.list()).filter((path) =>
         !path.split("/").some((part) => part.startsWith(".")) && !isTemplatePath(path, templatesFolder));
       const notes = [];

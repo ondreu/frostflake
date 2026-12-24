@@ -374,6 +374,26 @@ async function run({ name, width, height, dark = false }) {
       change(HOME, "Before the holidays.", "- [ ] Hang the lights #task");
       await files("a task from the slash menu");
     });
+    await step("a list of many tasks is drawn as far as it is looked at", async () => {
+      const many = Array.from({ length: 600 }, (_, at) => `- [ ] Errand ${at} #task`).join("\n");
+      await page.evaluate((text) => window.pkmSpike.store.put("Many.md", new TextEncoder().encode(text)), many);
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike?.store);
+      await overview();
+      const rows = page.locator(".tasks-view .trow");
+      await rows.first().waitFor();
+      await page.waitForTimeout(500);
+      const first = await rows.count();
+      assert.ok(first >= 100 && first < 450, `${first} rows at first`);
+      assert.match(await page.locator(".tasks-view .tsub").innerText(), /^6\d\d open/, "all of them count");
+      const last = page.locator(".tasks-view .trow", { hasText: "Errand 599" });
+      for (let turn = 0; turn < 60 && !await last.count(); turn += 1) {
+        await rows.last().scrollIntoViewIfNeeded();
+        await page.waitForTimeout(60);
+      }
+      assert.equal(await last.count(), 1, "the last one comes when the list is followed to its end");
+      assert.ok(await rows.count() > 600, "and none is left out");
+    });
     assert.deepEqual(errors, [], `${name}: page errors`);
     console.log(`${name}: ${steps.length} steps passed`);
   } finally { await context.close(); }

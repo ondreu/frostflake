@@ -143,6 +143,7 @@ textarea.task-panel-extra { box-sizing: border-box; width: calc(100% - var(--spa
 .tsrc:hover:not(:disabled) { background: none; color: var(--color-accent-ink); text-decoration: underline; }
 :is(.trow, .tcard) .icobtn { flex: none; display: grid; place-items: center; width: 28px; height: 28px; min-height: 0; padding: 0; background: none; color: var(--color-text-muted); }
 .trow-swipe { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); padding-inline: var(--space-5); background: var(--color-accent-softer); color: var(--color-accent-ink); font-weight: 600; }
+.tasks-end { display: block; height: 1px; }
 .trow-swipe[data-far] { background: var(--color-accent-soft); }
 
 .tboard { display: grid; grid-template-columns: repeat(3, minmax(190px, 1fr)); gap: var(--space-4); align-items: start; }

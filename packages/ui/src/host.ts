@@ -976,7 +976,7 @@ export interface NoteHost {
    * Read-only: this never creates, changes, or deletes a vault file, and it
    * never asks the user for write access.
    */
-  detectConventions(): Promise<Conventions>;
+  detectConventions(want?: { /** Only the daily rule and the templates folder, which need no note to be read. */ rulesOnly?: boolean }): Promise<Conventions>;
   /** Applies every patch of the request or none; a conflict or an invalid patch changes nothing. */
   editNote(request: EditRequest): Promise<Snapshot>;
   /**
