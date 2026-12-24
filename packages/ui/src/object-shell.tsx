@@ -1,3 +1,4 @@
+import { typeColor } from "./type-color.ts";
 import { useEffect, useState, type DragEvent } from "react";
 import "./object-shell.css";
 import { errorMessage, type NoteHost, type ObjectType } from "./host";
@@ -64,7 +65,7 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
     return <li key={row.id} className="object-item" data-kind={row.kind}>
       <button type="button" className="row tree-row object-row" data-object-row={row.id} data-row-kind={row.kind} data-object-type={row.type?.name}
         data-base={target} data-open-path={target} data-open-list={target || row.kind !== "files" ? undefined : `files:${row.id}`} aria-current={on} onClick={() => choose(row)}>
-        <Icon name={iconFor(row.icon)} /><span>{row.label}</span>
+        <Icon name={iconFor(row.icon)} color={row.type && typeColor(row.type)} /><span>{row.label}</span>
         {paths && <em className="count" aria-label={t("objects.count", "{count} items", { count: row.count })}>{row.count}</em>}
       </button>
       {on && row.kind === "type" && onNew && canWrite && <button type="button" className="icobtn object-add" data-object-add={row.type.name}

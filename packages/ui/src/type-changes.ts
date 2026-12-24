@@ -32,10 +32,10 @@ export async function applyChanges(host: NoteHost, typeName: string, changes: re
 }
 
 /** Changes a type's icon or how new objects are named; everything else goes along as it is. */
-export async function updateType(host: NoteHost, type: ObjectType, fields: { icon?: string; file_name?: string }): Promise<void> {
+export async function updateType(host: NoteHost, type: ObjectType, fields: { icon?: string; color?: string | null; file_name?: string }): Promise<void> {
   const revision = host.objectTemplateFile ? (await host.objectTemplateFile(type.template)).revision : type.template_revision ?? "";
   await host.updateObjectType!({
-    type: type.name, name: type.name, plural: type.plural, icon: type.icon, folder: type.folder, file_name: type.file_name,
+    type: type.name, name: type.name, plural: type.plural, icon: type.icon, color: type.color ?? null, folder: type.folder, file_name: type.file_name,
     template: type.template, base: type.base, properties: type.properties, view: type.view, ...fields, expected_revision: revision,
   });
 }

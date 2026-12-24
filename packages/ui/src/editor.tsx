@@ -1,3 +1,5 @@
+import { typeColor } from "./type-color.ts";
+import { FileIcon, KnownObjects, useKnownObjects } from "./file-icon";
 import { appMenu } from "./menu-targets";
 import { movesAsNote } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
@@ -480,6 +482,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const notebook = useNotebookKind(host, filesVersion);
   const objectShell = notebook === "objects";
   /** The switcher names an object's type in an object notebook (and leaves templates out). */
+  const known = useKnownObjects(host, objectShell ? objects.types : null, filesVersion);
   const switcherType = objectShell ? (path: string) => objectTypeLabel(path, objects.types, t) : undefined;
   /** Change type… for the open note (object notebooks). */
   const [changingType, setChangingType] = useState(false);
@@ -1621,11 +1624,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** What the phone's add button can create. */
   const phoneItems = (): SheetItem[] => !canWrite ? [] : objectShell
     ? objectEntries().map((entry) => ({ id: entryId(entry), label: entry.label, detail: entry.hint,
-      icon: iconFor(entry.icon), disabled: busy, onSelect: () => newEntry(entry) }))
+      icon: iconFor(entry.icon), iconColor: entry.color, disabled: busy, onSelect: () => newEntry(entry) }))
     : [
       ...(canCreateNote ? [{ id: "note", label: t("note.new", "New note"), icon: "file" as const, disabled: busy, onSelect: () => setCreatingNote(true) }] : []),
       ...(host.addTask ? [{ id: "task", label: t("tasks.new", "New task"), icon: "tasks" as const, disabled: busy, onSelect: () => openTaskDialog() }] : []),
-      ...(canCreateObject ? objects.types.map((type) => ({ id: `type:${type.name}`, label: type.name, icon: iconFor(type.icon), disabled: busy,
+      ...(canCreateObject ? objects.types.map((type) => ({ id: `type:${type.name}`, label: type.name, icon: iconFor(type.icon), iconColor: typeColor(type), disabled: busy,
         onSelect: () => setCreating({ type: type.name }) })) : []),
       ...fileEntries().map((entry) => ({ id: entryId(entry), label: entry.label, icon: iconFor(entry.icon), disabled: busy, onSelect: () => newEntry(entry) })),
     ];
@@ -1743,7 +1746,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
     <NotebookKindContext.Provider value={notebook}>
     <TaskStoreContext.Provider value={taskStore}>
-    <FileOpening.Provider value={showFileNow}>
+    <KnownObjects.Provider value={known}><FileOpening.Provider value={showFileNow}>
     <Shell
       explorerLabel={objectShell ? t("objects.title", "Objects") : undefined}
       mobileDock={phoneDock}
@@ -1883,7 +1886,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 <button key={recentPath} type="button" className="row" title={recentPath} data-open-path={recentPath}
                   aria-current={recentPath === (shownAttachment?.path ?? note?.path)} disabled={busy}
                   onClick={(event) => chooseFile(recentPath, event.ctrlKey)}>
-                  <Icon name={isArtifactPath(recentPath) ? "artifact" : "file"} /><span>{noteName(recentPath)}</span>
+                  <FileIcon path={recentPath} name={isArtifactPath(recentPath) ? "artifact" : "file"} /><span>{noteName(recentPath)}</span>
                 </button>
               ))}
             </section>
@@ -2404,7 +2407,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
     </Shell>
-    </FileOpening.Provider>
+    </FileOpening.Provider></KnownObjects.Provider>
     </TaskStoreContext.Provider>
     </NotebookKindContext.Provider>
     </ArtifactRuntimeContext.Provider>

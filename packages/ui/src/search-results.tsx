@@ -1,3 +1,4 @@
+import { FileIcon } from "./file-icon";
 import type { ReactNode } from "react";
 import type { Reading, SearchHit } from "./host";
 import { t } from "./i18n";
@@ -15,7 +16,7 @@ export function FoundNote({ hit, query, where }: { hit: SearchHit; query: string
   const place = where ?? folderOf(hit.path);
   return <span className="found-note" data-by={hit.by} data-place={hit.place}>
     <span className="found-head">
-      <Icon name={kindIcon(hit.path)} />
+      <FileIcon path={hit.path} name={kindIcon(hit.path)} />
       <span className="found-name">{marked(markParts(noteLabel(hit.path), typedWords(query)))}</span>
       {place && <small className="found-where" title={typeof place === "string" ? place : undefined}>{place}</small>}
     </span>

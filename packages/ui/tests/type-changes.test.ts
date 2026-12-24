@@ -58,6 +58,6 @@ test("many objects change type until one is refused; what moved can still go bac
 test("a new icon sends the whole definition, so nothing of the type is emptied", async () => {
   let sent: Record<string, unknown> = {};
   await updateType({ updateObjectType: async (request: Record<string, unknown>) => { sent = request; } } as unknown as NoteHost, { ...idea, template_revision: "r1" }, { icon: "star" });
-  assert.deepEqual({ ...sent, expected_revision: undefined, type: undefined }, { ...idea, icon: "star", expected_revision: undefined, type: undefined });
+  assert.deepEqual({ ...sent, expected_revision: undefined, type: undefined }, { ...idea, icon: "star", color: null, expected_revision: undefined, type: undefined });
   assert.equal(sent.expected_revision, "r1");
 });

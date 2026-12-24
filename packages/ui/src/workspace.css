@@ -1720,3 +1720,29 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .ai-mcp-row .seg button { white-space: nowrap; }
 .ai-mcp-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .ai-mcp pre { margin: 0; padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
+/* A theme brings its own hues; these are Glacier's.
+   The types of objects and the graph's groups share them. They keep 3:1 against
+   the page in both themes; the legend and
+   the names say the same, so color is never the only sign. */
+:root {
+  --graph-plain: var(--hue-plain, #6B8292);
+  --graph-1: var(--hue-blue, #2A7F9E); --graph-2: var(--hue-orange, #C2622D); --graph-3: var(--hue-green, #4E8A3C); --graph-4: var(--hue-purple, #8259B5);
+  --graph-5: var(--hue-red, #BE4468); --graph-6: var(--hue-yellow, #9A7414); --graph-7: var(--hue-cyan, #23897B); --graph-8: var(--hue-other, #5668C0);
+}
+:root[data-theme="dark"] {
+  --graph-plain: var(--hue-plain, #8AA2B2);
+  --graph-1: var(--hue-blue, #6CC8E0); --graph-2: var(--hue-orange, #EE9A6A); --graph-3: var(--hue-green, #93CC7E); --graph-4: var(--hue-purple, #BC9BEA);
+  --graph-5: var(--hue-red, #F08AA6); --graph-6: var(--hue-yellow, #DDBB5C); --graph-7: var(--hue-cyan, #62CDBB); --graph-8: var(--hue-other, #98A8F5);
+}
+
+/* The colour of a type of object: its icon, wherever the type or one of its objects is shown. */
+[data-type-color="blue"] { --type-color: var(--graph-1); }
+[data-type-color="orange"] { --type-color: var(--graph-2); }
+[data-type-color="green"] { --type-color: var(--graph-3); }
+[data-type-color="violet"] { --type-color: var(--graph-4); }
+[data-type-color="rose"] { --type-color: var(--graph-5); }
+[data-type-color="amber"] { --type-color: var(--graph-6); }
+[data-type-color="teal"] { --type-color: var(--graph-7); }
+[data-type-color="gray"] { --type-color: var(--graph-plain); }
+svg.icon[data-type-color][data-type-color], [data-type-color]:is(.bv-tile, .type-chip, .phone-chip, .type-icon) > .icon:first-child { color: var(--type-color); }
