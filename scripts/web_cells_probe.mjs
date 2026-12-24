@@ -444,13 +444,14 @@ async function walk(browser, view) {
   } finally { await context.close(); }
 }
 
-const browser = await chromium.launch();
+// Windows of one browser share its clipboard, and each walk here copies and pastes.
+const own = async (run, view) => { const browser = await chromium.launch(); try { return await run(browser, view); } finally { await browser.close(); } };
 try {
   // Four windows at once are enough for a small machine; the welcome screen comes after them.
-  const runs = await Promise.allSettled(views.map((view) => walk(browser, view)));
-  runs.push(...await Promise.allSettled(views.filter((view) => view.theme === "light").map((view) => welcome(browser, view))));
+  const runs = await Promise.allSettled(views.map((view) => own(walk, view)));
+  runs.push(...await Promise.allSettled(views.filter((view) => view.theme === "light").map((view) => own(welcome, view))));
   const failed = runs.filter((run) => run.status === "rejected").map((run) => run.reason);
   for (const failure of failed) console.error(failure);
   if (failed.length) process.exitCode = 1;
   else console.log(`Cells of bases and note tables passed on ${views.map((view) => view.name).join(", ")}: copy, paste, fill, clear and one Undo; a property renamed and changed in every note; templates; a list for every kind of file; the Guide and an empty notebook. Screenshots: ${shots}`);
-} finally { await browser.close(); server.close(); }
+} finally { server.close(); }
