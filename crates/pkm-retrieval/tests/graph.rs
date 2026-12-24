@@ -223,3 +223,17 @@ fn graph_json_carries_context_fields() {
     assert_eq!(edge["context"]["block_start_byte"], 0);
     assert_eq!(edge["context"]["block_end_byte"], 15);
 }
+
+#[test]
+fn an_embedded_page_or_table_is_no_missing_note() {
+    let notes = [note(
+        "Home.md",
+        "![[Dial.artifact.html]] ![[Old.htm]] ![[Costs.tsv]] [[Node.js]]\n",
+    )];
+    let ids: Vec<String> = build(&notes, &GraphOptions::default())
+        .nodes
+        .into_iter()
+        .map(|node| node.id)
+        .collect();
+    assert_eq!(ids, ["Home.md", "Node.js"]);
+}
