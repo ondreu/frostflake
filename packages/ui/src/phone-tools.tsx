@@ -67,6 +67,7 @@ function useCaretInSight(toolbar: RefObject<HTMLElement | null>) {
     let smooth = false;
     let slid: ReturnType<typeof setTimeout> | undefined;
     let away = false;
+    let settled = true;
     const again = () => { if (!away) later(); };
     const later = (gently = false) => {
       smooth ||= gently;
@@ -75,10 +76,11 @@ function useCaretInSight(toolbar: RefObject<HTMLElement | null>) {
         const gentle = smooth && !calm();
         smooth = false;
         revealCaret(keyboardHeight() + (toolbar.current?.offsetHeight ?? 0), gentle);
-        if (gentle) { clearTimeout(slid); slid = setTimeout(again, SLIDE_MS); }
+        // A slide can be stopped on its way, and the page may still settle after a key.
+        if (gentle || !settled) { clearTimeout(slid); slid = setTimeout(() => { settled = true; again(); }, SLIDE_MS); }
       });
     };
-    const moved = () => { away = false; later(); };
+    const moved = () => { away = false; settled = false; later(); };
     const covered = () => later(true);
     covered();
     const stop = onKeyboard(covered);

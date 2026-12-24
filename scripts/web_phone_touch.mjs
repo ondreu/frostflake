@@ -236,7 +236,16 @@ async function inSight(page, words, what) {
     if (state.top > 0 && state.bottom <= state.tools) { await page.waitForTimeout(60); state = await written(page, words); if (state.bottom <= state.tools) return; }
     await page.waitForTimeout(50);
   }
-  assert.fail(`${what}: "${words}" ends at ${state.bottom}, the toolbar starts at ${state.tools}`);
+  const place = await page.evaluate(() => {
+    const field = document.activeElement;
+    const boxes = [];
+    for (let box = field; box; box = box.parentElement) {
+      const { top, bottom } = box.getBoundingClientRect();
+      boxes.push(`${box.className || box.tagName} ${Math.round(top)}-${Math.round(bottom)} scrolled ${Math.round(box.scrollTop)} of ${box.scrollHeight - box.clientHeight}`);
+    }
+    return boxes.join("; ");
+  });
+  assert.fail(`${what}: "${words}" ends at ${state.bottom}, the toolbar starts at ${state.tools}. ${place}`);
 }
 
 check("low in a daily note the caret stays in sight", async (page, cdp) => {
