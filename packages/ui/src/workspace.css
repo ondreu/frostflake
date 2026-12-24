@@ -1514,7 +1514,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .document-navigation .back-icon { transform: rotate(180deg); }
 
 button.document-title {
-  max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit;
+  max-width: 100%; height: auto; padding: 0; border: 0; background: transparent; color: inherit;
   font: inherit; text-align: start; white-space: normal; overflow-wrap: anywhere;
 }
 button.document-title:hover:not(:disabled) { background: var(--color-surface-2); filter: none; }
