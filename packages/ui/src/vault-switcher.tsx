@@ -4,7 +4,7 @@ import { errorMessage } from "./host";
 import { t } from "./i18n";
 import { mayLeave } from "./open-files";
 import { useSettings } from "./settings";
-import type { KnownVault, VaultHost } from "./welcome";
+import { FolderQuestion, knownFolder, type KnownVault, type VaultHost } from "./welcome";
 
 export function VaultSwitcher({ name, kind, current, host, onOpened, canOfferEditing }: {
   name: string; kind: string; current?: string; host?: VaultHost; onOpened?: () => void; canOfferEditing?: boolean;
@@ -14,6 +14,8 @@ export function VaultSwitcher({ name, kind, current, host, onOpened, canOfferEdi
   const [vaults, setVaults] = useState<KnownVault[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  /** A folder picked for the first time. */
+  const [asked, setAsked] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -34,15 +36,17 @@ export function VaultSwitcher({ name, kind, current, host, onOpened, canOfferEdi
     return () => { live = false; document.removeEventListener("pointerdown", dismiss); };
   }, [open, host]);
 
-  async function choose(location?: string) {
+  async function choose(location?: string, options?: { edit?: boolean }) {
     if (!host) return;
     setBusy(true);
     setError("");
     try {
       const folder = location ?? await host.pickFolder?.(t("vault.openAnother", "Open another vault…"));
+      const known = folder && !location ? await knownFolder(host, folder) : {};
+      if (folder && !known) { setAsked(folder); return; }
       // Asked before the other vault is opened: after that nothing can be saved in this one.
       if (!folder || !await mayLeave()) return;
-      await host.openFolder(folder);
+      await host.openFolder(folder, options ?? known ?? undefined);
       onOpened?.();
     } catch (problem) {
       setError(errorMessage(problem));
@@ -70,6 +74,7 @@ export function VaultSwitcher({ name, kind, current, host, onOpened, canOfferEdi
         aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
         {badge}<Icon name="chevron" />
       </button>
+      {asked !== null && <FolderQuestion folder={asked} busy={busy} onAnswer={(edit) => void choose(asked, { edit }).finally(() => setAsked(null))} onCancel={() => setAsked(null)} />}
       {open && <div className="vault-choices panel" id={id} role="group" aria-label={label}>
         {!vaults && !error && <p role="status">{t("vault.loading", "Loading vaults…")}</p>}
         {vaults?.map((vault) => <button key={vault.location} type="button" className="row" disabled={busy || vault.location === current}

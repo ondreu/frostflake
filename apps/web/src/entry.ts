@@ -7,7 +7,7 @@ performance.mark("ff:boot:entry");
 
 import { installStorageGuard } from "./storage-guard.ts";
 import { registerAppServiceWorker } from "./service-worker.ts";
-import { bootDone, bootFailed } from "./boot-ui.ts";
+import { bootDone, bootFailed } from "../../../packages/ui/src/boot-ui.ts";
 
 if (new URLSearchParams(location.search).get("mode") === "server") {
   const guard = installStorageGuard();

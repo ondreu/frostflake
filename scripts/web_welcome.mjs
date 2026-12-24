@@ -105,9 +105,24 @@ try {
     });
     await page.goto(welcome);
     await page.getByRole("button", { name: "Open a folder" }).click();
+    const question = page.getByRole("dialog", { name: "How do you want to open external-fixture?" });
+    await question.waitFor();
+    if (options.screenshots) await page.screenshot({ path: join(root, "test-results", "folder-question.png"), animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await question.waitFor({ state: "detached" });
+    assert.equal(new URL(page.url()).searchParams.has("dir"), false, "cancelled: nothing is opened");
+    await page.getByRole("button", { name: "Open a folder" }).click();
+    await question.getByRole("button", { name: /^Only read/ }).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("dir"));
     await page.waitForFunction(() => typeof window.pkmSpike?.host?.capabilities === "function");
         assert.equal(await page.evaluate(async () => (await window.pkmSpike.host.capabilities()).write), false);
+    // Asked once: picked again, the same folder opens as before.
+    await page.goto(welcome);
+    await page.getByRole("button", { name: "Open a folder" }).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.has("dir"));
+    assert.equal(await question.count(), 0);
+    await page.waitForFunction(() => typeof window.pkmSpike?.host?.capabilities === "function");
+    assert.equal(await page.evaluate(async () => (await window.pkmSpike.host.capabilities()).write), false);
     const externalNote = await page.evaluate(() => window.pkmSpike.host.readNote("Note.md"));
     assert.match(externalNote.source, /External note/);
     const refused = await page.evaluate(() => window.pkmSpike.host.editNote({
@@ -371,7 +386,7 @@ try {
       return [x, y + document.querySelector(".quiet-welcome").getBoundingClientRect().y * -1, width].map(Math.round);
     });
     const mark = await place(".welcome-mark");
-    const column = await place(".welcome-choice");
+    const column = await place(".welcome-home");
     for (const step of ["New notebook", "Join a synced notebook", "Import notes…"]) {
       await page.getByRole("button", { name: step, exact: true }).click();
       await page.locator("form.welcome-card").waitFor();
@@ -535,6 +550,7 @@ try {
           const beforeTree = await open.evaluate(async () => await window.__ffSnapshot(window.__ffFixture));
           openClicked = true;
           await secondary.click();
+          await open.getByRole("dialog").getByRole("button", { name: /^Only read/ }).click();
           await open.waitForFunction(() => window.pkmSpike?.host?.capabilities);
           await open.waitForFunction(() => new URL(location.href).searchParams.has("dir"));
           const afterTree = await open.evaluate(async (folder) => window.__ffSnapshot(

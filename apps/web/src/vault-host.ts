@@ -12,7 +12,7 @@ import { VaultList, type BrowserVault } from "./vaults.ts";
 import { requestPersistence } from "./persistence.ts";
 import { WELCOME_URL } from "./boot-choice.ts";
 import {
-  directoryById, directoryPickerSupported, directoryUnavailableMessage, pickDirectory,
+  confirmDirectoryEditing, directoryById, directoryPickerSupported, directoryUnavailableMessage, folderAnswer, keepFolderAnswer, pickDirectory,
 } from "./directory-fs.ts";
 
 /** The page that opens `vault`. */
@@ -77,9 +77,13 @@ export function webVaultHost(
         await targetStore.writeIf(fileName, bytes, null);
       },
     } : {}),
-    async openFolder(location) {
-      if (directoryById(location)) {
-        go(`?dir=${encodeURIComponent(location)}`);
+    async openFolder(location, options) {
+      const directory = directoryById(location);
+      if (directory) {
+        // The browser asks once more itself; a no there opens the folder to read.
+        const edit = options?.edit && await confirmDirectoryEditing(directory.handle);
+        if (options?.edit !== undefined) await keepFolderAnswer(directory.handle, options.edit);
+        go(`?dir=${encodeURIComponent(location)}${edit ? "&write=1" : ""}`);
         return;
       }
       const vault = byLocation(location);
@@ -96,6 +100,11 @@ export function webVaultHost(
     },
     forgetDeletes: true,
     ...(directoryPickerSupported() ? {
+      folderAnswer: async (location: string) => {
+        const directory = directoryById(location);
+        return directory && folderAnswer(directory.handle);
+      },
+      folderName: (location: string) => directoryById(location)?.name ?? location,
       openExternalFolder: async () => (await pickDirectory())?.id ?? null,
     } : {
       folderUnavailableReason: directoryUnavailableMessage,
