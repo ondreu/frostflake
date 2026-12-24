@@ -363,6 +363,7 @@ export const tauriHost: NoteHost = {
     const bytes = new Uint8Array(await invoke<ArrayBuffer>("clipboard_picture"));
     return bytes.length ? bytes : null;
   },
+  clipboardFiles: () => invoke<string[]>("clipboard_files"),
   importPaths: (request) => invoke<ImportedAttachment[]>("import_paths", { request }),
   async importFolder(files) {
     const encoded = files.map(([path, bytes]) => ({ path, bytesBase64: base64(bytes) }));

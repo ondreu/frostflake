@@ -1721,7 +1721,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
       canvas.width = canvas.height = 8;
       canvas.getContext('2d').fillRect(0, 0, 8, 8);
       const blob = new Promise((done) => canvas.toBlob(done, 'image/png'));
-      navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      // As a browser copies one: the picture and the page's words for it.
+      const html = new Blob(['<img src="https://example.org/a.png" alt="A">'], { type: 'text/html' });
+      navigator.clipboard.write([new ClipboardItem({ 'image/png': blob, 'text/html': html })])
         .then(() => { copy.dataset.done = 'yes'; }, (error) => { copy.dataset.done = String(error); });
     };
     document.body.append(copy);`);
@@ -1737,6 +1739,13 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await t5.click(await t5.css(".beside-editor .preview [data-unit=paragraph]"));
   await t5.type(await t5.css(".beside-editor .preview .ProseMirror"), "\uE009v\uE000");
   await noteText(/!\[\[Attachments\/(?!side|end)[^\]]+\.png\]\]/);
+  // WebKitGTK names a JPEG it cannot read as a file of no bytes; the app then reads the clipboard itself.
+  await t5.run(`const clip = new DataTransfer();
+    clip.items.add(new File([], 'empty.png', { type: 'image/png' }));
+    document.querySelector('.beside-editor .preview .ProseMirror')
+      .dispatchEvent(new ClipboardEvent('paste', { clipboardData: clip, bubbles: true, cancelable: true }));`);
+  await noteText(/!\[\[Attachments\/Pasted image\.png\]\]/);
+  assert.deepEqual([...(await readFile(join(t5Vault, "Attachments/Pasted image.png"))).subarray(1, 4)], [0x50, 0x4e, 0x47]);
 
   // Read-only: a vault opened without --allow-write refuses both creates.
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);

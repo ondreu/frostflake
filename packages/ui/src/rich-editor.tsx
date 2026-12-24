@@ -1234,7 +1234,9 @@ class NoteController {
 
   private paste(view: EditorView, event: ClipboardEvent): boolean {
     const { selection } = view.state;
-    const files = Array.from(event.clipboardData?.files ?? []);
+    // A system webview can name a picture it could not read: a file of no bytes.
+    const native = this.env.host.clipboardPicture;
+    const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.size > 0 || !native);
     // Any pasted file is imported into the vault and its embed inserted at
     // the cursor (WEB-04); plain text keeps the existing path.
     if (files.length && this.env.host.importAttachment && this.env.canWrite) {
@@ -1257,14 +1259,28 @@ class NoteController {
     return true;
   }
 
-  /** Some system webviews name no file for a picture on the clipboard; there the app reads it. */
+  /** Some system webviews hand over no file for a screenshot or a file copied elsewhere; there the app asks the system. */
   private async pastePicture(view: EditorView): Promise<void> {
     const { host } = this.env;
     const path = this.base?.path;
     if (!host.clipboardPicture || !host.importAttachment || !this.env.canWrite) return;
+    const here = () => !this.editor.isDestroyed && this.base?.path === path && this.env.canWrite;
     try {
+      // The file itself keeps its name and its bytes; a screenshot's may be gone already, then its picture stands in.
+      const paths = await host.clipboardFiles?.() ?? [];
+      let failed: unknown;
+      if (paths.length && host.importPaths && here()) {
+        const imported = await host.importPaths({ paths, notePath: path }).catch((error: unknown) => { failed = error; return null; });
+        if (imported) {
+          this.env.onFilesImported?.();
+          if (!here()) return;
+          this.insertText(imported.map((item) => item.embed).join(" "), view.state.selection.from, view.state.selection.to);
+          return;
+        }
+      }
       const bytes = await host.clipboardPicture();
-      if (!bytes || this.editor.isDestroyed || this.base?.path !== path || !this.env.canWrite) return;
+      if (!bytes) { if (failed) throw failed; return; }
+      if (!here()) return;
       const { from, to } = view.state.selection;
       await this.importFiles(view, [new File([bytes as BlobPart], `${t("menu.pastedImage", "Pasted image")}.png`, { type: "image/png" })], from, to);
     } catch (error) {

@@ -1304,6 +1304,8 @@ export interface NoteHost {
   importPaths?(request: { paths: string[]; folder?: string; notePath?: string }): Promise<ImportedAttachment[]>;
   /** The picture on the system clipboard as PNG, or null. Only where a paste does not hand the page the file itself. */
   clipboardPicture?(): Promise<Uint8Array | null>;
+  /** System paths of the files on the clipboard, for `importPaths`. */
+  clipboardFiles?(): Promise<string[]>;
   /**
    * One definition template's raw text and revision.
    */
