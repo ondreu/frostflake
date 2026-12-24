@@ -52,3 +52,48 @@ fn restore_still_uses_the_original_path_when_only_files_are_in_the_way() {
     assert_eq!(receipt.path, "Plan.md");
     assert_eq!(fs::read(root.path().join("Plan.md")).unwrap(), b"# Plan\n");
 }
+
+#[test]
+fn nothing_outside_the_trash_is_deleted_or_moved_through_it() {
+    let (root, vault) = vault_with_trashed_note();
+    fs::create_dir_all(root.path().join("Notes")).unwrap();
+    fs::write(root.path().join("Notes/Keep.md"), b"keep\n").unwrap();
+    for path in [
+        ".trash/../Notes/Keep.md",
+        ".trash/x/../../Notes/Keep.md",
+        ".trash/./../Notes/Keep.md",
+    ] {
+        assert!(vault.delete_forever(path).is_err(), "{path}");
+        assert!(vault.restore_from_trash(path).is_err(), "{path}");
+        assert!(vault.trash_revision(path).is_err(), "{path}");
+    }
+    assert_eq!(
+        fs::read(root.path().join("Notes/Keep.md")).unwrap(),
+        b"keep\n"
+    );
+    assert!(root.path().join(".trash/Plan.md").is_file());
+}
+
+#[test]
+fn a_sidecar_cannot_send_a_restored_file_out_of_the_vault() {
+    // Without the usual leading dot, which is refused for its own reason.
+    let outside = tempfile::Builder::new().prefix("away").tempdir().unwrap();
+    let away = outside.path().join("away.md");
+    for original in [
+        away.to_str().unwrap().to_owned(),
+        "../away.md".to_owned(),
+        "Notes/../../away.md".to_owned(),
+    ] {
+        let (root, vault) = vault_with_trashed_note();
+        fs::create_dir_all(root.path().join(".trash-meta")).unwrap();
+        fs::write(
+            root.path().join(".trash-meta/Plan.md.json"),
+            serde_json::json!({ "original_path": original, "deleted_at_ms": 1 }).to_string(),
+        )
+        .unwrap();
+        let receipt = vault.restore_from_trash(".trash/Plan.md").unwrap();
+        assert_eq!(receipt.path, "Plan.md", "{original}");
+        assert!(root.path().join("Plan.md").is_file());
+        assert!(!away.exists());
+    }
+}

@@ -19,7 +19,7 @@ use cap_std::ambient_authority;
 use pkm_core::{
     Revision,
     trash::{
-        TrashEntry, TrashMeta, is_trash_path, original_path_for, restore_target_for,
+        TrashEntry, TrashMeta, is_trash_path, original_path_for, restore_target_for, stays_inside,
         trash_meta_path, trash_path_for,
     },
 };
@@ -220,7 +220,7 @@ impl Vault {
         if let Some(meta_path) = trash_meta_path(trash_path)
             && let Ok(Some(bytes)) = self.read_vault_file(&meta_path, 64 * 1024)
             && let Ok(meta) = serde_json::from_slice::<TrashMeta>(&bytes)
-            && !meta.original_path.is_empty()
+            && stays_inside(&meta.original_path)
             && !meta
                 .original_path
                 .split('/')

@@ -66,14 +66,25 @@ pub fn original_path_for(trash_path: &str) -> Option<String> {
     Some(unstrip_counter(rest))
 }
 
-/// Whether `path` is a file inside the trash folder.
+/// Whether `path` is a file inside the trash folder. `.trash/../Note.md`
+/// is not: it names a file outside, which a permanent delete would remove.
 pub fn is_trash_path(path: &str) -> bool {
     strip_trash_prefix(path).is_some_and(|rest| !rest.is_empty())
 }
 
+/// Whether every part of a relative path is a plain name, so that joining
+/// it to a folder stays inside that folder.
+pub fn stays_inside(path: &str) -> bool {
+    path.split('/')
+        .all(|part| !matches!(part, "" | "." | ".."))
+        && !path.contains('\0')
+        // Separators and drives of Windows; elsewhere they are part of a name.
+        && !(cfg!(windows) && path.contains(['\\', ':']))
+}
+
 fn strip_trash_prefix(path: &str) -> Option<&str> {
     let (first, rest) = path.split_once('/')?;
-    if crate::paths::path_key(first) == crate::paths::path_key(TRASH_FOLDER) {
+    if stays_inside(rest) && crate::paths::path_key(first) == crate::paths::path_key(TRASH_FOLDER) {
         Some(rest)
     } else {
         None
@@ -207,6 +218,26 @@ mod tests {
         );
         assert_eq!(trash_path_for("Note.md", &[]), ".trash/Note.md");
         assert_eq!(trash_path_for("A/B/C.canvas", &[]), ".trash/A/B/C.canvas");
+    }
+
+    #[test]
+    fn a_path_that_leaves_the_trash_is_not_in_it() {
+        assert!(is_trash_path(".trash/Research/Note.md"));
+        assert!(is_trash_path(".trash/a..b/..c.md"));
+        for path in [
+            ".trash",
+            ".trash/",
+            ".trash/../Notes/Plan.md",
+            ".trash/../../outside.md",
+            ".trash/a/../../Notes/Plan.md",
+            ".trash/./Note.md",
+            ".trash//etc/passwd",
+            ".trash/a/",
+        ] {
+            assert!(!is_trash_path(path), "{path}");
+            assert_eq!(original_path_for(path), None, "{path}");
+            assert_eq!(trash_meta_path(path), None, "{path}");
+        }
     }
 
     #[test]
