@@ -361,6 +361,7 @@ export const tauriHost: NoteHost = {
   }),
   attachmentVersions: (path) => invoke<LocalVersion[]>("attachment_versions", { path }),
   readAttachmentVersion: async (path, revision) => new Uint8Array(await invoke<ArrayBuffer>("read_attachment_version", { path, revision })),
+  mcpProgram: () => invoke<string | null>("mcp_program"),
   async clipboardPicture() {
     const bytes = new Uint8Array(await invoke<ArrayBuffer>("clipboard_picture"));
     return bytes.length ? bytes : null;
