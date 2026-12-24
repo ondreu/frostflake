@@ -115,6 +115,7 @@ impl Vault {
         let mut note_facts: Vec<NoteFact> = Vec::new();
         let mut file_facts: Vec<(String, u64, Option<i64>, Option<i64>)> = Vec::new();
         let mut visited: Vec<String> = Vec::new();
+        self.read_ahead()?;
         visit_files(
             &self.root,
             "",
@@ -212,6 +213,7 @@ impl Vault {
         let mut note_facts: Vec<NoteFact> = Vec::new();
         let mut file_facts: Vec<(String, u64, Option<i64>, Option<i64>)> = Vec::new();
         let mut visited: Vec<String> = Vec::new();
+        self.read_ahead()?;
         visit_files(
             &self.root,
             "",

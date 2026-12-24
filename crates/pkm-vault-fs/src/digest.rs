@@ -405,6 +405,7 @@ impl Vault {
         let filter = self.task_filter()?;
         let mut notes = Vec::new();
         let mut visited: Vec<String> = Vec::new();
+        self.read_ahead()?;
         visit_notes(
             &self.root,
             "",

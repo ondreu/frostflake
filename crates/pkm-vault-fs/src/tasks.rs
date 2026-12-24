@@ -102,6 +102,7 @@ impl Vault {
         let templates = self.templates_folder();
         let mut found: Vec<(String, TaskHit)> = Vec::new();
         let mut visited: Vec<String> = Vec::new();
+        self.read_ahead()?;
         visit_notes(
             &self.root,
             "",
@@ -236,6 +237,7 @@ impl Vault {
         let templates = self.templates_folder();
         let mut hits: Vec<QueryTaskHit> = Vec::new();
         let mut visited: Vec<String> = Vec::new();
+        self.read_ahead()?;
         visit_notes(
             &self.root,
             "",
