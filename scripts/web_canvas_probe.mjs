@@ -239,7 +239,7 @@ for (const phone of [false, true]) {
     // 3 px right of the Goals card's left edge (both start at x -480): it snaps back.
     await drag(page, from, { x: from.x + 3, y: from.y + 120 * scale }, {
       during: async () => {
-        guides = await page.locator(".canvas-guide").count();
+        guides = await page.locator(".canvas-guide:not([d=''])").count();
         await shot(page, "desktop-light-snap-guide");
       },
     });
@@ -247,7 +247,7 @@ for (const phone of [false, true]) {
     current = await until(page, BOARD, (text) => nodeIn(text, BLOCKED).y !== -60, "the move");
     const moved = nodeIn(current, BLOCKED);
     assert.equal(moved.x, -480, "snapped to the Goals card's left edge");
-    assert.equal(await page.locator(".canvas-guide").count(), 0, "guides go when the drag ends");
+    assert.equal(await page.locator(".canvas-guide:not([d=''])").count(), 0, "guides go when the drag ends");
     const [start, endBefore] = changed(original, current);
     const [lineStart, lineEnd] = lineOf(original, BLOCKED);
     assert.ok(start >= lineStart && endBefore <= lineEnd, "only the card's own line changed");
@@ -261,7 +261,7 @@ for (const phone of [false, true]) {
     let guides = -1;
     await drag(page, from, { x: from.x + 7 * scale, y: from.y + 13 * scale }, {
       before: () => page.keyboard.down("Alt"),
-      during: async () => { guides = await page.locator(".canvas-guide").count(); },
+      during: async () => { guides = await page.locator(".canvas-guide:not([d=''])").count(); },
     });
     await page.keyboard.up("Alt");
     assert.equal(guides, 0, "no guides with Alt");

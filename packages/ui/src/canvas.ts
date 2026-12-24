@@ -7,10 +7,17 @@ import type { CanvasChange } from "./host";
 
 export type Side = "top" | "right" | "bottom" | "left";
 
-type Box = { id: string; x: number; y: number; width: number; height: number; color?: string };
+type Box = {
+  id: string; x: number; y: number; width: number; height: number; color?: string;
+  /** The file holds fields for it that this view does not know. */
+  more?: true;
+};
+
+/** How large a text card's words are; a card that says nothing has the usual size. */
+export type TextSize = "large";
 
 export type CanvasNode =
-  | (Box & { type: "text"; text: string })
+  | (Box & { type: "text"; text: string; textSize?: TextSize })
   | (Box & { type: "file"; file: string; subpath?: string })
   | (Box & { type: "link"; url: string })
   | (Box & { type: "group"; label?: string; background?: string; backgroundStyle?: BackgroundStyle });
@@ -29,6 +36,8 @@ export type CanvasEdge = {
   toArrow: boolean;
   color?: string;
   label?: string;
+  /** The file holds fields for it that this view does not know. */
+  more?: true;
 };
 
 export type Canvas = {
@@ -45,6 +54,13 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 const side = (value: unknown) => (SIDES as unknown[]).includes(value) ? value as Side : undefined;
+
+const NODE_FIELDS = ["id", "type", "x", "y", "width", "height", "color"];
+/** What this view knows of a node of each kind, besides its box. */
+const FIELDS: Record<CanvasNode["type"], string[]> = {
+  text: ["text", "textSize"], file: ["file", "subpath"], link: ["url"], group: ["label", "background", "backgroundStyle"],
+};
+const EDGE_FIELDS = ["id", "fromNode", "toNode", "fromSide", "toSide", "fromEnd", "toEnd", "color", "label"];
 
 /**
  * Reads a canvas file. Throws an Error with a message in words when the
@@ -84,7 +100,7 @@ export function parseCanvas(source: string): Canvas {
     switch (raw.type) {
       case "text":
         if (text(raw.text) === undefined) problems.push(`The text card ${id} has no text; it is shown empty.`);
-        node = { ...box, type: "text", text: text(raw.text) ?? "" };
+        node = { ...box, type: "text", text: text(raw.text) ?? "", ...(raw.textSize === "large" ? { textSize: "large" } : {}) };
         break;
       case "file": {
         const file = text(raw.file);
@@ -108,6 +124,8 @@ export function parseCanvas(source: string): Canvas {
       }
     }
     if (!node) { problems.push(`The node ${id} is of a kind this view does not draw.`); continue; }
+    const known = [...NODE_FIELDS, ...FIELDS[node.type]];
+    if (Object.keys(raw).some((field) => !known.includes(field)) || (node.type === "text" && raw.textSize !== node.textSize)) node.more = true;
     ids.add(id);
     nodes.push(node);
   }
@@ -138,11 +156,26 @@ export function parseCanvas(source: string): Canvas {
     if (toSide) edge.toSide = toSide;
     if (color) edge.color = color;
     if (label) edge.label = label;
+    if (Object.keys(raw).some((field) => !EDGE_FIELDS.includes(field))) edge.more = true;
     edges.push(edge);
   }
   // In the file's order, which is its z-order (the last on top). The view
   // draws groups under cards on purpose, so cards inside a group stay usable.
   return { nodes, edges, problems };
+}
+
+/** `now` with every node and edge that is as it was in `before` taken from there, so what did not change is still the same object. */
+export function keepSame(before: Canvas | null, now: Canvas): Canvas {
+  if (!before) return now;
+  const kept = <T extends { id: string }>(old: T[], items: T[]) => {
+    const known = new Map(old.map((item) => [item.id, item]));
+    return items.map((item) => {
+      const was = known.get(item.id) as Record<string, unknown> | undefined;
+      const fields = Object.entries(item);
+      return was && Object.keys(was).length === fields.length && fields.every(([field, value]) => was[field] === value) ? was as unknown as T : item;
+    });
+  };
+  return { nodes: kept(before.nodes, now.nodes), edges: kept(before.edges, now.edges), problems: now.problems };
 }
 
 /** The preset colors "1" to "6", in the theme's own shades where it has them. */
@@ -328,6 +361,30 @@ export function edgeGeometry(from: Rect, to: Rect, fromSide?: Side, toSide?: Sid
   return drawCurve(edgeCurve(from, to, fromSide, toSide));
 }
 
+/** Half the width of an arrowhead and its line, and about how much room a letter of a label takes. */
+const HEAD = 12;
+const LETTER = { group: 12, edge: 8 };
+
+/** The box around all that a picture of a canvas shows: its cards, the whole way of its connections, and its labels. */
+export function pictureBounds({ nodes, edges }: Pick<Canvas, "nodes" | "edges">): Rect | null {
+  const parts: Rect[] = [...nodes];
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  for (const node of nodes) {
+    // A group's name stands above it.
+    if (node.type === "group" && node.label) parts.push({ x: node.x, y: node.y - 32, width: node.label.length * LETTER.group, height: 32 });
+  }
+  for (const edge of edges) {
+    const [from, to] = [byId.get(edge.fromNode), byId.get(edge.toNode)];
+    if (!from || !to) continue;
+    const curve = edgeCurve(from, to, edge.fromSide, edge.toSide);
+    for (let at = 0; at < curve.length; at += 2) parts.push({ x: curve[at] - HEAD, y: curve[at + 1] - HEAD, width: 2 * HEAD, height: 2 * HEAD });
+    if (!edge.label) continue;
+    const [{ middle }, width] = [drawCurve(curve), edge.label.length * LETTER.edge];
+    parts.push({ x: middle.x - width / 2, y: middle.y - HEAD, width, height: 2 * HEAD });
+  }
+  return bounds(parts);
+}
+
 /** Whether a path names a canvas. */
 export function isCanvas(path: string): boolean {
   return /\.canvas$/i.test(path);
@@ -457,6 +514,9 @@ export function curvePoint(curve: Curve, end: EdgeEnd, out: number): Point {
 /** An alignment line shown while dragging: vertical (`x`) or horizontal (`y`) at `at`, from `from` to `to`. */
 export type Guide = { axis: "x" | "y"; at: number; from: number; to: number };
 
+/** One of the equal gaps shown while dragging: along `axis` from `from` to `to`, drawn at `at` across it. */
+export type Gap = { axis: "x" | "y"; at: number; from: number; to: number };
+
 export type SnapOptions = {
   /** Off while Alt is held. */
   enabled: boolean;
@@ -464,6 +524,8 @@ export type SnapOptions = {
   threshold: number;
   /** The grid to fall back to when nothing aligns; 0 for none. */
   grid?: number;
+  /** The cards a moved box may stand at an equal distance from. */
+  spaced?: Rect[];
 };
 
 type Lines = { values: number[]; box: Rect }[];
@@ -508,27 +570,84 @@ function guidesFor(box: Rect, others: Rect[], axis: "x" | "y", mine: number[]): 
 
 const toGrid = (value: number, grid: number) => Math.round(value / grid) * grid;
 
+/** A box along one axis (`from` to `to`), and across it (`low` to `high`). */
+type Span = { from: number; to: number; low: number; high: number };
+const spanOf = (box: Rect, axis: "x" | "y"): Span => (axis === "x"
+  ? { from: box.x, to: box.x + box.width, low: box.y, high: box.y + box.height }
+  : { from: box.y, to: box.y + box.height, low: box.x, high: box.x + box.width });
+
+/** The nearest of `spans` before and after `own` that stand beside it, each with the next one beyond. */
+function neighbours(own: Span, spans: Span[], reach: number) {
+  const beside = (one: Span) => spans.filter((item) => item !== one && item.low < one.high && item.high > one.low);
+  const before = (one: Span, by = 0) => beside(one).filter((item) => item.to <= one.from + by)
+    .reduce<Span | undefined>((best, item) => (!best || item.to > best.to ? item : best), undefined);
+  const after = (one: Span, by = 0) => beside(one).filter((item) => item.from >= one.to - by)
+    .reduce<Span | undefined>((best, item) => (!best || item.from < best.from ? item : best), undefined);
+  const [left, right] = [before(own, reach), after(own, reach)];
+  return { left, right, beyondLeft: left && before(left), beyondRight: right && after(right) };
+}
+
+/**
+ * The smallest offset within the threshold that gives a box the same gap on
+ * both sides, or to one neighbour the gap that neighbour has to the next.
+ */
+function gapOffset(box: Rect, others: Rect[], axis: "x" | "y", threshold: number): number | null {
+  const own = spanOf(box, axis);
+  const { left, right, beyondLeft, beyondRight } = neighbours(own, others.map((other) => spanOf(other, axis)), threshold);
+  const size = own.to - own.from;
+  const starts: number[] = [];
+  if (left && right && right.from - left.to > size) starts.push((left.to + right.from - size) / 2);
+  if (left && beyondLeft && left.from > beyondLeft.to) starts.push(left.to + left.from - beyondLeft.to);
+  if (right && beyondRight && beyondRight.from > right.to) starts.push(right.from - (beyondRight.from - right.to) - size);
+  return starts.map((start) => start - own.from).filter((offset) => Math.abs(offset) <= threshold)
+    .reduce<number | null>((best, offset) => (best === null || Math.abs(offset) < Math.abs(best) ? offset : best), null);
+}
+
+/** The equal gaps around a box where it now stands. */
+function gapsAround(box: Rect, others: Rect[], axis: "x" | "y"): Gap[] {
+  const own = spanOf(box, axis);
+  const { left, right, beyondLeft, beyondRight } = neighbours(own, others.map((other) => spanOf(other, axis)), 0);
+  const gap = (one: Span | undefined, next: Span | undefined): (Gap & { size: number }) | null => (one && next && next.from > one.to
+    ? { axis, from: one.to, to: next.from, at: (Math.max(one.low, next.low) + Math.min(one.high, next.high)) / 2, size: next.from - one.to } : null);
+  const row = [gap(beyondLeft, left), gap(left, own), gap(own, right), gap(right, beyondRight)];
+  const shown = new Set<Gap & { size: number }>();
+  for (let index = 1; index < row.length; index += 1) {
+    const [one, next] = [row[index - 1], row[index]];
+    // Half a unit each way is what rounding to whole units leaves.
+    if (one && next && Math.abs(one.size - next.size) <= 1) { shown.add(one); shown.add(next); }
+  }
+  return [...shown].map(({ size: _, ...rest }) => rest);
+}
+
+/** The nearer of two offsets, the first when they are alike. */
+const nearer = (one: number | null, other: number | null) =>
+  one === null || (other !== null && Math.abs(other) < Math.abs(one) - 0.01) ? other : one;
+
 /**
  * Where a box being moved lands: its edges or centre snap to another box's
- * edges or centre within the threshold (with guides to show it), else its
- * top-left corner snaps to the grid. With snapping off, it stays where the
- * pointer put it.
+ * edges or centre within the threshold (with guides to show it), or it takes
+ * the same gap to the cards beside it as they have (`gaps`), whichever is
+ * nearer; else its top-left corner snaps to the grid. With snapping off, it
+ * stays where the pointer put it.
  */
-export function snapMove(box: Rect, others: Rect[], options: SnapOptions): { box: Rect; guides: Guide[] } {
-  if (!options.enabled) return { box, guides: [] };
+export function snapMove(box: Rect, others: Rect[], options: SnapOptions): { box: Rect; guides: Guide[]; gaps: Gap[] } {
+  if (!options.enabled) return { box, guides: [], gaps: [] };
   const own = (axis: "x" | "y", at: Rect) => linesOf([at], axis)[0].values;
-  const dx = bestOffset(own("x", box), linesOf(others, "x"), options.threshold);
-  const dy = bestOffset(own("y", box), linesOf(others, "y"), options.threshold);
+  const spaced = options.spaced ?? [];
   const grid = options.grid ?? 0;
-  const x = dx !== null ? box.x + dx : grid ? toGrid(box.x, grid) : box.x;
-  const y = dy !== null ? box.y + dy : grid ? toGrid(box.y, grid) : box.y;
-  const placed = { ...box, x, y };
+  let placed = box;
+  const lined = { x: false, y: false };
+  for (const axis of ["x", "y"] as const) {
+    const line = bestOffset(own(axis, box), linesOf(others, axis), options.threshold);
+    // Beside which cards it stands is known once it has its place across.
+    const offset = nearer(line, gapOffset(placed, spaced, axis, options.threshold));
+    lined[axis] = line !== null && offset === line;
+    placed = { ...placed, [axis]: offset !== null ? box[axis] + offset : grid ? toGrid(box[axis], grid) : box[axis] };
+  }
   return {
     box: placed,
-    guides: [
-      ...(dx !== null ? guidesFor(placed, others, "x", own("x", placed)) : []),
-      ...(dy !== null ? guidesFor(placed, others, "y", own("y", placed)) : []),
-    ],
+    guides: (["x", "y"] as const).flatMap((axis) => (lined[axis] ? guidesFor(placed, others, axis, own(axis, placed)) : [])),
+    gaps: (["x", "y"] as const).flatMap((axis) => gapsAround(placed, spaced, axis)),
   };
 }
 

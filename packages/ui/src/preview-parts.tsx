@@ -214,7 +214,7 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
   const size = imageSizeFromAlt(alt);
   const actions = useContext(EmbedActionsContext);
   if (embed) {
-    return <WebEmbed embed={embed} load={loadRemote} openUrl={(url) => void host.openUrl(url)} />;
+    return <WebEmbed embed={embed} host={host} load={loadRemote} openUrl={(url) => void host.openUrl(url)} />;
   }
   if (isRemoteSource(src)) {
     const url = safeWebUrl(src, location.origin)?.href;
@@ -572,9 +572,9 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     return <CsvFileEmbed host={host} path={found.path} canWrite={canWrite} open={open} />;
   }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "canvas") {
-    return <Suspense fallback={<span className="att-pending">{label}</span>}>
+    return <FramedEmbed host={host} path={found.path} open={open}><Suspense fallback={<span className="att-pending">{label}</span>}>
       <CanvasEmbed host={host} path={found.path} label={label} width={width} onOpen={() => open(found.path)} />
-    </Suspense>;
+    </Suspense></FramedEmbed>;
   }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "artifact") {
     return <FramedEmbed host={host} path={found.path} open={open}><ArtifactView host={host} path={found.path} selection={{ kind: "file" }} /></FramedEmbed>;
@@ -1090,7 +1090,7 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
       // markup, with no scripts, event handlers, styles or remote loads.
       const result = iframeEmbed(content, location.origin);
       if (result && "embed" in result) {
-        return <WebEmbed embed={result.embed} load={ctx.settings.loadRemote}
+        return <WebEmbed embed={result.embed} host={ctx.host} load={ctx.settings.loadRemote}
           openUrl={(url) => void ctx.host.openUrl(url)} />;
       }
       if (result && "refused" in result) {

@@ -123,6 +123,8 @@ export const tauriHost: NoteHost = {
     pickFolder: (title: string) => invoke<string | null>("pick_folder", { title }),
   } }),
   fetchPage: (url) => invoke<{ url: string; html: string }>("fetch_page", { url }),
+  pageCard: (url) => invoke<{ url: string; frames: boolean | null; html: string }>("page_card", { url }),
+  videoFrame: (src) => invoke<string | null>("video_frame", { src }),
   detectConventions: () => invoke<Conventions>("detect_conventions"),
   editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches }),
   async moveNote(path, revision, newPath) {

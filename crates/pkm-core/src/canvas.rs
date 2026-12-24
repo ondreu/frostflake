@@ -95,9 +95,30 @@ pub struct CardEdit {
     pub width: Option<f64>,
     pub height: Option<f64>,
     pub text: Option<String>,
+    /// `Some(Some(s))` sets the size of a text card's text; `Some(None)`
+    /// removes the `textSize` member, so the card has the usual size.
+    pub text_size: Option<Option<TextSize>>,
     /// `Some(Some(c))` sets the color (a preset or hex, as for [`NewNode`]);
     /// `Some(None)` removes the `color` member.
     pub color: Option<Option<String>>,
+}
+
+/// The size of a text card's text, kept in the member `textSize`. JSON Canvas
+/// has no such member: a card without it has the usual size, and other
+/// programs show every card so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum TextSize {
+    Large,
+}
+
+impl TextSize {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Large => "large",
+        }
+    }
 }
 
 /// A side of a node an edge attaches to.
@@ -153,8 +174,11 @@ pub enum EdgeTip {
 /// What a new node shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NodeKind {
-    /// A text card with Markdown text.
-    Text { text: String },
+    /// A text card with Markdown text, in the usual size or another.
+    Text {
+        text: String,
+        size: Option<TextSize>,
+    },
     /// A vault file, optionally at a heading or block (`subpath`, from `#`).
     File {
         file: String,
@@ -288,6 +312,10 @@ pub enum Change {
         /// New Markdown text of a text card.
         #[serde(default)]
         text: Option<String>,
+        /// "large" makes the text of a text card larger; `null` gives it
+        /// the usual size; a missing field leaves it.
+        #[serde(default, rename = "textSize", deserialize_with = "nullable")]
+        text_size: Option<Option<TextSize>>,
         /// A preset "1" to "6" or a hex color like "#FF0000" sets the
         /// color; `null` removes it; a missing field leaves it.
         #[serde(default, deserialize_with = "nullable")]
@@ -353,13 +381,14 @@ pub enum Change {
 }
 
 /// Reads a field that may be `null`: a JSON `null` is `Some(None)`, a
-/// string is `Some(Some(_))`, and a missing field (with `default`) is
+/// value is `Some(Some(_))`, and a missing field (with `default`) is
 /// `None`. Plain `Option` would read `null` as missing.
-fn nullable<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+fn nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: Deserializer<'de>,
+    T: Deserialize<'de>,
 {
-    Option::<String>::deserialize(deserializer).map(Some)
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 impl Change {
@@ -374,6 +403,7 @@ impl Change {
                 width,
                 height,
                 text,
+                text_size,
                 color,
             } => CanvasOp::Edit {
                 id,
@@ -383,6 +413,7 @@ impl Change {
                     width,
                     height,
                     text,
+                    text_size,
                     color,
                 },
             },
@@ -441,6 +472,9 @@ pub struct NodeSpec {
     /// The Markdown text of a text card (required for text).
     #[serde(default)]
     pub text: Option<String>,
+    /// "large" for larger text (text only); leave it out for the usual size.
+    #[serde(default, rename = "textSize")]
+    pub text_size: Option<TextSize>,
     /// The vault path of a file card (required for file).
     #[serde(default)]
     pub file: Option<String>,
@@ -464,13 +498,14 @@ impl NodeSpec {
     pub fn into_node(self) -> Result<NewNode, CanvasError> {
         let present = [
             ("text", self.text.is_some()),
+            ("textSize", self.text_size.is_some()),
             ("file", self.file.is_some()),
             ("subpath", self.subpath.is_some()),
             ("url", self.url.is_some()),
             ("label", self.label.is_some()),
         ];
         let allowed: &[&str] = match self.kind {
-            NodeType::Text => &["text"],
+            NodeType::Text => &["text", "textSize"],
             NodeType::File => &["file", "subpath"],
             NodeType::Link => &["url"],
             NodeType::Group => &["label"],
@@ -484,6 +519,7 @@ impl NodeSpec {
         let kind = match self.kind {
             NodeType::Text => NodeKind::Text {
                 text: self.text.ok_or(CanvasError::InvalidValue("text"))?,
+                size: self.text_size,
             },
             NodeType::File => NodeKind::File {
                 file: self.file.ok_or(CanvasError::InvalidValue("file"))?,
@@ -1015,6 +1051,15 @@ fn edit_pieces(
         changes.push(("text", json_string(text)));
     }
     let mut removes = Vec::new();
+    if let Some(size) = edit.text_size {
+        if node.string_field("type") != Some("text") {
+            return Err(CanvasError::NotATextCard(id.to_owned()));
+        }
+        match size {
+            Some(size) => changes.push(("textSize", json_string(size.name()))),
+            None => removes.push("textSize"),
+        }
+    }
     match &edit.color {
         Some(Some(color)) => {
             check_color(Some(color))?;
@@ -1212,9 +1257,12 @@ fn node_members(node: &NewNode) -> Result<Vec<(&'static str, String)>, CanvasErr
     check_color(node.color.as_ref())?;
     let mut members = vec![("id", json_string(&node.id))];
     match &node.kind {
-        NodeKind::Text { text } => {
+        NodeKind::Text { text, size } => {
             members.push(("type", json_string("text")));
             members.push(("text", json_string(text)));
+            if let Some(size) = size {
+                members.push(("textSize", json_string(size.name())));
+            }
         }
         NodeKind::File { file, subpath } => {
             if file.is_empty() {
@@ -1913,7 +1961,14 @@ mod tests {
     }
 
     fn text_node(id: &str, text: &str, bounds: [f64; 4]) -> NewNode {
-        node(id, NodeKind::Text { text: text.into() }, bounds)
+        node(
+            id,
+            NodeKind::Text {
+                text: text.into(),
+                size: None,
+            },
+            bounds,
+        )
     }
 
     fn add(node: NewNode) -> CanvasOp {
@@ -2278,6 +2333,56 @@ mod tests {
             CanvasError::InvalidValue("color")
         );
         assert!(plan_changes(&compact(&[N_A], &[]), &[set(Some(Some("#AABBCC")))]).is_ok());
+    }
+
+    #[test]
+    fn a_text_size_is_added_set_and_removed_and_every_other_byte_stays() {
+        let strange =
+            r#"{"id":"s","type":"sticker","x":0,"y":0,"width":9,"height":9,"pack":{"n":[1,2]}}"#;
+        let ops = |json: &str| {
+            serde_json::from_str::<ChangeRequest>(json)
+                .unwrap()
+                .into_ops()
+                .unwrap()
+        };
+        for layout in [compact, indented] {
+            let source = layout(&[N_A, strange], &[E_1]);
+            let large = after(
+                &source,
+                &ops(r#"{"ops":[{"op":"edit","id":"a","textSize":"large"}]}"#),
+            );
+            assert_eq!(
+                large,
+                layout(
+                    &[&with_member(N_A, r#""textSize":"large""#), strange],
+                    &[E_1]
+                )
+            );
+            // Another change of the card leaves the size alone, and `null` takes it out.
+            let same = ops(r#"{"ops":[{"op":"edit","id":"a","x":0}]}"#);
+            assert_eq!(plan_changes(&large, &same).unwrap(), None);
+            let usual = ops(r#"{"ops":[{"op":"edit","id":"a","textSize":null}]}"#);
+            assert_eq!(after(&large, &usual), source);
+        }
+        let added = after(
+            &compact(&[strange], &[]),
+            &ops(
+                r#"{"ops":[{"op":"add","node":{"id":"n","type":"text","text":"Hi","textSize":"large","x":0,"y":0,"width":10,"height":10}}]}"#,
+            ),
+        );
+        assert!(added.contains(strange), "{added}");
+        assert!(
+            added.contains(r#""text":"Hi","textSize":"large","x":0"#),
+            "{added}"
+        );
+        // Only text cards have it.
+        assert_eq!(
+            failure(
+                &compact(&[strange], &[]),
+                &ops(r#"{"ops":[{"op":"edit","id":"s","textSize":"large"}]}"#)
+            ),
+            CanvasError::NotATextCard("s".into())
+        );
     }
 
     #[test]
@@ -3153,17 +3258,26 @@ mod tests {
                 kind => kind,
             };
             match kind {
-                0 => CanvasOp::Edit {
-                    id: an_id(rng, &nodes, &fresh),
-                    edit: CardEdit {
-                        x: rng.chance(50).then(|| rng.coordinate()),
-                        y: rng.chance(50).then(|| rng.coordinate()),
-                        width: rng.chance(30).then(|| maybe_bad(rng, 40.0, 0.0)),
-                        height: rng.chance(30).then(|| maybe_bad(rng, 40.0, f64::NAN)),
-                        text: rng.chance(15).then(|| rng.pick(&TEXTS).to_string()),
-                        color: rng.chance(10).then(|| color_change(rng)),
-                    },
-                },
+                0 => {
+                    let id = an_id(rng, &nodes, &fresh);
+                    let holds = doc["nodes"].as_array().and_then(|nodes| {
+                        nodes.iter().find(|node| node["id"].as_str() == Some(&id))
+                    });
+                    let words = holds.is_some_and(|node| node["type"] == "text");
+                    CanvasOp::Edit {
+                        id,
+                        edit: CardEdit {
+                            x: rng.chance(50).then(|| rng.coordinate()),
+                            y: rng.chance(50).then(|| rng.coordinate()),
+                            width: rng.chance(30).then(|| maybe_bad(rng, 40.0, 0.0)),
+                            height: rng.chance(30).then(|| maybe_bad(rng, 40.0, f64::NAN)),
+                            text: rng.chance(15).then(|| rng.pick(&TEXTS).to_string()),
+                            text_size: (words && serial % 3 == 0)
+                                .then_some((serial % 2 == 0).then_some(TextSize::Large)),
+                            color: rng.chance(10).then(|| color_change(rng)),
+                        },
+                    }
+                }
                 1 => CanvasOp::Move {
                     ids: (0..1 + rng.below(3))
                         .map(|_| an_id(rng, &nodes, &fresh))
@@ -3182,6 +3296,7 @@ mod tests {
                     let kind = match rng.below(4) {
                         0 => NodeKind::Text {
                             text: rng.pick(&TEXTS).to_string(),
+                            size: (serial % 2 == 0).then_some(TextSize::Large),
                         },
                         1 => NodeKind::File {
                             file: if rng.chance(5) {
@@ -3317,7 +3432,9 @@ mod tests {
                             }
                         }
                     }
-                    if edit.text.is_some() && node.get("type") != Some(&json!("text")) {
+                    if (edit.text.is_some() || edit.text_size.is_some())
+                        && node.get("type") != Some(&json!("text"))
+                    {
                         return Err("not_a_text_card");
                     }
                     if let Some(Some(color)) = &edit.color {
@@ -3330,6 +3447,15 @@ mod tests {
                     }
                     if let Some(text) = &edit.text {
                         node.insert("text".into(), json!(text));
+                    }
+                    match edit.text_size {
+                        Some(Some(size)) => {
+                            node.insert("textSize".into(), json!(size.name()));
+                        }
+                        Some(None) => {
+                            node.remove("textSize");
+                        }
+                        None => {}
                     }
                     match &edit.color {
                         Some(Some(color)) => {
@@ -3452,9 +3578,12 @@ mod tests {
                     let mut object = Map::new();
                     object.insert("id".into(), json!(node.id));
                     match &node.kind {
-                        NodeKind::Text { text } => {
+                        NodeKind::Text { text, size } => {
                             object.insert("type".into(), json!("text"));
                             object.insert("text".into(), json!(text));
+                            if let Some(size) = size {
+                                object.insert("textSize".into(), json!(size.name()));
+                            }
                         }
                         NodeKind::File { file, subpath } => {
                             if file.is_empty()

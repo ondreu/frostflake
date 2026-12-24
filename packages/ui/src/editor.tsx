@@ -16,7 +16,7 @@ import { usePhoneLayer, type SheetItem } from "./phone-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
-import { fileKindOfBase } from "./file-bases.ts";
+import { chosenFileView, fileKindOfBase, keepFileView } from "./file-bases.ts";
 import { NewNoteDialog, NewObjectButton, NewObjectDialog, entryId } from "./new-object";
 import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
 import { initialNoteFolder, moveTargetPath, retargetTabs } from "./note-actions-model";
@@ -835,7 +835,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const { entries, index } = activeTab.history ?? { entries: [], index: 0 };
     const steps = entries.flatMap((entry, at) => (entry.path ?? `files:${entry.files}`) === path && at !== index ? [at - index] : []).sort((a, b) => Math.abs(a) - Math.abs(b));
     if (steps.length) return goHistory(steps[0]);
-    if (path.startsWith("files:")) { setBase({ base: null, view: 0, files: path.slice(6) as ListedKind }); return true; }
+    if (path.startsWith("files:")) { openFiles(path.slice(6) as ListedKind); return true; }
     const tab = workspace.tabs.find((each) => each.path === path && !each.workbook) ?? [GRAPH, TASKS, INBOX, DAILY, TRASH].find(({ id }) => id === path);
     if (tab) void restoreTab(tab);
     else void openPath(path);
@@ -865,6 +865,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       window.removeEventListener("mouseup", onMouse);
     };
   }, []);
+
+  /** The list of one kind of file, in the view that was last chosen there. */
+  function openFiles(files: ListedKind) {
+    setBase({ base: null, view: chosenFileView(files, localStorage), files });
+  }
+
+  /** A view chosen in a list the app makes is kept: no base holds it. */
+  function pickBaseView(target: BaseTarget) {
+    if (!target.base && target.files) keepFileView(target.files, target.view, localStorage);
+    setBase(target);
+  }
 
   function setBase(target: BaseTarget) {
     if (target.base) openFileTab(fileTab(target.base, "table", target.view));
@@ -1807,7 +1818,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       sidebar={(
         <>
-          <ExplorerPanel host={host} files={base?.files} onFiles={(files) => setBase({ base: null, view: 0, files })} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
+          <ExplorerPanel host={host} files={base?.files} onFiles={openFiles} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             canWrite={canWrite} newDrawing={(folder) => void newDrawingIn(folder)}
             objects={objects.available && !objects.error ? objects.types : null} notebook={notebook}
             onNewObject={canCreateObject ? (type) => { rememberObjectType(type); setCreating({ type, ask: true }); } : undefined}
@@ -2201,7 +2212,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }} />}
       {base && !overlay && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
-          onOpen={(next) => void openPath(next)} onTarget={setBase} onChanged={refreshFiles} files={filesOverview}
+          onOpen={(next) => void openPath(next)} onTarget={pickBaseView} onChanged={refreshFiles} files={filesOverview}
           object={overviewType && { type: overviewType, types: objects.types, onChanged: refreshFiles, onMoved: objectsMoved, editing: typePanelOn,
             elsewhere: overviewType.name === "Task" && tasks.tasks ? { open: () => { selectView(TASKS); void tasks.reload(); },
               label: t("objects.openTasks", "{count} open tasks in all notes", { count: openCount(tasks.tasks) }) } : undefined,

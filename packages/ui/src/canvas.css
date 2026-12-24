@@ -20,6 +20,10 @@
 }
 .canvas-frame:focus-visible { box-shadow: inset 0 0 0 2px var(--color-focus); }
 .canvas-frame[data-panning], .canvas-frame[data-panning] * { cursor: grabbing; }
+/* While a press on the board lasts, a page in a frame must not take the pointer from it. */
+.canvas-frame[data-pressed] iframe { pointer-events: none; }
+/* While the view moves, the plane moves as one picture; at rest everything on it is drawn sharp. */
+.canvas-frame[data-moving] .canvas-plane { will-change: transform; }
 .canvas-plane { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 
 /* Cards. */
@@ -27,7 +31,15 @@
   --card-line: var(--line-2, var(--line)); --sel: var(--color-accent, var(--color-accent-ink)); }
 .canvas-card { position: absolute; inset: 0; box-sizing: border-box; overflow: hidden; padding: 12px 16px;
   background: var(--panel); border: 1.5px solid var(--card-line); border-radius: 10px;
-  color: var(--ink); font-size: 15px; line-height: 1.5; box-shadow: var(--shadow); }
+  color: var(--ink); font-size: var(--card-text, 15px); line-height: 1.5; box-shadow: var(--shadow); contain: layout paint style; }
+/* A new text card has larger words (textSize in the file); one that says nothing has the usual ones. */
+.canvas-node.large { --card-text: 22px; }
+.canvas-node.large .canvas-card { line-height: 1.4; }
+.canvas-node.large .canvas-card:has(> .canvas-sole) { font-size: 15px; line-height: 1.5; }
+/* Measured by canvas-fit.ts: the card is as large as what is in it. */
+.canvas-node.fitting > .canvas-card { position: relative; inset: auto; contain: none; }
+.canvas-node.fitting .canvas-file-body { flex: none; overflow: visible; }
+.canvas-node.whole-words .canvas-md { overflow-wrap: normal; }
 .canvas-node.colored { --card-line: var(--card); }
 .canvas-node.colored .canvas-card { background: color-mix(in oklab, var(--card) 9%, var(--panel)); }
 .canvas-node.selected .canvas-card, .canvas-node.selected.group { box-shadow: 0 0 0 calc(2px * var(--inv, 1)) var(--sel); }
@@ -64,6 +76,9 @@
 .canvas-md img { max-width: 100%; height: auto; border-radius: 6px; }
 .canvas-md table { border-collapse: collapse; font-size: .92em; }
 .canvas-md th, .canvas-md td { border: 1px solid var(--line); padding: 2px 6px; text-align: left; }
+.canvas-md :is(th, td):empty::after { content: "\00a0"; }
+.canvas-md table.blank { max-width: 100%; }
+.canvas-md table.blank :is(th, td) { width: 6em; min-width: 2em; height: 28px; }
 .canvas-md hr { border: 0; border-top: 1px solid var(--line-2, var(--line)); margin: .8em 0; }
 .canvas-md .u-tag { color: var(--color-accent-ink); }
 
@@ -119,6 +134,18 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-link { margin: auto; padding: 12px 16px; color: var(--color-accent-ink); overflow-wrap: anywhere; text-align: center; }
 .canvas-web { height: 100%; display: flex; flex-direction: column; margin: 0; }
 .canvas-web .web-embed-frame { flex: 1; min-height: 0; }
+.canvas-web .web-embed-bar { flex: none; padding: 4px 4px 4px 16px; font-size: 13px; }
+.canvas-web .web-embed-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-web .web-embed-bar button, .canvas-page-tools button { min-height: 32px; padding: 4px 12px; border-radius: 8px; font-size: 13px; white-space: nowrap; }
+/* A page as a card: its picture takes what room its words leave. */
+.canvas-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.canvas-page-picture { flex: 1 1 0; min-height: 0; width: 100%; object-fit: cover; border-bottom: 1px solid var(--line); }
+.canvas-page:not(.pictured) { justify-content: center; }
+.canvas-page-words { flex: 0 1 auto; min-height: 1.5em; overflow: hidden; padding: 12px 16px 0; }
+.canvas-page-words b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 16px; font-weight: 650; line-height: 1.35; }
+.canvas-page-words p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 4px 0 0; color: var(--ink-2, var(--ink)); font-size: 13px; }
+.canvas-page-words small { display: block; margin-top: 4px; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-page-tools { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; }
 
 /* Groups: a tinted area with its label above the top-left corner. A group's
    dots and corners stay in its own layer, so they never cover a card. */
@@ -157,11 +184,12 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-text-editor { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; padding: 12px 16px;
   border: 0; border-radius: 9px; outline: none; line-height: 1.5; background: var(--panel); color: var(--ink); user-select: text; -webkit-user-select: text; }
 .canvas-node.colored .canvas-text-editor { background: color-mix(in oklab, var(--card) 9%, var(--panel)); }
-.canvas-card-editor { overflow: auto; font-family: inherit; font-size: 15px; cursor: text; touch-action: pan-x pan-y; }
-.canvas-card-editor .preview { padding: 0; font-size: 15px; color: var(--ink); }
+.canvas-card-editor { overflow: auto; font-family: inherit; font-size: var(--card-text, 15px); cursor: text; touch-action: pan-x pan-y; }
+.canvas-card-editor .preview { padding: 0; font-size: var(--card-text, 15px); color: var(--ink); }
 .canvas-card-editor .preview .block-controls.props-after-title { display: none; }
 /* Every block stands where .canvas-md draws it, so a card opens for writing without a jump. */
 .canvas-card-editor .preview .ProseMirror { line-height: 1.5; }
+.canvas-node.large .canvas-card-editor .preview .ProseMirror { line-height: 1.4; }
 .canvas-card-editor .preview .unit { margin: 0 0 .6em; line-height: inherit; }
 .canvas-card-editor .preview .unit.k-list_item:has(+ .unit.k-list_item) { margin-bottom: 0; }
 .canvas-card-editor .preview .unit.k-heading { margin: .4em 0 .35em; }
@@ -207,7 +235,8 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-grip.held { pointer-events: none; }
 .canvas-grip.held .canvas-grip-dot { fill: currentColor; }
 .canvas-edge-pending { fill: none; stroke: var(--color-accent, var(--color-accent-ink)); stroke-width: 2.5; stroke-dasharray: 6 5; }
-.canvas-guide { stroke: var(--color-accent, var(--color-accent-ink)); stroke-width: calc(1px * var(--inv, 1)); stroke-dasharray: 4 3; }
+.canvas-guide { fill: none; stroke: var(--color-accent, var(--color-accent-ink)); stroke-width: calc(1px * var(--inv, 1)); stroke-dasharray: 4 3; }
+.canvas-gap { fill: none; stroke: var(--hue-red, #E5484D); stroke-width: calc(1.5px * var(--inv, 1)); }
 .canvas-marquee { position: absolute; box-sizing: border-box; pointer-events: none;
   border: calc(1px * var(--inv, 1)) solid var(--color-accent, var(--color-accent-ink));
   background: color-mix(in oklab, var(--color-accent, var(--color-accent-ink)) 10%, transparent); }

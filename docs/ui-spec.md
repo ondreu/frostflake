@@ -532,7 +532,20 @@ know are kept.
 - **Menu and clipboard.** The right button or a long press opens the canvas's
   own menu, for the board or for a card. Ctrl+C, X and V take cards with their
   connections, a group with what stands in it; other text becomes a card, and
-  an address a link card.
+  an address a link card. The middle button never pastes (Linux). A card with
+  fields of another program is copied, never cut.
+- **Arranging.** A dragged card stops at the edges and centres of others and at
+  gaps equal to theirs; the lines show what it stopped at. A double click (two
+  taps) on a corner, or "Fit to content" in the menu, fits a card to its
+  words, picture or video and a group to its cards; the corner across stays.
+- **Text size.** New text cards have larger text (22 px at 100%), kept in the
+  file as `"textSize": "large"`; other apps ignore the field. Cards without it
+  look as they always did. The menu changes it.
+- **Web pages.** A link is a card: title, a sentence, address and picture as far
+  as the app can read them, "Open in browser" and, unless the site refuses,
+  "Show the page here", remembered for the site on this device. YouTube, X and
+  addresses made for embedding are shown at once. Never a blank frame by
+  itself (`docs/web-embeds.md`).
 - **Order.** Cards lie over groups and a smaller group over a larger one, so
   everything can be selected and connected.
 
@@ -552,8 +565,11 @@ know are kept.
   and its name, and other apps show it as code. Contents take the pointer only
   while their card is the one selected, so the board still pans and zooms over
   them. Contents load when their card comes near the frame at a readable size.
-- **In a note.** `![[Name.canvas]]` shows the canvas as a picture; a press
-  opens it.
+- **In a note.** `![[Name.canvas]]` shows the whole canvas, arrows included, as
+  a picture on the note itself, with no background or border; a press opens it.
+  Its menu makes it a link, a card or an embed, as for a drawing.
+- **While the view moves** only the plane moves; at rest it stands on whole
+  pixels so that words and lines are sharp.
 
 ### Diagrams and drawings
 
@@ -585,7 +601,8 @@ In an object notebook (user, December 22):
   only its dates and links to files starts as cards (user, December 23).
 - **Kinds of files** (user, December 23): tables, drawings, canvases, artifacts,
   views and files open a list of the same kind, as cards with a picture or as a
-  table. Opening one writes nothing. Changes to it last for the session until
+  table. Canvases and drawings start as a gallery of their pictures (user,
+  December 24); the view chosen in a list is where it opens next time. Opening one writes nothing. Changes to it last for the session until
   **Keep them** saves the list as a base in `Views/`.
 - **All notes at once** (user, December 23): a column's menu has "Rename in all
   notes…" and "Change kind in all notes…". Both show what will change first and

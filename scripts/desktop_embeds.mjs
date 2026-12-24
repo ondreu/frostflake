@@ -3,7 +3,9 @@
 // WebKitWebDriver on Linux: a raw iframe in a note renders as a sandboxed
 // frame with the expected src and sandbox, and the frame's script cannot
 // reach the app (no Tauri globals, no parent access, IPC refused). A canvas
-// link card shows an inert frame. With remote content off ("loadRemote":
+// link card is a card with the page's own title until the page is asked for;
+// then it shows an inert frame. A YouTube card plays from the page the app
+// serves to itself, because YouTube refuses the window's own address. With remote content off ("loadRemote":
 // false in localStorage) the note shows a Load placeholder and no request is
 // made. A synthetic server on 127.0.0.1 serves the frame pages and counts
 // every request by path. Everything is synthetic and generated here.
@@ -124,6 +126,8 @@ try {
   await writeFile(join(vault, "Board.canvas"), `${JSON.stringify({
     nodes: [
       { id: "l1", type: "link", url: `${origin}/page.html`, x: 0, y: 0, width: 400, height: 300 },
+      // No video has this name; only the address of its frame is checked.
+      { id: "y1", type: "link", url: "https://youtu.be/AAAAAAAAAAA?t=5", x: 0, y: 340, width: 400, height: 260 },
       { id: "t1", type: "text", text: "Synthetic note", x: 450, y: 0, width: 200, height: 100 },
     ],
     edges: [],
@@ -242,10 +246,20 @@ try {
       ?.textContent.includes('Guest globals isolated');
   `);
 
-  // 3. The canvas link card shows an inert frame of the linked page.
+  // 3. The canvas link card shows an inert frame of the linked page, once that is asked for.
   await window.open("Board.canvas");
+  await window.until(`return [...document.querySelectorAll('.canvas-node[data-id="l1"] .canvas-page button')].some((button) => button.textContent === "Show the page here")`);
+  assert.equal(await window.run(`return document.querySelector('.canvas-node[data-id="l1"] iframe') === null`), true, "no frame that could be blank");
+  // The app reads only public addresses, so a page of this device keeps its address for a title.
+  assert.match(await window.run(`return document.querySelector('.canvas-node[data-id="l1"] .canvas-page').textContent`), /127\.0\.0\.1:\d+\/page\.html/);
+  const player = await window.until(`return document.querySelector('.canvas-node[data-id="y1"] iframe')?.getAttribute('src')`);
+  assert.match(player, /^http:\/\/127\.0\.0\.1:\d+\/youtube\/AAAAAAAAAAA\?start=5$/, "the player's own page");
+  const held = await (await fetch(player)).text();
+  assert.match(held, /src="https:\/\/www\.youtube-nocookie\.com\/embed\/AAAAAAAAAAA\?/, "it holds that one video");
+  assert.equal((await fetch(new URL("/", player))).status, 404, "and nothing else is served");
+  await window.run(`[...document.querySelectorAll('.canvas-node[data-id="l1"] .canvas-page button')].find((button) => button.textContent === "Show the page here").click()`);
   const card = await window.until(`
-    const frame = document.querySelector('figure.canvas-web iframe.web-embed-frame');
+    const frame = document.querySelector('.canvas-node[data-id="l1"] figure.canvas-web iframe.web-embed-frame');
     return frame ? { src: frame.getAttribute('src'), className: frame.className } : null;
   `);
   assert.equal(card.src, `${origin}/page.html`, "canvas card src");

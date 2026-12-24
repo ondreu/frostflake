@@ -73,6 +73,8 @@ export type Settings = {
   canvasWheel: "scroll" | "zoom";
   /** Load images and web embeds from the internet when a note or canvas is shown. */
   loadRemote: boolean;
+  /** Sites (host names) whose pages stand in a frame on canvas cards, because the user asked for it. */
+  framedSites: string[];
   /** Show the Inbox view and its sidebar row. */
   inboxEnabled: boolean;
   /** What processing a capture does: flag it, replace its source, or move it. */
@@ -107,6 +109,7 @@ export const DEFAULT_SETTINGS: Settings = {
   noteFont: "sans", lineSpacing: "normal", blockSpacing: "normal", caretBlink: "soft", caretMotion: "smooth", spellcheck: true, reduceMotion: false,
   canvasWheel: "scroll",
   loadRemote: true,
+  framedSites: [],
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
   inboxFolder: DEFAULT_INBOX_SETTINGS.folder,
