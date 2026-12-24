@@ -420,6 +420,8 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
   text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--color-accent-ink) 35%, transparent); text-underline-offset: 3px;
 }
 .wikilink:hover:not(:disabled) { filter: none; text-decoration-color: var(--color-accent-ink); }
+/* The icon of a linked object, sized and set by the words beside it. */
+svg.icon.link-icon.link-icon { display: inline-block; width: .95em; height: .95em; margin-inline-end: .22em; vertical-align: -.12em; }
 .wikilink:focus-visible { border-radius: 3px; }
 .link-local { color: var(--accent-ink); }
 .unit hr { border: none; border-top: 1px solid var(--line-2); margin: var(--space-4) 0; }
@@ -804,10 +806,12 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 }
 .ctx .ctx-backlink-head { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
 .ctx .ctx-backlink-title {
-  display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0;
+  display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 0;
   border: 0; background: none; color: var(--color-accent-ink); font: inherit; font-weight: 600;
   text-align: start; cursor: pointer;
 }
+.ctx .ctx-backlink-title .icon { flex: none; width: 14px; height: 14px; }
+.ctx .ctx-backlink-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctx .ctx-backlink-title:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ctx .ctx-backlink-head small { margin-inline-start: auto; color: var(--color-text-muted); font-size: var(--type-meta); }
 .ctx .ctx-snippet { margin: 0; color: var(--color-text-secondary); font-size: var(--type-meta); line-height: 1.55; }

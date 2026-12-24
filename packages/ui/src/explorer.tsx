@@ -1,3 +1,4 @@
+import { FileIcon } from "./file-icon";
 import { unansweredDraftKey } from "./draft-store";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import "./explorer-conventional.css";
@@ -783,7 +784,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
                 if (event.ctrlKey && openBeside) openBeside(entry.path);
                 else open(entry.path);
               }}>
-              <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table"
+              <FileIcon path={entry.path} name={entry.kind === "base" || entry.kind === "sheet" ? "table"
                 : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing"
                   : isArtifactPath(entry.name) ? "artifact" : /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(entry.name) ? "image" : "file"} />
               <span>{entry.kind === "drawing" ? drawingName(entry.name) : entry.name.replace(/\.artifact\.html$|\.(md|base|csv|canvas)$/i, "")}</span>
@@ -956,7 +957,7 @@ export function TagExplorer({ host, refresh, open, onTree }: {
       {!!notes?.length && <ul className="tree">
         {notes.map((hit) => <li key={hit.path}>
           <button type="button" className="row tree-row" data-tag-note={hit.path} data-note-path={hit.path} onClick={() => open(hit.path)}>
-            <Icon name="file" /><span>{hit.title}</span><small>{hit.path}</small>
+            <FileIcon path={hit.path} /><span>{hit.title}</span><small>{hit.path}</small>
           </button>
         </li>)}
       </ul>}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
 import { test } from "node:test";
-import { blurCell, canRedo, canUndo, cellMeans, editedName, editIn, isEditedName, newTarget, originalPlaces, quoteMarkdown, rectBetween, redo, shown, stepsOf, stepTo, undo, withEdit, withoutHidden, type Edit, type Mark } from "../src/annotate-model.ts";
+import { blurCell, canRedo, canUndo, cellMeans, editedName, editIn, isEditedName, newTarget, originalPlaces, quoteMarkdown, rectBetween, redo, shown, stepsOf, stepTo, undo, withEdit, withoutHidden, writableType, type Edit, type Mark } from "../src/annotate-model.ts";
 
 const edit: Edit = {
   original: "Pictures/žluť 1.jpg", hash: "0123456789abcdef", width: 4000, height: 3000, crop: { x: 10, y: 10, width: 500, height: 400 },
@@ -97,6 +97,8 @@ test("a blurred cell is as tall as a line of the covered text, and is one rounde
 test("the edited file's name, and which names are edited ones", () => {
   assert.equal(editedName("photo.jpeg", "image/jpeg"), "photo (edited).jpg");
   assert.equal(editedName("photo (edited) 2.png", "image/png"), "photo (edited).png");
+  assert.equal(editedName("a.webp", "image/webp"), "a (edited).webp");
+  assert.equal(isEditedName("a (edited).webp"), true);
   assert.equal(editedName("no ending", "image/png"), "no ending (edited).png");
   assert.equal(isEditedName("photo (edited) 2.png"), true);
   assert.equal(isEditedName("photo edited.png"), false);
@@ -112,4 +114,29 @@ test("the embed keeps its folder and its way of writing", () => {
 test("a quote names its page and stays plain text in the note", () => {
   assert.equal(quoteMarkdown("First *line*\n  # not a heading\n1. no list\n", "Docs/Manual [v2].pdf", 3),
     "> First \\*line\\*\n> \\# not a heading\n> 1\\. no list\n>\n> — [[Docs/Manual [v2].pdf#page=3|Manual  v2, page 3]]\n");
+});
+
+const riff = (name: string, body: number[]) => [...Buffer.from(name), body.length, 0, 0, 0, ...body, ...(body.length % 2 ? [0] : [])];
+const webp = (...chunks: number[][]) => { const all = chunks.flat(); return Uint8Array.from([...Buffer.from("RIFF"), all.length + 4, 0, 0, 0, ...Buffer.from("WEBP"), ...all]); };
+
+test("a WebP carries its marks in a chunk of its own, and stays a whole file", () => {
+  // 100 by 50 pixels, lossy.
+  const plain = webp(riff("VP8 ", [0, 0, 0, 0x9d, 1, 0x2a, 100, 0, 50, 0, 7]));
+  const marked = withEdit(plain, edit);
+  assert.deepEqual(editIn(marked), edit);
+  assert.equal(editIn(plain), null);
+  assert.equal(new DataView(marked.buffer).getUint32(4, true), marked.length - 8);
+  assert.equal(Buffer.from(marked.subarray(12, 16)).toString(), "VP8X");
+  assert.deepEqual([...marked.subarray(24, 30)], [99, 0, 0, 49, 0, 0]);
+  assert.equal(writableType(marked), "image/webp");
+});
+
+test("only a still picture in a format that can be written takes marks into itself", () => {
+  assert.equal(writableType(webp(riff("VP8X", Array(10).fill(0)), riff("ANIM", [0, 0]))), null);
+  assert.equal(writableType(new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0])), "image/jpeg");
+  assert.equal(writableType(new TextEncoder().encode("GIF89a")), null);
+  assert.equal(writableType(new TextEncoder().encode("<svg/>")), null);
+  const png = (...names: string[]) => Uint8Array.from([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10, ...names.flatMap((name) => [0, 0, 0, 0, ...Buffer.from(name), 0, 0, 0, 0])]);
+  assert.equal(writableType(png("IHDR", "IDAT")), "image/png");
+  assert.equal(writableType(png("IHDR", "acTL", "IDAT")), null);
 });

@@ -1,3 +1,4 @@
+import { FileIcon } from "./file-icon";
 import { useNotebook } from "./notebook-kind";
 import { Fragment, lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { contextLinks, type ContextLink, type ContextLinks } from "./context-links";
@@ -45,7 +46,7 @@ function Row({ link, onOpen }: { link: ContextLink; onOpen: (path: string) => vo
   }
   return (
     <button type="button" className="ctx-row" data-note-path={link.path} onClick={() => onOpen(link.path)} title={link.path}>
-      <Icon name="file" /><span className="ctx-row-name">{link.name}</span>
+      <FileIcon path={link.path} /><span className="ctx-row-name">{link.name}</span>
       {link.folder && <span className="ctx-row-meta">{link.folder}</span>}
     </button>
   );
@@ -56,7 +57,7 @@ function Backlink({ link, onOpen }: { link: ContextLink; onOpen: (path: string) 
   if (link.missing) return <Row link={link} onOpen={onOpen} />;
   return <article className="ctx-backlink">
     <div className="ctx-backlink-head">
-      <button type="button" className="ctx-backlink-title" data-note-path={link.path} onClick={() => onOpen(link.path)} title={link.path}>{link.name}</button>
+      <button type="button" className="ctx-backlink-title" data-note-path={link.path} onClick={() => onOpen(link.path)} title={link.path}><FileIcon path={link.path} /><span>{link.name}</span></button>
       {link.folder && <small>{link.folder}</small>}
     </div>
     {link.contexts.slice(0, 2).map((context, index) => <Snippet key={index} context={context} />)}
@@ -270,7 +271,7 @@ export function NoteSections({ host, path, revision, refresh, onOpen, properties
             const score = Math.max(0, Math.min(1, row.score));
             return (
               <button key={row.path} type="button" className="ctx-row ctx-similar" data-note-path={row.path} onClick={() => onOpen(row.path)} title={row.path}>
-                <Icon name="file" /><span className="ctx-row-name">{name}</span>
+                <FileIcon path={row.path} /><span className="ctx-row-name">{name}</span>
                 {folder && <span className="ctx-row-meta">{folder}</span>}
                 <span className="ctx-score">{Math.round(score * 100)}%</span>
                 <span className="ctx-score-bar" aria-hidden="true"><i style={{ width: `${score * 100}%` }} /></span>

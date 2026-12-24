@@ -1,3 +1,5 @@
+import { typeColor } from "./type-color.ts";
+import { FileIcon, KnownObjects, useKnownObjects } from "./file-icon";
 import { appMenu } from "./menu-targets";
 import { movesAsNote } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
@@ -37,7 +39,7 @@ import { isRemoteSource } from "./attachment-paths";
 import { FileOpening, hasFilePage, type FileRequest, type FileTools } from "./file-opening";
 import { FilePage, UnsavedMarks } from "./file-tab";
 import { askWith, fileMoved, findFile, forgetFiles, isUnsaved, keepFiles, lookAtFiles, mayLeave, openFile, unsavedFiles, watchFiles, type OpenFile } from "./open-files";
-import { pageOf } from "./embed-edit";
+import { placeIn, type AnnotationPlace } from "./pdf-annotations";
 import { ArtifactRuntimeContext, clearArtifactSession } from "./artifact-view";
 import type { GridHandle } from "./markdown-grid";
 import type { WorkbookLocation } from "./workbook-view";
@@ -182,8 +184,8 @@ function fileObjectTarget(source: string): string | null {
   return link ? link[1].trim() : null;
 }
 
-/** The page a link to a PDF names (`[[file.pdf#page=3]]`); a link followed again goes there again. */
-const pdfPlace = (at?: Anchor): PdfPlace | undefined => at?.heading && /^page=\d+/i.test(at.heading) ? { page: pageOf(`#${at.heading}`) } : undefined;
+/** The page or annotation a link to a PDF names (`[[file.pdf#page=3]]`); a link followed again goes there again. */
+const pdfPlace = (at?: Anchor): AnnotationPlace | undefined => placeIn(at?.heading);
 
 const isSound = (kind: FileKind): kind is Extract<FileKind, { kind: "media" }> => kind.kind === "media" && kind.mime.startsWith("audio/");
 
@@ -481,6 +483,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const notebook = useNotebookKind(host, filesVersion);
   const objectShell = notebook === "objects";
   /** The switcher names an object's type in an object notebook (and leaves templates out). */
+  const known = useKnownObjects(host, objectShell ? objects.types : null, filesVersion);
   const switcherType = objectShell ? (path: string) => objectTypeLabel(path, objects.types, t) : undefined;
   /** Change type… for the open note (object notebooks). */
   const [changingType, setChangingType] = useState(false);
@@ -1128,7 +1131,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       return;
     }
     // A tab of the file itself stays that.
-    if (objectShell && host.findFileWrapper && !asked && !restoring && index === undefined) {
+    // An annotation is shown in the PDF itself.
+    if (objectShell && host.findFileWrapper && !pdfPlace(at)?.annotation && !asked && !restoring && index === undefined) {
       // A File object opens as its wrapper: the file above, the notes about it below.
       const wrapper = await host.findFileWrapper(nextPath).catch(() => null);
       if (wrapper && id === request.current) {
@@ -1140,7 +1144,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     try {
       const kind = await kindOfFile(nextPath);
       if (id !== request.current) return;
-      if (kind.kind === "image" || kind.kind === "pdf") arrange(nextPath, kind, asked ?? { path: nextPath, page: pdfPlace(at)?.page, spot: findFile(nextPath)?.state.spot, pictures: findFile(nextPath)?.state.pictures });
+      if (kind.kind === "image" || kind.kind === "pdf") arrange(nextPath, kind, asked ?? { path: nextPath, ...pdfPlace(at), spot: findFile(nextPath)?.state.spot, pictures: findFile(nextPath)?.state.pictures });
       setAttachment({ path: nextPath, kind });
       if (!isRemoteSource(nextPath)) setRecent((paths) => [nextPath, ...paths.filter((path) => path !== nextPath)].slice(0, RECENT));
       setStatus("");
@@ -1155,8 +1159,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** From a note, a drawing opens in a tab of its own beside the note's; a phone has one page and its Back. */
   function openFromNote(next: string, at?: Anchor) {
     // Pictures and PDFs too; in an object notebook a link leads to the File object about it.
-    const [path, anchor] = next.split(/#(?=page=)/i);
-    if (!objectShell && hasFilePage(path)) { void showFile({ path, page: (pdfPlace(at) ?? pdfPlace(anchor ? { heading: anchor } : undefined))?.page }); return; }
+    const [path, anchor] = next.split(/#(?=(?:page|annotation)=)/i);
+    const place = pdfPlace(at) ?? placeIn(anchor);
+    if ((!objectShell || place?.annotation) && hasFilePage(path)) { void showFile({ path, ...place }); return; }
     if (mobile || !isDrawingPath(next)) { void openPath(next, at); return; }
     const target = fileTab(next, "drawing");
     const from = activeTab.path ? { ...activeTab, history: undefined } : undefined;
@@ -1166,11 +1171,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   const kindOfFile = async (path: string): Promise<FileKind> => isRemoteSource(path) ? { kind: "image", mime: "image/*" } : host.fileKind(path);
   /** What the tab of a file is to show. Unsaved marks keep the place they were begun for. */
-  function arrange(path: string, kind: FileKind, { annotate, page, spot, pictures }: FileRequest): OpenFile {
+  function arrange(path: string, kind: FileKind, { annotate, page, annotation, spot, pictures }: FileRequest): OpenFile {
     const file = openFile(path);
     file.kind = kind;
     const { annotating, unsaved, go } = file.state;
-    file.set({ annotating: annotate || annotating, go: page ? { page } : go, ...(unsaved && file.state.spot ? {} : { spot: spot ?? null, pictures: pictures ?? [] }) });
+    file.set({ annotating: annotate || annotating, go: page ? { page, annotation } : go, ...(unsaved && file.state.spot ? {} : { spot: spot ?? null, pictures: pictures ?? [] }) });
     return file;
   }
   /** Opens a picture or a PDF in its own tab, the one it has already or one beside; a phone has one page and its Back. */
@@ -1203,7 +1208,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Its marks are in a new file now, and its tab goes on with that one. */
   function goOn(file: OpenFile, path: string) {
     const from = file.state.path;
-    const kind: FileKind = file.kind?.kind === "image" ? { kind: "image", mime: /\.png$/i.test(path) ? "image/png" : "image/jpeg" } : file.kind!;
+    const kind: FileKind = file.kind?.kind === "image" ? { kind: "image", mime: /\.png$/i.test(path) ? "image/png" : /\.webp$/i.test(path) ? "image/webp" : "image/jpeg" } : file.kind!;
     file.kind = kind;
     file.set({ path });
     setAttachment((current) => current?.path === from ? { path, kind } : current);
@@ -1218,6 +1223,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     instead: (file, asked) => void files.current.showInstead(file, asked),
     goOn: (file, path) => files.current.goOn(file, path),
     noteSaved: (saved) => files.current.acceptNote(saved),
+    say: setStatus,
     filesChanged: refreshFiles,
     // Once the layer over the page is gone, or Back would only close that.
     leave: (file) => void mayLeave([file]).then((leave) => { if (leave) window.setTimeout(() => window.history.back(), 60); }),
@@ -1629,11 +1635,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** What the phone's add button can create. */
   const phoneItems = (): SheetItem[] => !canWrite ? [] : objectShell
     ? objectEntries().map((entry) => ({ id: entryId(entry), label: entry.label, detail: entry.hint,
-      icon: iconFor(entry.icon), disabled: busy, onSelect: () => newEntry(entry) }))
+      icon: iconFor(entry.icon), iconColor: entry.color, disabled: busy, onSelect: () => newEntry(entry) }))
     : [
       ...(canCreateNote ? [{ id: "note", label: t("note.new", "New note"), icon: "file" as const, disabled: busy, onSelect: () => setCreatingNote(true) }] : []),
       ...(host.addTask ? [{ id: "task", label: t("tasks.new", "New task"), icon: "tasks" as const, disabled: busy, onSelect: () => openTaskDialog() }] : []),
-      ...(canCreateObject ? objects.types.map((type) => ({ id: `type:${type.name}`, label: type.name, icon: iconFor(type.icon), disabled: busy,
+      ...(canCreateObject ? objects.types.map((type) => ({ id: `type:${type.name}`, label: type.name, icon: iconFor(type.icon), iconColor: typeColor(type), disabled: busy,
         onSelect: () => setCreating({ type: type.name }) })) : []),
       ...fileEntries().map((entry) => ({ id: entryId(entry), label: entry.label, icon: iconFor(entry.icon), disabled: busy, onSelect: () => newEntry(entry) })),
     ];
@@ -1752,7 +1758,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
     <NotebookKindContext.Provider value={notebook}>
     <TaskStoreContext.Provider value={taskStore}>
-    <FileOpening.Provider value={showFileNow}>
+    <KnownObjects.Provider value={known}><FileOpening.Provider value={showFileNow}>
     <Shell
       explorerLabel={objectShell ? t("objects.title", "Objects") : undefined}
       mobileDock={phoneDock}
@@ -1893,7 +1899,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 <button key={recentPath} type="button" className="row" title={recentPath} data-open-path={recentPath}
                   aria-current={recentPath === (shownAttachment?.path ?? note?.path)} disabled={busy}
                   onClick={(event) => chooseFile(recentPath, event.ctrlKey)}>
-                  <Icon name={isArtifactPath(recentPath) ? "artifact" : "file"} /><span>{noteName(recentPath)}</span>
+                  <FileIcon path={recentPath} name={isArtifactPath(recentPath) ? "artifact" : "file"} /><span>{noteName(recentPath)}</span>
                 </button>
               ))}
             </SideSection>
@@ -2414,7 +2420,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
     </Shell>
-    </FileOpening.Provider>
+    </FileOpening.Provider></KnownObjects.Provider>
     </TaskStoreContext.Provider>
     </NotebookKindContext.Provider>
     </ArtifactRuntimeContext.Provider>

@@ -1,5 +1,6 @@
 import type { NoteHost } from "./host";
 import type { FileKind } from "./host.ts";
+import type { AnnotationPlace } from "./pdf-annotations.ts";
 
 // The pictures and PDFs open in tabs, and the marks on them that no file has
 // yet. They are kept here, not in the page that draws them: a page goes when
@@ -40,8 +41,8 @@ export type FileState = {
   spot: Spot | null;
   /** The pictures of that note, for the way to the next one. */
   pictures: NotePicture[];
-  /** A page of a PDF to go to; a new object goes there again. */
-  go: { page: number } | null;
+  /** A page of a PDF to go to, or an annotation on it; a new object goes there again. */
+  go: AnnotationPlace | null;
 };
 
 /** The place on the page at the middle of the top edge of the window: it stays there when the window changes. */

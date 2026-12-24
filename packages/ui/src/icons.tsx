@@ -122,9 +122,9 @@ export function iconFor(token: string): IconName {
   return (ICON_NAMES as string[]).includes(token) ? (token as IconName) : "file";
 }
 
-export function Icon({ name, className }: { name: IconName; className?: string }) {
+export function Icon({ name, className, color }: { name: IconName; className?: string; /** The colour of a type of object. */ color?: string }) {
   return (
-    <svg className={className ? `icon ${className}` : "icon"} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <svg className={className ? `icon ${className}` : "icon"} data-type-color={color} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
       <path d={paths[name]} />
     </svg>
   );

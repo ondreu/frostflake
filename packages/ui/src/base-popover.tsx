@@ -79,13 +79,13 @@ export function Popover({ label, anchor, sheet, wide = false, asks = false, titl
 }
 
 /** One row of a menu. */
-export function MenuItem({ icon, label, detail, danger, pressed, disabled, onClick }: {
-  icon?: IconName; label: ReactNode; detail?: ReactNode; danger?: boolean; pressed?: boolean; disabled?: boolean;
+export function MenuItem({ icon, iconColor, label, detail, danger, pressed, disabled, onClick }: {
+  icon?: IconName; iconColor?: string; label: ReactNode; detail?: ReactNode; danger?: boolean; pressed?: boolean; disabled?: boolean;
   onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
     <button type="button" className={`bv-item${danger ? " bv-danger" : ""}`} aria-pressed={pressed} disabled={disabled} onClick={onClick}>
-      {icon && <Icon name={icon} />}<span className="bv-item-label">{label}</span>
+      {icon && <Icon name={icon} color={iconColor} />}<span className="bv-item-label">{label}</span>
       {detail !== undefined && <span className="bv-item-detail">{detail}</span>}
       {pressed && <Icon name="check" className="bv-item-check" />}
     </button>
