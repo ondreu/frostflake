@@ -1,6 +1,6 @@
 //! Serverless sync set up from Settings → Sync, without settings files:
-//! the first device creates the group (with its recovery kit), a member
-//! adds a device by showing a code, and a new device joins by typing it.
+//! the first device creates the group (with its recovery kit). Adding
+//! devices is in `pairing.rs`.
 //!
 //! Each vault in the app's list keeps its sync files in app configuration,
 //! outside the vault: `vaults/<vault id>/mesh.json` (where to listen,
@@ -24,9 +24,10 @@ use pkm_mesh_iroh::{Node, Relay, check_relay};
 use pkm_mesh_native::{
     config::MeshConfig,
     internet::{Internet, RelayState},
-    relay::{PUBLIC_HOST, RelayLink},
+    pair::PairingHost,
+    relay::{PUBLIC_HOST, RelayChoice, RelayLink},
     service::{MeshService, RemoveError},
-    setup::{self, JoinError, KitDraft, PairingHost, PairingStatus},
+    setup::{self, KitDraft},
     state::MeshState,
 };
 use pkm_sync::{DeviceId, VaultId, envelope::VaultKey};
@@ -42,11 +43,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CommandError, Open, Session, failed, secret_store, worker_failed};
 
-/// How long a pairing window stays open.
-const PAIRING_LIFETIME: Duration = Duration::from_secs(10 * 60);
-/// How long the newcomer listens for pairing windows.
-const FIND_WAIT: Duration = Duration::from_secs(3);
-
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -59,9 +55,9 @@ pub struct MeshRun {
     /// Seconds between rounds (the device map's idea of "recently").
     pub interval: u64,
     /// Where pairing listens and announces (from the vault's settings).
-    listen_host: String,
-    announce: Option<SocketAddr>,
-    pairing: Mutex<Option<Arc<PairingHost>>>,
+    pub listen_host: String,
+    pub announce: Option<SocketAddr>,
+    pub pairing: Mutex<Option<Arc<PairingHost>>>,
     /// The device's private folder, where the relay's link is kept.
     state: PathBuf,
     /// The relay in use; `Some(None)` when its saved link is unreadable.
@@ -83,9 +79,9 @@ impl MeshRun {
     /// Opens the path beyond the local network through the saved relay, if
     /// one is set. Sync on the local network runs either way.
     fn open_saved_relay(&self) {
-        let opened = match RelayLink::load(&self.state) {
-            Ok(None) => return,
-            Ok(Some(link)) => {
+        let opened = match RelayChoice::load(&self.state) {
+            Ok(RelayChoice::Unset | RelayChoice::Off) => return,
+            Ok(RelayChoice::On(link)) => {
                 *lock(&self.relay) = Some(Some(link.host().to_owned()));
                 self.open_relay(&link)
             }
@@ -122,8 +118,43 @@ impl MeshRun {
         }))
     }
 
+    /// What the user chose, for a new device's code. A setting that cannot
+    /// be read was a choice, so no relay stands in for it.
+    pub fn relay_choice(&self) -> RelayChoice {
+        RelayChoice::load(&self.state).unwrap_or(RelayChoice::Off)
+    }
+
+    /// Keeps the relay a new device was met on, when the user chose nothing.
+    pub fn adopt_relay(&self, link: &RelayLink) {
+        let _changing = lock(&self.changing_relay);
+        let kept = RelayChoice::adopt(&self.state, link).map_err(|error| error.to_string());
+        let opened = match kept {
+            Ok(false) => return,
+            Ok(true) => self.open_relay(link),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = opened {
+            log_line!("pkm-desktop: mesh: relay: {error}");
+        }
+        *lock(&self.relay) = Some(Some(link.host().to_owned()));
+    }
+
+    /// Ends a window that waits on the relay chosen before. Not while
+    /// `changing_relay` is held: the window may be adopting one.
+    fn end_pairing(&self) {
+        let window = lock(&self.pairing).clone();
+        if let Some(window) = window {
+            window.cancel();
+        }
+    }
+
     fn relay_view(&self) -> Option<RelayView> {
-        let host = lock(&self.relay).clone()?;
+        let Some(host) = lock(&self.relay).clone() else {
+            return (self.relay_choice() == RelayChoice::Off).then_some(RelayView {
+                host: None,
+                state: "off",
+            });
+        };
         let state = match self.service.relay_state() {
             Some(RelayState::Connecting) => "connecting",
             Some(RelayState::Connected) => "connected",
@@ -138,9 +169,9 @@ impl MeshRun {
 /// The user's own relay, for Settings → Sync: never its token.
 #[derive(Serialize)]
 pub struct RelayView {
-    /// `None` when the saved link cannot be read.
+    /// `None` when it is off, or when the saved link cannot be read.
     host: Option<String>,
-    /// `connecting`, `connected`, `refused` (the token), `unreachable`, or
+    /// `off` when the user chose no relay; `connecting`, `connected`, `refused` (the token), `unreachable`, or
     /// `failed` when this device could not start using it.
     state: &'static str,
 }
@@ -148,11 +179,14 @@ pub struct RelayView {
 /// The relay a link names. Tests give the certificate of a relay on this
 /// machine in `PKM_TEST_RELAY_CA`; otherwise it must be publicly trusted.
 fn relay(link: &RelayLink) -> Result<Relay, String> {
-    let ca = match env::var_os("PKM_TEST_RELAY_CA") {
-        Some(file) => pkm_mesh_iroh::certificates(Path::new(&file))?,
-        None => Vec::new(),
-    };
-    Relay::from_link(link, ca).map_err(|error| format!("{error:?}"))
+    Relay::from_link(link, relay_ca()?).map_err(|error| format!("{error:?}"))
+}
+
+pub fn relay_ca() -> Result<Vec<Vec<u8>>, String> {
+    match env::var_os("PKM_TEST_RELAY_CA") {
+        Some(file) => pkm_mesh_iroh::certificates(Path::new(&file)),
+        None => Ok(Vec::new()),
+    }
 }
 
 /// Setup in progress for the open vault.
@@ -173,12 +207,12 @@ pub struct Setup {
 
 /// Marks setup busy for the open vault until dropped; refuses when it
 /// already is, or when setup is no longer offered.
-struct Busy<'a> {
+pub struct Busy<'a> {
     open: &'a Open,
 }
 
 impl<'a> Busy<'a> {
-    fn begin(open: &'a Open) -> Result<Self, CommandError> {
+    pub fn begin(open: &'a Open) -> Result<Self, CommandError> {
         let mut setup = lock(&open.setup);
         if setup.busy {
             return Err(failed(
@@ -219,11 +253,15 @@ impl SyncFiles {
         self.dir.join("agents.json")
     }
 
-    fn settings(&self) -> PathBuf {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn settings(&self) -> PathBuf {
         self.dir.join("mesh.json")
     }
 
-    fn state(&self) -> PathBuf {
+    pub fn state(&self) -> PathBuf {
         self.dir.join("mesh")
     }
 
@@ -301,7 +339,7 @@ fn credentials_from_secret_store(vault: &str) -> Result<(VaultKey, String), Comm
     Ok((VaultKey::from_bytes(bytes), token))
 }
 
-fn stored_server_key(vault: &str) -> Result<Option<[u8; 32]>, CommandError> {
+pub fn stored_server_key(vault: &str) -> Result<Option<[u8; 32]>, CommandError> {
     let Some(text) = secret_store::secret_get(vault, "server_key")
         .map_err(|_| failed("secret_store_unavailable", secret_store::UNAVAILABLE))?
     else {
@@ -321,13 +359,13 @@ fn stored_server_key(vault: &str) -> Result<Option<[u8; 32]>, CommandError> {
     Ok(Some(bytes))
 }
 
-fn save_server_key(vault: &str, key: [u8; 32]) -> Result<(), CommandError> {
+pub fn save_server_key(vault: &str, key: [u8; 32]) -> Result<(), CommandError> {
     let text: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
     secret_store::secret_set(vault, "server_key", &text)
         .map_err(|_| failed("secret_store_unavailable", secret_store::UNAVAILABLE))
 }
 
-fn command_text(error: CommandError) -> String {
+pub fn command_text(error: CommandError) -> String {
     match error {
         CommandError::Failed { message, .. } => message,
         CommandError::WorkerFailed { step, .. } => {
@@ -483,10 +521,12 @@ pub struct KitRestoreInput {
     pub passphrase: Option<String>,
 }
 
+const KIT_NOT_CONFIRMED: &str =
+    "Those words do not match the recovery kit. Check them and try again.";
+
 /// The one error shown for any refused kit, so a wrong passphrase cannot be
 /// told apart from wrong words.
-const KIT_MISMATCH: &str =
-    "The words or passphrase do not match the recovery kit. Check both and try again.";
+const KIT_MISMATCH: &str = "The words or passphrase do not match. Check both and try again.";
 
 /// Claims a server as its first device, derives the server content key from
 /// the recovery kit, and starts syncing. With `restore`, an existing kit is
@@ -518,107 +558,31 @@ pub async fn server_setup(
                 "This vault already has a server setup.",
             ));
         }
-        // An existing kit restores its keys from the words and optional
-        // passphrase. Nothing about it is stored outside the draft on screen.
-        let restoring = restore.is_some();
-        // Kept only while this call runs, to unwrap the restored vault's
-        // epoch keys from their recovery wraps below; never stored.
-        let mut restore_material: Option<(String, String)> = None;
-        if let Some(restore) = restore {
-            restore_material = Some((
-                restore.words.clone(),
-                restore.passphrase.clone().unwrap_or_default(),
-            ));
-            let draft = KitDraft::restore(
-                &restore.words,
-                restore.passphrase.as_deref().unwrap_or(""),
-            )
-            .map_err(|_| failed("kit_mismatch", KIT_MISMATCH))?;
-            let mut setup = lock(&open.setup);
-            setup.kit = Some(draft);
-            setup.saved = false;
-        }
-        // The recovery kit derives both the content key and the owner
-        // signing key for the chained claim (docs 4.9), so claiming
-        // always needs the kit.
-        let (key, recovery_public, owner_secret) = {
-            let setup = lock(&open.setup);
-            let kit = setup.kit.as_ref().ok_or_else(|| {
-                failed(
-                    "kit_required",
-                    "Create a recovery kit to use a sync server.",
-                )
-            })?;
-            let confirmed = restoring
-                || setup.saved
-                || answers
-                    .as_ref()
-                    .is_some_and(|answers| kit.confirms(answers));
-            if !confirmed {
-                return Err(failed("kit_not_confirmed", KIT_MISMATCH));
-            }
-            let key = kit.server_content_key();
-            let recovery_public = kit.recovery_public();
-            let owner_secret = kit.owner_signing_key();
-            drop(setup);
-            // A claim spends the one-time setup code, so the key is saved
-            // before it is used. A restore spends nothing and must write
-            // nothing when the kit is refused, so its key is saved only
-            // after the server admits this device.
-            if !restoring {
-                save_server_key(&files.id, key)?;
-            }
-            (key, Some(recovery_public), owner_secret)
-        };
-        let credentials = {
-            let recovery = recovery_public.expect("kit recovery public");
-            if restoring {
-                // Re-admit this device to the vault the kit names: the
-                // owner-signed Add is the credential, and a wrong
-                // passphrase derives a kit no vault here knows. Every
-                // refusal gets the one plain kit answer.
-                server_setup::recover_device(&server, &name, key, &recovery, owner_secret)
-                    .map_err(|_| failed("kit_mismatch", KIT_MISMATCH))?
-            } else {
-                let owner = pkm_sync_native::DeviceSigningKey::from_bytes(owner_secret);
-                let signing = pkm_sync_native::DeviceSigningKey::generate()
-                    .map_err(|error| failed("server_setup_failed", error.to_string()))?;
-                let wrapping = pkm_sync_native::WrappingKey::generate()
-                    .map_err(|error| failed("server_setup_failed", error.to_string()))?;
-                let device_id = pkm_sync::DeviceId::from_bytes({
-                    let mut bytes = [0u8; 16];
-                    getrandom::fill(&mut bytes)
-                        .map_err(|error| failed("server_setup_failed", format!("{error}")))?;
-                    bytes
-                });
-                let genesis = owner.sign_create(
-                    &owner.public_hex(),
-                    device_id,
-                    &signing.public_hex(),
-                    &wrapping.public_hex(),
-                );
-                server_setup::first_device_genesis(
-                    server_setup::ClaimParams {
-                        server,
-                        setup_code,
-                        device_name: name.clone(),
-                        key,
-                        recovery_public: Some(recovery),
-                    },
-                    genesis,
-                    server_setup::ClaimKeys {
-                        wrapping,
-                        signing,
-                        device_id,
-                    },
+        // An existing kit opens its vault with the words, the passphrase, or
+        // both. Neither is stored anywhere.
+        let (credentials, restored) = match restore {
+            Some(restore) => {
+                // It spends nothing and writes nothing when the kit is
+                // refused: the key is saved only once the server let this
+                // device in.
+                let (kit, credentials) = server_setup::restore_vault(
+                    &server,
+                    &name,
+                    &restore.words,
+                    restore.passphrase.as_deref().unwrap_or(""),
                     None,
                 )
-                .map_err(|error| failed("server_setup_failed", error.to_string()))?
+                .map_err(|error| match error {
+                    server_setup::SetupError::RecoverRefused => {
+                        failed("kit_mismatch", KIT_MISMATCH)
+                    }
+                    other => failed("server_setup_failed", other.to_string()),
+                })?;
+                save_server_key(&files.id, kit.server_content_key(""))?;
+                (credentials, Some(kit))
             }
+            None => (claim(&open, files, server, setup_code, &name, answers)?, None),
         };
-        if restoring {
-            save_server_key(&files.id, key)?;
-        }
         // `credentials.server` is the normalized URL (a typed bare address
         // gains its http:// scheme there); keep that form in the config.
         let meta = server_meta(credentials.server.clone(), &credentials, &name);
@@ -628,7 +592,7 @@ pub async fn server_setup(
         if let Some(trust) = &credentials.trust {
             store_trust(files, &meta, trust)?;
         }
-        if restoring {
+        if let Some(kit) = restored {
             // Epochs published before this restore have no wrap for this
             // fresh device; unwrap them from their recovery wraps with
             // the kit while it is still in hand, and keep the keys (and
@@ -639,13 +603,6 @@ pub async fn server_setup(
                     "The restored vault keys could not be read. Check the server address, then try again.",
                 )
             };
-            let (words, passphrase) = restore_material.expect("restore material");
-            let kit = if passphrase.is_empty() {
-                pkm_mesh::RecoveryKit::from_words(&words)
-            } else {
-                pkm_mesh::RecoveryKit::from_words_with_passphrase(&words, &passphrase)
-            }
-            .map_err(|_| failed("kit_mismatch", KIT_MISMATCH))?;
             let seeded = credentials.trust.clone().ok_or_else(keys_failed)?;
             let (epoch_keys, advanced) = server_setup::recover_epoch_keys(
                 &credentials.server,
@@ -689,8 +646,76 @@ pub async fn server_setup(
     .map_err(|error| worker_failed("sync_start_server", &error))?
 }
 
+/// Claims the server with the kit on the screen, which derives both the
+/// content key and the owner's signing key (docs 4.9).
+fn claim(
+    open: &Open,
+    files: &SyncFiles,
+    server: String,
+    setup_code: String,
+    name: &str,
+    answers: Option<Vec<String>>,
+) -> Result<server_setup::ServerCredentials, CommandError> {
+    let setup_failed = |error: String| failed("server_setup_failed", error);
+    let setup = lock(&open.setup);
+    let draft = setup.kit.as_ref().ok_or_else(|| {
+        failed(
+            "kit_required",
+            "Create a recovery kit to use a sync server.",
+        )
+    })?;
+    let confirmed = setup.saved || answers.is_some_and(|answers| draft.confirms(&answers));
+    if !confirmed {
+        return Err(failed("kit_not_confirmed", KIT_NOT_CONFIRMED));
+    }
+    let passphrase = match draft.passphrase() {
+        "" => None,
+        passphrase => Some(
+            server_setup::seal_for_passphrase(&server, draft.kit(), passphrase, None)
+                .map_err(|error| setup_failed(error.to_string()))?,
+        ),
+    };
+    let key = draft.server_content_key();
+    let recovery_public = draft.recovery_public();
+    let owner = pkm_sync_native::DeviceSigningKey::from_bytes(draft.owner_signing_key());
+    drop(setup);
+    // A claim spends the one-time setup code, so the key is saved before it.
+    save_server_key(&files.id, key)?;
+    let signing = pkm_sync_native::DeviceSigningKey::generate()
+        .map_err(|error| setup_failed(error.to_string()))?;
+    let wrapping = pkm_sync_native::WrappingKey::generate()
+        .map_err(|error| setup_failed(error.to_string()))?;
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|error| setup_failed(error.to_string()))?;
+    let device_id = pkm_sync::DeviceId::from_bytes(bytes);
+    let genesis = owner.sign_create(
+        &owner.public_hex(),
+        device_id,
+        &signing.public_hex(),
+        &wrapping.public_hex(),
+    );
+    server_setup::first_device_genesis(
+        server_setup::ClaimParams {
+            server,
+            setup_code,
+            device_name: name.to_owned(),
+            key,
+            recovery_public: Some(recovery_public),
+            passphrase,
+        },
+        genesis,
+        server_setup::ClaimKeys {
+            wrapping,
+            signing,
+            device_id,
+        },
+        None,
+    )
+    .map_err(|error| setup_failed(error.to_string()))
+}
+
 /// Runs blocking work (secret store, sockets, HTTP) off Tauri's main thread.
-async fn run_blocking<T>(
+pub async fn run_blocking<T>(
     work: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
 ) -> Result<T, CommandError>
 where
@@ -733,7 +758,13 @@ pub async fn server_new_kit(
                 "This vault already has a server key from its recovery kit.",
             ));
         }
-        let kit = KitDraft::new_with_passphrase(passphrase.as_deref().unwrap_or(""));
+        let kit =
+            KitDraft::new_with_passphrase(passphrase.as_deref().unwrap_or("")).map_err(|_| {
+                failed(
+                    "passphrase_short",
+                    server_setup::SetupError::PassphraseShort.to_string(),
+                )
+            })?;
         let view = KitView {
             words: kit.words(),
             challenge: kit.challenge().map(|position| position + 1),
@@ -959,7 +990,7 @@ pub async fn server_remove_device(
 /// `PKM_TEST_MESH_HOST` (listen host, for example `127.0.0.1`) and
 /// `PKM_TEST_MESH_DISCOVERY` (a UDP port, with announcements to that port
 /// on the same host, or `off`).
-fn app_settings() -> MeshConfig {
+pub fn app_settings() -> MeshConfig {
     let mut config = MeshConfig::for_app();
     let host = env::var("PKM_TEST_MESH_HOST").ok();
     if let Some(host) = &host {
@@ -1121,7 +1152,7 @@ fn not_offered(open: &Open) -> Option<String> {
     None
 }
 
-fn refuse_setup(open: &Open) -> Result<&SyncFiles, CommandError> {
+pub fn refuse_setup(open: &Open) -> Result<&SyncFiles, CommandError> {
     if let Some(reason) = not_offered(open) {
         return Err(failed("sync_unavailable", reason));
     }
@@ -1167,14 +1198,11 @@ pub struct KitView {
 /// Makes a new recovery kit for a group to be created (replacing one not
 /// yet used).
 #[tauri::command]
-pub async fn mesh_new_kit(
-    session: tauri::State<'_, Session>,
-    passphrase: Option<String>,
-) -> Result<KitView, CommandError> {
+pub async fn mesh_new_kit(session: tauri::State<'_, Session>) -> Result<KitView, CommandError> {
     let open = session.current()?;
     run_blocking(move || {
         refuse_setup(&open)?;
-        let kit = KitDraft::new_with_passphrase(passphrase.as_deref().unwrap_or(""));
+        let kit = KitDraft::new();
         let view = KitView {
             words: kit.words(),
             challenge: kit.challenge().map(|position| position + 1),
@@ -1346,7 +1374,7 @@ pub async fn mesh_create_group(
 
 /// Starts the mesh for a group just created or joined; a failure is kept
 /// for Settings → Sync (the next open tries again).
-fn start_now(open: &Open, config: &MeshConfig, state: MeshState) -> Result<(), CommandError> {
+pub fn start_now(open: &Open, config: &MeshConfig, state: MeshState) -> Result<(), CommandError> {
     match start_mesh(&open.vault, &open.path, open.audit.as_ref(), config, state) {
         Ok(run) => {
             open.set_mesh(run);
@@ -1372,98 +1400,26 @@ pub async fn mesh_discard_kit(session: tauri::State<'_, Session>) -> Result<(), 
     })
     .await
 }
-fn checked_name(name: &str) -> Result<String, CommandError> {
+pub fn checked_name(name: &str) -> Result<String, CommandError> {
     let name = name.trim();
     if name.is_empty()
-        || name.len() > pkm_mesh::pairing::MAX_NAME
+        || name.len() > pkm_mesh::handshake::MAX_NAME
         || name.chars().any(char::is_control)
     {
         return Err(failed(
             "invalid_name",
             format!(
                 "Name this device with 1 to {} characters.",
-                pkm_mesh::pairing::MAX_NAME
+                pkm_mesh::handshake::MAX_NAME
             ),
         ));
     }
     Ok(name.to_owned())
 }
 
-fn running(open: &Open) -> Result<Arc<MeshRun>, CommandError> {
+pub fn running(open: &Open) -> Result<Arc<MeshRun>, CommandError> {
     open.mesh()
         .ok_or_else(|| failed("sync_off", "Set up sync between your devices first."))
-}
-
-/// Opens a pairing window (ending one still open) and returns its code.
-#[tauri::command]
-pub async fn mesh_add_device(
-    session: tauri::State<'_, Session>,
-) -> Result<PairingStatus, CommandError> {
-    let open = session.current()?;
-    run_blocking(move || {
-        let run = running(&open)?;
-        let mut pairing = lock(&run.pairing);
-        if let Some(previous) = pairing.take() {
-            previous.cancel();
-        }
-        let server_key = match open.sync_files.as_ref() {
-            Some(files) => stored_server_key(&files.id)?,
-            None => None,
-        };
-        let host = PairingHost::open(
-            Arc::clone(&run.service),
-            &run.listen_host,
-            run.announce,
-            PAIRING_LIFETIME,
-            server_key,
-        )
-        .map_err(|error| {
-            failed(
-                "pairing_failed",
-                "This device is not waiting for a new device. Open pairing again, then try again."
-                    .to_string(),
-            )
-        })?;
-        let status = host.status();
-        *pairing = Some(host);
-        Ok(status)
-    })
-    .await
-}
-#[tauri::command]
-pub fn mesh_pairing(session: tauri::State<'_, Session>) -> Option<PairingStatus> {
-    let run = session.get()?.mesh()?;
-    let pairing = lock(&run.pairing);
-    pairing.as_ref().map(|host| host.status())
-}
-
-#[tauri::command]
-pub async fn mesh_pairing_answer(
-    session: tauri::State<'_, Session>,
-    approve: bool,
-) -> Result<(), CommandError> {
-    let open = session.current()?;
-    run_blocking(move || {
-        let run = running(&open)?;
-        if let Some(host) = lock(&run.pairing).as_ref() {
-            host.answer(approve);
-        }
-        Ok(())
-    })
-    .await
-}
-#[tauri::command]
-pub async fn mesh_pairing_cancel(session: tauri::State<'_, Session>) -> Result<(), CommandError> {
-    let Some(run) = session.get().and_then(|open| open.mesh()) else {
-        return Ok(());
-    };
-    let host = lock(&run.pairing).take();
-    if let Some(host) = host {
-        tauri::async_runtime::spawn_blocking(move || host.cancel())
-            .await
-            .map_err(|error| worker_failed("mesh_cancel_pairing", &error))?;
-    }
-    Ok(())
 }
 
 /// Removes devices from the group by the fingerprints the device map shows.
@@ -1506,8 +1462,8 @@ pub async fn mesh_remove_devices(
     .await
 }
 
-/// The relay this device uses, or `None` when syncing stays on the local
-/// network (or is off).
+/// The relay this device uses or that it uses none; `None` when the user has
+/// not chosen yet (or sync is off).
 #[tauri::command]
 pub async fn mesh_relay(
     session: tauri::State<'_, Session>,
@@ -1541,7 +1497,7 @@ pub async fn mesh_set_relay(
     let open = session.current()?;
     run_blocking(move || {
         let run = running(&open)?;
-        let _changing = lock(&run.changing_relay);
+        let changing = lock(&run.changing_relay);
         let not_saved = |error: std::io::Error| {
             log_line!("pkm-desktop: mesh: relay setting: {error}");
             failed(
@@ -1554,9 +1510,12 @@ pub async fn mesh_set_relay(
             failed("relay_failed", "The relay could not be used. Try again.")
         };
         let Some(link) = link else {
-            RelayLink::forget(&run.state).map_err(not_saved)?;
+            RelayChoice::Off.save(&run.state).map_err(not_saved)?;
             *lock(&run.relay) = None;
-            return run.service.set_internet(None).map_err(not_started);
+            let stopped = run.service.set_internet(None).map_err(not_started);
+            drop(changing);
+            run.end_pairing();
+            return stopped;
         };
         let link = RelayLink::parse(&link).ok_or_else(|| {
             failed(
@@ -1595,101 +1554,19 @@ pub async fn mesh_set_relay(
         // at every start.
         all_or_back(
             || run.open_relay(&link).map_err(not_started),
-            || link.save(&run.state).map_err(not_saved),
+            || {
+                RelayChoice::On(link.clone())
+                    .save(&run.state)
+                    .map_err(not_saved)
+            },
             || run.back_to_saved_relay(),
         )?;
         *lock(&run.relay) = Some(Some(link.host().to_owned()));
+        drop(changing);
+        run.end_pairing();
         Ok(())
     })
     .await
-}
-
-/// Devices on the local network waiting to add this one, as addresses.
-#[tauri::command]
-pub async fn mesh_find_devices(
-    session: tauri::State<'_, Session>,
-) -> Result<Vec<String>, CommandError> {
-    let open = session.current()?;
-    refuse_setup(&open)?;
-    let Some(port) = app_settings().discover else {
-        return Ok(Vec::new());
-    };
-    let found = tauri::async_runtime::spawn_blocking(move || setup::find_pairing(port, FIND_WAIT))
-        .await
-        .map_err(|error| worker_failed("mesh_find_devices", &error))?
-        .map_err(|error| {
-            failed(
-                "find_failed",
-                "This device could not listen on the local network. Check the connection, then try again.".to_string(),
-            )
-        })?;
-    Ok(found.iter().map(ToString::to_string).collect())
-}
-
-/// Joins the group of the device at `address` with the code it shows,
-/// syncs the vault with it, and keeps syncing.
-#[tauri::command]
-pub async fn mesh_join(
-    session: tauri::State<'_, Session>,
-    address: String,
-    code: String,
-    name: String,
-) -> Result<(), CommandError> {
-    let open = session.current()?;
-    let name = checked_name(&name)?;
-    let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
-    if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
-        return Err(failed(
-            "invalid_code",
-            "Type the six digits your other device shows.",
-        ));
-    }
-    let address = address.trim().to_owned();
-    if address.is_empty() {
-        return Err(failed(
-            "no_address",
-            "Choose your other device, or type its address.",
-        ));
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let _busy = Busy::begin(&open)?;
-        let files = refuse_setup(&open)?;
-        let config = app_settings();
-        let mut replica = open.vault.view().map_err(CommandError::from)?;
-        replica.set_scopes(None, None).map_err(CommandError::from)?;
-        if let Some(log) = &open.audit {
-            replica.set_audit(log.clone(), "mesh", &pkm_vault_fs::vault_id(&open.path));
-        }
-        let (state, server_key) =
-            setup::join_group_with_server_key(&files.state(), &replica, &address, &code, &name)
-                .map_err(|error| {
-                    let code = match error {
-                        JoinError::Unreachable(_) => "unreachable",
-                        JoinError::WrongCode => "wrong_code",
-                        JoinError::Declined => "declined",
-                        JoinError::Exists => "sync_exists",
-                        JoinError::Failed(_) => "join_failed",
-                    };
-                    failed(code, error.to_string())
-                })?;
-        if let (Some(id), Some(key)) = (&open.info().id, server_key) {
-            save_server_key(id, key)?;
-        }
-        // The device exists now; its settings follow (and are written
-        // again on the next open should this fail).
-        config.save(&files.settings()).map_err(|error| {
-            failed(
-                "config_failed",
-                "The sync settings could not be saved. Check that the app's storage is writable, then try again.".to_string(),
-            )
-        })?;
-        let config =
-            MeshConfig::load(&files.settings()).map_err(|error| failed("config_failed", error))?;
-        lock(&open.setup).problem = None;
-        start_now(&open, &config, state)
-    })
-    .await
-    .map_err(|error| worker_failed("mesh_start", &error))?
 }
 
 #[cfg(test)]
@@ -1739,6 +1616,6 @@ mod tests {
         assert_eq!(checked_name("  Laptop ").ok().as_deref(), Some("Laptop"));
         assert!(checked_name(" ").is_err());
         assert!(checked_name("a\u{7}b").is_err());
-        assert!(checked_name(&"x".repeat(pkm_mesh::pairing::MAX_NAME + 1)).is_err());
+        assert!(checked_name(&"x".repeat(pkm_mesh::handshake::MAX_NAME + 1)).is_err());
     }
 }

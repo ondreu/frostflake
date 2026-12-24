@@ -46,4 +46,8 @@ pub trait Conn {
     fn through_relay(&self) -> bool {
         false
     }
+    /// How long the peer may stay silent before a send or a receive fails.
+    /// Pairing asks for seconds, so a device that fell asleep is noticed;
+    /// transports without a clock keep the default.
+    fn patience(&mut self, _limit: std::time::Duration) {}
 }

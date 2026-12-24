@@ -171,8 +171,8 @@ def main():
             if "listening on " in ln:
                 addr = ln.split("listening on ")[-1].strip()
         jn = subprocess.run([a.bin, "join", "--state", j.state, "--vault", j.vault,
-                             "--peer", addr, "--code", code, "--name", j.name,
-                             "--allow-write"], capture_output=True, text=True, timeout=120, env={**os.environ, **env})
+                             "--peer", addr, "--name", j.name,
+                             "--allow-write", "--yes"], input=f"{code}\n", capture_output=True, text=True, timeout=120, env={**os.environ, **env})
         print("join", j.name, jn.returncode, jn.stdout.strip()[:200], jn.stderr.strip()[:200], flush=True)
         if jn.returncode != 0:
             raise SystemExit(f"join failed for {j.name}: {jn.stderr}")

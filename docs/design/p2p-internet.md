@@ -1,7 +1,7 @@
 # Device-to-device sync beyond the local network
 
 Agreed with the user on December 21, 2026. Builds on [p2p.md](../p2p.md).
-Steps 1 and 2 are built; the rest is design.
+Steps 1 to 3 are built (step 3 on December 24); the rest is design.
 
 ## Order
 
@@ -78,11 +78,12 @@ two devices. Load and limit tests are part of step 4.
 
 ## Pairing at a distance
 
-The member shows a link (relay address, token for an own relay, a one-time
-key, valid 10 minutes) and, separately, the six-digit code. The code allows one
-attempt and is used up only when the exchange starts. Someone must approve on
-a device already in the group. The state lock must not be held while waiting
-for that approval, as `host_pairing` does today.
+Built December 24 as part of the one pairing there is: the same QR or typed code
+works on the local network and through a relay, tried at the same time
+([crypto.md](../crypto.md) 4.5). The code allows five wrong attempts and is used
+up only when a device is added. Both people confirm. The state lock is not held
+while waiting for them. Without a relay of the user's own the project's relay is
+the meeting place, and both devices keep it if they needed it.
 
 ## Kept open for Android and the web
 

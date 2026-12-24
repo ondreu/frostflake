@@ -96,6 +96,12 @@ fn pair(
     answer: Option<&str>,
     typed: impl FnOnce(&str) -> String,
 ) -> (Result<String, String>, Result<String, String>) {
+    // A port that is free now, to see that the pairing is where it was asked.
+    let asked = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
     let mut command = Command::new(BIN);
     command.args([
         "pair",
@@ -104,7 +110,7 @@ fn pair(
         "--vault",
         member.1,
         "--listen",
-        "127.0.0.1:0",
+        &asked,
         "--allow-write",
     ]);
     if answer.is_none() {
@@ -130,7 +136,8 @@ fn pair(
             break address.to_owned();
         }
     };
-    let joined = Command::new(BIN)
+    assert_eq!(address, asked);
+    let mut join = Command::new(BIN)
         .args([
             "join",
             "--state",
@@ -139,14 +146,22 @@ fn pair(
             joiner.1,
             "--peer",
             &address,
-            "--code",
-            &typed(&code),
             "--name",
             "Laptop",
             "--allow-write",
         ])
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
+    let answers = format!("{}\ny\n", typed(&code));
+    std::io::Write::write_all(&mut join.stdin.take().unwrap(), answers.as_bytes()).unwrap();
+    let joined = join.wait_with_output().unwrap();
+    // A wrong code leaves the window open for the right one: close it here.
+    if String::from_utf8_lossy(&joined.stderr).contains("WrongCode") {
+        child.kill().unwrap();
+    }
     let mut member_out = String::new();
     for line in lines {
         member_out.push_str(&line.unwrap());
@@ -429,14 +444,9 @@ fn a_wrong_code_or_a_refusal_leaves_the_new_device_outside() {
         (path(&state_a), path(&vault_a)),
         (path(&state_b), path(&vault_b)),
         Some("y\n"),
-        |shown| format!("{:06}", (shown.parse::<u32>().unwrap() + 1) % 1_000_000),
+        |_| pkm_pairing::Code::random().text(),
     );
-    assert!(
-        member
-            .as_ref()
-            .is_err_and(|error| error.contains("WrongCode")),
-        "{member:?}"
-    );
+    assert!(member.is_err(), "nobody was asked: {member:?}");
     assert!(
         joiner
             .as_ref()

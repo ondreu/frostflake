@@ -1,7 +1,7 @@
 // Server setup in a dedicated worker: the WASM setup session and the wrapped
 // token/key never reach the page. The worker performs every fetch itself.
 
-import init, { SetupKit, SetupSession, newDeviceId, newSigningKey, newWrappingKey, signingPublic, wrapEpochsFor, wrappingPublic } from "./generated/pkm_sync_web.js";
+import init, { SetupKit, SetupSession, newDeviceId, newSigningKey, newWrappingKey, passphraseFits, signingPublic, wrapEpochsFor, wrappingPublic } from "./generated/pkm_sync_web.js";
 import { sealSecret, useSecret } from "./server-keys.ts";
 
 type Request =
@@ -14,7 +14,7 @@ type Request =
   | { id: number; op: "status" }
   | { id: number; op: "kitNeeds"; stateKey: string }
   | { id: number; op: "kitNew"; passphrase?: string }
-  | { id: number; op: "kitRestore"; words: string; passphrase: string }
+  | { id: number; op: "restore"; stateKey: string; server: string; name: string; words: string; passphrase: string }
   | { id: number; op: "kitDiscard" }
   | { id: number; op: "devices"; stateKey: string; server: string; vault_id: string }
   | { id: number; op: "remove"; stateKey: string; server: string; vault_id: string; device: string };
@@ -28,6 +28,8 @@ type Current = {
 
 let current: Current | null = null;
 let kit: SetupKit | null = null;
+/** Opens the vault too, once it is claimed; empty for the words only. */
+let kitPassphrase = "";
 let last: Record<string, unknown> | null = null;
 let ready: Promise<unknown> | null = null;
 
@@ -53,7 +55,7 @@ function encode(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function loadSecrets(stateKey: string): Promise<{ token: string; key: string; wrapping?: string; signing?: string; deviceId?: string; trust?: string }> {
+async function loadSecrets(stateKey: string): Promise<{ token: string; key: string; wrapping?: string; signing?: string; deviceId?: string; trust?: string; wraps?: string }> {
   const token = await useSecret(stateKey, "token", (value) => new TextDecoder().decode(value));
   const key = await useSecret(stateKey, "key", (value) => new TextDecoder().decode(value));
   if (token === null || key === null) throw new Error("This browser has no saved server credentials.");
@@ -61,22 +63,25 @@ async function loadSecrets(stateKey: string): Promise<{ token: string; key: stri
   const signing = await useSecret(stateKey, "signing", (value) => new TextDecoder().decode(value));
   const deviceId = await useSecret(stateKey, "deviceId", (value) => new TextDecoder().decode(value));
   const trust = await useSecret(stateKey, "trust", (value) => new TextDecoder().decode(value));
+  const wraps = await useSecret(stateKey, "wraps", (value) => new TextDecoder().decode(value));
   return {
     token, key,
     ...(wrapping === null ? {} : { wrapping }),
     ...(signing === null ? {} : { signing }),
     ...(deviceId === null ? {} : { deviceId }),
     ...(trust === null ? {} : { trust }),
+    ...(wraps === null ? {} : { wraps }),
   };
 }
 
-async function storeSecrets(stateKey: string, token: string, key: string, wrapping: string, signing?: string, deviceId?: string, trust?: string): Promise<void> {
+async function storeSecrets(stateKey: string, token: string, key: string, wrapping: string, signing?: string, deviceId?: string, trust?: string, wraps?: string): Promise<void> {
   await sealSecret(stateKey, "token", new TextEncoder().encode(token) as Uint8Array<ArrayBuffer>);
   await sealSecret(stateKey, "key", new TextEncoder().encode(key) as Uint8Array<ArrayBuffer>);
   await sealSecret(stateKey, "wrapping", new TextEncoder().encode(wrapping) as Uint8Array<ArrayBuffer>);
   if (signing) await sealSecret(stateKey, "signing", new TextEncoder().encode(signing) as Uint8Array<ArrayBuffer>);
   if (deviceId) await sealSecret(stateKey, "deviceId", new TextEncoder().encode(deviceId) as Uint8Array<ArrayBuffer>);
   if (trust) await sealSecret(stateKey, "trust", new TextEncoder().encode(trust) as Uint8Array<ArrayBuffer>);
+  if (wraps) await sealSecret(stateKey, "wraps", new TextEncoder().encode(wraps) as Uint8Array<ArrayBuffer>);
 }
 
 /** Fetches the served chain and returns op ids (hex) for signing parents. */
@@ -175,6 +180,69 @@ function offer(session: SetupSession): Record<string, unknown> | null {
   return JSON.parse(session.offer()) as Record<string, unknown> | null;
 }
 
+const REFUSED = "The words or passphrase do not match. Check both and try again.";
+
+/** One small request beside the setup session's own; `body` goes as JSON. */
+async function ask(server: string, path: string, options: { body?: unknown; token?: string } = {}): Promise<{ status: number; text: string }> {
+  const response = await fetch(`${server.trim().replace(/\/$/, "")}${path}`, {
+    method: options.body === undefined ? "GET" : "POST",
+    headers: {
+      ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(options.token === undefined ? {} : { Authorization: `Bearer ${options.token}` }),
+    },
+    body: options.body === undefined ? null : JSON.stringify(options.body),
+    cache: "no-store", credentials: "omit", redirect: "error",
+  }).catch(() => { throw new Error("The sync server could not be reached."); });
+  if (response.status === 429) throw new Error("Too many attempts. Wait a minute, then try again.");
+  if (response.status !== 404 && !response.ok) throw new Error("Sync setup failed.");
+  return { status: response.status, text: await response.text() };
+}
+
+async function passphraseSalt(server: string): Promise<string> {
+  const { status, text } = await ask(server, "/v1/recover/salt");
+  if (status === 404) throw new Error("This sync server is too old for a recovery passphrase. Update the server, or use the 24 words only.");
+  return (JSON.parse(text) as { salt: string }).salt;
+}
+
+/** The kit a passphrase alone opens (docs/crypto.md 4.12). */
+async function kitFromPassphrase(server: string, passphrase: string): Promise<SetupKit> {
+  const salt = await passphraseSalt(server);
+  const { status, text } = await ask(server, "/v1/recover/passphrase", { body: { shown: SetupKit.shownFor(passphrase, salt) } });
+  const found = status === 404 ? undefined : SetupKit.fromPassphrase(passphrase, salt, (JSON.parse(text) as { sealed: string }).sealed);
+  if (!found) throw new Error(REFUSED);
+  return found;
+}
+
+/** Opens the vault a kit belongs to. The words alone open every vault but one
+ *  from before the passphrase did so by itself: that one needs both, and is
+ *  tried second. */
+async function restore(request: Extract<Request, { op: "restore" }>): Promise<Record<string, unknown>> {
+  const words = request.words.trim();
+  const read = (from: () => SetupKit) => { try { return from(); } catch { throw new Error(REFUSED); } };
+  const kits: (() => SetupKit | Promise<SetupKit>)[] = words ? [() => read(() => SetupKit.fromWords(words))] : [];
+  if (request.passphrase.trim()) {
+    kits.push(words ? () => read(() => SetupKit.fromWordsWithPassphrase(words, request.passphrase))
+      : () => kitFromPassphrase(request.server, request.passphrase));
+  }
+  for (const make of kits) {
+    const found = await make();
+    const wrapping = newWrappingKey();
+    const signing = newSigningKey();
+    const deviceId = newDeviceId();
+    const session = SetupSession.recover(request.server, request.name, found, signingPublic(signing), wrappingPublic(wrapping), deviceId);
+    const event = await finish(session, request.server);
+    if (event.kind === "failed" && event.code === "RecoverRefused") continue;
+    const done = doneResult(event);
+    const token = String(done.token);
+    const vault = `/v1/vaults/${String(done.vault_id)}`;
+    const [epochs, chain] = await Promise.all([ask(request.server, `${vault}/epochs`, { token }), ask(request.server, `${vault}/chain`, { token })]);
+    const { wraps, trust } = JSON.parse(found.recoverEpochs(String(done.vault_id), epochs.text, chain.text, wrapping)) as { wraps: unknown[]; trust: string };
+    await storeSecrets(request.stateKey, token, String(done.key), wrapping, signing, String(done.device_id ?? deviceId), trust, JSON.stringify(wraps));
+    return { server: done.server, vault_id: done.vault_id, device_id: done.device_id, device: request.name };
+  }
+  throw new Error(REFUSED);
+}
+
 self.onmessage = async (event: MessageEvent<Request>) => {
   const request = event.data;
   try {
@@ -192,9 +260,11 @@ self.onmessage = async (event: MessageEvent<Request>) => {
         const genesis = SetupSession.genesisFor(kit.ownerSigningKey(), signingPublic(signing), wrappingPublic(wrapping), deviceId);
         const session = SetupSession.claim(request.server, request.code, request.name,
           kit.serverKey(), kit.recoveryPublic(), genesis);
+        if (kitPassphrase) session.withPassphrase(kit.sealFor(kitPassphrase, await passphraseSalt(request.server)));
         const done = doneResult(await finish(session, request.server));
         await storeSecrets(request.stateKey, String(done.token), String(done.key), wrapping, signing, String(done.device_id ?? deviceId), typeof done.trust === "string" ? done.trust : undefined);
         kit = null;
+        kitPassphrase = "";
         value = {
           server: done.server,
           vault_id: done.vault_id,
@@ -203,6 +273,9 @@ self.onmessage = async (event: MessageEvent<Request>) => {
         };
         break;
       }
+      case "restore":
+        value = await restore(request);
+        break;
       case "join": {
         const wrapping = newWrappingKey();
         const signing = newSigningKey();
@@ -254,7 +327,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
           const epochs = await response.text();
           const hasEpochs = (JSON.parse(epochs) as { epochs: unknown[] }).epochs.length > 0;
           if (hasEpochs && !secrets.wrapping) throw new Error("This browser has no wrapping key for the rotated vault key.");
-          const wraps = hasEpochs ? JSON.parse(wrapEpochsFor(secrets.wrapping!, epochs, String(pending?.public ?? ""))) : [];
+          const wraps = hasEpochs ? JSON.parse(wrapEpochsFor(secrets.wrapping!, epochs, String(pending?.public ?? ""), secrets.wraps)) : [];
           const options: Record<string, unknown> = { wraps };
           const joinerSigning = pending?.signing;
           const joinerDevice = pending?.joiner_device;
@@ -307,27 +380,16 @@ self.onmessage = async (event: MessageEvent<Request>) => {
         value = (await useSecret(request.stateKey, "key", () => true)) === null;
         break;
       case "kitNew": {
-        kit = request.passphrase
-          ? SetupKit.newWithPassphrase(request.passphrase)
-          : new SetupKit();
+        const passphrase = request.passphrase ?? "";
+        if (passphrase.trim() && !passphraseFits(passphrase)) throw new Error("Use a passphrase of at least 16 characters.");
+        kit = new SetupKit();
+        kitPassphrase = passphrase.trim() ? passphrase : "";
         value = { words: kit.words(), challenge: kit.challenge() };
-        break;
-      }
-      case "kitRestore": {
-        // A wrong passphrase cannot be told from wrong words: both derive
-        // different keys, which the vault refuses. One plain answer either way.
-        try {
-          kit = request.passphrase
-            ? SetupKit.fromWordsWithPassphrase(request.words, request.passphrase)
-            : SetupKit.fromWords(request.words);
-        } catch {
-          throw new Error("The words or passphrase do not match. Check both and try again.");
-        }
-        value = { restored: true };
         break;
       }
       case "kitDiscard":
         kit = null;
+        kitPassphrase = "";
         value = null;
         break;
       case "devices": {

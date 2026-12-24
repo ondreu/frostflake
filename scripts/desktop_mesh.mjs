@@ -83,7 +83,8 @@ async function files(directory) {
 }
 
 function run(...args) {
-  const result = spawnSync(mesh, args, { encoding: "utf8" });
+  const options = typeof args[0] === "object" ? args.shift() : {};
+  const result = spawnSync(mesh, args, { encoding: "utf8", ...options });
   assert.equal(result.status, 0, `pkm-mesh ${args.join(" ")}: ${result.stderr}`);
   return result.stdout;
 }
@@ -108,8 +109,8 @@ async function pair(member, joiner, name) {
     "--listen", "127.0.0.1:0", "--allow-write", "--yes"], /^listening on /);
   const code = lines.find((line) => line.startsWith("pairing code: ")).slice("pairing code: ".length);
   const address = lines.find((line) => line.startsWith("listening on ")).slice("listening on ".length);
-  const joined = run("join", "--state", joiner.state, "--vault", joiner.vault, "--peer", address, "--code", code,
-    "--name", name, "--allow-write");
+  const joined = run({ input: `${code}\n` }, "join", "--state", joiner.state, "--vault", joiner.vault,
+    "--peer", address, "--name", name, "--allow-write", "--yes");
   await new Promise((done) => child.once("exit", done));
   return joined;
 }

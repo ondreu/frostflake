@@ -16,7 +16,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use pkm_mesh::RecoveryKit;
+use pkm_mesh::{PassphraseKey, RecoveryKit};
 use pkm_pairing::{SystemRng, WRONG_CODE};
 use pkm_sync::{DeviceId, VaultId, envelope::VaultKey};
 use pkm_sync_setup::{
@@ -49,6 +49,9 @@ pub enum SetupError {
     TooMany,
     Revoked,
     RecoverRefused,
+    PassphraseTaken,
+    PassphraseUnsupported,
+    PassphraseShort,
     Protocol,
     DeviceList,
     DeviceRemove,
@@ -71,6 +74,15 @@ impl fmt::Display for SetupError {
             Self::Revoked => "This device was removed from the vault.",
             Self::RecoverRefused => {
                 "The words or passphrase do not match. Check both and try again."
+            }
+            Self::PassphraseTaken => {
+                return pkm_sync_setup::SetupError::PassphraseTaken.fmt(formatter);
+            }
+            Self::PassphraseUnsupported => {
+                return pkm_sync_setup::SetupError::PassphraseUnsupported.fmt(formatter);
+            }
+            Self::PassphraseShort => {
+                return pkm_sync_setup::SetupError::PassphraseShort.fmt(formatter);
             }
             Self::Protocol => "The server sent something this app did not understand.",
             Self::DeviceList => "The device list could not be read.",
@@ -97,6 +109,9 @@ impl From<pkm_sync_setup::SetupError> for SetupError {
             pkm_sync_setup::SetupError::TooMany => Self::TooMany,
             pkm_sync_setup::SetupError::Revoked => Self::Revoked,
             pkm_sync_setup::SetupError::RecoverRefused => Self::RecoverRefused,
+            pkm_sync_setup::SetupError::PassphraseTaken => Self::PassphraseTaken,
+            pkm_sync_setup::SetupError::PassphraseUnsupported => Self::PassphraseUnsupported,
+            pkm_sync_setup::SetupError::PassphraseShort => Self::PassphraseShort,
             pkm_sync_setup::SetupError::Protocol => Self::Protocol,
             pkm_sync_setup::SetupError::DeviceList => Self::DeviceList,
             pkm_sync_setup::SetupError::DeviceRemove => Self::DeviceRemove,
@@ -343,6 +358,7 @@ pub fn first_device_with_ca(
             device_name: device_name.to_owned(),
             key: kit.server_content_key(""),
             recovery_public: Some(kit.recovery_public("")),
+            passphrase: None,
         },
         genesis,
         ClaimKeys {
@@ -368,6 +384,96 @@ pub struct ClaimParams {
     pub device_name: String,
     pub key: [u8; 32],
     pub recovery_public: Option<String>,
+    /// Lets a passphrase open the vault too; from [`seal_for_passphrase`].
+    pub passphrase: Option<SealedWords>,
+}
+
+/// The recovery words as the server keeps them for a passphrase.
+pub struct SealedWords {
+    shown: String,
+    sealed: Vec<u8>,
+}
+
+/// Derives what `passphrase` gives on this server: slow on purpose.
+fn passphrase_key(client: &Client, passphrase: &str) -> Result<PassphraseKey, SetupError> {
+    let (status, body) = client.send(&pkm_sync_setup::salt_request())?;
+    let salt = pkm_sync_setup::read_salt(status, &body).map_err(core_error)?;
+    Ok(PassphraseKey::derive(passphrase, &salt))
+}
+
+/// Seals the kit's words so that `passphrase` alone opens them too
+/// (docs/crypto.md 4.12).
+pub fn seal_for_passphrase(
+    server: &str,
+    kit: &RecoveryKit,
+    passphrase: &str,
+    ca_pem: Option<&[u8]>,
+) -> Result<SealedWords, SetupError> {
+    // `seal` refuses it too; this is before the slow part.
+    pkm_mesh::check_passphrase(passphrase).map_err(|_| SetupError::PassphraseShort)?;
+    let key = passphrase_key(&Client::new_with_ca(server, ca_pem)?, passphrase)?;
+    Ok(SealedWords {
+        shown: key.shown(),
+        sealed: key.seal(kit).map_err(|_| SetupError::PassphraseShort)?,
+    })
+}
+
+/// Reads the recovery kit with the passphrase alone. The wrong passphrase
+/// and a server without a box for it give the same answer.
+pub fn kit_from_passphrase(
+    server: &str,
+    passphrase: &str,
+    ca_pem: Option<&[u8]>,
+) -> Result<RecoveryKit, SetupError> {
+    let client = Client::new_with_ca(server, ca_pem)?;
+    let key = match passphrase_key(&client, passphrase) {
+        // An older server has no vault that opens with a passphrase alone.
+        Err(SetupError::PassphraseUnsupported) => return Err(SetupError::RecoverRefused),
+        key => key?,
+    };
+    let (status, body) = client.send(&pkm_sync_setup::box_request(&key.shown()))?;
+    let sealed = pkm_sync_setup::read_box(status, &body).map_err(core_error)?;
+    key.open(&sealed).ok_or(SetupError::RecoverRefused)
+}
+
+/// Opens an existing vault with its recovery words, its passphrase, or both,
+/// and says which kit it was: its keys read the older epochs.
+///
+/// The words alone open every vault, except one made before the passphrase
+/// opened a vault by itself: that one needs both, and is tried second.
+pub fn restore_vault(
+    server: &str,
+    device_name: &str,
+    words: &str,
+    passphrase: &str,
+    ca_pem: Option<&[u8]>,
+) -> Result<(RecoveryKit, ServerCredentials), SetupError> {
+    let recover = |kit: RecoveryKit| {
+        let credentials = recover_device_with_ca(
+            server,
+            device_name,
+            kit.server_content_key(""),
+            &kit.recovery_public(""),
+            kit.owner_signing_secret(""),
+            ca_pem,
+        )?;
+        Ok((kit, credentials))
+    };
+    let has_passphrase = !passphrase.trim().is_empty();
+    if words.trim().is_empty() {
+        if !has_passphrase {
+            return Err(SetupError::RecoverRefused);
+        }
+        return recover(kit_from_passphrase(server, passphrase, ca_pem)?);
+    }
+    let kit = RecoveryKit::from_words(words).map_err(|_| SetupError::RecoverRefused)?;
+    match recover(kit) {
+        Err(SetupError::RecoverRefused) if has_passphrase => recover(
+            RecoveryKit::from_words_with_passphrase(words, passphrase)
+                .map_err(|_| SetupError::RecoverRefused)?,
+        ),
+        result => result,
+    }
 }
 
 /// Claims with a caller-built genesis op (docs 4.9).
@@ -383,6 +489,7 @@ pub fn first_device_genesis(
         device_name,
         key,
         recovery_public,
+        passphrase,
     } = params;
     let server = server.as_str();
     let setup_code = setup_code.as_str();
@@ -393,7 +500,7 @@ pub fn first_device_genesis(
         device_id,
     } = keys;
     let client = Client::new_with_ca(server, ca_pem)?;
-    let state = SetupState::claim(
+    let mut state = SetupState::claim(
         server,
         setup_code,
         device_name,
@@ -402,6 +509,9 @@ pub fn first_device_genesis(
         genesis.clone(),
     )
     .map_err(core_error)?;
+    if let Some(SealedWords { shown, sealed }) = passphrase {
+        state = state.with_passphrase(shown, sealed);
+    }
     match drive(state, &client)? {
         SetupResult::Claimed(found) => {
             let mut out = credentials(client.base, found, wrapping_key, signing_key);

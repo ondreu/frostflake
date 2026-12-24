@@ -11,7 +11,8 @@ import { SyncSteps } from "./sync-page";
 // Settings → Sync → Outside your home network: off, the project's relay, or
 // the user's own with the steps to set it up.
 // with the steps to set one up. Only apps that sync between devices without
-// a server load this.
+// a server load this. Until the user chooses, none is marked, and the screen
+// says what that means for adding a device.
 
 const steps = [t("sync.relay.step.server", "Your server"), t("sync.relay.step.start", "Start the relay"), t("sync.relay.step.link", "Connect")];
 
@@ -130,14 +131,15 @@ function RelayWizard({ host, start, onDone, onCancel }: {
 
 /** `refresh` changes whenever the device map does, so the relay's state follows it. */
 export function OutsideNetwork({ host, refresh }: { host: RelayHost; refresh: unknown }) {
-  const [view, setView] = useState<RelayView | null>(null);
+  const [view, setView] = useState<RelayView | null | undefined>(undefined);
   const [wizard, setWizard] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const load = useCallback(() => host.relay().then(setView, (error) => setMessage(errorMessage(error))), [host]);
   useEffect(() => { void load(); }, [load, refresh]);
   const [testing, setTesting] = useState(false);
   const shared = wizard === null && (testing || view?.host === PUBLIC_RELAY);
-  const own = !shared && (wizard !== null || view !== null);
+  const chosenOff = wizard === null && !shared && view?.state === "off";
+  const own = !shared && !chosenOff && (wizard !== null || view !== null);
   const useShared = () => {
     setWizard(null);
     setMessage("");
@@ -147,15 +149,15 @@ export function OutsideNetwork({ host, refresh }: { host: RelayHost; refresh: un
   const off = () => {
     setWizard(null);
     setMessage("");
-    if (view) void host.setRelay(null).then(load, (error) => setMessage(errorMessage(error)));
+    void host.setRelay(null).then(load, (error) => setMessage(errorMessage(error)));
   };
-  const line = view && relayLine(view);
+  const line = view && view.state !== "off" ? relayLine({ ...view, state: view.state }) : null;
   return (
     <div className="outside-network">
       <div role="radiogroup" aria-label={t("sync.outside", "Outside your home network")}>
         <label className="sync-setup-choice">
-          <input type="radio" name="outside-network" checked={!own && !shared} disabled={testing} onChange={off} />
-          <span>{t("sync.outside.off", "Off")}<small>{t("sync.outside.offHint", "Your devices sync when they are on the same network.")}</small></span>
+          <input type="radio" name="outside-network" checked={chosenOff} disabled={testing} onChange={off} />
+          <span>{t("sync.outside.off", "Off")}<small>{t("sync.outside.offHint", "Your devices sync only when they are on the same network. No relay is used, also not to add a device.")}</small></span>
         </label>
         <label className="sync-setup-choice">
           <input type="radio" name="outside-network" checked={shared} disabled={testing} onChange={useShared} />
@@ -166,6 +168,8 @@ export function OutsideNetwork({ host, refresh }: { host: RelayHost; refresh: un
           <span>{t("sync.outside.own", "Own relay")}<small>{t("sync.outside.ownHint", "Your devices also sync from anywhere, through a small program on your own server. It passes on data it cannot read and keeps no copy. Both devices must be on with the app open.")}</small></span>
         </label>
       </div>
+      {view === null && wizard === null && !testing && <p className="instruction">
+        {t("sync.outside.unset", "Not chosen yet. Your devices sync on the same network. Adding a device also tries the Frostflake relay, and keeps it if the two devices meet only there.")}</p>}
       {message && <p role="alert">{message}</p>}
       {testing && <p role="status">{t("sync.relay.testing", "Testing the relay…")}</p>}
       {wizard !== null
