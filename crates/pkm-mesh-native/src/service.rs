@@ -8,16 +8,16 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, TryLockError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
 
-use pkm_mesh::{DeviceKey, MemberKey, disk::Report};
+use pkm_mesh::{DeviceKey, MemberKey, disk::Report, pairing::PairError};
 use pkm_vault_fs::Vault;
 
 use crate::{
@@ -115,6 +115,10 @@ pub enum RemoveError {
 /// How long a removal waits for a session or a pairing to let go.
 const REMOVE_WAIT: Duration = Duration::from_secs(10);
 
+/// Every how many rounds the neighbours are told one by one that this device
+/// is here: in the first round, and then while one has not been met.
+const SWEEP_EVERY: u64 = 10;
+
 /// How long a local peer may take to answer. Without a limit one address
 /// that swallows packets (a laptop away from home) holds up every round for
 /// minutes.
@@ -133,6 +137,19 @@ struct Dial {
     not_before: Option<Instant>,
 }
 
+/// The answer to a new device's call; see [`crate::pair`].
+pub(crate) struct PairingCall {
+    pub(crate) tag: [u8; 8],
+    pub(crate) port: u16,
+}
+
+impl PairingCall {
+    pub(crate) fn answer(&self, datagram: &[u8]) -> Option<[u8; crate::pair::PACKET]> {
+        (crate::pair::called(datagram)? == self.tag)
+            .then(|| crate::pair::here(&self.tag, self.port))
+    }
+}
+
 pub struct MeshService {
     /// This device's key, for the internet path (it is dialed by it).
     key: Arc<DeviceKey>,
@@ -146,8 +163,13 @@ pub struct MeshService {
     vault_id: String,
     instance: u64,
     announce: Option<(UdpSocket, SocketAddr)>,
+    /// What a new device calling with the tag is answered, while a pairing
+    /// window is open.
+    calls: Mutex<Option<PairingCall>>,
     heard: Mutex<BTreeSet<String>>,
     snapshot: Mutex<MeshStatus>,
+    /// Rounds so far, for [`SWEEP_EVERY`].
+    rounds: AtomicU64,
     /// Set by [`MeshService::stop`]; every thread of the service ends.
     stopping: AtomicBool,
     /// Set by [`MeshService::round_soon`]: the pause between rounds ends.
@@ -229,8 +251,10 @@ impl MeshService {
             listening,
             instance: discovery::instance(),
             announce,
+            calls: Mutex::new(None),
             heard: Mutex::new(BTreeSet::new()),
             snapshot: Mutex::new(snapshot),
+            rounds: AtomicU64::new(0),
             stopping: AtomicBool::new(false),
             soon: AtomicBool::new(false),
             wake: (Mutex::new(()), Condvar::new()),
@@ -589,6 +613,13 @@ impl MeshService {
                 }
                 Err(_) => break,
             };
+            if let Some(answer) = lock(&self.calls)
+                .as_ref()
+                .and_then(|call| call.answer(&buffer[..length]))
+            {
+                let _ = socket.send_to(&answer, from);
+                continue;
+            }
             let hour = discovery::hour_now();
             if let Some(port) =
                 discovery::decode(&buffer[..length], self.instance, &self.vault_id, hour)
@@ -610,6 +641,15 @@ impl MeshService {
             let datagram = discovery::encode(self.instance, &tag, self.listening.port());
             if let Err(error) = discovery::send(socket, &datagram, *to) {
                 self.log(&format!("announce failed: {error}"));
+            }
+            // Some routers pass no broadcasts between their devices, so now
+            // and then every neighbour is told by itself.
+            let turn = self.rounds.fetch_add(1, Ordering::Relaxed);
+            if turn.is_multiple_of(SWEEP_EVERY)
+                && to.ip() == Ipv4Addr::BROADCAST
+                && (turn == 0 || self.misses_someone())
+            {
+                discovery::sweep(socket, &datagram, to.port());
             }
         }
         let mut peers = self.settings.peers.clone();
@@ -756,52 +796,68 @@ impl MeshService {
         wake.notify_all();
     }
 
-    /// Brings a new device in over `conn` as the member side of pairing
-    /// ([`pkm_mesh::pairing::host`]), holding the device for the whole
-    /// exchange: the vault is reconciled first (so the new device receives
-    /// the current notes), the user approves through `approve`, the
-    /// approval is saved, and a sync session runs over the same
-    /// connection, followed by a reconcile. Returns the new device's key.
-    pub fn host_pairing(
-        &self,
-        conn: &mut dyn pkm_mesh::session::Conn,
-        code: &str,
-        server_key: Option<[u8; 32]>,
-        approve: &mut dyn FnMut(&str, &MemberKey) -> Option<String>,
-    ) -> Result<MemberKey, pkm_mesh::pairing::PairError> {
-        use pkm_mesh::pairing::{self, PairError};
+    /// Answers calls for a pairing window on the discovery port, which this
+    /// service holds already, or stops (`None`).
+    pub(crate) fn answer_calls(&self, call: Option<PairingCall>) {
+        *lock(&self.calls) = call;
+    }
+
+    /// Whether a member of the group has not been met in the last rounds.
+    fn misses_someone(&self) -> bool {
+        let since = contacts::now().saturating_sub(self.settings.interval * SWEEP_EVERY);
+        lock(&self.snapshot).devices.iter().any(|device| {
+            device.status == DeviceStatus::Member
+                && device
+                    .contact
+                    .as_ref()
+                    .is_none_or(|contact| contact.last < since)
+        })
+    }
+
+    /// Where a device of this group accepts sessions, as pairing learned.
+    /// Tried in the next round and forgotten when it does not answer.
+    pub fn try_at(&self, address: SocketAddr) {
+        lock(&self.heard).insert(address.to_string());
+        self.round_soon();
+    }
+
+    /// This device's name, as the group knows it.
+    pub fn device_name(&self) -> String {
+        let status = lock(&self.snapshot);
+        status
+            .devices
+            .iter()
+            .find(|device| device.key == status.device)
+            .map(|device| device.name.clone())
+            .unwrap_or_default()
+    }
+
+    /// Makes `key` a member called `name`: the vault is reconciled first, so
+    /// the new device gets the current notes, and the approval is on disk
+    /// when this returns the group's create operation. Both users have
+    /// confirmed by now, so the device is held only for this and not while
+    /// anyone decides.
+    pub fn admit(&self, key: MemberKey, name: &str) -> Result<pkm_mesh::membership::Op, PairError> {
         let log = |message: &str| self.log(message);
         let mut state = lock(&self.state);
         let before = running::report(&mut state, &self.vault, "before pairing", &log)
             .map_err(|message| PairError::Io(std::io::Error::other(message)))?;
         self.wrote(std::slice::from_ref(&before));
-        let approved =
-            pairing::host_with_server_key(&mut state.device, conn, code, server_key, approve)?;
+        state
+            .device
+            .approve(key, name)
+            .map_err(|_| PairError::NotAMember)?;
         state.flush()?;
-        self.log(&format!("approved {}", approved.hex()));
+        self.log(&format!("approved {}", key.hex()));
         self.refresh(&state);
-        // The new device is a member now: a failed first session only
-        // delays its copy of the vault until the next round.
-        match state.sync_over(conn, false) {
-            Ok(outcome) => {
-                if let Err(error) = state.record_contact(outcome.peer, Via::Lan, &outcome) {
-                    self.log(&format!("contacts not saved: {error}"));
-                }
-                self.log(&format!(
-                    "synced with {}: {} received, {} sent",
-                    outcome.peer.hex(),
-                    outcome.received,
-                    outcome.sent
-                ));
-                match running::report(&mut state, &self.vault, "after pairing", &log) {
-                    Ok(after) => self.wrote(std::slice::from_ref(&after)),
-                    Err(message) => self.log(&message),
-                }
-            }
-            Err(error) => self.log(&format!("first session after pairing failed: {error:?}")),
-        }
-        self.refresh(&state);
-        Ok(approved)
+        Ok(state.device.roster.create_op().clone())
+    }
+
+    /// The first session with a device just admitted, over the connection it
+    /// was paired on. It is a member now: a failure here only delays its
+    /// copy of the vault until the next round.
+    pub(crate) fn first_session(&self, conn: &mut dyn pkm_mesh::session::Conn, via: Via) {
+        self.sync_over(conn, false, via);
     }
 
     /// Waits for a session in progress and holds the state, so the process

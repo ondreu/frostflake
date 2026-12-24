@@ -36,10 +36,11 @@ fn other(error: snow::Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
 
+/// How long a peer may stay silent in a session.
 #[cfg(not(test))]
-const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 #[cfg(test)]
-const IDLE_TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn send_frame(stream: &mut TcpStream, bytes: &[u8]) -> io::Result<()> {
     let length = u16::try_from(bytes.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
@@ -59,7 +60,17 @@ fn recv_frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
 impl NoiseConn {
     /// Runs the Noise handshake on a connected stream. `initiator` is the
     /// side that opened the connection.
-    pub fn handshake(mut stream: TcpStream, initiator: bool) -> io::Result<Self> {
+    pub fn handshake(stream: TcpStream, initiator: bool) -> io::Result<Self> {
+        Self::handshake_within(stream, initiator, IDLE_TIMEOUT)
+    }
+
+    /// [`NoiseConn::handshake`] with a peer that may stay silent for `limit`
+    /// at most, then and later; see [`Conn::patience`].
+    pub fn handshake_within(
+        mut stream: TcpStream,
+        initiator: bool,
+        limit: Duration,
+    ) -> io::Result<Self> {
         // A listener's non-blocking flag can be inherited by an accepted
         // socket. The session protocol is blocking, so clear it explicitly
         // instead of turning EAGAIN into a failed session.
@@ -67,8 +78,8 @@ impl NoiseConn {
         stream.set_nodelay(true)?;
         // A peer that stops answering, or stops reading, does not hold the
         // device forever.
-        stream.set_read_timeout(Some(IDLE_TIMEOUT))?;
-        stream.set_write_timeout(Some(IDLE_TIMEOUT))?;
+        stream.set_read_timeout(Some(limit))?;
+        stream.set_write_timeout(Some(limit))?;
         let builder = snow::Builder::new(PATTERN.parse().map_err(other)?);
         let mut state = if initiator {
             builder.build_initiator()
@@ -151,6 +162,12 @@ impl Conn for NoiseConn {
             return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(data.split_off(8))
+    }
+
+    fn patience(&mut self, limit: Duration) {
+        // An unusable limit keeps the one from the handshake.
+        let _ = self.stream.set_read_timeout(Some(limit));
+        let _ = self.stream.set_write_timeout(Some(limit));
     }
 
     fn proved(&mut self) {

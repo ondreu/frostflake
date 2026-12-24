@@ -34,6 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub mod disk;
+pub mod handshake;
 pub mod membership;
 pub mod pairing;
 pub mod session;
