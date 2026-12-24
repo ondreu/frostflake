@@ -2632,3 +2632,27 @@ Fix: `scripts/draft_restart_wait.mjs` polls the vault file for the complete rest
 
 ## Combined gate c7 (`claude/gate-c7`, `6af05b88`, December 15, 2026)
 Run 49458193008: check, web, desktop, docker, windows, supply-chain all green. Contents: `iris/fix-editor-1214`, `iris/conflict-resolver`, `iris/draft-restart-flake`, `iris/twotabs-reload`. Draft-restart: `scripts/desktop_window.mjs` waits for the restored bytes (`scripts/draft_restart_wait.mjs`, unit-tested with an injected clock). Two tabs: the web drafts harness accepts `beforeunload`; `scripts/web_drafts_twotabs_loop.sh` 60/60.
+
+## Adding a device, and recovery by words or passphrase (`claude/practical-gates-o7hi1m`, December 24, 2026)
+
+Reproduced on `56d8f64` with the old build, two processes in network namespaces:
+
+| Network | Discovery | Typed address |
+|---|---|---|
+| Plain | works | works |
+| Router that drops broadcasts | nothing | works, 1.4 s |
+| VPN with a kill switch on the desk | nothing | times out after 15 s |
+| VPN with a kill switch on the phone | works | refused at once |
+| Desk asleep | nothing | hangs 60.8 s, then "Resource temporarily unavailable" |
+| Android 17 without the local-network permission (rules of the same effect) | nothing | times out |
+
+A relay at a home address was unreachable behind the kill switch and under the
+Android 17 rules; pairing never used a relay. A stray first connection ended the
+pairing window.
+
+New build, `scripts/pairing_networks.py`, 13 of 13 in 20 s: plain 1.1 s; quiet
+router scanned 1.7 s, typed 3.5 s, a later note 5.2 s; relay only 1.2 s; VPN on
+the desk 1.2 s and on the phone 2.2 s, both by relay; VPN without a relay and a
+sleeping desk "not found" with the reasons (the search is cut to 8 s there, 30 s in the app); a desk that falls asleep
+while confirming after 10.8 s; expired and wrong codes named at once. The relay
+there is a local one; no test uses the project's relay.

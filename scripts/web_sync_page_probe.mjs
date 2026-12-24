@@ -147,7 +147,7 @@ try {
 
     // Off: three choices and nothing to type yet.
     let tab = await visit("off-web");
-    assert.deepEqual(await tab.locator(".sync-options button").allTextContents(), ["Set up sync on this device", "Join my other device", "Restore from recovery kit"]);
+    assert.deepEqual(await tab.locator(".sync-options button").allTextContents(), ["Set up sync on this device", "Join a synced notebook", "Restore from recovery kit"]);
     assert.equal(await tab.locator(".sync-setup input").count(), 0, "no fields before a choice");
     await look(tab, "off");
     await choose(tab, "Set up sync on this device");
@@ -171,7 +171,7 @@ try {
 
     // Joining asks for the code and nothing about how to connect.
     tab = await visit("off-desktop", "&show=searching");
-    await choose(tab, "Join my other device");
+    await choose(tab, "Join a synced notebook");
     const code = tab.locator(".pair-input");
     await code.fill("abc def ghk");
     assert.equal(await code.inputValue(), "ABC-DEF-GHK", "typed as it is written");
@@ -195,7 +195,7 @@ try {
       ["wrong-code", "Find it", "the code does not match"], ["declined", "Confirm", "This was declined on your other device."],
     ]) {
       tab = await visit("off-desktop", `&show=${show}`);
-      await choose(tab, "Join my other device");
+      await choose(tab, "Join a synced notebook");
       await tab.locator(".pair-input").fill("ABCDEFGHJ");
       await choose(tab, "Continue");
       await tab.getByText(text).first().waitFor();
@@ -205,7 +205,7 @@ try {
     }
     // The other ways in: a sync server's link, and the recovery kit.
     tab = await visit("off-desktop");
-    await choose(tab, "Join my other device");
+    await choose(tab, "Join a synced notebook");
     await choose(tab, "Restore from recovery kit");
     const kitForm = tab.locator("form[aria-label='Restore from recovery kit']");
     await kitForm.getByLabel("Sync server address").fill("https://sync.example.com");

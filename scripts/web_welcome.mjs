@@ -183,7 +183,7 @@ try {
   await page.locator(".sync-setup-note").waitFor();
   assert.equal(await page.locator(".sync-setup-note").textContent(),
     "To use your notes on your phone, set up a sync server here, then open the join link on your phone.");
-  assert.equal(await page.getByRole("button", { name: "Set up local network sync" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Between my devices" }).count(), 0);
   await page.locator('.settings-workspace button[aria-label="Close settings"]').click();
 
   // 3. Settings → Vault → Switch vault returns to the list; a duplicate name

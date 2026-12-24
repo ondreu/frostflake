@@ -86,8 +86,9 @@ notes, limited to the folders you choose. The
 
 ## Sync and security
 
-- **Between your devices**, directly on the same network, or through your own
-  relay.
+- **Between your devices**, directly on the same network or through a relay.
+  Scan a QR code or type a short code, confirm on both, done. A new device can
+  join from the start screen, without a notebook of its own.
 - **Through your own server**, with a small container: see
   [self-hosting](docs/self-hosting.md).
 

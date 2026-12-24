@@ -289,7 +289,7 @@ try {
   await createVault(second.window, "Second");
   const secondVault = join(secondPlaces, "Second");
   await openSync(second.window);
-  await second.window.click(await second.window.button("Join my other device"));
+  await second.window.click(await second.window.button("Join a synced notebook"));
   await second.window.click(await second.window.button("I have a join link from a sync server"));
   await second.window.fill("form[aria-label='Join a server vault'] input[placeholder]", joinUrl);
   await second.window.fill("form[aria-label='Join a server vault'] input[inputmode=numeric]", code);

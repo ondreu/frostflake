@@ -735,7 +735,6 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .pair-scan-start { display: flex; align-items: center; justify-content: center; gap: var(--space-2); }
 .sync-setup .pair-input { font-family: var(--mono); font-size: 20px; letter-spacing: .08em; text-transform: uppercase; }
 .pair-others { display: grid; justify-items: start; gap: var(--space-1); padding-block-start: var(--space-3); border-block-start: 1px solid var(--color-border); }
-.pairing-address { font-family: var(--mono); user-select: all; }
 .add-device { margin-top: var(--space-5); }
 .sync-setup-note { margin: 0; padding: var(--pad-notice); border-radius: var(--r-card); background: var(--panel-2); color: var(--muted); }
 .sync-setup-result { margin: 0; padding: var(--pad-notice); border-radius: var(--r-card); background: var(--green-soft, var(--accent-soft)); color: var(--green, var(--accent-ink)); }

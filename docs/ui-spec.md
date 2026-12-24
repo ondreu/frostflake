@@ -679,19 +679,35 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   have that mode. A choice applies at once; a note says so when it is for the
   mode not shown now. A scheme is one entry in `THEMES` (`theme.ts`), data only:
   notes, code, Hearth, graph, canvas, tasks, tables, diagrams and AI follow it.
+- **Adding a device** (`pairing.tsx`, December 24). The member shows a QR code
+  and the same code to type, with the time left. The new device scans (phone) or
+  types it, then names itself. Three steps are always visible: Find it, Confirm,
+  Copy notes. Nobody is asked how to connect. Both screens show the same number
+  and each person confirms. A search ends after 30 seconds and counts down. A
+  failure names what happened and lists what to do, most likely first, from what
+  both devices know (VPN, local-network permission, relay, expired or wrong
+  code), with Try again. If the relay was the way, the confirm screen says it
+  stays in use and where to turn it off.
+- **Joining needs no vault.** The start screen has "Join a synced notebook"
+  beside making and opening one, at the same size. The notebook's folder is made
+  only once the other person confirmed.
+- **Restore from the recovery kit** takes the 24 words or the passphrase; only
+  kits from before December 24, 2026 with a passphrase need both.
 - **Saved settings** keep their keys when a setting moves to another page.
 - **Sync** (`sync-page.tsx`, `sync-view.ts`) opens with one card that says how
   sync is doing: synced, waiting, offline with the next try, or stopped with
   the reason. Conflicts, a server restore to confirm and files that are too
   large stand at the top, never in a fold. While sync is off there are three
-  choices: set it up here, join another device, restore from the recovery kit.
-  Only the desktop then asks how (local network or a server). Setup shows its
+  choices: set it up here, join a synced notebook, restore from the recovery kit.
+  Only the desktop and Android then ask where, and only for setting up (between
+  my devices or a server). Setup shows its
   steps. Below come Devices, with Add a device in the same card, and What syncs.
   With device-to-device
   sync each other device has Remove, which asks first and offers the devices
   that one added. A removal that could not be saved stays in the status card
-  until it is. On the desktop, "Outside your home network" follows: Off
-  (default) or Own relay. Own relay opens three steps (what you need and your
+  until it is. On the desktop, "Outside your home network" follows: Off,
+  Frostflake relay or Own relay. It starts off, and a pairing that needed the
+  relay turns it on and says so. Own relay opens three steps (what you need and your
   domain; the file and two commands for the server; paste the link, tested
   before it counts) with a way straight to the last step for the next device.
   Once on, it shows the relay's host and state, never the link. The device map, key fingerprints, own file rules, values by hand and details

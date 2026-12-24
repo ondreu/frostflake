@@ -315,23 +315,25 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   other at the same moment otherwise each held their state while waiting
   on the other until the read timeout. Test: an edit made while two
   `run` processes are going reaches the other vault.
-- Pairing (`pkm_mesh::pairing`, December 6) replaces the pasted invite. A
-  member device shows a six-digit code; the new device's user types it.
-  Both run SPAKE2 (RustCrypto `spake2` 0.4, Ed25519 group, the code as the
-  password) over the encrypted connection, so the code never crosses it
-  and an eavesdropper or relay has nothing to test offline. Whoever
-  connects gets one guess: the member ends the pairing on a wrong code and
-  the code is not reused (one in a million per attempt). The new device
-  then sends its device key and proposed name with an HMAC under the
-  exchanged key over the channel binding; the member checks it, asks its
-  user to approve the named device (names are at most 64 bytes, without
-  control characters), records the approval, and answers with the vault's
-  create operation, tagged the same way. A session follows on the same
-  connection, so the new device leaves with its approval and the vault.
-  `pkm-mesh pair` (shows the code, asks y/N on the terminal, `--yes` for
-  tests) and `pkm-mesh join --code` use it; `approve --device KEY` stays
-  for adding by key. In the apps the code would sit next to a QR code
-  carrying the same code and the member's address.
+- Pairing (`pkm_mesh::handshake`, `pkm_mesh_native::pair`, December 24; it
+  replaced the six-digit code of December 6). One device shows a QR code and
+  the same code as nine characters; the other scans or types it; both people
+  confirm on their own screen. The new device tries the addresses in the QR
+  code, a call on the local network and a relay at the same time, and uses what
+  answers. SPAKE2 proves the code, so it never crosses the connection; the
+  window ends after ten minutes or five wrong codes. The protocol and its
+  limits are in [crypto.md](crypto.md), 4.5. When it fails, the app names the
+  step (find, confirm, copy) and what to do: both devices report whether a VPN
+  is on, whether the system lets the app use the local network, and how each
+  relay answered. `pkm-mesh pair` shows the code on the terminal and
+  `pkm-mesh join` reads it from standard input; `approve --device KEY` stays
+  for adding by key. `scripts/pairing_networks.py` pairs real processes in
+  separate network namespaces: a plain network, a router without broadcasts, a
+  relay only, a VPN with a kill switch on either side, a sleeping device, an
+  expired and a wrong code.
+- Paired devices remember where the others were (`contacts.rs`), so they meet
+  again on a network that passes no broadcasts, and a group that met through a
+  relay keeps it.
 - LAN discovery (`pkm_mesh_native::discovery`, December 6): with
   `--discover PORT`, `pkm-mesh run` broadcasts a 35-byte UDP datagram every
   interval (prefix, version, a random number per process to ignore its own,
@@ -369,8 +371,8 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
 - `pkm-mesh-net run` (in `pkm-mesh-iroh`) is the internet counterpart of
   `pkm-mesh run`: each interval it dials every other member by key, through
   the user's relay (`--relay-link FILE` or `--relay URL`, `[--relay-ca PEM]`) and at any
-  `--peer KEY@HOST:PORT`, and it accepts sessions all the time. Pairing
-  stays on the local network (`pkm-mesh pair`). `docs/self-hosting.md`
+  `--peer KEY@HOST:PORT`, and it accepts sessions all the time. `pkm-mesh pair`
+  stays on the local network; the app pairs over a relay too. `docs/self-hosting.md`
   shows the user's own relay (`pkm-relay`), which serves only devices with
   its token.
 - In the desktop app (December 22) the running service has this path too,
@@ -385,8 +387,8 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   setting for it yet, so an always-on server host still serves the local network only.
 - The relay's link (`https://HOST/#token=…`) is the file `relay` in the
   device's private state folder (0600), never in `mesh.json`, status or
-  logs. The app shows the host and how the relay answers. Each device gets
-  the link by hand until pairing carries it.
+  logs. The app shows the host and how the relay answers. A new device
+  gets the link in pairing.
 - Two defects fixed with it: a round dialed remembered local addresses with
   no time limit and never forgot them, so a laptop away from home stalled
   (now 3 seconds, and an address only heard of is forgotten until it

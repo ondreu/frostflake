@@ -508,7 +508,7 @@ export function ServerAddDevice({ host, onAdded }: { host: SyncSetupHost; onAdde
       case "waiting":
         return (
           <>
-            <p className="instruction">On the new device, open this link. In the app, choose Settings → Sync → Join my other device and paste it.</p>
+            <p className="instruction">On the new device, open this link. In the app, choose Settings → Sync → Join a synced notebook and paste it.</p>
             <a className="server-join-link" href={status.join_url} rel="noreferrer">{status.join_url}</a>
             <div className="sync-setup-actions">
               <button type="button" className="secondary" onClick={copy}>{copied ? t("sync.copied", "Copied") : t("sync.copyLink", "Copy link")}</button>
@@ -693,7 +693,7 @@ export function SyncSetup({ host, onStarted, start }: {
           hint: peerAvailable ? t("sync.startHint", "You do not sync this vault anywhere yet.")
             : t("sync.startServerHint", "You do not sync this vault anywhere yet. You need your own sync server."),
           onChoose: () => setStep(peerAvailable ? "choose-start" : "server-create") },
-        { icon: "devices", title: t("sync.join", "Join my other device"),
+        { icon: "devices", title: t("sync.join", "Join a synced notebook"),
           hint: t("sync.joinHint", "The vault already syncs on another device."),
           onChoose: () => setStep(peerAvailable ? "join" : "server-join") },
         restore,

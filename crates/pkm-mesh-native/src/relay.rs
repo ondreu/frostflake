@@ -11,7 +11,7 @@ const FILE: &str = "relay";
 const TOKEN_HEX: usize = 64;
 
 /// The project's relay, which serves every device within limits. The user
-/// turns it on; it is never used by itself.
+/// turns it on, or a pairing does that could meet nowhere else (`pair.rs`).
 pub const PUBLIC_HOST: &str = "relay.frostflake.dev";
 /// What the app sends instead of a link to choose it.
 pub const PUBLIC: &str = "public";
