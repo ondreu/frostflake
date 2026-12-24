@@ -1813,7 +1813,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await savedAs(patched.replace("name: Projects", "name: Work"));
 
   // 4. Generate a template from the fields of the Base's type.
-  const made = await sheets.invoke("create_object_type", { request: { name: "Project", plural: "Projects", icon: "", properties: [{ key: "status", kind: "text" }] } });
+  const made = await sheets.invoke("create_object_type", { request: { name: "Project", plural: "Projects", icon: "folder", properties: [{ key: "status", kind: "text" }] } });
   assert.equal(made.error, undefined, JSON.stringify(made));
   const generated = await sheets.invoke("template_from_fields", {
     typeName: "Project", properties: [["status", "text"]],
