@@ -100,6 +100,18 @@ for (const still of [false, true]) {
     () => row("Zebra.md").click({ modifiers: ["Control"] }), { still });
   await track(page, say("the file list when a note is pinned"), "box", '[data-explorer-note="Zebra.md"]',
     () => page.getByRole("button", { name: "Pin note", exact: true }).first().click(), { still });
+  // A panel that opens or closes: the text goes along, and the page is laid out once, not in every frame.
+  for (const [name, button] of [["the sidebar closes", "Collapse sidebar"], ["the sidebar opens", "Expand sidebar"], ["the context closes", "Close context"], ["the context opens", "Show context"]]) {
+    await page.evaluate(() => {
+      window.widthWatch?.disconnect();
+      const widths = window.widths = [];
+      window.widthWatch = new ResizeObserver(([entry]) => widths.push(Math.round(entry.contentRect.width)));
+      window.widthWatch.observe(document.querySelector("main.doc"));
+    });
+    await track(page, say(`the text when ${name}`), "box", ".doc-inner", () => page.getByRole("button", { name: button, exact: true }).first().click(), { still });
+    const widths = await page.evaluate(() => window.widths);
+    if (widths.length > 3) failures.push(say(`the page was laid out again and again when ${name}: ${widths}`));
+  }
   await row("Board.canvas").click();
   const b = page.locator('.canvas-node[data-id="b"]');
   await b.waitFor();

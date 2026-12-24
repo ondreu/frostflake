@@ -8,7 +8,7 @@ import { keepScroll } from "./keep-scroll";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection } from "./settings";
 import { SIDE_ITEMS, useGlideList } from "./use-glide-list";
-import { milliseconds } from "./motion.ts";
+import { drawnParts, glideParts, milliseconds } from "./motion.ts";
 import "./panels.css";
 import { LAYOUT_KEY, layoutForStorage, rightColumn, shownWidth, WIDTH_DEFAULTS, widthLimits } from "./panel-layout";
 
@@ -150,8 +150,17 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   // While nothing can answer there is no AI dock at all (user, December 21).
   const column = rightColumn(showContext, aiAvailable && (narrowContext ? narrowOpen === "ai" : layout.aiOpen));
 
-  // While a panel opens or closes, what is wider than it for that moment is clipped.
   const app = useRef<HTMLDivElement>(null);
+  // Read before the change is drawn, so that the way from there can be shown.
+  const panels = `${showSide} ${column} ${widthKind}`;
+  const drawn = useRef({ panels, parts: null as ReturnType<typeof drawnParts> | null });
+  if (drawn.current.panels !== panels && !drawn.current.parts && app.current) drawn.current.parts = drawnParts(app.current);
+  useLayoutEffect(() => {
+    const { parts } = drawn.current;
+    drawn.current = { panels, parts: null };
+    if (app.current && parts) glideParts(app.current, parts);
+  }, [panels]);
+  // While a panel opens or closes, what is wider than it for that moment is clipped.
   const settled = useRef(false);
   useLayoutEffect(() => {
     const root = app.current;

@@ -5,7 +5,8 @@
   height: calc(100dvh - var(--titlebar-height));
   padding: var(--panel-gap);
   gap: var(--panel-gap);
-  overflow: hidden;
+  /* Clipped, not hidden: a focus in a panel that is on its way in must not scroll the window. */
+  overflow: clip;
 }
 .native-titlebar ~ .app { --titlebar-height: 30px; height: calc(100dvh - var(--titlebar-height)); }
 .native-titlebar ~ .welcome { min-height: calc(100dvh - 30px); }
@@ -38,9 +39,7 @@
 .glacier-shell .side, .glacier-shell .right-col {
   position: relative;
   min-height: 0;
-  transition: flex-basis var(--motion-normal) var(--ease-ui);
 }
-.glacier-shell[data-resizing] > * { transition: none; }
 .glacier-shell[data-resizing] { user-select: none; }
 .glacier-shell .side {
   flex: 0 0 var(--side-w);
