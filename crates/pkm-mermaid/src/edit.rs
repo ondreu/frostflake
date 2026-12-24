@@ -741,12 +741,16 @@ impl<'a> Working<'a> {
             Operation::DeleteEdge { from, to, index } => {
                 let (line_index, segment) =
                     self.find_edge(from.as_deref(), to.as_deref(), *index)?;
-                let text = self.lines[line_index].clone();
-                let new_text = delete_edge_segment(&text, segment);
-                if new_text.trim().is_empty() {
-                    self.delete_line(line_index);
-                } else {
-                    self.lines[line_index] = new_text;
+                let indent = self.indent_at(line_index);
+                let kept = self.without_edge(line_index, &segment);
+                match kept.split_first() {
+                    None => self.delete_line(line_index),
+                    Some((first, more)) => {
+                        self.lines[line_index] = format!("{indent}{first}");
+                        for (offset, part) in more.iter().enumerate() {
+                            self.insert_line(line_index + 1 + offset, format!("{indent}{part}"));
+                        }
+                    }
                 }
                 Ok(())
             }
@@ -2557,6 +2561,39 @@ impl<'a> Working<'a> {
 
     /// Finds the edge named by (from, to, index) in diagram order.
     /// Returns the working line index and a re-parsed segment view.
+    /// What stays of an edge line without one of its arrows: the parts left
+    /// and right of it that still say something. A box is kept when its label,
+    /// shape or class is written here, or when no other line names it, so that
+    /// taking away an arrow never takes a box or its label along.
+    fn without_edge(&self, line_index: usize, edge: &flow::EdgeOcc) -> Vec<String> {
+        let text = &self.lines[line_index];
+        let FlowLine::Edge(nodes, links) = flow::parse_flow_line(text) else {
+            return Vec::new();
+        };
+        let named_elsewhere = |id: &str| {
+            let lines = self.lines.iter().enumerate();
+            lines.filter(|(at, _)| *at != line_index).any(|(_, line)| {
+                match flow::parse_flow_line(line) {
+                    FlowLine::Node(node) => node.id == id,
+                    FlowLine::Edge(nodes, _) => nodes.iter().any(|node| node.id == id),
+                    _ => false,
+                }
+            })
+        };
+        let part = |first: usize, last: usize| {
+            let written = text[nodes[first].span.0..nodes[last].span.1].to_owned();
+            let linked = links
+                .iter()
+                .any(|link| first <= link.from && link.to <= last);
+            let bare = written == text[nodes[first].id_span.0..nodes[first].id_span.1];
+            (linked || !bare || !named_elsewhere(&nodes[first].id)).then_some(written)
+        };
+        [part(0, edge.from), part(edge.to, nodes.len() - 1)]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
     fn find_edge(
         &self,
         from: Option<&str>,
@@ -2789,28 +2826,6 @@ fn retype_edge_line(
     line.replace_range(segment.arrow_span.0..segment.arrow_span.1, arrow);
     let _ = label;
     line
-}
-
-fn delete_edge_segment(text: &str, segment: flow::EdgeOcc) -> String {
-    let (start, end) = segment.segment_span;
-    let mut line = String::with_capacity(text.len());
-    line.push_str(&text[..start]);
-    line.push_str(&text[end..]);
-    // Collapse the double space a middle deletion leaves around arrows.
-    let mut cleaned = String::new();
-    let mut previous_space = false;
-    for ch in line.chars() {
-        if ch == ' ' {
-            if previous_space {
-                continue;
-            }
-            previous_space = true;
-        } else {
-            previous_space = false;
-        }
-        cleaned.push(ch);
-    }
-    cleaned.trim_end().to_owned()
 }
 
 /// Removes every occurrence of `id` from an edge line, re-joining the
