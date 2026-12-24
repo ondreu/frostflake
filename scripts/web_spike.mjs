@@ -2516,6 +2516,23 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Property value").fill("blue");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await waitForBytes(page, HELD_BARE, encode("---\nstatus: open\ncolor: blue\n---\n" + heldBare));
+  // While a note opens, the card of the note before it stands still: what is
+  // typed into it would be lost, or land in the other note.
+  await page.evaluate(() => {
+    const { host } = window.pkmSpike;
+    const read = host.properties.bind(host);
+    const held = new Promise((resolve) => { window.releaseProperties = resolve; });
+    host.properties = async (source) => { await held; return read(source); };
+  });
+  await page.getByRole("button", { name: "Add property" }).click();
+  await page.getByLabel("Property name").fill("half");
+  await page.locator('nav[aria-label="Files"]').locator(`button[title="${HELD_LIST}"]`).click();
+  await page.locator(`.note-header[data-path="${HELD_LIST}"]`).waitFor({ state: "attached" });
+  await page.waitForFunction(() => document.querySelector(".k-frontmatter")?.inert === true);
+  await page.evaluate(() => window.releaseProperties());
+  await page.getByRole("button", { name: "Remove three from aliases" }).waitFor();
+  await page.waitForFunction(() => document.querySelector(".k-frontmatter")?.inert === false);
+  assert.equal(await page.getByLabel("Property name").count(), 0, "a form half filled in stays with its note");
   // The add form keeps what was typed when frontmatter appears in the file
   // from outside (another app, a sync): the form is not remounted, so the typed
   // name and value survive, and submitting writes into the new frontmatter.

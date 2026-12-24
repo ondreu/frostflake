@@ -23,7 +23,7 @@ export type Source = Pick<NoteStore, "files" | "read" | "readMany"> & Partial<Pi
 /** `size` and `modified` are null where only the name was looked up. */
 type Listed = { path: string; size: number | null; modified: number | null };
 /** What changed since the look before: `changed` may name a note whose text is the same. */
-export type NoteChanges = { changed: NoteText[]; gone: string[] };
+export type NoteChanges = { changed: NoteText[]; gone: string[]; /** Every file outside hidden folders. */ files: Listed[] };
 /** One step of a look: first what the listing says, then the notes a batch at a time. */
 export type NoteStep = {
   /** Every file outside hidden folders; only in the first step. */
@@ -103,8 +103,9 @@ export function noteSteps(store: Source, clock: () => number = Date.now, first?:
 export function noteChanges(store: Source, clock: () => number = Date.now): () => Promise<NoteChanges> {
   const steps = noteSteps(store, clock, () => []);
   return async () => {
-    const all: NoteChanges = { changed: [], gone: [] };
-    for await (const { changed, gone } of steps()) {
+    const all: NoteChanges = { changed: [], gone: [], files: [] };
+    for await (const { changed, gone, files } of steps()) {
+      if (files) all.files = files;
       all.changed.push(...changed.map(({ path, source, revision }) => ({ path, source, revision })));
       all.gone.push(...gone);
     }
@@ -113,34 +114,39 @@ export function noteChanges(store: Source, clock: () => number = Date.now): () =
   };
 }
 
-export type NoteTexts = (wanted?: (path: string) => boolean) => Promise<NoteText[]>;
+export type NoteTexts = {
+  (wanted?: (path: string) => boolean): Promise<NoteText[]>;
+  /** The same notes, and every file there was at that look. */
+  withFiles(): Promise<Looked>;
+};
+type Looked = { notes: NoteText[]; files: Listed[] };
 
 /** The notes outside hidden folders by path. One that is gone or not UTF-8 is left out. */
 export function noteTexts(store: Source, clock: () => number = Date.now): NoteTexts {
   const changes = noteChanges(store, clock);
   const held = new Map<string, NoteText>();
-  let reading: Promise<NoteText[]> | null = null;
-  let again: Promise<NoteText[]> | null = null;
+  let reading: Promise<Looked> | null = null;
+  let again: Promise<Looked> | null = null;
 
-  const look = async (): Promise<NoteText[]> => {
-    const { changed, gone } = await changes();
+  const look = async (): Promise<Looked> => {
+    const { changed, gone, files } = await changes();
     for (const path of gone) held.delete(path);
     for (const note of changed) held.set(note.path, note);
-    return [...held.values()].sort(byPath);
+    return { notes: [...held.values()].sort(byPath), files };
   };
 
   // A question asked while a look is under way gets the one after it: what was
   // written in between must be in the answer.
-  const ask = (): Promise<NoteText[]> => {
+  const ask = (): Promise<Looked> => {
     if (!reading) {
       reading = look().finally(() => { reading = null; });
       return reading;
     }
-    again ??= reading.catch(() => []).then(() => { again = null; return ask(); });
+    again ??= reading.catch(() => undefined).then(() => { again = null; return ask(); });
     return again;
   };
-  return async (wanted) => {
-    const notes = await ask();
+  return Object.assign(async (wanted?: (path: string) => boolean) => {
+    const { notes } = await ask();
     return wanted ? notes.filter(({ path }) => wanted(path)) : notes;
-  };
+  }, { withFiles: ask });
 }

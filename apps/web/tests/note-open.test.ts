@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as noteOpenModule from "../src/note-open.ts";
-import { breather, describeHostError, HOST_UNAVAILABLE_MESSAGE, readFileOrMissing, visibleFiles, visiblePaths } from "../src/note-open.ts";
+import { baseViewRows, breather, describeHostError, HOST_UNAVAILABLE_MESSAGE, readFileOrMissing, visibleFiles, visiblePaths } from "../src/note-open.ts";
 
 const rawBrowserText = "A requested file or directory could not be found at the time an operation was processed.";
 const missing = () => new DOMException(rawBrowserText, "NotFoundError");
@@ -73,17 +73,12 @@ test("the stable missing-file failure keeps the NotFoundError name for callers",
   assert.equal(name, "NotFoundError");
 });
 
-test("a base view reads attachment bytes without requiring them to be notes", () => {
-  const helper = (noteOpenModule as unknown as { baseViewRow?: unknown }).baseViewRow;
-  assert.equal(typeof helper, "function", "note-open exports baseViewRow");
-  const make = (helper as (path: string, bytes: Uint8Array) => unknown);
-  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
-  assert.deepEqual(make("Attachments/pixel.png", png), {
-    path: "Attachments/pixel.png", size: png.length, mtime_ms: null, ctime_ms: null, text: "",
-  });
-  assert.equal((make("Notes/Bad.md", png) as { text: string } | null), null);
-  const note = make("Notes/One.md", new TextEncoder().encode("# One\n")) as { text: string };
-  assert.equal(note.text, "# One\n");
+test("a base view has files that are no notes by their facts alone", () => {
+  const row = (path: string, size: number, text = "") => ({ path, size, mtime_ms: null, ctime_ms: null, text });
+  assert.deepEqual(baseViewRows(
+    [{ path: "Notes/One.md", size: 6 }, { path: "Notes/Bad.md", size: 10 }, { path: "Attachments/pixel.png", size: 10 }],
+    [{ path: "Notes/One.md", source: "# One\n" }],
+  ), [row("Attachments/pixel.png", 10), row("Notes/One.md", 6, "# One\n")]);
 });
 
 test("a browser detail keeps the plain sentence but carries name, operation and elapsed time", () => {
