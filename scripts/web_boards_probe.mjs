@@ -516,7 +516,10 @@ async function graphDesktop(dark) {
       assert.ok(pairs >= 1 && pairs < 20, `${pairs} pairs that are alike and not linked`);
       await shot(page, "graph-unlinked");
       await panel.getByRole("checkbox", { name: "Similar notes" }).uncheck();
-      assert.equal(await panel.getByRole("checkbox", { name: "Only similar but not linked" }).isDisabled(), true);
+      assert.equal(await panel.getByRole("checkbox", { name: "Only similar but not linked" }).isChecked(), false);
+      // It needs the similar notes, so it brings them back.
+      await panel.getByRole("checkbox", { name: "Only similar but not linked" }).check();
+      assert.equal(await panel.getByRole("checkbox", { name: "Similar notes" }).isChecked(), true);
       await panel.getByRole("button", { name: "Back to the usual look" }).click();
       await panel.getByRole("button", { name: "Close" }).click();
       await page.waitForTimeout(1200);
