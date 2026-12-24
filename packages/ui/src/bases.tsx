@@ -559,6 +559,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
             close();
             created.current = problem ? null : path;
             setNotice(problem ? { problem: true, text: t("bases.createdBare", "Created “{name}”, but its properties were not saved: {problem}", { name: rowTitle({ path, cells: [] }), problem: errorMessage(problem) }), open: path } : { text: t("bases.created", "Created “{name}”.", { name: rowTitle({ path, cells: [] }) }), open: path });
+            (object?.onChanged ?? onChanged)?.();
             refreshRows();
             return null;
           } catch (problem) { return errorMessage(problem); }

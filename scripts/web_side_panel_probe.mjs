@@ -367,8 +367,15 @@ try {
         await attempt(`${label} peek width`, async () => {
           await peekLink(page, "Leaf");
           const range = await gripRange(page);
-          assert.deepEqual([range.min, range.max], [360, 720], `${label}: peek width range at 1440 px`);
-          assert.equal(range.now, 480, `${label}: a peek opens at the default peek width`);
+          // Wider, the document would have no room and the panel would fold away.
+          assert.deepEqual([range.min, range.max], [360, 705], `${label}: peek width range at 1440 px`);
+          await grip(page).focus();
+          await grip(page).press("End");
+          await settle(page);
+          assert.ok(await page.locator(".beside-editor").isVisible(), `${label}: the panel stays at its widest`);
+          await grip(page).dblclick();
+          await settle(page);
+          assert.equal((await gripRange(page)).now, 480, `${label}: a peek opens at the default peek width`);
           const head = await page.evaluate(() => [...document.querySelectorAll(".beside-head > *")]
             .map((element) => Math.round(element.getBoundingClientRect().top + element.getBoundingClientRect().height / 2)));
           assert.ok(head.length >= 2 && Math.max(...head) - Math.min(...head) <= 4,

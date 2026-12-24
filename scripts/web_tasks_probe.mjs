@@ -184,6 +184,10 @@ async function run({ name, width, height, dark = false }) {
       await view.getByRole("button", { name: "Matrix" }).click();
       await view.getByText("Do now").first().waitFor();
       await unmarked("the matrix");
+      if (!phone) {
+        const names = await view.locator(".tcard .ttl").evaluateAll((all) => all.map((name) => Math.round(name.getBoundingClientRect().width)));
+        assert.ok(names.length && Math.min(...names) >= 110, `a task's name has room in the matrix: ${names}`);
+      }
       await shot("matrix");
       await view.getByRole("button", { name: "List" }).click();
       await row("Write the front page").waitFor();

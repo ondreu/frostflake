@@ -135,15 +135,21 @@ const WIDTH_RULES: Readonly<Record<WidthKind, { min: number; cap: number; share:
 /** Below this window width the inspector keeps its minimum, leaving room for the document. */
 export const NARROW_WINDOW = 1050;
 
-/** The grip's range for a width at this window width: the minimum, and the cap or a share of the window. */
-export function widthLimits(kind: WidthKind, windowWidth: number): [number, number] {
+/** What the document needs beside the panels, with the gaps between them. With less, the inspector folds away. */
+export const DOCUMENT_ROOM = 465;
+
+/**
+ * The grip's range for a width at this window width: the minimum, and the cap or a share of the window, but never so
+ * much that the document has no room beside the left panel and the inspector would fold away under the pointer.
+ */
+export function widthLimits(kind: WidthKind, windowWidth: number, leftWidth = 0): [number, number] {
   const { min, cap, share } = WIDTH_RULES[kind];
-  return [min, Math.max(min, Math.min(cap, Math.floor(windowWidth * share)))];
+  return [min, Math.max(min, Math.min(cap, Math.floor(windowWidth * share), windowWidth - leftWidth - DOCUMENT_ROOM))];
 }
 
 /** The width to show: the saved one (or the default) within the limits; the minimum in a narrow window. */
-export function shownWidth(kind: WidthKind, saved: unknown, windowWidth: number): number {
-  const [min, max] = widthLimits(kind, windowWidth);
+export function shownWidth(kind: WidthKind, saved: unknown, windowWidth: number, leftWidth = 0): number {
+  const [min, max] = widthLimits(kind, windowWidth, leftWidth);
   if (windowWidth <= NARROW_WINDOW) return min;
   const value = typeof saved === "number" && Number.isFinite(saved) ? saved : WIDTH_DEFAULTS[kind];
   return Math.min(max, Math.max(min, Math.round(value)));

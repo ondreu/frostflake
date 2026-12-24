@@ -10,7 +10,7 @@ import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection 
 import { SIDE_ITEMS, useGlideList } from "./use-glide-list";
 import { drawnParts, glideParts, milliseconds } from "./motion.ts";
 import "./panels.css";
-import { LAYOUT_KEY, layoutForStorage, rightColumn, shownWidth, WIDTH_DEFAULTS, widthLimits } from "./panel-layout";
+import { DOCUMENT_ROOM, LAYOUT_KEY, layoutForStorage, rightColumn, shownWidth, WIDTH_DEFAULTS, widthLimits } from "./panel-layout";
 
 const LIMITS = { side: [180, 380], ai: [20, 80] } as const;
 /** The inspector's widths (normal and peek) have limits that follow the window; see panel-layout.ts. */
@@ -152,8 +152,9 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   const documentArea = useRef<HTMLElement>(null);
   const sideWidth = Math.min(layout.side, width <= 1050 ? 220 : LIMITS.side[1]);
   const widthKind = contextPeek ? "peek" : "ctx";
-  const rightWidth = shownWidth(widthKind, layout[widthKind], width);
-  const narrowContext = width < (layout.rail ? 64 : sideWidth) + rightWidth + 465;
+  const leftWidth = layout.rail ? 64 : sideWidth;
+  const rightWidth = shownWidth(widthKind, layout[widthKind], width, leftWidth);
+  const narrowContext = width < leftWidth + rightWidth + DOCUMENT_ROOM;
   const narrowSide = width < sideWidth + 48 + 560;
   const showSide = narrowSide ? narrowOpen === "side" : !layout.rail;
   const showContext = narrowContext ? narrowOpen === "ctx" : layout.context;
@@ -237,7 +238,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   useEffect(() => onOpenAiBeside(() => showAi.current()), []);
 
   function limits(which: Size): readonly [number, number] {
-    return which === "ctx" || which === "peek" ? widthLimits(which, width) : LIMITS[which];
+    return which === "ctx" || which === "peek" ? widthLimits(which, width, leftWidth) : LIMITS[which];
   }
 
   function size(which: Size, value: number) {

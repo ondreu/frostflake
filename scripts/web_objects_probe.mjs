@@ -141,6 +141,18 @@ async function walk(browser, view) {
     assert.equal(await row("Lamps").locator(".bv-stars").count(), 1, `${label}: a rating shows as stars`);
     assert.equal(await page.getByText("Show more").count(), 0);
     await shot("overview");
+    if (!phone) {
+      // One more here is one more in the left panel, at once.
+      const count = async () => Number(await nav.locator('[data-object-row="type:Book"] .count').textContent());
+      const had = await count();
+      await page.getByRole("button", { name: "New book", exact: true }).click();
+      await popover().getByRole("textbox", { name: "Name" }).fill("One more");
+      await popover().getByRole("button", { name: "Create", exact: true }).click();
+      await until("the new book in the count", async () => await count() === had + 1);
+      await page.evaluate(() => window.pkmSpike.store.remove("Books/One more.md"));
+      await page.reload();
+      await overview("Book");
+    }
 
     // 2. An object's page: each property with its own control, in place.
     await row("Newts").getByText("Newts").click();

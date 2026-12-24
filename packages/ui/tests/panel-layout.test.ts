@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import * as panelLayout from "../src/panel-layout.ts";
 import { test } from "node:test";
 import {
-  isCollapsed, LAYOUT_KEY, layoutForStorage, loadSections, readSections, rightColumn, saveSections, shownWidth, WIDTH_DEFAULTS, widthLimits,
+  DOCUMENT_ROOM, isCollapsed, LAYOUT_KEY, layoutForStorage, loadSections, readSections, rightColumn, saveSections, shownWidth, WIDTH_DEFAULTS, widthLimits,
   withCollapsed, resolveSections, moveSection, withHidden, isHidden, ALL_SECTIONS, type SectionId,
 } from "../src/panel-layout.ts";
 
@@ -73,6 +73,14 @@ test("widths: normal and peek have their own limits, scaled to the window", () =
   assert.deepEqual(widthLimits("peek", 1280), [360, 640]);
   // A tiny window never inverts the range.
   assert.deepEqual(widthLimits("peek", 500), [360, 360]);
+});
+
+test("the widest inspector leaves the document its room, so that it never folds away while it is resized", () => {
+  for (const windowWidth of [1060, 1280, 1440, 1920]) for (const left of [64, 180, 270, 380]) for (const kind of ["ctx", "peek"] as const) {
+    const [min, max] = widthLimits(kind, windowWidth, left);
+    assert.ok(max === min || windowWidth >= left + max + DOCUMENT_ROOM, `${kind} ${max} in ${windowWidth} beside ${left}`);
+    assert.equal(shownWidth(kind, 9999, windowWidth, left), windowWidth <= 1050 ? min : max);
+  }
 });
 
 test("shownWidth clamps the saved width, falls back to the default, and keeps the minimum in a narrow window", () => {

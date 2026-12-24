@@ -74,7 +74,7 @@ export function ChangeTypeDialog({ host, types, paths, onClose, onChanged }: {
   const names = paths.slice(0, 4).map(objectName).join(", ") + (paths.length > 4 ? t("objects.andMore", " and {count} more", { count: paths.length - 4 }) : "");
   const kept = new Set(type?.properties.filter((property) => property.auto).map((property) => property.key));
   const lost = fresh ? rows.filter((row) => row.values.length && !kept.has(row.from)) : rows.filter((row) => row.to === null && row.values.length);
-  return <Popover label={title} title={title} sheet={mobile} wide onClose={() => { if (!busy) onClose(); }}>
+  return <Popover label={title} title={title} sheet={mobile} wide asks onClose={() => { if (!busy) onClose(); }}>
     <div className="bv-form type-change" data-type-change>
       <p className="bv-faint">{names}</p>
       {choices.length === 0 && notes && <p>{t("objects.noOtherType", "There is no other type to choose.")}</p>}
