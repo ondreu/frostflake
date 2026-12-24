@@ -4,6 +4,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArtifactView } from "./artifact-view";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
+import { CodeField } from "./code-field";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { wholeNotePatches } from "./units";
@@ -66,8 +67,7 @@ export default function ArtifactPage({ host, path, title, canWrite, onAskAi, onO
       </>}
     </header>
     {problem && <p className="notice" role="alert">{problem}</p>}
-    {code ? draft && <textarea className="artifact-page-code" aria-label={t("artifact.codeLabel", "The artifact's code")} spellCheck={false} autoCapitalize="off" autoCorrect="off"
-      readOnly={!canWrite || busy} value={draft.text} onChange={(event) => edit(event.currentTarget.value)} />
+    {code ? draft && <CodeField label={t("artifact.codeLabel", "The artifact's code")} lang="html" value={draft.text} readOnly={!canWrite || busy} onChange={edit} />
       : <div className="artifact-page-body"><ArtifactView host={host} path={path} selection={{ kind: "file" }} embedded onOpenNote={onOpenNote} onOpenTasks={onOpenTasks} onVaultChanged={onChanged} /></div>}
   </div>;
 }
