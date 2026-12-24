@@ -25,11 +25,11 @@ import { TaskActions, nextKeptText, sameTask, type TaskPlan, type TaskWriter, ty
 import { PopMenu, type MenuPoint } from "./pop-menu";
 import { TaskObjectBar, checkboxChoices, holdPress, TaskPanel, useTaskStore, type TaskStore } from "./task-parts";
 import { batchNodeViews } from "./node-view-batch";
-import { attachTasks, continuation, foldCompletion, isStatusMark, localDate, soleLink, statusInfo, statusOf } from "./tasks-model";
+import { attachTasks, continuation, foldCompletion, isStatusMark, localDate, soleLink, statusInfo, statusOf, taskDescription, withTaskDescription } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { calloutSource } from "./callouts";
 import { BlockControls } from "./block-controls";
-import { infoWithHeight, type BlockFacts } from "./block-menu-model";
+import { infoWithHeight, type EmbedHeight, type BlockFacts } from "./block-menu-model";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { PhoneFormatBar } from "./phone-format-bar";
@@ -579,6 +579,8 @@ type ViewState = {
   changeEmbed: (getPos: () => number | undefined, spot: EmbedSpot | Inline, change: EmbedChange, drawn?: Unit) => Promise<boolean>;
   /** Opens a block's Markdown in the source editor. */
   openSource: (unit: Unit) => void;
+  /** Writes the lines under a task. */
+  describeTask?: (unit: Unit, text: string) => void;
 };
 
 const ViewContext = createContext<ViewState | null>(null);
@@ -618,7 +620,11 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       const rest = unit.vaultTask ? continuation(unit) : [];
       body = unit.vaultTask && view.taskActions && <TaskPanel task={unit.vaultTask} actions={view.taskActions} canWrite={view.canWrite}
         title={unit.titleInline && <InlineView nodes={unit.titleInline} ctx={view.parts} />}
-        extra={rest.length > 0 && <InlineView nodes={rest} ctx={view.parts} />} />;
+        extra={rest.length > 0 && <InlineView nodes={rest} ctx={view.parts} />}
+        description={view.describeTask && unit.vaultTask.end_byte <= unit.end ? {
+          value: taskDescription(text(unit.start, unit.end), text(unit.start, unit.vaultTask.end_byte).length),
+          save: (value) => view.describeTask!(unit, value),
+        } : undefined} />;
     } else if (kind === "table") {
       body = (
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
@@ -697,7 +703,7 @@ type EdgeActions = {
   makeTask: (unit: Unit) => void;
   addLine: (unit: Unit) => void;
   copyLink: (target: string) => void;
-  height: (unit: Unit, info: string, height: number) => void;
+  height: (unit: Unit, info: string, height: EmbedHeight) => void;
   source: (unit: Unit) => void;
   drag: (event: ReactDragEvent, unit: Unit) => void;
   touch: (event: ReactPointerEvent, unit: Unit, block: HTMLElement) => void;
@@ -5288,6 +5294,13 @@ export default function RichEditor(props: PreviewProps) {
     blockMounted,
     changeEmbed: (getPos, spot, change, drawn) => controller.changeEmbed(getPos, spot, change, drawn),
     openSource: openBlockSource,
+    describeTask: canWrite ? (unit, value) => {
+      const now = controller.base;
+      if (!now || !unit.vaultTask) return;
+      const raw = visibleRaw(now.bytes, unit.start, unit.end);
+      const own = visible(visibleRaw(now.bytes, unit.start, unit.vaultTask.end_byte)).length;
+      void controller.editBlockSource(unit, raw, withTaskDescription(visible(raw), own, value));
+    } : undefined,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh, onOpenWorkbook, taskActions, store]);
 

@@ -105,6 +105,8 @@
 /* Tables. */
 .note-table { position: relative; margin: var(--space-3) 0; }
 .table-body { position: relative; }
+/* Across a full-width page a table keeps to the width of a text column and grows with what is in it. */
+:root[data-line-mode="full"] .preview .table-body { width: fit-content; min-width: min(100%, var(--readable-width)); max-width: 100%; }
 @media (hover: hover) { .table-body[data-adding] { margin-bottom: var(--space-6); } }
 .note-table .u-table { background:
     linear-gradient(to right, var(--panel) 40%, transparent) left / 32px 100% no-repeat local,

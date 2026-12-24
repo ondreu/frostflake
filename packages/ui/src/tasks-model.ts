@@ -556,6 +556,26 @@ export function continuation(unit: Unit): Inline[] {
   return rest;
 }
 
+/** The description of a task's block, the lines after its own, without the indentation that ties them to the task. */
+export function taskDescription(raw: string, lineEnd: number): string {
+  return raw.slice(lineEnd).replace(/^\r?\n/, "").replace(/\s+$/, "").split(/\r?\n/).map((line) => line.trimStart()).join("\n");
+}
+
+/**
+ * The same block with another description. Empty lines go: after one the text
+ * would be a paragraph of its own, not the task's. No description leaves the task's line alone.
+ */
+export function withTaskDescription(raw: string, lineEnd: number, text: string): string {
+  const head = raw.slice(0, lineEnd).replace(/[ \t]+$/, "");
+  const old = raw.slice(lineEnd);
+  const tail = /\s*$/.exec(old)![0].replace(/^[ \t]+/, "");
+  const lead = /^[ \t]*/.exec(raw)![0];
+  const marker = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.exec(raw)?.[0].length ?? 2;
+  const indent = /^\r?\n([ \t]+)\S/.exec(old)?.[1] ?? lead + " ".repeat(marker - lead.length);
+  const lines = text.split(/\r?\n/).map((line) => line.trimStart()).filter(Boolean);
+  return [head, ...lines.map((line) => indent + line)].join("\n") + tail;
+}
+
 /** Whether a unit's text is one link and nothing else but a block id. */
 export function soleLink(inline: Inline[]): boolean {
   const said = inline.filter((node) => node.t !== "text" || !/^\s*(?:\^[\w-]+)?\s*$/.test(node.text));

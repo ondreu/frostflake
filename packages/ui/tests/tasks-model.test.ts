@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { taskDescription, withTaskDescription } from "../src/tasks-model.ts";
 import { test } from "node:test";
 import {
   NO_FILTERS, addDays, applyChip, applyFilters, attachTasks, boardColumns, compareTasks, continuation, dateLabel, daysFrom, findTask, foldCompletion,
@@ -266,4 +267,17 @@ test("units learn which of them are tasks, and only names with markup are parsed
   assert.equal(await attachTasks(host, units, source, "A.md", "r1", null), units);
   const more = { ...marked[2], inline: [{ t: "text", text: "x", start: 33, end: 40 }, { t: "br", start: 52, end: 53 }, { t: "text", text: "and more", start: 54, end: 62 }] } as never;
   assert.deepEqual(continuation(more).map((node) => (node as { text?: string }).text), ["and more"]);
+});
+
+test("the lines under a task are read without their indentation and written back with it", () => {
+  const line = "  - [ ] Call Ada [due:: 2026-12-24]";
+  const raw = `${line}\n    Her number is new.\n    Ask about **tea**.\n\n`;
+  assert.equal(taskDescription(raw, line.length), "Her number is new.\nAsk about **tea**.");
+  assert.equal(withTaskDescription(raw, line.length, "Her number is new.\nAsk about **tea**."), raw);
+  assert.equal(withTaskDescription(raw, line.length, "One\n\nTwo"), `${line}\n    One\n    Two\n\n`, "an empty line would end the task");
+  assert.equal(withTaskDescription(raw, line.length, "  "), `${line}\n\n`);
+  assert.equal(taskDescription(`${line}\n`, line.length), "");
+  assert.equal(withTaskDescription(`${line}\n`, line.length, "New"), `${line}\n    New\n`);
+  assert.equal(withTaskDescription("- [ ] Last", 10, "New"), "- [ ] Last\n  New");
+  assert.equal(withTaskDescription("10. [ ] Tab\n\tOld", 11, "New"), "10. [ ] Tab\n\tNew", "the indentation it had");
 });
