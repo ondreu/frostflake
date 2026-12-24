@@ -4925,6 +4925,8 @@ export default function RichEditor(props: PreviewProps) {
     setConflict(null);
   }, [note.path]);
   const [properties, setProperties] = useState<Properties | null>(null);
+  /** The note these properties were read from. */
+  const [propertiesOf, setPropertiesOf] = useState<string | null>(null);
   const [objectTypes, setObjectTypes] = useState<import("./host").ObjectType[]>([]);
   const [propertyTypes, setPropertyTypes] = useState<Record<string, string>>({});
   const [propertyTypesRevision, setPropertyTypesRevision] = useState<string | null>(null);
@@ -5131,9 +5133,9 @@ export default function RichEditor(props: PreviewProps) {
 
   useEffect(() => {
     let live = true;
-    host.properties(note.source).then((next) => live && setProperties(next), (error) => onStatus(errorMessage(error)));
+    host.properties(note.source).then((next) => { if (live) { setProperties(next); setPropertiesOf(note.path); } }, (error) => onStatus(errorMessage(error)));
     return () => { live = false; };
-  }, [host, note.source, onStatus]);
+  }, [host, note.source, note.path, onStatus]);
 
   useEffect(() => {
     if (!host.listComments) return;
@@ -5348,9 +5350,11 @@ export default function RichEditor(props: PreviewProps) {
     onOpen={(path) => openPath(path)} onTypeChanged={props.objects!.onTypeChanged && ((said) => void controller.flush().then(() => props.objects!.onTypeChanged!(said)))} /> : null;
   const placement = props.objects ? settings.objectProperties : settings.propertyPlacement;
   const propertiesInSide = placement === "side" && props.propertiesTarget !== undefined;
-  const propertyCard = showCard && placement !== "hidden" && (objectPage ? <div className="unit k-frontmatter" data-unit="frontmatter">{objectPage}</div> :
-    <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined}>
-      {properties && <PropertiesCard properties={properties} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
+  // While another note opens, the card is still that of the note before it: it is looked at, not used.
+  const cardBefore = propertiesOf !== note.path || base?.path !== note.path;
+  const propertyCard = showCard && placement !== "hidden" && (objectPage ? <div className="unit k-frontmatter" data-unit="frontmatter" inert={cardBefore}>{objectPage}</div> :
+    <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined} inert={cardBefore}>
+      {properties && <PropertiesCard key={propertiesOf} properties={properties} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
         declaredType={declaredObjectType} types={objectTypes}
         loadPaths={() => host.listPaths()} unknownType={unknownObjectType}
         propertyTypes={propertyTypes}
