@@ -50,7 +50,7 @@ mod moves;
 mod note_cache;
 #[cfg(feature = "fill-counters")]
 #[doc(hidden)]
-pub use note_cache::fill_counts as fill_counts_for_tests;
+pub use note_cache::fill_count as fill_count_for_tests;
 mod backup;
 mod note_info;
 mod object_transactions;

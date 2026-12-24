@@ -137,9 +137,7 @@ impl Vault {
             "",
             &self.access,
             &mut |directory, name, source_path| {
-                if let Some(parsed) =
-                    self.cached_note_links(directory, name.as_ref(), source_path)?
-                {
+                if let Some(parsed) = self.cached_note(directory, name.as_ref(), source_path)? {
                     sources.push((source_path.to_owned(), parsed));
                 }
                 visited.push(source_path.to_owned());
@@ -254,7 +252,7 @@ impl Vault {
                 _ => continue,
             };
             let (directory, name) = self.movable_location(std::path::Path::new(path))?;
-            let Some(parsed) = self.cached_note_links(&directory, name, path)? else {
+            let Some(parsed) = self.cached_note(&directory, name, path)? else {
                 continue;
             };
             let found = if canvas {

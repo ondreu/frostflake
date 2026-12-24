@@ -40,10 +40,9 @@ fn a_first_scan_of_many_notes_finds_everything_and_sees_later_edits() {
         serde_json::to_value(&tasks).unwrap(),
         serde_json::to_value(&again).unwrap()
     );
-    let (full, links_only) = pkm_vault_fs::fill_counts_for_tests();
     assert_eq!(
-        (full, links_only),
-        (0, 0),
+        pkm_vault_fs::fill_count_for_tests(),
+        0,
         "the scan itself read notes that several threads should have read"
     );
 

@@ -25,31 +25,24 @@ use serde_json::Map;
 
 use crate::sync_replica::Stamp;
 use crate::{Vault, VaultError, load_note};
-// Per-thread counters for cache-miss fills (see fill_counts), behind
-// the `fill-counters` feature so integration tests — which link the
-// library without `cfg(test)` — can assert which fill path a scan took.
+// Per-thread counter of cache-miss fills (see fill_count), behind the
+// `fill-counters` feature so that integration tests, which link the library
+// without `cfg(test)`, can use it.
 // Per-thread (not process-global) so parallel test binaries do not
 // pollute each other's deltas; the guard snapshots before/after on the
 // test's own thread.
 #[cfg(feature = "fill-counters")]
 thread_local! {
-    static FULL_FILLS: Cell<u64> = const { Cell::new(0) };
-    static LINK_ONLY_FILLS: Cell<u64> = const { Cell::new(0) };
+    static FILLS: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Snapshot of `(full fills, link-only fills)` since process start,
-/// test builds only. The move-preview guard uses it to assert the
-/// property the cold timing bound used to approximate: a cold move
-/// preview performs zero full fills and every note is filled
-/// link-only. Counting derivations, not wall-clock ratios, keeps the
-/// guard deterministic on shared CI runners.
+/// How many notes this thread read into the cache, test builds only.
+/// Counting reads, not wall-clock ratios, keeps the guards deterministic on
+/// shared CI runners.
 #[cfg(feature = "fill-counters")]
 #[doc(hidden)]
-pub fn fill_counts() -> (u64, u64) {
-    (
-        FULL_FILLS.with(|c| c.get()),
-        LINK_ONLY_FILLS.with(|c| c.get()),
-    )
+pub fn fill_count() -> u64 {
+    FILLS.with(|c| c.get())
 }
 
 /// Heading text above one task line: the nearest preceding heading.
@@ -63,17 +56,9 @@ fn heading_for(headings: &[(usize, String)], start_byte: usize) -> Option<String
 
 /// One note's parsed data, shared between scans of the vault.
 ///
-/// The link fields (`links`, `movable_links`, `link_targets`) are filled
-/// eagerly on every cache miss: the move link planner needs only those,
-/// and filling them at read time keeps its cold scan at the plain
-/// load-and-extract-links cost. The remaining fields (`tags`,
-/// `properties`, `tasks`, `headings`) are derived lazily on first use
-/// from the cached `source` (see the accessors below): a move preview
-/// that never asks for them never pays their frontmatter/tags/tasks/
-/// headings extraction per note. This is derivation timing only — every
-/// field still equals the eager computation for the same source, and
-/// the stamp validation is untouched, so a cached plan cannot diverge
-/// from a fresh one.
+/// Only the links are extracted when a note is read. Everything else is
+/// derived from `source` when a scan first asks for it: a large vault would
+/// pay for it with time and with several times the memory of its text.
 pub(crate) struct ParsedNote {
     pub(crate) stamp: Stamp,
     pub(crate) source: Arc<str>,
@@ -162,42 +147,12 @@ impl Vault {
     /// shared parse cache when the file's stamp is unchanged, else read and
     /// parsed afresh (and cached). `Ok(None)` skips the note exactly like
     /// the per-call reads in the scans used to: not a regular file, or gone
-    /// / unreadable-as-text mid-scan. Every field is filled eagerly, as
-    /// before; the lazy fields are pre-derived so a later lazy consumer
-    /// finds them ready.
+    /// / unreadable-as-text mid-scan.
     pub(crate) fn cached_note(
         &self,
         directory: &Dir,
         name: &std::ffi::OsStr,
         path: &str,
-    ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
-        self.cached_note_inner(directory, name, path, true)
-    }
-
-    /// Like [`cached_note`](Self::cached_note), but a cache miss fills only
-    /// the link fields (`links`, `movable_links`, `link_targets`) plus
-    /// `source`/`revision`/`stamp`: the move link planner's cold scan
-    /// needs nothing else, and leaving the tags/properties/tasks/headings
-    /// derivation to first use is what keeps its cold preview at the
-    /// plain load-and-extract-links cost instead of the full parse fill.
-    /// Cached-plan equality is unaffected: both paths derive from the same
-    /// source under the same stamp, and revisiting the note through any
-    /// scan sees the same derived data.
-    pub(crate) fn cached_note_links(
-        &self,
-        directory: &Dir,
-        name: &std::ffi::OsStr,
-        path: &str,
-    ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
-        self.cached_note_inner(directory, name, path, false)
-    }
-
-    fn cached_note_inner(
-        &self,
-        directory: &Dir,
-        name: &std::ffi::OsStr,
-        path: &str,
-        full: bool,
     ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
         let stamp = match Stamp::read(directory, &name.to_string_lossy()) {
             Ok(stamp) => stamp,
@@ -259,11 +214,7 @@ impl Vault {
                 .collect()
         };
         #[cfg(feature = "fill-counters")]
-        if full {
-            FULL_FILLS.with(|c| c.set(c.get() + 1));
-        } else {
-            LINK_ONLY_FILLS.with(|c| c.set(c.get() + 1));
-        }
+        FILLS.with(|c| c.set(c.get() + 1));
         let entry = Arc::new(ParsedNote {
             stamp: kept,
             revision: Arc::from(note.revision().to_string().as_str()),

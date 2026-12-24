@@ -412,21 +412,14 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
         fs::create_dir_all(state.path().join(name)).unwrap();
     }
     let cold_vault = Vault::open_with_batch_state(root.path(), state.path().join("cold")).unwrap();
-    let fills_before = pkm_vault_fs::fill_counts_for_tests();
+    let fills_before = pkm_vault_fs::fill_count_for_tests();
     let (cold_updates, _) = preview_updates(&cold_vault, &hub_revision, "cold-move");
-    let fills_after_cold = pkm_vault_fs::fill_counts_for_tests();
-    // Deterministic cold guard (see below): the cold preview fills every
-    // note link-only and performs zero full fills.
-    assert_eq!(
-        fills_after_cold.0 - fills_before.0,
-        0,
-        "cold move preview performed {} full ParsedNote fills (must be link-only)",
-        fills_after_cold.0 - fills_before.0
-    );
+    let fills_after_cold = pkm_vault_fs::fill_count_for_tests();
+    // Deterministic guard: the cold preview reads every note into the cache.
     assert!(
-        fills_after_cold.1 - fills_before.1 >= MOVE_NOTES as u64,
-        "cold move preview link-only fills {} < fixture notes {} (cache must be filled per note)",
-        fills_after_cold.1 - fills_before.1,
+        fills_after_cold - fills_before >= MOVE_NOTES as u64,
+        "cold move preview read {} of {} notes",
+        fills_after_cold - fills_before,
         MOVE_NOTES
     );
     assert_eq!(
@@ -441,7 +434,7 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
 
     let vault = Vault::open_with_batch_state(root.path(), state.path().join("warm")).unwrap();
     let (warm_updates, _) = timed(|| preview_updates(&vault, &hub_revision, "warm-move")).0;
-    let fills_after_warm = pkm_vault_fs::fill_counts_for_tests();
+    let fills_after_warm = pkm_vault_fs::fill_count_for_tests();
     let (rep_updates, rep_t1) = timed(|| preview_updates(&vault, &hub_revision, "warm-move-2").0);
     let (_, rep_t2) = timed(|| {
         let _ = preview_updates(&vault, &hub_revision, "warm-move-3");
@@ -456,14 +449,10 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
     // every note is served from the stamp cache. (A cache miss here
     // would show up as a new fill, deterministically, instead of a
     // wall-clock ratio.)
-    let fills_after_repeat = pkm_vault_fs::fill_counts_for_tests();
+    let fills_after_repeat = pkm_vault_fs::fill_count_for_tests();
     assert_eq!(
-        fills_after_repeat,
-        fills_after_warm,
-        "repeat move previews performed new fills (full {}, link-only {}): \
-         the repeat call must be served entirely from the parse cache",
-        fills_after_repeat.0 - fills_after_warm.0,
-        fills_after_repeat.1.saturating_sub(fills_after_warm.1)
+        fills_after_repeat, fills_after_warm,
+        "a repeated move preview must be served entirely from the parse cache"
     );
     // Measured bound (see perf doc): on the bench desktop at 6,000 notes
     // the link-only cold preview is ~330 ms and the cached repeat ~80 ms
