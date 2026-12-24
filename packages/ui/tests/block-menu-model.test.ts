@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { artifactFence } from "../src/fence-info.ts";
 import { blockMenu, infoWithHeight, type BlockFacts } from "../src/block-menu-model.ts";
 
 const base: BlockFacts = { unitKind: "paragraph", entryKind: "text", hasUp: true, hasDown: true, linkTarget: null };
@@ -41,7 +42,7 @@ test("a callout has no turn into; a code fence does", () => {
 
 test("artifact blocks list heights between source and delete", () => {
   const entries = blockMenu({ ...base, unitKind: "fence", entryKind: "atom", info: "artifact html title=x" });
-  assert.deepEqual(entries.map((e) => e.id), ["addLine", "duplicate", "moveUp", "moveDown", "editSource", "height", "height", "height", "delete"]);
+  assert.deepEqual(entries.map((e) => e.id), ["addLine", "duplicate", "moveUp", "moveDown", "editSource", "height", "height", "height", "height", "delete"]);
 });
 
 test("the first block cannot move up and the last cannot move down", () => {
@@ -55,6 +56,9 @@ test("infoWithHeight sets, replaces and upgrades legacy fences", () => {
   assert.equal(infoWithHeight("artifact html height=200 title=Cal", 360), "artifact html title=Cal height=360");
   assert.equal(infoWithHeight("artefact", 200), "artifact html height=200");
   assert.equal(infoWithHeight("js", 200), "js");
+  assert.equal(infoWithHeight("artifact html height=200 title=Cal", "full"), "artifact html title=Cal height=full");
+  assert.equal(infoWithHeight("artifact html title=Cal height=full", 200), "artifact html title=Cal height=200");
+  assert.equal(artifactFence("artifact html height=full")?.height, "full");
 });
 
 test("text with inline marks offers Clear formatting (removes inline code too)", () => {

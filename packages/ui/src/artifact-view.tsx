@@ -1,5 +1,5 @@
 import { newId } from "./id.ts";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { ArtifactRecord, ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import { ArtifactRunner, clearArtifactDrafts } from "./artifact-runner";
@@ -121,11 +121,13 @@ function artifactStateRecords(source: string): ArtifactRecord[] {
 
 export function ArtifactView({ host, path, selection, fence, fallbackSource = "", hearthId, visible = true,
   templateId, allowTemplateAutorun = false, frequentNotes, selectedNotePath, onOpenNote, onOpenTasks,
-  onVaultChanged, onTemplateAutorun, embedded = false, sessionOnly = false, ephemeralPermissions = false, titleOverride, profileOverride, onHeartbeat, onWatchdogTick, onUndo, refreshKey }: {
+  onVaultChanged, onTemplateAutorun, embedded = false, sessionOnly = false, ephemeralPermissions = false, titleOverride, profileOverride, onHeartbeat, onWatchdogTick, onUndo, refreshKey, fit = false }: {
   host: NoteHost;
   path?: string;
   selection?: ArtifactSelection;
   fence?: ArtifactFence;
+  /** As tall as its content, where nothing else says how tall. */
+  fit?: boolean;
   fallbackSource?: string;
   hearthId?: string;
   visible?: boolean;
@@ -491,6 +493,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     return capabilities.every(permitted);
   }
 
+  const size = fence?.height ?? (fit ? "full" : undefined);
   const remembered = permitted("run");
   const guardReason = bridge.reason();
   const guardMessage = guardReason === "revoked"
@@ -512,7 +515,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     source={snapshot?.source ?? fallbackSource}
     profile={profile}
     byteLen={snapshot?.byteLen}
-    height={full || embedded ? undefined : fence?.height ?? 360}
+    height={full || embedded || size === "full" ? undefined : size ?? 360}
     stateVersion={snapshot?.stateRevision}
     title={title}
     className={full ? "artefact-full-frame" : "artefact-frame"}
@@ -556,7 +559,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   </div>;
   // A clean window into the artifact (editor polish, finding 8): no caption or
   // settings row; height, source and permissions live in the block handle.
-  return <figure className="u-code artefact embed-window" data-artifact={instance} aria-label={title}>
+  return <figure className="u-code artefact embed-window" data-artifact={instance} aria-label={title}
+    style={size ? { "--artifact-height": size === "full" ? "auto" : `${size}px` } as CSSProperties : undefined}>
     <button type="button" className="icobtn embed-full"
       title={t("artifact.fullScreen", "Full screen")} onClick={() => setFull(true)}><span className="sr-only">{t("artifact.fullScreen", "Full screen")}</span></button>
     {undo && <div className="artefact-tools">

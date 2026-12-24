@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type Keyb
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { anchorFloating } from "./menu-anchor";
-import { EMBED_HEIGHTS, blockMenu, type BlockFacts } from "./block-menu-model";
+import { EMBED_HEIGHTS, blockMenu, type BlockFacts, type EmbedHeight } from "./block-menu-model";
 import type { BlockId, BlockKindTarget, BlockPlan } from "./host";
 
 const transforms: { kind: BlockKindTarget; key: string; label: string; icon: IconName }[] = [
@@ -33,7 +33,7 @@ type Props = {
   /** An ordinary checkbox becomes a task. */
   onMakeTask?: () => void;
   onClearFormatting?: () => void;
-  onHeight?: (height: number) => void;
+  onHeight?: (height: EmbedHeight) => void;
   onDrag: (event: DragEvent) => void;
   /** A finger on the handle: held, it lifts the block. */
   onTouch: (event: PointerEvent) => void;

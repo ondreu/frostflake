@@ -4905,6 +4905,7 @@ name = "pkm-desktop"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
+ "gtk",
  "jni 0.21.1",
  "keyring",
  "ndk-context",

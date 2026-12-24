@@ -5142,11 +5142,83 @@ fn paste(window: tauri::WebviewWindow) -> bool {
     }
 }
 
+/// Asks the system clipboard on the window's own thread and waits elsewhere.
+#[cfg(target_os = "linux")]
+async fn ask_clipboard<T: Send + 'static>(
+    window: &tauri::WebviewWindow,
+    ask: impl FnOnce(&gtk::Clipboard, std::sync::mpsc::Sender<T>) + Send + 'static,
+) -> Option<T> {
+    let (send, received) = std::sync::mpsc::channel();
+    window
+        .with_webview(move |_| {
+            ask(&gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD), send);
+        })
+        .ok()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        received
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .ok()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The picture on the clipboard as PNG, empty when there is none. Asked for only
+/// when a paste brought neither text nor a usable file: `WebKitGTK` reads PNG
+/// alone and hides what a screenshot tool names by its file.
+#[tauri::command]
+async fn clipboard_picture(
+    window: tauri::WebviewWindow,
+) -> Result<tauri::ipc::Response, CommandError> {
+    #[cfg(target_os = "linux")]
+    let png = ask_clipboard(&window, |clipboard, send| {
+        clipboard.request_image(move |_, picture| {
+            let _ = send.send(picture.and_then(|it| it.save_to_bufferv("png", &[]).ok()));
+        });
+    })
+    .await
+    .flatten()
+    .unwrap_or_default();
+    #[cfg(not(target_os = "linux"))]
+    let png = {
+        let _ = window;
+        Vec::new()
+    };
+    Ok(tauri::ipc::Response::new(png))
+}
+
+/// The local files on the clipboard, as a file manager copies them.
+#[tauri::command]
+async fn clipboard_files(window: tauri::WebviewWindow) -> Result<Vec<String>, CommandError> {
+    #[cfg(target_os = "linux")]
+    let files = ask_clipboard(&window, |clipboard, send| {
+        clipboard.request_uris(move |_, uris| {
+            let paths = uris
+                .iter()
+                .filter_map(|uri| gtk::glib::filename_from_uri(uri).ok())
+                .filter_map(|(path, _)| path.to_str().map(str::to_owned))
+                .collect::<Vec<_>>();
+            let _ = send.send(paths);
+        });
+    })
+    .await
+    .unwrap_or_default();
+    #[cfg(not(target_os = "linux"))]
+    let files = {
+        let _ = window;
+        Vec::new()
+    };
+    Ok(files)
+}
+
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     let builder = builder.manage(imports::Imports::default());
     builder.invoke_handler(tauri::generate_handler![
         open_url,
         paste,
+        clipboard_picture,
+        clipboard_files,
         imports::suggest_import,
         imports::preview_import,
         imports::run_import,
@@ -5492,7 +5564,12 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
                 event
             {
                 use tauri::Emitter;
-                let factor = window.scale_factor().unwrap_or(1.0);
+                // GTK already counts in the page's pixels, whatever the scale.
+                let factor = if cfg!(target_os = "linux") {
+                    1.0
+                } else {
+                    window.scale_factor().unwrap_or(1.0)
+                };
                 let payload = serde_json::json!({
                     "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
                     "x": position.x / factor,

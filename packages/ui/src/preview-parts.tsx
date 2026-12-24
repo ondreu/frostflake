@@ -578,7 +578,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     </Suspense></FramedEmbed>;
   }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "artifact") {
-    return <FramedEmbed host={host} path={found.path} open={open}><ArtifactView host={host} path={found.path} selection={{ kind: "file" }} /></FramedEmbed>;
+    return <FramedEmbed host={host} path={found.path} open={open}><ArtifactView host={host} path={found.path} selection={{ kind: "file" }} fit /></FramedEmbed>;
   }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "pdf") {
     return <PdfEmbed host={host} path={found.path} page={pageOf(target)} open={open} />;

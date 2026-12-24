@@ -25,11 +25,11 @@ import { TaskActions, nextKeptText, sameTask, type TaskPlan, type TaskWriter, ty
 import { PopMenu, type MenuPoint } from "./pop-menu";
 import { TaskObjectBar, checkboxChoices, holdPress, TaskPanel, useTaskStore, type TaskStore } from "./task-parts";
 import { batchNodeViews } from "./node-view-batch";
-import { attachTasks, continuation, foldCompletion, isStatusMark, localDate, soleLink, statusInfo, statusOf } from "./tasks-model";
+import { attachTasks, continuation, foldCompletion, isStatusMark, localDate, soleLink, statusInfo, statusOf, taskDescription, withTaskDescription } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { calloutSource } from "./callouts";
 import { BlockControls } from "./block-controls";
-import { infoWithHeight, type BlockFacts } from "./block-menu-model";
+import { infoWithHeight, type EmbedHeight, type BlockFacts } from "./block-menu-model";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { PhoneFormatBar } from "./phone-format-bar";
@@ -579,6 +579,8 @@ type ViewState = {
   changeEmbed: (getPos: () => number | undefined, spot: EmbedSpot | Inline, change: EmbedChange, drawn?: Unit) => Promise<boolean>;
   /** Opens a block's Markdown in the source editor. */
   openSource: (unit: Unit) => void;
+  /** Writes the lines under a task. */
+  describeTask?: (unit: Unit, text: string) => void;
 };
 
 const ViewContext = createContext<ViewState | null>(null);
@@ -618,7 +620,11 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       const rest = unit.vaultTask ? continuation(unit) : [];
       body = unit.vaultTask && view.taskActions && <TaskPanel task={unit.vaultTask} actions={view.taskActions} canWrite={view.canWrite}
         title={unit.titleInline && <InlineView nodes={unit.titleInline} ctx={view.parts} />}
-        extra={rest.length > 0 && <InlineView nodes={rest} ctx={view.parts} />} />;
+        extra={rest.length > 0 && <InlineView nodes={rest} ctx={view.parts} />}
+        description={view.describeTask && unit.vaultTask.end_byte <= unit.end ? {
+          value: taskDescription(text(unit.start, unit.end), text(unit.start, unit.vaultTask.end_byte).length),
+          save: (value) => view.describeTask!(unit, value),
+        } : undefined} />;
     } else if (kind === "table") {
       body = (
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
@@ -697,7 +703,7 @@ type EdgeActions = {
   makeTask: (unit: Unit) => void;
   addLine: (unit: Unit) => void;
   copyLink: (target: string) => void;
-  height: (unit: Unit, info: string, height: number) => void;
+  height: (unit: Unit, info: string, height: EmbedHeight) => void;
   source: (unit: Unit) => void;
   drag: (event: ReactDragEvent, unit: Unit) => void;
   touch: (event: ReactPointerEvent, unit: Unit, block: HTMLElement) => void;
@@ -1234,7 +1240,9 @@ class NoteController {
 
   private paste(view: EditorView, event: ClipboardEvent): boolean {
     const { selection } = view.state;
-    const files = Array.from(event.clipboardData?.files ?? []);
+    // A system webview can name a picture it could not read: a file of no bytes.
+    const native = this.env.host.clipboardPicture;
+    const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.size > 0 || !native);
     // Any pasted file is imported into the vault and its embed inserted at
     // the cursor (WEB-04); plain text keeps the existing path.
     if (files.length && this.env.host.importAttachment && this.env.canWrite) {
@@ -1253,7 +1261,37 @@ class NoteController {
     }
     const text = event.clipboardData?.getData("text/plain") ?? "";
     if (text) this.insertText(text, selection.from, selection.to);
+    else void this.pastePicture(view);
     return true;
+  }
+
+  /** Some system webviews hand over no file for a screenshot or a file copied elsewhere; there the app asks the system. */
+  private async pastePicture(view: EditorView): Promise<void> {
+    const { host } = this.env;
+    const path = this.base?.path;
+    if (!host.clipboardPicture || !host.importAttachment || !this.env.canWrite) return;
+    const here = () => !this.editor.isDestroyed && this.base?.path === path && this.env.canWrite;
+    try {
+      // The file itself keeps its name and its bytes; a screenshot's may be gone already, then its picture stands in.
+      const paths = await host.clipboardFiles?.() ?? [];
+      let failed: unknown;
+      if (paths.length && host.importPaths && here()) {
+        const imported = await host.importPaths({ paths, notePath: path }).catch((error: unknown) => { failed = error; return null; });
+        if (imported) {
+          this.env.onFilesImported?.();
+          if (!here()) return;
+          this.insertText(imported.map((item) => item.embed).join(" "), view.state.selection.from, view.state.selection.to);
+          return;
+        }
+      }
+      const bytes = await host.clipboardPicture();
+      if (!bytes) { if (failed) throw failed; return; }
+      if (!here()) return;
+      const { from, to } = view.state.selection;
+      await this.importFiles(view, [new File([bytes as BlobPart], `${t("menu.pastedImage", "Pasted image")}.png`, { type: "image/png" })], from, to);
+    } catch (error) {
+      this.env.onStatus(errorMessage(error));
+    }
   }
 
   /** Puts text into the note at a place: a line into the block, more lines as blocks of their own. */
@@ -1406,7 +1444,9 @@ class NoteController {
     }
     const { path } = this.base;
     const before = view.state.doc;
-    const at = view.posAtCoords({ left: detail.x, top: detail.y })?.pos ?? view.state.selection.from;
+    const at = view.posAtCoords({ left: detail.x, top: detail.y })?.pos
+      // Below the last line there is no text to hit: the file goes to the end.
+      ?? (detail.y > view.dom.getBoundingClientRect().bottom - 4 ? view.state.doc.content.size : view.state.selection.from);
     try {
       const imported = await this.env.host.importPaths({ paths: detail.paths, notePath: path });
       this.env.onFilesImported?.();
@@ -1415,7 +1455,14 @@ class NoteController {
         this.env.onStatus(t("files.dropNoteChanged", "The files were imported. The note changed before their links could be inserted."));
         return;
       }
-      view.dispatch(view.state.tr.insertText(imported.map((item) => item.embed).join(" "), at));
+      const embeds = imported.map((item) => item.embed);
+      const $at = view.state.doc.resolve(at);
+      if ($at.depth === 1 && $at.parent.type.name === "textUnit") view.dispatch(view.state.tr.insertText(embeds.join(" "), at));
+      else {
+        // Between blocks, or on one without text of its own.
+        view.dispatch(view.state.tr.setSelection(TextSelection.near($at, at > 0 ? -1 : 1)));
+        this.insertFormatted(embeds.join("\n\n"), true);
+      }
       view.focus();
     } catch (error) {
       this.env.onStatus(errorMessage(error));
@@ -5247,6 +5294,13 @@ export default function RichEditor(props: PreviewProps) {
     blockMounted,
     changeEmbed: (getPos, spot, change, drawn) => controller.changeEmbed(getPos, spot, change, drawn),
     openSource: openBlockSource,
+    describeTask: canWrite ? (unit, value) => {
+      const now = controller.base;
+      if (!now || !unit.vaultTask) return;
+      const raw = visibleRaw(now.bytes, unit.start, unit.end);
+      const own = visible(visibleRaw(now.bytes, unit.start, unit.vaultTask.end_byte)).length;
+      void controller.editBlockSource(unit, raw, withTaskDescription(visible(raw), own, value));
+    } : undefined,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh, onOpenWorkbook, taskActions, store]);
 

@@ -1693,6 +1693,60 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.deepEqual(await readFile(join(t5Vault, "Attachments/side.png")), pngBytes);
   assert.deepEqual((await readdir(join(t5Vault, "Attachments"))).sort(), ["pixel 1.png", "pixel.png", "side.png"]);
 
+  // A file let go under the last line goes to the end of the note.
+  const noteText = async (wanted) => {
+    let text = "";
+    for (let attempt = 0; attempt < 100; attempt++) {
+      text = await readFile(join(t5Vault, "T5 plain note.md"), "utf8");
+      if (wanted.test(text)) return text;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    throw new Error(`The note never got ${wanted}: ${JSON.stringify(text)}; ${await t5.status()}`);
+  };
+  const endImage = join(dropDir, "end.png");
+  await writeFile(endImage, pngBytes);
+  await t5.run(`const preview = document.querySelector('.beside-editor .preview');
+    const box = preview.querySelector('.ProseMirror').getBoundingClientRect();
+    window.dispatchEvent(new CustomEvent('pkm-import-paths', { detail: {
+      paths: [arguments[0]], x: box.left + 40, y: box.bottom + 200, preview,
+    } }));`, endImage);
+  assert.match(await noteText(/end\.png/), /Hello body\.\n\n!\[\[Attachments\/end\.png\]\]\n$/);
+
+  // A picture on the system clipboard, pasted with the keyboard, lands in the note.
+  await t5.run(`const copy = document.createElement('button');
+    copy.id = 'copy-picture';
+    copy.style.cssText = 'position:fixed;left:40%;top:40%;width:80px;height:40px;z-index:99999';
+    copy.onclick = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 8;
+      canvas.getContext('2d').fillRect(0, 0, 8, 8);
+      const blob = new Promise((done) => canvas.toBlob(done, 'image/png'));
+      // As a browser copies one: the picture and the page's words for it.
+      const html = new Blob(['<img src="https://example.org/a.png" alt="A">'], { type: 'text/html' });
+      navigator.clipboard.write([new ClipboardItem({ 'image/png': blob, 'text/html': html })])
+        .then(() => { copy.dataset.done = 'yes'; }, (error) => { copy.dataset.done = String(error); });
+    };
+    document.body.append(copy);`);
+  await t5.click(await t5.css("#copy-picture"));
+  assert.equal(await t5.until("return document.querySelector('#copy-picture').dataset.done"), "yes");
+  await t5.run("document.querySelector('#copy-picture').remove()");
+  const native = await t5.call("POST", "/execute/async", {
+    script: `const done = arguments[arguments.length - 1];
+      window.__TAURI_INTERNALS__.invoke('clipboard_picture')
+        .then((bytes) => done([...new Uint8Array(bytes).slice(1, 4)]), (error) => done(String(error)));`, args: [],
+  });
+  assert.deepEqual(native, [0x50, 0x4e, 0x47], "the app reads the clipboard's picture as PNG");
+  await t5.click(await t5.css(".beside-editor .preview [data-unit=paragraph]"));
+  await t5.type(await t5.css(".beside-editor .preview .ProseMirror"), "\uE009v\uE000");
+  await noteText(/!\[\[Attachments\/(?!side|end)[^\]]+\.png\]\]/);
+  // WebKitGTK names a JPEG it cannot read as a file of no bytes; the app then reads the clipboard itself.
+  await t5.run(`const clip = new DataTransfer();
+    clip.items.add(new File([], 'empty.png', { type: 'image/png' }));
+    document.querySelector('.beside-editor .preview .ProseMirror')
+      .dispatchEvent(new ClipboardEvent('paste', { clipboardData: clip, bubbles: true, cancelable: true }));`);
+  await noteText(/!\[\[Attachments\/Pasted image\.png\]\]/);
+  assert.deepEqual([...(await readFile(join(t5Vault, "Attachments/Pasted image.png"))).subarray(1, 4)], [0x50, 0x4e, 0x47]);
+
   // Read-only: a vault opened without --allow-write refuses both creates.
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   session = undefined;
