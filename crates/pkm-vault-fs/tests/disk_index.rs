@@ -370,15 +370,25 @@ fn the_same_length_and_time_do_not_hide_a_change() {
 
 #[test]
 fn a_file_written_the_moment_it_was_read_is_read_again() {
-    let (_home, root, index) = home_with(3);
-    write(&root, "Fresh.md", "tiger\n");
-    let vault = kept(&root, &index);
-    assert_eq!(paths(&vault, "tiger"), ["Fresh.md"]);
-    drop(vault);
-    let vault = kept(&root, &index);
-    assert_eq!(paths(&vault, "tiger"), ["Fresh.md"]);
-    // The old ones are known; this one's stamp may not show another change.
-    assert!(vault.indexed_texts_for_tests() <= 1);
+    // Only a read within the 50 ms counts; a busy machine gets more tries.
+    for _ in 0..50 {
+        let (_home, root, index) = home_with(3);
+        let vault = kept(&root, &index);
+        paths(&vault, "alpha");
+        write(&root, "Fresh.md", "tiger\n");
+        let written = std::time::Instant::now();
+        assert_eq!(paths(&vault, "tiger"), ["Fresh.md"]);
+        let soon = written.elapsed() < Duration::from_millis(40);
+        drop(vault);
+        let vault = kept(&root, &index);
+        assert_eq!(paths(&vault, "tiger"), ["Fresh.md"]);
+        if soon {
+            // The old ones are known; this one's stamp may not show another change.
+            assert_eq!(vault.indexed_texts_for_tests(), 1);
+            return;
+        }
+    }
+    panic!("never read soon enough");
 }
 
 /// The one database file there is.
@@ -527,6 +537,34 @@ fn a_file_one_window_missed_for_a_moment_stays_found_in_the_other() {
     assert_ne!(paths(&two, "alpha"), less);
     same(&two, &plain(&root));
     same(&one, &plain(&root));
+}
+
+/// The words of notes that are gone are swept out in time. A window that
+/// still knows the notes must not go on asking for them.
+#[test]
+fn words_one_window_swept_out_are_read_again_by_the_other() {
+    let (home, root, index) = home_with(70);
+    let one = kept(&root, &index);
+    let two = kept(&root, &index);
+    paths(&one, "alpha");
+    one.save_index();
+    let count = |vault: &Vault| vault.find_notes(&ask("alpha"), SOON).unwrap().page.total;
+    let all = count(&two);
+    let (inside, outside) = (root.join("F5"), home.path().join("F5"));
+    fs::rename(&inside, &outside).unwrap();
+    assert!(count(&one) < all);
+    // Enough old rows for a sweep, and some time for it.
+    for round in 0..90 {
+        for at in 0..60 {
+            write(&root, &format!("New {at}.md"), format!("round{round}\n"));
+        }
+        paths(&one, "zzzz");
+        one.save_index();
+    }
+    drop(one);
+    fs::rename(&outside, &inside).unwrap();
+    assert_eq!(count(&two), all);
+    same(&two, &plain(&root));
 }
 
 #[test]
