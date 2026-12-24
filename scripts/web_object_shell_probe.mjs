@@ -175,6 +175,10 @@ async function objectNotebook(browser, kind, viewport, theme) {
     if (phone) assert.equal(await page.locator("nav.phone-dock").getByRole("button", { name: "Explorer" }).count(), 0);
     await shot(page, `${label}-1-objects`);
 
+    // Types and kinds of file are equals: rows of one size.
+    const sizes = await nav.locator("[data-object-row]:visible").evaluateAll((items) => items.map((item) => `${Math.round(item.offsetWidth)}x${Math.round(item.offsetHeight)}`));
+    assert.equal(new Set(sizes).size, 1, `${label}: rows of one size (${[...new Set(sizes)].join(", ")})`);
+
     // A type row opens its view; on the phone Back returns to the type list.
     await nav.locator('[data-object-row="type:Task"]').click();
     await page.locator(".base-view [data-path]").first().waitFor();

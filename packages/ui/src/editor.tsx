@@ -819,6 +819,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   function selectView(tab: Tab) {
     if (busy) return;
+    settingsBridge.current.leave?.();
     if (activeTab.workbook) void saveWorkbook().then((saved) => { if (saved) selectTab(tab); });
     else selectTab(tab);
   }
@@ -832,6 +833,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
    * note's own editor flushes any pending edit as it unmounts.
    */
   function openDaily() {
+    settingsBridge.current.leave?.();
     if (activeTab.workbook) {
       void saveWorkbook().then((saved) => {
         if (saved) { setDailyDay(today); selectTab(DAILY); }
@@ -918,11 +920,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
 
   function setBase(target: BaseTarget) {
-    if (target.base) openFileTab(fileTab(target.base, "table", target.view));
+    if (target.base) {
+      settingsBridge.current.leave?.();
+      openFileTab(fileTab(target.base, "table", target.view));
+    }
     else if (target.files) {
       // A list of files opens in the tab, like the list of a type does, and Back leads to it.
       const tab: Tab = { id: `files:${target.files}`, label: fileKindLabel(target.files, t).label, icon: "table", baseView: target.view, files: target.files };
       if (busy) return;
+      settingsBridge.current.leave?.();
       if (activeTab.workbook) void saveWorkbook().then((saved) => { if (saved) openFileTab(tab); });
       else openFileTab(tab);
     }
@@ -1129,7 +1135,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
   }
 
+  /** Set for the next openPath when nobody asked to see that page: Settings in front of it stay. */
+  const behindSettings = useRef(false);
+
   async function openPath(nextPath: string, at?: Anchor, index?: number, restoring?: Tab, asked?: FileRequest) {
+    const behind = behindSettings.current;
+    behindSettings.current = false;
+    if (!behind) settingsBridge.current.leave?.();
     if (busy || (activeTab.workbook && !await saveWorkbook())) return;
     if (mobile && nextPath !== activeTab.path && isUnsaved(activeTab.path) && !await mayLeave([findFile(activeTab.path)!])) return;
     if (activeTab.workbook && !restoring && index === undefined) {
@@ -1322,7 +1334,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setWorkspace(next);
       if (target.path && target.baseView === undefined) {
         if (NOTE_LIKE.test(target.path)) await loadNote(target.path, { request: ++request.current, restoring: target });
-        else await openPath(target.path, undefined, undefined, target);
+        else {
+          behindSettings.current = true;
+          await openPath(target.path, undefined, undefined, target);
+        }
       }
     } else setWorkspace(next);
     return true;
@@ -1420,7 +1435,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   useEffect(() => {
     const previous = startingTab.current;
     startingTab.current = undefined;
-    if (previous?.path && previous.baseView === undefined) void restoreTab(previous);
+    if (previous?.path && previous.baseView === undefined) {
+      behindSettings.current = true;
+      void restoreTab(previous);
+    }
   }, []);
 
   /** The note as it is after every save of this window: one that ended during the read is read again. */

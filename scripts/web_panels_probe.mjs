@@ -83,6 +83,18 @@ try {
   await settings.waitFor();
   assert.equal(await settings.locator(".set-head h2").first().textContent(), title, "Settings come back where they were");
   await shot("settings-tab");
+  // What is opened from the sidebar comes in front of Settings, whose tab stays.
+  const gear = page.locator(".side-foot").getByRole("button", { name: "Settings" });
+  for (const open of [() => page.locator(".side").getByRole("button", { name: "Tasks" }).first().click(),
+    () => page.locator(".side").getByRole("button", { name: "Daily" }).first().click(),
+    () => page.locator(".side").getByRole("button", { name: "Trash" }).first().click(),
+    () => page.locator('[data-tag-note="Notes/Alpha.md"]').click()]) {
+    await gear.click();
+    await settings.waitFor();
+    await open();
+    await settings.waitFor({ state: "hidden" });
+    assert.equal(await page.locator('[data-workspace-tab="settings"]').count(), 1);
+  }
   await page.getByRole("button", { name: "Close tab: Settings" }).click();
   await settings.waitFor({ state: "detached" });
 
@@ -139,6 +151,29 @@ try {
   await page.locator(".side").getByRole("button", { name: "Flake" }).click();
   await page.locator('.graph-tools button[aria-pressed="true"]', { hasText: "Whole vault" }).waitFor();
   assert.equal(await page.locator(".graph-tools").getByRole("button", { name: "This note" }).isDisabled(), true);
+  // A type with two templates asks which one, in a window with margins like any other.
+  await page.evaluate(async () => {
+    for (const file of await window.pkmSpike.core.seedPlan("2026-12-22", true, true)) await window.pkmSpike.store.put(file.path, new TextEncoder().encode(file.source));
+  });
+  await page.reload();
+  await ready();
+  await part("objects").locator('[data-object-row="type:Book"]').click();
+  await part("objects").locator('[data-object-add="Book"]').click();
+  const ask = page.locator("dialog.new-object[open]");
+  await ask.locator("[data-start-from]").nth(1).waitFor();
+  const inset = await ask.evaluate((dialog) => [...dialog.querySelectorAll("h2, .instruction, [data-start-from], .actions button")]
+    .map((part) => Math.round(part.getBoundingClientRect().left - dialog.getBoundingClientRect().left)));
+  assert.ok(inset.every((left) => left >= 12), `nothing touches the edge (${inset.join(", ")})`);
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  // A long title takes the lines it needs.
+  await page.getByRole("button", { name: /^Inbox/ }).first().click();
+  await page.getByPlaceholder(/thought/i).first().fill("A long first line of a capture that needs more than one line as a title in the note");
+  await page.getByRole("button", { name: "Save to Inbox" }).first().click();
+  await page.locator(".inbox-title", { hasText: "A long first line" }).click();
+  const long = page.locator("button.document-title");
+  await long.waitFor();
+  const [room, needs] = await long.evaluate((title) => [title.offsetHeight, title.scrollHeight]);
+  assert.ok(needs <= room + 2 && room > 50, `the title is whole (${needs} in ${room} px)`);
   assert.deepEqual(errors, []);
   console.log("PASS panels: folded parts, the Settings tab, the side panel");
 } finally {

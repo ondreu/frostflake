@@ -36,7 +36,7 @@ function harness() {
   const state: State = { active: "file:Art projects/New note.md", day: "", busy: true };
   const request = { current: 7 };
   const context: Record<string, unknown> = {
-    today, DAILY, request, activeTab: { id: state.active },
+    settingsBridge: { current: {} }, today, DAILY, request, activeTab: { id: state.active },
     setDailyDay: (day: string) => { state.day = day; },
     setBusy: (busy: boolean) => { state.busy = busy; },
     selectView: (tab: typeof DAILY) => { if (!state.busy) state.active = tab.id; },

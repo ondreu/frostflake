@@ -309,7 +309,7 @@
 .ctx-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); }
 .ctx-head h2, .beside-head h3 { margin: 0; font-size: var(--type-ui); overflow-wrap: anywhere; }
 .ctx-scroll { min-height: 0; flex: 1; overflow: auto; padding: var(--space-1) var(--space-4) var(--space-4); }
-.ctx-card { padding: var(--pad-tile); border-radius: var(--radius-card); background: var(--color-surface-2); overflow-wrap: anywhere; }
+.ctx .ctx-card, .ctx-card { padding: var(--pad-tile); border-radius: var(--radius-card); background: var(--color-surface-2); overflow-wrap: anywhere; }
 .ctx-card h3, .ctx-card p { margin: 0 0 var(--space-2); }
 .ctx-kicker, .ctx-meta, .ctx-path { color: var(--color-text-muted); font-size: var(--type-meta); }
 .ctx-meta { display: flex; gap: var(--space-3); }
@@ -1514,7 +1514,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .document-navigation .back-icon { transform: rotate(180deg); }
 
 button.document-title {
-  max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit;
+  max-width: 100%; height: auto; padding: 0; border: 0; background: transparent; color: inherit;
   font: inherit; text-align: start; white-space: normal; overflow-wrap: anywhere;
 }
 button.document-title:hover:not(:disabled) { background: var(--color-surface-2); filter: none; }

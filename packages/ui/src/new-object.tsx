@@ -261,37 +261,39 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
     <dialog ref={dialog} className="new-object" aria-label="New object"
       onClose={() => { if (!closing.current) onClose(); }}
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <header>
-        <h2>{label}</h2>
+      <div className="new-object-box">
+        <header>
+          <h2>{label}</h2>
+          <button type="button" className="icobtn" aria-label={t("common.close", "Close")} onClick={onClose}><Icon name="x" /></button>
+        </header>
         <p className="instruction">{title}</p>
-        <button type="button" className="icobtn" aria-label={t("common.close", "Close")} onClick={onClose}><Icon name="x" /></button>
-      </header>
-      {offered ? (
-        <div className="new-object-fields" role="menu" aria-label={t("objects.templates", "Templates")}>
-          {templatesOf(offered).map((path, index) => (
-            <button key={path} type="button" role="menuitem" data-start-from={path} autoFocus={index === 0} disabled={!canWrite || busy} onClick={() => { void createDirect(offered, path); }}>
-              <Icon name={iconFor(offered.icon)} color={typeColor(offered)} /><span>{objectName(path)}{index === 0 && <small> · {t("objects.defaultTemplate", "Default")}</small>}</span>
-            </button>
-          ))}
+        {offered ? (
+          <div className="new-object-fields" role="menu" aria-label={t("objects.templates", "Templates")}>
+            {templatesOf(offered).map((path, index) => (
+              <button key={path} type="button" role="menuitem" data-start-from={path} autoFocus={index === 0} disabled={!canWrite || busy} onClick={() => { void createDirect(offered, path); }}>
+                <Icon name={iconFor(offered.icon)} color={typeColor(offered)} /><span>{objectName(path)}{index === 0 && <small> · {t("objects.defaultTemplate", "Default")}</small>}</span>
+              </button>
+            ))}
+          </div>
+        ) : initialType === null ? (
+          <div className="new-object-fields" role="menu" aria-label={t("objects.types", "Object types")}>
+            {types.map((candidate) => (
+              <button key={candidate.name} type="button" role="menuitem" tabIndex={-1}
+                disabled={!canWrite || busy} onClick={() => { if (candidate.templates?.length) setAsking(candidate.name); else void createDirect(candidate); }}>
+                <Icon name={iconFor(candidate.icon)} color={typeColor(candidate)} /><span>{candidate.name}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="instruction" role="status">
+            {busy ? t("objects.creating", "Creating {type}…", { type: typeName }) : ""}
+          </p>
+        )}
+        {!canWrite && <p className="instruction" role="status">{t("objects.readOnly", "This vault is open read-only.")}</p>}
+        {problem && <p className="obj-problem" role="alert">{problem}</p>}
+        <div className="actions">
+          <button type="button" className="secondary" onClick={onClose}>{t("common.cancel", "Cancel")}</button>
         </div>
-      ) : initialType === null ? (
-        <div className="new-object-fields" role="menu" aria-label={t("objects.types", "Object types")}>
-          {types.map((candidate) => (
-            <button key={candidate.name} type="button" role="menuitem" tabIndex={-1}
-              disabled={!canWrite || busy} onClick={() => { if (candidate.templates?.length) setAsking(candidate.name); else void createDirect(candidate); }}>
-              <Icon name={iconFor(candidate.icon)} color={typeColor(candidate)} /><span>{candidate.name}</span>
-            </button>
-          ))}
-        </div>
-      ) : (
-        <p className="instruction" role="status">
-          {busy ? t("objects.creating", "Creating {type}…", { type: typeName }) : ""}
-        </p>
-      )}
-      {!canWrite && <p className="instruction" role="status">{t("objects.readOnly", "This vault is open read-only.")}</p>}
-      {problem && <p className="obj-problem" role="alert">{problem}</p>}
-      <div className="actions">
-        <button type="button" className="secondary" onClick={onClose}>{t("common.cancel", "Cancel")}</button>
       </div>
     </dialog>
   );
