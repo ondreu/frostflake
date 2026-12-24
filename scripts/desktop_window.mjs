@@ -1305,36 +1305,24 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
   assert.equal(await objectsWindow.run("return document.querySelector('.side button.new-obj-arrow') !== null"), true, "without types the arrow offers the files a notebook can hold");
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New note\"]') !== null");
-  const setValue = async (selector, value) => {
-    const element = await objectsWindow.css(selector);
-    await objectsWindow.run(`
-      const field = arguments[0];
-      const prototype = field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, arguments[1]);
-      field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
-    `, { [ELEMENT]: element }, value);
-  };
   const inDialog = (name, text) => `//*[@aria-label='${name}' and (self::dialog or self::section)]//button[normalize-space()='${text}']`;
+  const typeCommand = async (command, request) => {
+    const answer = await objectsWindow.invoke(command, { request });
+    assert.equal(answer.error, undefined, JSON.stringify(answer));
+    return answer.ok;
+  };
+  const revisionOf = async (path) => (await objectsWindow.invoke("object_template_file", { path })).ok.revision;
+  const propertiesOf = async (name) => (await objectsWindow.invoke("object_types")).ok.types.find((type) => type.name === name).properties;
+  // Types are edited in object notebooks; a folder vault has no page for them.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Settings']"));
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
-  await objectsWindow.until("return document.body.innerText.includes('No object types yet')");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a type")));
-  const form = "form[aria-label='New type']";
-  const editForm = "form[aria-label='Edit Person']";
-  await setValue(`${form} input[placeholder='Person']`, "Person");
-  await setValue(`${form} input[placeholder='People']`, "People");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 1 key']", "company");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 2 key']", "met");
-  await setValue("select[aria-label='Property 2 kind']", "date");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 3 key']", "active");
-  await setValue("select[aria-label='Property 3 kind']", "checkbox");
-  await setValue("select[aria-label='Property 3 default']", "true");
-  await setValue(`${form} input:is([list], [data-suggestions]):not([aria-label])`, "user");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add type")));
-  await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
+  await objectsWindow.find("xpath", inDialog("Settings", "Daily notes"));
+  assert.equal(await objectsWindow.run("return [...document.querySelectorAll('.settings-workspace nav button')].some((one) => one.textContent.trim() === 'Objects')"), false);
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
+  const properties = [
+    { key: "company", kind: "text" }, { key: "met", kind: "date" },
+    { key: "active", kind: "checkbox", default: true },
+  ];
+  await typeCommand("create_object_type", { name: "Person", plural: "People", icon: "user", properties });
   const templatePath = join(objectsVault, TEMPLATE);
   const templateText = await readFile(templatePath, "utf8");
   assert.match(templateText, /frostflake:\n  plural: People\n/);
@@ -1342,20 +1330,18 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.match(await readFile(join(objectsVault, "People/Person.base"), "utf8"), /type == "Person"/);
   const templateBytes = await readFile(templatePath);
   // The core refuses a key with a space, in words, and writes nothing.
-  await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 6 key']", "bad key");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
-  await objectsWindow.until(`return /^This type definition is not valid: .*bad key/.test(
-    document.querySelector(".settings-workspace [role=alert]")?.textContent ?? "")`);
+  const refused = await objectsWindow.invoke("update_object_type", { request: { type: "Person", name: "Person", plural: "People", icon: "user",
+    properties: [...await propertiesOf("Person"), { key: "bad key", kind: "text" }], expected_revision: await revisionOf(TEMPLATE) } });
+  assert.match(JSON.stringify(refused.error ?? ""), /bad key/);
   assert.ok((await readFile(templatePath)).equals(templateBytes), "a refused edit writes nothing");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Cancel")));
-  await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
 
   // A conditional section in the type template renders through the same Knap
   // engine as the web and MCP hosts.
   const knapTemplate = templateText + "\n{% if active %}Active: yes{% endif %}\n";
   await writeFile(templatePath, knapTemplate);
+  // The window starts again with the type there.
+  await objectsWindow.run("location.reload()");
+  await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
 
   // New object: from the sidebar button, the note is made from the template
   // as soon as a type is picked; no title/frontmatter form appears first.
@@ -1401,39 +1387,19 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.until(`return [...document.querySelectorAll('table.bv-table tbody tr[data-path]')].map((row) => row.dataset.path).includes('${ada}')`);
 
   // Add a field: the template gains its line and the base its column.
-  await objectsWindow.click(await objectsWindow.css("button[aria-label='Settings']"));
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
-  await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
-  await setValue("input[aria-label='Property 6 key']", "rating");
-  await setValue("select[aria-label='Property 6 kind']", "number");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
-  await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
+  await typeCommand("update_object_type", { type: "Person", name: "Person", plural: "People", icon: "user",
+    properties: [...await propertiesOf("Person"), { key: "rating", kind: "number" }], expected_revision: await revisionOf(TEMPLATE) });
   assert.match(await readFile(templatePath, "utf8"), /\nrating:\n/);
   assert.match(await readFile(join(objectsVault, "People/Person.base"), "utf8"), /- rating\n/);
 
-  // Rename the type in Settings: the preview counts Ada, Apply rename
-  // updates her type line, moves her folder, and rewrites the base filter.
-  await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
-  await setValue(`${editForm} input[placeholder='Person']`, "Contact");
-  try {
-    await objectsWindow.until("return /notes have type: Person/.test(document.body.innerText)");
-  } catch (error) {
-    // Seen once on CI (December 24): say what the form showed instead.
-    const shown = await objectsWindow.run(`const form = document.querySelector("${editForm}"); return form
-      ? { name: form.querySelector("input").value, said: form.querySelector("[role=alertdialog]")?.innerText ?? null }
-      : { form: null, settings: document.querySelector("[aria-label='Settings']:is(dialog, section)")?.innerText.slice(0, 600) ?? null }`);
-    throw new Error(`${error.message}; the window showed ${JSON.stringify(shown)}`);
-  }
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Apply rename")));
-  await objectsWindow.until("return /Renamed Person to Contact/.test(document.body.innerText)");
+  // Rename the type: her type line changes, her folder moves, and the base filter follows.
+  await typeCommand("rename_object_type", { type: "Person", new_name: "Contact", expected_revision: await revisionOf(TEMPLATE) });
   const movedAda = "Contacts/New Person.md";
   const movedText = await readFile(join(objectsVault, movedAda), "utf8");
   assert.match(movedText, /type: Contact\n/);
   assert.match(movedText, /company:\n/);
   assert.match(await readFile(join(objectsVault, "Contacts/Contact.base"), "utf8"), /type == "Contact"/);
   assert.match(await readFile(join(objectsVault, "Templates/Contact.md"), "utf8"), /frostflake:\n  plural: Contacts\n/);
-  await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
 
   // Rename and delete on a synthetic vault through the app's own commands
@@ -1847,25 +1813,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await savedAs(patched.replace("name: Projects", "name: Work"));
 
   // 4. Generate a template from the fields of the Base's type.
-  const setSheetValue = async (selector, value) => {
-    const element = await sheets.css(selector);
-    await sheets.run(`const field = arguments[0];
-      const prototype = field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, arguments[1]);
-      field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));`,
-    { [ELEMENT]: element }, value);
-  };
-  await sheets.click(await sheets.css("button[aria-label='Settings']"));
-  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Objects")));
-  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add a type")));
-  const typeForm = "form[aria-label='New type']";
-  await setSheetValue(`${typeForm} input[placeholder='Person']`, "Project");
-  await sheets.until(`return document.querySelector("${typeForm} input[placeholder='Projects']") !== null`);
-  await setSheetValue(`${typeForm} input[placeholder='Projects']`, "Projects");
-  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add a property")));
-  await setSheetValue("input[aria-label='Property 1 key']", "status");
-  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add type")));
-  await sheets.until("return document.body.innerText.includes('Saved Project.')");
+  const made = await sheets.invoke("create_object_type", { request: { name: "Project", plural: "Projects", icon: "", properties: [{ key: "status", kind: "text" }] } });
+  assert.equal(made.error, undefined, JSON.stringify(made));
   const generated = await sheets.invoke("template_from_fields", {
     typeName: "Project", properties: [["status", "text"]],
   });
