@@ -12,7 +12,7 @@ test("R3: hearth cards fit their body content and show a visible scroll affordan
   assert.match(css, /\.hearth-card-body \.artefact-frame textarea\s*\{[^}]*height:\s*60px/s, "capture textarea must fit a short card");
   assert.match(source("hearth-grid.ts"), /HEARTH_ROW = 52/);
   const view = source("artifact-view.tsx");
-  assert.match(view, /embedded\s*\?\s*undefined\s*:\s*fence\?\.height/, "embedded cards must not get an inline 360px max height");
+  assert.match(view, /height=\{full \|\| embedded \|\|[^?]*\? undefined :/, "embedded cards must not get an inline 360px max height");
 });
 
 test("R4: the anchored Hearth search hint fits next to the shortcut badge", () => {

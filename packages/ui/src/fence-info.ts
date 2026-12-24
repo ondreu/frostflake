@@ -6,7 +6,8 @@ export type ArtifactFence = {
   legacy: boolean;
   title?: string;
   profile?: "preact-htm";
-  height?: number;
+  /** Pixels, or as tall as its content. */
+  height?: number | "full";
 };
 
 const ARTIFACT_TYPES = new Set(["html", "svg", "vega-lite", "math", "slides"]);
@@ -28,7 +29,7 @@ export function artifactFence(info: string): ArtifactFence | null {
     switch (attr[1]) {
       case "title": fence.title = value; break;
       case "profile": if (type === "html" && (value === "preact-htm" || value === "preact-htm@1")) fence.profile = "preact-htm"; break;
-      case "height": if (/^\d+$/.test(value)) fence.height = Math.min(800, Math.max(100, Number(value))); break;
+      case "height": if (value === "full") fence.height = "full"; else if (/^\d+$/.test(value)) fence.height = Math.min(800, Math.max(100, Number(value))); break;
     }
   }
   return fence;

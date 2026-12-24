@@ -586,6 +586,9 @@ properties. Each type has a base listing its objects, created from the
 settings and kept as a `.base` file in the vault, so it is visible in the file
 explorer and in Obsidian.
 
+A folder vault has no Settings → Objects (user, December 24); it still uses the
+types its templates define.
+
 In an object notebook (user, December 22):
 
 - **The list** shows types by their plural with counts, and after them tables,

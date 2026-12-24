@@ -3713,22 +3713,6 @@ async function createImport(kind, url) {
 // Wait for either the saved message or the error alert, and report the alert's
 // own words when saving a type fails. A bare waitFor times out without saying
 // why the form refused the type.
-async function waitForSavedType(page, scope, name) {
-  const saved = scope.getByText(`Saved ${name}.`);
-  const alert = scope.getByRole("alert");
-  for (let attempt = 0; attempt < 300; attempt++) {
-    if (await saved.count()) return;
-    if (await alert.count()) {
-      throw new Error(`Saving ${name} failed: ${await alert.textContent()}`);
-    }
-    await new Promise((done) => setTimeout(done, 100));
-  }
-  throw new Error(
-    `Saving ${name} produced no message; page errors: ${JSON.stringify(page.errors)};`
-    + ` settings: ${String(await scope.textContent().catch(() => "<none>")).slice(0, 2000)}`,
-  );
-}
-
 async function objects(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -3740,43 +3724,23 @@ async function objects(kind, url) {
     assert.match(await storeText("Templates/Person.md"), /frostflake:\n  plural: People\n/);
     assert.equal(await storeText(".frostflake/types.json"), undefined);
 
-    // Settings -> Objects lists the fixture's type.
+    // Object types are set up in object notebooks (web_objects_probe.mjs); a folder
+    // vault has no such page and still uses the types its templates define.
     await page.getByRole("button", { name: "Settings" }).click();
     const settings = page.getByRole("region", { name: "Settings" });
-    await settings.getByRole("button", { name: "Objects", exact: true }).click();
-    const list = settings.getByRole("list", { name: "Object types" });
-    await list.locator('li[data-type="Person"]').waitFor();
-    assert.match(await list.locator('li[data-type="Person"]').textContent(), /Person.*People\/ · 3 properties/);
-
-    // Define a type the December 13 way: name, plural, properties (one preset),
-    // body. Saving writes the template definition and the base beside Books/.
-    await settings.getByRole("button", { name: "Add a type" }).click();
-    const form = settings.getByRole("form", { name: "New type" });
-    await form.getByRole("button", { name: "Add type" }).click();
-    assert.equal(await settings.getByRole("alert").textContent(), "Give the type a name.");
-    await form.getByLabel("Name", { exact: true }).fill("Book");
-    assert.match(await form.getByLabel("Plural (folder)", { exact: true }).inputValue().then((v) => v) ?? "", /\w*/);
-    await form.getByLabel("Plural (folder)", { exact: true }).fill("Books");
-    await form.getByLabel("Body template").fill("# {{title}}\n\n## Summary\n\n{% if status %}Status: {{status}}{% endif %}\n");
-    await form.getByRole("button", { name: "Add a property" }).click();
-    await form.getByLabel("Property 1 key").fill("author");
-    await form.getByRole("button", { name: "Add a property" }).click();
-    await form.getByLabel("Property 2 key").fill("status");
-    await form.getByLabel("Property 2 default").fill("to-read");
-    await form.getByRole("button", { name: "Add type" }).click();
-    await waitForSavedType(page, settings, "Book");
-    const bookTemplate = await storeText("Templates/Book.md");
-    assert.match(bookTemplate, /frostflake:\n  plural: Books\n/);
-    assert.match(bookTemplate, /status: to-read/);
-    assert.match(bookTemplate, /## Summary/);
-    const bookBase = await storeText("Books/Book.base");
-    assert.match(bookBase, /type == "Book"/);
-    assert.match(bookBase, /- author\n/);
-    await list.locator('li[data-type="Book"]').waitFor();
+    await settings.getByRole("button", { name: "Daily notes", exact: true }).waitFor();
+    assert.equal(await settings.getByRole("button", { name: "Objects", exact: true }).count(), 0);
+    await page.evaluate(async (files) => {
+      for (const [path, text] of Object.entries(files)) await window.pkmSpike.store.put(path, new TextEncoder().encode(text));
+    }, {
+      "Templates/Book.md": "---\ntype: Book\nauthor:\nstatus: to-read\nrating:\nfrostflake:\n  plural: Books\n---\n# {{title}}\n\n## Summary\n\n{% if status %}Status: {{status}}{% endif %}\n",
+      "Books/Book.base": "filters: 'type == \"Book\"'\nviews:\n  - type: table\n    name: Books\n    order:\n      - file.name\n      - author\n      - status\n      - rating\n",
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
 
     // Create an object straight from the chosen type: one note, title
     // selected for rename, no title/frontmatter form in between.
-    await settings.getByRole("button", { name: "Close settings" }).click();
     await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "Choose what to create", exact: true }).click();
     await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Book", exact: true }).click();
     await page.locator('.note-header[data-path="Books/New Book.md"]').waitFor({ state: "attached" });
@@ -3803,78 +3767,32 @@ async function objects(kind, url) {
     assert.ok((await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path))).includes("Books/New Book.md"));
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-explorer.png") });
 
-    // Add a field in Settings: the template gains the line, the hand-edited
-    // body survives, and the base column follows.
-    await page.getByRole("button", { name: "Settings" }).click();
-    const settings2 = page.getByRole("region", { name: "Settings" });
-    await settings2.getByRole("button", { name: "Objects", exact: true }).click();
-    await settings2.getByRole("button", { name: "Edit Book" }).click();
-    const bookForm = settings2.getByRole("form", { name: "Edit Book" });
-    await bookForm.getByRole("button", { name: "Add a property" }).click();
-    await bookForm.getByLabel("Property 5 key").fill("rating");
-    await bookForm.getByLabel("Property 5 kind").selectOption("number");
-    await bookForm.getByRole("button", { name: "Save type" }).click();
-    await waitForSavedType(page, settings2, "Book");
-    assert.match(await storeText("Templates/Book.md"), /\nrating:\n/);
-    assert.match(await storeText("Books/Book.base"), /- rating\n/);
-
-    // Rename the type: preview counts the notes, Apply rename updates type:,
-    // the folder, and the base filter; other bytes stay.
-    await settings2.getByRole("button", { name: "Edit Book" }).click();
-    const renameForm = settings2.getByRole("form", { name: "Edit Book" });
-    await renameForm.getByLabel("Name", { exact: true }).fill("Volume");
-    await settings2.getByText(/notes have type: Book/).waitFor();
-    await settings2.getByRole("button", { name: "Apply rename" }).click();
-    await settings2.getByText(/Renamed Book to Volume/).waitFor();
-    assert.match(await storeText("Volumes/New Book.md"), /type: Volume\n/);
-    assert.match(await storeText("Volumes/New Book.md"), /author:\n/);
-    assert.equal(await storeText("Books/New Book.md"), undefined);
-    assert.match(await storeText("Volumes/Volume.base"), /type == "Volume"/);
-    assert.match(await storeText("Templates/Volume.md"), /frostflake:\n  plural: Volumes\n/);
-    await settings2.getByRole("button", { name: "Close settings" }).click();
-
     // Property-type picker: pick Number for rating on Dune; the registry file
     // in Obsidian's format gains the entry and no note bytes change.
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
     await explorer.getByRole("button", { name: "Databases" }).click();
-    await page.getByRole("navigation", { name: "Databases" }).getByRole("button", { name: "Volume" }).click();
+    await page.getByRole("navigation", { name: "Databases" }).getByRole("button", { name: "Book" }).click();
     await page.locator("table.bv-table").waitFor();
-    await page.locator('tr[data-path="Volumes/New Book.md"] button.base-open').click();
-    await page.locator('.note-header[data-path="Volumes/New Book.md"]').waitFor();
-    const before = await storeText("Volumes/New Book.md");
+    await page.locator('tr[data-path="Books/New Book.md"] button.base-open').click();
+    await page.locator('.note-header[data-path="Books/New Book.md"]').waitFor();
+    const before = await storeText("Books/New Book.md");
     await page.getByLabel("rating type").selectOption("number");
     await page.waitForFunction(() => document.querySelector('[aria-label="rating type"]')?.value === "number");
     const registry = await storeText(".obsidian/types.json");
     assert.match(registry, /"rating": "number"/);
-    assert.equal(await storeText("Volumes/New Book.md"), before, "picking a type rewrites no note");
+    assert.equal(await storeText("Books/New Book.md"), before, "picking a type rewrites no note");
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-properties.png") });
     assert.deepEqual(page.errors, []);
     await context.close();
 
-    // A vault with no definitions: New offers files but no object, and the first type
-    // is defined the same way (name + plural derive everything else).
+    // A vault with no definitions: New offers files but no object.
     const fresh = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const bare = await openPage(fresh, url, kind);
     assert.deepEqual(Object.keys(await exportStore(bare)), []);
     await bare.getByRole("button", { name: "Choose what to create", exact: true }).click();
     assert.deepEqual(await bare.getByRole("menuitem").allInnerTexts().then((names) => names.filter((name) => /book|object/i.test(name))), [], "no object without a type");
     await bare.keyboard.press("Escape");
-    await bare.getByRole("button", { name: "Settings" }).click();
-    const bareSettings = bare.getByRole("region", { name: "Settings" });
-    await bareSettings.getByRole("button", { name: "Objects", exact: true }).click();
-    await bareSettings.getByText("No object types yet").waitFor();
-    await bareSettings.getByRole("button", { name: "Add a type" }).click();
-    const bareForm = bareSettings.getByRole("form", { name: "New type" });
-    await bareForm.getByLabel("Name", { exact: true }).fill("Book");
-    await bareForm.getByRole("button", { name: "Add type" }).click();
-    await waitForSavedType(bare, bareSettings, "Book");
-    const created = await exportStore(bare);
-    assert.match(created["Templates/Book.md"].toString("utf8"), /frostflake:\n  plural: Books\n/);
-    assert.match(created["Books/Book.base"].toString("utf8"), /type == "Book"/);
-    assert.equal(created[".frostflake/types.json"], undefined);
-    await bareSettings.getByRole("button", { name: "Close settings" }).click();
-    await bare.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "Choose what to create", exact: true }).waitFor();
     assert.deepEqual(bare.errors, []);
     await fresh.close();
     report.objects.push({ requested: kind, store: page.store.kind });

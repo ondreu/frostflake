@@ -26,13 +26,17 @@ export type BlockFacts = {
 export type BlockMenuEntry =
   | { id: "turnInto" }
   | { id: "addLine" | "duplicate" | "moveUp" | "moveDown" | "copyLink" | "editSource" | "clearFormatting" | "makeTask" | "delete"; disabled?: boolean }
-  | { id: "height"; value: number };
+  | { id: "height"; value: EmbedHeight };
+
+/** Pixels, or as tall as what the artifact draws. */
+export type EmbedHeight = number | "full";
 
 /** The embed heights offered in the menu of an artifact block. */
 export const EMBED_HEIGHTS = [
   { label: "Short", value: 200 },
   { label: "Medium", value: 360 },
   { label: "Tall", value: 560 },
+  { label: "Full", value: "full" },
 ] as const;
 
 const TEXT_KINDS = new Set(["heading", "paragraph", "list_paragraph", "list_item", "quote"]);
@@ -87,12 +91,12 @@ export function blockMenu(facts: BlockFacts): BlockMenuEntry[] {
  * other attribute. A legacy `artefact` fence becomes `artifact html` so the
  * attribute is read.
  */
-export function infoWithHeight(info: string, height: number): string {
+export function infoWithHeight(info: string, height: EmbedHeight): string {
   const trimmed = info.trim();
   const match = /^(artefact|artifact)(?:\s+([\s\S]*))?$/i.exec(trimmed);
   if (!match) return info;
   let rest = (match[2] ?? "").trim();
   if (match[1].toLowerCase() === "artefact" || !rest || /^[\w-]+=/.test(rest)) rest = `html ${rest}`.trim();
-  rest = rest.replace(/(^|\s)height=\d+(?=\s|$)/, "$1").replace(/\s+/g, " ").trim();
+  rest = rest.replace(/(^|\s)height=(?:\d+|full)(?=\s|$)/, "$1").replace(/\s+/g, " ").trim();
   return `artifact ${rest} height=${height}`;
 }
