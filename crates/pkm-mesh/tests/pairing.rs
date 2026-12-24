@@ -86,7 +86,8 @@ fn pair(
     let (joined, hosted) = std::thread::scope(|scope| {
         let joiner = scope.spawn(move || {
             let key = DeviceKey::generate();
-            let joiner = Joiner::greet(&mut left, codes.0, &key, name).map_err(Why::Greeting)?;
+            let joiner = Joiner::greet(&mut left, codes.0, &key, name, &mut || true)
+                .map_err(Why::Greeting)?;
             assert_eq!(
                 (&*joiner.info.device, &*joiner.info.notebook),
                 ("Desktop", "Garden")

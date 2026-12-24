@@ -1093,9 +1093,11 @@ struct Search {
     decided: AtomicBool,
     found: Mutex<Option<Found>>,
     changed: Condvar,
-    /// Strangers that were sent this device's proof. Each could test one
-    /// guess with it, so there is a limit here too.
+    /// Proofs sent. A stranger could test one guess with each, so there is a
+    /// limit here too.
     proofs: AtomicU8,
+    /// Those that turned out to have gone to someone without the code.
+    strangers: AtomicU8,
     /// The best the local network has done; see [`JoinProblem::NotFound`].
     answered: AtomicBool,
     allowed: AtomicBool,
@@ -1130,6 +1132,7 @@ impl Joiner {
                 found: Mutex::new(None),
                 changed: Condvar::new(),
                 proofs: AtomicU8::new(0),
+                strangers: AtomicU8::new(0),
                 answered: AtomicBool::new(false),
                 allowed: AtomicBool::new(true),
                 relay: Mutex::new(None),
@@ -1396,11 +1399,23 @@ impl Search {
 
     /// Whether this way needs no further attempt.
     fn greet(&self, mut link: Link, way: Way, peer: Option<IpAddr>) -> bool {
-        if self.proofs.load(Ordering::SeqCst) >= MAX_WRONG {
-            self.fail(JoinProblem::WrongCode);
-            return true;
-        }
-        match handshake::Joiner::greet(link.conn(), &self.invite.code, &self.key, &self.name) {
+        // Counted before it is sent: of many strangers that answer at once,
+        // only as many get a proof as are left.
+        let mut may_prove = || {
+            self.proofs
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |sent| {
+                    (sent < MAX_WRONG).then_some(sent + 1)
+                })
+                .is_ok()
+        };
+        let greeted = handshake::Joiner::greet(
+            link.conn(),
+            &self.invite.code,
+            &self.key,
+            &self.name,
+            &mut may_prove,
+        );
+        match greeted {
             Ok(joiner) => {
                 // Only one connection gets this far: the member keeps the
                 // others busy.
@@ -1428,10 +1443,19 @@ impl Search {
                 });
                 true
             }
-            Err(GreetError::Busy) => false,
+            Err(GreetError::Busy) => {
+                // It has the code, so its proof was no guess.
+                self.proofs.fetch_sub(1, Ordering::SeqCst);
+                false
+            }
             Err(GreetError::Nobody { guessed }) => {
                 if guessed {
-                    self.proofs.fetch_add(1, Ordering::SeqCst);
+                    self.strangers.fetch_add(1, Ordering::SeqCst);
+                }
+                // The others may still be waiting for the member's answer.
+                if self.strangers.load(Ordering::SeqCst) >= MAX_WRONG {
+                    self.fail(JoinProblem::WrongCode);
+                    return true;
                 }
                 false
             }

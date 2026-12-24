@@ -289,12 +289,14 @@ pub enum GreetError {
 
 impl Joiner {
     /// Proves the code to whoever is at the other end and checks that they
-    /// have it too.
+    /// have it too. `may_prove` is asked right before the proof is sent, so
+    /// the caller can keep count of how many went to strangers.
     pub fn greet(
         conn: &mut dyn Conn,
         code: &Code,
         key: &DeviceKey,
         name: &str,
+        may_prove: &mut dyn FnMut() -> bool,
     ) -> Result<Self, GreetError> {
         let nobody = |guessed| move |_: std::io::Error| GreetError::Nobody { guessed };
         conn.patience(PATIENCE);
@@ -307,6 +309,9 @@ impl Joiner {
         let pake = machine
             .step(&theirs)
             .map_err(|_| GreetError::Nobody { guessed: false })?;
+        if !may_prove() {
+            return Err(GreetError::Nobody { guessed: false });
+        }
         let mut body = key.member_key().0.to_vec();
         put_bytes(&mut body, name.as_bytes());
         conn.send(&pake.seal(JOINER, &body)).map_err(nobody(true))?;

@@ -209,7 +209,9 @@ encrypted a second time under the PAKE key.
 version 1 gave one in a million. A transcript gives nothing to test (SPAKE2).
 Connections that end before the code is proved cost nothing, so a stray caller
 cannot close the window; five wrong codes do, and the member is told that
-someone may be trying to get in. A code that is over is refused by name for ten
+someone may be trying to get in. The new device sends its proof to at most five
+strangers, counted before each is sent, because whoever answers in the member's
+place can test one guess with it. A code that is over is refused by name for ten
 more minutes, so the new device can say "expired" instead of searching.
 
 **Relay used without being asked.** When no relay is set, pairing also waits on

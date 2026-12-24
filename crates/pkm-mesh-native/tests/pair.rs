@@ -2,14 +2,17 @@
 
 use std::{
     fs,
-    net::{SocketAddr, TcpStream, UdpSocket},
+    net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Barrier, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
 
-use pkm_mesh::{DeviceKey, handshake};
+use pkm_mesh::{DeviceKey, handshake, session::Conn};
 use pkm_mesh_native::{
     noise::NoiseConn,
     pair::{
@@ -289,7 +292,13 @@ fn guesses_made_together_are_counted_one_by_one() {
                     let stream = TcpStream::connect(address).unwrap();
                     let mut conn = NoiseConn::handshake(stream, true).ok()?;
                     let key = DeviceKey::generate();
-                    match handshake::Joiner::greet(&mut conn, &wrong.code, &key, "Phone") {
+                    match handshake::Joiner::greet(
+                        &mut conn,
+                        &wrong.code,
+                        &key,
+                        "Phone",
+                        &mut || true,
+                    ) {
                         Err(handshake::GreetError::Refused(notice)) => Some(notice),
                         _ => None,
                     }
@@ -305,6 +314,50 @@ fn guesses_made_together_are_counted_one_by_one() {
     });
     assert_eq!(checked, usize::from(pkm_pairing::MAX_WRONG));
     member.stop();
+}
+
+/// Strangers who answer in the member's place test one guess with each proof
+/// they are sent. Answering all together must not get them more than five.
+#[test]
+fn strangers_that_answer_together_get_no_more_than_five_proofs() {
+    let together = Arc::new(Barrier::new(8));
+    let proofs = Arc::new(AtomicUsize::new(0));
+    let mut addresses = Vec::new();
+    for _ in 0..8 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        addresses.push(listener.local_addr().unwrap());
+        let (together, proofs) = (Arc::clone(&together), Arc::clone(&proofs));
+        thread::spawn(move || {
+            let mut first = true;
+            while let Ok((stream, _)) = listener.accept() {
+                let Ok(mut conn) = NoiseConn::handshake(stream, false) else {
+                    continue;
+                };
+                let (_machine, answer) =
+                    pkm_pairing::PakeHost::start(&Code::random().text(), conn.binding());
+                if conn.recv().is_err() {
+                    continue;
+                }
+                if std::mem::take(&mut first) {
+                    together.wait();
+                }
+                if conn.send(&answer).is_ok() && conn.recv().is_ok() {
+                    proofs.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+    }
+    let invite = Invite {
+        code: Code::random(),
+        addresses,
+        relay: None,
+        expires_at: None,
+    };
+    let problem = joiner(invite, None, 20).run().err().unwrap();
+    assert_eq!(problem, JoinProblem::WrongCode);
+    // Attempts that were under way when the search ended may still arrive.
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(proofs.load(Ordering::SeqCst), 5);
 }
 
 #[test]
@@ -365,7 +418,7 @@ fn a_device_that_goes_away_can_come_back() {
     let stream = TcpStream::connect(invite.addresses[0]).unwrap();
     let mut conn = NoiseConn::handshake(stream, true).unwrap();
     let key = DeviceKey::generate();
-    handshake::Joiner::greet(&mut conn, &invite.code, &key, "Phone").unwrap();
+    handshake::Joiner::greet(&mut conn, &invite.code, &key, "Phone", &mut || true).unwrap();
     assert!(matches!(
         member.host.status(),
         PairingStatus::Approve { .. }
