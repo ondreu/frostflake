@@ -1416,7 +1416,15 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // updates her type line, moves her folder, and rewrites the base filter.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
   await setValue(`${editForm} input[placeholder='Person']`, "Contact");
-  await objectsWindow.until("return /notes have type: Person/.test(document.body.innerText)");
+  try {
+    await objectsWindow.until("return /notes have type: Person/.test(document.body.innerText)");
+  } catch (error) {
+    // Seen once on CI (December 24): say what the form showed instead.
+    const shown = await objectsWindow.run(`const form = document.querySelector("${editForm}"); return form
+      ? { name: form.querySelector("input").value, said: form.querySelector("[role=alertdialog]")?.innerText ?? null }
+      : { form: null, settings: document.querySelector("[aria-label='Settings']:is(dialog, section)")?.innerText.slice(0, 600) ?? null }`);
+    throw new Error(`${error.message}; the window showed ${JSON.stringify(shown)}`);
+  }
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Apply rename")));
   await objectsWindow.until("return /Renamed Person to Contact/.test(document.body.innerText)");
   const movedAda = "Contacts/New Person.md";

@@ -110,6 +110,8 @@ On a canvas a link is therefore a card, not a frame (user, December 24, 2026:
   (`framedSites` in the settings) and "Show as a card" takes it back.
   Well-known sites that refuse (`REFUSERS` in `web-embed-url.ts`) get no such
   button. Alternative: a probe on our server, which would tell it what is read.
+- With remote content off the card asks no site for anything and offers "Load":
+  this one page, once, not remembered.
 - An `<iframe>` written into a note stays a frame: it was asked for.
 
 ### Remote content setting

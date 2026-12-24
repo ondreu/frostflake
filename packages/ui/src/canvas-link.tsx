@@ -50,6 +50,7 @@ export function LinkCard({ host, url, interactive }: { host: NoteHost; url: stri
   const { settings, update } = useSettings();
   const embed = embedForUrl(url, location.origin);
   const load = settings.loadRemote;
+  const [once, setOnce] = useState<string | null>(null);
   const site = embed && new URL(embed.open).host;
   const chosen = !!site && settings.framedSites.includes(site);
   const made = !!embed && (embed.provider !== "page" || isEmbedAddress(url));
@@ -61,16 +62,19 @@ export function LinkCard({ host, url, interactive }: { host: NoteHost; url: stri
   const frame = (asCard?: () => void) => <WebEmbed embed={embed} host={host} load={load} openUrl={openUrl} interactive={interactive} className="canvas-web" asCard={asCard} />;
   if (made || (page?.frames && !chosen)) return frame();
   if (chosen) return frame(() => update({ framedSites: settings.framedSites.filter((item) => item !== site) }));
+  // Where the setting is off, "Load" shows this one page; it is not remembered.
+  if (once === url) return <WebEmbed embed={embed} host={host} load openUrl={openUrl} interactive={interactive} className="canvas-web" asCard={() => setOnce(null)} />;
   // A page that could not be read says nothing of frames.
   const refused = page?.frames === false || refusesFrames(url);
   return <PageCard embed={embed} head={page?.head} refused={load && refused} pictures={load} openUrl={openUrl} busy={load && !page && !!host.pageCard}
     // A site that is known to refuse would only show the browser's blank page.
-    show={load && !refused ? () => update({ framedSites: [...settings.framedSites, site].slice(-SITES) }) : undefined} />;
+    once={!load}
+    show={refused ? undefined : load ? () => update({ framedSites: [...settings.framedSites, site].slice(-SITES) }) : () => setOnce(url)} />;
 }
 
 /** A page as a card: its picture if it has one, its title, a sentence and its address. */
-function PageCard({ embed, head = {}, pictures, refused, busy, openUrl, show }: {
-  embed: WebEmbedSpec; head?: PageHead; pictures: boolean; refused: boolean; busy: boolean; openUrl: (url: string) => void; show?: () => void;
+function PageCard({ embed, head = {}, pictures, refused, busy, once, openUrl, show }: {
+  embed: WebEmbedSpec; head?: PageHead; pictures: boolean; refused: boolean; busy: boolean; once: boolean; openUrl: (url: string) => void; show?: () => void;
 }) {
   const [broken, setBroken] = useState<string | null>(null);
   const picture = pictures && head.picture !== broken ? head.picture : undefined;
@@ -86,7 +90,7 @@ function PageCard({ embed, head = {}, pictures, refused, busy, openUrl, show }: 
     <div className="canvas-page-tools">
       <button type="button" className="secondary" onClick={() => openUrl(embed.open)}>{t("web.openInBrowser", "Open in browser")}</button>
       {show && !busy && <button type="button" className="secondary" title={t("web.showHereHint", "Some sites do not allow this; then the card stays empty until you show it as a card again.")}
-        onClick={show}>{t("web.showHere", "Show the page here")}</button>}
+        onClick={show}>{once ? t("web.load", "Load") : t("web.showHere", "Show the page here")}</button>}
     </div>
   </div>;
 }
