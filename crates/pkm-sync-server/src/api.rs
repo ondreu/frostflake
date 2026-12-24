@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::broadcast;
 
-use crate::store::{Approval, Authenticated, DeviceKind, Store, StoreError};
+use crate::store::{Approval, Authenticated, DeviceKind, PassphraseBox, Store, StoreError};
 
 /// The longest long poll a client may ask for.
 pub const MAX_WAIT_SECONDS: u64 = 25;
@@ -308,6 +308,11 @@ pub fn router(server: Arc<Server>) -> Router {
             "/v1/recover",
             post(recover).layer(DefaultBodyLimit::max(SMALL_JSON_LIMIT)),
         )
+        .route("/v1/recover/salt", get(recovery_salt))
+        .route(
+            "/v1/recover/passphrase",
+            post(recover_passphrase).layer(DefaultBodyLimit::max(SMALL_JSON_LIMIT)),
+        )
         .route("/v1/pairing", get(find_pairing))
         .route(
             "/v1/pairing/{slot}/messages",
@@ -343,9 +348,24 @@ struct SetupRequest {
     device_name: String,
     #[serde(default)]
     recovery_public: Option<String>,
+    /// The words sealed for a passphrase (docs/crypto.md 4.12).
+    #[serde(default)]
+    passphrase: Option<PassphraseBody>,
     /// The signed key-chain genesis op claiming this vault (docs 4.9).
     /// Required: every vault has a chain from setup on.
     chain: ChainOp,
+}
+
+#[derive(Deserialize)]
+struct PassphraseBody {
+    shown: String,
+    /// Base64.
+    sealed: String,
+}
+
+#[derive(Deserialize)]
+struct PassphraseRequest {
+    shown: String,
 }
 
 /// Kit restore: the vault is named by its recovery public key and the
@@ -481,8 +501,24 @@ async fn setup(
     let name = request.device_name;
     let recovery = request.recovery_public;
     let chain = request.chain;
+    let passphrase = match request.passphrase {
+        None => None,
+        Some(offered) => match STANDARD.decode(&offered.sealed) {
+            Ok(sealed) => Some(PassphraseBox {
+                shown: offered.shown,
+                sealed,
+            }),
+            Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_passphrase_box"),
+        },
+    };
     let result = blocking(&server, move |store| {
-        store.setup_vault(&code, &name, recovery.as_deref(), &chain)
+        store.setup_vault(
+            &code,
+            &name,
+            recovery.as_deref(),
+            passphrase.as_ref(),
+            &chain,
+        )
     })
     .await;
     match result {
@@ -492,6 +528,35 @@ async fn setup(
             token,
         })
         .into_response(),
+        Err(response) => response,
+    }
+}
+
+/// The salt a passphrase is derived with. It is not secret.
+async fn recovery_salt(State(server): State<Arc<Server>>) -> Response {
+    match blocking(&server, |store| store.recovery_salt()).await {
+        Ok(salt) => Json(json!({ "salt": STANDARD.encode(salt) })).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// Hands out the sealed words to who knows the passphrase. Every guess costs
+/// the caller one slow derivation and one of its few tries a minute.
+async fn recover_passphrase(
+    State(server): State<Arc<Server>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(request): Json<PassphraseRequest>,
+) -> Response {
+    if !server.rate.allow(
+        &format!("passphrase:{}", server.client_ip(addr, &headers)),
+        server.pairing.setup_per_minute,
+        Duration::from_secs(60),
+    ) {
+        return error(StatusCode::TOO_MANY_REQUESTS, "too_many");
+    }
+    match blocking(&server, move |store| store.passphrase_box(&request.shown)).await {
+        Ok(sealed) => Json(json!({ "sealed": STANDARD.encode(sealed) })).into_response(),
         Err(response) => response,
     }
 }
@@ -1110,6 +1175,7 @@ fn error(status: StatusCode, code: &str) -> Response {
 fn failure(failed: StoreError) -> Response {
     match failed {
         StoreError::NotFound => error_not_found(),
+        StoreError::PassphraseTaken => error(StatusCode::CONFLICT, "passphrase_taken"),
         StoreError::Conflict => error(StatusCode::CONFLICT, "pairing_active"),
         StoreError::Gone => error_not_found(),
         StoreError::TooMany => error(StatusCode::TOO_MANY_REQUESTS, "too_many"),

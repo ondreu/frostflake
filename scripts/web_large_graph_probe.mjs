@@ -87,8 +87,8 @@ try {
   };
   await frames("before");
   let from = Date.now();
-  if (phone) await openScreen(page, "Graph");
-  else await page.getByRole("button", { name: "Graph", exact: true }).first().click();
+  if (phone) await openScreen(page, "Flake");
+  else await page.getByRole("button", { name: "Flake", exact: true }).first().click();
   const graph = page.locator("section.glacier-graph");
   await graph.locator(".graph-tools").waitFor();
   const vault = graph.getByRole("button", { name: "Whole vault" });

@@ -18,6 +18,7 @@ mod captures;
 mod drafts;
 mod durable_file;
 mod imports;
+mod pairing;
 pub mod panic_log;
 mod search_model;
 mod secret_store;
@@ -2214,6 +2215,10 @@ fn default_vault_folder(
     app: tauri::AppHandle,
     config: tauri::State<'_, AppConfig>,
 ) -> Option<String> {
+    default_folder(&app, &config)
+}
+
+fn default_folder(app: &tauri::AppHandle, config: &AppConfig) -> Option<String> {
     pkm_vault_fs::load_vault_location(&config.dir)
         .default_folder
         .or_else(|| {
@@ -2223,6 +2228,19 @@ fn default_vault_folder(
                     .to_string()
             })
         })
+}
+
+/// The folder that gets a notebook joined from another device.
+fn new_vaults_folder(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let config = app.state::<AppConfig>();
+    #[cfg(mobile)]
+    {
+        Some(pkm_vault_fs::vaults_root(&config.data))
+    }
+    #[cfg(not(mobile))]
+    {
+        default_folder(app, &config).map(PathBuf::from)
+    }
 }
 
 /// Saves the chosen folder in app config (outside every vault).
@@ -5213,7 +5231,9 @@ async fn clipboard_files(window: tauri::WebviewWindow) -> Result<Vec<String>, Co
 }
 
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    let builder = builder.manage(imports::Imports::default());
+    let builder = builder
+        .manage(imports::Imports::default())
+        .manage(pairing::Joining::default());
     builder.invoke_handler(tauri::generate_handler![
         open_url,
         paste,
@@ -5249,12 +5269,17 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sync_setup::mesh_save_kit,
         sync_setup::mesh_discard_kit,
         sync_setup::mesh_create_group,
-        sync_setup::mesh_add_device,
-        sync_setup::mesh_pairing,
-        sync_setup::mesh_pairing_answer,
-        sync_setup::mesh_pairing_cancel,
-        sync_setup::mesh_find_devices,
-        sync_setup::mesh_join,
+        pairing::mesh_add_device,
+        pairing::mesh_pairing,
+        pairing::mesh_pairing_answer,
+        pairing::mesh_pairing_cancel,
+        pairing::mesh_device_name,
+        pairing::mesh_read_code,
+        pairing::mesh_join_start,
+        pairing::mesh_join_status,
+        pairing::mesh_join_place,
+        pairing::mesh_join_answer,
+        pairing::mesh_join_cancel,
         sync_setup::mesh_remove_devices,
         sync_setup::mesh_relay,
         sync_setup::mesh_set_relay,

@@ -115,7 +115,7 @@ try {
       if (await page.locator("dialog.bv-pop input").count()) await fields(page, `${theme} cell ${cell + 1}`);
       await page.keyboard.press("Escape");
     }
-    for (const place of ["Inbox", "Tasks", "Graph"]) {
+    for (const place of ["Inbox", "Tasks", "Flake"]) {
       const button = page.getByRole("button", { name: new RegExp(`^${place}`) }).first();
       await button.click();
       await page.waitForTimeout(400);

@@ -1,5 +1,8 @@
 # Server sync setup without pasted secrets
 
+> Pairing between devices without a server changed on December 24, 2026: see
+> [crypto.md](crypto.md) 4.5. This page is about pairing through a sync server.
+
 Status: designed by Iris, decided by Claude on December 7, 2026. Building is
 split into tasks; see `plan.md`. Customer-ready rule: no vault ID, token, or
 key is typed or pasted. Browsers cannot use the mesh, and Android on mobile
@@ -159,7 +162,9 @@ first server setup.
 - Every device that joins receives the server content key in its sealed
   pairing envelope: server pairing as built, and also mesh pairing. The
   mesh envelope change is versioned so existing pairing tests keep passing.
-- Recovery on a new device: entering the kit derives both keys.
+- Recovery on a new device: entering the kit derives both keys. Since December
+  24, 2026 a passphrase set at the first setup opens a server vault by itself,
+  and so do the words ([crypto.md](crypto.md) 4.12).
 
 ## Web pairing step 3 plan
 
@@ -303,5 +308,6 @@ Implementation status: `crates/pkm-sync-setup` has the core state machine,
 and `SetupKit` over `pkm_mesh::RecoveryKit`; `apps/web/src/setup-worker.ts`
 performs every fetch and keeps the token/content key in the wrapped store,
 and `setup-host.ts` implements the `SyncSetupHost` methods rendered by the
-shared `sync-setup.tsx`. A web screen for entering an existing kit is still
-missing from the shared UI.
+shared `sync-setup.tsx`. Since December 24, 2026 the web app also
+restores an existing vault from the words or the passphrase; before, its restore
+screen set up a new, empty vault.

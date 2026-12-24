@@ -19,6 +19,7 @@ type Message = { id: number } & (
   | { op: "find"; request: SearchRequest; reading?: Reading | null }
   | { op: "choices" }
   | { op: "meaning"; request: SearchRequest; alone: boolean }
+  | { op: "near"; perNote?: number; maxPairs?: number }
   | { op: "model"; ports: MessagePort[]; vault: string }
   | { op: "no-model" }
 );
@@ -67,6 +68,10 @@ async function handle(message: Message): Promise<unknown> {
       void (await own)?.ready(0);
       await opening;
       return meaning ? meaning.find(message.request, message.alone) : null;
+    case "near":
+      if (own) await (await own).ready();
+      await opening;
+      return meaning?.pairs(message.perNote, message.maxPairs) ?? null;
     case "model":
       meaning?.end();
       meaning = null;

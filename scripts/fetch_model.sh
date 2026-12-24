@@ -8,8 +8,8 @@
 set -eu
 
 cache=${1:-${PKM_MODEL_CACHE:-$HOME/.cache/rust-pkm-models}}
-repo=Snowflake/snowflake-arctic-embed-xs
-revision=d8c86521100d3556476a063fc2342036d45c106f
+repo=hotchpotch/bekko-embedding-v1-a8m
+revision=c721113d59a1d91b447450324f51c4b3332c924a
 directory="$cache/$(echo "$repo" | sed 's|/|--|')/$revision"
 
 fetch() {
@@ -32,5 +32,5 @@ fetch() {
     echo "verified $target"
 }
 
-fetch onnx/model_quantized.onnx e6aa5e656466a73d7c3111e9a3378bd13e5b93af30eaac2b3f13fd56692589a1
-fetch tokenizer.json 91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854
+fetch onnx/model.onnx 96d8cc6199e96357b21b2fb12f6d7ffd2d4abc7b182fe94b5468fbd6dc819af7
+fetch tokenizer.json 8bd47075711f75a143d1b78e01a41cc65c1c591b00d3cfeffc23db07adce1392

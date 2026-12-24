@@ -12,4 +12,5 @@ export const WELCOME_COPY = {
   ownWay: t("welcome.ownWay", "My own way"),
   ownWayDescription: t("welcome.ownWayDescription", "Your own folders and properties, with nothing set up for you. Like Obsidian."),
   join: t("welcome.join", "Join a synced notebook"),
+  joinDescription: t("welcome.joinShort", "Your notes are on another device already. Bring them here."),
 } as const;

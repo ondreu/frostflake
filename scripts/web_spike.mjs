@@ -2669,8 +2669,8 @@ async function scenario(kind, url, workspace) {
   // Reopen the sources note (the graph opens around this note), as before this test.
   await openNote(page, "Research/Café sources.md", "preview");
   // The graph around the open note: the daily note links here; a node opens its note.
-  await page.getByRole("button", { name: "Graph", exact: true }).click();
-  const graphView = page.getByRole("region", { name: "Graph" });
+  await page.getByRole("button", { name: "Flake", exact: true }).click();
+  const graphView = page.getByRole("region", { name: "Flake" });
   await graphView.locator('svg.graph circle.graph-node.current[data-id="Research/Café sources.md"]').waitFor();
   assert.deepEqual(await graphView.locator("svg.graph circle.graph-node[data-id]").evaluateAll((nodes) => nodes.map((node) => node.dataset.id).sort()),
     [DAILY, "Research/Café sources.md"]);
@@ -4778,7 +4778,7 @@ async function graphWorkspace(kind, url) {
     await page.reload();
     await openNote(page, "Glacier.md", "preview");
     const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
-    await navigation.getByRole("button", { name: "Graph", exact: true }).click();
+    await navigation.getByRole("button", { name: "Flake", exact: true }).click();
     const graph = page.locator("section.glacier-graph");
     const map = graph.locator("svg.graph");
     const nodes = map.locator(".graph-node");
@@ -4840,7 +4840,7 @@ async function graphWorkspace(kind, url) {
     await map.locator('.graph-node[data-id="Inbox/Lonely.md"]').waitFor();
     const all = await nodes.count();
     await graph.getByRole("button", { name: "Customize" }).press("Enter");
-    const panel = graph.getByRole("region", { name: "Customize graph" });
+    const panel = graph.getByRole("region", { name: "Customize Flake" });
     await panel.getByText("Only these tags").click();
     await panel.getByRole("checkbox", { name: "work", exact: true }).check();
     await map.locator('.graph-node[data-id="Ice.md"]').waitFor({ state: "detached" });

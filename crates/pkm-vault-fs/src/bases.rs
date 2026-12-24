@@ -350,8 +350,12 @@ impl Vault {
     }
 
     /// The top similar pairs over every note this client may read
-    /// (see [`pkm_retrieval::similar`]). Read-only: nothing is written.
+    /// (see [`pkm_retrieval::similar`]): by meaning once a model has read
+    /// them, else by their words. Read-only: nothing is written.
     pub fn similar_pairs(&self, options: &SimilarOptions) -> Result<Vec<SimilarPair>, VaultError> {
+        if let Some(pairs) = self.near_pairs(options) {
+            return Ok(pairs);
+        }
         let mut notes = Vec::new();
         crate::search::visit_notes(
             &self.root,

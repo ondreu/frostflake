@@ -471,6 +471,10 @@ pub trait PassageEmbedder: Send + Sync {
     fn identity(&self) -> String {
         self.version()
     }
+    /// The cosine below which two notes have nothing to do with each other.
+    fn unrelated(&self) -> f32 {
+        0.3
+    }
     fn embed_query(&self, text: &str) -> Result<Vec<f32>, String>;
     fn embed_document(&self, text: &str) -> Result<Vec<f32>, String>;
 }

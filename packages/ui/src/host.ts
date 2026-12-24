@@ -1385,8 +1385,9 @@ export interface NoteHost {
   /** Notes similar to `path`, best first, when the host has an embedding index. */
   similar?(path: string, limit: number): Promise<{ path: string; score: number }[]>;
   /**
-   * The top similar-note pairs in the vault (TF-IDF cosine at least 0.30,
-   * each pair once, best first), for the graph's similar-note edges.
+   * The top similar-note pairs in the vault (score at least 0.30, each pair
+   * once, best first), for the graph's similar-note edges: by meaning once the
+   * search model has read every note, else by their words.
    * Optional bounds: neighbours per note (default 5) and pairs in total
    * (default 2000), capped by the core.
    */

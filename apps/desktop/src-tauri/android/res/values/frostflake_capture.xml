@@ -26,6 +26,7 @@
     <string name="frostflake_capture_file_large">%1$s was not added: it is over 64 MB.</string>
     <string name="frostflake_capture_file_failed">%1$s was not added: it could not be read.</string>
     <string name="frostflake_capture_no_camera">This phone has no camera app.</string>
+    <string name="frostflake_capture_camera_locked">Allow the camera for Frostflake in the system settings to take photos.</string>
     <string name="frostflake_capture_photo_failed">The camera did not hand over a photo.</string>
     <string name="frostflake_capture_widget_hint">Write or photograph something straight into your Inbox.</string>
 
