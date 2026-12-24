@@ -257,3 +257,29 @@ fn ten_thousand_notes_answer_within_a_second() -> Outcome {
     );
     Ok(())
 }
+
+#[test]
+fn similar_notes_follow_the_files() -> Outcome {
+    let root = tempfile::tempdir()?;
+    let bread = "# Bread\n\nKnead the rye dough, let it rise and bake the loaf.\n";
+    write(root.path(), "Bread.md", bread);
+    write(
+        root.path(),
+        "Rolls.md",
+        "Knead the rye dough by hand, let it rise, then bake the loaf.\n",
+    );
+    for other in 0..20 {
+        let text = format!("Station {other} has platform{other} and signal{other}.\n");
+        write(root.path(), &format!("Trains/{other}.md"), &text);
+    }
+    let vault = Vault::open(root.path())?;
+    let like = |path: &str| -> Result<Vec<String>, VaultError> {
+        let hits = vault.similar_notes(path, 5)?;
+        Ok(hits.into_iter().map(|hit| hit.path).collect())
+    };
+    assert_eq!(like("Bread.md")?, ["Rolls.md"]);
+    write(root.path(), "Later.md", bread);
+    fs::remove_file(root.path().join("Rolls.md"))?;
+    assert_eq!(like("Bread.md")?, ["Later.md"]);
+    Ok(())
+}

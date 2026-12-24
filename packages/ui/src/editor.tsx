@@ -52,7 +52,8 @@ import { Icon, iconFor, type IconName } from "./icons";
 import { CaptureDialog, InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
 import type { InboxNote } from "./inbox-model";
 import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
-import { Preview, type Anchor } from "./preview";
+import { loadedAhead } from "./ahead";
+import { loadRichEditor, Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading, firstTitleHeading, titleRenameTarget } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell, type SettingsBridge } from "./shell";
@@ -159,8 +160,16 @@ const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ defaul
 const ArtifactPage = lazy(() => import("./artifact-page"));
 const WorkbookView = lazy(() => import("./workbook-view"));
 const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ default: module.DrawingEditor })));
-const loadSourceEditor = () => import("./source-highlight-view");
-const SourceEditor = lazy(loadSourceEditor);
+/** Runs when the page has nothing to do, or after `later` ms where it cannot tell (WebKit). Returns the way to call it off. */
+function whenIdle(run: () => void, later: number): () => void {
+  if (typeof requestIdleCallback === "function") {
+    const handle = requestIdleCallback(run);
+    return () => cancelIdleCallback(handle);
+  }
+  const handle = window.setTimeout(run, later);
+  return () => window.clearTimeout(handle);
+}
+const { Part: SourceEditor, load: loadSourceEditor } = loadedAhead(() => import("./source-highlight-view"));
 const FindBar = lazy(() => import("./find-bar"));
 /** The text Ctrl+F looks through, when the open view has one (see `findRoot` in find-bar). */
 const hasFindText = () => Array.from(document.querySelectorAll(".doc-scroll:not([hidden]) :is(.source-layer, .preview .ProseMirror)")).some((node) => node.getClientRects().length > 0);
@@ -1464,19 +1473,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // Canvases and drawings are never edited as raw text here.
   const canWriteSource = canWrite && !!note && !isCanvas(note.path) && !drawing;
 
-  // Fetch the Source view's chunk once a note is open, while the page is
-  // idle: switching to Source then shows the editable field at once, not a
-  // read-only placeholder that would swallow the first tap or keystroke.
+  // Fetch the editor's chunk once the window stands, and the Source view's
+  // once a note is open, while the page is idle: the first note opens as fast
+  // as the next one, and switching to Source shows the editable field at once,
+  // not a read-only placeholder that would swallow the first tap or keystroke.
   const hasNote = !!note;
-  useEffect(() => {
-    if (!hasNote) return;
-    const idle = (globalThis as { requestIdleCallback?: (run: () => void) => number }).requestIdleCallback;
-    const handle = idle ? idle(() => void loadSourceEditor()) : window.setTimeout(() => void loadSourceEditor(), 1500);
-    return () => {
-      const cancel = (globalThis as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
-      if (idle && cancel) cancel(handle); else window.clearTimeout(handle);
-    };
-  }, [hasNote]);
+  useEffect(() => whenIdle(() => void loadRichEditor().catch(() => undefined), 300), []);
+  useEffect(() => hasNote ? whenIdle(() => void loadSourceEditor().catch(() => undefined), 1500) : undefined, [hasNote]);
 
   // Captures made outside the page (the phone's capture screen, a share) landed in the Inbox.
   useEffect(() => onCaptures?.((problem) => { refreshFiles(); if (problem) setStatus(problem); }), [onCaptures, refreshFiles]);

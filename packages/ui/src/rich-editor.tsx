@@ -1445,15 +1445,24 @@ class NoteController {
       return;
     }
     const { path } = this.base;
-    const before = view.state.doc;
-    const at = view.posAtCoords({ left: detail.x, top: detail.y })?.pos
+    let at = view.posAtCoords({ left: detail.x, top: detail.y })?.pos
       // Below the last line there is no text to hit: the file goes to the end.
       ?? (detail.y > view.dom.getBoundingClientRect().bottom - 4 ? view.state.doc.content.size : view.state.selection.from);
+    const atEnd = at === view.state.doc.content.size;
+    // A large file takes a while to copy. What is written meanwhile moves the place, or takes it away.
+    let gone = false;
+    const follow = ({ transaction }: { transaction: Transaction }) => {
+      const moved = transaction.mapping.mapResult(at);
+      at = moved.pos;
+      gone ||= moved.deletedAcross;
+    };
+    this.editor.on("transaction", follow);
     try {
       const imported = await this.env.host.importPaths({ paths: detail.paths, notePath: path });
       this.env.onFilesImported?.();
       if (!view.dom.isConnected || this.editor.isDestroyed || this.base?.path !== path || !this.env.canWrite) return;
-      if (!view.state.doc.eq(before)) {
+      if (atEnd) at = view.state.doc.content.size;
+      else if (gone) {
         this.env.onStatus(t("files.dropNoteChanged", "The files were imported. The note changed before their links could be inserted."));
         return;
       }
@@ -1468,6 +1477,8 @@ class NoteController {
       view.focus();
     } catch (error) {
       this.env.onStatus(errorMessage(error));
+    } finally {
+      this.editor.off("transaction", follow);
     }
   };
 

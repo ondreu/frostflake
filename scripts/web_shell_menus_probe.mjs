@@ -98,16 +98,19 @@ const until = async (read, what) => {
 // ---- Panels ----------------------------------------------------------------
 page = await open();
 
-/** Every frame while a panel moves: how wide it is and how much of its content can be seen. */
+/** Every frame while a panel moves: where the note is drawn, how wide it was laid out, and how wide the panel's content is. */
 const film = (panel, content, button) => page.evaluate(async ([panel, content, button]) => {
-  const box = document.querySelector(panel), frames = [];
+  const note = [...document.querySelectorAll(".doc-inner")].find((element) => element.getClientRects().length), frames = [];
   document.querySelector(button).click();
   const from = performance.now();
-  while (performance.now() - from < 420) {
+  while (performance.now() - from < 520) {
     await new Promise(requestAnimationFrame);
     const inside = document.querySelector(content);
-    const style = inside && getComputedStyle(inside);
-    frames.push({ width: Math.round(box.getBoundingClientRect().width), seen: !style || style.display === "none" ? 0 : Number(style.opacity), text: inside?.offsetWidth ?? 0 });
+    frames.push({
+      at: Math.round(note.getBoundingClientRect().left), page: note.offsetWidth,
+      panel: Math.round(document.querySelector(panel).offsetWidth),
+      text: inside && getComputedStyle(inside).display !== "none" ? inside.offsetWidth : 0,
+    });
   }
   return frames;
 }, [panel, content, button]);
@@ -121,12 +124,15 @@ for (const [name, panel, content, close] of [
     if (name === "right" && !await page.locator(".ctx").isVisible()) { await page.locator(opener).first().click(); await page.waitForTimeout(400); }
     for (const [way, button] of [["closes", close], ["opens", opener]]) {
       const frames = await film(panel, content, button);
-      const widths = frames.map(({ width }) => width), ends = [widths[0], widths.at(-1)];
-      assert.ok(Math.abs(ends[0] - ends[1]) > 100 || new Set(widths).size > 4, `${way}: it moves (${ends})`);
-      assert.ok(new Set(widths).size >= 5, `${way}: the width glides (${new Set(widths).size} steps)`);
-      const between = frames.filter(({ seen }) => seen > 0.02 && seen < 0.98);
-      assert.ok(between.length >= 3, `${way}: the content fades with it (${between.length} frames between)`);
-      assert.equal(new Set(frames.filter(({ seen }) => seen > 0.02).map(({ text }) => text)).size, 1, `${way}: its lines do not break anew on the way`);
+      const places = [...new Set(frames.map(({ at }) => at))];
+      assert.ok(Math.abs(frames.at(-1).at - frames[0].at) > 20, `${way}: the note makes room (${frames[0].at} to ${frames.at(-1).at})`);
+      assert.ok(places.length >= 5, `${way}: the note glides (${places.length} places)`);
+      const forward = Math.sign(frames.at(-1).at - frames[0].at);
+      assert.ok(places.every((at, index) => !index || (at - places[index - 1]) * forward > 0), `${way}: it goes one way (${places})`);
+      // Its lines are broken once for the new width, not anew in every frame; nor are the panel's own.
+      assert.ok(new Set(frames.map(({ page }) => page)).size <= 3, `${way}: the note is laid out once`);
+      assert.ok(new Set(frames.map(({ text }) => text).filter(Boolean)).size <= 1, `${way}: the panel's lines do not break anew on the way`);
+      assert.equal(frames.at(-1).text > 0, way === "opens", `${way}: its content is ${way === "opens" ? "there" : "gone"} at the end`);
       await page.waitForTimeout(80);
     }
   });
@@ -135,7 +141,7 @@ await check("panels: no movement when the system asks for none", async () => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   try {
     const frames = await film(".side", ".side-open, .side-scroll", "button.side-control");
-    assert.ok(new Set(frames.slice(1).map(({ width }) => width)).size === 1, "it is closed at once");
+    assert.equal(new Set(frames.slice(1).map(({ at, panel }) => `${at} ${panel}`)).size, 1, "it is closed at once");
   } finally { await page.locator("button.side-control").click(); await page.emulateMedia({ reducedMotion: null }); }
 });
 

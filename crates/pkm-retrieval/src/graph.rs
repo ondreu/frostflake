@@ -18,6 +18,31 @@ pub struct GraphNote {
     pub text: String,
 }
 
+/// What the graph takes from a note's text. Reading it is most of the work,
+/// so a host may keep it for as long as the text stays the same.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NoteLinks {
+    tags: Vec<String>,
+    links: Vec<metadata::Link>,
+}
+
+impl NoteLinks {
+    pub fn read(text: &str) -> Self {
+        Self {
+            tags: metadata::tags(text),
+            links: metadata::links(text),
+        }
+    }
+}
+
+/// A note with its links already read; they are those of this `text`.
+#[derive(Debug, Clone, Copy)]
+pub struct ReadNote<'a> {
+    pub path: &'a str,
+    pub text: &'a str,
+    pub links: &'a NoteLinks,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Node {
     /// The note's path, or the link target as written for a ghost.
@@ -41,15 +66,13 @@ pub struct Edge {
     pub context: BacklinkContext,
 }
 
-/// One link before node limiting: like [`Edge`] but with node indexes into
-/// the unfiltered node list, so several links between the same pair of
-/// notes stay separate hits.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GraphEdge {
-    pub source: usize,
-    pub target: usize,
-    pub link_start_byte: usize,
-    pub context: BacklinkContext,
+/// One link before node limiting, with indexes into the unfiltered nodes, so
+/// several links between the same two notes stay separate.
+struct Hit {
+    source: usize,
+    target: usize,
+    /// Where it is in the note's text.
+    link: std::ops::Range<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -172,15 +195,33 @@ fn name_of(path: &str) -> String {
 
 /// Builds the graph of `notes` (other files are ignored).
 pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
-    let notes: Vec<&GraphNote> = notes.iter().filter(|note| is_note(&note.path)).collect();
-    let resolver = LinkResolver::new(notes.iter().map(|note| note.path.clone()));
+    let notes: Vec<(&GraphNote, NoteLinks)> = notes
+        .iter()
+        .filter(|note| is_note(&note.path))
+        .map(|note| (note, NoteLinks::read(&note.text)))
+        .collect();
+    let read: Vec<ReadNote> = notes
+        .iter()
+        .map(|(note, links)| ReadNote {
+            path: &note.path,
+            text: &note.text,
+            links,
+        })
+        .collect();
+    build_read(&read, options)
+}
+
+/// [`build`] over notes whose links are read already.
+pub fn build_read(notes: &[ReadNote], options: &GraphOptions) -> Graph {
+    let notes: Vec<&ReadNote> = notes.iter().filter(|note| is_note(note.path)).collect();
+    let resolver = LinkResolver::new(notes.iter().map(|note| note.path.to_owned()));
     let mut nodes: Vec<Node> = notes
         .iter()
         .map(|note| Node {
-            id: note.path.clone(),
-            name: name_of(&note.path),
+            id: note.path.to_owned(),
+            name: name_of(note.path),
             ghost: false,
-            tags: metadata::tags(&note.text),
+            tags: note.links.tags.clone(),
             degree: 0,
         })
         .collect();
@@ -190,12 +231,10 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
         .map(|(i, node)| (node.id.clone(), i))
         .collect();
     let mut ghosts: HashMap<String, usize> = HashMap::new();
-    let mut hits: Vec<GraphEdge> = Vec::new();
+    let mut hits: Vec<Hit> = Vec::new();
     for (from, note) in notes.iter().enumerate() {
-        let contexts = backlink_context::Contexts::new(&note.text);
-        for link in metadata::links(&note.text) {
-            let link_start_byte = link.start_byte;
-            let to = match resolver.resolve(&note.path, &link) {
+        for link in &note.links.links {
+            let to = match resolver.resolve(note.path, link) {
                 Some(path) => match index.get(&path) {
                     Some(&to) => to,
                     None => continue,
@@ -223,16 +262,10 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
                 }
             };
             if to != from {
-                let context = if options.contexts {
-                    contexts.link(link.start_byte, link.end_byte)
-                } else {
-                    BacklinkContext::default()
-                };
-                hits.push(GraphEdge {
+                hits.push(Hit {
                     source: from,
                     target: to,
-                    link_start_byte,
-                    context,
+                    link: link.start_byte..link.end_byte,
                 });
             }
         }
@@ -285,14 +318,28 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
         .enumerate()
         .map(|(i, &node)| (node, i))
         .collect();
+    // Only the links that are shown need their sentence. Those of one note
+    // follow each other, so its blocks are found once.
+    let mut open: Option<(usize, backlink_context::Contexts)> = None;
     Graph {
         edges: hits
             .iter()
             .filter_map(|hit| {
+                let (source, target) = (*position.get(&hit.source)?, *position.get(&hit.target)?);
+                let context = if options.contexts {
+                    if open.as_ref().is_none_or(|(note, _)| *note != hit.source) {
+                        let text = notes[hit.source].text;
+                        open = Some((hit.source, backlink_context::Contexts::new(text)));
+                    }
+                    let (_, contexts) = open.as_ref()?;
+                    contexts.link(hit.link.start, hit.link.end)
+                } else {
+                    BacklinkContext::default()
+                };
                 Some(Edge {
-                    source: *position.get(&hit.source)?,
-                    target: *position.get(&hit.target)?,
-                    context: hit.context.clone(),
+                    source,
+                    target,
+                    context,
                 })
             })
             .collect(),

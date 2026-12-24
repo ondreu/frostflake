@@ -27,7 +27,7 @@ import { openStore, type NoteStore } from "./storage.ts";
 import { emptyStoreRecoveryMessage, opfsFileCount } from "./note-open.ts";
 import { webVaultHost } from "./vault-host.ts";
 import {
-  confirmDirectoryEditing, directoryById, directoryCanWrite, directoryStore, readOnlyStore,
+  confirmDirectoryEditing, keepFolderAnswer, directoryById, directoryCanWrite, directoryStore, readOnlyStore,
   restoreDirectory, type PickedDirectory,
 } from "./directory-fs.ts";
 import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel.tsx";
@@ -172,6 +172,7 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
               // The URL flag alone is not consent: the browser must grant
               // readwrite on this handle before the folder is reopened for edits.
               if (await confirmDirectoryEditing(directory.handle)) {
+                await keepFolderAnswer(directory.handle, true);
                 location.assign(`?dir=${encodeURIComponent(directory.id)}&write=1`);
               } else {
                 setEditMessage(t("vault.folderEditDenied", "This browser did not allow editing. Nothing was changed; choose Allow editing again and approve the prompt."));

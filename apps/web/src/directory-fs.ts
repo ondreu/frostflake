@@ -6,6 +6,7 @@ import type { NoteStore } from "./storage";
 import type { Core } from "./core";
 import { isBrowserSwapFile } from "./note-open.ts";
 
+type FolderAnswer = { handle: FileSystemDirectoryHandle; edit: boolean };
 export type PickedDirectory = { id: string; name: string; handle: FileSystemDirectoryHandle };
 
 const opened = new Map<string, PickedDirectory>();
@@ -145,6 +146,48 @@ export async function confirmDirectoryEditing(handle: FileSystemDirectoryHandle)
   if (typeof request !== "function") return false;
   try { return await request.call(handle, { mode: "readwrite" }) === "granted"; }
   catch { return false; }
+}
+
+/**
+ * Whether the person said this folder's notes may be changed; null when they
+ * were never asked. Kept with the folder's own handle, as two folders can have
+ * one name.
+ */
+export async function folderAnswer(handle: FileSystemDirectoryHandle): Promise<boolean | null> {
+  if (typeof indexedDB === "undefined") return null;
+  try {
+    const db = await directoryDb();
+    const kept = await new Promise<FolderAnswer[] | undefined>((resolve, reject) => {
+      const request = db.transaction(DIRECTORY_STORE, "readonly").objectStore(DIRECTORY_STORE).get(`answers:${handle.name}`);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    for (const answer of kept ?? []) if (await answer.handle.isSameEntry(handle)) return answer.edit;
+  } catch { /* asked again */ }
+  return null;
+}
+
+/** Keeps the answer, so the question comes once for each folder. */
+export async function keepFolderAnswer(handle: FileSystemDirectoryHandle, edit: boolean): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  const key = `answers:${handle.name}`;
+  try {
+    const db = await directoryDb();
+    const read = await new Promise<FolderAnswer[] | undefined>((resolve, reject) => {
+      const request = db.transaction(DIRECTORY_STORE, "readonly").objectStore(DIRECTORY_STORE).get(key);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const others: FolderAnswer[] = [];
+    for (const answer of read ?? []) if (!await answer.handle.isSameEntry(handle)) others.push(answer);
+    await new Promise<void>((resolve, reject) => {
+      const request = db.transaction(DIRECTORY_STORE, "readwrite").objectStore(DIRECTORY_STORE).put([...others, { handle, edit }], key);
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+  } catch { /* asked again next time */ }
 }
 
 /** Names read from the picked handle, bounded so a large folder stays quick. */

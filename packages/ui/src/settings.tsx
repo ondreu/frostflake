@@ -16,6 +16,7 @@ import { ACCENTS, CANVASES, HEX, THEMES, themeFor, themeVariables, type Palette 
 import { comboKeys, groupPages, PAGE_SCOPE, fold, pageFor, SCOPE, searchSettings, SHORTCUTS, type SearchHit } from "./settings-catalog";
 import { URGENT_DAYS, type GroupBy, type SortKey } from "./tasks-model";
 import { keepRingsWhole } from "./focus-rings.ts";
+import { keepPaint } from "./first-paint.ts";
 import { startThemedLists } from "./themed-lists.ts";
 import "./settings.css";
 import "./themed-lists.css";
@@ -241,6 +242,7 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
     if (settings.spellcheck) root.removeAttribute("spellcheck"); else root.setAttribute("spellcheck", "false");
     if (settings.reduceMotion) root.dataset.motion = "reduce"; else delete root.dataset.motion;
     applied.current = Object.keys(vars);
+    keepPaint(settings.mode, dark);
   }, [settings, dark, lineMode]);
 
   useEffect(() => {

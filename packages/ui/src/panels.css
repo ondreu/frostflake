@@ -1,11 +1,11 @@
-/* The side panels open and close in one movement: the width glides, what
-   leaves fades out at its own width, and what comes fades in. What a panel
-   is (open or not) is right from the first frame; only its look catches up. */
+/* The side panels open and close in one movement: the width is there at once
+   and its picture glides (motion.ts), what leaves fades out at its own width,
+   and what comes fades in. What a panel is (open or not) is right from the
+   first frame; only its look catches up. */
 .side-open { display: flex; flex: 1; flex-direction: column; gap: inherit; min-height: 0; min-width: calc(var(--side-w) - 2 * var(--space-3) - 2px); }
 .glacier-shell .ctx { min-width: var(--ctx-w); }
 .glacier-shell .right-col { min-width: 0; }
 .glacier-shell .right-col > :is(.agent-dock, .ai-alone-head) { min-width: var(--ctx-w); }
-.glacier-shell :is(.side, .right-col) { transition-duration: var(--motion-slow); }
 
 .side-open, .glacier-shell .ctx {
   transition: opacity var(--motion-slow) var(--ease-ui), display var(--motion-slow) allow-discrete;

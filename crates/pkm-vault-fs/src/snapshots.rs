@@ -295,7 +295,10 @@ impl SnapshotStore {
         }
         let mut listed = HashSet::new();
         found.retain(|row| listed.insert((row.path.clone(), row.id.clone())));
-        found.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+        // From this name back to the first one, each newest first: a stable
+        // sort keeps that for rows of one millisecond. An original may have
+        // been found before what was made of it.
+        found.sort_by_key(|row| (std::cmp::Reverse(row.at), row.kind == ORIGINAL));
         Ok(found)
     }
 
@@ -353,7 +356,7 @@ impl SnapshotStore {
             let entry = entry?;
             if entry.file_type()?.is_file() {
                 let index = entry.path();
-                for snapshot in read_index(&index)? {
+                for snapshot in read_index(&index)?.into_iter().rev() {
                     all.push((index.clone(), snapshot));
                 }
             }
@@ -509,7 +512,10 @@ fn read_index(path: &Path) -> io::Result<Vec<Snapshot>> {
             rows.push(snapshot);
         }
     }
-    rows.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+    // Lines are written in the order things happened, which tells two of one
+    // millisecond apart.
+    rows.reverse();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.at));
     Ok(rows)
 }
 

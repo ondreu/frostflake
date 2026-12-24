@@ -2,7 +2,7 @@
 // the same shell markup inline so it paints with the HTML; this module only
 // updates its plain progress label and hides it once the app has rendered.
 
-import { t } from "../../../packages/ui/src/i18n.ts";
+import { t } from "./i18n.ts";
 
 export type BootStage = "loading" | "creating" | "starters" | "ready" | "error";
 
@@ -65,12 +65,23 @@ export function bootReady(): void {
   shell.setAttribute("inert", "");
 }
 
-/** Hides the shell once the first real screen has rendered. */
-export function bootDone(): void {
+/** How long the mark takes to put itself together. */
+const WHOLE = 1_250;
+
+/**
+ * Hides the shell once the first real screen has rendered. `whole`: on the very
+ * first start of the app the mark is shown to its end.
+ */
+export function bootDone(whole = false): void {
   performance.mark("ff:boot:done");
   bootReady();
   const shell = document.getElementById("boot-shell");
   if (!shell) return;
-  shell.hidden = true;
-  shell.dataset.stage = "done";
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const wait = whole && !still && "ffFirst" in document.documentElement.dataset ? Math.max(0, WHOLE - performance.now()) : 0;
+  const leave = () => {
+    shell.dataset.stage = "done";
+    if (still) shell.hidden = true; else setTimeout(() => { if (shell.dataset.stage === "done") shell.hidden = true; }, 240);
+  };
+  if (wait) setTimeout(leave, wait); else leave();
 }

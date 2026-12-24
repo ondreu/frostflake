@@ -2262,14 +2262,7 @@ export function browserHost(
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
     },
-    async similar(path, limit) {
-      const pairs = await this.similarPairs!(Math.max(limit, 5), 2000);
-      return pairs
-        .filter((pair) => pair.a === path || pair.b === path)
-        .map((pair) => ({ path: pair.a === path ? pair.b : pair.a, score: pair.score }))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, limit);
-    },
+    similar: (path, limit) => desk.similar(path, limit),
     async similarPairs(perNote, maxPairs) {
       const near = await desk.near(perNote, maxPairs).catch(() => null);
       if (near) return near;

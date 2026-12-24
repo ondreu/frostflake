@@ -5,6 +5,7 @@
   height: calc(100dvh - var(--titlebar-height));
   padding: var(--panel-gap);
   gap: var(--panel-gap);
+  /* Not `clip`: the browser would load the pictures of a note only once they are in sight, not a little ahead. */
   overflow: hidden;
 }
 .native-titlebar ~ .app { --titlebar-height: 30px; height: calc(100dvh - var(--titlebar-height)); }
@@ -38,9 +39,7 @@
 .glacier-shell .side, .glacier-shell .right-col {
   position: relative;
   min-height: 0;
-  transition: flex-basis var(--motion-normal) var(--ease-ui);
 }
-.glacier-shell[data-resizing] > * { transition: none; }
 .glacier-shell[data-resizing] { user-select: none; }
 .glacier-shell .side {
   flex: 0 0 var(--side-w);
@@ -540,7 +539,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
   overflow: clip;
   background: var(--color-canvas);
 }
-.quiet-welcome-content { z-index: 1; width: min(100%, 400px); display: grid; gap: var(--space-6); }
+.quiet-welcome-content { z-index: 1; width: min(100%, 440px); display: grid; gap: var(--space-6); }
 #root:has(> .native-titlebar + .quiet-welcome) { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
 .native-titlebar + .quiet-welcome { min-height: 0; overflow-y: auto; }
 .quiet-welcome .welcome-head { display: grid; justify-items: center; gap: var(--space-3); }
@@ -574,7 +573,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .quiet-welcome .welcome-motion { position: absolute; z-index: 1; inset: auto var(--space-3) var(--space-3) auto; font-size: var(--type-meta); }
 .quiet-welcome .welcome-motion[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .welcome-choices { display: grid; gap: var(--space-3); }
-.welcome-choices .welcome-choice {
+:is(.welcome-choices, .folder-question) .welcome-choice {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -594,9 +593,25 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .welcome-choice small, .quiet-welcome footer { color: var(--color-text-muted); font-weight: 400; }
 .welcome-choice > .icon:first-child { color: var(--color-accent-ink); width: var(--icon-action); height: var(--icon-action); }
 .welcome-choice > .icon:last-child { color: var(--color-text-muted); }
-.quiet-recent:empty { display: none; }
-.quiet-recent h2 { font-size: var(--type-ui); margin: 0 0 var(--space-3); }
-.quiet-recent .welcome-vault { min-width: 0; min-height: 44px; }
+.quiet-recent h2 { font-size: var(--type-subheading); margin: 0 0 var(--space-3); }
+.quiet-recent .welcome-vault {
+  min-width: 0;
+  min-height: 64px;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+.quiet-recent .welcome-vault:hover:not(:disabled) { background: var(--color-surface-2); filter: none; }
+/* The one opened last is most often the one wanted. */
+.quiet-recent li:first-child .welcome-vault { border-color: var(--color-accent-ink); background: var(--color-accent-soft); }
+.quiet-recent li:first-child .vault-mark { background: var(--color-surface); }
+.welcome-vault-text, .welcome-vault-text > [id$="-more"] { display: grid; gap: var(--space-1); min-width: 0; }
+.welcome-vault-place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quiet-recent .welcome-vault-name { font-size: var(--type-subheading); }
 .quiet-recent .welcome-vault-name { min-width: 0; overflow-wrap: anywhere; }
 .quiet-welcome footer { text-align: center; padding-bottom: var(--space-3); }
 /* A step takes the place of the choices: the same column, under the same mark. */
@@ -636,6 +651,10 @@ summary.tag-row { list-style: none; cursor: pointer; }
   box-shadow: var(--elevation-dialog);
 }
 .vault-permission h3 { margin: 0; }
+.folder-question[open] { display: grid; gap: var(--space-4); }
+.folder-question h3 { overflow-wrap: anywhere; }
+.folder-question .welcome-choice { grid-template-columns: auto minmax(0, 1fr); }
+.folder-question .vault-settings-actions { justify-content: end; }
 .new-object-split .new-obj:only-child { border-radius: var(--radius-pill); }
 .quick-actions .new-obj, .quick-actions .new-obj-arrow { background: var(--color-accent); color: var(--color-on-accent); }
 .new-object-menu { max-height: min(320px, 55dvh); overflow: auto; }

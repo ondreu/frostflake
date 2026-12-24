@@ -259,3 +259,32 @@ fn a_scan_notices_an_external_edit_and_an_external_delete() {
         "a file deleted outside the app must appear in Recently deleted"
     );
 }
+
+#[test]
+fn versions_of_one_millisecond_keep_their_order_and_pruning_keeps_the_last() {
+    let root = tempfile::tempdir().unwrap();
+    let store = SnapshotStore::open(root.path()).unwrap();
+    for text in ["one", "two", "three", "four", "five", "six"] {
+        let row = store.record("a.md", text.as_bytes(), "edit", 5, "t", false);
+        row.unwrap().unwrap();
+    }
+    store
+        .record("a.md", b"last", "delete", 5, "t", true)
+        .unwrap()
+        .unwrap();
+    let sizes = || -> Vec<u64> {
+        let rows = store.list("a.md").unwrap();
+        rows.into_iter().map(|row| row.size).collect()
+    };
+    assert_eq!(sizes(), [4, 3, 4, 4, 5, 3, 3]);
+    let retention = pkm_vault_fs::Retention {
+        recent_days: -1,
+        daily_days: -1,
+        max_bytes: 0,
+        ..Default::default()
+    };
+    store.prune(&retention, 6).unwrap();
+    let left = store.list("a.md").unwrap();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].deleted, "the last copy of a deleted file stays");
+}

@@ -228,6 +228,8 @@ try {
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1') !== null");
   await window.click(await window.css('button.welcome-choice[aria-label="Open a folder"]'));
+  await window.until("return document.querySelector('dialog.folder-question[open]') !== null");
+  await window.click(await window.css("dialog.folder-question .welcome-choice:nth-of-type(2)"));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault' && document.querySelector('.brand small')?.textContent === 'Read-only'");
   await window.until("return document.querySelector('.brand small')?.textContent === 'Read-only'");
   assert.deepEqual(await files(obsidian), before);
