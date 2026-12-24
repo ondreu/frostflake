@@ -76,7 +76,9 @@ pub fn is_trash_path(path: &str) -> bool {
 /// it to a folder stays inside that folder.
 pub fn stays_inside(path: &str) -> bool {
     path.split('/')
-        .all(|part| !matches!(part, "" | "." | ".."))
+        .all(|part| !matches!(part, "" | "." | "..")
+            // Windows drops these, so that `.. ` is the folder above.
+            && !(cfg!(windows) && part.ends_with(['.', ' '])))
         && !path.contains('\0')
         // Separators and drives of Windows; elsewhere they are part of a name.
         && !(cfg!(windows) && path.contains(['\\', ':']))
@@ -238,6 +240,21 @@ mod tests {
             assert_eq!(original_path_for(path), None, "{path}");
             assert_eq!(trash_meta_path(path), None, "{path}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_spellings_of_the_folder_above_are_refused() {
+        for path in [
+            ".trash/.. /Notes/Plan.md",
+            ".trash/.. ./Notes/Plan.md",
+            ".trash/.../Notes/Plan.md",
+            ".trash/..\\Notes\\Plan.md",
+            ".trash/C:/Plan.md",
+        ] {
+            assert!(!is_trash_path(path), "{path}");
+        }
+        assert!(is_trash_path(".trash/a..b/Note (2).md"));
     }
 
     #[test]

@@ -97,3 +97,45 @@ fn a_sidecar_cannot_send_a_restored_file_out_of_the_vault() {
         assert!(!away.exists());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_trash_or_on_the_way_back_is_not_followed() {
+    use std::os::unix::fs::symlink;
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().join("Secret.md");
+    fs::write(&secret, b"secret\n").unwrap();
+    let (root, vault) = vault_with_trashed_note();
+    symlink(outside.path(), root.path().join(".trash/Sub")).unwrap();
+    symlink(&secret, root.path().join(".trash/Link.md")).unwrap();
+    for path in [".trash/Sub/Secret.md", ".trash/Link.md"] {
+        assert!(vault.delete_forever(path).is_err(), "{path}");
+        assert!(vault.restore_from_trash(path).is_err(), "{path}");
+        assert!(vault.trash_revision(path).is_err(), "{path}");
+    }
+    assert_eq!(fs::read(&secret).unwrap(), b"secret\n");
+
+    // The folder a note came from is a link now: the note stays in the trash.
+    fs::create_dir_all(root.path().join(".trash/Away")).unwrap();
+    fs::write(root.path().join(".trash/Away/Note.md"), b"note\n").unwrap();
+    symlink(outside.path(), root.path().join("Away")).unwrap();
+    assert!(vault.restore_from_trash(".trash/Away/Note.md").is_err());
+    assert!(!outside.path().join("Note.md").exists());
+    assert_eq!(
+        fs::read(root.path().join(".trash/Away/Note.md")).unwrap(),
+        b"note\n"
+    );
+}
+
+#[test]
+fn a_note_goes_back_into_folders_that_are_gone() {
+    let (root, vault) = vault_with_trashed_note();
+    fs::create_dir_all(root.path().join(".trash/A/B")).unwrap();
+    fs::write(root.path().join(".trash/A/B/Note.md"), b"note\n").unwrap();
+    let receipt = vault.restore_from_trash(".trash/A/B/Note.md").unwrap();
+    assert_eq!(receipt.path, "A/B/Note.md");
+    assert_eq!(
+        fs::read(root.path().join("A/B/Note.md")).unwrap(),
+        b"note\n"
+    );
+}
