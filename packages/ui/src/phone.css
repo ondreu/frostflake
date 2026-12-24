@@ -150,6 +150,9 @@
   .phone-shell .unit .wikilink { min-height: 0; }
   .phone-shell .u-item { align-items: baseline; }
   .phone-shell .u-item > * > input[type="checkbox"] { contain: layout; top: calc((16px - 1cap) / 2); }
+  /* The box is small, the place for a thumb around it is not; the words begin 8px to its right. */
+  .phone-shell .u-item > * > input[type="checkbox"]::before { content: ""; position: absolute; inset: -8px -7px -8px -16px; }
+  .phone-shell button.tstatus::before { content: ""; position: absolute; inset: -8px; }
 
   /* ---------- open notes ---------- */
   .phone-find-row { display: flex; align-items: center; gap: var(--space-3); }

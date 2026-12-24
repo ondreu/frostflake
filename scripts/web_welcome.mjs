@@ -197,7 +197,7 @@ try {
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
   await page.locator(".sync-setup-note").waitFor();
   assert.equal(await page.locator(".sync-setup-note").textContent(),
-    "To use your notes on your phone, set up a sync server here, then open the join link on your phone.");
+    "To use your notes on your phone or another computer, set up a sync server here, then open the join link there.");
   assert.equal(await page.getByRole("button", { name: "Between my devices" }).count(), 0);
   await page.locator('.settings-workspace button[aria-label="Close settings"]').click();
 

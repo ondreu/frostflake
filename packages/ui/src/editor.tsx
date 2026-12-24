@@ -1623,7 +1623,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       onSelect: () => setMerging(true),
     }] : []),
     ...(canWrite && host.deleteNote && !isDefinition && /\.md$/i.test(note.path) ? [{
-      id: "delete-note", label: t("note.deleteTitle", "Delete this note…"), icon: "x" as const,
+      id: "delete-note", label: t("note.deleteTitle", "Delete this note…"), icon: "trash" as const,
       onSelect: () => setOrganising({ what: "delete", path: note.path }),
     }] : []),
   ] : shownAttachment && !remotePicture ? [

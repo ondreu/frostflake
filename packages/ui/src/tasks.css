@@ -163,7 +163,14 @@ textarea.task-panel-extra { box-sizing: border-box; width: calc(100% - var(--spa
 .tcard .ttl { font-size: var(--type-ui); font-weight: 550; padding-top: var(--space-1); }
 .tcard .tsrc { justify-self: start; width: auto; max-width: 100%; }
 .tcard[data-brief] { padding: var(--space-3); }
+.tcard[data-brief] { container-type: inline-size; }
 .tcard[data-brief] .tcard-head { align-items: center; }
+/* In a narrow card the date goes under the name, which would else break in the middle of its words. */
+@container (max-width: 340px) {
+  .tcard[data-brief] .tcard-head { flex-wrap: wrap; row-gap: var(--space-1); }
+  .tcard[data-brief] .tcard-head > .ttl { flex: 1 1 calc(100% - 76px); }
+  .tcard[data-brief] .tcard-head > .tchip { order: 1; margin-inline-start: var(--space-8); }
+}
 
 .tmatrix { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: stretch; }
 .tquad { display: grid; align-content: start; gap: var(--space-3); min-width: 0; min-height: 210px; padding: var(--space-4); border: 1px solid var(--tquad-soft); border-radius: var(--radius-card); background: color-mix(in srgb, var(--tquad-soft) 50%, var(--color-surface)); }
@@ -220,7 +227,7 @@ button.tquad > span:not(.tquad-head) { max-width: 100%; overflow: hidden; text-o
 .tweek i[data-due] { background: var(--color-accent-ink); }
 .tweek button[data-today] b { color: var(--color-accent-ink); }
 .tweek button[aria-pressed="true"] { background: var(--color-accent-soft); }
-.tasks-foot { position: sticky; bottom: 0; z-index: 2; padding-block: var(--space-3); background: linear-gradient(transparent, var(--color-canvas) 30%); }
+.tasks-foot { position: sticky; bottom: 0; z-index: 2; padding-block: var(--space-3); background: var(--color-canvas); }
 .tasks-foot .tasks-modes button { flex: 1; min-height: 42px; font-size: .875rem; }
 
 /* ---------- a query in a note ---------- */

@@ -137,7 +137,7 @@ export function movedToTrashUndo(translate: typeof t): string {
 }
 
 export function phoneSetupHint(translate: typeof t): string {
-  return translate("sync.webPhoneHint", "To use your notes on your phone, set up a sync server here, then open the join link on your phone.");
+  return translate("sync.webPhoneHint", "To use your notes on your phone or another computer, set up a sync server here, then open the join link there.");
 }
 
 export function lostPhoneGuidance(translate: typeof t): string {

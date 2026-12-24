@@ -1729,7 +1729,10 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .ai-history-list .ai-history-item:hover { background: transparent; }
 .ai-history-list li.current .ai-history-item { color: var(--color-text); font-weight: 600; }
 .ai-composer.compact { width: auto; margin: var(--space-2); }
+/* As tall as what is written in it, up to a few lines; before that one line, and a hint that is cut with dots. */
 .ai-composer.compact textarea { min-height: 32px; }
+.ai-composer textarea { field-sizing: content; max-height: 40vh; }
+.ai-composer textarea:placeholder-shown { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ai-stop { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 32px; padding: 0 var(--space-3); }
 .ai-stop .icon { width: 12px; height: 12px; fill: currentColor; }
 .ai-share-note { margin: 0; font-size: var(--type-meta); color: var(--color-text-secondary); }
