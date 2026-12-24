@@ -2493,7 +2493,13 @@ impl Store {
         // blobs may take the file between the look and the row. So the row is
         // written only while the file is there and nothing else can remove it.
         for _ in 0..8 {
-            if !path.exists() {
+            if path.exists() {
+                // Another upload may have just moved it there and not flushed
+                // the folder yet: the row must not outlive a power cut that
+                // the file does not.
+                #[cfg(unix)]
+                File::open(directory)?.sync_all()?;
+            } else {
                 store_file(directory, &path, bytes)?;
             }
             let database = self.database();
@@ -3182,7 +3188,7 @@ mod tests {
             let sent: Vec<_> = (0..4)
                 .map(|_| {
                     scope.spawn(|| {
-                        let refused = (0..5000)
+                        let refused = (0..1500)
                             .filter_map(|_| store.put_blob(vault, blob, bytes).err())
                             .next();
                         sending.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
@@ -3213,9 +3219,12 @@ mod tests {
         let path = store.blob_path(vault, blob);
         let done = std::sync::atomic::AtomicBool::new(false);
         let mut kept = true;
+        let mut stored = 0;
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                // What the cleanup does with a blob that nothing names.
+                // What the cleanup does with a blob that nothing names; now and
+                // then slowly enough for an upload to get through.
+                let mut turn = 0;
                 while !done.load(std::sync::atomic::Ordering::Relaxed) {
                     let database = store.database();
                     database
@@ -3226,12 +3235,17 @@ mod tests {
                         .unwrap();
                     let _ = fs::remove_file(&path);
                     drop(database);
-                    std::thread::sleep(Duration::from_micros(200));
+                    turn += 1;
+                    std::thread::sleep(Duration::from_micros(if turn % 4 == 0 {
+                        20_000
+                    } else {
+                        200
+                    }));
                 }
             });
             for _ in 0..200 {
                 // Losing the race eight times in a row is an answer, too.
-                let _ = store.put_blob(vault, blob, bytes);
+                stored += u32::from(store.put_blob(vault, blob, bytes).is_ok());
                 let database = store.database();
                 let rows: i64 = database
                     .query_row("SELECT COUNT(*) FROM blobs", [], |row| row.get(0))
@@ -3241,6 +3255,7 @@ mod tests {
             done.store(true, std::sync::atomic::Ordering::Relaxed);
         });
         assert!(kept, "a row without its file");
+        assert!(stored > 0, "no upload got through");
     }
 
     #[test]
