@@ -1,3 +1,4 @@
+import { FileIcon } from "./file-icon";
 import { useEffect, useId, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Icon } from "./icons";
 import { useGlideList } from "./use-glide-list";
@@ -89,7 +90,7 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, p
                 aria-selected={selected} aria-controls={selected ? settingsOpen ? `${panelId}-settings` : panelId : undefined} tabIndex={selected ? 0 : -1}
                 draggable={tab.id !== "settings"} onDragStart={(event) => event.dataTransfer.setData("application/x-frostflake-tab", tab.id)}
                 title={tab.path ? shownPath(tab.path) : tab.label} aria-keyshortcuts="Delete" onClick={() => onActivate(tab)} onKeyDown={(event) => keys(event, index)}>
-                <Icon name={tab.icon} /><span>{tabLabel(tab)}</span>
+                <FileIcon path={tab.path} name={tab.icon} /><span>{tabLabel(tab)}</span>
                 {!tab.workbook && isUnsaved(tab.path) && <i className="tab-unsaved" role="img" aria-label={t("workspace.unsavedMarks", "Unsaved marks")} title={t("workspace.unsavedMarks", "Unsaved marks")} />}
               </button>
               <button type="button" className="icobtn workspace-tab-close" aria-label={close} title={close}

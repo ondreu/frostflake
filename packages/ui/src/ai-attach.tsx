@@ -1,4 +1,5 @@
 // Picks what goes along with a message: notes, one folder, or an image of the vault.
+import { FileIcon } from "./file-icon";
 import { useEffect, useMemo, useState } from "react";
 import { attachmentKey, folderNotes, isImagePath, vaultImage, type Attachment } from "./ai-attachments";
 import { AiDialog } from "./ai-frame";
@@ -50,7 +51,7 @@ export default function AttachPicker({ host, kind, current, onAdd, onClose }: {
       : <ul className="ai-pick">{rows.slice(0, SHOWN).map((path) => {
         const parts = path.split("/").slice(0, -1), name = kind === "note" ? shownName(path) : path.split("/").pop();
         return <li key={path}><button type="button" aria-pressed={kind === "note" ? picked.includes(path) : undefined} onClick={() => choose(path)}>
-          <Icon name={kind === "note" ? (picked.includes(path) ? "check" : "file") : kind} /><span>{name}</span>
+          <FileIcon path={path} name={kind === "note" ? (picked.includes(path) ? "check" : "file") : kind} /><span>{name}</span>
           <small>{kind === "folder" ? t("ai.attach.count", "{count} notes", { count: String(folderNotes(paths, path).length) }) : parts.join("/")}</small></button></li>;
       })}</ul>}
     {rows.length > SHOWN && <p className="ai-quiet">{t("ai.attach.more", "Type to see the other {count}.", { count: String(rows.length - SHOWN) })}</p>}

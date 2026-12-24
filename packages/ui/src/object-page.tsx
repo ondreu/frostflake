@@ -1,3 +1,5 @@
+import { FileIcon } from "./file-icon";
+import { typeColor } from "./type-color.ts";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import "./bases.css";
 import "./object-page.css";
@@ -144,20 +146,20 @@ export function ObjectLinks({ host, path, type, types, refresh, canWrite, onOpen
   const shared = (relation: { type: ObjectType }) => possible.filter((item) => item.type.name === relation.type.name).length > 1;
   const heading = (relation: Relation) => shared(relation) || possible.length > 1 || relation.items.length > 0
     ? `${typePlural(relation.type)} · ${propertyLabel(relation.property.key)}` : typePlural(relation.type);
-  const row = (item: Mention, detail: React.ReactNode) => <li key={item.path}><button type="button" data-linked={item.path} onClick={() => onOpen(item.path)}><span>{item.name}</span>{detail}</button></li>;
+  const row = (item: Mention, detail: React.ReactNode) => <li key={item.path}><button type="button" data-linked={item.path} onClick={() => onOpen(item.path)}><FileIcon path={item.path} /><span className="obj-name">{item.name}</span>{detail}</button></li>;
   if (!filled.length && !found.mentions.length && !(creates && empty.length)) return null;
   return <section className="obj-links" aria-label={t("objects.linked", "Linked")}>
     {filled.map((relation) => <div key={`${relation.type.name}:${relation.property.key}`} data-relation={`${relation.type.name}:${relation.property.key}`}>
-      <h3><Icon name={iconFor(relation.type.icon)} />{heading(relation)}<span className="bv-count">{relation.items.length}</span>
+      <h3><Icon name={iconFor(relation.type.icon)} color={typeColor(relation.type)} />{heading(relation)}<span className="bv-count">{relation.items.length}</span>
         {creates && <button type="button" className="icobtn" disabled={busy} aria-label={t("objects.newType", "New {type}", { type: relation.type.name })} title={t("objects.newType", "New {type}", { type: relation.type.name })} onClick={() => void create(relation)}><Icon name="plus" /></button>}</h3>
       <ul>{relation.items.map((item) => row(item, <Value value={item.note} kind="choice" relative={false} onOpen={onOpen} />))}</ul></div>)}
     {found.mentions.length > 0 && <div data-relation="mentions"><h3><Icon name="link" />{t("objects.mentionedIn", "Mentioned in")}<span className="bv-count">{found.mentions.length}</span></h3>
-      <ul>{found.mentions.map((item) => row(item, item.type && <small>{item.type}</small>))}</ul></div>}
+      <ul>{found.mentions.map((item) => row(item, <small>{item.type}</small>))}</ul></div>}
     {creates && empty.length > 0 && <button type="button" className="ghost obj-link-new" disabled={busy} aria-haspopup={empty.length > 1 ? "dialog" : undefined}
       onClick={(event) => { if (empty.length === 1) void create(empty[0]); else setMenu(boxOf(event.currentTarget)); }}>
       <Icon name="plus" />{empty.length === 1 ? t("objects.newLinked", "New {type} linked here", { type: typeWord(empty[0].type) }) : t("objects.newLinkedAny", "New object linked here")}</button>}
     {menu && <Popover label={t("objects.newLinkedAny", "New object linked here")} title={phone ? t("objects.newLinkedAny", "New object linked here") : undefined} anchor={menu} sheet={phone} onClose={() => setMenu(null)}><div className="bv-menu">
-      {empty.map((item) => <MenuItem key={`${item.type.name}:${item.property.key}`} icon={iconFor(item.type.icon)} label={t("objects.newType", "New {type}", { type: item.type.name })} detail={propertyLabel(item.property.key)}
+      {empty.map((item) => <MenuItem key={`${item.type.name}:${item.property.key}`} icon={iconFor(item.type.icon)} iconColor={typeColor(item.type)} label={t("objects.newType", "New {type}", { type: item.type.name })} detail={propertyLabel(item.property.key)}
         onClick={() => { setMenu(null); void create(item); }} />)}</div></Popover>}
   </section>;
 }

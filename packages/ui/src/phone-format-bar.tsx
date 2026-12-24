@@ -1,3 +1,4 @@
+import { FileIcon } from "./file-icon";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { FormatMark } from "./format-bar";
 import type { BlockKindTarget } from "./host";
@@ -173,7 +174,7 @@ function LinkSheet({ embed, suggest, onUrl, onPath, onClose }: {
       <div className="sheet-menu">
         {url && <button type="submit"><Icon name="link" /><span>{t("format.linkTo", "Link to {address}", { address: wanted })}</span></button>}
         {found.map((path) => <button key={path} type="button" onClick={() => onPath(path)}>
-          <Icon name="file" /><span>{shownName(path)}</span><small>{path.split("/").slice(0, -1).join("/")}</small></button>)}
+          <FileIcon path={path} /><span>{shownName(path)}</span><small>{path.split("/").slice(0, -1).join("/")}</small></button>)}
         {!url && wanted && !found.length && <p className="instruction">{t("format.linkNone", "No note matches. Type a web address starting with https:// to link outside.")}</p>}
       </div>
     </form>

@@ -1,3 +1,4 @@
+import { FileIcon } from "./file-icon";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { NoteHost } from "./host";
 import { habitKeys, habitSource, MAX_HABITS, type Habit } from "./hearth-habit-template";
@@ -54,7 +55,7 @@ export function NoteChooser({ host, recent = [], value, onPick, label = t("heart
       {paths !== null && !shown.length && <li className="hearth-notes__none">{query ? t("hearth.noNote", "No note matches.") : t("hearth.noNotes", "This vault has no notes yet.")}</li>}
       {shown.map((path, index) => <li key={path} id={`hearth-note-${index}`} role="option" aria-selected={index === active} data-chosen={path === value || undefined}
         onPointerMove={() => setActive(index)} onClick={() => onPick(path)}>
-        <Icon name="file" /><span>{shownName(path)}</span>
+        <FileIcon path={path} /><span>{shownName(path)}</span>
         <small>{path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}</small>
       </li>)}
     </ul>

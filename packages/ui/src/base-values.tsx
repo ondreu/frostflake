@@ -1,3 +1,5 @@
+import { LinkIcon } from "./file-icon";
+import { typeColor } from "./type-color.ts";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   addDays, addMonths, dateLabel, dayOf, isBlank, kindOfValue, longDay, monthDays, monthLabel, numberLabel, plainLink, todayIso,
@@ -41,7 +43,7 @@ export function Value({ value, kind, relative, onOpen, onUrl, stars }: {
   if (text.includes("[[")) {
     return <span>{cellParts(text).map((part, index) => part.kind === "link"
       ? <button key={index} type="button" className="bv-link base-wikilink" data-wikilink={part.path}
-          onClick={(event) => { event.stopPropagation(); onOpen(part.path); }}>{part.text === part.path.replace(/\.md$/i, "") ? plainLink(`[[${part.text}]]`) : part.text}</button>
+          onClick={(event) => { event.stopPropagation(); onOpen(part.path); }}><LinkIcon target={part.path} />{part.text === part.path.replace(/\.md$/i, "") ? plainLink(`[[${part.text}]]`) : part.text}</button>
       : <span key={index}>{part.text}</span>)}</span>;
   }
   const day = dayOf(text);
@@ -260,7 +262,7 @@ function LinkEditor({ host, name, target, value, onSave }: { host: NoteHost; nam
     <div className="bv-list">
       {!isBlank(value) && !query && <PickRow label={plainLink(String(value))} on onClick={() => onSave(value!)} />}
       {shown.map((path) => <button key={path} type="button" className="bv-item" title={shownPath(path)} onClick={() => onSave(link(path))}>
-        <Icon name={target ? iconFor(target.icon) : "file"} /><span className="bv-item-label">{shownName(path)}</span>
+        <Icon name={target ? iconFor(target.icon) : "file"} color={target && typeColor(target)} /><span className="bv-item-label">{shownName(path)}</span>
         {!folder && path.includes("/") && <span className="bv-item-detail">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>)}
       {query && host.createNote && !paths.some((path) => leaf(path).toLowerCase() === query) && <button type="button" className="bv-item"
         onClick={() => void create()}><Icon name="plus" />

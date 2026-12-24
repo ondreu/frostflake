@@ -1,5 +1,6 @@
 // The conversation: messages, what the AI read, searched and drew, consent
 // questions and change cards; and the same for a conversation with an agent.
+import { FileIcon } from "./file-icon";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { decideChange, decideSearch, decideShare, undoChange, type Entry } from "./ai-chat-store";
 import { isLocalServer } from "./ai-config";
@@ -205,7 +206,7 @@ export function AgentThread({ chat, name, compact = false, ...to }: Shared & { c
   </p>;
   return <Log size={`${rows.length}:${chat.state}`} compact={compact}>
     {rows.map((event) => event.from === "user" ? <div key={event.id} className="ai-msg user">
-      {event.note && <button type="button" className="ai-attached" onClick={() => to.onOpen(event.note!.path)}><Icon name="file" />{noteName(event.note.path)}</button>}
+      {event.note && <button type="button" className="ai-attached" onClick={() => to.onOpen(event.note!.path)}><FileIcon path={event.note.path} />{noteName(event.note.path)}</button>}
       <p>{event.text}</p>
     </div> : <div key={event.id} className="ai-msg assistant"><CardMarkdown text={event.text} ctx={ctx} />
       <small className="ai-tick">{name}, {clock(event.at)}</small></div>)}

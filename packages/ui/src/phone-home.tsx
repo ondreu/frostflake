@@ -1,3 +1,4 @@
+import { FileIcon } from "./file-icon";
 import type { ReactNode } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
@@ -23,7 +24,7 @@ export function PhoneQuick({ parts, vault, status, recent, typeOf, onOpen }: {
     <section className="phone-card" aria-labelledby="phone-recent">
       <h2 id="phone-recent" className="cap">{t("quick.recent", "Recent")}</h2>
       {shown.map((path) => <button key={path} type="button" className="row" title={shownPath(path)} data-open-path={path} onClick={() => onOpen(path)}>
-        <Icon name={/\.(base|csv)$/i.test(path) ? "table" : "file"} /><span>{noteLabel(path)}</span>
+        <FileIcon path={path} name={/\.(base|csv)$/i.test(path) ? "table" : "file"} /><span>{noteLabel(path)}</span>
         <small>{typeOf ? typeOf(path) : path.split("/").slice(0, -1).join("/")}</small></button>)}
       {!shown.length && <p className="instruction">{t("phone.noRecent", "Notes you open show up here.")}</p>}
     </section>

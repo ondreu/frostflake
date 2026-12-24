@@ -6,6 +6,7 @@
 // Nothing here reads or writes the vault: the views gather paths and
 // properties through the host and apply the plans through its methods.
 
+import { typeColor } from "./type-color.ts";
 import type { Json, NotebookKind, ObjectProperty, ObjectType, TypeChangeMode } from "./host";
 import { objectListName, templatesOf, typeHint } from "./object-props.ts";
 import { shownName } from "./note-names.ts";
@@ -143,17 +144,37 @@ export function objectTypeLabel(path: string, types: readonly ObjectType[], t: T
   if (kind === "artifacts") return t("objects.artifact", "Artifact");
   if (kind === "views") return types.some((type) => type.base === path) ? t("objects.allOfType", "All of a type") : t("objects.view", "View");
   if (kind === "attachment") return t("objects.file", "File");
+  return objectTypeOf(path, types)?.name ?? t("objects.untyped", "Note");
+}
+
+/** Finds the type a link leads to, by path or by name. Objects of one name but of different types give none. */
+export function linkTypes(paths: readonly string[], types: readonly ObjectType[]): (target: string) => ObjectType | undefined {
+  const found = new Map<string, ObjectType | undefined>();
+  for (const path of paths) {
+    const type = objectTypeOf(path, types);
+    const full = path.replace(/\.md$/i, "").toLowerCase();
+    const name = full.slice(full.lastIndexOf("/") + 1);
+    if (full !== name) found.set(full, type);
+    found.set(name, found.has(name) && found.get(name) !== type ? undefined : type);
+  }
+  return (target) => found.get(target.split("#")[0].trim().replace(/\.md$/i, "").toLowerCase());
+}
+
+/** The type of the object at `path`, by its folder, or the type whose overview it is. A template is neither. */
+export function objectTypeOf(path: string, types: readonly ObjectType[]): ObjectType | undefined {
+  if (TEMPLATES.test(path)) return undefined;
+  if (!/\.md$/i.test(path)) return types.find((type) => type.base === path);
   const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-  return types.find((type) => type.folder === folder)?.name ?? t("objects.untyped", "Note");
+  return types.find((type) => type.folder === folder);
 }
 
 // ---------- New menu ----------
 
 export type NewEntry =
-  | { kind: "type"; type: string; icon: string; label: string; hint: string;
+  | { kind: "type"; type: string; icon: string; color?: string; label: string; hint: string;
       /** Starts from another template of the type. */
       template?: string }
-  | { kind: "table" | "drawing" | "canvas" | "artifact" | "newType"; label: string; icon: string; hint?: string };
+  | { kind: "table" | "drawing" | "canvas" | "artifact" | "newType"; label: string; icon: string; color?: undefined; hint?: string };
 
 /**
  * The New menu of an object notebook: every type with a line about what it
@@ -167,8 +188,8 @@ export function newMenuEntries(types: readonly ObjectType[], lastUsed: string | 
   const first = usable.find((type) => type.name === lastUsed) ?? usable.find((type) => type.name === "Note");
   const rank = (type: ObjectType) => type === first ? -2 : APP_TYPES.indexOf(type.name);
   const entries: NewEntry[] = [...usable].sort((a, b) => rank(a) - rank(b)).flatMap((type): NewEntry[] => [
-    { kind: "type", type: type.name, icon: type.icon, label: type.name, hint: typeHint(type) },
-    ...templatesOf(type).slice(1).map((template): NewEntry => ({ kind: "type", type: type.name, icon: type.icon, template,
+    { kind: "type", type: type.name, icon: type.icon, color: typeColor(type), label: type.name, hint: typeHint(type) },
+    ...templatesOf(type).slice(1).map((template): NewEntry => ({ kind: "type", type: type.name, icon: type.icon, color: typeColor(type), template,
       label: template === type.template ? t("objects.basicTemplate", "{type}, basic", { type: type.name }) : objectFileTitle(template), hint: t("objects.fromTemplate", "{type}, from your template", { type: type.name }) })),
   ]);
   entries.push(...newFileEntries(extras, t));

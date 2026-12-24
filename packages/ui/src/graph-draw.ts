@@ -1,5 +1,5 @@
 import type { ForceNode } from "./graph-force";
-import { GROUP_COLORS, MANY, drawnRadius, namesAt, roomForNames, type Camera, type GraphLook, type LabelBox } from "./graph-look.ts";
+import { GROUP_COLORS, MANY, drawnRadius, namesAt, roomForNames, slotToken, type Camera, type GraphLook, type LabelBox } from "./graph-look.ts";
 
 // Draws one frame of the graph. Loaded with the layout, on the first open.
 
@@ -48,7 +48,7 @@ export function drawGraph(canvas: HTMLCanvasElement, frame: Frame): void {
   const plain = token("--graph-plain");
   const back = token("--color-surface-2");
   const ink = token("--color-text");
-  const colors = Array.from({ length: GROUP_COLORS }, (_, slot) => token(`--graph-${slot + 1}`));
+  const colors = Array.from({ length: GROUP_COLORS + 1 }, (_, slot) => token(slotToken(slot)));
   const colorOf = (index: number) => slots[index] >= 0 ? colors[slots[index]] : plain;
 
   const scale = Math.min(w, h) / camera.size;

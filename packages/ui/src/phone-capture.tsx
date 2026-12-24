@@ -91,7 +91,7 @@ export function PhoneAdd({ host, vaultKey, source, inbox, items, onClose, onCapt
       </form>
       {items.length > 0 && <div className="phone-capture-row phone-capture-other" role="group" aria-label={t("phone.createInstead", "Create something else")}>
         {items.slice(0, 2).map((item) => <button key={item.id} type="button" className="sheet-chip" disabled={item.disabled}
-          onClick={() => { item.onSelect(); onClose(); }}>{item.icon && <Icon name={item.icon} />}{item.label}</button>)}
+          onClick={() => { item.onSelect(); onClose(); }}>{item.icon && <Icon name={item.icon} color={item.iconColor} />}{item.label}</button>)}
         {items.length > 2 && <button type="button" className="sheet-chip" onClick={() => setAll(true)}>{t("phone.createAll", "All")}</button>}
       </div>}
     </PhoneSheet>

@@ -1,3 +1,4 @@
+import { typeColor } from "./type-color.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Popover } from "./base-popover";
 import type { NoteHost, ObjectType } from "./host";
@@ -105,7 +106,7 @@ function NewObjectCard({ host, name, anchor, sheet, onDone }: {
       rows[(rows.indexOf(document.activeElement as HTMLButtonElement) + step + rows.length) % rows.length]?.focus();
     }}>
       {types?.map((each) => <button key={each.name} type="button" className="bv-item" data-new-type={each.name} onClick={() => setType(each)}>
-        <Icon name={iconFor(each.icon)} /><span className="bv-item-label">{each.name}</span></button>)}
+        <Icon name={iconFor(each.icon)} color={typeColor(each)} /><span className="bv-item-label">{each.name}</span></button>)}
       {types && host.createNote && !types.some((each) => each.name === "Note") && <button type="button" className="bv-item" data-new-type="" onClick={() => setType(null)}>
         <Icon name="file" /><span className="bv-item-label">{t("note.plain", "Plain note")}</span></button>}
     </div> : <form className="insert-name" onSubmit={(event) => { event.preventDefault(); void create(); }}>
