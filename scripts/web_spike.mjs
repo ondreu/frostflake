@@ -4095,7 +4095,7 @@ async function rendering(kind, url) {
     await unchanged();
 
     // A folded callout keeps its nested content and can edit only its own
-    // block source, preserving the mixed line endings around it.
+    // text, preserving the mixed line endings around it.
     const calloutSource = "Before the callout.\n\n> [!note]- Reading notes\r\n> A **nested detail**.\r\n\nAfter the callout.\n";
     unchanged = await renderNote(page, calloutSource);
     const callout = page.locator(".preview [data-unit=callout]");
@@ -4109,7 +4109,7 @@ async function rendering(kind, url) {
     // Editor polish: "Edit source" lives only in the block handle's menu.
     await callout.getByLabel("Block options").press("Enter");
     await callout.getByRole("menuitem", { name: "Edit source" }).press("Enter");
-    const draft = callout.getByRole("textbox", { name: "Block Markdown" });
+    const draft = callout.getByRole("textbox", { name: "Text", exact: true });
     await draft.fill((await draft.inputValue()).replace("nested detail", "new detail"));
     await callout.getByRole("button", { name: "Done", exact: true }).click();
     await fold.waitFor();

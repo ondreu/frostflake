@@ -44,6 +44,7 @@ import { TaskQueryBlock } from "./task-query";
 import { CheckStatus, TaskInline, TaskPanel, useHold, useHiddenTag, useTaskStore } from "./task-parts";
 import { attachTasks, linkedObject } from "./tasks-model";
 import type { Anchor } from "./preview";
+import { calloutIcon, calloutLabel } from "./callout-form";
 import { calloutByte, calloutSource } from "./callouts";
 
 const PdfNoteEmbed = lazy(() => import("./pdf-embed"));
@@ -323,8 +324,7 @@ export function CalloutBlock({ raw, ctx }: { raw: string; ctx: PartsContext }) {
     return () => { active = false; };
   }, [body, host, notePath, filter]);
   if (!callout) return <pre className="u-raw">{raw}</pre>;
-  const defaultTitle = callout.name === "note" ? t("callout.note", "Note") : callout.name;
-  const header = <><Icon name="file" /><span>{callout.title || defaultTitle}</span></>;
+  const header = <><Icon name={calloutIcon(callout.name)} /><span>{callout.title || calloutLabel(callout.name)}</span></>;
   const content = parsed && parsed.body === callout.body ? <EmbedPlaceContext.Provider value={inBody}>
     <EmbeddedBlocks units={parsed.units} source={parsed.body} insideCallout ctx={{ ...ctx, editBaseProperty: undefined, editBlock: undefined }} />
   </EmbedPlaceContext.Provider> : failed ? <pre>{body}</pre>

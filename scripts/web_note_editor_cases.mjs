@@ -422,6 +422,55 @@ const mentions = [
   })),
 ];
 
+mentions.push(...[false, true].map((phone) => ({
+  name: `mention: [[ offers the notes, with spaces in the name, beside the line (${phone ? "phone" : "desktop"})`,
+  phone,
+  notes: { "N.md": `${"Line.\n\n".repeat(phone ? 9 : 12)}With\n`, "Trips/Winter in Abisko.md": "Snow.\n", "Winter coat.md": "Warm.\n" },
+  async run(r) {
+    await r.note("N.md");
+    await r.click(phone ? 9 : 12);
+    await r.type(" [[Winter in");
+    await menu(r).waitFor();
+    await r.page.locator('.slash-item.selected[data-slash-id="Trips/Winter in Abisko.md"]').waitFor();
+    const line = await r.page.evaluate(() => { const { top, bottom } = getSelection().getRangeAt(0).getBoundingClientRect(); return { top, bottom }; });
+    const card = await box(menu(r));
+    assert.ok(card.y >= line.bottom || (card.y + card.height <= line.top + 1 && line.top - card.y - card.height < 12), "the menu stands next to the line and never on it");
+    await r.shot(`mention-brackets-${phone ? "phone" : "desktop"}`);
+    await r.press("Enter");
+    await r.type(" soon");
+    await r.saved(`${"Line.\n\n".repeat(phone ? 9 : 12)}With [[Trips/Winter in Abisko]] soon\n`);
+    // A link typed to its end is left as it was typed.
+    await r.type(" [[Winter coat]] too");
+    assert.equal(await menu(r).count(), 0);
+    await r.saved(`${"Line.\n\n".repeat(phone ? 9 : 12)}With [[Trips/Winter in Abisko]] soon [[Winter coat]] too\n`);
+  },
+})), {
+  name: "slash: a callout is written in a form and keeps the line under it",
+  notes: { "S.md": "One.\n\nTwo.\n" },
+  async run(r) {
+    await r.note("S.md");
+    await r.click(0);
+    await r.press("Enter");
+    await r.type("/call");
+    await r.press("Enter");
+    // It opens for writing at once, without its marks.
+    const form = r.page.locator(".callout-form");
+    await form.waitFor();
+    await r.type("Never ski over dark ice.");
+    await form.getByLabel("Kind").selectOption("warning");
+    await form.getByLabel("Title").pressSequentially("Thin ice");
+    await r.shot("callout-new");
+    await r.page.locator(".block-source").getByRole("button", { name: "Done" }).click();
+    // The empty line under it stays: without it the next paragraph would join the callout.
+    await r.saved("One.\n\n> [!warning] Thin ice\n> Never ski over dark ice.\n\nTwo.\n");
+    await r.page.locator(".glacier-callout").getByText("Never ski over dark ice.").dblclick();
+    await form.getByLabel("Text").fill("Never.\n\nAsk first.");
+    await r.press("Escape");
+    await r.saved("One.\n\n> [!warning] Thin ice\n> Never.\n>\n> Ask first.\n\nTwo.\n");
+    await r.shot("callout-done");
+  },
+});
+
 drag.push({
   name: "drag: a row and a column of the Grid land on the line",
   notes: { "T.md": `Intro.\n\n${TABLE}` },

@@ -16,6 +16,8 @@ export type SlashMenuState = {
   cardOnly?: boolean;
   x: number;
   y: number;
+  /** Where the line with the caret starts, for a card that opens above it. */
+  lineTop?: number;
   /** Template choices for the templates picker (path + display name). */
   templates?: { path: string; name: string }[];
   /** Base choices when kind is "bases" ("New base" first). */
@@ -35,13 +37,14 @@ type Props = {
 const WIDTH = 292;
 const HEIGHT = 340;
 
-/** Keeps the card on screen, above the caret when there is no room below. */
-function place(x: number, y: number) {
-  return anchorFloating(
-    { left: x, top: y, right: x, bottom: y, width: 0, height: 0 },
+/** Keeps the card on screen. Without room below, its lower edge stands on the caret's line, however few rows it has. */
+function place(x: number, y: number, lineTop: number) {
+  const { left, top, placement } = anchorFloating(
+    { left: x, top: lineTop, right: x, bottom: y, width: 0, height: y - lineTop },
     { width: WIDTH, height: HEIGHT },
     { width: window.innerWidth, height: window.innerHeight },
   );
+  return placement === "above" && lineTop - HEIGHT > 12 ? { left, top: lineTop - 4, transform: "translateY(-100%)" } : { left, top };
 }
 
 /** Drops the click that ends the press going on now; the next press is a new one. */
@@ -60,7 +63,7 @@ function swallowClick() {
 
 /** The floating card: grouped items or the code language picker. */
 export default function SlashMenuView({ state, onHover, onPick }: Props) {
-  const { left, top } = place(state.x, state.y);
+  const at = place(state.x, state.y, state.lineTop ?? state.y);
   const items = state.kind === "items" ? filterItems(state.query, !state.cardOnly) : [];
   const languages = state.kind === "languages" ? filterLanguages(state.query) : [];
   const mentions = state.kind === "mentions" ? mentionRows(state.paths ?? [], state.query, !!state.canCreate) : [];
@@ -111,7 +114,7 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
   const basePicker = state.kind === "bases";
   const menu = (
     <div className="slash-menu" ref={card} role="listbox" aria-label={picker ? "Code language" : templatePicker ? "Insert template" : mentionPicker ? "Link note" : basePicker ? "Embed base" : "Insert block"}
-      data-slash-kind={state.kind} style={{ left, top }}>
+      data-slash-kind={state.kind} style={at}>
       {basePicker
         ? (state.bases ?? []).map((choice, index) => row(index, choice.path ? "table" : "plus", choice.name,
           choice.path ?? "Create a base next to this note", choice.path ?? "new-base"))
