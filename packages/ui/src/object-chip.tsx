@@ -1,3 +1,4 @@
+import { typeColor } from "./type-color.ts";
 import { useState } from "react";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import type { ObjectType } from "./host";
@@ -18,7 +19,7 @@ export function TypeChip({ type, template, onOverview, onEditType, onChangeType 
   const name = template === undefined ? type.name
     : [t("objects.templateOf", "{type} template", { type: type.name }), ...(template ? [template] : [])].join(" · ");
   return <p className="type-chip-row">
-    <button type="button" className="type-chip" data-type-chip={type.name} aria-haspopup="dialog" aria-label={t("objects.typeOf", "Type: {type}", { type: name })} onClick={(event) => setAt(boxOf(event.currentTarget))}>
+    <button type="button" className="type-chip" data-type-chip={type.name} data-type-color={typeColor(type)} aria-haspopup="dialog" aria-label={t("objects.typeOf", "Type: {type}", { type: name })} onClick={(event) => setAt(boxOf(event.currentTarget))}>
       <Icon name={iconFor(type.icon)} />{name}<Icon name="chevron" className="bv-caret" /></button>
     {at && <Popover label={type.name} title={mobile ? type.name : undefined} anchor={at} sheet={mobile} onClose={() => setAt(null)}><div className="bv-menu">
       <MenuItem icon="table" label={t("objects.showAll", "Show all {types}", { types: pluralWord(type) })} onClick={run(onOverview)} />

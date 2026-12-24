@@ -1,3 +1,4 @@
+import { typeColor } from "./type-color.ts";
 import { useEffect, useId, useRef, useState } from "react";
 import { errorMessage, type NoteHost, type ObjectProperty, type ObjectReceipt, type ObjectType } from "./host";
 import { TemplatePicker, templateFolder, useTemplates } from "./templates";
@@ -86,12 +87,12 @@ export function NewObjectButton({ types, plain, disabled, floating = false, onPi
             <button key={entryId(entry)} type="button" role="menuitem" tabIndex={-1} data-new-entry={entry.kind === "type" ? entry.type : entry.kind}
               data-template={entry.kind === "type" ? entry.template : undefined} data-apart={index > 0 && (entry.kind === "newType" || (entry.kind !== "type" && entries[index - 1].kind === "type")) || undefined}
               aria-label={entry.label} onClick={() => { close(true); onEntry?.(entry); }}>
-              <Icon name={iconFor(entry.icon)} /><span>{entry.label}{entry.hint && <small>{entry.hint}</small>}</span>
+              <Icon name={iconFor(entry.icon)} color={entry.color} /><span>{entry.label}{entry.hint && <small>{entry.hint}</small>}</span>
             </button>
           ))}
           {!entries && types.map((type) => (
             <button key={type.name} type="button" role="menuitem" tabIndex={-1} onClick={() => { close(true); onPick(type.name); }}>
-              <Icon name={iconFor(type.icon)} /><span>{type.name}</span>
+              <Icon name={iconFor(type.icon)} color={typeColor(type)} /><span>{type.name}</span>
             </button>
           ))}
           {plain && !entries && <button type="button" role="menuitem" tabIndex={-1} onClick={() => { close(true); onNote(); }}>
@@ -269,7 +270,7 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
         <div className="new-object-fields" role="menu" aria-label={t("objects.templates", "Templates")}>
           {templatesOf(offered).map((path, index) => (
             <button key={path} type="button" role="menuitem" data-start-from={path} autoFocus={index === 0} disabled={!canWrite || busy} onClick={() => { void createDirect(offered, path); }}>
-              <Icon name={iconFor(offered.icon)} /><span>{objectName(path)}{index === 0 && <small> · {t("objects.defaultTemplate", "Default")}</small>}</span>
+              <Icon name={iconFor(offered.icon)} color={typeColor(offered)} /><span>{objectName(path)}{index === 0 && <small> · {t("objects.defaultTemplate", "Default")}</small>}</span>
             </button>
           ))}
         </div>
@@ -278,7 +279,7 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
           {types.map((candidate) => (
             <button key={candidate.name} type="button" role="menuitem" tabIndex={-1}
               disabled={!canWrite || busy} onClick={() => { if (candidate.templates?.length) setAsking(candidate.name); else void createDirect(candidate); }}>
-              <Icon name={iconFor(candidate.icon)} /><span>{candidate.name}</span>
+              <Icon name={iconFor(candidate.icon)} color={typeColor(candidate)} /><span>{candidate.name}</span>
             </button>
           ))}
         </div>

@@ -49,20 +49,6 @@
 .glacier-graph .graph-node { vector-effect: non-scaling-stroke; }
 .glacier-graph .graph-customize { gap: var(--space-2); }
 
-/* A theme brings its own hues; these are Glacier's.
-   The group colors keep 3:1 against the stage in both themes; the legend and
-   the names say the same, so color is never the only sign. */
-.glacier-graph {
-  --graph-plain: var(--hue-plain, #6B8292);
-  --graph-1: var(--hue-blue, #2A7F9E); --graph-2: var(--hue-orange, #C2622D); --graph-3: var(--hue-green, #4E8A3C); --graph-4: var(--hue-purple, #8259B5);
-  --graph-5: var(--hue-red, #BE4468); --graph-6: var(--hue-yellow, #9A7414); --graph-7: var(--hue-cyan, #23897B); --graph-8: var(--hue-other, #5668C0);
-}
-:root[data-theme="dark"] .glacier-graph {
-  --graph-plain: var(--hue-plain, #8AA2B2);
-  --graph-1: var(--hue-blue, #6CC8E0); --graph-2: var(--hue-orange, #EE9A6A); --graph-3: var(--hue-green, #93CC7E); --graph-4: var(--hue-purple, #BC9BEA);
-  --graph-5: var(--hue-red, #F08AA6); --graph-6: var(--hue-yellow, #DDBB5C); --graph-7: var(--hue-cyan, #62CDBB); --graph-8: var(--hue-other, #98A8F5);
-}
-
 /* The panel stands beside the graph, so a change is seen while it is made. */
 .glacier-graph .graph-body { flex: 1 1 auto; min-height: 0; display: flex; gap: var(--panel-gap); }
 .glacier-graph .graph-body .graph-stage { min-width: 0; min-height: 0; }

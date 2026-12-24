@@ -82,3 +82,11 @@ button.danger { height: var(--control-height); padding: 0 var(--space-4); border
 .type-dates li { gap: var(--space-3); min-height: var(--row-height); padding-inline-start: var(--space-2); }
 .type-dates li > button { flex: none; justify-content: center; min-height: 0; padding: 0; }
 @media (pointer: coarse) { .type-dates li > button { min-height: var(--target-touch); } }
+
+.type-colors { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
+.type-colors .ghost { min-height: 0; height: 28px; padding: 0 var(--space-3); font-size: var(--type-meta); }
+.type-colors .ghost[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.type-color { flex: none; width: 22px; height: 22px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: var(--type-color); }
+.type-color:hover:not(:disabled) { background: var(--type-color); }
+.type-color[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-text); }
+@media (pointer: coarse) { .type-colors { flex-wrap: wrap; } .type-color { width: 36px; height: 36px; } .type-colors .ghost { height: 44px; } }

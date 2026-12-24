@@ -42,6 +42,9 @@ pub struct ObjectType {
     pub name: String,
     #[serde(default = "default_icon")]
     pub icon: String,
+    /// The colour of the icon, by name; the app picks one when it is unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     /// The folder name a person says ("Books"); derived from `name` at parse
     /// time when unset. The type's `folder` is the plural unless declared.
     #[serde(default, skip_serializing_if = "is_default_plural")]
@@ -467,6 +470,12 @@ fn valid_icon(icon: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
 }
 
+/// A colour is a word the app knows; one it does not know shows as unset, so
+/// a newer app may have more of them.
+fn valid_color(color: &str) -> bool {
+    (1..=16).contains(&color.len()) && color.bytes().all(|byte| byte.is_ascii_lowercase())
+}
+
 fn is_date(text: &str) -> bool {
     let bytes = text.as_bytes();
     bytes.len() == 10
@@ -538,6 +547,13 @@ impl TypeSet {
         for kind in &mut set.types {
             if !valid_icon(&kind.icon) {
                 return Err(invalid(&kind.name, "icon", "not a usable icon token"));
+            }
+            if kind
+                .color
+                .as_deref()
+                .is_some_and(|color| !valid_color(color))
+            {
+                return Err(invalid(&kind.name, "color", "not a usable colour name"));
             }
             if kind.plural.is_empty() {
                 kind.plural = plural_of(&kind.name);
@@ -1676,6 +1692,9 @@ pub fn definition_yaml(kind: &ObjectType) -> String {
     let mut out = String::from("frostflake:\n");
     out.push_str(&format!("  plural: {}\n", yaml_scalar(&kind.plural)));
     out.push_str(&format!("  icon: {}\n", yaml_scalar(&kind.icon)));
+    if let Some(color) = &kind.color {
+        out.push_str(&format!("  color: {}\n", yaml_scalar(color)));
+    }
     for section in SECTIONS {
         let entries: Vec<(&str, String)> = kind
             .properties
@@ -1982,6 +2001,8 @@ fn compact_definition(
         name,
         plural: text("plural").unwrap_or_default(),
         icon: text("icon"),
+        // One typed by hand that is no colour name is as good as none.
+        color: text("color").filter(|color| valid_color(color)),
         folder: None,
         base: None,
         file_name: None,
@@ -2016,6 +2037,7 @@ pub struct Definition {
     pub name: String,
     pub plural: String,
     pub icon: Option<String>,
+    pub color: Option<String>,
     pub folder: Option<String>,
     pub base: Option<String>,
     pub file_name: Option<String>,
@@ -2056,6 +2078,7 @@ impl Definition {
         let mut kind = ObjectType {
             name: name.clone(),
             icon: self.icon.unwrap_or_else(|| "file".into()),
+            color: self.color,
             plural,
             folder,
             file_name: self.file_name.unwrap_or_else(|| "{{title}}".into()),
@@ -2232,6 +2255,10 @@ fn sync_block(
 ) -> Result<String, &'static str> {
     let mut text = block::set(source, None, "plural", Some(&yaml_scalar(&next.plural)))?;
     text = block::set(&text, None, "icon", Some(&yaml_scalar(&next.icon)))?;
+    if next.color != before.color {
+        let color = next.color.as_deref().map(yaml_scalar);
+        text = block::set(&text, None, "color", color.as_deref())?;
+    }
     for section in SECTIONS {
         for property in &before.properties {
             if !next.properties.iter().any(|kept| kept.key == property.key) {

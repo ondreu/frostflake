@@ -1,6 +1,8 @@
 // How the graph looks and what it shows: the saved choices, the color groups,
 // the camera that shows every note, and which names have room. Pure, so the
 // view and its tests share it.
+import type { ObjectType } from "./host";
+import { typeColor, type TypeColor } from "./type-color.ts";
 
 /** The layout has come to rest. */
 export const RESTED = 0.012;
@@ -83,6 +85,14 @@ export function forcesOf(look: GraphLook) {
 }
 
 export const GROUP_COLORS = 8;
+/** The number after the group colors: the quiet one of a gray type. */
+const QUIET = GROUP_COLORS;
+const TYPE_SLOTS: Record<TypeColor, number> = { blue: 0, orange: 1, green: 2, violet: 3, rose: 4, amber: 5, teal: 6, gray: QUIET };
+export const slotToken = (slot: number) => slot === QUIET ? "--graph-plain" : `--graph-${slot + 1}`;
+
+/** The color number of each type's folder. */
+export const typeSlots = (types: readonly ObjectType[]): Map<string, number> =>
+  new Map(types.map((type) => [type.folder, TYPE_SLOTS[typeColor(type)]]));
 
 /** The folder at the top or the first tag; null for a note without one and for a note that does not exist. */
 export function groupOf(node: { id: string; tags: string[]; ghost: boolean }, color: GraphColor): string | null {
@@ -94,20 +104,21 @@ export function groupOf(node: { id: string; tags: string[]; ghost: boolean }, co
 
 /**
  * A color number for each group, the biggest groups first; -1 when the colors
- * have run out. `known` keeps a group's color when the graph shows other notes.
+ * have run out. `known` keeps a group's color when the graph shows other notes;
+ * `fixed` holds the folders of object types, which have a color of their own.
  */
-export function colorSlots(groups: (string | null)[], known: Map<string, number>): Map<string, number> {
+export function colorSlots(groups: (string | null)[], known: Map<string, number>, fixed: ReadonlyMap<string, number> = new Map()): Map<string, number> {
   const counts = new Map<string, number>();
   for (const group of groups) if (group !== null) counts.set(group, (counts.get(group) ?? 0) + 1);
   const order = [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([name]) => name);
   for (const name of order) {
-    if (known.has(name)) continue;
-    const used = new Set(known.values());
+    if (fixed.has(name) || known.has(name)) continue;
+    const used = new Set([...fixed.values(), ...known.values()]);
     let slot = 0;
     while (used.has(slot)) slot += 1;
     if (slot < GROUP_COLORS) known.set(name, slot);
   }
-  return new Map(order.map((name) => [name, known.get(name) ?? -1]));
+  return new Map(order.map((name) => [name, fixed.get(name) ?? known.get(name) ?? -1]));
 }
 
 export type Camera = { x: number; y: number; size: number };
