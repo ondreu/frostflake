@@ -130,6 +130,12 @@ test("tables: Markdown and CSV are read and changed, and every other byte stays"
   assert.ok(plan.endsWith(tail), "what stood after the table is untouched");
   assert.match(plan, /\| food \| +55 \|\n\| bus \| +12 \|\n/);
 
+  // One value fills a new column; what a change does not know is refused, not dropped.
+  await a.wrote("edit_table", { path: "Budget.csv", changes: [{ op: "add_column", header: "twice", value: "=[@cost]*2" }] });
+  assert.equal(await a.text("Budget.csv"), "item,cost,note,who,twice\nrent,120,\"a, b\",me,=[@cost]*2\nfood,50,,,=[@cost]*2\nbus,12,,,=[@cost]*2\n");
+  await a.wrote("edit_table", { path: "Budget.csv", changes: [{ op: "delete_column", column: "twice" }] });
+  await a.refused("edit_table", { path: "Budget.csv", changes: [{ op: "add_column", header: "x", formula: "=1" }] }, /add_column has no “formula”, so nothing was done\. It takes: header, column, value, values/);
+
   // Sorting goes by what a formula shows, not by its text.
   await a.wrote("edit_table", { path: "Budget", changes: [{ op: "set_cell", row: 2, column: "cost", value: "=B2+1" }, { op: "sort", column: "cost", direction: "descending" }] });
   assert.match(await a.text("Budget.csv"), /^item,cost,note,who\nfood,=[^\n]*\nrent,120,/);
@@ -498,6 +504,7 @@ test("undo takes back the latest change and asks when that removes a file", asyn
   await a.refused("undo_last_change", {}, /no change of this chat/);
   a.context.lastChange = () => ({ title: "Create X.md", preview: { path: "X.md", before: "", after: "x" }, removes: true, takeBack: async () => { undone++; return null; } });
   const card = await a.wrote("undo_last_change");
+  assert.match(card.result, /latest change of this chat that still stood is taken back/);
   assert.equal(card.change.ask, true);
   assert.equal(card.change.undoes, true);
   assert.equal(undone, 1);

@@ -128,7 +128,7 @@ pub const FUNCTIONS: &[Function] = &[
     function(
         "LOOKUP",
         &["value", "search", "result"],
-        "Finds the same value and gives its neighbour",
+        "Finds the first cell of search that equals value, in any order, and gives the cell in the same place of result; #N/A without one",
         lookup,
     ),
 ];

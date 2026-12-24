@@ -23,11 +23,11 @@ const tasks = (host: NoteHost) => host.planMoveDone && host.listTasks;
 const table = { path: { type: "string", description: "A note with a Markdown table or ```csv block, or a .csv / .tsv sheet, by path or name" },
   table: { type: "number", description: "Which table of the note, from 1, when it has several" } };
 const column = { description: "A column by its header, or its number from 1" };
-const cells = { description: "The new row: an object by column header, or a list in column order" };
+const cells = { description: "add_row: an object by column header, or a list in column order; add_column: a list, one for each row" };
 const TABLE_CHANGE = { type: "object", properties: {
   op: { type: "string", enum: ["set_cell", "add_row", "delete_row", "move_row", "add_column", "delete_column", "move_column", "sort", "to_csv"], description: "to_csv: turn a Markdown table into a CSV block of the note, so that it can hold formulas" },
   row: { type: "number", description: "Rows count from 1 below the header; 0 is the header. add_row: where it goes, the end without one" },
-  column, value: text, values: cells, header: text, to: { type: "number", description: "move_row, move_column: the new number" },
+  column, value: { type: "string", description: "set_cell: the cell; add_column: the same in every row, such as a formula with [@Header]" }, values: cells, header: text, to: { type: "number", description: "move_row, move_column: the new number" },
   direction: { type: "string", enum: ["ascending", "descending"] }, keep_last: { type: "number", description: "sort: how many rows at the end stay there, such as a total" },
 }, required: ["op"] };
 const FILTERS = { type: "array", items: text, description: "Conditions that must all hold, in the Obsidian Bases language, e.g. file.hasTag(\"book\"), file.inFolder(\"Projects\"), status == \"open\"" };

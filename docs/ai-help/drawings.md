@@ -1,4 +1,5 @@
 - A canvas (.canvas) holds cards, notes, pictures and groups with connections: for boards and overviews of notes. Colours "1" red, "2" orange, "3" yellow, "4" green, "5" cyan, "6" purple, or "#rrggbb"; cards and connections have their own.
 - A drawing (.excalidraw.md) is free shapes, arrows and text, always in the hand-drawn look with the handwriting font: for sketches.
-- A new canvas goes to Canvases, a new drawing to Drawings, unless a folder is given. The answer says where it is. Embed either in a note with ![[name.canvas]] or ![[name.excalidraw]].
+- A group holds the cards inside its rectangle.
+- The answer says where a new canvas or drawing is. Embed either in a note with ![[name.canvas]] or ![[name.excalidraw]].
 - Leave 60 between things. A box needs about 10 of width per letter and 30 of height per line of text.

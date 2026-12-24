@@ -147,6 +147,8 @@ const DECLINED = "The user did not apply this change (declined).";
 // Names no note: the app may have resolved the model's "Hub" to a full path it never saw.
 const REPAIR = "The test run found problems, so the user has not seen it yet. Correct them and call the tool again with the whole page.";
 const APPLIED = "Done: the user applied this change.";
+/** Names nothing of the vault, so it needs no consent of its own. */
+const TAKEN_BACK = `${APPLIED} The latest change of this chat that still stood is taken back; the ones before it stand.`;
 
 /**
  * Whether a tool's result can carry vault content and so needs the user's
@@ -160,7 +162,7 @@ export function resultCarriesVaultContent(name: string, result: string): boolean
   // A page the model just wrote, tested with made-up data.
   if (name === "create_artifact" && result.startsWith(REPAIR)) return false;
   if (!WRITE_NAMES.has(name)) return true;
-  return !(result === WRITES_OFF || result === DECLINED || result === APPLIED);
+  return !(result === WRITES_OFF || result === DECLINED || result === APPLIED || result === TAKEN_BACK);
 }
 
 /** Every tool this host and write mode allow. */
@@ -357,6 +359,7 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
       const decision = await context.approve(change);
       if (!decision.applied) return decision.reason === "declined" ? DECLINED : `The user did not apply this change (${decision.reason}).`;
       for (const path of new Set([decision.path, ...change.also ?? []])) context.changed?.(path);
+      if (change.undoes) return TAKEN_BACK;
       const said = change.said?.() ?? (change.creates ? `It is at ${change.preview.path}.` : "");
       return said ? `${APPLIED} ${said}` : APPLIED;
     }

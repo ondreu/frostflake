@@ -6,6 +6,7 @@ export const WRITING = `- Callout: "> [!note] Title", then lines starting with "
 - One block elsewhere: end the paragraph or list item with " ^name", then [[Note#^name]] links to it and ![[Note#^name]] shows it live. A block after a table or list gets the ^name on a line of its own.
 - Properties stand at the very start between two lines "---", in YAML: "due: 2026-01-31", "tags: [home, travel]". A note's type is the property "type".
 - Task: "- [ ] Text #task [due:: 2026-01-31]"; also [scheduled:: …], [start:: …], [repeat:: every week], [priority:: high]; "[x]" is done. The task tools write these and take words such as "tomorrow".
+- A comment on a passage is stored as %%>%%passage%%the comment%%; readers see only the passage. The comment tools write it.
 - Highlight ==text==, comment nobody sees %%text%%, footnote [^1], formula $x^2$ or $$ on lines of their own, code in three backticks with its language.
 - Mermaid, CSV tables and base views are code blocks: \`\`\`mermaid, \`\`\`csv, \`\`\`base.`;
 export const BASES = `- A filter, formula or column is an expression over one note: note.status or status (a property), file.name, basename, path, folder, ext, size, mtime, ctime, tags, links, backlinks, file.hasTag("a"), file.inFolder("Trips"), file.hasLink("Note"), file.hasProperty("due"). Compare with == != > < >= <=, join with && || !, calculate with + - * / %.
@@ -26,7 +27,8 @@ export const DIAGRAMS = `- A diagram is a code block in a note: \`\`\`mermaid, t
   class: add_class {name?, annotation?, namespace?}, rename_class {name, new_name}, delete_class {name}, add_member {class, member}, edit_member {class, index, member}, delete_member {class, index}, add_relationship {from, to, arrow?, left_cardinality?, right_cardinality?, label?}, relabel_relationship {from, to, label}, retype_relationship {from, to, arrow}, delete_relationship {from, to}`;
 export const DRAWINGS = `- A canvas (.canvas) holds cards, notes, pictures and groups with connections: for boards and overviews of notes. Colours "1" red, "2" orange, "3" yellow, "4" green, "5" cyan, "6" purple, or "#rrggbb"; cards and connections have their own.
 - A drawing (.excalidraw.md) is free shapes, arrows and text, always in the hand-drawn look with the handwriting font: for sketches.
-- A new canvas goes to Canvases, a new drawing to Drawings, unless a folder is given. The answer says where it is. Embed either in a note with ![[name.canvas]] or ![[name.excalidraw]].
+- A group holds the cards inside its rectangle.
+- The answer says where a new canvas or drawing is. Embed either in a note with ![[name.canvas]] or ![[name.excalidraw]].
 - Leave 60 between things. A box needs about 10 of width per letter and 30 of height per line of text.`;
 export const HEARTH = `- A card made from an artifact file follows it: after an edit of the file the card runs the new version, with the data saved in the file. If the new version asks for more access than the user allowed, it waits for their OK on the card.
 - A card with a page of its own does not change when an artifact does. Let it follow a file instead (its own page and what it saved are kept).

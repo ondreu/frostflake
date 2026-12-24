@@ -74,7 +74,7 @@ export function previewData() {
       case "query.note-preview": return { title: NOTES[0], text: "The first lines of a made-up note." };
       case "query.resurface-note": return { token: "n2", title: NOTES[2], reason: null, total: 1 };
       case "query.frontmatter": return { status: "active" };
-      case "query.base": return { columns: [{ id: "name", name: "Name" }, { id: "status", name: "Status" }], rows: NOTES.slice(0, 3).map((name) => ({ name, cells: [name, "active"] })) };
+      case "query.base": return { columns: [{ id: "name", name: "Name" }, { id: "status", name: "Status" }], rows: NOTES.slice(0, 3).map((name, index) => ({ token: `n${index}`, title: name, name: `${name}.md`, cells: [name, "active"] })) };
       case "query.daily-properties": case "query.csv-rows": return [];
       case "action.toggle-task": { const task = tasks.find((item) => item.token === input.token); if (task) task.status = task.status === "done" ? "open" : "done"; return { changed: true }; }
       case "network.get": throw new Error("The preview has no internet access.");

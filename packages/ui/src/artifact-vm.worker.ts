@@ -55,8 +55,8 @@ let lastSnapshot = "";
 
 scope.onmessage = event => {
   const message = event.data as Record<string, unknown>;
-  if (message.type === "start" && !ready) {
-    void start(message);
+  if (message.type === "start" && !ready && interpreter) {
+    start(message);
   } else if (message.type === "dispatch" && ready) {
     const input = message.event as ArtifactRuntimeEvent;
     eventId = input.gesture || input.trial ? input.eventId : null;
@@ -82,12 +82,16 @@ scope.onmessage = event => {
   }
 };
 
-scope.postMessage({ type: "ready" });
+// Ready once the interpreter is loaded, so that the limit of 5 seconds is for the artifact's code alone.
+let interpreter: { newRuntime(): unknown } | undefined;
+QJS.newQuickJSWASMModule().then((loaded: { newRuntime(): unknown }) => {
+  interpreter = loaded;
+  scope.postMessage({ type: "ready" });
+}, (error: unknown) => scope.postMessage({ type: "error", code: "worker", message: String(error) }));
 
-async function start(message: Record<string, unknown>) {
+function start(message: Record<string, unknown>) {
   try {
-    const qjs = await QJS.newQuickJSWASMModule();
-    runtime = qjs.newRuntime() as unknown as QuickJsRuntime;
+    runtime = interpreter!.newRuntime() as unknown as QuickJsRuntime;
     runtime.setMemoryLimit(MEMORY_LIMIT_BYTES);
     runtime.setMaxStackSize(STACK_LIMIT_BYTES);
     deadline = Date.now() + EXECUTION_LIMIT_MS;

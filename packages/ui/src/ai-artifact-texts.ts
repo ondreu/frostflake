@@ -15,8 +15,8 @@ export const ARTIFACT_DATA = `- Read vault data only with these functions; each 
   frostflake.query.search({ text }) -> [{ token, title, excerpt }]; plain words, no search by tag or property
   frostflake.query.dailyNote() -> { exists, day, token, title, preview }
   frostflake.query.dailyNotes({ from, to }) -> [{ day, token }] with YYYY-MM-DD days
-  frostflake.query.notePreview({ token }) -> { title, text }
-  frostflake.query.base({ name, view }) -> { columns: [{ id, name }], rows: [{ name, cells }] }; name is the base's path, view its name. The way to list notes by tag, type or property
+  frostflake.query.notePreview({ token }) -> { title, text }; the first lines, without the properties
+  frostflake.query.base({ name, view }) -> { columns: [{ id, name }], rows: [{ token, title, cells }] }; name is the path of a .base file, view a view's name; cells are in column order. The way to list notes by tag, type or property: make the base first if there is none
 - To open a note, no script is needed: put data-open-note="\${note.token}" on the element (a row, a button). For a task it is task.note.token. A token comes from a query; a path or a title is not one.
 - These need the user's click: frostflake.action.toggleTask({ token }), openNote({ token }), openDaily(), openTasks(), appendDaily({ line }), captureInbox({ text }), createFromTemplate({ title, template }), and state.append, state.replace. One click allows one of them, for 1.5 seconds. Load the data first and call it directly in the click or submit handler: button.addEventListener("click", async () => { try { await frostflake.action.toggleTask({ token }); await load(); } catch (error) { say(error.message); } }). On load, in setTimeout or as a second action it is refused.
 - No function writes into a note you name: a task can be added with appendDaily({ line: "- [ ] Text #task" }), a thought with captureInbox.

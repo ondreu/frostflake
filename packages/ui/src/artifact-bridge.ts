@@ -294,19 +294,26 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     }
     // Bases are selected from host-listed paths. No arbitrary path or hidden file is accepted.
     const baseName = boundedString(args.name, 240);
-    const rawView = args.view === undefined ? 0 : args.view;
+    const rawView = args.view === undefined || args.view === "" ? 0 : args.view;
     if (!baseName) throw new Error("A named base is required.");
     if (!/\.base$/i.test(baseName) || !pathVisible(baseName)) throw new Error("That base is unavailable.");
-    if (typeof rawView !== "number" || !Number.isInteger(rawView) || rawView < 0 || rawView >= 20) throw new Error("Invalid Base view.");
-    const view = rawView;
+    const byName = typeof rawView === "string" ? boundedString(rawView, 200) : null;
+    if (!byName && (typeof rawView !== "number" || !Number.isInteger(rawView) || rawView < 0 || rawView >= 20)) throw new Error("Give view as its name, or its number from 0.");
     if (!await allowed(capability, "Allow this artifact to query a named Base view?")) throw new Error(NOT_ALLOWED);
     if (!(await options.host.listPaths()).includes(baseName)) {
       throw new Error("That base is unavailable.");
     }
-    const result = await options.host.queryBase(baseName, view);
+    let result = await options.host.queryBase(baseName, byName ? 0 : rawView as number);
+    if (byName) {
+      const at = result.views.findIndex((entry) => entry.name === byName);
+      if (at < 0) throw new Error(`This base has no view “${byName}”. Its views are: ${result.views.map((entry) => clip(entry.name, 100)).join(", ")}.`);
+      if (at) result = await options.host.queryBase(baseName, at);
+    }
     return { columns: result.columns.slice(0, 30).map(({ id, name: label }) => ({ id: clip(id, 100), name: clip(label, 100) })),
       rows: result.groups.flatMap((group) => group.rows).slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((row) => ({
-        name: row.path.split("/").pop() ?? "", cells: row.cells.slice(0, 30),
+        // A note can be opened with the user's press; any other file only has its name.
+        token: isNotePath(row.path) ? rememberNote(row.path, capability) : null,
+        title: safeNoteTitle(row.path), name: row.path.split("/").pop() ?? "", cells: row.cells.slice(0, 30),
       })) };
   }
 

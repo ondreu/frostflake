@@ -77,6 +77,21 @@ const rowNumber = (value: unknown, from: number, to: number) => {
   return row;
 };
 
+const CHANGE_TAKES: Record<string, string[]> = {
+  set_cell: ["row", "column", "value"], add_row: ["row", "values"], delete_row: ["row"], move_row: ["row", "to"],
+  add_column: ["header", "column", "value", "values"], delete_column: ["column"], move_column: ["column", "to"],
+  sort: ["column", "direction", "keep_last"], to_csv: [],
+};
+
+/** What a change says and its kind does not know is named: dropped without a word, it would look done. */
+function checkChange(change: Record<string, unknown>) {
+  const op = str(change.op), takes = Object.hasOwn(CHANGE_TAKES, op) ? CHANGE_TAKES[op] : null;
+  needs(takes, `There is no table change “${op}”. The changes are ${Object.keys(CHANGE_TAKES).join(", ")}.`);
+  const unknown = Object.keys(change).filter((key) => key !== "op" && !takes!.includes(key));
+  needs(!unknown.length, `${op} has no ${unknown.map((key) => `“${key}”`).join(", ")}, so nothing was done. It takes: ${takes!.join(", ") || "nothing"}.`);
+  needs(op !== "add_column" || change.value === undefined || change.values === undefined, "Give add_column either value, the same for every row, or values, one for each row.");
+}
+
 /** One change the model asked for, in the core's own terms. */
 function tableEdit(rows: string[][], change: Record<string, unknown>): TableEdit | { header: number; values: unknown[] } {
   const body = rows.length - 1;
@@ -91,14 +106,15 @@ function tableEdit(rows: string[][], change: Record<string, unknown>): TableEdit
     case "add_column": {
       const width = Math.max(0, ...rows.map((row) => row.length));
       const column = change.column === undefined ? width : columnNumber(rows, change.column);
-      return { op: "insert_column", column, header: str(change.header), values: list(change.values).map(str) };
+      const values = change.value === undefined ? list(change.values).map(str) : Array<string>(body).fill(str(change.value));
+      return { op: "insert_column", column, header: str(change.header), values };
     }
     case "delete_column": return { op: "delete_column", column: columnNumber(rows, change.column) };
     case "move_column": return { op: "move_column", from: columnNumber(rows, change.column), to: columnNumber(rows, change.to, "column number") };
     case "sort": return { op: "sort", column: columnNumber(rows, change.column), direction: change.direction === "descending" ? "descending" : "ascending",
       keep_last: change.keep_last === undefined ? 0 : rowNumber(change.keep_last, 0, body) };
   }
-  throw new Error(`There is no table change “${str(change.op)}”. The changes are set_cell, add_row, delete_row, move_row, add_column, delete_column, move_column, sort and to_csv.`);
+  throw new Error(`There is no table change “${str(change.op)}”.`);
 }
 
 /** The present value of each formula cell of a sheet; null where a cell is plain. */
@@ -142,6 +158,7 @@ async function editTable(host: NoteHost, args: Record<string, unknown>): Promise
   const { path, note, index, tables } = await tableNamed(host, args);
   const changes = list(args.changes).map(record);
   needs(changes.length, "Nothing to change.");
+  changes.forEach(checkChange);
   let source = note.source, kind = tables[index].kind;
   for (const change of changes) {
     const now = { ...note, source };

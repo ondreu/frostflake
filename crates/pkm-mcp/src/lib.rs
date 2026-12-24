@@ -763,7 +763,17 @@ fn plan_home_change(vault: &Vault, request: &HomeChangeRequest) -> Result<HomePl
     let current = vault.read_hearth_layout()?;
     let current_revision = current.as_ref().map(|snapshot| snapshot.revision.clone());
     if current_revision.as_deref() != expected_layout_revision(request) {
-        return Err(home_revision_conflict(current_revision.as_deref()));
+        return Err(VaultError::Object {
+            code: "conflict",
+            message: format!(
+                "Home changed since the layout_revision you gave (every applied card changes \
+                 it), so nothing was prepared; its layout_revision is now {}. \
+                 list_home_cards shows what is there.",
+                current_revision.as_deref().unwrap_or("null")
+            ),
+            related_path: None,
+            detail: None,
+        });
     }
     let expected_layout_revision = current_revision
         .as_deref()
@@ -1592,7 +1602,7 @@ struct AddHomeCard {
     id: String,
     title: String,
     template: Option<String>,
-    /// Grid object with `wide` and optional `medium` rectangles.
+    /// Place in whole cells: {"wide": {"x": 0, "y": 0, "w": 6, "h": 4}}, 12 columns wide; optional medium, 8 columns.
     grid: Value,
     phone_order: u32,
     /// `.artifact.html` file the card follows: it runs that file and every later change of it. Preferred over source.
@@ -5170,7 +5180,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Add a task line to a note through the shared write path. With no target, append it to today's daily note and create that note through the daily-notes path when it is missing; the vault's global filter tag is added to the line. Optional due, scheduled, and start accept YYYY-MM-DD or natural words (tomorrow, fri, next week) and are written as Dataview fields ([due:: ...]; a date already in text wins); priority is highest/high/medium/low/lowest, repeat is rule text like \"every week\", tags are extra #tags. Bytes outside the inserted line are preserved. Returns the note path, its new revision, and the inserted byte range. Needs --allow-write and a batch journal.",
+        description = "Add a task line to a note through the shared write path. It goes to the end of the note (elsewhere: write the line there with edit_note). With no target, append it to today's daily note and create that note through the daily-notes path when it is missing; the vault's global filter tag is added to the line. Optional due, scheduled, and start accept YYYY-MM-DD or natural words (tomorrow, fri, next week) and are written as Dataview fields ([due:: ...]; a date already in text wins); priority is highest/high/medium/low/lowest, repeat is rule text like \"every week\", tags are extra #tags. Bytes outside the inserted line are preserved. Returns the note path, its new revision, and the inserted byte range. Needs --allow-write and a batch journal.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -11278,6 +11288,17 @@ mod tests {
             "follows":"Trips.artifact.html","source":"<p>x</p>"
         })).unwrap())));
         assert_eq!(both["message"], "follows_or_source");
+        let stale = ok!(server.add_home_card(Parameters(serde_json::from_value(json!({
+            "id":"c_a","title":"Trips","grid":grid,"phone_order":0,"expected_layout_revision":"0".repeat(64),
+            "follows":"Trips.artifact.html"
+        })).unwrap())));
+        assert_eq!(stale["error"], "conflict");
+        assert!(
+            stale["message"]
+                .as_str()
+                .unwrap()
+                .contains("layout_revision")
+        );
         let plan = ok!(server.add_home_card(Parameters(serde_json::from_value(json!({
             "id":"c_a","title":"Trips","grid":grid,"phone_order":0,"expected_layout_revision":null,
             "follows":"Trips.artifact.html"
