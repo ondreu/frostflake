@@ -81,7 +81,7 @@ try {
     };
 
     let tab = await visit();
-    const row = tab.locator('[data-setting="Index on this device"]');
+    const row = tab.locator('[data-setting="Saved for search"]');
     await row.getByText("9 MB for this vault.").waitFor();
     const rebuild = tab.getByRole("button", { name: "Rebuild" });
     await look(tab, "kept");
@@ -99,7 +99,7 @@ try {
 
     tab = await visit("&full");
     await tab.getByRole("button", { name: "Rebuild" }).click();
-    await tab.getByRole("alert").filter({ hasText: "could not be built again" }).waitFor();
+    await tab.getByRole("alert").filter({ hasText: "could not be made again" }).waitFor();
     await look(tab, "failed");
     await tab.close();
 

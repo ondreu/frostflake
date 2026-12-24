@@ -41,8 +41,8 @@ test("search finds settings by other words, ignores accents, and skips pages tha
 
 test("a row this app does not have is not found", () => {
   const rebuild = (without: string[]) => searchSettings("rebuild", [{ ...page("search"), without }]).map((hit) => hit.label);
-  assert.deepEqual(rebuild([]), ["Index on this device"]);
-  assert.deepEqual(rebuild(["Index on this device"]), []);
+  assert.deepEqual(rebuild([]), ["Saved for search"]);
+  assert.deepEqual(rebuild(["Saved for search"]), []);
 });
 
 test("every searchable setting names a row that exists", () => {

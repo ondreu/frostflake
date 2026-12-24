@@ -115,7 +115,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "ai", label: t("ai.typing", "Show it writing in the note"), words: "cursor caret animation" },
   { page: "ai", label: t("ai.attach", "Send the open note"), words: "attach context share" },
   { page: "search", label: t("searchModel.model", "Search model"), words: "meaning semantic local download remove embedding similar deep search" },
-  { page: "search", label: t("searchIndex.size", "Index on this device"), words: "search index rebuild size disk space cache reindex" },
+  { page: "search", label: t("searchIndex.size", "Saved for search"), words: "search index rebuild size disk space cache reindex" },
   { page: "privacy", label: t("settings.loadRemote", "Load remote content (images and web embeds)"), words: "internet tracking youtube external" },
   { page: "privacy", label: t("artifactPermissions.askAgain", "Ask again when code changes"), words: "artifact permissions grants" },
   { page: "about", label: t("settings.about.source", "Source code"), words: "github license agpl" },

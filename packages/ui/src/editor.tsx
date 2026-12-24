@@ -2167,7 +2167,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           </>,
         }] : []),
         ...(host.searchModel || host.searchIndex ? [{ id: "search", name: t("settings.searchPage", "Search"), icon: "search" as const,
-          without: host.searchIndex ? [] : [t("searchIndex.size", "Index on this device")],
+          without: host.searchIndex ? [] : [t("searchIndex.size", "Saved for search")],
           render: () => <>
             {host.searchModel && <SearchModelSettings host={host} />}
             {host.searchIndex && <SearchIndexSettings host={host} />}

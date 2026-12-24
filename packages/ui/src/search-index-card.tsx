@@ -32,9 +32,9 @@ export function SearchIndexSettings({ host }: { host: NoteHost }) {
     await look();
     setStarting(false);
   };
-  return <SetCard title={t("searchIndex.title", "Search index")}>
-    <Row title={t("searchIndex.size", "Index on this device")}
-      hint={t("searchIndex.what", "{size} for this vault. Search keeps what it read in your notes, so that Frostflake starts fast. This is never synced or backed up. Rebuild it if search misses something.",
+  return <SetCard title={t("searchIndex.title", "Faster search")}>
+    <Row title={t("searchIndex.size", "Saved for search")}
+      hint={t("searchIndex.what", "{size} for this vault. Frostflake remembers which words are in which notes, so it opens and searches fast. It keeps this up to date by itself, on this device only. Rebuilding does not change your notes.",
         { size: megabytes(status.bytes) })}>
       <button type="button" className="secondary" disabled={starting || !!reading} onClick={() => void rebuild()}>{t("searchIndex.rebuild", "Rebuild")}</button>
     </Row>
@@ -42,6 +42,6 @@ export function SearchIndexSettings({ host }: { host: NoteHost }) {
       <span role="status">{t("searchModel.reading", "Reading your notes: {done} of {total}. You can go on working.", { done: count(reading.done), total: count(reading.total) })}</span>
       <progress max={reading.total} value={reading.done} aria-label={t("searchModel.read", "Notes read")} />
     </div>}
-    {failed && <p role="alert" className="notice">{t("searchIndex.failed", "The index could not be built again. Free some space and try again.")}</p>}
+    {failed && <p role="alert" className="notice">{t("searchIndex.failed", "This could not be made again. Free some space and try again.")}</p>}
   </SetCard>;
 }
