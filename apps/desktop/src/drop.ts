@@ -2,6 +2,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ImportedAttachment } from "../../../packages/ui/src/host";
 
+/** The note a drop belongs to: beside its text, over its title or under its last line it is still that note. */
+function noteAt(target: Element): Element | null {
+  const own = target.closest(".preview");
+  if (own) return own;
+  const beside = target.closest(".beside-editor");
+  if (beside) return beside.querySelector(".preview");
+  return [...target.closest(".doc")?.querySelectorAll(".preview") ?? []]
+    .find((preview) => !preview.closest(".beside-editor, .canvas-card-editor")) ?? null;
+}
+
 /**
  * System file drops on desktop (T5b, WEB-04): Tauri gives absolute paths,
  * not file bytes, so the native side reads them (`import_paths`). What is
@@ -21,7 +31,7 @@ export function listenForFileDrop(onImported?: (path: string) => void): () => vo
     if (!paths.length) return;
     const target = document.elementFromPoint(x, y);
     // Over the note editor: let the editor import and insert the embed.
-    const inEditor = target?.closest(".preview");
+    const inEditor = target && noteAt(target);
     if (inEditor) {
       window.dispatchEvent(new CustomEvent("pkm-import-paths", { detail: { paths, x, y, preview: inEditor } }));
       return;

@@ -489,6 +489,8 @@ export function newTaskId(taken: Iterable<string | undefined>): string {
 /** Whether a wikilink's target names one of these objects: by path, or by its name when only one has it. */
 export function linkedObject(target: string, objects: VaultTask[]): VaultTask | null {
   if (target.includes("#")) return null;
+  // A note that only holds tasks is a note, and a link to it stays a link.
+  objects = objects.filter((task) => task.object);
   const wanted = target.replace(/\.md$/i, "").toLowerCase();
   const path = objects.find((task) => task.path.replace(/\.md$/i, "").toLowerCase() === wanted);
   if (path || wanted.includes("/")) return path ?? null;

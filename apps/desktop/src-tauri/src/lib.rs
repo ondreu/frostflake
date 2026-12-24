@@ -5142,11 +5142,45 @@ fn paste(window: tauri::WebviewWindow) -> bool {
     }
 }
 
+/// The picture on the clipboard as PNG, empty when there is none. Asked for only
+/// when a paste brought neither text nor a file: `WebKitGTK` often names no file
+/// for a picture copied from a web page or a screenshot.
+#[tauri::command]
+async fn clipboard_picture(
+    window: tauri::WebviewWindow,
+) -> Result<tauri::ipc::Response, CommandError> {
+    #[cfg(target_os = "linux")]
+    {
+        let (send, received) = std::sync::mpsc::channel();
+        let asked = window.with_webview(move |_| {
+            gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).request_image(move |_, picture| {
+                let _ = send.send(picture.and_then(|it| it.save_to_bufferv("png", &[]).ok()));
+            });
+        });
+        if asked.is_ok() {
+            let png = tauri::async_runtime::spawn_blocking(move || {
+                received
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .ok()
+                    .flatten()
+            })
+            .await
+            .ok()
+            .flatten();
+            return Ok(tauri::ipc::Response::new(png.unwrap_or_default()));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
+    Ok(tauri::ipc::Response::new(Vec::new()))
+}
+
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     let builder = builder.manage(imports::Imports::default());
     builder.invoke_handler(tauri::generate_handler![
         open_url,
         paste,
+        clipboard_picture,
         imports::suggest_import,
         imports::preview_import,
         imports::run_import,
@@ -5492,7 +5526,12 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
                 event
             {
                 use tauri::Emitter;
-                let factor = window.scale_factor().unwrap_or(1.0);
+                // GTK already counts in the page's pixels, whatever the scale.
+                let factor = if cfg!(target_os = "linux") {
+                    1.0
+                } else {
+                    window.scale_factor().unwrap_or(1.0)
+                };
                 let payload = serde_json::json!({
                     "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
                     "x": position.x / factor,

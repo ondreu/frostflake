@@ -218,7 +218,7 @@ test("a link names an object by path, or by a name only one of them has", () => 
   const twin = task("Twin", { object: true, path: "Tasks/Twin.md" });
   const other = task("Twin", { object: true, path: "Old/Twin.md" });
   const line = task("Line", { path: "Tasks/Line.md" });
-  const find = (target: string) => linkedObject(target, [web, twin, other, line].filter((item) => item.object))?.path ?? null;
+  const find = (target: string) => linkedObject(target, [web, twin, other, line])?.path ?? null;
   assert.equal(find("tasks/web"), "Tasks/Web.md");
   assert.equal(find("Web"), "Tasks/Web.md");
   assert.equal(find("Twin"), null);

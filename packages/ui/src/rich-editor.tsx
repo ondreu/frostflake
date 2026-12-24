@@ -1253,7 +1253,23 @@ class NoteController {
     }
     const text = event.clipboardData?.getData("text/plain") ?? "";
     if (text) this.insertText(text, selection.from, selection.to);
+    else void this.pastePicture(view);
     return true;
+  }
+
+  /** Some system webviews name no file for a picture on the clipboard; there the app reads it. */
+  private async pastePicture(view: EditorView): Promise<void> {
+    const { host } = this.env;
+    const path = this.base?.path;
+    if (!host.clipboardPicture || !host.importAttachment || !this.env.canWrite) return;
+    try {
+      const bytes = await host.clipboardPicture();
+      if (!bytes || this.editor.isDestroyed || this.base?.path !== path || !this.env.canWrite) return;
+      const { from, to } = view.state.selection;
+      await this.importFiles(view, [new File([bytes as BlobPart], `${t("menu.pastedImage", "Pasted image")}.png`, { type: "image/png" })], from, to);
+    } catch (error) {
+      this.env.onStatus(errorMessage(error));
+    }
   }
 
   /** Puts text into the note at a place: a line into the block, more lines as blocks of their own. */
@@ -1406,7 +1422,9 @@ class NoteController {
     }
     const { path } = this.base;
     const before = view.state.doc;
-    const at = view.posAtCoords({ left: detail.x, top: detail.y })?.pos ?? view.state.selection.from;
+    const at = view.posAtCoords({ left: detail.x, top: detail.y })?.pos
+      // Below the last line there is no text to hit: the file goes to the end.
+      ?? (detail.y > view.dom.getBoundingClientRect().bottom - 4 ? view.state.doc.content.size : view.state.selection.from);
     try {
       const imported = await this.env.host.importPaths({ paths: detail.paths, notePath: path });
       this.env.onFilesImported?.();
@@ -1415,7 +1433,14 @@ class NoteController {
         this.env.onStatus(t("files.dropNoteChanged", "The files were imported. The note changed before their links could be inserted."));
         return;
       }
-      view.dispatch(view.state.tr.insertText(imported.map((item) => item.embed).join(" "), at));
+      const embeds = imported.map((item) => item.embed);
+      const $at = view.state.doc.resolve(at);
+      if ($at.depth === 1 && $at.parent.type.name === "textUnit") view.dispatch(view.state.tr.insertText(embeds.join(" "), at));
+      else {
+        // Between blocks, or on one without text of its own.
+        view.dispatch(view.state.tr.setSelection(TextSelection.near($at, at > 0 ? -1 : 1)));
+        this.insertFormatted(embeds.join("\n\n"), true);
+      }
       view.focus();
     } catch (error) {
       this.env.onStatus(errorMessage(error));
