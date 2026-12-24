@@ -32,6 +32,7 @@ mod comments;
 mod conflicts;
 mod conventions;
 mod daily;
+mod dated;
 mod digest;
 mod durable;
 mod edit_sessions;
@@ -44,6 +45,7 @@ mod link_update;
 mod linux_metadata;
 mod listing;
 mod mermaids;
+mod move_done;
 mod moves;
 mod note_cache;
 #[cfg(feature = "fill-counters")]
@@ -108,6 +110,7 @@ pub use canvases::{CardReceipt, is_canvas_path};
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
+pub use dated::{DateQuery, DateSource, DatedNote, DatedPage};
 pub use digest::{
     BatchExplanation, ChangeEntry, ChangeKind, ChangePage, CompleteTaskReceipt, EditTaskRequest,
     ExplainedItem, ExtractPlan, ExtractProblem, LinkSuggestion, MAX_CHANGE_LIMIT, MAX_REVIEW_TASKS,
@@ -119,9 +122,13 @@ pub use inbox::ProcessedReceipt;
 pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use mermaids::MermaidReceipt;
+pub use move_done::{MoveDoneReceipt, MoveDoneRequest};
 pub use moves::LinkUpdate;
-pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
-pub use objects::{BaseOutcome, ObjectCreate, PROPERTY_TYPES_PATH, RenamePreview, TypeReceipt};
+pub use note_info::{Backlink, BrokenLinkPage, NoteMetadata, NoteRange, ResolvedLink, read_window};
+pub use objects::{
+    BaseOutcome, ObjectCreate, PROPERTY_TYPES_PATH, RenamePreview, TypeReceipt,
+    check_property_type_kind,
+};
 pub use pinned::{PinnedEntry, PinnedReceipt};
 pub use pkm_core::conventions::{
     Confidence, Conventions, DailyConventions, ObjectCandidate, PropertyHint, PropertyKind,
@@ -415,7 +422,7 @@ impl fmt::Display for VaultError {
             Self::Canvas(error) => fmt::Display::fmt(error, formatter),
             Self::Mermaid(error) => formatter.write_str(&error.message),
             Self::Comment(error) => fmt::Display::fmt(error, formatter),
-            Self::Artifact(error) => write!(formatter, "{error:?}"),
+            Self::Artifact(error) => fmt::Display::fmt(error, formatter),
             Self::ArtifactPlan(message) => formatter.write_str(message),
             Self::Hearth(message) => formatter.write_str(message),
             Self::ReadOnly => formatter.write_str("the vault is open in read-only mode"),

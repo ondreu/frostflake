@@ -8,7 +8,9 @@ export type Attachment =
   | { kind: "folder"; path: string }
   | { kind: "selection"; path: string; text: string }
   /** `path` for one from the vault; an image from the device is never saved into it. */
-  | { kind: "image"; name: string; image: TurnImage; size: number; path?: string };
+  | { kind: "image"; name: string; image: TurnImage; size: number; path?: string;
+    /** A device's picture as it came, for saving into the vault; never sent. */
+    original?: Blob };
 
 /** One piece of vault content waiting to be sent: what it is, which notes, and how many characters. */
 export type ShareItem = {
@@ -122,7 +124,7 @@ export async function imageAttachment(file: Blob, name: string, path?: string): 
   let blob = await encoded(mime);
   if (blob.size > 3_000_000) blob = await encoded("image/jpeg");
   const bytes = new Uint8Array(await blob.arrayBuffer());
-  return { kind: "image", name, size: bytes.length, image: { name, mime: blob.type, data: base64(bytes) }, ...(path ? { path } : {}) };
+  return { kind: "image", name, size: bytes.length, image: { name, mime: blob.type, data: base64(bytes) }, ...(path ? { path } : { original: file }) };
 }
 
 /** An image already in the vault. */

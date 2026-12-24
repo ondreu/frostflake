@@ -68,6 +68,25 @@ pub enum ArtifactError {
     TooLarge,
 }
 
+impl std::fmt::Display for ArtifactError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::NotFound => "no artifact starts at this place in the file",
+            Self::InvalidFence => "the artifact's code fence is not complete",
+            Self::InvalidHtml => "the artifact is not a complete HTML document",
+            Self::InvalidLine => "one line that is not empty, of at most 16 KiB, is needed",
+            Self::TooLarge => "the artifact is larger than the limit",
+            Self::State(StateError::InvalidSection) => "the artifact's state section is not valid",
+            Self::State(StateError::InvalidRecord) => "the record is not valid",
+            Self::State(StateError::DuplicateId) => "there is already a record with this id",
+            Self::State(StateError::StateFull) => "the artifact's state is full",
+            Self::State(StateError::StateConflict) => {
+                "the record changed since it was read; read it again"
+            }
+        })
+    }
+}
+
 impl ArtifactError {
     pub fn code(&self) -> &'static str {
         match self {

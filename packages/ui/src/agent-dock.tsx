@@ -13,7 +13,7 @@ import { Icon } from "./icons";
 import { t } from "./i18n";
 import { SheetMenu } from "./phone-sheet";
 import { useSettings } from "./settings";
-import { useDailySettings } from "./ai-daily";
+import { useDailySettings, useInboxDevice } from "./ai-daily";
 import { setArtifactChecker } from "./ai-artifact-rules";
 import "./ai.css";
 
@@ -54,6 +54,7 @@ const STARTERS = [
 function Starters({ host, notePath, onChanged, onlyNote = false }: AgentProps & { onlyNote?: boolean }) {
   const chat = useChat();
   const daily = useDailySettings();
+  const inbox = useInboxDevice();
   const isNote = !!notePath && /\.md$/i.test(notePath);
   // What needs a note is offered only while one is open.
   const shown = STARTERS.filter((item) => item.note ? isNote : !onlyNote);
@@ -61,7 +62,7 @@ function Starters({ host, notePath, onChanged, onlyNote = false }: AgentProps & 
     if (chat.running) return;
     const note = withNote && isNote
       ? await host.readNote(notePath!).then((snapshot) => ({ path: snapshot.path, source: snapshot.source }), () => null) : null;
-    await sendMessage({ host, text: prompt, note, daily, changed: onChanged });
+    await sendMessage({ host, text: prompt, note, daily, inbox, changed: onChanged });
   }
   return <div className="ai-starters">{shown.map((item) => <button key={item.label} type="button" disabled={chat.running}
     onClick={() => void start(item.prompt, item.note)}><Icon name="chat" /><span>{item.label}</span><Icon name="chevron" /></button>)}</div>;

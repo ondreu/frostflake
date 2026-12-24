@@ -1754,11 +1754,18 @@ impl Vault {
                 path.file_name()
                     .ok_or_else(|| item.failure(VaultError::InvalidNotePath))?
             }
-            _ => {
-                self.note_location(path)
-                    .map_err(|error| item.failure(error))?
-                    .1
-            }
+            operation => match self.note_location(path) {
+                Ok((_, name)) => name,
+                // A new file whose folder is not there: say so, and which.
+                Err(error)
+                    if matches!(operation, BatchOperation::Create { .. })
+                        && error.code() == "note_not_found" =>
+                {
+                    let folder = self.missing_folder(&item.path);
+                    return Err(item.rejected("folder_not_found", None, folder));
+                }
+                Err(error) => return Err(item.failure(error)),
+            },
         };
         let (expected, start, end, replacement) = match &item.operation {
             BatchOperation::Move { .. }
