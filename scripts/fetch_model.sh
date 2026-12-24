@@ -19,6 +19,7 @@ fetch() {
     if [ ! -f "$target" ]; then
         mkdir -p "$(dirname "$target")"
         curl --fail --location --silent --show-error \
+            --retry 6 --retry-delay 10 --retry-all-errors \
             --output "$target.partial" \
             "https://huggingface.co/$repo/resolve/$revision/$relative"
         mv "$target.partial" "$target"

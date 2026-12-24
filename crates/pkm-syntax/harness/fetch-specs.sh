@@ -3,8 +3,8 @@ set -euo pipefail
 
 output=${1:-"$(dirname "$0")/specs"}
 mkdir -p "$output"
-curl -fsSL https://spec.commonmark.org/0.31.2/spec.json -o "$output/commonmark.json"
-curl -fsSL https://raw.githubusercontent.com/github/cmark-gfm/0.29.0.gfm.13/test/spec.txt -o "$output/gfm.txt"
+curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors https://spec.commonmark.org/0.31.2/spec.json -o "$output/commonmark.json"
+curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors https://raw.githubusercontent.com/github/cmark-gfm/0.29.0.gfm.13/test/spec.txt -o "$output/gfm.txt"
 (
   cd "$output"
   sha256sum --check <<'HASHES'
