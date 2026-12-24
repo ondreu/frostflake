@@ -1,3 +1,5 @@
+import { FileIcon } from "./file-icon";
+import { typeColor } from "./type-color.ts";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Json, NoteHost, ObjectProperty, ObjectType, VaultRules } from "./host";
 import { t } from "./i18n";
@@ -110,7 +112,7 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
       <legend>{t("inbox.makeType", "Type")}</legend>
       <div className="inbox-types" role="radiogroup" aria-label={t("inbox.makeType", "Type")}>
         {usable.map((one) => <button key={one.name} type="button" role="radio" aria-checked={one.name === typeName} aria-pressed={one.name === typeName}
-          onClick={() => setTypeName(one.name)}><Icon name={iconFor(one.icon)} />{one.name}</button>)}
+          onClick={() => setTypeName(one.name)}><Icon name={iconFor(one.icon)} color={typeColor(one)} />{one.name}</button>)}
       </div>
     </fieldset>}
     {type && type.properties.some(({ auto }) => !auto) && <div className="task-form-grid">
@@ -225,7 +227,7 @@ export function AppendWindow({ host, note, objects, actions, onClose }: {
       {paths && shown.length === 0 && <li role="status">{t("inbox.appendNone", "No note has this name.")}</li>}
       {shown.map((path) => <li key={path}>
         <button type="button" className="row" data-pick-path={path} disabled={busy} onClick={() => void pick(path)}>
-          <Icon name="file" /><span>{objectFileTitle(path)}</span><small>{path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}</small>
+          <FileIcon path={path} /><span>{objectFileTitle(path)}</span><small>{path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}</small>
         </button>
       </li>)}
     </ul>

@@ -228,3 +228,26 @@ fn a_generated_template_with_presets_carries_their_values() {
     assert!(text.contains("read: false\n"), "{text}");
     assert!(text.ends_with("# {{title}}\n"), "{text}");
 }
+
+#[test]
+fn a_types_colour_is_kept_in_its_template_and_can_be_taken_away() {
+    let before = book_type(vec![]);
+    let source = pkm_objects::generated_template(&before);
+    assert!(
+        !source.contains("color:"),
+        "nothing is said until one is chosen"
+    );
+    let read = |text: &str| {
+        pkm_objects::definitions_from_templates(&[("Templates/Book.md".into(), text.into())])[0]
+            .color
+            .clone()
+    };
+    let mut after = before.clone();
+    after.color = Some("rose".into());
+    let coloured = sync_template(&source, &before, &after);
+    assert!(coloured.contains("  color: rose\n"), "{coloured}");
+    assert_eq!(read(&coloured).as_deref(), Some("rose"));
+    assert_eq!(sync_template(&coloured, &after, &before), source);
+    // Typed by hand and no colour name: the type still opens.
+    assert_eq!(read(&coloured.replace("rose", "\"#ff0000\"")), None);
+}

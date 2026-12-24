@@ -1,3 +1,4 @@
+import { FileIcon } from "./file-icon";
 import { Fragment, useEffect, useState } from "react";
 import type { NoteHost } from "./host";
 import type { Anchor } from "./preview";
@@ -64,7 +65,7 @@ export function MobileSearch({ host, open, back, recent = [], commands = [], typ
             <ul className="mobile-search-hits" aria-label={t("quick.recent", "Recent")}>
               {last.map((path) => <li key={path}>
                 <button type="button" className="mobile-search-hit is-command" title={path} onClick={() => void open(path)}>
-                  <Icon name={kindIcon(path)} /><span className="mobile-search-title">{noteLabel(path)}</span><small>{where(path)}</small></button>
+                  <FileIcon path={path} name={kindIcon(path)} /><span className="mobile-search-title">{noteLabel(path)}</span><small>{where(path)}</small></button>
               </li>)}
             </ul>
             <h2>{t("quick.recent", "Recent")}</h2>
