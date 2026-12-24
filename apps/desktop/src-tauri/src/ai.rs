@@ -267,11 +267,47 @@ pub struct Page {
     html: String,
 }
 
-fn fetch(url: &str) -> Result<Page, CommandError> {
-    let refused = |message: &str| failed("page_unavailable", message);
+/// What an address answered in the end, with its body still to be read.
+pub(crate) struct Answer {
+    pub url: tauri::Url,
+    pub response: ureq::http::Response<ureq::Body>,
+}
+
+impl Answer {
+    pub fn status(&self) -> u16 {
+        self.response.status().as_u16()
+    }
+
+    pub fn header(&self, name: &str) -> Option<String> {
+        self.response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    }
+
+    /// The first `limit` bytes of the body as text.
+    pub fn text(&mut self, limit: u64) -> std::io::Result<String> {
+        let mut bytes = Vec::new();
+        self.response
+            .body_mut()
+            .as_reader()
+            .take(limit)
+            .read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+fn refused(message: &str) -> CommandError {
+    failed("page_unavailable", message)
+}
+
+/// Asks one public web address, following where it sends on to. Without
+/// cookies, and never an address on the user's own network.
+pub(crate) fn ask(url: &str, wait: Duration) -> Result<Answer, CommandError> {
     let agent = ureq::Agent::with_parts(
         ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(20)))
+            .timeout_global(Some(wait))
             .max_redirects(0)
             .http_status_as_error(false)
             .proxy(None)
@@ -288,47 +324,43 @@ fn fetch(url: &str) -> Result<Page, CommandError> {
         {
             return Err(refused("That is not a web address."));
         }
-        let mut response = agent
+        let response = agent
             .get(at.as_str())
             .header("accept", "text/html,text/plain;q=0.8")
             .call()
             .map_err(|_| refused("The page did not answer."))?;
-        let status = response.status().as_u16();
-        let header = |name: &str| {
-            response
-                .headers()
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned)
-        };
-        if (300..400).contains(&status)
-            && let Some(next) = header("location")
+        let answer = Answer { url: at, response };
+        if (300..400).contains(&answer.status())
+            && let Some(next) = answer.header("location")
         {
-            at = at
+            at = answer
+                .url
                 .join(&next)
                 .map_err(|_| refused("The page sent on to a bad address."))?;
             continue;
         }
-        if !(200..300).contains(&status) {
-            return Err(refused(&format!("The page answered with {status}.")));
-        }
-        let kind = header("content-type").unwrap_or_default();
-        if !kind.starts_with("text/") && !kind.contains("xhtml") {
-            return Err(refused("That address is not a web page with text."));
-        }
-        let mut bytes = Vec::new();
-        response
-            .body_mut()
-            .as_reader()
-            .take(MAX_PAGE)
-            .read_to_end(&mut bytes)
-            .map_err(|_| refused("The page stopped answering."))?;
-        return Ok(Page {
-            url: at.to_string(),
-            html: String::from_utf8_lossy(&bytes).into_owned(),
-        });
+        return Ok(answer);
     }
     Err(refused("The page kept sending on to other addresses."))
+}
+
+fn fetch(url: &str) -> Result<Page, CommandError> {
+    let mut answer = ask(url, Duration::from_secs(20))?;
+    let status = answer.status();
+    if !(200..300).contains(&status) {
+        return Err(refused(&format!("The page answered with {status}.")));
+    }
+    let kind = answer.header("content-type").unwrap_or_default();
+    if !kind.starts_with("text/") && !kind.contains("xhtml") {
+        return Err(refused("That address is not a web page with text."));
+    }
+    let html = answer
+        .text(MAX_PAGE)
+        .map_err(|_| refused("The page stopped answering."))?;
+    Ok(Page {
+        url: answer.url.to_string(),
+        html,
+    })
 }
 
 /// Reads one public web page as HTML, without cookies or scripts.

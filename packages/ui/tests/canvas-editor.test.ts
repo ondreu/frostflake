@@ -71,7 +71,7 @@ test("centres align too, and the closest line wins", () => {
 test("without a line in reach the card snaps to the grid; with Alt nothing snaps", () => {
   assert.deepEqual(snapMove({ x: 33, y: 47, width: 10, height: 10 }, [], options).box, { x: 40, y: 40, width: 10, height: 10 });
   const off = snapMove({ x: 33, y: 47, width: 10, height: 10 }, [{ x: 30, y: 0, width: 10, height: 10 }], { ...options, enabled: false });
-  assert.deepEqual(off, { box: { x: 33, y: 47, width: 10, height: 10 }, guides: [] });
+  assert.deepEqual(off, { box: { x: 33, y: 47, width: 10, height: 10 }, guides: [], gaps: [] });
 });
 
 test("a resize snaps the moving edge and keeps the opposite one", () => {

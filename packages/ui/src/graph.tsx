@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, type GraphData, type NoteHost, type SimilarPair } from "./host";
-import { filterGraph, folderOf, type FilterState } from "./graph-filters";
+import { filterGraph, folderOf, withoutNodes, type FilterState } from "./graph-filters";
+import { useTemplates } from "./templates";
 import type { Simulation } from "./graph-force";
 import type { FarSimulation } from "./graph-far";
 import {
@@ -140,7 +141,13 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
   const filters = useMemo<FilterState>(() => ({
     tags: tagFilter, folders: folderFilter, orphans: !look.lonely, attachments: !look.attachments, ghosts: look.ghosts,
   }), [tagFilter, folderFilter, look.lonely, look.attachments, look.ghosts]);
-  const graph = useMemo(() => loaded ? filterGraph(loaded, filters) : null, [loaded, filters]);
+  const templates = useTemplates(host);
+  const graph = useMemo(() => {
+    if (!loaded) return null;
+    // A template is a form for notes, not one of them; its own neighbourhood still shows it.
+    const forms = new Set((templates?.templates ?? []).map(({ path }) => path).filter((path) => path !== centre));
+    return filterGraph(forms.size ? withoutNodes(loaded, forms) : loaded, filters);
+  }, [loaded, filters, templates, centre]);
   const tags = useMemo(() => [...new Set(loaded?.nodes.flatMap((node) => node.tags) ?? [])].sort(), [loaded]);
   const folders = useMemo(() =>
     [...new Set(loaded?.nodes.map((node) => folderOf(node.id)).filter(Boolean) ?? [])].sort(), [loaded]);
@@ -378,8 +385,9 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
     <output>{look[key]} %</output>
   </label>;
   const check = (key: "ghosts" | "links" | "similar" | "unlinked" | "lonely" | "attachments" | "arrows", label: string, disabled = false) =>
-    <label className="check"><input type="checkbox" checked={look[key] && !disabled} disabled={disabled}
-      onChange={(event) => { change({ [key]: event.currentTarget.checked }); setHover(null); tappedRef.current = null; }} />{label}</label>;
+    <label className="check"><input type="checkbox" checked={look[key] && !disabled && (key !== "unlinked" || look.similar)} disabled={disabled}
+      onChange={(event) => { const on = event.currentTarget.checked;
+        change({ [key]: on, ...(key === "unlinked" && on ? { similar: true } : {}) }); setHover(null); tappedRef.current = null; }} />{label}</label>;
   function choice<T extends string>(label: string, value: T, options: [T, string][], pick: (value: T) => void) {
     return <div className="graph-choice"><span>{label}</span><div className="seg" role="group" aria-label={label}>
       {options.map(([id, name]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => pick(id)}>{name}</button>)}
@@ -584,7 +592,7 @@ export function GraphView({ host, current, beside = null, refresh, onOpen, onSum
           {check("links", t("graph.links", "Links between notes"))}
           {check("similar", host.similarPairs ? t("graph.similar", "Similar notes")
             : t("graph.similarUnavailable", "Similar notes unavailable on this host"), !host.similarPairs)}
-          {check("unlinked", t("graph.unlinked", "Only similar but not linked"), !host.similarPairs || !look.similar)}
+          {check("unlinked", t("graph.unlinked", "Only similar but not linked"), !host.similarPairs)}
           {check("ghosts", t("graph.ghosts", "Notes not created yet"))}
           {check("lonely", t("graph.lonely", "Notes without links"))}
           {check("attachments", t("graph.attachments", "Attachments"))}

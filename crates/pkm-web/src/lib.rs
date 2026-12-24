@@ -351,6 +351,7 @@ pub fn canvas_edit(source: &[u8], request: &[u8]) -> (i32, String) {
                     width: edit.width,
                     height: edit.height,
                     text: edit.text,
+                    text_size: None,
                     color: None,
                 },
             ),

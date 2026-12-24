@@ -24,6 +24,7 @@ mod search_model;
 mod secret_store;
 mod sync_setup;
 mod vaults;
+mod web_page;
 
 use std::{
     env, io,
@@ -4259,6 +4260,7 @@ fn plan_canvas_edit(
         width,
         height,
         text,
+        text_size: None,
         color: None,
     };
     pkm_core::canvas::card_edit_json(&source, &id, &edit)
@@ -5248,6 +5250,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         ai::add_local_agent,
         ai::remove_local_agent,
         ai::fetch_page,
+        web_page::page_card,
+        web_page::video_frame,
         hearth_artifact_read,
         hearth_artifact_write,
         hearth_export_to_vault,

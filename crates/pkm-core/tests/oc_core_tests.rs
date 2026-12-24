@@ -450,6 +450,7 @@ fn node_spec(kind: NodeType) -> NodeSpec {
         width: 100.0,
         height: 50.0,
         text: Some("hello".into()),
+        text_size: None,
         file: None,
         subpath: None,
         url: None,
@@ -464,7 +465,8 @@ fn node_spec_into_node_validates_fields_per_type() {
     assert_eq!(
         node.kind,
         pkm_core::canvas::NodeKind::Text {
-            text: "hello".into()
+            text: "hello".into(),
+            size: None,
         }
     );
     assert_eq!(node.color.as_deref(), Some("1"));
@@ -539,6 +541,7 @@ fn change_request_into_ops_maps_every_change_kind() {
         width: None,
         height: None,
         text: None,
+        text_size: None,
         color: Some(None),
     };
     match edit.into_op().unwrap() {

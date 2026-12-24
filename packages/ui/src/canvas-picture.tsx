@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { bounds, canvasColor, edgeGeometry, groupsInOrder, parseCanvas, type Canvas, type CanvasNode } from "./canvas";
+import { canvasColor, edgeGeometry, groupsInOrder, parseCanvas, pictureBounds, type Canvas, type CanvasNode } from "./canvas";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -37,15 +37,17 @@ function useCanvas(host: NoteHost, path: string, refresh?: number) {
   return canvas;
 }
 
+/** Room around a picture for the lines and shadows at its edge. */
+const EDGE = 8;
+
 function Drawing({ canvas, own = false }: { canvas: Canvas; own?: boolean }) {
   const uid = useId().replace(/[^\w-]/g, "");
-  const box = bounds(canvas.nodes);
+  const box = pictureBounds(canvas);
   if (!box) return null;
   const byId = new Map(canvas.nodes.map((node) => [node.id, node]));
   const paint = (color?: string) => { const found = canvasColor(color); return found ? { "--card": found } as CSSProperties : undefined; };
-  // A group's name stands above it.
-  const [width, height] = [box.width + 48, box.height + 80];
-  return <svg className="canvas-mini" viewBox={`${box.x - 24} ${box.y - 48} ${width} ${height}`} aria-hidden="true" style={own ? { maxWidth: width } : undefined}>
+  const [width, height] = [box.width + 2 * EDGE, box.height + 2 * EDGE];
+  return <svg className="canvas-mini" viewBox={`${box.x - EDGE} ${box.y - EDGE} ${width} ${height}`} aria-hidden="true" style={own ? { maxWidth: width } : undefined}>
     <defs><marker id={`mini-${uid}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" /></marker></defs>
     {groupsInOrder(canvas.nodes).map((node) => <g key={node.id} className={node.color ? "group colored" : "group"} style={paint(node.color)}>
       <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={10} />
@@ -61,7 +63,7 @@ function Drawing({ canvas, own = false }: { canvas: Canvas; own?: boolean }) {
     })}
     {canvas.nodes.filter((node) => node.type !== "group").map((node) => <g key={node.id} className={node.color ? `${node.type} colored` : node.type} style={paint(node.color)}>
       <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={10} />
-      <foreignObject x={node.x} y={node.y} width={node.width} height={node.height}><div className="canvas-mini-words"><Words node={node} /></div></foreignObject>
+      <foreignObject x={node.x} y={node.y} width={node.width} height={node.height}><div className={node.type === "text" && node.textSize === "large" ? "canvas-mini-words large" : "canvas-mini-words"}><Words node={node} /></div></foreignObject>
     </g>)}
   </svg>;
 }
@@ -70,6 +72,7 @@ function Drawing({ canvas, own = false }: { canvas: Canvas; own?: boolean }) {
 export function CanvasPicture({ host, path, refresh }: { host: NoteHost; path: string; refresh?: number }) {
   const canvas = useCanvas(host, path, refresh);
   if (canvas === "missing") return <p className="canvas-missing">{path}</p>;
+  if (canvas && !canvas.nodes.length) return <p className="canvas-missing">{t("canvas.empty", "Empty canvas")}</p>;
   return canvas && <Drawing canvas={canvas} />;
 }
 
@@ -87,9 +90,8 @@ export default function CanvasEmbed({ host, path, label, width, onOpen }: {
   const onKey = (event: KeyboardEvent<HTMLSpanElement>) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(); }
   };
-  return <span className="canvas-embed" role="button" tabIndex={0} data-canvas-embed={path} style={width ? { width } : undefined}
+  return <span className="canvas-shown" role="button" tabIndex={0} data-canvas-embed={path} style={width ? { width } : undefined}
     aria-label={t("canvas.openNamed", "Open canvas {name}", { name: nameOf(path) })} onClick={onOpen} onKeyDown={onKey}>
-    {canvas.nodes.length ? <Drawing canvas={canvas} own /> : <span className="canvas-embed-empty"><Icon name="canvas" /> {t("canvas.empty", "Empty canvas")}</span>}
-    <span className="canvas-embed-open" aria-hidden="true"><Icon name="canvas" /> {t("common.open", "Open")}</span>
+    {canvas.nodes.length ? <Drawing canvas={canvas} own /> : <span className="canvas-shown-empty"><Icon name="canvas" /> {t("canvas.empty", "Empty canvas")}</span>}
   </span>;
 }

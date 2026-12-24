@@ -37,7 +37,8 @@ and "Canvas" before the user relies on it.
   image to YouTube or X becomes an embed; any other remote image is an `<img>`
   with `referrerpolicy="no-referrer"` and `loading="lazy"` when the setting is
   on, and alt text plus a link when it is off.
-- Canvas (`canvas-view.tsx`): a link card renders `WebEmbed` sized to the card.
+- Canvas (`canvas-link.tsx`): a link card is a page card or a `WebEmbed` sized
+  to the card; see "Sites that refuse framing".
 - Hosts: `NoteHost.openUrl(url)` opens an http(s) address outside the app:
   desktop and Android through the `open_url` command (Rust re-checks the
   scheme, then the opener plugin opens the system browser); the web opens a
@@ -50,6 +51,17 @@ and "Canvas" before the user relies on it.
   allow="fullscreen; autoplay; encrypted-media" allowfullscreen
   referrerpolicy="no-referrer" loading="lazy" title=…>
 ```
+
+- **YouTube gets `referrerpolicy="strict-origin"`** (December 24, 2026): without
+  a referrer its player answers "Error 153". It sees the app's address
+  (`https://app.example/`), never a note's name. No other site gets one.
+- **YouTube in the desktop app.** On Linux and macOS the window's address is
+  `tauri://localhost`, which is no referrer. There `video_frame`
+  (`web_page.rs`) serves one small page on 127.0.0.1 that holds the player, and
+  the frame loads that. The server starts with the first video, answers only
+  `/youtube/<id>`, checks the id and the Host header, and sends a CSP that
+  allows nothing but the YouTube frame. Windows and Android have an http
+  address and use the player directly.
 
 - `allow-scripts allow-same-origin`: most embeddable pages (YouTube, X, maps)
   need scripts and their own cookies or storage. Together the two let a
@@ -81,8 +93,26 @@ A page that sends `X-Frame-Options` or `frame-ancestors` shows an empty or
 error frame, and a cross-origin page cannot tell the app which (the `load`
 event fires either way). So every embed has a bar with the title (or host)
 and "Open in browser". **Decision: no load-timeout heuristic.** A timeout
-would misreport slow pages and still miss refused ones. Alternative: a
-server-side probe of the headers, which would leak the read to our server.
+would misreport slow pages and still miss refused ones.
+
+On a canvas a link is therefore a card, not a frame (user, December 24, 2026:
+"never a blank card"):
+
+- YouTube, X and addresses made for embedding (`player.`, `embed.`, `/embed/`)
+  are frames at once.
+- Desktop and Android ask the page itself (`page_card` in `web_page.rs`): its
+  headers say whether it may be framed, its head gives title, sentence and
+  picture. It uses the same guard as `fetch_page`: public addresses only, no
+  cookies, a size and a time limit. A page that may be framed is; the rest are
+  cards.
+- The browser lets no page read another site, so the web app shows the address
+  and "Show the page here". The answer is remembered for the site
+  (`framedSites` in the settings) and "Show as a card" takes it back.
+  Well-known sites that refuse (`REFUSERS` in `web-embed-url.ts`) get no such
+  button. Alternative: a probe on our server, which would tell it what is read.
+- With remote content off the card asks no site for anything and offers "Load":
+  this one page, once, not remembered.
+- An `<iframe>` written into a note stays a frame: it was asked for.
 
 ### Remote content setting
 
@@ -182,6 +212,7 @@ See [verification.md](verification.md) and the dated entry in `plan.md`.
 ## Not verified
 
 - Obsidian Help was not reachable; the Obsidian column above is from memory.
-- Real YouTube and X pages were not loaded (no network in the checks; the
-  checks assert the frame URL only).
+- Real X pages were not loaded (no network in the checks; the checks assert
+  the frame URL only). A real YouTube video played on December 24, 2026 from an
+  http address, from `http://tauri.localhost` and from the page on 127.0.0.1.
 - Popups from a framed page on desktop (WebKitGTK) and Android.

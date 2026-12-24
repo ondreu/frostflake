@@ -393,7 +393,7 @@ proptest! {
     fn canvas_plans_never_panic(source in unicode_text()) {
         let _ = edit_card(&source, "n1", &CardEdit { text: Some("x".into()), ..Default::default() });
         let _ = plan_changes(&source, &[CanvasOp::Add { node: NewNode {
-            id: "z".into(), kind: NodeKind::Text { text: "t".into() },
+            id: "z".into(), kind: NodeKind::Text { text: "t".into(), size: None },
             x: 0.0, y: 0.0, width: 10.0, height: 10.0, color: None } }]);
     }
 }

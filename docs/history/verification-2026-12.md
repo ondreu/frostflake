@@ -2656,3 +2656,43 @@ the desk 1.2 s and on the phone 2.2 s, both by relay; VPN without a relay and a
 sleeping desk "not found" with the reasons (the search is cut to 8 s there, 30 s in the app); a desk that falls asleep
 while confirming after 10.8 s; expired and wrong codes named at once. The relay
 there is a local one; no test uses the project's relay.
+## Canvas cards (`claude/kind-rubin-ri70ds`, December 24, 2026)
+
+Session container; `scripts/run_heavy.sh` needs a systemd user session, which it
+lacks, so heavy jobs ran directly with the same limits.
+
+- **Checks.** `web_canvas_cards_probe.mjs` (new, in `rest3`) passes on this
+  branch. On the build of `56d8f64` the check of each reported bug fails: the
+  sticking card, blank web cards, YouTube without a referrer, the paste of the
+  middle button, the empty table (40×11 px where its editor showed 224×59), the
+  cut arrows and the board off whole pixels. `web_canvas_probe.mjs`, `web_canvas_live_probe.mjs`,
+  `web_boards_probe.mjs`, `web_embeds_look_probe.mjs`, `web_annotate_probe.mjs`,
+  `web_cells_probe.mjs` and `desktop_embeds.mjs` pass. Two checks of
+  `web_canvas_live_probe.mjs` (a property changed elsewhere) fail when three
+  probes share the machine, on `56d8f64` too; alone they pass.
+- **Frames with 200 cards and 199 connections**, 1440×900, Chromium without a
+  graphics card. Late means over 20 ms; work is the main thread per frame.
+
+  | Movement | Late, before | Late, after | Work, before | Work, after |
+  | --- | ---: | ---: | ---: | ---: |
+  | Pan, all in view | 4 | 4 | 10.9 ms | 3.7 ms |
+  | Wheel, all in view | 1 | 1 | 5.5 ms | 3.3 ms |
+  | Drag, all in view | 58 | 1 | 17.4 ms | 6.8 ms |
+  | Pan at 100% | 1 | 1 | 5.9 ms | 3.5 ms |
+  | Wheel at 100% | 0 | 0 | 4.3 ms | 2.9 ms |
+  | Drag at 100% | 4 | 0 | 9.2 ms | 5.0 ms |
+  | Pan, all in view, CPU 4× slower | 93 | 10 | 34.5 ms | 15.3 ms |
+  | Wheel, all in view, CPU 4× slower | 30 | 15 | 11.7 ms | 9.5 ms |
+  | Drag, all in view, CPU 4× slower | 185 | 92 | 43.6 ms | 21.1 ms |
+  | Pan at 100%, CPU 4× slower | 23 | 4 | 19.2 ms | 11.4 ms |
+  | Wheel at 100%, CPU 4× slower | 31 | 8 | 12.1 ms | 7.7 ms |
+  | Drag at 100%, CPU 4× slower | 83 | 2 | 24.9 ms | 11.1 ms |
+
+- **Blur.** The board rested between pixels, so every edge was drawn over two.
+  On whole pixels the same crop has 2–12% more contrast at five zooms. No blur
+  could be seen in WebKitGTK here, before or after, with software drawing.
+- **YouTube.** Without a referrer the player says "Error 153". It played from an
+  http address, from `http://tauri.localhost` and from the page on 127.0.0.1.
+- **Not verified.** A real Android phone; WebKitGTK with a real graphics card;
+  `page_card` against real sites from the desktop app (the container lets the
+  app reach none), only its rules in unit tests.

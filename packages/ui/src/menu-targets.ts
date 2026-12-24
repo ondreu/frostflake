@@ -36,6 +36,8 @@ export type TabRef = { id: string; path: string };
 export type AppMenu = {
   /** An empty place of the app. */
   empty: () => PopItem[];
+  /** Opens the settings of an object type. */
+  typeSettings?: (type: string) => void;
   /** Only there when a second page fits beside the first. */
   openBeside?: (path: string) => void;
   openLinkBeside?: (target: string) => void;

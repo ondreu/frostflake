@@ -37,6 +37,7 @@ const same = (got, wanted, message) => { assert.deepEqual(got, wanted, message);
 const today = new Date().toLocaleDateString("en-CA");
 const CALL = "---\ntags: [inbox, pump]\ncreated: 2026-12-20\n---\n\nCall Ada about the pump\nShe asked for the serial number\nand two photos of the plate.\n";
 
+const DAILY = { format: "YYYY-MM-DD", rule: { match: "all", conditions: [{ folder: "Journal" }, { tag: "daily" }] } };
 async function run({ name, width, height, dark = false, objects = false }) {
   if (values.only && !name.includes(values.only)) return;
   const phone = width < 600;
@@ -97,9 +98,20 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await start();
     const before = await all();
 
+    // What belongs to the Inbox and what a daily note is are set in folder vaults only; an object
+    // notebook that came with such rules still follows them.
+    if (objects) {
+      await put({ ".frostflake/rules.json": JSON.stringify({ version: 1, inbox: {
+        rule: { match: "any", conditions: [{ property: "inbox" }, { tag: "inbox" }], new: 1 }, done: { to: "stay", set: { property: "processed", value: "true" } } } }) });
+      await start();
+    }
     // The rule: a tag or the property, tried before it is saved.
     let box = await settings("Inbox");
     const card = box.locator(".set-card", { hasText: "What belongs to the Inbox" });
+    if (objects) {
+      await box.locator(".set-card", { hasText: "When a capture is done" }).waitFor();
+      same(await card.count(), 0, `${name}: no rule for the Inbox in an object notebook`);
+    } else {
     await card.locator(".rule-row").first().waitFor();
     await until("the standard count", async () => {
       const words = await card.locator(".rule-count p").innerText().catch(() => "");
@@ -107,12 +119,6 @@ async function run({ name, width, height, dark = false, objects = false }) {
       return /match/.test(words);
     });
     ok((await card.locator(".rule-count p").innerText()).startsWith("1 note matches"), `${name}: the standard rule finds what it always did: ${await card.locator(".rule-count p").innerText()}`);
-    same(/inbox property count too/.test(await card.innerText()), objects, `${name}: an object notebook says that its standard rule is wider`);
-    if (objects) {
-      await card.getByRole("combobox", { name: "Condition 1" }).selectOption("property");
-      await card.getByRole("textbox", { name: "Property" }).first().fill("inbox");
-      await card.getByRole("button", { name: "Remove condition 2" }).click();
-    }
     await card.getByRole("button", { name: "Add a condition" }).click();
     await card.getByRole("textbox", { name: "Tag" }).fill("#inbox");
     await card.getByRole("button", { name: "Any of these" }).click();
@@ -127,6 +133,7 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await card.locator("[data-rule-save]").click();
     await until("the saved rule", async () => (await read(".frostflake/rules.json"))?.includes('"tag"'));
     { const { ".frostflake/rules.json": _, ...rest } = await all(); same(rest, before, `${name}: saving a rule changes no note`); }
+    }
 
     // When a capture is done: two things at once, and never nothing.
     const done = box.locator(".set-card", { hasText: "When a capture is done" });
@@ -268,6 +275,13 @@ async function run({ name, width, height, dark = false, objects = false }) {
     // What is a daily note: a folder and a tag.
     box = await settings("Daily notes");
     const daily = box.locator(".set-card", { hasText: "What is a daily note" });
+    if (objects) {
+      await box.locator(".set-card").first().waitFor();
+      same(await daily.count(), 0, `${name}: no rule for daily notes in an object notebook`);
+      await put({ ".frostflake/rules.json": JSON.stringify({ ...JSON.parse(await read(".frostflake/rules.json")), daily: DAILY }) });
+      await start();
+      box = await settings("Tasks");
+    } else {
     await daily.getByRole("combobox", { name: "Folder" }).fill("Journal");
     await daily.getByRole("button", { name: "Add a condition" }).click();
     await daily.getByRole("textbox", { name: "Tag" }).fill("#daily");
@@ -277,10 +291,14 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await shot("settings-daily");
     await daily.locator("[data-rule-save]").click();
     await until("the daily rule", async () => JSON.parse(await read(".frostflake/rules.json")).daily);
+    same(JSON.parse(await read(".frostflake/rules.json")).daily, DAILY, `${name}: the daily rule is saved`);
+    }
 
     // Which checkboxes are tasks.
-    if (phone) await box.getByRole("button", { name: /Back to settings/ }).click();
-    await box.locator(".set-group button", { hasText: /^Tasks/ }).first().click();
+    if (!objects) {
+      if (phone) await box.getByRole("button", { name: /Back to settings/ }).click();
+      await box.locator(".set-group button", { hasText: /^Tasks/ }).first().click();
+    }
     const tasks = box.locator(".set-card", { hasText: "What is a task" });
     await tasks.getByRole("textbox", { name: "Task tag" }).fill("todo");
     await until("the tasks", async () => /^\d+ tasks?/.test(await tasks.locator(".rule-count p").innerText()) && !/#task/.test(await tasks.getByRole("textbox").inputValue()));

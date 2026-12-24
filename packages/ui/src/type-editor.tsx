@@ -419,7 +419,7 @@ function RemoveType({ host, type, total, onClose, onRemoved }: { host: NoteHost;
   const change: SchemaChange = { action: "remove_type" };
   const templates = 1 + (type.templates?.length ?? 0);
   return <Popover label={title} title={title} sheet={mobile} onClose={onClose}><div className="bv-form">
-    <p>{total ? t("objects.removeTypeKeeps", "{count} stay, with everything written in them. You find them in the list {plural} under Tables and files.", { count: countOf(total, type), plural: typePlural(type) })
+    <p>{total ? t("objects.removeTypeKeeps", "{count} stay, with everything written in them. You find them in the list {plural}.", { count: countOf(total, type), plural: typePlural(type) })
       : t("objects.removeTypeEmpty", "You have no {types}, so nothing you wrote is touched.", { types: pluralWord(type) })}</p>
     <p className="bv-faint">{templates > 1 ? t("objects.removeTypeTemplates", "Its {count} templates go with it. You can undo it right after.", { count: templates }) : t("objects.removeTypeTemplate", "Its template goes with it. You can undo it right after.")}</p>
     {problem && <p className="bv-problem" role="alert">{problem}</p>}
@@ -507,10 +507,13 @@ export function NewType({ host, types, onClose, onCreated }: { host: NoteHost; t
 }
 
 /** Settings → Objects of an object notebook: every type, and the same panel for the one picked. */
-export function TypeSettings({ host, types, canWrite, refresh, onChanged, onMoved, onOpen }: {
+export function TypeSettings({ host, types, canWrite, refresh, onChanged, onMoved, onOpen, open }: {
+  /** The type to show at once. */
+  open?: { name: string } | null;
   host: NoteHost; types: readonly ObjectType[]; canWrite: boolean; refresh: number; onChanged: () => void; onMoved?: (moves: Moves) => void; onOpen: (path: string) => void;
 }) {
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(open?.name ?? null);
+  useEffect(() => { if (open) setPicked(open.name); }, [open]);
   const [dating, setDating] = useState(false);
   const datable = types.filter((item) => item.name !== "File" && item.name !== "Inbox item");
   const [adding, setAdding] = useState(false);

@@ -306,8 +306,13 @@ try {
   assert.ok(appStorage.settings, "the app's own localStorage holds its settings");
   assert.equal(await page.evaluate(() => window.hacked), undefined, "the app page was not touched");
 
-  // Canvas: a link card shows its page in an inert frame, with an "Open in browser" button.
+  // Canvas: a link card asks its site for nothing until "Show the page here"; then the page is in
+  // an inert frame, with an "Open in browser" button.
   await openFromExplorer(page, "Board.canvas");
+  const pageCard = page.locator(".canvas-page");
+  await pageCard.waitFor();
+  assert.equal(remote.counts["/page.html"] ?? 0, 0, "the card asked its site for nothing");
+  await pageCard.getByRole("button", { name: "Show the page here" }).click();
   await page.locator(".canvas-web").waitFor();
   const cardFrame = page.locator(`.canvas-web iframe.web-embed-frame.inert[src="${remote.origin}/page.html"]`);
   await waitUntil(async () => (await cardFrame.count()) === 1, "the link card's inert frame");
@@ -356,14 +361,14 @@ try {
   assert.deepEqual(remote.counts, {}, "the note requested nothing from the synthetic server");
 
   await openFromExplorer(offPage, "Board.canvas");
-  await offPage.locator(".canvas-web .web-embed-off").waitFor();
-  assert.equal(await offPage.locator(".canvas-web iframe").count(), 0, "no frame on the canvas");
+  await offPage.locator(".canvas-page").waitFor();
+  assert.equal(await offPage.locator(".canvas-node iframe").count(), 0, "no frame on the canvas");
   await offPage.waitForTimeout(1000);
   assert.deepEqual(remote.counts, {}, "nothing was requested from the synthetic server while off");
   assert.equal(stats.youtube, 0, "nothing was requested from YouTube while off");
 
   // Load on the card: only its page is requested.
-  await offPage.locator(".canvas-web .web-embed-off").getByRole("button", { name: "Load", exact: true }).click();
+  await offPage.locator(".canvas-page").getByRole("button", { name: "Load", exact: true }).click();
   await waitForRequest(remote.counts, "/page.html");
   await offPage.locator(`.canvas-web iframe.web-embed-frame[src="${remote.origin}/page.html"]`).waitFor();
   assert.deepEqual(Object.keys(remote.counts), ["/page.html"], "click-to-load requested only the clicked page");

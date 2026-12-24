@@ -73,6 +73,8 @@ export type Settings = {
   canvasWheel: "scroll" | "zoom";
   /** Load images and web embeds from the internet when a note or canvas is shown. */
   loadRemote: boolean;
+  /** Sites (host names) whose pages stand in a frame on canvas cards, because the user asked for it. */
+  framedSites: string[];
   /** Show the Inbox view and its sidebar row. */
   inboxEnabled: boolean;
   /** What processing a capture does: flag it, replace its source, or move it. */
@@ -107,6 +109,7 @@ export const DEFAULT_SETTINGS: Settings = {
   noteFont: "sans", lineSpacing: "normal", blockSpacing: "normal", caretBlink: "soft", caretMotion: "smooth", spellcheck: true, reduceMotion: false,
   canvasWheel: "scroll",
   loadRemote: true,
+  framedSites: [],
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
   inboxFolder: DEFAULT_INBOX_SETTINGS.folder,
@@ -481,13 +484,15 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
   useEffect(() => { body.current?.scrollTo(0, 0); }, [section]);
   useFoundRow(body, found);
 
+  const notebook = useNotebook();
   // The catalog puts each page in its group; the order here does not matter.
   const pages: Page[] = [
     { id: "appearance", name: t("settings.appearance", "Appearance"), icon: "palette" },
     { id: "workspace", name: t("settings.workspace", "Workspace"), icon: "panel" },
     { id: "editor", name: t("settings.editor", "Editor"), icon: "type" },
     { id: "inbox", name: t("settings.inbox", "Inbox"), icon: "inbox" },
-    { id: "files", name: t("settings.files", "Files"), icon: "file" },
+    // An object notebook has its own places for files.
+    ...(notebook === "objects" ? [] : [{ id: "files", name: t("settings.files", "Files"), icon: "file" as const }]),
     // The Inbox has a page without a vault too; the vault adds its rules to it.
     ...extra.filter((item) => pageFor(item.id) === item.id && item.id !== "inbox"),
     { id: "ai", name: t("ai.title", "AI"), icon: "chat" },

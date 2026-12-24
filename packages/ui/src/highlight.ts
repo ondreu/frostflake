@@ -20,6 +20,7 @@ const CANONICAL = new Set([
   "css",
   "xml",
   "sql",
+  "go", "java", "c", "cpp", "csharp", "ruby", "php", "swift", "kotlin", "yaml", "markdown", "diff", "ini", "lua", "makefile", "perl", "r", "scss", "less", "graphql", "objectivec", "vbnet",
 ]);
 
 const ALIASES: Record<string, string> = {
@@ -41,6 +42,13 @@ const ALIASES: Record<string, string> = {
   html: "xml",
   xml: "xml",
   sql: "sql",
+  go: "go", golang: "go", java: "java", c: "c", h: "c", cpp: "cpp", "c++": "cpp", cc: "cpp", hpp: "cpp",
+  csharp: "csharp", "c#": "csharp", cs: "csharp", ruby: "ruby", rb: "ruby", php: "php", swift: "swift",
+  kotlin: "kotlin", kt: "kotlin", yaml: "yaml", yml: "yaml", markdown: "markdown", md: "markdown",
+  diff: "diff", patch: "diff", ini: "ini", toml: "ini", lua: "lua", makefile: "makefile", make: "makefile",
+  perl: "perl", pl: "perl", r: "r", scss: "scss", less: "less", graphql: "graphql", gql: "graphql",
+  objectivec: "objectivec", objc: "objectivec", vbnet: "vbnet", vb: "vbnet",
+  mjs: "javascript", cjs: "javascript", zsh: "bash", svg: "xml",
 };
 
 function normalizeLang(lang: string): string | null {
