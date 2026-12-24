@@ -150,7 +150,7 @@ export function DeepSearch({ host, open, initialQuery = "", active = true, recen
           <ul>{hits.map((hit) => {
             const place = typeOf ? typeOf(hit.path) : folderOf(hit.path);
             return <li key={hit.path}>
-              <button type="button" className="deep-hit" title={hit.path} onClick={() => open(hit.path, hitPlace(hit))}>
+              <button type="button" className="deep-hit" data-note-path={hit.path} title={hit.path} onClick={() => open(hit.path, hitPlace(hit))}>
                 <FoundNote hit={hit} query={query} where={[place, !typeOf && hit.note_type, hit.updated].filter(Boolean).join(" · ")} />
               </button>
             </li>;

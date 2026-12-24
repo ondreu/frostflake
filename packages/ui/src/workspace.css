@@ -1729,6 +1729,23 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .ai-mcp-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .ai-mcp pre { margin: 0; padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
+/* A part of the sidebar folds to its heading. */
+.side-scroll .side-section > .cap, .side-pinned .side-section > .cap { margin: 0; padding: 0 var(--row-pad); }
+.explorer .side-section + .side-section { margin-top: var(--space-3); }
+.side-section-head { border-radius: var(--radius-control); }
+.side-section-head { width: 100%; height: auto; min-height: var(--row-height); display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: start; }
+.side-section-head:hover { background: none; color: var(--color-text); filter: none; }
+.side-section-head .icon { width: 14px; height: 14px; margin-inline-end: var(--space-3); opacity: 0; transition: transform var(--motion-fast) var(--ease-ui), opacity var(--motion-fast) var(--ease-ui); }
+.side-section-head[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.side-section-head[aria-expanded="false"] .icon, .side-section-head:hover .icon, .side-section-head:focus-visible .icon { opacity: 1; }
+.phone-shell .side-section-head { min-height: 44px; }
+.phone-shell .side-section-head .icon { opacity: 1; }
+/* A tab held over the side panel. */
+.right-col[data-tab-over] > .ctx, .right-col.right-collapsed[data-tab-over] { outline: 2px solid var(--color-accent-ink); outline-offset: -2px; border-radius: var(--radius-panel); }
+/* The card the pointer carries, and the place it was taken from. */
+.drag-picture { position: fixed; inset: 0 auto auto -9999px; z-index: -1; box-sizing: border-box; overflow: visible !important; margin: 0; background: var(--color-surface); box-shadow: var(--elevation-dialog); pointer-events: none; }
+[data-carried] { opacity: .4; }
+
 /* A theme brings its own hues; these are Glacier's.
    The types of objects and the graph's groups share them. They keep 3:1 against
    the page in both themes; the legend and

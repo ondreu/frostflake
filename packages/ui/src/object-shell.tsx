@@ -3,6 +3,7 @@ import { useEffect, useState, type DragEvent } from "react";
 import "./object-shell.css";
 import { errorMessage, type NoteHost, type ObjectType } from "./host";
 import { t } from "./i18n";
+import { SideSection } from "./side-section";
 import { Icon, iconFor } from "./icons";
 import { NewBaseDialog } from "./base-new";
 import { useIsMobile } from "./mobile";
@@ -149,7 +150,7 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
       }}
       onDragLeave={() => setDropping(false)}
       onDrop={(event) => void drop(event)}>
-        <h2 className="cap object-kind-head">{t("objects.title", "Objects")}</h2>
+      <SideSection id="objects" title={t("objects.title", "Objects")}>
         {list(filled)}
         {onNewType && canWrite && <button type="button" className="row object-new-type" data-new-type onClick={onNewType}><Icon name="plus" /><span>{t("objects.newTypeTitle", "New type")}</span></button>}
         {fold("empty", t("objects.empty", "Empty · {count}", { count: empty.length }), empty)}
@@ -163,6 +164,7 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
       {(problem || error) && <p className="tree-note" role="alert">{problem || error}</p>}
       {canWrite && host.importAttachment && <p className="tree-note object-drop-hint">
         {t("objects.dropHint", "Drop a file here to add it as a File.")}</p>}
+      </SideSection>
     </nav>
   );
 }

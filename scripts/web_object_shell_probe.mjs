@@ -160,7 +160,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
     const nav = await showObjects(page, phone);
     assert.equal(await page.getByRole("group", { name: "Explorer mode" }).count(), 0, `${label}: no Explorer mode switch`);
     assert.equal(await page.locator('nav[aria-label="Files"]').count(), 0, `${label}: no file tree`);
-    assert.equal(await page.locator('nav[aria-label="Tags"]').count(), 0, `${label}: no tag tree`);
+    await page.locator('[data-side-section="tags"] .tag-tree').waitFor();
     const rows = await nav.locator("[data-object-row]").evaluateAll((items) => items.map((item) => item.dataset.objectRow));
     for (const row of ["type:Note", "type:Task", "type:Person", "type:Book", "views", "files"]) {
       assert.ok(rows.includes(row), `${label}: Objects lists ${row} (${rows.join(", ")})`);

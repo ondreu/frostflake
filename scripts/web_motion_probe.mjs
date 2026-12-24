@@ -97,7 +97,9 @@ for (const still of [false, true]) {
   await page.locator('.workspace-tab[data-tab-path="Yak.md"]').waitFor();
   await page.waitForTimeout(700);
   await track(page, say("the New tab button when a second tab opens"), "box", ".workspace-new-tab",
-    () => row("Zebra.md").click({ modifiers: ["Control"] }), { still });
+    () => page.getByRole("button", { name: "New tab", exact: true }).click(), { still });
+  await row("Zebra.md").click();
+  await page.waitForTimeout(500);
   await track(page, say("the file list when a note is pinned"), "box", '[data-explorer-note="Zebra.md"]',
     () => page.getByRole("button", { name: "Pin note", exact: true }).first().click(), { still });
   await row("Board.canvas").click();

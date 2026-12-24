@@ -164,11 +164,19 @@ type SettingsContext = {
   /** Opens settings, at a section when given. */
   open: (section?: string) => void;
   close: () => void;
+  /** The section on screen. */
   shown: string | null;
+  /** The section its tab holds: also while another tab is in front. */
+  held: string | null;
+  /** Counts each time a section was asked for, so that it opens also when Settings are at another one by now. */
+  visit: number;
+  /** Goes to another tab and back; Settings stay as they are. Without tabs, leaving closes them. */
+  leave: () => void;
+  back: () => void;
 };
 
 const Context = createContext<SettingsContext>({
-  settings: DEFAULT_SETTINGS, shown: null, update: () => {}, lineMode: "readable", setLineMode: () => {}, open: () => {}, close: () => {},
+  settings: DEFAULT_SETTINGS, shown: null, held: null, visit: 0, update: () => {}, lineMode: "readable", setLineMode: () => {}, open: () => {}, close: () => {}, leave: () => {}, back: () => {},
 });
 
 export function useSettings() {
@@ -199,7 +207,10 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
   children: ReactNode; sections?: SettingsSection[]; defaults?: Partial<Settings>; workspace?: boolean; initialSection?: string; vaultKey?: string;
 }) {
   const [settings, setSettings] = useState<Settings>(() => load(defaults));
-  const [shown, setShown] = useState<string | null>(initialSection ?? null);
+  const [held, setHeld] = useState<string | null>(initialSection ?? null);
+  const [away, setAway] = useState(false);
+  const [visit, setVisit] = useState(0);
+  const shown = away ? null : held;
   const lineKey = vaultKey && `pkm-line-mode:${vaultKey}`;
   const [lineMode, setLineMode] = useState<"readable" | "full">(() => {
     try { if (lineKey && localStorage.getItem(lineKey) === "full") return "full"; } catch { /* device storage unavailable */ }
@@ -257,14 +268,19 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
       setSettings((current) => ({ ...current, ...change }));
     },
     shown,
-    open: (section) => setShown(section ?? "categories"),
-    close: () => setShown(null),
-  }), [settings, shown, lineMode]);
+    held,
+    visit,
+    // Without a section, Settings that are open come back where they were.
+    open: (section) => { setAway(false); if (section) setVisit((count) => count + 1); setHeld((current) => section ?? current ?? "categories"); },
+    close: () => { setAway(false); setHeld(null); },
+    leave: () => { if (workspace) setAway(true); else setHeld(null); },
+    back: () => setAway(false),
+  }), [settings, shown, held, visit, lineMode, workspace]);
 
   return (
     <Context.Provider value={value}>
       {children}
-      {shown && !workspace && <SettingsDialog key={shown} initial={shown} extra={sections} onClose={() => setShown(null)} />}
+      {shown && !workspace && <SettingsDialog key={shown} initial={shown} extra={sections} onClose={() => setHeld(null)} />}
     </Context.Provider>
   );
 }
