@@ -399,6 +399,16 @@ const places = [
       await panel.getByRole("button", { name: "Edit code" }).click();
       const code = panel.getByRole("textbox", { name: "The artifact's code" });
       await code.fill((await code.inputValue()).replace("score += 10", "score += 5"));
+      await panel.locator(".code-field .hljs-name").first().waitFor();
+      const layers = await panel.locator(".code-field").evaluate((field) => {
+        const [layer, input] = [field.querySelector("pre"), field.querySelector("textarea")];
+        input.scrollTop = 60;
+        input.dispatchEvent(new Event("scroll"));
+        const text = (node) => { const { fontSize, lineHeight, fontFamily, padding, letterSpacing, tabSize } = getComputedStyle(node); return { fontSize, lineHeight, fontFamily, padding, letterSpacing, tabSize }; };
+        return { same: layer.textContent === `${input.value}\n`, scrolled: Math.abs(layer.scrollTop - input.scrollTop) < 1.5, layer: text(layer), input: text(input) };
+      });
+      assert.ok(layers.same && layers.scrolled, "the colours lie under the same text");
+      assert.deepEqual(layers.layer, layers.input);
       await shot(page, "artifact-code");
       await panel.getByRole("button", { name: "Save and run" }).click();
       await panel.getByRole("button", { name: "Eat an apple" }).click();

@@ -8,10 +8,11 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { changeOf, chatState, currentConversation, decideChange, stopChat, subscribeChat, undoChange } from "./ai-chat-store";
 import type { NoteEdit } from "./ai-tools";
-import { showWriting, subscribeWriting, takeWriting, writingNow } from "./ai-writing";
+import { movedBy, showWriting, subscribeWriting, takeWriting, writingNow } from "./ai-writing";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 
+const size = (text: string) => new TextEncoder().encode(text).length;
 const KEY = new PluginKey<DecorationSet>("frostflake-ai");
 /** How long the longest text takes to appear, in ms. */
 const LONGEST = 6_000;
@@ -87,86 +88,115 @@ export default function AiInNote({ editor, root, base, revision, rangeOf, onChan
   };
 
   // The cursor: it starts the moment the saved note is drawn, before the
-  // browser paints it, so the new text is never seen whole first.
+  // browser paints it, so the new text is never seen whole first. A change that
+  // comes while it still writes waits hidden for its turn.
   useEffect(() => {
-    let stop: (() => void) | null = null;
-    const play = (id: string, edit: NoteEdit) => {
-      const encoder = new TextEncoder();
-      const lead = edit.added.length - edit.added.trimStart().length;
-      const start = edit.startByte + encoder.encode(edit.added.slice(0, lead)).length;
-      const range = latest.current.rangeOf(start, edit.startByte + encoder.encode(edit.added.trimEnd()).length);
-      if (!range || !edit.added.trim() || stillMotion()) return;
-      const doc = editor.state.doc;
-      const timers: ReturnType<typeof setTimeout>[] = [];
-      let frame = 0;
-      const place = (pos: number, travel = false) => {
-        const box = root.current?.getBoundingClientRect();
-        if (!box) return;
-        const coords = editor.view.coordsAtPos(Math.min(pos, doc.content.size));
-        setCaret({ left: coords.left - box.left, top: coords.top - box.top, height: Math.max(1, coords.bottom - coords.top), travel });
-      };
-      const hide = (from: number, extra: Decoration[] = []) => {
-        const list = [...extra];
-        if (from < range.to) list.push(Decoration.inline(from, range.to, { class: "ai-unseen" }));
-        // Whole blocks not reached yet: their bullets, frames and tables too.
-        doc.forEach((node, offset) => {
-          if (offset > from && offset < range.to) list.push(Decoration.node(offset, offset + node.nodeSize, { class: "ai-unseen-block" }));
-        });
-        decorate(list);
-      };
-      const finish = () => {
-        if (!stop) return;
-        stop = null;
-        timers.forEach(clearTimeout);
-        cancelAnimationFrame(frame);
-        for (const name of ["keydown", "beforeinput", "pointerdown"]) editor.view.dom.removeEventListener(name, finish);
-        editor.off("transaction", moved);
-        decorate([]);
-        timers.push(setTimeout(() => { if (!stop) setCaret(null); }, 700));
-        showWriting(null);
-      };
-      const moved = ({ transaction }: { transaction: { docChanged: boolean } }) => { if (transaction.docChanged) finish(); };
-      stop = finish;
-      // Typing or a click always wins: the text is already there.
-      for (const name of ["keydown", "beforeinput", "pointerdown"]) editor.view.dom.addEventListener(name, finish);
-      // The note's own change is being handled now; only a later one counts.
-      queueMicrotask(() => { if (stop === finish) editor.on("transaction", moved); });
-      const short = edit.removed.trim() && !edit.removed.trim().includes("\n") && edit.removed.length <= 400;
-      const old = short && range.from < doc.content.size ? [Decoration.widget(range.from, removed(edit.removed.trim(), "ai-selected"), { side: -1, key: `${id}-old` })] : [];
-      hide(range.from, old);
+    /** The bytes a change wrote, how it shows in the document, and how much of that can be seen. */
+    type Job = { id: string; start: number; end: number; from: number; to: number; shown: number; removed: string };
+    let jobs: Job[] = [];
+    let timers: ReturnType<typeof setTimeout>[] = [];
+    let frame = 0;
+    let settled = true;
+    const place = (pos: number, travel = false) => {
       const box = root.current?.getBoundingClientRect();
-      const dom = editor.view.domAtPos(Math.min(range.from + 1, doc.content.size)).node;
+      if (!box) return;
+      const coords = editor.view.coordsAtPos(Math.min(pos, editor.state.doc.content.size));
+      setCaret({ left: coords.left - box.left, top: coords.top - box.top, height: Math.max(1, coords.bottom - coords.top), travel });
+    };
+    const hide = (extra: Decoration[] = []) => {
+      const list = [...extra];
+      for (const { shown, to } of jobs) {
+        if (shown < to) list.push(Decoration.inline(shown, to, { class: "ai-unseen" }));
+        // Whole blocks not reached yet: their bullets, frames and tables too.
+        editor.state.doc.forEach((node, offset) => {
+          if (offset > shown && offset < to) list.push(Decoration.node(offset, offset + node.nodeSize, { class: "ai-unseen-block" }));
+        });
+      }
+      decorate(list);
+    };
+    const finish = () => {
+      if (!jobs.length) return;
+      jobs = [];
+      timers.forEach(clearTimeout);
+      timers = [setTimeout(() => { if (!jobs.length) setCaret(null); }, 700)];
+      cancelAnimationFrame(frame);
+      for (const name of ["keydown", "beforeinput", "pointerdown"]) editor.view.dom.removeEventListener(name, finish);
+      decorate([]);
+      showWriting(null);
+    };
+    const play = () => {
+      const job = jobs[0];
+      if (!job) return;
+      const { doc } = editor.state;
+      const removedText = job.removed.trim();
+      const short = removedText && !removedText.includes("\n") && job.removed.length <= 400;
+      const old = short && job.from < doc.content.size ? [Decoration.widget(job.from, removed(removedText, "ai-selected"), { side: -1, key: `${job.id}-old` })] : [];
+      hide(old);
+      const box = root.current?.getBoundingClientRect();
+      const dom = editor.view.domAtPos(Math.min(job.from + 1, doc.content.size)).node;
       const element = dom instanceof Element ? dom : dom.parentElement;
       const at = element?.getBoundingClientRect();
       if (element && at && !editor.view.hasFocus() && (at.top < 80 || at.bottom > innerHeight - 80)) element.scrollIntoView({ block: "center" });
       if (box) setCaret((now) => now ?? { left: 0, top: Math.max(0, 80 - box.top), height: 20, travel: true });
-      showWriting({ id, finish });
-      timers.push(setTimeout(() => place(range.from, true), 30));
+      showWriting({ id: job.id, finish });
+      timers.push(setTimeout(() => place(job.from, true), 30));
       timers.push(setTimeout(() => {
-        hide(range.from);
-        const length = range.to - range.from;
-        const time = Math.min(LONGEST, Math.max(400, length * PACE));
+        hide();
+        // Several changes share the longest time, so none waits long for its turn.
+        const time = Math.min(LONGEST / jobs.length, Math.max(400, (job.to - job.from) * PACE));
         const began = performance.now();
-        let shown = range.from;
         const step = (now: number) => {
-          if (!stop) return;
+          if (jobs[0] !== job) return;
           // Never past the end, and always onward, one frame at a time.
-          const next = Math.min(range.to, range.from + Math.ceil(((now - began) / time) * length));
-          if (next > shown) { shown = next; hide(shown); place(shown); }
-          if (shown >= range.to) finish(); else frame = requestAnimationFrame(step);
+          const next = Math.min(job.to, job.from + Math.ceil(((now - began) / time) * (job.to - job.from)));
+          if (next > job.shown) { job.shown = next; hide(); place(next); }
+          if (job.shown < job.to) { frame = requestAnimationFrame(step); return; }
+          if (jobs.length === 1) { finish(); return; }
+          jobs.shift();
+          play();
         };
         frame = requestAnimationFrame(step);
       }, old.length ? 850 : 420));
     };
     const saved = ({ transaction }: { transaction: { docChanged: boolean } }) => {
-      const note = transaction.docChanged && latest.current.base();
-      const taken = note ? takeWriting(note.path, note.bytes) : null;
-      if (!taken) return;
-      stop?.();
-      play(taken.id, taken.edit);
+      if (!transaction.docChanged) return;
+      const note = latest.current.base();
+      const taken = note ? takeWriting(note.path, note.bytes) : [];
+      if (!taken.length) {
+        // Another change than the AI's: the text is there, the show is over. What the note does in the same moment is its own.
+        if (settled) finish();
+        return;
+      }
+      const playing = jobs[0];
+      jobs = jobs.flatMap((job) => {
+        let span: { start: number; end: number } | null = job;
+        for (const { edit } of taken) span = span && movedBy(span, edit);
+        const range = span && latest.current.rangeOf(span.start, span.end);
+        if (!span || !range) return [];
+        // The same job goes on: its running frames hold on to it.
+        return [Object.assign(job, span, range, { shown: Math.min(range.to, range.from + job.shown - job.from) })];
+      });
+      if (!stillMotion()) {
+        for (const { id, edit, start, end } of taken) {
+          if (!edit.added.trim()) continue;
+          const lead = size(edit.added.slice(0, edit.added.length - edit.added.trimStart().length));
+          const tail = size(edit.added) - size(edit.added.trimEnd());
+          const range = latest.current.rangeOf(start + lead, end - tail);
+          if (range) jobs.push({ id, start: start + lead, end: end - tail, ...range, shown: range.from, removed: edit.removed });
+        }
+      }
+      settled = false;
+      queueMicrotask(() => { settled = true; });
+      if (playing && jobs[0] === playing) { hide(); return; }
+      timers.forEach(clearTimeout);
+      cancelAnimationFrame(frame);
+      if (!jobs.length) { decorate([]); setCaret(null); showWriting(null); return; }
+      // Typing or a click always wins: the text is already there.
+      for (const name of ["keydown", "beforeinput", "pointerdown"]) editor.view.dom.addEventListener(name, finish);
+      play();
     };
     editor.on("transaction", saved);
-    return () => { editor.off("transaction", saved); stop?.(); setCaret(null); };
+    return () => { editor.off("transaction", saved); finish(); timers.forEach(clearTimeout); setCaret(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
