@@ -21,7 +21,7 @@ use pkm_mesh_native::{
         HostOptions, Invite, JoinOptions, JoinProblem, JoinStatus, Joiner, PairingHost,
         PairingStatus, Way,
     },
-    relay::RelayLink,
+    relay::{RelayChoice, RelayLink},
     service::{LanSettings, MeshService},
     setup::KitDraft,
 };
@@ -105,7 +105,7 @@ fn desk_at_once(ca: &[Vec<u8>], relay: Option<RelayLink>, common_relay: Option<R
             lifetime: Duration::from_secs(60),
             notebook: "Garden".into(),
             server_key: None,
-            relay,
+            relay: relay.map_or(RelayChoice::Unset, RelayChoice::On),
             common_relay,
             meeting: Some(open_meeting(ca.to_vec())),
             adopt: Some(Box::new(move |link| {
@@ -139,11 +139,14 @@ fn connected(host: &PairingHost) -> bool {
 }
 
 fn phone(ca: &[Vec<u8>], invite: Invite, common_relay: Option<RelayLink>, seconds: u64) -> Joiner {
+    static TRIES: std::sync::LazyLock<TempDir> =
+        std::sync::LazyLock::new(|| TempDir::new().unwrap());
     Joiner::new(JoinOptions {
         invite,
         name: "Phone".into(),
         call: None,
         common_relay,
+        tries: TRIES.path().join("tries"),
         meeting: Some(open_meeting(ca.to_vec())),
         search: Duration::from_secs(seconds),
     })
@@ -170,7 +173,7 @@ fn joins(desk: &Desk, phone: &Joiner) -> Option<RelayLink> {
             .unwrap()
             .unwrap_or_else(|problem| panic!("{problem:?}"));
         assert_eq!(admitted.peer, None);
-        let relay = admitted.relay.clone();
+        let relay = admitted.relay.link().cloned();
         let (state, synced) = admitted.settle(&home.path().join("state"), &vault).unwrap();
         assert!(synced);
         let met = state.devices();

@@ -2142,8 +2142,8 @@ impl SetupKit {
     #[wasm_bindgen(js_name = sealFor)]
     pub fn seal_for(&self, passphrase: &str, salt: &str) -> Result<String, JsError> {
         let key = passphrase_key(passphrase, salt)?;
-        serde_json::to_string(&(key.shown(), STANDARD.encode(key.seal(&self.kit))))
-            .map_err(|error| JsError::new(&error.to_string()))
+        self.sealed_with(&key)
+            .map_err(|_| JsError::new("Use a passphrase of at least 16 characters."))
     }
 
     /// What the passphrase shows the server to get its box.
@@ -2306,6 +2306,13 @@ impl SetupKit {
     }
 }
 
+impl SetupKit {
+    fn sealed_with(&self, key: &pkm_mesh::PassphraseKey) -> Result<String, pkm_mesh::TooShort> {
+        let sealed = STANDARD.encode(key.seal(&self.kit)?);
+        Ok(serde_json::to_string(&(key.shown(), sealed)).expect("two strings are JSON"))
+    }
+}
+
 fn passphrase_key(passphrase: &str, salt: &str) -> Result<pkm_mesh::PassphraseKey, JsError> {
     let salt: [u8; 32] = STANDARD
         .decode(salt)
@@ -2336,5 +2343,16 @@ mod kit_tests {
             "748407e9fb823425a2fa1e5533c2966be73cb43bc8c2c2adeb4d9ed118fb11d6"
         );
         assert!(kit.confirms(vec!["abandon".into(), "abandon".into(), "art".into()]));
+    }
+
+    /// Whatever the page checked before.
+    #[test]
+    fn a_short_passphrase_seals_nothing() {
+        let kit = SetupKit::from_words(WORDS).unwrap();
+        let seal = |passphrase| {
+            kit.sealed_with(&passphrase_key(passphrase, &STANDARD.encode([7; 32])).unwrap())
+        };
+        assert!(seal("fifteen letters").is_err());
+        assert!(seal("sixteen letters!").is_ok());
     }
 }

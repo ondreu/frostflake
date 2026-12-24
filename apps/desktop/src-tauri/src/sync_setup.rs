@@ -25,7 +25,7 @@ use pkm_mesh_native::{
     config::MeshConfig,
     internet::{Internet, RelayState},
     pair::PairingHost,
-    relay::{PUBLIC_HOST, RelayLink},
+    relay::{PUBLIC_HOST, RelayChoice, RelayLink},
     service::{MeshService, RemoveError},
     setup::{self, KitDraft},
     state::MeshState,
@@ -79,9 +79,9 @@ impl MeshRun {
     /// Opens the path beyond the local network through the saved relay, if
     /// one is set. Sync on the local network runs either way.
     fn open_saved_relay(&self) {
-        let opened = match RelayLink::load(&self.state) {
-            Ok(None) => return,
-            Ok(Some(link)) => {
+        let opened = match RelayChoice::load(&self.state) {
+            Ok(RelayChoice::Unset | RelayChoice::Off) => return,
+            Ok(RelayChoice::On(link)) => {
                 *lock(&self.relay) = Some(Some(link.host().to_owned()));
                 self.open_relay(&link)
             }
@@ -118,26 +118,43 @@ impl MeshRun {
         }))
     }
 
-    /// The relay this device uses, for a new device's code.
-    pub fn saved_relay(&self) -> Option<RelayLink> {
-        RelayLink::load(&self.state).ok().flatten()
+    /// What the user chose, for a new device's code. A setting that cannot
+    /// be read was a choice, so no relay stands in for it.
+    pub fn relay_choice(&self) -> RelayChoice {
+        RelayChoice::load(&self.state).unwrap_or(RelayChoice::Off)
     }
 
-    /// Keeps the relay a new device was met on, when none is set.
+    /// Keeps the relay a new device was met on, when the user chose nothing.
     pub fn adopt_relay(&self, link: &RelayLink) {
         let _changing = lock(&self.changing_relay);
-        if !matches!(RelayLink::load(&self.state), Ok(None)) {
-            return;
-        }
-        let kept = link.save(&self.state).map_err(|error| error.to_string());
-        if let Err(error) = kept.and_then(|()| self.open_relay(link)) {
+        let kept = RelayChoice::adopt(&self.state, link).map_err(|error| error.to_string());
+        let opened = match kept {
+            Ok(false) => return,
+            Ok(true) => self.open_relay(link),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = opened {
             log_line!("pkm-desktop: mesh: relay: {error}");
         }
         *lock(&self.relay) = Some(Some(link.host().to_owned()));
     }
 
+    /// Ends a window that waits on the relay chosen before. Not while
+    /// `changing_relay` is held: the window may be adopting one.
+    fn end_pairing(&self) {
+        let window = lock(&self.pairing).clone();
+        if let Some(window) = window {
+            window.cancel();
+        }
+    }
+
     fn relay_view(&self) -> Option<RelayView> {
-        let host = lock(&self.relay).clone()?;
+        let Some(host) = lock(&self.relay).clone() else {
+            return (self.relay_choice() == RelayChoice::Off).then_some(RelayView {
+                host: None,
+                state: "off",
+            });
+        };
         let state = match self.service.relay_state() {
             Some(RelayState::Connecting) => "connecting",
             Some(RelayState::Connected) => "connected",
@@ -152,9 +169,9 @@ impl MeshRun {
 /// The user's own relay, for Settings → Sync: never its token.
 #[derive(Serialize)]
 pub struct RelayView {
-    /// `None` when the saved link cannot be read.
+    /// `None` when it is off, or when the saved link cannot be read.
     host: Option<String>,
-    /// `connecting`, `connected`, `refused` (the token), `unreachable`, or
+    /// `off` when the user chose no relay; `connecting`, `connected`, `refused` (the token), `unreachable`, or
     /// `failed` when this device could not start using it.
     state: &'static str,
 }
@@ -1445,8 +1462,8 @@ pub async fn mesh_remove_devices(
     .await
 }
 
-/// The relay this device uses, or `None` when syncing stays on the local
-/// network (or is off).
+/// The relay this device uses or that it uses none; `None` when the user has
+/// not chosen yet (or sync is off).
 #[tauri::command]
 pub async fn mesh_relay(
     session: tauri::State<'_, Session>,
@@ -1480,7 +1497,7 @@ pub async fn mesh_set_relay(
     let open = session.current()?;
     run_blocking(move || {
         let run = running(&open)?;
-        let _changing = lock(&run.changing_relay);
+        let changing = lock(&run.changing_relay);
         let not_saved = |error: std::io::Error| {
             log_line!("pkm-desktop: mesh: relay setting: {error}");
             failed(
@@ -1493,9 +1510,12 @@ pub async fn mesh_set_relay(
             failed("relay_failed", "The relay could not be used. Try again.")
         };
         let Some(link) = link else {
-            RelayLink::forget(&run.state).map_err(not_saved)?;
+            RelayChoice::Off.save(&run.state).map_err(not_saved)?;
             *lock(&run.relay) = None;
-            return run.service.set_internet(None).map_err(not_started);
+            let stopped = run.service.set_internet(None).map_err(not_started);
+            drop(changing);
+            run.end_pairing();
+            return stopped;
         };
         let link = RelayLink::parse(&link).ok_or_else(|| {
             failed(
@@ -1534,10 +1554,16 @@ pub async fn mesh_set_relay(
         // at every start.
         all_or_back(
             || run.open_relay(&link).map_err(not_started),
-            || link.save(&run.state).map_err(not_saved),
+            || {
+                RelayChoice::On(link.clone())
+                    .save(&run.state)
+                    .map_err(not_saved)
+            },
             || run.back_to_saved_relay(),
         )?;
         *lock(&run.relay) = Some(Some(link.host().to_owned()));
+        drop(changing);
+        run.end_pairing();
         Ok(())
     })
     .await

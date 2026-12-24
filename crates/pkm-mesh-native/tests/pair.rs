@@ -5,7 +5,7 @@ use std::{
     net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     path::{Path, PathBuf},
     sync::{
-        Arc, Barrier, Mutex,
+        Arc, Barrier, LazyLock, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     thread,
@@ -14,11 +14,13 @@ use std::{
 
 use pkm_mesh::{DeviceKey, handshake, session::Conn};
 use pkm_mesh_native::{
+    internet::OpenMeeting,
     noise::NoiseConn,
     pair::{
         HostOptions, HostProblem, Invite, InviteError, JoinOptions, JoinProblem, JoinStatus,
         Joiner, PairingHost, PairingStatus,
     },
+    relay::{PUBLIC, PUBLIC_HOST, RelayChoice, RelayLink},
     service::{LanSettings, MeshService},
     setup::KitDraft,
 };
@@ -63,6 +65,15 @@ impl Member {
     }
 
     fn open_for(lifetime: Duration) -> Self {
+        Self::with(lifetime, RelayChoice::Unset, None, None)
+    }
+
+    fn with(
+        lifetime: Duration,
+        relay: RelayChoice,
+        common_relay: Option<RelayLink>,
+        meeting: Option<OpenMeeting>,
+    ) -> Self {
         let root = TempDir::new().unwrap();
         let vault_dir = root.path().join("vault");
         let state_dir = root.path().join("state");
@@ -96,9 +107,9 @@ impl Member {
                 lifetime,
                 notebook: "Garden".into(),
                 server_key: Some(SERVER_KEY),
-                relay: None,
-                common_relay: None,
-                meeting: None,
+                relay,
+                common_relay,
+                meeting,
                 adopt: None,
             },
         )
@@ -146,12 +157,26 @@ impl Member {
     }
 }
 
+/// Where a new device counts its proofs, on a device of its own.
+fn new_tries() -> PathBuf {
+    static ALL: LazyLock<TempDir> = LazyLock::new(|| TempDir::new().unwrap());
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    ALL.path()
+        .join(NEXT.fetch_add(1, Ordering::SeqCst).to_string())
+}
+
 fn joiner(invite: Invite, call: Option<SocketAddr>, seconds: u64) -> Joiner {
+    joiner_again(invite, call, seconds, new_tries())
+}
+
+/// Another attempt on the device whose count is in `tries`.
+fn joiner_again(invite: Invite, call: Option<SocketAddr>, seconds: u64, tries: PathBuf) -> Joiner {
     Joiner::new(JoinOptions {
         invite,
         name: "Phone".into(),
         call,
         common_relay: None,
+        tries,
         meeting: None,
         search: Duration::from_secs(seconds),
     })
@@ -171,12 +196,13 @@ fn with_wrong_code(invite: &Invite) -> Invite {
     }
 }
 
-fn joins(member: &Member, joiner: &Joiner) {
+/// Returns the relay setting the new device got.
+fn joins(member: &Member, joiner: &Joiner) -> RelayChoice {
     let dir = TempDir::new().unwrap();
     let (state_dir, vault_dir) = (dir.path().join("state"), dir.path().join("vault"));
     fs::create_dir_all(&vault_dir).unwrap();
     let vault = Vault::open(&vault_dir).unwrap();
-    thread::scope(|scope| {
+    let relay = thread::scope(|scope| {
         let running = scope.spawn(|| joiner.run());
         wait_until(|| matches!(joiner.status(), JoinStatus::Confirm { .. }));
         let JoinStatus::Confirm {
@@ -208,13 +234,16 @@ fn joins(member: &Member, joiner: &Joiner) {
             .unwrap_or_else(|problem| panic!("{problem:?}"));
         assert_eq!(admitted.server_key, Some(SERVER_KEY));
         assert_eq!(admitted.peer, Some(member.service.listening()));
+        let relay = admitted.relay.clone();
         let (state, synced) = admitted.settle(&state_dir, &vault).unwrap();
         assert!(synced);
         assert!(state.device.roster.is_member(&state.device.member_key()));
+        relay
     });
     assert_eq!(fs::read_to_string(vault_dir.join("Note.md")).unwrap(), NOTE);
     wait_until(|| matches!(member.host.status(), PairingStatus::Added { .. }));
     assert_eq!(member.members(), 2);
+    relay
 }
 
 #[test]
@@ -278,16 +307,14 @@ fn five_wrong_codes_end_the_window_and_one_does_not() {
     member.stop();
 }
 
-/// Many guesses at once must not get past the count.
-#[test]
-fn guesses_made_together_are_counted_one_by_one() {
-    let member = Member::new();
-    let invite = member.invite();
+/// Tries `count` wrong codes at the member at once; returns how many it
+/// checked.
+fn guess(invite: &Invite, count: usize) -> usize {
     let address = invite.addresses[0];
-    let checked: usize = thread::scope(|scope| {
-        let guesses: Vec<_> = (0..8)
+    thread::scope(|scope| {
+        let guesses: Vec<_> = (0..count)
             .map(|_| {
-                let wrong = with_wrong_code(&invite);
+                let wrong = with_wrong_code(invite);
                 scope.spawn(move || {
                     let stream = TcpStream::connect(address).unwrap();
                     let mut conn = NoiseConn::handshake(stream, true).ok()?;
@@ -307,11 +334,53 @@ fn guesses_made_together_are_counted_one_by_one() {
             .collect();
         guesses
             .into_iter()
-            .filter(|_| true)
             .filter_map(|guess| guess.join().unwrap())
             .filter(|notice| *notice == handshake::Notice::WrongCode)
             .count()
-    });
+    })
+}
+
+/// Devices that answer in the member's place without the code. The first
+/// `together` answers wait for each other. Returns where they are and how
+/// many proofs they were sent.
+fn strangers(count: usize, together: usize) -> (Vec<SocketAddr>, Arc<AtomicUsize>) {
+    let barrier = Arc::new(Barrier::new(together));
+    let proofs = Arc::new(AtomicUsize::new(0));
+    let addresses = (0..count)
+        .map(|_| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let (barrier, proofs) = (Arc::clone(&barrier), Arc::clone(&proofs));
+            thread::spawn(move || {
+                let mut first = true;
+                while let Ok((stream, _)) = listener.accept() {
+                    let Ok(mut conn) = NoiseConn::handshake(stream, false) else {
+                        continue;
+                    };
+                    let (_machine, answer) =
+                        pkm_pairing::PakeHost::start(&Code::random().text(), conn.binding());
+                    if conn.recv().is_err() {
+                        continue;
+                    }
+                    if std::mem::take(&mut first) {
+                        barrier.wait();
+                    }
+                    if conn.send(&answer).is_ok() && conn.recv().is_ok() {
+                        proofs.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            });
+            address
+        })
+        .collect();
+    (addresses, proofs)
+}
+
+/// Many guesses at once must not get past the count.
+#[test]
+fn guesses_made_together_are_counted_one_by_one() {
+    let member = Member::new();
+    let checked = guess(&member.invite(), 8);
     assert_eq!(checked, usize::from(pkm_pairing::MAX_WRONG));
     member.stop();
 }
@@ -320,33 +389,7 @@ fn guesses_made_together_are_counted_one_by_one() {
 /// they are sent. Answering all together must not get them more than five.
 #[test]
 fn strangers_that_answer_together_get_no_more_than_five_proofs() {
-    let together = Arc::new(Barrier::new(8));
-    let proofs = Arc::new(AtomicUsize::new(0));
-    let mut addresses = Vec::new();
-    for _ in 0..8 {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        addresses.push(listener.local_addr().unwrap());
-        let (together, proofs) = (Arc::clone(&together), Arc::clone(&proofs));
-        thread::spawn(move || {
-            let mut first = true;
-            while let Ok((stream, _)) = listener.accept() {
-                let Ok(mut conn) = NoiseConn::handshake(stream, false) else {
-                    continue;
-                };
-                let (_machine, answer) =
-                    pkm_pairing::PakeHost::start(&Code::random().text(), conn.binding());
-                if conn.recv().is_err() {
-                    continue;
-                }
-                if std::mem::take(&mut first) {
-                    together.wait();
-                }
-                if conn.send(&answer).is_ok() && conn.recv().is_ok() {
-                    proofs.fetch_add(1, Ordering::SeqCst);
-                }
-            }
-        });
-    }
+    let (addresses, proofs) = strangers(8, 8);
     let invite = Invite {
         code: Code::random(),
         addresses,
@@ -354,10 +397,130 @@ fn strangers_that_answer_together_get_no_more_than_five_proofs() {
         expires_at: None,
     };
     let problem = joiner(invite, None, 20).run().err().unwrap();
-    assert_eq!(problem, JoinProblem::WrongCode);
+    assert_eq!(problem, JoinProblem::TooManyWrong);
     // Attempts that were under way when the search ended may still arrive.
     thread::sleep(Duration::from_millis(500));
     assert_eq!(proofs.load(Ordering::SeqCst), 5);
+}
+
+/// The bound docs/crypto.md states: five guesses at the member and five at
+/// the new device, however often its user tries again. Every attempt here
+/// knows no more than the file, as after a restart of the app.
+#[test]
+fn one_code_gives_ten_guesses_in_all_and_trying_again_gives_no_more() {
+    let member = Member::new();
+    let (addresses, proofs) = strangers(2, 1);
+    let mut invite = member.invite();
+    let at_member = guess(&invite, 8);
+    invite.addresses = addresses;
+    let tries = new_tries();
+    let mut attempts = 0;
+    let started = loop {
+        attempts += 1;
+        let started = Instant::now();
+        let problem = joiner_again(invite.clone(), None, 1, tries.clone())
+            .run()
+            .err()
+            .unwrap();
+        if problem == JoinProblem::TooManyWrong {
+            break started;
+        }
+        assert!(matches!(problem, JoinProblem::NotFound { .. }));
+        assert!(attempts < 10);
+    };
+    assert!(attempts > 1, "one attempt alone does not use them up");
+    for _ in 0..3 {
+        let again = joiner_again(invite.clone(), None, 1, tries.clone());
+        assert_eq!(again.run().err().unwrap(), JoinProblem::TooManyWrong);
+    }
+    assert!(started.elapsed() < Duration::from_secs(5), "told at once");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!((at_member, proofs.load(Ordering::SeqCst)), (5, 5));
+    // The file names no secret, and another code is not held back.
+    let kept = fs::read_to_string(&tries).unwrap();
+    assert!(!kept.contains(&invite.code.text()));
+    member.stop();
+    let next = Member::new();
+    joins(&next, &joiner_again(next.invite(), None, 10, tries));
+    next.stop();
+}
+
+/// Which relays were asked for, by a path that never leads anywhere.
+#[derive(Clone, Default)]
+struct Asked(Arc<Mutex<Vec<String>>>);
+
+impl Asked {
+    fn meeting(&self) -> OpenMeeting {
+        let asked = self.clone();
+        Arc::new(move |link: &RelayLink, _| {
+            asked.0.lock().unwrap().push(link.host().to_owned());
+            Err("no way there".into())
+        })
+    }
+
+    fn hosts(&self) -> Vec<String> {
+        let mut hosts = self.0.lock().unwrap().clone();
+        hosts.dedup();
+        hosts
+    }
+}
+
+/// Who turned relays off, or has their own, never contacts the project's
+/// relay: not the device with the setting, not after a restart, and not the
+/// new device either, whether it scans or types.
+#[test]
+fn the_public_relay_is_asked_only_when_the_user_chose_nothing() {
+    let own = RelayLink::parse(&format!("https://own.example/#token={}", "a".repeat(64))).unwrap();
+    let public = || RelayLink::parse(PUBLIC);
+    for (choice, asked_here, scanned, typed) in [
+        (RelayChoice::Off, None, None, None),
+        (
+            RelayChoice::On(own.clone()),
+            Some("own.example"),
+            Some("own.example"),
+            None,
+        ),
+        (
+            RelayChoice::Unset,
+            Some(PUBLIC_HOST),
+            Some(PUBLIC_HOST),
+            Some(PUBLIC_HOST),
+        ),
+    ] {
+        let kept = TempDir::new().unwrap();
+        choice.save(kept.path()).unwrap();
+        for _start in 0..2 {
+            let here = Asked::default();
+            let member = Member::with(
+                Duration::from_secs(60),
+                RelayChoice::load(kept.path()).unwrap(),
+                public(),
+                Some(here.meeting()),
+            );
+            thread::sleep(Duration::from_millis(300));
+            assert_eq!(here.hosts(), Vec::from_iter(asked_here), "{choice:?}");
+            for (mut invite, expected) in [(member.invite(), scanned), (member.typed(), typed)] {
+                invite.addresses.clear();
+                let there = Asked::default();
+                let looking = Joiner::new(JoinOptions {
+                    invite,
+                    name: "Phone".into(),
+                    call: None,
+                    common_relay: public(),
+                    tries: new_tries(),
+                    meeting: Some(there.meeting()),
+                    search: Duration::from_millis(300),
+                });
+                assert!(looking.run().is_err());
+                assert_eq!(there.hosts(), Vec::from_iter(expected), "{choice:?}");
+            }
+            // The new device keeps what was chosen, so it does not ask the
+            // project's relay either when it adds the next one.
+            assert!(joins(&member, &joiner(member.invite(), None, 10)) == choice);
+            assert_eq!(here.hosts(), Vec::from_iter(asked_here), "{choice:?}");
+            member.stop();
+        }
+    }
 }
 
 #[test]
@@ -424,8 +587,19 @@ fn a_device_that_goes_away_can_come_back() {
         PairingStatus::Approve { .. }
     ));
     // Meanwhile another one with the code is not mixed up with it.
-    let problem = joiner(invite.clone(), None, 2).run().err().unwrap();
-    assert!(matches!(problem, JoinProblem::NotFound { .. }));
+    // The member showed it that it has the code, so its proofs were no
+    // guesses, however many it needed.
+    let tries = new_tries();
+    let mut often = invite.clone();
+    often.addresses = vec![invite.addresses[0]; 6];
+    let problem = joiner_again(often, None, 2, tries.clone())
+        .run()
+        .err()
+        .unwrap();
+    assert!(
+        matches!(problem, JoinProblem::NotFound { .. }),
+        "{problem:?}"
+    );
     // A yes to the one that left does not count for the next.
     member.host.answer(true);
     drop(conn);
@@ -435,7 +609,7 @@ fn a_device_that_goes_away_can_come_back() {
             PairingStatus::Waiting { left: true, .. }
         )
     });
-    joins(&member, &joiner(invite, None, 10));
+    joins(&member, &joiner_again(invite, None, 10, tries));
     member.stop();
 }
 

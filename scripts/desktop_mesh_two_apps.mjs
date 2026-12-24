@@ -226,7 +226,22 @@ try {
   const relayLine = "return document.querySelector('.relay-state p')?.textContent ?? ''";
   {
     const window = first;
-    assert.equal(await window.run("return document.querySelectorAll('.outside-network input[type=radio]')[0].checked"), true, "off by default");
+    const marked = "return [...document.querySelectorAll('.outside-network input[type=radio]')].map((radio) => radio.checked)";
+    assert.deepEqual(await window.run(marked), [false, false, false], "nothing is chosen at first");
+    // Off is a choice: the code on the screen stops, and the next one stays
+    // away from the relay both apps know.
+    await window.click(await window.button("Add a device"));
+    await window.until(codeShown);
+    await window.run("document.querySelector('.outside-network input[type=radio]').click()");
+    await window.until("return document.querySelector('.outside-network input[type=radio]').checked && document.querySelector('.pairing-code') === null");
+    await window.click(await window.button("Add a device"));
+    await window.until(codeShown);
+    const reach = () => window.run("return document.querySelector('.pair-code').innerText");
+    for (let look = 0; look < 10; look += 1) {
+      assert.match(await reach(), /Both devices need to be on the same network/, "no relay is in reach of the code");
+      await new Promise((done) => setTimeout(done, 500));
+    }
+    await window.click(await window.button("Cancel"));
     // By its name: the choice before it is the project's relay, which a test must never use.
     await window.run("[...document.querySelectorAll('.outside-network .sync-setup-choice')].find((choice) => choice.textContent.startsWith('Own relay')).querySelector('input').click()");
     // The device list above may grow just then and move the button away from

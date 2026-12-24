@@ -9,16 +9,17 @@
 //! the same code wins.
 //!
 //! Connections that fail before the code was proved cost nothing: the window
-//! stays open for the next one. Five wrong codes or ten minutes end it.
+//! stays open for the next one. Five wrong codes or ten minutes end it. The
+//! new device counts too: see [`Tries`].
 
 use std::{
     collections::BTreeSet,
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
-        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -38,10 +39,10 @@ use crate::{
     discovery,
     internet::{Internet, InternetConn, OpenMeeting, RelayState},
     noise::{IDLE_TIMEOUT, NoiseConn},
-    relay::{PUBLIC, PUBLIC_HOST, RelayLink},
+    relay::{PUBLIC, PUBLIC_HOST, RelayChoice, RelayLink},
     service::{MeshService, PairingCall},
     setup::addresses_for,
-    state::{MeshState, StateError},
+    state::{MeshState, StateError, create_private, sync_folder},
 };
 
 /// How long a code works.
@@ -216,7 +217,9 @@ pub enum PairingStatus {
     Waiting {
         /// To type, as `ABC-DEF-GHJ`.
         code: String,
-        /// The text of the QR code.
+        /// The text of the QR code, for whoever draws it. It holds the relay's
+        /// token, so it goes nowhere else.
+        #[serde(skip)]
         invite: String,
         expires_at: u64,
         /// Wrong codes so far.
@@ -311,11 +314,11 @@ pub struct HostOptions {
     /// The notebook's name, for the new device's screen.
     pub notebook: String,
     pub server_key: Option<[u8; 32]>,
-    /// The relay this device uses. It is in the QR code and goes to the new
-    /// device.
-    pub relay: Option<RelayLink>,
+    /// What this device's user chose. An own relay is in the QR code; the
+    /// new device gets the choice.
+    pub relay: RelayChoice,
     /// A relay both apps know, so that a typed code works too when the
-    /// devices share no network.
+    /// devices share no network. Used only when the user chose nothing.
     pub common_relay: Option<RelayLink>,
     /// How to reach relays, on platforms that can.
     pub meeting: Option<OpenMeeting>,
@@ -341,8 +344,8 @@ struct Shared {
     code: Code,
     info: Info,
     server_key: Option<[u8; 32]>,
-    /// The relay the group uses already.
-    relay: Option<RelayLink>,
+    /// What this device's user chose.
+    relay: RelayChoice,
     meetings: Vec<Meeting>,
     expires_at: u64,
     deadline: Instant,
@@ -399,26 +402,28 @@ impl PairingHost {
         let listener = TcpListener::bind((options.listen_host.as_str(), options.listen_port))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
-        let code = Code::random();
+        // Whoever turned relays off or named their own is never on another.
+        let link = match &options.relay {
+            RelayChoice::Unset => options.common_relay.clone(),
+            RelayChoice::Off => None,
+            RelayChoice::On(own) => Some(own.clone()),
+        }
+        .filter(|_| options.meeting.is_some());
+        let code = if link.is_some() && link == options.common_relay {
+            Code::random()
+        } else {
+            Code::random_apart()
+        };
         let expires_at = contacts::now().saturating_add(options.lifetime.as_secs());
         let mut addresses: Vec<SocketAddr> = addresses_for(&options.listen_host, port)
             .iter()
             .filter_map(|address| address.parse().ok())
             .collect();
         addresses.truncate(MAX_ADDRESSES);
-        let mut links = Vec::new();
-        if options.meeting.is_some() {
-            links.extend(options.relay.clone());
-            links.extend(
-                options
-                    .common_relay
-                    .filter(|link| options.relay.as_ref() != Some(link)),
-            );
-        }
         let invite = Invite {
             code: code.clone(),
             addresses,
-            relay: links.first().cloned(),
+            relay: link.clone(),
             expires_at: Some(expires_at),
         };
         let shared = Arc::new(Shared {
@@ -429,7 +434,7 @@ impl PairingHost {
             service,
             server_key: options.server_key,
             relay: options.relay,
-            meetings: links
+            meetings: link
                 .into_iter()
                 .map(|link| Meeting {
                     link,
@@ -782,7 +787,7 @@ impl Shared {
                 fingerprint: fingerprint(&host.key),
                 way,
                 relay_added: through
-                    .filter(|_| self.relay.is_none())
+                    .filter(|_| self.relay == RelayChoice::Unset)
                     .map(|link| link.host().to_owned()),
                 answer: None,
             };
@@ -841,9 +846,13 @@ impl Shared {
         conn: &mut dyn Conn,
         through: Option<&RelayLink>,
     ) -> Result<Option<String>, HostEnd> {
-        // The relay they met on becomes theirs when the group has none.
-        let adopted = through.filter(|_| self.relay.is_none()).cloned();
-        let relay = self.relay.clone().or_else(|| adopted.clone());
+        // The relay they met on becomes theirs when the user chose nothing.
+        let adopted = through
+            .filter(|_| self.relay == RelayChoice::Unset)
+            .cloned();
+        let relay = adopted
+            .clone()
+            .map_or_else(|| self.relay.clone(), RelayChoice::On);
         // Saving the approval waits for a sync in progress, so it runs aside
         // while the new device is still answered.
         let mut admitting: Option<JoinHandle<Result<pkm_mesh::membership::Op, PairError>>> = None;
@@ -888,7 +897,7 @@ impl Shared {
             &create,
             &Gift {
                 server_key: self.server_key,
-                relay: relay.map(|link| format!("{}#token={}", link.url(), link.token())),
+                relay: Some(relay.text()),
                 port: self.service.listening().port(),
             },
         )
@@ -992,8 +1001,11 @@ pub struct JoinOptions {
     pub name: String,
     /// Where to call on the local network; `None` for nowhere.
     pub call: Option<SocketAddr>,
-    /// Tried when the invite names no relay (a typed code).
+    /// Tried when the invite names no relay (a typed code) and the code
+    /// says that the other device is on it.
     pub common_relay: Option<RelayLink>,
+    /// Where [`Tries`] are counted; the same file for every attempt.
+    pub tries: PathBuf,
     pub meeting: Option<OpenMeeting>,
     pub search: Duration,
 }
@@ -1028,8 +1040,8 @@ impl Link {
 pub struct Admitted {
     device: Device,
     pub server_key: Option<[u8; 32]>,
-    /// The relay the group uses.
-    pub relay: Option<RelayLink>,
+    /// What the group's user chose, to keep for this device.
+    pub relay: RelayChoice,
     /// Where the other device accepts sessions, when it is on this network.
     pub peer: Option<SocketAddr>,
     pub notebook: String,
@@ -1066,6 +1078,100 @@ impl Admitted {
     }
 }
 
+/// How many proofs of one code this device sent to someone who did not show
+/// that they have it too. Whoever takes the member's place on the network
+/// can test one guess with each, so there are [`MAX_WRONG`] of them for a
+/// code, however often the user tries again and also after a restart: the
+/// count is in a file. The file names the code by its meeting tag, which the
+/// device calls out on the network anyway.
+struct Tries {
+    file: PathBuf,
+    tag: String,
+}
+
+/// How long a count is kept: much longer than any code works.
+const TRIES_KEPT: u64 = 24 * 60 * 60;
+/// Held while a count changes; attempts overlap when one is replaced.
+static COUNTING: Mutex<()> = Mutex::new(());
+
+impl Tries {
+    fn of(file: PathBuf, code: &Code) -> Self {
+        let tag = code.lan_tag();
+        Self {
+            file,
+            tag: tag.iter().map(|byte| format!("{byte:02x}")).collect(),
+        }
+    }
+
+    /// The counts still kept: tag, count, and when it last changed.
+    fn read(&self) -> io::Result<Vec<(String, u8, u64)>> {
+        let text = match std::fs::read_to_string(&self.file) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            text => text?,
+        };
+        let now = contacts::now();
+        Ok(text
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split(' ');
+                let (tag, count, at) = (fields.next()?, fields.next()?, fields.next()?);
+                Some((tag.to_owned(), count.parse().ok()?, at.parse::<u64>().ok()?))
+            })
+            .filter(|(_, _, at)| at.saturating_add(TRIES_KEPT) > now)
+            .collect())
+    }
+
+    /// Changes the count of this code; `None` leaves it.
+    fn change(&self, next: impl FnOnce(u8) -> Option<u8>) -> io::Result<bool> {
+        let _counting = lock(&COUNTING);
+        let mut counts = self.read()?;
+        let here = counts.iter().position(|(tag, _, _)| *tag == self.tag);
+        let count = here.map_or(0, |at| counts.remove(at).1);
+        let Some(next) = next(count) else {
+            return Ok(false);
+        };
+        if next > 0 {
+            counts.push((self.tag.clone(), next, contacts::now()));
+        }
+        let text: String = counts
+            .iter()
+            .map(|(tag, count, at)| format!("{tag} {count} {at}\n"))
+            .collect();
+        let folder = self.file.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(folder)?;
+        let mut aside = self.file.clone().into_os_string();
+        aside.push(".new");
+        match std::fs::remove_file(&aside) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        create_private(Path::new(&aside), text.as_bytes())?;
+        std::fs::rename(&aside, &self.file)?;
+        sync_folder(folder)?;
+        Ok(true)
+    }
+
+    /// Whether one more proof may be sent. It is counted on disk first, and
+    /// what cannot be counted is not sent.
+    fn take(&self) -> bool {
+        self.change(|count| (count < MAX_WRONG).then(|| count + 1))
+            .unwrap_or(false)
+    }
+
+    fn give_back(&self) {
+        let _ = self.change(|count| count.checked_sub(1));
+    }
+
+    fn spent(&self) -> bool {
+        let _counting = lock(&COUNTING);
+        self.read().is_ok_and(|counts| {
+            counts
+                .iter()
+                .any(|(tag, count, _)| *tag == self.tag && *count >= MAX_WRONG)
+        })
+    }
+}
+
 struct Found {
     link: Link,
     joiner: handshake::Joiner,
@@ -1093,11 +1199,9 @@ struct Search {
     decided: AtomicBool,
     found: Mutex<Option<Found>>,
     changed: Condvar,
-    /// Proofs sent. A stranger could test one guess with each, so there is a
-    /// limit here too.
-    proofs: Mutex<u8>,
-    /// Those that turned out to have gone to someone without the code.
-    strangers: AtomicU8,
+    tries: Tries,
+    /// Proofs whose answer is still awaited.
+    proving: AtomicUsize,
     /// The best the local network has done; see [`JoinProblem::NotFound`].
     answered: AtomicBool,
     allowed: AtomicBool,
@@ -1116,6 +1220,7 @@ impl Joiner {
     pub fn new(options: JoinOptions) -> Self {
         Self {
             shared: Arc::new(Search {
+                tries: Tries::of(options.tries, &options.invite.code),
                 invite: options.invite,
                 name: options.name,
                 key: DeviceKey::generate(),
@@ -1131,8 +1236,7 @@ impl Joiner {
                 decided: AtomicBool::new(false),
                 found: Mutex::new(None),
                 changed: Condvar::new(),
-                proofs: Mutex::new(0),
-                strangers: AtomicU8::new(0),
+                proving: AtomicUsize::new(0),
                 answered: AtomicBool::new(false),
                 allowed: AtomicBool::new(true),
                 relay: Mutex::new(None),
@@ -1197,6 +1301,9 @@ impl Search {
     }
 
     fn run(self: &Arc<Self>) -> Result<Admitted, JoinProblem> {
+        if self.tries.spent() {
+            return Err(JoinProblem::TooManyWrong);
+        }
         for &address in &self.invite.addresses {
             let search = Arc::clone(self);
             thread::spawn(move || search.try_address(address));
@@ -1206,7 +1313,10 @@ impl Search {
             thread::spawn(move || search.look_around(to));
         }
         if let Some(open) = &self.meeting
-            && let Some(link) = self.invite.relay.as_ref().or(self.common_relay.as_ref())
+            && let Some(link) = self.invite.relay.as_ref().or(self
+                .common_relay
+                .as_ref()
+                .filter(|_| self.invite.code.on_known_relay()))
         {
             let (search, open, link) = (Arc::clone(self), Arc::clone(open), link.clone());
             *lock(&self.relay) = Some(RelayTried {
@@ -1401,11 +1511,14 @@ impl Search {
     fn greet(&self, mut link: Link, way: Way, peer: Option<IpAddr>) -> bool {
         // Counted before it is sent: of many strangers that answer at once,
         // only as many get a proof as are left.
+        let mut proving = false;
         let mut may_prove = || {
-            let mut sent = lock(&self.proofs);
-            let left = *sent < MAX_WRONG;
-            *sent += u8::from(left);
-            left
+            self.proving.fetch_add(1, Ordering::SeqCst);
+            proving = self.tries.take();
+            if !proving {
+                self.proving.fetch_sub(1, Ordering::SeqCst);
+            }
+            proving
         };
         let greeted = handshake::Joiner::greet(
             link.conn(),
@@ -1414,6 +1527,13 @@ impl Search {
             &self.name,
             &mut may_prove,
         );
+        if matches!(greeted, Ok(_) | Err(GreetError::Busy)) {
+            // It showed that it has the code, so its proof was no guess.
+            self.tries.give_back();
+        }
+        if proving {
+            self.proving.fetch_sub(1, Ordering::SeqCst);
+        }
         match greeted {
             Ok(joiner) => {
                 // Only one connection gets this far: the member keeps the
@@ -1442,18 +1562,11 @@ impl Search {
                 });
                 true
             }
-            Err(GreetError::Busy) => {
-                // It has the code, so its proof was no guess.
-                *lock(&self.proofs) -= 1;
-                false
-            }
-            Err(GreetError::Nobody { guessed }) => {
-                if guessed {
-                    self.strangers.fetch_add(1, Ordering::SeqCst);
-                }
-                // The others may still be waiting for the member's answer.
-                if self.strangers.load(Ordering::SeqCst) >= MAX_WRONG {
-                    self.fail(JoinProblem::WrongCode);
+            Err(GreetError::Busy) => false,
+            Err(GreetError::Nobody) => {
+                // One of the others may still turn out to be the member.
+                if self.proving.load(Ordering::SeqCst) == 0 && self.tries.spent() {
+                    self.fail(JoinProblem::TooManyWrong);
                     return true;
                 }
                 false
@@ -1490,7 +1603,11 @@ impl Search {
         Ok(Admitted {
             device,
             server_key: gift.server_key,
-            relay: gift.relay.as_deref().and_then(RelayLink::parse),
+            relay: gift
+                .relay
+                .as_deref()
+                .and_then(RelayChoice::parse)
+                .unwrap_or_default(),
             peer: found
                 .peer
                 .filter(|_| gift.port != 0)
@@ -1499,5 +1616,38 @@ impl Search {
             way: found.way,
             link: found.link,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proofs_are_counted_in_the_file_and_given_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("app/tries");
+        let code = Code::random();
+        let tries = || Tries::of(file.clone(), &code);
+        // A member that showed the code costs nothing.
+        for _ in 0..20 {
+            assert!(tries().take());
+            tries().give_back();
+        }
+        for _ in 0..MAX_WRONG {
+            assert!(!tries().spent());
+            assert!(tries().take());
+        }
+        assert!(tries().spent() && !tries().take());
+        tries().give_back();
+        assert!(!tries().spent() && tries().take() && !tries().take());
+        // What cannot be counted is not sent.
+        let nowhere = Tries::of(dir.path().join("app/tries/below"), &code);
+        assert!(!nowhere.take());
+        // Codes from long ago make room.
+        let old = contacts::now() - TRIES_KEPT - 1;
+        std::fs::write(&file, format!("{} 5 {old}\n", tries().tag)).unwrap();
+        assert!(tries().take());
+        assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 1);
     }
 }

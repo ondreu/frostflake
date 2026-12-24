@@ -11,7 +11,8 @@ const FILE: &str = "relay";
 const TOKEN_HEX: usize = 64;
 
 /// The project's relay, which serves every device within limits. The user
-/// turns it on, or a pairing does that could meet nowhere else (`pair.rs`).
+/// turns it on, or a pairing does that could meet nowhere else, while the
+/// user has chosen nothing (`pair.rs`).
 pub const PUBLIC_HOST: &str = "relay.frostflake.dev";
 /// What the app sends instead of a link to choose it.
 pub const PUBLIC: &str = "public";
@@ -80,45 +81,96 @@ impl RelayLink {
         &self.token
     }
 
-    /// The relay this device uses, from its state folder.
-    pub fn load(state: &Path) -> io::Result<Option<Self>> {
+    /// The whole link, as `pkm-relay` prints it. It holds the token.
+    pub fn text(&self) -> String {
+        format!("{}#token={}", self.url(), self.token)
+    }
+}
+
+/// What the user chose for this device.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum RelayChoice {
+    /// Nothing yet: adding a device may use the relay every app knows, and
+    /// keeps it when the devices met nowhere else.
+    #[default]
+    Unset,
+    /// No relay at all.
+    Off,
+    /// This relay and no other.
+    On(RelayLink),
+}
+
+/// How "no relay" is kept and told to a new device.
+const OFF: &str = "off";
+
+impl RelayChoice {
+    /// Reads what [`Self::text`] gave.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim() {
+            "" => Some(Self::Unset),
+            OFF => Some(Self::Off),
+            link => RelayLink::parse(link).map(Self::On),
+        }
+    }
+
+    /// Holds the relay's token, if there is one.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Unset => String::new(),
+            Self::Off => OFF.into(),
+            Self::On(link) => link.text(),
+        }
+    }
+
+    pub fn link(&self) -> Option<&RelayLink> {
+        match self {
+            Self::On(link) => Some(link),
+            Self::Unset | Self::Off => None,
+        }
+    }
+
+    /// The choice kept in the device's state folder.
+    pub fn load(state: &Path) -> io::Result<Self> {
+        let damaged = || {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the saved relay link is damaged",
+            )
+        };
         match fs::read_to_string(state.join(FILE)) {
-            Ok(text) => Self::parse(&text).map(Some).ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "the saved relay link is damaged",
-                )
-            }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            // An empty file says nothing; it must not pass for no choice.
+            Ok(text) if text.trim().is_empty() => Err(damaged()),
+            Ok(text) => Self::parse(&text).ok_or_else(damaged),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::Unset),
             Err(error) => Err(error),
         }
     }
 
-    /// Keeps the link in the state folder: owner-only, replaced whole.
+    /// Keeps a choice in the state folder: owner-only, replaced whole. The
+    /// link of a relay that was used before is gone afterwards.
     pub fn save(&self, state: &Path) -> io::Result<()> {
+        if *self == Self::Unset {
+            return Ok(());
+        }
         let aside = state.join(format!("{FILE}.new"));
+        // A save that was cut short may have left one: it holds a token too.
         match fs::remove_file(&aside) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        create_private(
-            &aside,
-            format!("{}#token={}\n", self.url(), self.token).as_bytes(),
-        )?;
+        create_private(&aside, format!("{}\n", self.text()).as_bytes())?;
         fs::rename(&aside, state.join(FILE))?;
         sync_folder(state)
     }
 
-    /// Forgets the link (the setting is off), and the copy a save that was
-    /// cut short may have left: it holds a token too.
-    pub fn forget(state: &Path) -> io::Result<()> {
-        for name in [format!("{FILE}.new"), FILE.to_owned()] {
-            match fs::remove_file(state.join(name)) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                _ => {}
-            }
+    /// Keeps the relay two devices met on, unless the user chose something:
+    /// also "off" is a choice. Says whether it was kept.
+    pub fn adopt(state: &Path, link: &RelayLink) -> io::Result<bool> {
+        if Self::load(state)? != Self::Unset {
+            return Ok(false);
         }
-        sync_folder(state)
+        Self::On(link.clone()).save(state)?;
+        Ok(true)
     }
 }
 
@@ -165,17 +217,21 @@ mod tests {
         );
     }
 
+    fn link(host: &str, digit: &str) -> RelayLink {
+        RelayLink::parse(&format!("https://{host}/#token={}", digit.repeat(64))).unwrap()
+    }
+
     #[test]
-    fn the_link_is_saved_privately_and_forgotten() {
+    fn the_choice_is_saved_privately_and_leaves_no_token_when_turned_off() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(RelayLink::load(dir.path()).unwrap(), None);
-        let first =
-            RelayLink::parse(&format!("https://a.example/#token={}", "a".repeat(64))).unwrap();
-        let second =
-            RelayLink::parse(&format!("https://b.example:444/#token={}", "b".repeat(64))).unwrap();
-        first.save(dir.path()).unwrap();
+        let load = || RelayChoice::load(dir.path()).unwrap();
+        assert_eq!(load(), RelayChoice::Unset);
+        let second = RelayChoice::On(link("b.example:444", "b"));
+        RelayChoice::On(link("a.example", "a"))
+            .save(dir.path())
+            .unwrap();
         second.save(dir.path()).unwrap();
-        assert_eq!(RelayLink::load(dir.path()).unwrap(), Some(second));
+        assert_eq!(load(), second);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -187,15 +243,32 @@ mod tests {
         }
         // A save that was cut short.
         fs::write(dir.path().join("relay.new"), "half a link").unwrap();
-        RelayLink::forget(dir.path()).unwrap();
-        RelayLink::forget(dir.path()).unwrap();
-        assert_eq!(RelayLink::load(dir.path()).unwrap(), None);
-        assert_eq!(
-            fs::read_dir(dir.path()).unwrap().count(),
-            0,
-            "nothing is left behind"
-        );
-        fs::write(dir.path().join(FILE), "torn").unwrap();
-        assert!(RelayLink::load(dir.path()).is_err());
+        RelayChoice::Off.save(dir.path()).unwrap();
+        assert_eq!(load(), RelayChoice::Off);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(dir.path().join(FILE)).unwrap(), "off\n");
+        for damaged in ["torn", ""] {
+            fs::write(dir.path().join(FILE), damaged).unwrap();
+            assert!(RelayChoice::load(dir.path()).is_err());
+        }
+    }
+
+    #[test]
+    fn a_relay_is_adopted_only_when_nothing_was_chosen() {
+        let met = link("met.example", "c");
+        for (chosen, kept) in [
+            (RelayChoice::Unset, RelayChoice::On(met.clone())),
+            (RelayChoice::Off, RelayChoice::Off),
+            (
+                RelayChoice::On(link("own.example", "d")),
+                RelayChoice::On(link("own.example", "d")),
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            chosen.save(dir.path()).unwrap();
+            let adopted = RelayChoice::adopt(dir.path(), &met).unwrap();
+            assert_eq!(adopted, chosen == RelayChoice::Unset);
+            assert_eq!(RelayChoice::load(dir.path()).unwrap(), kept);
+        }
     }
 }

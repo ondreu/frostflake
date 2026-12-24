@@ -83,7 +83,7 @@ let relay = query.has("relay") ? { host: "relay.example.com", state: query.get("
 const relayHost = { relay: async () => relay, setRelay: async (link) => {
   if (link === "public") { relay = { host: "relay.frostflake.dev", state: "connected" }; return; }
   if (link === "bad") throw new Error("The relay answered but did not accept the link.");
-  relay = link === null ? null : { host: "relay.example.com", state: "connected" };
+  relay = link === null ? { host: null, state: "off" } : { host: "relay.example.com", state: "connected" };
 } };
 const devices = h(SetCard, { title: "Devices" }, h(ServerDevices, { host, thisDevice: "Laptop" }), h(ServerAddDevice, { host }));
 const server = (change, extra = {}) => [h(SyncStatusCard, { glance: serverGlance({ ...base, ...change }, "sync.example.com"), ...extra }), devices];
@@ -316,14 +316,20 @@ try {
     await failing.getByRole("button", { name: "Remove device" }).click();
     await failing.getByRole("alert").filter({ hasText: "Try again." }).waitFor();
     await failing.close();
-    // Beyond the home network: off at first; the wizard ends with a tested link.
+    // Beyond the home network: nothing is marked until the user chooses, so
+    // that Off can be chosen; the wizard ends with a tested link.
     const outside = await visit("outside");
-    assert.equal(await outside.getByRole("radio", { name: /^Off/ }).isChecked(), true, "off by default");
+    await outside.getByText("Not chosen yet.").waitFor();
+    assert.equal(await outside.locator("input[type=radio]:checked").count(), 0, "nothing was chosen");
+    await look(outside, "outside-unset");
+    await outside.getByRole("radio", { name: /^Off/ }).click();
+    await outside.getByText("Not chosen yet.").waitFor({ state: "detached" });
     assert.equal(await outside.getByRole("radio").count(), 3, "off, the shared relay and an own one");
     await look(outside, "outside-off");
     await outside.getByRole("radio", { name: /^Own relay/ }).click();
     await choose(outside, "Cancel");
     assert.equal(await outside.getByRole("radio", { name: /^Off/ }).isChecked(), true, "cancelling leaves it off");
+    assert.equal(await outside.locator(".relay-state").count(), 0, "off has no relay to report on");
     await outside.getByRole("radio", { name: /^Own relay/ }).click();
     await outside.getByLabel("Domain for the relay").fill("relay");
     await choose(outside, "Continue");

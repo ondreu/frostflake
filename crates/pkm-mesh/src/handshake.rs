@@ -148,7 +148,7 @@ pub struct Info {
 pub struct Gift {
     /// The key for server sync, when the notebook has one.
     pub server_key: Option<[u8; 32]>,
-    /// The link of the relay the devices use, with its token.
+    /// The relay setting of the devices: a link with its token, or `off`.
     pub relay: Option<String>,
     /// The port the member accepts sessions on, on the local network.
     pub port: u16,
@@ -282,9 +282,8 @@ pub enum GreetError {
     Refused(Notice),
     /// The member is confirming another connection.
     Busy,
-    /// Nobody with the code there. `guessed`: whoever it is was sent this
-    /// device's proof, and could test one guess with it.
-    Nobody { guessed: bool },
+    /// Nobody who showed that they have the code.
+    Nobody,
 }
 
 impl Joiner {
@@ -298,39 +297,36 @@ impl Joiner {
         name: &str,
         may_prove: &mut dyn FnMut() -> bool,
     ) -> Result<Self, GreetError> {
-        let nobody = |guessed| move |_: std::io::Error| GreetError::Nobody { guessed };
+        let nobody = |_: std::io::Error| GreetError::Nobody;
         conn.patience(PATIENCE);
         let (machine, message) = PakeJoiner::start(&code.text(), conn.binding());
-        conn.send(&message).map_err(nobody(false))?;
-        let theirs = conn.recv().map_err(nobody(false))?;
+        conn.send(&message).map_err(nobody)?;
+        let theirs = conn.recv().map_err(nobody)?;
         if let Some(notice) = Notice::read(&theirs) {
             return Err(GreetError::Refused(notice));
         }
-        let pake = machine
-            .step(&theirs)
-            .map_err(|_| GreetError::Nobody { guessed: false })?;
+        let pake = machine.step(&theirs).map_err(|_| GreetError::Nobody)?;
         if !may_prove() {
-            return Err(GreetError::Nobody { guessed: false });
+            return Err(GreetError::Nobody);
         }
         let mut body = key.member_key().0.to_vec();
         put_bytes(&mut body, name.as_bytes());
-        conn.send(&pake.seal(JOINER, &body)).map_err(nobody(true))?;
-        let answer = conn.recv().map_err(nobody(true))?;
+        conn.send(&pake.seal(JOINER, &body)).map_err(nobody)?;
+        let answer = conn.recv().map_err(nobody)?;
         if let Some(notice) = Notice::read(&answer) {
             return Err(GreetError::Refused(notice));
         }
-        let nobody = GreetError::Nobody { guessed: true };
         let Ok(body) = pake.open(MEMBER, &answer) else {
-            return Err(nobody);
+            return Err(GreetError::Nobody);
         };
         let mut reader = Reader(body);
         match reader.u8() {
             Some(BUSY) => return Err(GreetError::Busy),
             Some(INFO) => {}
-            _ => return Err(nobody),
+            _ => return Err(GreetError::Nobody),
         }
         let (Some(device), Some(notebook)) = (reader.text(), reader.text()) else {
-            return Err(nobody);
+            return Err(GreetError::Nobody);
         };
         Ok(Self {
             pake,

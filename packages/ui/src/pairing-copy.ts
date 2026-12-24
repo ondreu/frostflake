@@ -53,7 +53,7 @@ export function joinFailure(problem: JoinProblem, t: Translate): Failure & { ste
       } else if (relay) {
         steps.push(t("pair.do.relayDown", "This device could not reach {relay}. Check its internet connection, or put both devices on the same Wi-Fi.", { relay: relayName(relay, t) }));
       } else {
-        steps.push(t("pair.do.sameWifi", "Put both devices on the same Wi-Fi. A guest network often keeps devices apart."));
+        steps.push(t("pair.do.sameWifi", "Put both devices on the same Wi-Fi. A guest network often keeps devices apart. If you use your own relay, scanning the QR code also works from elsewhere."));
       }
       return { step: 0, title: t("pair.failed.notFound", "Your other device was not found."), steps };
     }
@@ -102,7 +102,7 @@ export function hostFailure(problem: HostProblem, t: Translate): Failure {
 export function reachText(relays: RelayStanding[], t: Translate): string {
   const reached = relays.filter((relay) => relay.state === "connected");
   if (reached.some((relay) => relay.host !== PUBLIC_RELAY)) {
-    return t("pair.reach.own", "Works on this network, and from anywhere through your relay.");
+    return t("pair.reach.own", "Works on this network. The QR code also works from anywhere, through your relay; the typed code does not.");
   }
   if (reached.length) {
     return t("pair.reach.public", "Works on this network. From another one, the two devices meet through the Frostflake relay, which cannot read your notes.");

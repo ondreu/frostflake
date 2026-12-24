@@ -409,11 +409,12 @@ pub fn seal_for_passphrase(
     passphrase: &str,
     ca_pem: Option<&[u8]>,
 ) -> Result<SealedWords, SetupError> {
+    // `seal` refuses it too; this is before the slow part.
     pkm_mesh::check_passphrase(passphrase).map_err(|_| SetupError::PassphraseShort)?;
     let key = passphrase_key(&Client::new_with_ca(server, ca_pem)?, passphrase)?;
     Ok(SealedWords {
         shown: key.shown(),
-        sealed: key.seal(kit),
+        sealed: key.seal(kit).map_err(|_| SetupError::PassphraseShort)?,
     })
 }
 

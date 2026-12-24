@@ -2656,6 +2656,14 @@ the desk 1.2 s and on the phone 2.2 s, both by relay; VPN without a relay and a
 sleeping desk "not found" with the reasons (the search is cut to 8 s there, 30 s in the app); a desk that falls asleep
 while confirming after 10.8 s; expired and wrong codes named at once. The relay
 there is a local one; no test uses the project's relay.
+
+After the review of the same day:
+- With relays off or an own relay, no device asks for the project's relay, also after a restart (`the_public_relay_is_asked_only_when_the_user_chose_nothing`, `a_relay_is_adopted_only_when_nothing_was_chosen`, and Off chosen in the real app in `desktop_mesh_two_apps.mjs`).
+- One code gives ten guesses in all, five at each device, also with retries and restarts (`one_code_gives_ten_guesses_in_all_and_trying_again_gives_no_more`).
+- The core makes no box for a passphrase under 16 characters; a failed join removes only the folder it made; the QR code's text is not in what the core sends to the page.
+- `crates/pkm-sync-server/tests/passphrase.rs`: the same passphrase twice on one server, and a database with the tables of the release before.
+- Each of these tests was seen to fail with its fix taken out.
+
 ## Canvas cards (`claude/kind-rubin-ri70ds`, December 24, 2026)
 
 Session container; `scripts/run_heavy.sh` needs a systemd user session, which it

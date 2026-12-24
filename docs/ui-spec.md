@@ -726,8 +726,9 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   sync each other device has Remove, which asks first and offers the devices
   that one added. A removal that could not be saved stays in the status card
   until it is. On the desktop, "Outside your home network" follows: Off,
-  Frostflake relay or Own relay. It starts off, and a pairing that needed the
-  relay turns it on and says so. Own relay opens three steps (what you need and your
+  Frostflake relay or Own relay. Nothing is marked until the user chooses, and a
+  line says that adding a device then also tries the Frostflake relay; a pairing that
+  needed it turns it on and says so. With Off or an own relay it is never used. Own relay opens three steps (what you need and your
   domain; the file and two commands for the server; paste the link, tested
   before it counts) with a way straight to the last step for the next device.
   Once on, it shows the relay's host and state, never the link. The device map, key fingerprints, own file rules, values by hand and details

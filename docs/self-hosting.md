@@ -528,9 +528,9 @@ or file and device names.
 
 Without a server of your own, Settings → Sync → Outside your home network →
 Frostflake relay uses the project's relay at `relay.frostflake.dev`. It is off
-until you turn it on. One exception: adding a device also tries it when you have
-no relay of your own, and if the two devices could meet only there, both keep it
-on. The app says so on both screens, and you can turn it off. It is the same program with
+until you turn it on. One exception: while you have chosen nothing there,
+adding a device also tries it, and if the two devices could meet only there,
+both keep it on. With Off or an own relay it is never used. The app says so on both screens, and you can turn it off. It is the same program with
 `serve-open`: no token, at most 200 connections, 32 from one address, and
 1 MB a second for each. It keeps who is connected in memory only. When slow
 receivers fill 96 MB, it disconnects every device and takes them back once the

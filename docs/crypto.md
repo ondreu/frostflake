@@ -160,7 +160,8 @@ The only pairing between devices since December 24, 2026: `pkm-mesh/src/handshak
 gone, so there is nothing to fall back to.
 
 **The code.** Nine Crockford base-32 characters, shown as `ABC-DEF-GHJ`:
-- characters 1–3 (15 bits) name the meeting place and are not secret;
+- characters 1–3 name the meeting place (14 bits) and are not secret; their
+  first bit says that the member is not on the project's relay;
 - characters 4–8 (25 bits) are secret and go into nothing but SPAKE2;
 - character 9 is a check, so one wrong character is caught before a guess is spent.
 
@@ -205,19 +206,37 @@ carry, so they cannot be replayed on another connection. The server key and the
 relay's token are protected by that channel and authenticated by the tag, not
 encrypted a second time under the PAKE key.
 
-**Guessing.** Five guesses at 25 bits: 5 in 33.5 million per window, where
-version 1 gave one in a million. A transcript gives nothing to test (SPAKE2).
+**Guessing.** Ten guesses at 25 bits for a code and a new device: 10 in 33.5
+million, about 1 in 3.4 million, where version 1 gave one in a million. The two
+devices cannot count together, because an attacker between them can talk to each
+alone. So each has its own five:
+- the member checks at most five wrong codes, then the window is over; a new
+  window has a new code;
+- a new device sends at most five proofs of a code to others than the member.
+  Each is counted on disk before it is sent (`pairing-tries` in the app's private
+  folder: the public network name of the code, a number and a time, kept for a
+  day), so trying again or restarting the app gives no more. A proof that the
+  member answered with its own is not counted. What cannot be counted is not sent.
+
+A code typed into several new devices gives five more guesses for each of them.
+A transcript gives nothing to test (SPAKE2).
 Connections that end before the code is proved cost nothing, so a stray caller
 cannot close the window; five wrong codes do, and the member is told that
-someone may be trying to get in. The new device sends its proof to at most five
-strangers, counted before each is sent, because whoever answers in the member's
-place can test one guess with it. A code that is over is refused by name for ten
+someone may be trying to get in. A code that is over is refused by name for ten
 more minutes, so the new device can say "expired" instead of searching.
 
-**Relay used without being asked.** When no relay is set, pairing also waits on
-the project's relay, because a VPN or a phone that blocks the local network
-leaves no other way. If the two met there, both keep using it; the member's
-confirm screen and the end of joining say so, and it can be turned off. The
+**Which relay.** What the user chose for the device decides
+(`RelayChoice`, the file `relay` beside `device.key`):
+- *Off*: the window is on no relay.
+- *Own relay*: it is on that one only. The QR code names it. The nine typed
+  characters cannot, so they work on the local network only.
+- *Nothing chosen yet*: it is on the project's relay as well, because a VPN or a
+  phone that blocks the local network leaves no other way. If the two met there, both keep using it; the member's
+  confirm screen and the end of joining say so, and it can be turned off.
+
+With Off or an own relay neither device contacts the project's relay or adopts
+it, also after a restart: the code itself says so to the new device, which gets
+the setting with the notebook. Changing the setting ends an open window. The
 content stays end-to-end encrypted; the relay learns IP addresses, device keys
 and times (`docs/p2p.md`).
 
@@ -560,7 +579,8 @@ by itself, through a box on the sync server that holds the words:
 **What this gives up.** With the words alone nobody can guess. A passphrase can
 be guessed by a malicious or stolen server, offline, at one Argon2id run per
 guess; one salt per server lets one run test all its vaults. So the passphrase
-must have at least 16 characters, the screen suggests five random words and says
+must have at least 16 characters (`PassphraseKey::seal` makes no box for a
+shorter one, whatever the screen allows), the screen suggests five random words and says
 who could use it, and it stays optional. Online, the rate limit makes guessing
 useless. `shown` alone, taken from a log or a proxy, gets the box and not what
 opens it.
@@ -597,7 +617,7 @@ and `desktop_server_setup.mjs` in the apps.
 - **Network attacker on LAN (mesh).**
   - Passive: Noise encrypts everything.
   - Active relay: the Noise handshake is unauthenticated, but the proof binds the handshake hash and each device key, so a man in the middle fails `BadProof` (`session.rs:296-312`).
-  - Pairing needs the code. Five guesses per window at 25 secret bits: about 1 in 6.7 million (4.5). Who is near can also use up those guesses or answer under the meeting name, which stops the pairing and gives nothing away.
+  - Pairing needs the code. Five guesses at each of the two devices at 25 secret bits: about 1 in 3.4 million (4.5). Who is near can also use up those guesses or answer under the meeting name, which stops the pairing and gives nothing away.
   - A LAN attacker can send discovery lookalikes, but a session still requires membership.
   - Before authentication a peer can announce a session message up to 4 GiB (`noise.rs:25,133`). **Fixed December 12 (`iris/crypto-preauth-cap`): the pre-proof cap is 64 KiB, 4 MiB after the proof verifies and 128 MiB once the peer is known to be a member (§7.4).**
 - **Removed device.**

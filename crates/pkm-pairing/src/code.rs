@@ -2,12 +2,15 @@
 //! `ABC-DEF-GHJ`, to scan inside a QR code or to type.
 //!
 //! The first three characters (15 bits) only say *where* to meet: they name
-//! the waiting device on the local network and on a relay. The next five
+//! the waiting device on the local network and on a relay. One of those bits
+//! says that it does not wait on the relay every app knows, so that the new
+//! device does not ask there either. The next five
 //! (25 bits) are the secret, and are used in nothing but SPAKE2. The last
 //! one is a check character, so a slip of the finger is caught before a
 //! guess is spent on it. A code opens one pairing window, which ends after
-//! ten minutes or [`MAX_WRONG`] wrong codes: a stranger's chance to guess it
-//! is 5 in 33 million, where the earlier six digits gave one in a million.
+//! ten minutes or [`MAX_WRONG`] wrong codes. A new device spends at most as
+//! many proofs on strangers, so guessing at both ends succeeds 10 times in
+//! 33 million.
 
 use sha2::{Digest, Sha256};
 
@@ -16,8 +19,13 @@ const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const LOCATOR: usize = 3;
 const LENGTH: usize = 9;
 
-/// How many wrong codes end a pairing window.
+/// How many wrong codes end a pairing window, and how many proofs of one
+/// code a new device sends to others than the member.
 pub const MAX_WRONG: u8 = 5;
+
+/// Set in the first symbol of a code whose window is not on the relay every
+/// app knows.
+const APART: u8 = 16;
 
 /// A pairing code. It has no Debug or Display on purpose: it is a secret
 /// for as long as its window is open.
@@ -44,13 +52,29 @@ fn check(symbols: &[u8]) -> u8 {
 }
 
 impl Code {
-    /// A fresh code from the system's random generator.
+    /// A fresh code for a window on the relay every app knows.
     pub fn random() -> Self {
+        Self::fresh(false)
+    }
+
+    /// A fresh code for a window that is not on that relay: the user turned
+    /// relays off or has their own.
+    pub fn random_apart() -> Self {
+        Self::fresh(true)
+    }
+
+    /// Whether the window may be looked for on the relay every app knows.
+    pub fn on_known_relay(&self) -> bool {
+        self.0[0] & APART == 0
+    }
+
+    fn fresh(apart: bool) -> Self {
         let mut symbols = [0u8; LENGTH];
         getrandom::fill(&mut symbols[..LENGTH - 1]).expect("the system random generator works");
         for symbol in &mut symbols {
             *symbol &= 31;
         }
+        symbols[0] = symbols[0] & !APART | if apart { APART } else { 0 };
         symbols[LENGTH - 1] = check(&symbols[..LENGTH - 1]);
         Self(symbols)
     }
@@ -127,6 +151,16 @@ impl Code {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_says_whether_its_window_is_on_the_relay_every_app_knows() {
+        for _ in 0..200 {
+            for (code, known) in [(Code::random(), true), (Code::random_apart(), false)] {
+                let typed = Code::parse(&code.shown().to_lowercase()).unwrap();
+                assert_eq!(typed.on_known_relay(), known);
+            }
+        }
+    }
 
     #[test]
     fn a_code_survives_the_way_people_type_it() {

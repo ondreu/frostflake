@@ -321,7 +321,8 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   confirm on their own screen. The new device tries the addresses in the QR
   code, a call on the local network and a relay at the same time, and uses what
   answers. SPAKE2 proves the code, so it never crosses the connection; the
-  window ends after ten minutes or five wrong codes. The protocol and its
+  window ends after ten minutes or five wrong codes. With relays off or an own
+  relay set, neither device contacts the project's relay. The protocol and its
   limits are in [crypto.md](crypto.md), 4.5. When it fails, the app names the
   step (find, confirm, copy) and what to do: both devices report whether a VPN
   is on, whether the system lets the app use the local network, and how each
@@ -385,8 +386,8 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   does not answer is tried less often, up to every five minutes. The
   membership check of every session is unchanged. `pkm-mcp --mesh` has no
   setting for it yet, so an always-on server host still serves the local network only.
-- The relay's link (`https://HOST/#token=…`) is the file `relay` in the
-  device's private state folder (0600), never in `mesh.json`, status or
+- The relay's link (`https://HOST/#token=…`), or `off`, is the file `relay` in the
+  device's private state folder (0600; no file means the user has not chosen), never in `mesh.json`, status or
   logs. The app shows the host and how the relay answers. A new device
   gets the link in pairing.
 - Two defects fixed with it: a round dialed remembered local addresses with

@@ -25,7 +25,7 @@ use std::{
 use pkm_mesh_iroh::open_meeting;
 use pkm_mesh_native::{
     pair::{HostOptions, Invite, JoinOptions, JoinStatus, Joiner, PairingHost, PairingStatus},
-    relay::RelayLink,
+    relay::{RelayChoice, RelayLink},
     service::{LanSettings, MeshService},
     setup::{DISCOVERY_PORT, KitDraft},
     state::MeshState,
@@ -113,7 +113,7 @@ fn member(dir: &Path, seconds: u64) {
             lifetime: Duration::from_secs(seconds),
             notebook: "Garden".into(),
             server_key: None,
-            relay: link("PKM_TEST_RELAY"),
+            relay: link("PKM_TEST_RELAY").map_or(RelayChoice::Unset, RelayChoice::On),
             common_relay: link("PKM_TEST_COMMON_RELAY"),
             meeting: Some(open_meeting(ca())),
             adopt: None,
@@ -159,6 +159,7 @@ fn join(dir: &Path, file: &Path, seconds: u64) {
         name: "Phone".into(),
         call: Some(([255, 255, 255, 255], DISCOVERY_PORT).into()),
         common_relay: link("PKM_TEST_COMMON_RELAY"),
+        tries: dir.join("tries"),
         meeting: Some(open_meeting(ca())),
         search: Duration::from_secs(seconds),
     });

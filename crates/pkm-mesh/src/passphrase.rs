@@ -34,6 +34,9 @@ pub struct TooShort;
 pub struct PassphraseKey {
     show: [u8; 32],
     open: Zeroizing<[u8; 32]>,
+    /// Long enough to protect a new vault. A short one may still look for a
+    /// box, which then is not there.
+    seals: Result<(), TooShort>,
 }
 
 /// Spaces at the ends come from typing and copying, not from the passphrase.
@@ -72,6 +75,7 @@ impl PassphraseKey {
         Self {
             show: half(b"\0show\0"),
             open: Zeroizing::new(half(b"\0open\0")),
+            seals: check_passphrase(passphrase),
         }
     }
 
@@ -81,8 +85,10 @@ impl PassphraseKey {
         self.show.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
-    /// Puts the kit's words into a box this passphrase opens.
-    pub fn seal(&self, kit: &RecoveryKit) -> Vec<u8> {
+    /// Puts the kit's words into a box this passphrase opens. Every way to
+    /// make a box ends here, so a short passphrase is refused here.
+    pub fn seal(&self, kit: &RecoveryKit) -> Result<Vec<u8>, TooShort> {
+        self.seals?;
         let mut nonce = [0u8; NONCE];
         getrandom::fill(&mut nonce).expect("the system random generator works");
         let entropy = kit.entropy();
@@ -96,7 +102,7 @@ impl PassphraseKey {
                 },
             )
             .expect("32 bytes can be sealed");
-        [&nonce[..], &sealed].concat()
+        Ok([&nonce[..], &sealed].concat())
     }
 
     /// The kit in the box, or `None` when it is not this passphrase's.
@@ -137,7 +143,7 @@ mod tests {
     #[test]
     fn the_passphrase_and_the_words_open_the_same_kit() {
         let kit = RecoveryKit::generate();
-        let sealed = key("four plain words here", &SALT).seal(&kit);
+        let sealed = key("four plain words here", &SALT).seal(&kit).unwrap();
         assert_eq!(sealed.len(), BOX_BYTES);
         // Typed again, with the space a phone's keyboard adds.
         let opened = key(" four plain words here ", &SALT).open(&sealed).unwrap();
@@ -153,7 +159,7 @@ mod tests {
     fn another_passphrase_salt_or_box_opens_nothing() {
         let kit = RecoveryKit::generate();
         let right = key("four plain words here", &SALT);
-        let sealed = right.seal(&kit);
+        let sealed = right.seal(&kit).unwrap();
         assert!(key("four plain words hers", &SALT).open(&sealed).is_none());
         assert!(
             key("four plain words here", &[8; 32])
@@ -167,7 +173,7 @@ mod tests {
         }
         assert!(right.open(&sealed[1..]).is_none());
         assert!(right.open(&[]).is_none());
-        assert_ne!(sealed, right.seal(&kit), "a nonce is used once");
+        assert_ne!(sealed, right.seal(&kit).unwrap(), "a nonce is used once");
     }
 
     #[test]
@@ -177,8 +183,9 @@ mod tests {
         let server = PassphraseKey {
             show: right.show,
             open: Zeroizing::new(right.show),
+            seals: Ok(()),
         };
-        assert!(server.open(&right.seal(&kit)).is_none());
+        assert!(server.open(&right.seal(&kit).unwrap()).is_none());
     }
 
     #[test]
@@ -186,5 +193,9 @@ mod tests {
         assert_eq!(check_passphrase("fifteen letters"), Err(TooShort));
         assert_eq!(check_passphrase("   fifteen letters   "), Err(TooShort));
         assert_eq!(check_passphrase("sixteen letters!"), Ok(()));
+        let seal = |passphrase| key(passphrase, &SALT).seal(&RecoveryKit::generate());
+        assert_eq!(seal("fifteen letters"), Err(TooShort));
+        assert_eq!(seal("   fifteen letters   "), Err(TooShort));
+        assert!(seal("sixteen letters!").is_ok());
     }
 }

@@ -58,6 +58,7 @@ use pkm_mesh_native::{
         HostOptions, Invite, JoinOptions, JoinStatus, Joiner, LIFETIME, PairingHost, PairingStatus,
         SEARCH,
     },
+    relay::RelayChoice,
     running::report,
     service::{LanSettings, MeshService},
     setup::DISCOVERY_PORT,
@@ -178,7 +179,7 @@ fn pair(args: &Args, state_dir: &Path) -> Result<(), String> {
             lifetime: LIFETIME,
             notebook: args.get("--name").unwrap_or("Notebook").to_owned(),
             server_key: None,
-            relay: None,
+            relay: RelayChoice::Off,
             common_relay: None,
             meeting: None,
             adopt: None,
@@ -220,6 +221,14 @@ fn pair(args: &Args, state_dir: &Path) -> Result<(), String> {
     }
 }
 
+/// `<folder>.<name>`, next to the folder: that is not there yet.
+fn beside(folder: &Path, name: &str) -> PathBuf {
+    let mut path = folder.as_os_str().to_owned();
+    path.push(".");
+    path.push(name);
+    path.into()
+}
+
 fn join(args: &Args, state_dir: &Path) -> Result<(), String> {
     let vault = open_vault(args)?;
     if MeshState::exists(state_dir) {
@@ -243,6 +252,7 @@ fn join(args: &Args, state_dir: &Path) -> Result<(), String> {
         name,
         call,
         common_relay: None,
+        tries: beside(state_dir, "tries"),
         meeting: None,
         search: SEARCH,
     });

@@ -224,7 +224,7 @@ pub async fn mesh_add_device(session: tauri::State<'_, Session>) -> Result<HostV
                 lifetime: LIFETIME,
                 notebook: open.info().name,
                 server_key,
-                relay: run.saved_relay(),
+                relay: run.relay_choice(),
                 common_relay: common_relay(),
                 meeting: Some(pkm_mesh_iroh::open_meeting(relay_ca()?)),
                 adopt: Some(Box::new(move |link| {
@@ -309,9 +309,41 @@ struct Attempt {
     into: Option<Arc<Open>>,
     /// Where the notebook's folder goes, when the user picked a place.
     parent: Mutex<Option<PathBuf>>,
-    /// The folder made for it, once the user said yes.
-    folder: Mutex<Option<PathBuf>>,
+    /// Its folder, once the user said yes.
+    folder: Mutex<Option<Folder>>,
     end: Mutex<Option<End>>,
+}
+
+/// Where the notebook goes.
+struct Folder {
+    path: PathBuf,
+    /// This attempt made it. An empty folder that was there before is used
+    /// too, and is the user's.
+    made: bool,
+}
+
+impl Folder {
+    fn take(path: PathBuf) -> std::io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let made = match fs::create_dir(&path) {
+            Ok(()) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                vaults::prepare_new(&path)?;
+                false
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(Self { path, made })
+    }
+
+    /// Takes back what [`Self::take`] made, and only while it is empty.
+    fn give_back(self) {
+        if self.made {
+            let _ = fs::remove_dir(self.path);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -396,6 +428,7 @@ pub async fn mesh_join_start(
             name,
             call,
             common_relay: common_relay(),
+            tries: app.state::<AppConfig>().dir.join("pairing-tries"),
             meeting: Some(pkm_mesh_iroh::open_meeting(relay_ca()?)),
             search: search_time(),
         }),
@@ -433,23 +466,17 @@ impl Attempt {
         let admitted = match self.joiner.run() {
             Ok(admitted) => admitted,
             Err(problem) => {
-                self.remove_folder();
+                if let Some(folder) = lock(&self.folder).take() {
+                    folder.give_back();
+                }
                 return End::Failed(problem);
             }
         };
         self.settle(app, admitted).unwrap_or_else(not_saved)
     }
 
-    /// Takes back the folder made for a notebook that did not come. Only
-    /// while it is empty.
-    fn remove_folder(&self) {
-        if let Some(folder) = lock(&self.folder).take() {
-            let _ = fs::remove_dir(folder);
-        }
-    }
-
     fn settle(&self, app: &tauri::AppHandle, admitted: Admitted) -> Result<End, CommandError> {
-        let relay = admitted.relay.clone();
+        let relay = admitted.relay.link().cloned();
         let joined = |location, synced| End::Joined {
             location,
             synced,
@@ -468,7 +495,8 @@ impl Attempt {
         }
         // Made before this device said yes.
         let folder = lock(&self.folder)
-            .clone()
+            .as_ref()
+            .map(|folder| folder.path.clone())
             .ok_or_else(|| failed("open_failed", "The new notebook has no folder."))?;
         let vault = Vault::open(&folder).map_err(CommandError::from)?;
         let config = app.state::<AppConfig>();
@@ -513,9 +541,7 @@ fn keep(
     })?;
     // The device exists now. What follows is written again at the next open
     // or can be set in Settings, so a failure does not undo it.
-    if let Some(link) = relay
-        && let Err(error) = link.save(&state_dir)
-    {
+    if let Err(error) = relay.save(&state_dir) {
         log_line!("pkm-desktop: mesh: relay setting: {error}");
     }
     let config = sync_setup::app_settings();
@@ -596,7 +622,12 @@ pub async fn mesh_join_status(
                 way,
                 confirmed,
             } => {
-                let folder = match (&attempt.into, lock(&attempt.folder).clone()) {
+                let folder = match (
+                    &attempt.into,
+                    lock(&attempt.folder)
+                        .as_ref()
+                        .map(|folder| folder.path.clone()),
+                ) {
                     (Some(_), _) => None,
                     (None, Some(made)) => Some(made),
                     (None, None) => attempt.place(&app, &notebook),
@@ -659,13 +690,12 @@ pub async fn mesh_join_answer(
                 let folder = attempt.place(&app, &notebook).ok_or_else(|| {
                     failed("invalid_folder", "Choose a folder for the new vault.")
                 })?;
-                vaults::prepare_new(&folder).map_err(|_| {
+                *made = Some(Folder::take(folder).map_err(|_| {
                     failed(
                         "invalid_folder",
                         "The notebook's folder could not be made there. Choose another place.",
                     )
-                })?;
-                *made = Some(folder);
+                })?);
             }
         }
         attempt.joiner.answer(join);
@@ -756,6 +786,49 @@ mod tests {
             assert_eq!(folder_name(name), folder, "{name}");
         }
         assert_eq!(folder_name(&"é".repeat(200)).chars().count(), 60);
+    }
+
+    /// A join that is cancelled or fails, up to the point where the folder
+    /// is taken back.
+    fn fails_with(folder: &Path) {
+        Folder::take(folder.to_owned()).unwrap().give_back();
+    }
+
+    #[test]
+    fn a_failed_join_removes_only_the_folder_it_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, old) = (dir.path().join("Vaults/New"), dir.path().join("Old"));
+        fails_with(&new);
+        assert!(!new.exists());
+        fs::create_dir(&old).unwrap();
+        fails_with(&old);
+        assert!(old.is_dir(), "an empty folder of the user's stays");
+        // Something came into the one it made.
+        let made = Folder::take(new.clone()).unwrap();
+        fs::write(new.join("Note.md"), "mine").unwrap();
+        made.give_back();
+        assert!(new.join("Note.md").exists());
+        assert!(Folder::take(new).is_err());
+    }
+
+    /// What goes from the core to the page holds the code to type, and not
+    /// the QR code's text, which can hold a relay's token.
+    #[test]
+    fn the_qr_codes_text_is_drawn_and_never_sent() {
+        let status = || PairingStatus::Waiting {
+            code: "ABC-DEF-GHJ".into(),
+            invite: "FROSTFLAKE/2/ABCDEFGHJ/0/HOST*TOKEN/".into(),
+            expires_at: 1,
+            wrong: 0,
+            left: false,
+            relays: Vec::new(),
+        };
+        let plain = serde_json::to_value(status()).unwrap();
+        assert!(plain.get("invite").is_none());
+        let shown = serde_json::to_string(&view(status())).unwrap();
+        assert!(shown.contains("ABC-DEF-GHJ") && shown.contains("squares"));
+        assert!(!shown.contains("TOKEN") && !shown.contains("FROSTFLAKE"));
+        assert!(!plain.to_string().contains("TOKEN"));
     }
 
     #[test]
