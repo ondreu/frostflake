@@ -100,9 +100,11 @@ export const MORE_TOOLS: MoreTool[] = [
     { path: text, new_path: { type: "string", description: "The folder's whole new path" } }, ["path", "new_path"]),
 
   // Home, pins, attachments, PDF
-  read("extras", (host) => host.hearthRead, "read_home", "The cards of Home, the start page. The user may call it Hearth or the dashboard."),
-  write("extras", (host) => host.hearthRead && host.hearthWrite && host.hearthCardWrite, "add_home_card", `Add a card to Home (Hearth, the start page): a small page, like an artifact. Give html, or path to put a copy of a saved artifact there. It is test-run first. ${CARD}`,
-    { title: text, html: text, path: { type: "string", description: "A saved .artifact.html file, instead of html" } }, ["title"]),
+  read("extras", (host) => host.hearthRead, "read_home", "The cards of Home (Hearth, the dashboard): what page each runs, its version, whether it runs, why it stopped and its last errors."),
+  read("extras", (host) => host.hearthRead && host.readArtifact && host.hearthArtifactRead, "try_card", "Run a card, or an artifact file as a card, the way Home does, with its present permissions. Tells errors and what needs the user's click; it clicks and changes nothing. Say that a card works only after this.",
+    { card: { type: "string", description: "Title or id from read_home" }, path: { type: "string", description: "An artifact file, instead of card" } }),
+  write("extras", (host) => host.hearthRead && host.hearthWrite && host.hearthCardWrite, "add_home_card", `Add a card to Home (Hearth, the start page): a small page, like an artifact. Give path to let it follow a saved artifact, so that later changes show; html only for a page of its own. With card and path, a card that is there follows the file from now on. It is test-run first. ${CARD}`,
+    { title: text, html: text, path: { type: "string", description: "A saved .artifact.html file" }, card: { type: "string", description: "A card from read_home that should follow path" } }),
   write("extras", (host) => host.hearthRead && host.hearthWrite, "remove_home_card", `Take a card off Home; its page is kept. ${ASKS}`, { card: { type: "string", description: "Title or id from read_home" } }, ["card"]),
   read("extras", (host) => host.listPinned, "list_pins", "The pinned notes, in order."),
   write("extras", (host) => host.pin && host.listPinned, "pin_note", `Pin a note, or move a pinned one. ${CARD}`, { path: note, position: { type: "number", description: "From 1; last without one" } }, ["path"]),
@@ -112,10 +114,11 @@ export const MORE_TOOLS: MoreTool[] = [
   read("extras", (host) => host.readAttachment, "read_pdf", "The text of a PDF file in the vault.", { path: text, from_page: number, to_page: number }, ["path"]),
 ];
 
-export type GroupName = "find" | "tasks" | "history" | "tables" | "bases" | "comments" | "daily" | "types" | "organise" | "canvas" | "artifacts" | "home" | "diagrams" | "files";
+export type GroupName = "writing" | "find" | "tasks" | "history" | "tables" | "bases" | "comments" | "daily" | "types" | "organise" | "canvas" | "artifacts" | "home" | "diagrams" | "files";
 
 /** What the model reads to choose, and the tools each group brings. */
 export const GROUPS: Record<GroupName, { about: string; tools: string[] }> = {
+  writing: { about: "no tools: how callouts, links to a block, live copies, properties, tasks and other parts of a note are written", tools: [] },
   find: { about: "links between notes, tags, files by kind, notes changed per day", tools: ["note_links", "list_tags", "notes_with_tag", "count_notes_by_day", "list_files"] },
   tasks: { about: "list, add, edit and complete tasks; task to note; move done tasks to a note", tools: ["list_tasks", "query_tasks", "add_task", "edit_task", "complete_task", "convert_task_to_note", "move_done_tasks"] },
   history: { about: "earlier versions and restoring them; Trash, restore, delete for good", tools: ["list_versions", "read_version", "restore_version", "trash_file", "list_trash", "restore_from_trash", "delete_forever"] },
@@ -127,7 +130,7 @@ export const GROUPS: Record<GroupName, { about: string; tools: string[] }> = {
   organise: { about: "rename or move a note or folder; rename a tag or property everywhere", tools: ["move_note", "rename_tag", "rename_property", "move_folder"] },
   canvas: { about: "canvases and Excalidraw drawings", tools: ["read_canvas", "create_canvas", "change_canvas", "read_drawing", "create_drawing", "edit_drawing"] },
   artifacts: { about: "interactive pages, shown in the answer or kept as files", tools: ["show_artifact", "read_artifact", "create_artifact", "replace_in_artifact"] },
-  home: { about: "Home dashboard cards and pinned notes", tools: ["read_home", "add_home_card", "remove_home_card", "list_pins", "pin_note", "unpin_note"] },
+  home: { about: "Home dashboard cards: what runs there, adding, trying; pinned notes", tools: ["read_home", "add_home_card", "remove_home_card", "try_card", "list_pins", "pin_note", "unpin_note"] },
   diagrams: { about: "Mermaid diagrams in notes", tools: ["read_diagram", "edit_diagram"] },
   files: { about: "save an attachment into the vault; read the text of a PDF", tools: ["import_attachment", "read_pdf"] },
 };

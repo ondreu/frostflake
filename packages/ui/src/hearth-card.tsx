@@ -2,7 +2,10 @@ import type { ComponentProps } from "react";
 import type { HearthCard } from "./hearth-types";
 import type { NoteHost } from "./host";
 import { ArtifactView } from "./artifact-view";
+import { followed } from "./hearth-link.ts";
 import { isTrustedHearthTemplate, normalizeHearthTemplateSource } from "./hearth-templates";
+
+const WHOLE_FILE = { kind: "file" } as const;
 
 /** Runtime body for one Hearth artifact card; the shell owns layout and title chrome. */
 export type HearthCardContentProps = {
@@ -18,6 +21,7 @@ export type HearthCardContentProps = {
   ephemeralPermissions?: boolean;
   onHeartbeat?: () => void;
   onWatchdogTick?: () => void;
+  onRest?: () => void;
   frequentNotes?: readonly string[];
   selectedNotePath?: string;
   onOpenNote?: (path: string) => Promise<void> | void;
@@ -29,8 +33,12 @@ export type HearthCardContentProps = {
 
 export function HearthCardContent({
   host, card, source: saved, visible = true, allowTemplateAutorun = false, frequentNotes,
-  selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onTemplateAutorun, ephemeralPermissions, onHeartbeat, onWatchdogTick, onUndo, refreshKey,
+  selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onTemplateAutorun, ephemeralPermissions, onHeartbeat, onWatchdogTick, onRest, onUndo, refreshKey,
 }: HearthCardContentProps) {
+  const path = followed(card);
+  const running = { visible, ephemeralPermissions, onHeartbeat, onWatchdogTick, onRest, frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onUndo, refreshKey };
+  // The file itself, so an edit of the artifact is what the card runs next.
+  if (path) return <ArtifactView host={host} path={path} selection={WHOLE_FILE} keepDrafts titleOverride={card.title} embedded {...running} />;
   const templateId = typeof card.template === "string" ? card.template : undefined;
   const source = saved === undefined ? undefined : normalizeHearthTemplateSource(templateId, saved);
   // When the shell supplied session source, verify it here before marking it
@@ -45,20 +53,10 @@ export function HearthCardContent({
     hearthId={card.id}
     fallbackSource={source ?? ""}
     sessionOnly={source !== undefined}
-    visible={visible}
     templateId={template}
     allowTemplateAutorun={allowTemplateAutorun}
     onTemplateAutorun={onTemplateAutorun}
-    ephemeralPermissions={ephemeralPermissions}
-    onHeartbeat={onHeartbeat}
-    onWatchdogTick={onWatchdogTick}
-    frequentNotes={frequentNotes}
-    selectedNotePath={selectedNotePath}
-    onOpenNote={onOpenNote}
-    onOpenTasks={onOpenTasks}
-    onVaultChanged={onVaultChanged}
-    onUndo={onUndo}
-    refreshKey={refreshKey}
+    {...running}
     titleOverride={card.title}
     profileOverride={profile}
     embedded

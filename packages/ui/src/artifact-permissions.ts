@@ -20,12 +20,15 @@ export type ArtifactPermissionGrant = {
   scopeDigest?: string;
   /** Plain-language scope shown in Settings; host-computed from the manifest. */
   scopeLabel?: string;
+  /** With "run": what the code asked for when the user let it run (see artifact-asks.ts). A later version that asks for more waits. */
+  asks?: string[];
   grantedAt: number;
 };
 
 type PermissionData = { version: 1; askAgainOnChange: boolean; grants: ArtifactPermissionGrant[] };
 const PREFIX = "frostflake-artifact-permissions:v1:";
 const EMPTY: PermissionData = { version: 1, askAgainOnChange: false, grants: [] };
+const MAX_ASKS = 200;
 const listeners = new Set<() => void>();
 
 function storageKey(vaultKey: string): string { return PREFIX + encodeURIComponent(vaultKey); }
@@ -41,6 +44,7 @@ function read(vaultKey: string): PermissionData {
       validCapability(grant.capability) && typeof grant.contentHash === "string" && validContentHash(grant.contentHash) &&
       (grant.scopeDigest === undefined || validContentHash(grant.scopeDigest)) &&
       (grant.scopeLabel === undefined || typeof grant.scopeLabel === "string" && grant.scopeLabel.length <= 400) &&
+      (grant.asks === undefined || Array.isArray(grant.asks) && grant.asks.length <= MAX_ASKS && grant.asks.every((ask) => typeof ask === "string")) &&
       typeof grant.grantedAt === "number");
     return { version: 1, askAgainOnChange: value.askAgainOnChange, grants };
   } catch { return EMPTY; }
@@ -90,15 +94,23 @@ export function hasArtifactPermission(vaultKey: string, artifactId: string, capa
 }
 
 /** Store only normalized named capabilities; callers must supply the host-computed trust hash. */
-export function grantArtifactPermission(vaultKey: string, artifactId: string, capability: ArtifactCapability, contentHash: string, scopeDigest?: string, scopeLabel?: string): boolean {
+export function grantArtifactPermission(vaultKey: string, artifactId: string, capability: ArtifactCapability, contentHash: string, scopeDigest?: string, scopeLabel?: string, asks?: readonly string[]): boolean {
   if (!artifactId || !validCapability(capability) || !validContentHash(contentHash)) return false;
   if (scopeDigest !== undefined && !validContentHash(scopeDigest)) return false;
   if (scopeLabel !== undefined && (scopeLabel.length > 400 || /[\r\n]/.test(scopeLabel))) return false;
   const data = read(vaultKey);
   const grants = data.grants.filter((item) => !(item.artifactId === artifactId && item.capability === capability));
   grants.push({ artifactId, capability, contentHash, ...(scopeDigest === undefined ? {} : { scopeDigest }),
-    ...(scopeLabel === undefined ? {} : { scopeLabel }), grantedAt: Date.now() });
+    ...(scopeLabel === undefined ? {} : { scopeLabel }), ...(asks === undefined ? {} : { asks: asks.slice(0, MAX_ASKS) }), grantedAt: Date.now() });
   return write(vaultKey, { ...data, grants });
+}
+
+/** What this artifact was allowed so far: what it asked for when it was let run, and each thing granted since. Null: it was never let run. */
+export function allowedAsks(vaultKey: string, artifactId: string): { asks: string[]; contentHash: string; known: boolean } | null {
+  const grants = getArtifactPermissions(vaultKey, artifactId), run = grants.find((grant) => grant.capability === "run");
+  if (!run) return null;
+  const granted = grants.flatMap(({ capability }) => capability === "run" ? [] : [capability.replace(/^vault:(query|action):/, "$1.")]);
+  return { asks: [...(run.asks ?? []), ...granted], contentHash: run.contentHash, known: run.asks !== undefined };
 }
 
 /** Vault capabilities are always bound to both the code hash and the declared scope. */

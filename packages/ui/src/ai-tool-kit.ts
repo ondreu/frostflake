@@ -23,6 +23,7 @@ export type AreaContext = {
   daily?: DailySettings;
   inbox?: InboxDevice;
   report?: (activity: { kind: "read"; label: string; paths: string[] }) => void;
+  signal?: AbortSignal;
   lastChange?: () => LastChange | null;
   /** Files the user attached to this chat, newest last; they stay on the device. */
   files?: () => { name: string; data: Blob }[];

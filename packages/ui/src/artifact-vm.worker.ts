@@ -45,7 +45,8 @@ let context: QuickJsContext | undefined;
 let deadline = 0;
 let eventId: string | null = null;
 let ready = false;
-const pendingRequests = new Set<number>();
+/** Each open request with the event whose handler made it. */
+const pendingRequests = new Map<number, string | null>();
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 /** Timers stopped by their own turn. */
 const cleared = new Set<number>();
@@ -58,7 +59,7 @@ scope.onmessage = event => {
     void start(message);
   } else if (message.type === "dispatch" && ready) {
     const input = message.event as ArtifactRuntimeEvent;
-    eventId = input.gesture ? input.eventId : null;
+    eventId = input.gesture || input.trial ? input.eventId : null;
     try {
       execute(() => evalGuest(input.type === "statechange"
         ? "__ff_stateChanged()"
@@ -67,9 +68,17 @@ scope.onmessage = event => {
       eventId = null;
     }
   } else if (message.type === "respond" && ready) {
-    if (typeof message.id !== "number" || !pendingRequests.delete(message.id)) return;
+    if (typeof message.id !== "number" || !pendingRequests.has(message.id)) return;
+    // What follows an await belongs to the handler that awaited. Whether its
+    // click still counts is for the host to say.
+    eventId = pendingRequests.get(message.id) ?? null;
+    pendingRequests.delete(message.id);
     const response = { id: message.id, result: message.result, error: message.error };
-    execute(() => evalGuest(`__ff_resolve(JSON.parse(${JSON.stringify(JSON.stringify(response))}))`));
+    try {
+      execute(() => evalGuest(`__ff_resolve(JSON.parse(${JSON.stringify(JSON.stringify(response))}))`));
+    } finally {
+      eventId = null;
+    }
   }
 };
 
@@ -97,7 +106,7 @@ async function start(message: Record<string, unknown>) {
       const args: unknown = JSON.parse(argsText);
       if (!Array.isArray(args)) throw new Error("Invalid artifact request arguments.");
       const gesture = eventId !== null && guest.getString(eventHandle) === eventId;
-      pendingRequests.add(id);
+      pendingRequests.set(id, gesture ? eventId : null);
       scope.postMessage({ type: "request", request: { id, method, args, gesture, eventId: gesture ? eventId : null } });
       return guest.undefined;
     });

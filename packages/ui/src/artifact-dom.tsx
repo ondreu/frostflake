@@ -1,5 +1,6 @@
 import { createElement, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 
+import { CONTROLS } from "./artifact-gesture.ts";
 import type { ArtifactDomNode, ArtifactDomElementNode } from "./artifact-vm-types";
 
 export type ArtifactDomEvent = {
@@ -301,6 +302,15 @@ export function artifactDomElements(
       dispatch({ type, targetId: id, value, checked });
     };
     props.onClick = (event: SyntheticEvent<HTMLElement>) => forward("click", event);
+    if (get("data-open-note")) {
+      props["data-opens"] = "note";
+      if (!CONTROLS.has(tag)) {
+        // Reachable and pressed like a link.
+        props.role ??= "link";
+        props.tabIndex = 0;
+        props.onKeyDown = (event: KeyboardEvent<HTMLElement>) => { if (event.key === "Enter" && event.target === event.currentTarget) forward("click", event); };
+      }
+    }
     if (["input", "select", "textarea"].includes(tag)) {
       props.onInput = (event: SyntheticEvent<HTMLElement>) => forward("input", event);
       props.onChange = (event: SyntheticEvent<HTMLElement>) => forward("change", event);

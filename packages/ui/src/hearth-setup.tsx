@@ -14,8 +14,10 @@ export function habitCardSource(habits: Habit[], file?: string): string {
 }
 
 /** A searchable list of the vault's notes. A click or Enter picks one; nothing is typed as a path. */
-export function NoteChooser({ host, recent = [], value, onPick, label = t("hearth.chooseNote", "Choose a note") }: {
+export function NoteChooser({ host, recent = [], value, onPick, artifacts = false, label = artifacts ? t("hearth.chooseArtifact", "Choose an artifact") : t("hearth.chooseNote", "Choose a note") }: {
   host: NoteHost; recent?: readonly string[]; value?: string; onPick(path: string): void; label?: string;
+  /** Artifact files instead of notes. */
+  artifacts?: boolean;
 }) {
   const [paths, setPaths] = useState<string[] | null>(null);
   const [query, setQuery] = useState("");
@@ -25,7 +27,7 @@ export function NoteChooser({ host, recent = [], value, onPick, label = t("heart
     host.listPaths().then((all) => {
       if (!live) return;
       const order = new Map(recent.map((path, index) => [path, index]));
-      setPaths(all.filter((path) => /\.md$/i.test(path) && !/\.excalidraw\.md$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
+      setPaths(all.filter((path) => (artifacts ? /\.artifact\.html$/i.test(path) : /\.md$/i.test(path) && !/\.excalidraw\.md$/i.test(path)) && !path.split("/").some((part) => part.startsWith(".")))
         .sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity) || a.localeCompare(b)));
     }, () => { if (live) setPaths([]); });
     return () => { live = false; };
@@ -37,7 +39,7 @@ export function NoteChooser({ host, recent = [], value, onPick, label = t("heart
   }, [paths, query]);
   return <div className="hearth-notes">
     <label className="hearth-library__search"><Icon name="search" /><span className="visually-hidden">{label}</span>
-      <input type="search" autoFocus value={query} placeholder={t("hearth.findNote", "Find a note")} aria-controls="hearth-note-list" aria-label={label}
+      <input type="search" autoFocus value={query} placeholder={artifacts ? t("hearth.findArtifact", "Find an artifact") : t("hearth.findNote", "Find a note")} aria-controls="hearth-note-list" aria-label={label}
         aria-activedescendant={shown[active] ? `hearth-note-${active}` : undefined} role="combobox" aria-expanded="true"
         onChange={(event) => { setQuery(event.currentTarget.value); setActive(0); }}
         onKeyDown={(event) => {
@@ -52,7 +54,7 @@ export function NoteChooser({ host, recent = [], value, onPick, label = t("heart
           }
         }} /></label>
     <ul id="hearth-note-list" role="listbox" aria-label={label}>
-      {paths !== null && !shown.length && <li className="hearth-notes__none">{query ? t("hearth.noNote", "No note matches.") : t("hearth.noNotes", "This vault has no notes yet.")}</li>}
+      {paths !== null && !shown.length && <li className="hearth-notes__none">{query ? artifacts ? t("hearth.noArtifact", "No artifact matches.") : t("hearth.noNote", "No note matches.") : artifacts ? t("hearth.noArtifacts", "This vault has no artifact files yet.") : t("hearth.noNotes", "This vault has no notes yet.")}</li>}
       {shown.map((path, index) => <li key={path} id={`hearth-note-${index}`} role="option" aria-selected={index === active} data-chosen={path === value || undefined}
         onPointerMove={() => setActive(index)} onClick={() => onPick(path)}>
         <FileIcon path={path} /><span>{shownName(path)}</span>

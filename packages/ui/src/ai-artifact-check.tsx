@@ -4,8 +4,17 @@
 // elements at two widths; it is not a picture judged by a model.
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import type { ArtifactReport } from "./ai-artifact-rules.ts";
+import type { ArtifactReport, CardTrier } from "./ai-artifact-rules.ts";
 import { previewData } from "./ai-card.ts";
+import { allowedAsks, hasArtifactPermission, hasVaultArtifactPermission, type ArtifactCapability } from "./artifact-permissions.ts";
+import { artifactAsks, describeAsks, newAsks } from "./artifact-asks.ts";
+import { callName, CLICK_LIFETIME_MS, clickRefusal, createClickPass, noteToOpen, usesClick } from "./artifact-gesture.ts";
+import { runVault } from "./artifact-runs.ts";
+import { createArtifactBridgeGuard } from "./hearth-bridge-guard.ts";
+import { builtInMay } from "./hearth-builtin-access.ts";
+import { hearthUsage } from "./hearth-history.ts";
+import { isTrustedHearthTemplate, normalizeHearthTemplateSource } from "./hearth-templates.ts";
+import { shownName } from "./note-names.ts";
 import { artifactBusy, artifactDomElements, droppedStyles, parseArtifactHtml } from "./artifact-dom";
 import { loadArtifactProfile } from "./artifact-profile";
 import { startArtifactVm } from "./artifact-vm";
@@ -19,14 +28,25 @@ const name = (element: Element) => {
   return `<${element.localName}>${words ? ` “${words}”` : ""}`;
 };
 
-export async function checkArtifact(source: string, signal?: AbortSignal): Promise<ArtifactReport> {
+type Answer = (request: { method: string; args: unknown[] }) => Promise<unknown>;
+
+/**
+ * Nobody clicks here. A button is pressed only inside the sandbox, by an event
+ * that is not trusted, and what its handler wants to do is named, never done.
+ */
+export async function checkArtifact(source: string, signal?: AbortSignal, answer?: Answer): Promise<ArtifactReport> {
   const parsed = parseArtifactHtml(source);
   const problems = new Set<string>(parsed.dropped);
   const logs: string[] = [];
   let during = "";
   let latest: ArtifactDomNode = parsed.dom;
   let stopped = false, drawn = false;
-  const data = previewData();
+  const sample = previewData();
+  const data = answer ?? sample;
+  const clicks = new Set<string>();
+  const press = createClickPass();
+  const known = new Set<string>();
+  let pressed = "", open = 0;
   const box = document.createElement("div");
   box.className = "artifact-runner";
   box.setAttribute("aria-hidden", "true");
@@ -48,11 +68,35 @@ export async function checkArtifact(source: string, signal?: AbortSignal): Promi
       else if (logs.length < 20) logs.push(text.slice(0, 300));
     },
     onRequest: (request) => {
-      void data({ method: request.method, args: request.args }).then((result) => vm.respond(request.id, result), (error: unknown) => {
-        vm.respond(request.id, undefined, { code: (error as Error)?.message ?? "request_failed" });
-      });
+      const { method, args } = request;
+      const refuse = (code: string) => vm.respond(request.id, undefined, { code });
+      const click = press.take(method, request.eventId);
+      const acts = usesClick(method) && !method.startsWith("network.");
+      if (acts && !click.gesture) {
+        const text = clickRefusal(method, click.refusal);
+        problems.add(during ? `Error${during}: ${text}` : text);
+        refuse(text);
+        return;
+      }
+      if (acts) clicks.add(`${pressed} calls ${callName(method)}`);
+      open++;
+      // An action is answered as if it had worked, so that what follows is tried too.
+      void (acts ? sample : data)({ method, args }).then((result) => {
+        for (const [, token] of JSON.stringify(result ?? null).matchAll(/"token":"([^"]{1,64})"/g)) known.add(token);
+        vm.respond(request.id, result);
+      }, (error: unknown) => refuse((error as Error)?.message ?? "request_failed")).finally(() => { open--; });
     },
   });
+  /** After a press: until its handler is through, as long as a click counts. */
+  const slow = /setTimeout|setInterval|requestAnimationFrame/.test(source) ? 300 : 120;
+  const handled = async () => {
+    const start = performance.now();
+    let quiet = start;
+    while (!stopped && !signal?.aborted && performance.now() - quiet < slow && performance.now() - start < CLICK_LIFETIME_MS) {
+      await pause(20);
+      if (open) quiet = performance.now();
+    }
+  };
   const settle = async (most: number) => {
     const end = performance.now() + most;
     while (performance.now() < end && !stopped && !signal?.aborted && (!drawn || artifactBusy(latest))) await pause(40);
@@ -72,19 +116,68 @@ export async function checkArtifact(source: string, signal?: AbortSignal): Promi
         if (!nodesOf(latest).some((node) => node.id === button.id)) continue;
         during = ` after pressing “${label || "a button without a name"}”`;
         if (!label) problems.add("A button has no text and no aria-label.");
-        vm.dispatch({ type: "click", targetId: button.id, eventId: `check-${button.id}`, gesture: true });
-        await pause(120);
+        if (noteToOpen(latest, button.id) !== null) continue;
+        pressed = `“${label || "a button without a name"}”`;
+        const eventId = `check-${button.id}`;
+        press.begin(eventId);
+        vm.dispatch({ type: "click", targetId: button.id, eventId, gesture: false, trial: true });
+        await handled();
       }
+      const links = nodesOf(latest).filter((node) => node.attrs["data-open-note"] !== undefined);
+      if (links.length) clicks.add(`${links.length === 1 ? "1 element opens its note" : `${links.length} elements open their note`} by data-open-note, such as “${textOf(links[0]!).trim().slice(0, 40)}”`);
+      const lost = links.find((node) => !known.has(node.attrs["data-open-note"]!));
+      if (lost) problems.add(`data-open-note="${lost.attrs["data-open-note"]!.slice(0, 40)}" is not a token a query returned, so it opens nothing. Use the token of a note from a query, for a task task.note.token.`);
       draw(root, box, inner, latest, problems, during);
     }
     if (signal?.aborted) throw new DOMException("Stopped", "AbortError");
-    return { problems: [...problems].slice(0, 12), logs, look };
+    return { problems: [...problems].slice(0, 12), logs, clicks: [...clicks].slice(0, 12), look };
   } finally {
     vm.terminate();
     root.unmount();
     box.remove();
   }
 }
+
+/** A card tried with the user's own data as far as it was allowed to read it, and made-up data for the rest. */
+export const tryCard: CardTrier = async (host, card, signal) => {
+  const instance = card.path ?? `hearth:${card.id}`, vaultKey = runVault();
+  const saved = card.path ? await host.readArtifact!(card.path, { kind: "file" }) : await host.hearthArtifactRead!(card.id);
+  const source = normalizeHearthTemplateSource(card.template, saved.source), hash = saved.trustRevision;
+  const trusted = !card.path && isTrustedHearthTemplate(card.template, source);
+  const allowed = allowedAsks(vaultKey, instance);
+  const more = !allowed ? [] : trusted || allowed.contentHash === hash ? [] : newAsks(source, allowed.asks);
+  const mayRun = !more.length && hasArtifactPermission(vaultKey, instance, "run", hash);
+  const api = source.includes("application/frostflake-manifest+json") ? await import("./artifact-vault-api.ts") : null;
+  const manifest = api?.parseVaultManifest(source) ?? null, digest = api && manifest ? await api.scopeDigest(manifest) : "";
+  const may = (capability: ArtifactCapability): boolean => capability === "run" ? mayRun
+    : builtInMay(card.template, trusted, mayRun, capability)
+      || (api?.isVaultCapability(capability) ? hasVaultArtifactPermission(vaultKey, instance, capability, hash, digest) : hasArtifactPermission(vaultKey, instance, capability, hash));
+  const usage = hearthUsage(vaultKey);
+  const guard = createArtifactBridgeGuard({
+    host, vaultKey, artifactId: instance, contentHash: () => hash, hasPermission: may, approveAction: async () => false,
+    ...(api && manifest ? { vaultApi: { manifest, module: api } } : {}),
+    recentNotes: async () => usage.recent.map((path) => ({ path, title: shownName(path) })), frequentNotes: usage.frequent,
+  });
+  const sample = previewData();
+  const asked = new Set<string>();
+  const report = await checkArtifact(source, signal, async (request) => {
+    const [type, name = ""] = request.method.split(".");
+    if (request.method === "state.get") return { records: saved.records, revision: saved.stateRevision ?? "" };
+    if (request.method === "host.can-write") return (await host.capabilities()).write;
+    if (type === "network") { asked.add(request.method); throw new Error("The trial does not use the internet."); }
+    if (!mayRun || !may(`vault:${request.method.replace(".", ":")}` as ArtifactCapability)) { asked.add(request.method); return sample(request); }
+    // Reading only, and never with a click: an action does not get here.
+    const reply = await guard.dispatch({ type, name, args: request.args[0] ?? {} }, { trustedGesture: false });
+    if (!reply.ok) throw new Error(reply.error);
+    return reply.data;
+  });
+  const network = artifactAsks(source).filter((ask) => ask.startsWith("network"));
+  return {
+    ...report, title: card.title, asks: describeAsks([...asked].flatMap((ask) => ask.startsWith("network") ? network : ask)).map((ask) => ask.text),
+    ...(more.length ? { waits: `it was changed and now also asks for this: ${describeAsks(more).map((ask) => ask.text).join("; ")}. The user has to allow the new version on Hearth.` }
+      : mayRun ? {} : { waits: "the user has to press Run on the card first." }),
+  };
+};
 
 const nodesOf = (node: ArtifactDomNode): ArtifactDomElementNode[] => node.tag === "#text" ? [] : [node as ArtifactDomElementNode, ...(node as ArtifactDomElementNode).children.flatMap(nodesOf)];
 const textOf = (node: ArtifactDomNode): string => node.tag === "#text" ? node.text ?? "" : (node as ArtifactDomElementNode).children.map(textOf).join("");

@@ -15,6 +15,8 @@ export interface HearthCard {
     wide: HearthGridRect;
     medium?: HearthGridRect;
   };
+  /** The artifact of the vault this card follows, as a path; without it the card runs its own page. */
+  follows?: string;
   phoneOrder: number;
   gridUpdatedAt?: { wide?: number; medium?: number };
   phoneUpdatedAt?: number;

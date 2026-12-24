@@ -337,7 +337,7 @@ try {
   await profile.getByText("Offline profile rendered", { exact: true }).waitFor();
   const watchdog = page.getByRole("region", { name: "Watchdog fixture" });
   await watchdog.getByRole("button", { name: "Run artifact" }).click();
-  await watchdog.getByText("The artifact stopped.", { exact: false }).waitFor({ timeout: 8_000 });
+  await watchdog.getByText("Stopped:", { exact: false }).waitFor({ timeout: 8_000 });
   await runtime.getByText("State saved", { exact: true }).waitFor();
 
   // Off: a new context with remote content off. Nothing loads until Load is clicked.

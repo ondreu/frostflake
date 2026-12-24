@@ -389,6 +389,57 @@ test("folders, properties and types go through the host's preview, apply and und
   await base.refused("change_note_type", { path: "Plan", type: "Film" }, /no type “Film”\. The types are: Book/);
 });
 
+const TRIPS = `<!doctype html><title>Trips</title><main id="app"></main><script>frostflake.query.tasks();</script>
+<script type="application/json" data-frostflake-state="ndjson">
+{"id":"r1","ts":"2026-01-01T00:00:00Z","d":"test","v":1}
+</script>
+`;
+
+test("a card follows its artifact, an older copy can be linked, and the model reads what runs", async () => {
+  const { noteRun, noteRunError, clearArtifactRuns } = await import("../../../../packages/ui/src/artifact-runs.ts");
+  const a = await agent({ ...FILES, "Pages/Trips.artifact.html": TRIPS });
+  const layout = async () => (await a.host.hearthRead!())!.layout.cards as any[];
+
+  const added = await a.wrote("add_home_card", { title: "Trips", path: "Trips" });
+  assert.match(added.result, /follows Pages\/Trips\.artifact\.html: change that file and the card runs the new version.*try_card/);
+  const [card] = await layout();
+  assert.equal(card.follows, "Pages/Trips.artifact.html");
+  assert.doesNotMatch((await a.host.hearthCardRead!(card.id)).source, /"r1"/, "the spare page has no saved data");
+
+  // A copy from before: its page stays, and it is linked on request.
+  await a.wrote("add_home_card", { title: "Old trips", html: TRIPS.replace("tasks", "search") });
+  const old = (await layout())[1], page = (await a.host.hearthCardRead!(old.id)).source;
+  assert.equal(old.follows, undefined);
+  const linked = await a.wrote("add_home_card", { card: "Old trips", path: "Trips" });
+  assert.equal((await layout())[1].follows, "Pages/Trips.artifact.html");
+  assert.equal((await a.host.hearthCardRead!(old.id)).source, page);
+  await a.refused("add_home_card", { card: "Old trips", path: "Trips" }, /follows Pages\/Trips\.artifact\.html already/);
+  await linked.undo!();
+  assert.equal((await layout())[1].follows, undefined, "undone");
+
+  // What runs, from the window's own record.
+  const file = await a.host.readArtifact!("Pages/Trips.artifact.html", { kind: "file" });
+  assert.match(await a.run("read_home"), /"page":"follows Pages\/Trips\.artifact\.html","version":"[0-9a-f]{8}","state":"not run in this window yet"/);
+  noteRun("Pages/Trips.artifact.html", file.trustRevision, "running");
+  noteRunError("Pages/Trips.artifact.html", "Error: no such list (line 4 of the script)");
+  noteRun("Pages/Trips.artifact.html", file.trustRevision, "stopped", "Stopped: its code worked for 5 seconds without a pause.");
+  let [facts] = JSON.parse(await a.run("read_home"));
+  assert.deepEqual([facts.state, facts.why, facts.errors[0].text], ["stopped", "Stopped: its code worked for 5 seconds without a pause.", "Error: no such list (line 4 of the script)"]);
+  await a.wrote("replace_in_artifact", { path: "Trips", find: "query.tasks()", replace: "query.tasks({})" });
+  [facts] = JSON.parse(await a.run("read_home"));
+  assert.match(facts.newer, /the present one starts when Home is open/);
+  assert.match(await a.text("Pages/Trips.artifact.html"), /"r1"/, "the saved data stays through an edit");
+  clearArtifactRuns();
+
+  await a.refused("try_card", { card: "Trips" }, /cannot be tried here/);
+});
+
+test("an argument a tool does not have is refused by name, and nothing is written", async () => {
+  const a = await agent(), before = await a.text("Plan.md");
+  await a.refused("add_task", { text: "Buy oats", note_path: "Plan" }, /add_task has no argument “note_path”, so nothing was done\. It takes: text, path/);
+  assert.equal(await a.text("Plan.md"), before);
+});
+
 test("Home cards and pins are added, listed and taken away", async () => {
   const a = await agent();
   assert.equal(await a.run("read_home"), "Home has no cards.");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  grantArtifactPermission, hasArtifactPermission, hasVaultArtifactPermission, isArtifactAskAgainOnChange,
+  allowedAsks, grantArtifactPermission, hasArtifactPermission, hasVaultArtifactPermission, isArtifactAskAgainOnChange,
   listArtifactPermissions, revokeArtifactPermission, setArtifactAskAgainOnChange,
   subscribeArtifactPermissions,
 } from "../src/artifact-permissions.ts";
@@ -113,5 +113,26 @@ test("vault capability grants are bound to code hash and scope digest", () => {
   } finally {
     if (previous) Object.defineProperty(globalThis, "localStorage", previous);
     else delete (globalThis as { localStorage?: Storage }).localStorage;
+  }
+});
+
+test("what a page asked for when it was let run is kept with that permission, and never makes one", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value),
+  } });
+  try {
+    const vault = `asks-${Date.now()}`, page = "Trips.artifact.html", hash = "a".repeat(64);
+    assert.equal(allowedAsks(vault, page), null);
+    grantArtifactPermission(vault, page, "vault:query:search", hash);
+    assert.equal(allowedAsks(vault, page), null, "a grant without Run is not a page that may run");
+    grantArtifactPermission(vault, page, "run", hash);
+    assert.deepEqual(allowedAsks(vault, page), { asks: ["query.search"], contentHash: hash, known: false });
+    grantArtifactPermission(vault, page, "run", hash, undefined, undefined, ["query.tasks"]);
+    assert.deepEqual(allowedAsks(vault, page), { asks: ["query.tasks", "query.search"], contentHash: hash, known: true });
+    assert.equal(hasArtifactPermission(vault, page, "vault:query:tasks", hash), false, "asked for is not granted");
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous); else delete (globalThis as any).localStorage;
   }
 });

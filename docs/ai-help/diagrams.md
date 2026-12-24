@@ -1,0 +1,5 @@
+- A diagram is a code block in a note: ```mermaid, then the diagram, then ```. It is drawn where it stands.
+- Kinds the app draws, by first word: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, gantt, timeline, mindmap, kanban, journey, pie, quadrantChart, xychart-beta, radar-beta, sankey-beta, treemap-beta, venn-beta, gitGraph, architecture-beta, block-beta, swimlane-beta, ishikawa-beta, C4Context.
+- The diagram editing tool changes flowchart, sequence and state diagrams part by part. Change any other kind as text, by replacing the passage in the note.
+- A label with brackets, colons or quotes goes in double quotes: A["Tent (two people)"]. A line break in it is <br>.
+- Gantt: "dateFormat YYYY-MM-DD", "section Name", then "Task :id, 2026-01-05, 3d" or "Task :after id, 2d"; done, active, crit and milestone go before the id.

@@ -714,6 +714,38 @@ fn is_missing_file(error: &VaultError) -> bool {
     matches!(error, VaultError::Io(error) if error.kind() == io::ErrorKind::NotFound)
 }
 
+/// The artifact file a card follows. The app keeps the same rule in
+/// `hearth-link.ts`.
+fn followed_artifact(card: &pkm_core::hearth::HearthCard) -> Option<&str> {
+    card.extra
+        .get("follows")
+        .and_then(Value::as_str)
+        .filter(|path| is_artifact_path(path))
+}
+
+fn is_artifact_path(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".artifact.html")
+        && !path.contains('\\')
+        && !path
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.'))
+}
+
+/// The page of an artifact file without the data saved in it, for the page a
+/// following card keeps for the case that the file is gone.
+fn followed_page(vault: &Vault, path: &str) -> Result<String, VaultError> {
+    if !is_artifact_path(path) {
+        return Err(VaultError::Hearth("artifact_path_required".into()));
+    }
+    let note = vault.read_note(path)?;
+    let section = pkm_core::artifact_state::Section::parse(note.source())
+        .map_err(|error| VaultError::ArtifactPlan(format!("{error:?}")))?;
+    Ok(section.map_or_else(
+        || note.source().to_owned(),
+        |section| section.content_without_state(),
+    ))
+}
+
 fn plan_home_change(vault: &Vault, request: &HomeChangeRequest) -> Result<HomePlan, VaultError> {
     match request {
         HomeChangeRequest::Add(input)
@@ -756,7 +788,12 @@ fn plan_home_change(vault: &Vault, request: &HomeChangeRequest) -> Result<HomePl
                 Err(error) if is_missing_file(&error) => {}
                 Err(error) => return Err(error),
             }
-            if input.title.trim().is_empty() || input.source.len() > ARTIFACT_MAX_BYTES {
+            let source = match (&input.follows, &input.source) {
+                (Some(path), None) => followed_page(vault, path)?,
+                (None, Some(source)) => source.clone(),
+                _ => return Err(VaultError::Hearth("follows_or_source".into())),
+            };
+            if input.title.trim().is_empty() || source.len() > ARTIFACT_MAX_BYTES {
                 return Err(VaultError::Hearth(
                     if input.title.trim().is_empty() {
                         "title_required"
@@ -770,11 +807,15 @@ fn plan_home_change(vault: &Vault, request: &HomeChangeRequest) -> Result<HomePl
                 .map_err(|_| VaultError::Hearth("invalid_grid".into()))?;
             let grid_clock = input.grid_updated_at_ms;
             let grid_times = json!({"wide":grid_clock,"medium":grid_clock});
-            pkm_core::artifact::validate_source(
-                &input.source,
-                &pkm_core::artifact::Selection::File,
-            )
-            .map_err(VaultError::Artifact)?;
+            pkm_core::artifact::validate_source(&source, &pkm_core::artifact::Selection::File)
+                .map_err(VaultError::Artifact)?;
+            let mut extra = BTreeMap::from([(
+                "artifact".into(),
+                Value::String(format!("cards/{}.html", input.id)),
+            )]);
+            if let Some(path) = &input.follows {
+                extra.insert("follows".into(), Value::String(path.clone()));
+            }
             layout.cards.push(pkm_core::hearth::HearthCard {
                 id: input.id.clone(),
                 title: input.title.clone(),
@@ -783,13 +824,10 @@ fn plan_home_change(vault: &Vault, request: &HomeChangeRequest) -> Result<HomePl
                 phone_order: input.phone_order,
                 grid_updated_at: Some(grid_times),
                 phone_updated_at: input.phone_updated_at_ms.map(|timestamp| json!(timestamp)),
-                extra: BTreeMap::from([(
-                    "artifact".into(),
-                    Value::String(format!("cards/{}.html", input.id)),
-                )]),
+                extra,
             });
-            card_source = Some(input.source.clone());
-            card_write = Some((input.id.clone(), input.source.clone(), None));
+            card_source = Some(source.clone());
+            card_write = Some((input.id.clone(), source, None));
             "add"
         }
         HomeChangeRequest::Update(input) => {
@@ -801,7 +839,9 @@ fn plan_home_change(vault: &Vault, request: &HomeChangeRequest) -> Result<HomePl
                 .iter()
                 .position(|card| card.id == input.id)
                 .ok_or_else(|| VaultError::Hearth("card_not_found".into()))?;
-            if input.source.is_some() == (input.title.is_some() || input.template.is_some()) {
+            let about_layout =
+                input.title.is_some() || input.template.is_some() || input.follows.is_some();
+            if input.source.is_some() == about_layout {
                 return Err(VaultError::Hearth("update_one_kind_at_a_time".into()));
             }
             let note = vault.read_hearth_card(&input.id)?;
@@ -814,6 +854,22 @@ fn plan_home_change(vault: &Vault, request: &HomeChangeRequest) -> Result<HomePl
                 .map_err(|_| VaultError::Hearth("invalid_card_revision".into()))?;
             card_revision = Some(note.revision().to_string());
             let card = &mut layout.cards[index];
+            if input.source.is_some() && followed_artifact(card).is_some() {
+                return Err(VaultError::Hearth("card_follows_artifact".into()));
+            }
+            if let Some(path) = input.follows.as_deref() {
+                if path.is_empty() {
+                    card.extra.remove("follows");
+                } else {
+                    if card.template.is_some() {
+                        return Err(VaultError::Hearth("built_in_card".into()));
+                    }
+                    followed_page(vault, path)?;
+                    card.extra
+                        .insert("follows".into(), Value::String(path.to_owned()));
+                }
+                layout_changed = true;
+            }
             if let Some(title) = input.title.as_deref() {
                 if title.trim().is_empty() {
                     return Err(VaultError::Hearth("title_required".into()));
@@ -1539,8 +1595,12 @@ struct AddHomeCard {
     /// Grid object with `wide` and optional `medium` rectangles.
     grid: Value,
     phone_order: u32,
-    /// Complete self-contained HTML artifact, at most 2 MiB.
-    source: String,
+    /// `.artifact.html` file the card follows: it runs that file and every later change of it. Preferred over source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    follows: Option<String>,
+    /// Without follows: the card's own complete HTML page, at most 2 MiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
     /// Revision from list_home_cards; null only when no layout exists yet.
     expected_layout_revision: Option<String>,
     /// Generated by the preview tool and copied unchanged into apply_home_change.
@@ -1558,8 +1618,11 @@ struct UpdateHomeCard {
     expected_card_revision: String,
     title: Option<String>,
     template: Option<String>,
-    /// Optional complete HTML replacement; existing in-card state is retained.
+    /// Optional complete HTML replacement of the card's own page; existing in-card state is retained.
     source: Option<String>,
+    /// `.artifact.html` file the card follows from now on; "" goes back to its own page. Nothing else changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    follows: Option<String>,
 }
 
 #[derive(Clone, Deserialize, JsonSchema, Serialize)]
@@ -3431,7 +3494,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List Hearth cards from the dedicated hidden layout. Returns layout revision and each card's metadata, card revision, state-free artifact source, trust revision, and current state records. Card IDs are the only selectors; no paths from the caller are opened. A missing card file is reported while its layout entry is retained.",
+        description = "List Hearth cards from the dedicated hidden layout. Returns layout revision and each card's metadata, card revision, state-free artifact source, trust revision, and current state records. A card that follows an artifact file gives that file's page and state, and its path in follows. What runs, stopped or failed is known only to the app (help, topic hearth).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_home_cards(&self) -> Result<CallToolResult, ErrorData> {
@@ -3446,17 +3509,33 @@ impl Server {
             let cards = layout
                 .cards
                 .iter()
-                .map(|card| match vault.read_hearth_artifact(&card.id) {
-                    Ok((note, artifact)) => Ok(json!({
-                        "card": card,
-                        "revision": note.revision().to_string(),
-                        "artifact": artifact,
-                        "missing": false
-                    })),
-                    Err(error) if is_missing_file(&error) => {
-                        Ok(json!({"card":card,"missing":true}))
-                    }
-                    Err(error) => Err(error),
+                .map(|card| {
+                    let own = match vault.read_hearth_artifact(&card.id) {
+                        Ok(found) => Some(found),
+                        Err(error) if is_missing_file(&error) => None,
+                        Err(error) => return Err(error),
+                    };
+                    // What the card runs is the file it follows; the revision
+                    // stays that of the card, for update_home_card.
+                    let Some(path) = followed_artifact(card) else {
+                        return Ok(match own {
+                            Some((note, artifact)) => json!({"card":card,"revision":note.revision().to_string(),"artifact":artifact,"missing":false}),
+                            None => json!({"card":card,"missing":true}),
+                        });
+                    };
+                    let revision = own.map(|(note, _)| note.revision().to_string());
+                    Ok(match vault.read_note(path) {
+                        Ok(note) => json!({
+                            "card": card, "revision": revision, "missing": false, "follows": path,
+                            "artifact": pkm_core::artifact::snapshot(note.source(), &pkm_core::artifact::Selection::File)
+                                .map_err(VaultError::Artifact)?,
+                        }),
+                        Err(error) if is_missing_file(&error) => json!({
+                            "card": card, "revision": revision, "missing": true, "follows": path,
+                            "message": "The artifact this card follows was moved or deleted; set follows with update_home_card.",
+                        }),
+                        Err(error) => return Err(error),
+                    })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok::<_, VaultError>(json!({"layout_revision":revision,"layout":layout,"cards":cards}))
@@ -3467,7 +3546,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare a new Hearth card and layout entry without writing anything. Returns the exact preview and an apply_request; apply only after user confirmation with apply_home_change. The source is bounded to 2 MiB. The ID is validated and maps only to `.frostflake/home/cards/<id>.html`; no path is accepted. Pass layout_revision from list_home_cards (null for an absent layout).",
+        description = "Prepare a new Hearth card and layout entry without writing anything. Returns the exact preview and an apply_request; apply only after user confirmation with apply_home_change. Give follows, an artifact file, so that later changes of it show; source only for a page of its own. The ID maps to `.frostflake/home/cards/<id>.html`. Pass layout_revision from list_home_cards (null for an absent layout).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn add_home_card(
@@ -3488,7 +3567,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Prepare an update to one Hearth card's source or its title/template fields (one kind per operation) without writing anything. Existing in-card state is retained. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by card ID and pass the layout and card revisions from list_home_cards; no path is accepted.",
+        description = "Prepare an update to one Hearth card without writing anything: either its own page (source), or title, template and follows. Existing in-card state is retained. Returns a preview and apply_request; apply only after user confirmation with apply_home_change. Select by card ID and pass the layout and card revisions from list_home_cards. To change what a following card shows, edit the artifact file (update_artifact).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn update_home_card(
@@ -3551,7 +3630,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Apply an exact add/update/move/remove_home_card request returned by its preview tool. The current layout and card revisions are rechecked before any write. Add writes the card first, then the layout; a layout failure can leave only an unreferenced recoverable card. Remove never deletes card files. This is the explicit confirmation step and requires --allow-write.",
+        description = "Apply the apply_request of an add/update/move/remove_home_card preview, unchanged, as request. The current layout and card revisions are rechecked before any write. Add writes the card first, then the layout; a layout failure can leave only an unreferenced recoverable card. Remove never deletes card files. This is the explicit confirmation step and requires --allow-write.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -8706,6 +8785,11 @@ impl ServerHandler for Server {
             .tool_router
             .get(&request.name)
             .map(|tool| Arc::clone(&tool.input_schema));
+        if let Some(refused) =
+            errors::unknown_arguments(&request.name, &arguments, schema.as_deref())
+        {
+            return Ok(CallToolResponse::Complete(refused));
+        }
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         let response = self.tool_router.call(call).await?;
         Ok(errors::explain(
@@ -11163,6 +11247,122 @@ mod tests {
                 .join(".frostflake/home/cards/c_test.html")
                 .exists()
         );
+    }
+
+    #[tokio::test]
+    async fn a_card_follows_an_artifact_file_and_an_older_copy_can_be_linked() {
+        let root = tempfile::tempdir().unwrap();
+        let page = |words: &str| {
+            format!(
+                "<html><body><p>{words}</p>\n<script type=\"application/json\" data-frostflake-state=\"ndjson\">\n{{\"id\":\"r1\",\"ts\":\"2026-01-01T00:00:00Z\",\"d\":\"test\",\"v\":1}}\n</script>\n</body></html>\n"
+            )
+        };
+        let file = root.path().join("Trips.artifact.html");
+        std::fs::write(&file, page("one")).unwrap();
+        let server = server(root.path(), true);
+        let grid = json!({"wide":{"x":0,"y":0,"w":6,"h":4}});
+        macro_rules! ok {
+            ($call:expr) => {
+                $call.await.unwrap().structured_content.unwrap()
+            };
+        }
+        macro_rules! apply {
+            ($preview:expr) => {
+                ok!(server.apply_home_change(Parameters(
+                    serde_json::from_value(json!({"request":$preview["apply_request"]})).unwrap()
+                )))
+            };
+        }
+        let both = ok!(server.add_home_card(Parameters(serde_json::from_value(json!({
+            "id":"c_a","title":"Trips","grid":grid,"phone_order":0,"expected_layout_revision":null,
+            "follows":"Trips.artifact.html","source":"<p>x</p>"
+        })).unwrap())));
+        assert_eq!(both["message"], "follows_or_source");
+        let plan = ok!(server.add_home_card(Parameters(serde_json::from_value(json!({
+            "id":"c_a","title":"Trips","grid":grid,"phone_order":0,"expected_layout_revision":null,
+            "follows":"Trips.artifact.html"
+        })).unwrap())));
+        apply!(plan);
+        // The spare page never holds the data saved in the file.
+        let spare = root.path().join(".frostflake/home/cards/c_a.html");
+        assert!(!std::fs::read_to_string(&spare).unwrap().contains("\"r1\""));
+
+        // The card gives what the file has now.
+        std::fs::write(&file, page("two")).unwrap();
+        let listed = ok!(server.list_home_cards());
+        let card = &listed["cards"][0];
+        assert_eq!(card["follows"], "Trips.artifact.html");
+        assert!(card["artifact"]["source"].as_str().unwrap().contains("two"));
+        // Its own page is not what it shows, so changing that is refused.
+        let refused =
+            ok!(server.update_home_card(Parameters(serde_json::from_value(json!({
+            "id":"c_a","source":"<p>x</p>","expected_layout_revision":listed["layout_revision"],
+            "expected_card_revision":card["revision"]
+        })).unwrap())));
+        assert_eq!(refused["message"], "card_follows_artifact");
+
+        // Unlinked and linked again, as an older copy would be; its page stays.
+        let before = std::fs::read(&spare).unwrap();
+        for (follows, expected) in [
+            ("", Value::Null),
+            ("Trips.artifact.html", json!("Trips.artifact.html")),
+        ] {
+            let listed = ok!(server.list_home_cards());
+            let plan = ok!(server.update_home_card(Parameters(serde_json::from_value(json!({
+                "id":"c_a","follows":follows,"expected_layout_revision":listed["layout_revision"],
+                "expected_card_revision":listed["cards"][0]["revision"]
+            })).unwrap())));
+            apply!(plan);
+            assert_eq!(
+                ok!(server.list_home_cards())["cards"][0]["follows"],
+                expected
+            );
+        }
+        assert_eq!(std::fs::read(&spare).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), page("two"));
+
+        std::fs::rename(&file, root.path().join("Moved.artifact.html")).unwrap();
+        assert_eq!(ok!(server.list_home_cards())["cards"][0]["missing"], true);
+        for path in [
+            "../x.artifact.html",
+            "Trips.html",
+            ".frostflake/x.artifact.html",
+        ] {
+            assert!(!is_artifact_path(path), "{path}");
+        }
+    }
+
+    /// A dropped argument once put a task for a named note into the daily note.
+    #[test]
+    fn an_argument_a_tool_does_not_have_is_refused_with_those_it_has() {
+        let root = tempfile::tempdir().unwrap();
+        let batch = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), batch.path(), true);
+        let check = |name: &str, arguments: Value| {
+            let schema = Arc::clone(&server.tool_router.get(name).unwrap().input_schema);
+            errors::unknown_arguments(name, arguments.as_object().unwrap(), Some(&schema))
+                .map(|refused| refused.structured_content.unwrap()["message"].to_string())
+        };
+        let message = check("add_task", json!({"text":"Buy oats","note_path":"Plan.md"})).unwrap();
+        assert!(
+            message.contains("no argument `note_path`, so nothing was done"),
+            "{message}"
+        );
+        assert!(message.contains("text (required)"), "{message}");
+        assert!(check("list_home_cards", json!({"path":"x"})).is_some());
+        assert!(check("read_note", json!({"path":"Plan.md"})).is_none());
+        // Every tool names its arguments, so that the check covers all.
+        for tool in server.tool_router.list_all() {
+            let schema = &tool.input_schema;
+            let mut asked = serde_json::Map::new();
+            asked.insert("no_such_argument".into(), json!(1));
+            assert!(
+                errors::unknown_arguments(&tool.name, &asked, Some(schema)).is_some(),
+                "{}: {:?}",
+                tool.name,
+                schema.keys()
+            );
+        }
     }
 
     #[test]

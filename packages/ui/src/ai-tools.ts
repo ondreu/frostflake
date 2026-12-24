@@ -183,7 +183,7 @@ function allowed(host: NoteHost, mode: AiWriteMode, web: boolean): ToolSpec[] {
 export function toolSpecs(host: NoteHost, mode: AiWriteMode, web = false, groups?: ReadonlySet<GroupName>): ToolSpec[] {
   const all = allowed(host, mode, web);
   const names = new Set(all.map((tool) => tool.name));
-  const open = (Object.keys(GROUPS) as GroupName[]).filter((group) => GROUPS[group].tools.some((name) => names.has(name)));
+  const open = (Object.keys(GROUPS) as GroupName[]).filter((group) => !GROUPS[group].tools.length || GROUPS[group].tools.some((name) => names.has(name)));
   const load: ToolSpec = { name: "load_tools",
     description: `Get the tools of one or more groups, then call them. Ask before saying something cannot be done. Groups:\n${open.map((group) => `${group}: ${GROUPS[group].about}`).join("\n")}`,
     parameters: { type: "object", properties: { groups: { type: "array", items: { type: "string", enum: open } } }, required: ["groups"] } };
@@ -292,7 +292,7 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
 
 const areaContext = (context: ToolContext): AreaContext => ({
   host: context.host, daily: context.daily, inbox: context.inbox, report: context.report,
-  lastChange: context.lastChange, files: context.files, pdfText: context.pdfText,
+  lastChange: context.lastChange, files: context.files, pdfText: context.pdfText, signal: context.signal,
 });
 
 /** Notes by the day they last changed, from `from` to `to`, in the user's own time zone. */
@@ -325,11 +325,21 @@ async function countByDay(host: NoteHost, from: string, to: string) {
     days: Object.fromEntries(days), folders: Object.fromEntries([...folders].sort((a, b) => b[1] - a[1])) };
 }
 
+/** An argument the tool does not have would change what it does without anyone knowing: refused, with those it has. */
+function checkArguments(call: ToolCall, spec: ToolSpec | undefined) {
+  const taken = (spec?.parameters as { properties?: Record<string, unknown> } | undefined)?.properties;
+  if (!taken) return;
+  const unknown = Object.keys(call.args).filter((name) => !Object.hasOwn(taken, name));
+  needs(!unknown.length, `${call.name} has no argument ${unknown.map((name) => `“${name}”`).join(", ")}, so nothing was done. It takes: ${Object.keys(taken).join(", ") || "nothing"}.`);
+}
+
 /** Runs one tool call and returns what the model reads back. Failures become text the model can act on. */
 export async function runTool(call: ToolCall, context: ToolContext): Promise<string> {
   const { host } = context;
   const args = call.args;
   try {
+    const spec = allowed(host, context.mode, !!context.web).find((tool) => tool.name === call.name);
+    checkArguments(call, spec);
     if (WRITE_NAMES.has(call.name)) {
       if (context.mode === "read") return WRITES_OFF;
       const change = await proposeWrite(call, context);
@@ -435,9 +445,9 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
       const offered = new Set(allowed(host, context.mode, !!context.web).map((tool) => tool.name));
       const groups = askedGroups(args);
       const got = groups.flatMap((group) => GROUPS[group].tools.filter((name) => offered.has(name)));
-      needs(got.length, `Name one or more of these groups: ${Object.keys(GROUPS).join(", ")}.`);
+      needs(got.length || groups.includes("writing"), `Name one or more of these groups: ${Object.keys(GROUPS).join(", ")}.`);
       const { helpFor } = await import("./ai-help.ts");
-      return [`Loaded: ${got.join(", ")}. Call them now.`, ...helpFor(groups)].join("\n\n");
+      return [...got.length ? [`Loaded: ${got.join(", ")}. Call them now.`] : [], ...helpFor(groups)].join("\n\n");
     }
     const area = areaOf(call.name);
     if (area) {
