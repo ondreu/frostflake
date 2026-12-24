@@ -3272,8 +3272,8 @@ mod tests {
                             width: rng.chance(30).then(|| maybe_bad(rng, 40.0, 0.0)),
                             height: rng.chance(30).then(|| maybe_bad(rng, 40.0, f64::NAN)),
                             text: rng.chance(15).then(|| rng.pick(&TEXTS).to_string()),
-                            text_size: (words && serial % 3 == 0)
-                                .then_some((serial % 2 == 0).then_some(TextSize::Large)),
+                            text_size: (words && serial.is_multiple_of(3))
+                                .then_some((serial.is_multiple_of(2)).then_some(TextSize::Large)),
                             color: rng.chance(10).then(|| color_change(rng)),
                         },
                     }
@@ -3296,7 +3296,7 @@ mod tests {
                     let kind = match rng.below(4) {
                         0 => NodeKind::Text {
                             text: rng.pick(&TEXTS).to_string(),
-                            size: (serial % 2 == 0).then_some(TextSize::Large),
+                            size: (serial.is_multiple_of(2)).then_some(TextSize::Large),
                         },
                         1 => NodeKind::File {
                             file: if rng.chance(5) {
