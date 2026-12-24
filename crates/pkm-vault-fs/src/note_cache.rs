@@ -141,6 +141,10 @@ impl NoteParseCache {
         Ok(())
     }
 
+    fn is_empty(&self) -> bool {
+        self.0.lock().is_ok_and(|map| map.is_empty())
+    }
+
     /// Forgets entries for notes no longer visited. Called by a whole-vault
     /// scan after it finishes; keeps deleted/renamed notes from lingering.
     fn evict_stale(&self, visited: &[String]) -> Result<(), VaultError> {
@@ -311,6 +315,72 @@ impl Vault {
         });
         self.note_cache.insert(path, Arc::clone(&entry))?;
         Ok(Some(entry))
+    }
+
+    /// Reads the whole vault into the empty cache on several threads, so that
+    /// the first scan of a large vault does not wait for one. Only a head
+    /// start: the scan that follows checks every note as always, and reads
+    /// and reports whatever was skipped here.
+    pub(crate) fn read_ahead(&self) -> Result<(), VaultError> {
+        /// Fewer notes are read sooner than threads are worth.
+        const ENOUGH: usize = 1000;
+        /// Notes one thread takes at a time.
+        const PIECE: usize = 64;
+        if !self.note_cache.is_empty() {
+            return Ok(());
+        }
+        // The rest of the machine keeps a core.
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |cores| cores.get().saturating_sub(1))
+            .min(8);
+        if threads < 2 {
+            return Ok(());
+        }
+        let mut paths: Vec<String> = Vec::new();
+        crate::search::visit_notes(&self.root, "", &self.access, &mut |_, _, path| {
+            paths.push(path.to_owned());
+            Ok(())
+        })?;
+        if paths.len() < ENOUGH {
+            return Ok(());
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    // Notes of one folder follow each other.
+                    let mut open: Option<(&str, Dir)> = None;
+                    loop {
+                        let at = next.fetch_add(PIECE, std::sync::atomic::Ordering::Relaxed);
+                        let Some(piece) = paths.get(at..paths.len().min(at + PIECE)) else {
+                            break;
+                        };
+                        if piece.is_empty() {
+                            break;
+                        }
+                        for path in piece {
+                            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+                            if open.as_ref().is_none_or(|(known, _)| *known != folder) {
+                                open = self.folder(folder).ok().map(|found| (folder, found));
+                            }
+                            if let Some((_, directory)) = &open {
+                                let _ = self.cached_note(directory, name.as_ref(), path);
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        Ok(())
+    }
+
+    /// The folder at a vault path, without following links.
+    fn folder(&self, path: &str) -> io::Result<Dir> {
+        let mut directory = self.root.try_clone()?;
+        for part in path.split('/').filter(|part| !part.is_empty()) {
+            directory = cap_fs_ext::DirExt::open_dir_nofollow(&directory, part)?;
+        }
+        Ok(directory)
     }
 
     /// Evicts parse-cache entries for notes a scan did not visit.
