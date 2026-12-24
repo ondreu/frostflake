@@ -330,6 +330,7 @@ fn a_list_of_canvas_changes_is_one_revision_checked_write() {
                 id: "t".into(),
                 kind: NodeKind::Text {
                     text: "Check the pump".into(),
+                    size: None,
                 },
                 x: 500.0,
                 y: 0.0,

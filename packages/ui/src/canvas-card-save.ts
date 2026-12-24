@@ -6,11 +6,11 @@
 // Self-contained apart from type imports and canvas.ts, so
 // `node --experimental-strip-types --test` runs it directly.
 
-import { newCanvasId, parseCanvas, type Rect } from "./canvas.ts";
+import { newCanvasId, parseCanvas, type Rect, type TextSize } from "./canvas.ts";
 import type { CanvasChange, NoteHost, Snapshot } from "./host";
 
-/** The card as its editor knows it: the text last read or written, and where it lay. */
-export type CardBase = { text: string; box?: Rect };
+/** The card as its editor knows it: the text last read or written, its size, and where it lay. */
+export type CardBase = { text: string; textSize?: TextSize; box?: Rect };
 
 export type CardOutcome =
   /** The card holds the text. */
@@ -42,10 +42,11 @@ export async function writeCardText(host: Pick<NoteHost, "readNote" | "planCanva
     if (!ours) {
       const box = node ?? base.box ?? NEW_CARD;
       const { y, width, height } = box;
+      const size = node?.type === "text" ? node.textSize : base.textSize;
       let x = box.x + width + GAP;
       while (canvas.nodes.some((item) => item.x === x && item.y === y)) x += GAP;
       added = newCanvasId(new Set([...canvas.nodes, ...canvas.edges].map((item) => item.id)));
-      change = { op: "add", node: { id: added, type: "text", text, x, y, width, height } };
+      change = { op: "add", node: { id: added, type: "text", text, ...(size ? { textSize: size } : {}), x, y, width, height } };
     }
     const patch = await host.planCanvasChanges(before.source, [change]);
     try {

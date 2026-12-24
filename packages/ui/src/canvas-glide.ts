@@ -12,68 +12,93 @@ const FOLLOW = 38;
 const NEAR = 0.25;
 const PLACE = ["x", "y", "width", "height"] as const;
 
-/** An edge: what its curve is between two cards, and a key that changes when it leaves by another side. */
-export type GlideEdge = { id: string; key: string; curve: (box: (id: string) => Rect | undefined) => Curve | null };
+/**
+ * An edge: what its curve is between two cards, and a key that changes when it
+ * leaves by another side. With `ends` its curve depends on those two cards
+ * alone, and is worked out again only when one of them moves.
+ */
+export type GlideEdge = { id: string; key: string; ends?: [string, string]; curve: (box: (id: string) => Rect | undefined) => Curve | null };
 
 type EdgeState = { key: string; shown: Curve; off: Curve | null };
+
+const same = (a: Rect, b: Rect) => PLACE.every((side) => a[side] === b[side]);
 
 export class CanvasGlide {
   private targets = new Map<string, Rect>();
   private shown = new Map<string, Rect>();
   private edges: GlideEdge[] = [];
   private drawn = new Map<string, EdgeState>();
+  /** The cards on their way, and what moved since it was last painted. */
+  private moving = new Set<string>();
+  private paintNodes = new Set<string>();
+  private paintEdges = new Set<string>();
 
   /** Where everything belongs now. What is new starts there; what is gone is forgotten. */
   aim(cards: Iterable<[string, Rect]>, edges: GlideEdge[]) {
     this.targets = new Map(cards);
-    for (const id of this.shown.keys()) if (!this.targets.has(id)) this.shown.delete(id);
-    for (const [id, box] of this.targets) if (!this.shown.has(id)) this.shown.set(id, { ...box });
+    for (const id of this.shown.keys()) if (!this.targets.has(id)) { this.shown.delete(id); this.moving.delete(id); }
+    for (const [id, box] of this.targets) {
+      const shown = this.shown.get(id);
+      if (!shown) this.shown.set(id, { ...box });
+      else if (same(shown, box)) this.moving.delete(id);
+      else { this.moving.add(id); this.paintNodes.add(id); }
+    }
     this.edges = edges;
     const known = new Set(edges.map((edge) => edge.id));
     for (const id of this.drawn.keys()) if (!known.has(id)) this.drawn.delete(id);
     for (const edge of edges) {
+      const before = this.drawn.get(edge.id);
+      // The page has just been drawn as it will be in the end: what is still on its way is painted over.
+      if (before?.off || !edge.ends || edge.ends.some((end) => this.moving.has(end))) this.paintEdges.add(edge.id);
+      else if (before && before.key === edge.key) continue;
       const curve = edge.curve((id) => this.shown.get(id));
       if (!curve) continue;
-      const before = this.drawn.get(edge.id);
       const off = !before ? null
         : before.key === edge.key ? before.off : before.shown.map((value, at) => value - curve[at]) as Curve;
       this.drawn.set(edge.id, { key: edge.key, off, shown: off ? curve.map((value, at) => value + off[at]) as Curve : curve });
+      if (off) this.paintEdges.add(edge.id);
     }
   }
 
   /** Moves the picture on by `ms`; true while something is still on its way. */
   step(ms: number): boolean {
     const left = Math.exp(-ms / FOLLOW);
-    let moving = false;
-    for (const [id, target] of this.targets) {
-      const box = this.shown.get(id)!;
+    const moved = new Set(this.moving);
+    for (const id of moved) {
+      const [target, box] = [this.targets.get(id)!, this.shown.get(id)!];
+      let there = true;
       for (const side of PLACE) {
         const off = (box[side] - target[side]) * left;
         box[side] = Math.abs(off) < NEAR ? target[side] : target[side] + off;
-        if (box[side] !== target[side]) moving = true;
+        if (box[side] !== target[side]) there = false;
       }
+      if (there) this.moving.delete(id);
+      this.paintNodes.add(id);
     }
+    let bending = false;
     for (const edge of this.edges) {
       const state = this.drawn.get(edge.id);
+      if (!state || (!state.off && edge.ends && !edge.ends.some((end) => moved.has(end)))) continue;
       const curve = edge.curve((id) => this.shown.get(id));
-      if (!state || !curve) continue;
+      if (!curve) continue;
       const off = state.off?.map((value) => value * left) as Curve | undefined;
       state.off = off?.some((value) => Math.abs(value) >= NEAR) ? off : null;
       state.shown = state.off ? curve.map((value, at) => value + state.off![at]) as Curve : curve;
-      if (state.off) moving = true;
+      if (state.off) bending = true;
+      this.paintEdges.add(edge.id);
     }
-    return moving;
+    return bending || this.moving.size > 0;
   }
 
   box(id: string) { return this.shown.get(id); }
   curve(id: string) { return this.drawn.get(id)?.shown; }
   /** Whether anything is drawn away from where it belongs. */
-  get behind() {
-    for (const [id, target] of this.targets) {
-      const box = this.shown.get(id)!;
-      if (PLACE.some((side) => box[side] !== target[side])) return true;
-    }
-    return [...this.drawn.values()].some((state) => state.off);
+  get behind() { return this.moving.size > 0 || [...this.drawn.values()].some((state) => state.off); }
+  /** The cards and edges to paint since the last time this was asked. */
+  changed(): { nodes: Set<string>; edges: Set<string> } {
+    const found = { nodes: this.paintNodes, edges: this.paintEdges };
+    [this.paintNodes, this.paintEdges] = [new Set(), new Set()];
+    return found;
   }
 }
 
@@ -99,4 +124,10 @@ export function viewBetween(from: View, to: View, part: number): View {
   const scale = from.scale * (to.scale / from.scale) ** part;
   const way = (scale - from.scale) / (to.scale - from.scale);
   return { scale, x: from.x + (to.x - from.x) * way, y: from.y + (to.y - from.y) * way };
+}
+
+/** The view with its origin on a whole pixel of the screen, so that words and lines are drawn sharp. `at` is where the board starts. */
+export function onPixels(view: View, at: { x: number; y: number }, ratio: number): View {
+  const whole = (offset: number, start: number) => Math.round((start + offset) * ratio) / ratio - start;
+  return { scale: view.scale, x: whole(view.x, at.x), y: whole(view.y, at.y) };
 }

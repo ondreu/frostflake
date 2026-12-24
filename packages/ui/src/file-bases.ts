@@ -15,10 +15,30 @@ const FILTERS: Record<FileKind, string> = {
 /** The name of the file it is saved as; the same in every language, so that the vault means the same everywhere. */
 export const fileBaseName = (kind: FileKind): string => kind[0].toUpperCase() + kind.slice(1);
 
-/** Cards first: a file has no properties of its own to fill a table. */
+/** The views of a list, in the order of its tabs. Canvases and drawings are known by their picture; any other file has none, and no properties to fill a table either. */
+export function fileViews(kind: FileKind): ("gallery" | "table" | "cards")[] {
+  return kind === "canvases" || kind === "drawings" ? ["gallery", "table", "cards"] : ["cards", "table"];
+}
+
 export function fileBaseSource(kind: FileKind): string {
-  return `filters: '${FILTERS[kind]}'\nviews:\n  - type: cards\n    name: Cards\n    order:\n      - file.name\n    sort:\n      - property: file.name\n        direction: ASC\n`
-    + "  - type: table\n    name: Table\n    order:\n      - file.name\n      - file.folder\n      - file.mtime\n    sort:\n      - property: file.name\n        direction: ASC\n";
+  const views = fileViews(kind).map((type) => `  - type: ${type}\n    name: ${type[0].toUpperCase() + type.slice(1)}\n    order:\n      - file.name\n`
+    + (type === "table" ? "      - file.folder\n      - file.mtime\n" : "") + "    sort:\n      - property: file.name\n        direction: ASC\n");
+  return `filters: '${FILTERS[kind]}'\nviews:\n${views.join("")}`;
+}
+
+const viewKey = (kind: FileKind) => `pkm-file-view:${kind}`;
+
+/** Where a list opens: the view a person chose there on this device, else its first. */
+export function chosenFileView(kind: FileKind, storage: Pick<Storage, "getItem">): number {
+  let chosen: string | null = null;
+  try { chosen = storage.getItem(viewKey(kind)); } catch { /* device storage unavailable */ }
+  return Math.max(0, fileViews(kind).findIndex((type) => type === chosen));
+}
+
+/** Keeps the view a person chose in a list, by what it is and not by its place. */
+export function keepFileView(kind: FileKind, view: number, storage: Pick<Storage, "setItem">) {
+  const type = fileViews(kind)[view];
+  try { if (type) storage.setItem(viewKey(kind), type); } catch { /* device storage unavailable */ }
 }
 
 /** The base a person saved for this kind, if there is one that no type uses. */

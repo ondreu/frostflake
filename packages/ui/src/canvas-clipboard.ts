@@ -22,8 +22,16 @@ export function clipOf(canvas: Pick<Canvas, "nodes" | "edges">, ids: string[]): 
   return nodes.length ? { nodes, edges: canvas.edges.filter((edge) => taken.has(edge.fromNode) && taken.has(edge.toNode)) } : null;
 }
 
-/** Whether a paste gives back all of the clip; a group's background image is not carried, so such cards are copied, never cut. */
-export const wholeClip = (clip: Clip) => !clip.nodes.some((node) => node.type === "group" && node.background);
+/** A color the core accepts; any other stays behind. */
+const paint = (color?: string) => (color && /^([1-6]|#[0-9a-f]{6})$/i.test(color) ? { color } : {});
+
+/**
+ * Whether a paste gives back all of the clip. A group's background image, a
+ * color written another way and fields of another program are not carried, so
+ * such cards are copied, never cut.
+ */
+export const wholeClip = (clip: Clip) => ![...clip.nodes, ...clip.edges].some((item) =>
+  item.more || (item.color && !paint(item.color).color) || ("background" in item && item.background));
 
 const wordsOf = (node: CanvasNode) => node.type === "text" ? node.text.replace(/\n+$/, "")
   : node.type === "file" ? `[[${node.file.replace(/\.md$/i, "")}${node.subpath ?? ""}]]`
@@ -53,11 +61,11 @@ export function wordsClip(words: string): Clip | null {
   const place = { id: "words", x: 0, y: 0 };
   return { edges: [], nodes: [/^https?:\/\/\S+$/i.test(text.trim())
     ? { ...place, type: "link", url: text.trim(), width: 400, height: 300 }
-    : { ...place, type: "text", text, width: 260, height: Math.min(400, Math.max(140, 40 + 24 * text.split("\n").length)) }] };
+    // A few words are a new text card like any other; a passage, or a task, has the usual text.
+    : text.trim().length <= 200 && !/^[ \t]*(```|~~~)/m.test(text)
+      ? { ...place, type: "text", text, textSize: "large", width: 320, height: Math.min(480, Math.max(140, 40 + 32 * text.split("\n").length)) }
+      : { ...place, type: "text", text, width: 260, height: Math.min(400, Math.max(140, 40 + 24 * text.split("\n").length)) }] };
 }
-
-/** A color the core accepts; any other stays behind. */
-const paint = (color?: string) => (color && /^([1-6]|#[0-9a-f]{6})$/i.test(color) ? { color } : {});
 
 /** The changes that add a clip around `at` under new ids, and the ids of its cards. */
 export function pasteChanges(clip: Clip, canvas: Pick<Canvas, "nodes" | "edges">, at: Point): { changes: CanvasChange[]; ids: string[] } {
@@ -72,7 +80,7 @@ export function pasteChanges(clip: Clip, canvas: Pick<Canvas, "nodes" | "edges">
   const ids = new Map(clip.nodes.map((node) => [node.id, fresh()]));
   const changes = clip.nodes.map((node): CanvasChange => {
     const base = { id: ids.get(node.id)!, x: node.x + dx, y: node.y + dy, width: node.width, height: node.height, ...paint(node.color) };
-    const added: CanvasNewNode = node.type === "text" ? { ...base, type: "text", text: node.text }
+    const added: CanvasNewNode = node.type === "text" ? { ...base, type: "text", text: node.text, ...(node.textSize ? { textSize: node.textSize } : {}) }
       : node.type === "file" ? { ...base, type: "file", file: node.file, ...(node.subpath ? { subpath: node.subpath } : {}) }
         : node.type === "link" ? { ...base, type: "link", url: node.url }
           : { ...base, type: "group", ...(node.label ? { label: node.label } : {}) };

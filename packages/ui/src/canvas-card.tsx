@@ -188,7 +188,8 @@ function Blocks({ units, source, ctx, own, plain = false }: {
         break;
       case "table":
         out.push(
-          <table key={index}><tbody>
+          // Nothing typed yet: it keeps the room its editor gave it, or the table would fold up to a few points.
+          <table key={index} className={unit.cells.every((row) => row.every((cell) => !cell.inline.length)) ? "blank" : undefined}><tbody>
             {unit.cells.map((row, r) => (
               <tr key={r}>{row.map((cell, c) => r === 0
                 ? <th key={c}><InlineView nodes={cell.inline} ctx={ctx} /></th>
@@ -198,7 +199,7 @@ function Blocks({ units, source, ctx, own, plain = false }: {
         );
         break;
       default:
-        out.push(!plain && hasEmbed(unit.inline) ? <Live key={index} className="canvas-embed"><InlineView nodes={unit.inline} ctx={ctx} /></Live>
+        out.push(!plain && hasEmbed(unit.inline) ? <Live key={index} className="canvas-embeds"><InlineView nodes={unit.inline} ctx={ctx} /></Live>
           : <p key={index}><InlineView nodes={unit.inline} ctx={ctx} /></p>);
     }
   }
