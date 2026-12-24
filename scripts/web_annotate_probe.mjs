@@ -152,6 +152,7 @@ async function start(name, { phone = false, dark = false, compact = false, kept 
     });
     await page.goto(new URL(url).origin);
     await page.getByRole("button", { name: "Open a folder" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: /^Only read/ }).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("dir") && window.pkmSpike?.host);
     await page.getByRole("button", { name: "Settings" }).click();
     const settings = page.getByRole("region", { name: "Settings" });

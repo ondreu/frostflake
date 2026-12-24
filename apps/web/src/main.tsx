@@ -10,10 +10,10 @@ import { setImportHost } from "../../../packages/ui/src/import-host.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
 import { webImportHost } from "./import-host.ts";
 import { bootChoice, lastFolder, WELCOME_URL, type LastFolder } from "./boot-choice.ts";
-import { restoreDirectory } from "./directory-fs.ts";
+import { folderAnswer, restoreDirectory } from "./directory-fs.ts";
 import { VaultList } from "./vaults.ts";
 import { webVaultHost } from "./vault-host.ts";
-import { bootDone, bootReady, bootStage } from "./boot-ui.ts";
+import { bootDone, bootReady, bootStage } from "../../../packages/ui/src/boot-ui.ts";
 import type { Core } from "./core.ts";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
@@ -49,7 +49,7 @@ async function mountVault(): Promise<void> {
   if (document.getElementById("boot-shell")?.dataset.stage !== "ready") bootStage("loading");
   try {
     const [app, core] = await Promise.all([import("./vault-app.tsx"), loadCoreOnce()]);
-    await app.startVaultApp({ root, core, onReady: () => { bootReady(); requestAnimationFrame(bootDone); } });
+    await app.startVaultApp({ root, core, onReady: () => { bootReady(); requestAnimationFrame(() => bootDone()); } });
   } catch (error) {
     bootStage("error");
     root.render(<main><h1>Frostflake</h1>
@@ -93,25 +93,31 @@ async function reopenFolder(folder: LastFolder): Promise<boolean> {
   // The browser numbers its folders again in each page, so the name must match too.
   if (!kept || kept.name !== folder.name) return false;
   const handle = kept.handle as FileSystemDirectoryHandle & {
-    queryPermission?: (options: { mode: "read" }) => Promise<PermissionState>;
-    requestPermission?: (options: { mode: "read" }) => Promise<PermissionState>;
+    queryPermission?: (options: { mode: "read" | "readwrite" }) => Promise<PermissionState>;
+    requestPermission?: (options: { mode: "read" | "readwrite" }) => Promise<PermissionState>;
   };
-  const show = async () => {
-    history.replaceState(history.state, "", `?dir=${encodeURIComponent(folder.id)}`);
+  // As the person answered when it was first opened.
+  const mode = await folderAnswer(handle) ? "readwrite" : "read";
+  const show = async (edit: boolean) => {
+    history.replaceState(history.state, "", `?dir=${encodeURIComponent(folder.id)}${edit ? "&write=1" : ""}`);
     await mountVault();
   };
-  if ((await handle.queryPermission?.({ mode: "read" }) ?? "granted") === "granted") {
-    await show();
+  if ((await handle.queryPermission?.({ mode }) ?? "granted") === "granted") {
+    await show(mode === "readwrite");
     return true;
   }
   root.render(<main className="reopen-folder"><h1>{folder.name}</h1>
     <p>{t("app.boot.folder", "Your browser asks again before Frostflake can read this folder.")}</p>
-    <p><button type="button" autoFocus onClick={() => void handle.requestPermission?.({ mode: "read" })
-      .then((answer) => { if (answer === "granted") void show(); })}>{t("app.boot.openFolder", "Open the folder")}</button></p>
+    <p><button type="button" autoFocus onClick={() => void handle.requestPermission?.({ mode })
+      .then(async (answer) => {
+        // Editing refused, reading still allowed: the folder opens to read.
+        if (answer === "granted") await show(mode === "readwrite");
+        else if (await handle.queryPermission?.({ mode: "read" }) === "granted") await show(false);
+      })}>{t("app.boot.openFolder", "Open the folder")}</button></p>
     <p><a href={WELCOME_URL}>{t("app.boot.choose", "Choose a vault")}</a></p>
   </main>);
   bootReady();
-  requestAnimationFrame(bootDone);
+  requestAnimationFrame(() => bootDone());
   return true;
 }
 

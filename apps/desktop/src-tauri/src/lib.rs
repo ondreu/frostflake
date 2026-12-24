@@ -29,7 +29,7 @@ mod vaults;
 mod web_page;
 
 use std::{
-    env, io,
+    env, fs, io,
     path::{Path, PathBuf},
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -2213,6 +2213,46 @@ fn platform_info() -> PlatformInfo {
         native_window_chrome: NATIVE_WINDOW_CHROME.load(std::sync::atomic::Ordering::SeqCst),
         date_locale: date_locale(|name| std::env::var(name).ok()),
     }
+}
+
+/// Whether the notes of a folder opened before may be changed; `None` for a
+/// folder that is new here, so the person is asked once.
+#[tauri::command]
+fn folder_answer(config: tauri::State<'_, AppConfig>, folder: String) -> Option<bool> {
+    config.registry.writable(Path::new(&folder))
+}
+
+/// The canvas colour of the last start, kept for the window of the next one.
+const CANVAS_FILE: &str = "canvas";
+
+fn canvas_color(text: &str) -> Option<tauri::webview::Color> {
+    let hex = text.trim().strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    let [_, red, green, blue] = value.to_be_bytes();
+    Some(tauri::webview::Color(red, green, blue, 255))
+}
+
+/// Keeps the colour of the theme's canvas, so the next window has it before
+/// its page is there.
+#[tauri::command]
+fn remember_canvas(
+    webview: tauri::Webview,
+    config: tauri::State<'_, AppConfig>,
+    color: String,
+) -> Result<(), CommandError> {
+    let shown =
+        canvas_color(&color).ok_or_else(|| failed("invalid_color", "That is no colour."))?;
+    let _ = webview.set_background_color(Some(shown));
+    let file = config.dir.join(CANVAS_FILE);
+    if fs::read_to_string(&file).is_ok_and(|kept| kept == color) {
+        return Ok(());
+    }
+    fs::create_dir_all(&config.dir)
+        .and_then(|()| fs::write(&file, &color))
+        .map_err(|error| failed("config_failed", error.to_string()))
 }
 
 /// The vaults this app knows, the most recently opened first.
@@ -5299,6 +5339,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         tag_notes,
         platform_info,
         known_vaults,
+        remember_canvas,
+        folder_answer,
         default_vault_folder,
         set_default_vault_folder,
         pick_folder,
@@ -5671,6 +5713,14 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|error| error as Box<dyn std::error::Error>)?,
         None => Session::default(),
     };
+    // A window shows its own colour until its page has painted.
+    let mut context = tauri::generate_context!();
+    let canvas = pkm_vault_fs::app_config_dir()
+        .and_then(|dir| fs::read_to_string(dir.join(CANVAS_FILE)).ok())
+        .and_then(|text| canvas_color(&text));
+    for window in &mut context.config_mut().app.windows {
+        window.background_color = canvas.or(window.background_color);
+    }
     with_commands(with_plugins(tauri::Builder::default()))
         .manage(session)
         .on_window_event(|window, event| {
@@ -5741,7 +5791,7 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             });
             Ok(())
         })
-        .build(tauri::generate_context!())?
+        .build(context)?
         .run(|app, event| {
             // The process ends without dropping the session: an agent's
             // program must not go on working with nobody to answer to.
@@ -5851,6 +5901,11 @@ pub fn run_mobile() {
             let dir = app.path().app_config_dir()?;
             let data = app.path().app_data_dir()?;
             panic_log::install(&data);
+            let canvas = fs::read_to_string(dir.join(CANVAS_FILE)).ok();
+            if let Some(window) = app.get_webview_window("main") {
+                let webview: &tauri::Webview = window.as_ref();
+                let _ = webview.set_background_color(canvas.and_then(|text| canvas_color(&text)));
+            }
             // SAFETY: this runs in setup, before any command or vault opens;
             // the value is process-wide and only read by this app.
             unsafe {
@@ -5870,6 +5925,22 @@ pub fn run_mobile() {
         })
         .run(tauri::generate_context!())
         .expect("the mobile app failed to start");
+}
+
+#[cfg(test)]
+mod canvas_tests {
+    use super::canvas_color;
+
+    #[test]
+    fn a_kept_canvas_colour_is_read_and_anything_else_is_not() {
+        assert_eq!(
+            canvas_color("#13181C\n").map(|color| (color.0, color.1, color.2, color.3)),
+            Some((0x13, 0x18, 0x1c, 255))
+        );
+        for text in ["", "13181C", "#13181", "#13181CFF", "#gggggg", "#+3181C"] {
+            assert!(canvas_color(text).is_none(), "{text}");
+        }
+    }
 }
 
 #[cfg(test)]

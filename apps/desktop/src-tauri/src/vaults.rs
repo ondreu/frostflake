@@ -116,6 +116,16 @@ impl Registry {
         Ok(entry)
     }
 
+    /// Whether the vault at `path`, however it is spelled, may be edited;
+    /// `None` when it is not in the list.
+    pub fn writable(&self, path: &Path) -> Option<bool> {
+        let path = canonical(path);
+        self.list()
+            .iter()
+            .find(|vault| canonical(&vault.location) == path)
+            .map(|vault| vault.writable)
+    }
+
     /// Sets whether this app may edit the vault at `path`, and returns the
     /// updated entry: the user's "allow editing" confirmation for an
     /// external vault, or its revocation. Only the permission changes;
@@ -299,6 +309,11 @@ mod tests {
             .unwrap();
         assert_eq!(created.id, opened.id);
         assert_eq!(registry.list().len(), 1);
+        // Either spelling is a folder the person has already been asked about.
+        for known in ["real/vaults/Verify", "linked/vaults/Verify"] {
+            assert_eq!(registry.writable(&dir.path().join(known)), Some(true));
+        }
+        assert_eq!(registry.writable(&dir.path().join("real/vaults")), None);
     }
 
     #[test]
