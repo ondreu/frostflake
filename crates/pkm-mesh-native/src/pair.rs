@@ -1095,7 +1095,7 @@ struct Search {
     changed: Condvar,
     /// Proofs sent. A stranger could test one guess with each, so there is a
     /// limit here too.
-    proofs: AtomicU8,
+    proofs: Mutex<u8>,
     /// Those that turned out to have gone to someone without the code.
     strangers: AtomicU8,
     /// The best the local network has done; see [`JoinProblem::NotFound`].
@@ -1131,7 +1131,7 @@ impl Joiner {
                 decided: AtomicBool::new(false),
                 found: Mutex::new(None),
                 changed: Condvar::new(),
-                proofs: AtomicU8::new(0),
+                proofs: Mutex::new(0),
                 strangers: AtomicU8::new(0),
                 answered: AtomicBool::new(false),
                 allowed: AtomicBool::new(true),
@@ -1402,11 +1402,10 @@ impl Search {
         // Counted before it is sent: of many strangers that answer at once,
         // only as many get a proof as are left.
         let mut may_prove = || {
-            self.proofs
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |sent| {
-                    (sent < MAX_WRONG).then_some(sent + 1)
-                })
-                .is_ok()
+            let mut sent = lock(&self.proofs);
+            let left = *sent < MAX_WRONG;
+            *sent += u8::from(left);
+            left
         };
         let greeted = handshake::Joiner::greet(
             link.conn(),
@@ -1445,7 +1444,7 @@ impl Search {
             }
             Err(GreetError::Busy) => {
                 // It has the code, so its proof was no guess.
-                self.proofs.fetch_sub(1, Ordering::SeqCst);
+                *lock(&self.proofs) -= 1;
                 false
             }
             Err(GreetError::Nobody { guessed }) => {
