@@ -50,6 +50,7 @@ tauri-plugin-opener = "2"
 ureq = "3"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
+pkm-mcp = { path = "../../../crates/pkm-mcp" }
 keyring = "4.2"
 
 # The webview's own paste (`paste` in lib.rs); the version Tauri itself uses.

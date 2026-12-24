@@ -63,6 +63,9 @@ build() {
 
 window_scripts() {
   local desktop=$1
+  # The app serves a vault to an AI client by itself, without a window.
+  step "MCP server inside the app"
+  python3 scripts/smoke_mcp.py env 'PKM_BATCH_STATE={state}' "$desktop" mcp '{vault}'
   step "desktop window"
   node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
   node scripts/desktop_tags_search.mjs "$desktop"
