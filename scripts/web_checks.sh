@@ -112,6 +112,7 @@ rest2() {
   node scripts/web_hearth.mjs "$@" --store indexeddb
   node scripts/web_hearth_embers_1219.mjs "$@"
   node scripts/web_hearth_cards_1222.mjs
+  node scripts/web_hearth_follow_probe.mjs
   node scripts/web_settings_about.mjs "$@"
   node scripts/web_settings_probe.mjs "$@"
   node scripts/web_sync_page_probe.mjs "$@"

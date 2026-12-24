@@ -130,7 +130,7 @@ export async function checkArtifact(source: string, signal?: AbortSignal, answer
       draw(root, box, inner, latest, problems, during);
     }
     if (signal?.aborted) throw new DOMException("Stopped", "AbortError");
-    return { problems: [...problems].slice(0, 12), logs, clicks: [...clicks].slice(0, 12), look };
+    return { problems: distinct([...problems]).slice(0, 12), logs, clicks: [...clicks].slice(0, 12), look };
   } finally {
     vm.terminate();
     root.unmount();
@@ -183,6 +183,12 @@ const nodesOf = (node: ArtifactDomNode): ArtifactDomElementNode[] => node.tag ==
 const textOf = (node: ArtifactDomNode): string => node.tag === "#text" ? node.text ?? "" : (node as ArtifactDomElementNode).children.map(textOf).join("");
 
 /** Draws the tree at both widths, adds what looks wrong, and returns the texts with their places. */
+/** One mistake is seen by the call, by the console and by the promise nobody caught; it is told once, the first way. */
+const distinct = (all: string[]) => {
+  const core = (text: string) => text.replace(/^Error after pressing “[^”]*”: /, "").replace(/^(Not caught: |Error: )+/, "");
+  return all.filter((text, at) => all.findIndex((other) => core(other) === core(text)) === at);
+};
+
 function draw(root: ReturnType<typeof createRoot>, box: HTMLElement, inner: HTMLElement, tree: ArtifactDomNode, problems: Set<string>, when = ""): string {
   const lost = new Set(nodesOf(tree).flatMap((node) => droppedStyles(node.attrs.style ?? "")));
   if (lost.size) problems.add(`These inline styles have no effect: ${[...lost].slice(0, 6).join("; ")}`);

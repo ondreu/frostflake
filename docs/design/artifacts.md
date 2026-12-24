@@ -950,6 +950,23 @@ code change.
   free-form byte range from the artifact, and is refused while the vault
   is read-only. The artifact never writes bytes, renames or deletes.
 
+### One click, one action
+
+(`artifact-gesture.ts`; December 24, 2026)
+
+Every `action.*` call, `state.append`, `state.replace` and the first request to
+a network host need the user's click. The host makes a pass for a real click;
+the sandbox says which click handler a call came from, also after a short
+`await` in it. The first call that needs the click uses the pass up. It lasts
+1.5 seconds. A call on load, from a timer, after a later click, or a second
+action from the same click is refused, and the refusal names the call, the
+reason and the pattern that works.
+
+`data-open-note="<token>"` on an element opens that note at a press, without a
+script. The host does it, with the same permission and the same pass; the token
+must come from a query the artifact made. A button inside a row keeps its own
+use.
+
 ### Rendering and limits
 
 - **Lazy render:** only cards in or near the viewport run; the rest show

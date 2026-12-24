@@ -220,6 +220,7 @@ A message carries only `search_notes`, `read_note`, `list_folder`,
 | `canvas`, `diagrams`, `artifacts` | canvases, drawings, Mermaid, pages |
 | `home` | Home cards and pins |
 | `files` | save an attached picture or a text file; read a PDF's text |
+| `writing` | no tools: how callouts, links, blocks, properties and tasks are written |
 
 Every write is a card, under Ask first, Ask once and Don't ask alike.
 **Deleting, purging and changing many files at once ask even under Don't
@@ -238,7 +239,36 @@ Limits:
 - Moving one note also updates the links to it and is not counted as a bulk
   change.
 
+### What the AI is told (December 24)
+
+- `docs/ai-help/*.md` holds the help: writing, bases, diagrams, drawings, pages
+  and Hearth. The formula help is made from `pkm-formula`, whose tests fail
+  when a function has no description. The app gives a text when its group is
+  loaded; MCP gives the same text from the tool `help`. A Rust test compares the
+  app's generated copies (`ai-help-texts.ts`, `ai-artifact-texts.ts`) with the
+  files; `UPDATE_AI_HELP=1 cargo test -p pkm-mcp help` writes them again.
+- An argument a tool does not have is refused by name, with the ones it takes,
+  in the app and over MCP. Before, it was dropped without a word.
+- A new file's answer says where it is. A new or changed Mermaid block is drawn
+  before the change is offered.
+- Reading a CSV table gives formulas and their values; an edit answers with the
+  new values and errors, so there is no recalculate tool.
+
+The app and MCP differ in these, for these reasons:
+
+| Only in the app | Why not over MCP |
+| --- | --- |
+| Drawing a Mermaid block before saving it | the server has no renderer; its help says to ask the user to look |
+| Trying a card or page, and reading what runs on Hearth | see [Hearth](hearth.md#what-the-assistant-and-an-mcp-client-can-do-here) |
+
+| Only over MCP | Why not in the app |
+| --- | --- |
+| Several changes as one previewed batch | the app shows a card with Apply for every change |
+
 ## Not yet
+
+- A page or card cannot add a task to a note the user names: that would be a
+  new permission. It can add a line to today's daily note or the Inbox.
 
 - Desktop keychain storage for the key (desktop uses the same encrypted
   browser storage for now).

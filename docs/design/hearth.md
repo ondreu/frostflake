@@ -89,6 +89,48 @@ Use a session-only Hearth for an external vault before editing consent. Guest st
 
 Pair reference states 01–20 with production captures at 1440×900, 1280×720, 412×915 and 360×800, including light/dark, comfortable/compact and 320 CSS px reflow where applicable. Include populated/empty, Quick access, search, settings, edit mode, both library tabs, import, scrollable and fixed overflow, read-only and untrusted cards. Verify 200% zoom, keyboard/focus, touch and IME, screen reader behavior, composited contrast and reduced motion. Verify separate desktop and phone layout, settings persistence, concurrent add/add and remove/move, reset and recovery, failed writes, permission revocation, per-card watchdog and runtime teardown. Inspect native Linux and physical Android where the interaction depends on the platform.
 
+## Cards that follow an artifact (December 24, 2026)
+
+A card either holds a page of its own (`cards/<id>.html`) or follows an
+artifact file of the vault. The layout entry of a following card has
+`follows: "<path>.artifact.html"`.
+
+- **What runs.** The file as it is now, read again after every change in the
+  vault, with the data saved in the file. The assistant's and MCP's
+  `add_home_card` with a path, and the import of an artifact, make a
+  following card. The card's own page is kept as a copy for a time when the
+  file is gone, and for export.
+- **Existing copies** keep running their own page. **Follow an artifact** in
+  the card's menu, or `update_home_card` over MCP, links one. What the copy
+  saved itself stays in its own page, and the question says so.
+- **Permissions** belong to the file, so a card and the same artifact in a tab
+  share them, and moving the file asks again. The first Run records what the
+  code asks for (`artifact-asks.ts`). A changed page that asks for nothing new
+  runs; one that asks for more waits, names what is new, and has **Run the new
+  version**. With "ask again when the code changes" on, every change waits.
+  Code that reaches the bridge in a way the list cannot read counts as asking
+  for something new. Each kind of access is still asked for at its first use.
+- **A file that is gone** is said on the card, with **Choose the artifact** and
+  **Use the last copy**.
+- **Why it stopped.** `artifact-stops.ts` has the one text for each reason; the
+  card shows it and the assistant reads the same text. `artifact-runs.ts` keeps
+  the version, state, reason and last five errors of each run in memory only.
+
+### What the assistant and an MCP client can do here
+
+| | Assistant in the app | MCP client |
+| --- | --- | --- |
+| Add a card, let it follow a file, let a copy follow one | yes | yes |
+| The page a card runs, the file it follows, a missing file | `read_home` | `list_home_cards` |
+| State, version that runs, last errors with their line, why it stopped | `read_home` | no: only the app's window knows it, and writing it into the vault would sync what the user does |
+| Try a card in the real sandbox | `try_card` | no: the server has no sandbox and no window; its help says never to claim that a card works and what to ask the user |
+
+`try_card` runs the card's page in the same worker sandbox with the permissions
+it has now. Reads that are allowed use the vault; what the user has not been
+asked for yet gets made-up data. It presses the page's buttons without the
+user's click, so nothing is written and no note opens: each such call is
+reported as "Not tried, ask the user to click".
+
 ## Implementation status (December 13)
 
 First slice merged from `claude/hearth-ui` (Codex) onto current `main` as
@@ -173,7 +215,7 @@ one behaviour from the contract; Missing means not implemented.
 | Reset and recovery | Done | Restore previews changes, parks replaced cards under a recovery id (layout entry, source, state), nothing user-made is lost; Edit layout brings them back. Proven in hearth-recovery tests and web_hearth. |
 | Failed writes | Done | Stale-revision refusals leave external bytes untouched (hearth_safety test). |
 | Permission revocation | Done | Grants rechecked before every bridge request through the per-card guard; revoking mid-session refuses the next call at once and the card shows its stopped state. Proven with a card that keeps calling the bridge (hearth-bridge-guard tests, web_hearth). Vault grants are additionally bound to the code hash and a scope digest; a manifest or code change re-prompts. |
-| Per-card watchdog and runtime teardown | Done | Worker watchdog stops a hanging card without freezing Hearth or other cards; bridge flood budget pauses a flooding card; off-screen cards pause; leaving Hearth stops every worker. Proven in hearth-watchdog tests and web_hearth. |
+| Per-card watchdog and runtime teardown | Done | Worker watchdog stops a hanging card without freezing Hearth or other cards; bridge flood budget pauses a flooding card; off-screen cards pause; leaving Hearth stops every worker. A stopped card says why, with the line for an error in its code, and has Run again. Proven in hearth-watchdog tests and web_hearth. |
 | Native Linux / physical Android inspection | Partial | Native desktop gate runs in CI; physical Android pending. |
 | Session-only external vault writes nothing | Done | Read-before-consent stays in memory; tree-byte test proves no writes. |
 
