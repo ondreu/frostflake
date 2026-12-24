@@ -249,6 +249,17 @@ test("resolvePath finds notes by path, name or name without .md", async () => {
   assert.equal(await resolvePath(host, "Nope"), null);
 });
 
+test("resolvePath finds a waiting capture by its title, when only one has it", async () => {
+  const titled = (title: string) => `---\ntitle: ${title}\n---\n`;
+  const { host } = vault({ "Inbox/202612240905.md": titled("Fix 3/4 inch, issue #5"), "Inbox/202612240905 2.md": titled("Twice"), "Inbox/202612240906.md": titled("Twice"),
+    "Inbox/202612240907.md": titled("Hub"), "Folder/Hub.md": "" });
+  host.properties = async (source: string) => ({ revision: "r", properties: [["title", /title: (.*)/.exec(source)?.[1] ?? ""]], error: null }) as never;
+  assert.equal(await resolvePath(host, "fix 3/4 inch, issue #5"), "Inbox/202612240905.md");
+  assert.equal(await resolvePath(host, "[[Fix 3/4 inch, issue #5]]"), "Inbox/202612240905.md");
+  assert.equal(await resolvePath(host, "Twice"), null, "two of them: not for us to choose");
+  assert.equal(await resolvePath(host, "Hub"), "Folder/Hub.md", "a file of that name comes first");
+});
+
 test("read-only mode offers no write tools and refuses writes", async () => {
   const { host, notes } = vault({ "A.md": "one\n" });
   assert.ok(toolSpecs(host, "read").every((tool) => !/create|replace|append|move/.test(tool.name)));
