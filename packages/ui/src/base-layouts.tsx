@@ -14,6 +14,7 @@ import { cardTitle, opensHere, plainSnippet } from "./display-copy.ts";
 import type { BaseResult, Json, NoteHost } from "./host";
 import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
+import { carryCard } from "./drag-picture.ts";
 import { Icon, iconFor } from "./icons";
 
 const CanvasPicture = lazy(() => import("./canvas-picture").then((module) => ({ default: module.CanvasPicture })));
@@ -64,7 +65,7 @@ const keyOf = (key: Json): string => key === null || key === "" ? "" : JSON.stri
 
 function Title({ row, onOpen }: { row: Row; onOpen: (path: string) => void }) {
   if (!opensHere(row.path)) return <span className="bv-title" title={row.path}>{row.path.split("/").pop()}</span>;
-  return <button type="button" className="bv-title base-open" title={row.path} onClick={() => onOpen(row.path)}>{rowTitle(row)}</button>;
+  return <button type="button" className="bv-title base-open" data-note-path={row.path} title={row.path} onClick={() => onOpen(row.path)}>{rowTitle(row)}</button>;
 }
 
 function Checkbox({ row, column, name, value, disabled, onSet }: { row: Row; column: string; name: string; value: Json; disabled: boolean; onSet: LayoutProps["onSet"] }) {
@@ -408,7 +409,7 @@ function useDrop(onDrop: (path: string) => void, enabled: boolean) {
   } : {};
 }
 
-const dragRow = (row: Row) => (event: DragEvent) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData(ROW_DRAG, row.path); };
+const dragRow = (row: Row) => (event: DragEvent) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData(ROW_DRAG, row.path); carryCard(event); };
 
 export function BoardLayout(props: LayoutProps) {
   const { result, choices } = props;

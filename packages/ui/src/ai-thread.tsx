@@ -88,7 +88,7 @@ function ShareCard({ entry, onOpen }: { entry: Extract<Entry, { kind: "share" }>
         "This conversation was sent to {host} until now. The address changed, so what it holds is asked about again.", { host: entry.previous })}</p>}
       <ul>{entry.items.map((item, index) => <li key={index}>
         <span>{item.label}</span>
-        {item.paths.slice(0, 6).map((path) => <button key={path} type="button" className="link" onClick={() => onOpen(path)}>{noteName(path)}</button>)}
+        {item.paths.slice(0, 6).map((path) => <button key={path} type="button" className="link" data-note-path={path} onClick={() => onOpen(path)}>{noteName(path)}</button>)}
         {item.paths.length > 6 && <small>+{item.paths.length - 6}</small>}
         <small className="ai-share-size">{item.image ? kilobytes(item.image) : characters(item.size)}</small>
         {!!item.missing?.length && <details className="ai-share-missing"><summary>{item.missing.length === 1
@@ -149,7 +149,7 @@ function Message({ entry, ctx, to }: { entry: Entry; ctx: ReturnType<typeof useM
       </div>;
     case "activity":
       return <div className="ai-activity"><Icon name={entry.links ? "globe" : "search"} /><span>{entry.label}</span>
-        {entry.paths.slice(0, 4).map((path) => <button key={path} type="button" className="link" onClick={() => onOpen(path)}>{noteName(path)}</button>)}
+        {entry.paths.slice(0, 4).map((path) => <button key={path} type="button" className="link" data-note-path={path} onClick={() => onOpen(path)}>{noteName(path)}</button>)}
         {entry.paths.length > 4 && <small>+{entry.paths.length - 4}</small>}
         {entry.links?.slice(0, 6).map((link) => <a key={link.url} href={link.url} target="_blank" rel="noreferrer noopener">{link.title || link.url}</a>)}
       </div>;

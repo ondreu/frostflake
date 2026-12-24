@@ -264,7 +264,16 @@ async function desktop(mode) {
     await tab(page, "By status").click();
     await page.locator(".bv-board").waitFor();
     await shot(page, "desktop-light-board");
+    await page.evaluate(() => {
+      const set = DataTransfer.prototype.setDragImage;
+      DataTransfer.prototype.setDragImage = function (node, x, y) { window.__carried = { text: node.textContent, width: node.getBoundingClientRect().width }; set.call(this, node, x, y); };
+    });
+    const cardWidth = (await page.locator('.bv-card[data-path="Projects/Kitchen renovation.md"]').boundingBox()).width;
     await page.locator('.bv-card[data-path="Projects/Kitchen renovation.md"]').dragTo(page.locator('.bv-col[data-key="Done"]'));
+    const carried = await page.evaluate(() => window.__carried);
+    assert.match(carried?.text ?? "", /Kitchen renovation/, "the pointer carries the card");
+    assert.ok(Math.abs(carried.width - cardWidth) < 1, "as wide as it was");
+    assert.equal(await page.locator(".drag-picture, [data-carried]").count(), 0, "nothing of the drag is left");
     const path = "Projects/Kitchen renovation.md";
     await until("moved", async () => (await store.text(page, path)) === before[path].replace("status: In progress", "status: Done"));
     await undo(page);

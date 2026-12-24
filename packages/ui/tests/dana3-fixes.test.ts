@@ -47,10 +47,10 @@ test("N4 a multi-cell paste is one undoable write", () => {
 test("N7 Recently deleted closes Settings and activates the Trash tab", () => {
   // The close call must reach the provider inside Shell: Editor sits above it,
   // where useSettings() only has the default no-op. The bridge is the fix.
-  has(src("shell.tsx"), /settingsBridge\.current\.close\s*=\s*closeSettings/,
+  has(src("shell.tsx"), /settingsBridge\.current\.leave\s*=\s*leave/,
     "Shell publishes the live close callback");
   const handler = section(src("editor.tsx"), "openTrash: () => {", "},\n  };");
-  has(handler, /settingsBridge\.current\.close\?\.\(\); selectView\(TRASH\);/,
+  has(handler, /settingsBridge\.current\.leave\?\.\(\); selectView\(TRASH\);/,
     "the Trash link closes the live settings panel before selecting the tab");
 });
 

@@ -22,10 +22,10 @@ test("N3: Escape on a grid cell cannot close the full-screen table", () => {
 });
 
 test("N7: Recently deleted closes the live Settings panel before showing Trash", () => {
-  expectMatch(src("shell.tsx"), /settingsBridge\.current\.close\s*=\s*closeSettings/,
+  expectMatch(src("shell.tsx"), /settingsBridge\.current\.leave\s*=\s*leave/,
     "Shell publishes the provider's real close callback");
   const handler = capture(src("editor.tsx"), /openTrash:\s*\(\)\s*=>\s*\{([\s\S]*?)\},/, "openTrash handler");
-  expectMatch(handler[1], /settingsBridge\.current\.close\?\.\(\)/, "the click closes Settings");
+  expectMatch(handler[1], /settingsBridge\.current\.leave\?\.\(\)/, "the click closes Settings");
   expectMatch(handler[1], /selectView\(TRASH\)/, "the click selects Trash");
 });
 

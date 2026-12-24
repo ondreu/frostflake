@@ -366,7 +366,7 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
   return (
     <article className="embed-note" data-embed-note="" data-embed-path={path} data-embed-depth={depth}
       data-embed-heading={anchor.heading} data-embed-block={anchor.block}>
-      <header className="embed-head"><button type="button" className="embed-open" title={path} onClick={() => ctx.openPath(path)}>
+      <header className="embed-head"><button type="button" className="embed-open" data-note-path={path} title={path} onClick={() => ctx.openPath(path)}>
         <Icon name="file" /><span>{name}</span></button></header>
       {depthReached ? <p className="diagram-note">Embedding depth limit reached.</p>
         : note === null ? <p className="att-pending">Loading {path}…</p>

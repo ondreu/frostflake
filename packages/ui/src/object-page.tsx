@@ -144,7 +144,7 @@ export function ObjectLinks({ host, path, type, types, refresh, canWrite, onOpen
   const shared = (relation: { type: ObjectType }) => possible.filter((item) => item.type.name === relation.type.name).length > 1;
   const heading = (relation: Relation) => shared(relation) || possible.length > 1 || relation.items.length > 0
     ? `${typePlural(relation.type)} · ${propertyLabel(relation.property.key)}` : typePlural(relation.type);
-  const row = (item: Mention, detail: React.ReactNode) => <li key={item.path}><button type="button" data-linked={item.path} onClick={() => onOpen(item.path)}><span>{item.name}</span>{detail}</button></li>;
+  const row = (item: Mention, detail: React.ReactNode) => <li key={item.path}><button type="button" data-linked={item.path} data-note-path={item.path} onClick={() => onOpen(item.path)}><span>{item.name}</span>{detail}</button></li>;
   if (!filled.length && !found.mentions.length && !(creates && empty.length)) return null;
   return <section className="obj-links" aria-label={t("objects.linked", "Linked")}>
     {filled.map((relation) => <div key={`${relation.type.name}:${relation.property.key}`} data-relation={`${relation.type.name}:${relation.property.key}`}>

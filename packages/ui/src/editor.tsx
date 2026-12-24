@@ -45,6 +45,7 @@ import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { isDrawing } from "./excalidraw";
 import { createDrawing, isDrawingPath, setDrawingVault, withDrawingSaved } from "./drawing-model";
+import { SideSection } from "./side-section";
 import { Icon, iconFor, type IconName } from "./icons";
 import { CaptureDialog, InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
 import type { InboxNote } from "./inbox-model";
@@ -52,7 +53,7 @@ import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, ty
 import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading, firstTitleHeading, titleRenameTarget } from "./note-title";
 import { NoteHistory } from "./note-history";
-import { Shell } from "./shell";
+import { Shell, type SettingsBridge } from "./shell";
 import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
 import { wholeNotePatches } from "./units";
 import { ConflictBanner } from "./conflict-banner";
@@ -365,7 +366,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const searchOn = activeTab.id === SEARCH.id;
   const aiOn = activeTab.id === AI.id;
   const aiVisible = useAiVisible(host);
-  const [beside, setBeside] = useState<{ path: string; note?: Snapshot; error?: string } | null>(null);
+  const [beside, setBeside] = useState<{ path: string; kept?: boolean; note?: Snapshot; error?: string } | null>(null);
   /** The phone's "Links & info" sheet for the open note; another note starts with it closed. */
   const [noteSheet, setNoteSheet] = useState(false);
   const [contextRequest, setContextRequest] = useState(0);
@@ -472,7 +473,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
   const { settings: settingsState } = useSettings();
   /** Shell publishes the live Settings close callback here (N7). */
-  const settingsBridge = useRef<{ open?: (section?: string) => void; close?: () => void }>({});
+  const settingsBridge = useRef<SettingsBridge>({});
   /** The type whose settings were asked for from its row; a new object each time. */
   const [typeShown, setTypeShown] = useState<{ name: string } | null>(null);
   const objects = useObjectTypes(host, filesVersion);
@@ -1104,7 +1105,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
     // A note opened from the Graph lives in Context until the main tab moves
     // to another note; it must not stay pinned across tab changes.
-    if (beside && NOTE_LIKE.test(nextPath) && nextPath !== beside.path) {
+    if (beside && !beside.kept && NOTE_LIKE.test(nextPath) && nextPath !== beside.path) {
       besideRequest.current++;
       setBeside(null);
     }
@@ -1322,23 +1323,34 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     );
   }
 
+  /** Shows a note in the side panel. One opened from the Graph gives way to the next note of the main page; one that was asked for stays. */
   async function openBeside(path: string, fromGraph = false) {
-    if (mobile || (!nativeDesktop && !fromGraph) || !/\.md$/i.test(path) || isDrawingPath(path)) { await openPath(path); return; }
+    settingsBridge.current.leave?.();
+    if (mobile || !/\.md$/i.test(path) || isDrawingPath(path)) { await openPath(path); return; }
     const id = ++besideRequest.current;
-    setBeside({ path });
+    const kept = !fromGraph;
+    setBeside({ path, kept });
     setContextRequest((current) => current + 1);
     try {
       const snapshot = await readLatest(path);
       if (id !== besideRequest.current) return;
       if (isDrawing(snapshot.source)) { setBeside(null); await openPath(path); }
-      else setBeside({ path, note: snapshot });
+      else setBeside({ path, kept, note: snapshot });
     } catch (error) {
-      if (id === besideRequest.current) setBeside({ path, error: errorMessage(error) });
+      if (id === besideRequest.current) setBeside({ path, kept, error: errorMessage(error) });
     }
   }
 
+  /** The note of a tab goes to the side panel, and its tab closes. */
+  async function moveBeside(id: string) {
+    const path = workspace.tabs.find((tab) => tab.id === id)?.path;
+    if (busy || !path) return;
+    await removeTab(id);
+    await openBeside(path);
+  }
+
   function chooseFile(path: string, besideRequested = false) {
-    void (besideRequested && nativeDesktop ? openBeside(path) : openPath(path));
+    void (besideRequested ? openBeside(path) : openPath(path));
   }
 
   useEffect(() => {
@@ -1359,7 +1371,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   function acceptNote(saved: Snapshot) {
     saves.current.set(saved.path, (saves.current.get(saved.path) ?? 0) + 1);
     setNote((current) => current?.path === saved.path ? saved : current);
-    setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
+    setBeside((current) => current?.path === saved.path ? { ...current, note: saved } : current);
   }
 
 
@@ -1455,13 +1467,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   useEffect(() => onOpenAi((target) => openAiPage.current(target)), []);
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
-    refreshFiles, openTrash: () => { settingsBridge.current.close?.(); selectView(TRASH); },
+    refreshFiles, openTrash: () => { settingsBridge.current.leave?.(); selectView(TRASH); },
   };
   const vaultTop = <VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
     kind={capabilityHost !== host ? t("vault.opening", "Opening…") : !canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
     current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />;
-  const pinnedNotes = host.listPinned && (!!pins?.length || pinError) && <section aria-label={t("workspace.pinned", "Pinned")}>
-      <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2>
+  const pinnedNotes = host.listPinned && (!!pins?.length || pinError) && <SideSection id="pinned" title={t("workspace.pinned", "Pinned")}>
       {pins?.map((pin, index) => <div className="pin-row" key={pin.path}>
         <button type="button" className="row" title={pin.path} disabled={busy || pin.missing}
           aria-current={pin.path === note?.path} onClick={(event) => chooseFile(pin.path, event.ctrlKey)}>
@@ -1485,7 +1496,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </details>}
       </div>)}
       {pinError && <p className="notice" role="alert">{pinError}</p>}
-    </section>;
+    </SideSection>;
   function renderHearth(parts?: HomeParts) {
     if (capabilityHost !== host) return <p role="status">{t("hearth.loading", "Loading Hearth…")}</p>;
     const usage = hearthUsage(vaultKey ?? "");
@@ -1675,10 +1686,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   </Suspense>;
   // What the right-click menu knows of the open vault; always as it is now.
   useEffect(() => {
-    const show = (id: string) => () => { settingsBridge.current.close?.(); id === "daily" ? openDaily() : selectView(SEARCH); };
+    const show = (id: string) => () => { settingsBridge.current.leave?.(); id === "daily" ? openDaily() : selectView(SEARCH); };
     const organise = (path: string, id: string, what: "rename" | "delete") => () => {
       const tab = workspace.tabs.find((entry) => entry.id === id);
-      settingsBridge.current.close?.();
+      settingsBridge.current.leave?.();
       if (note?.path === path && noteShown) { setOrganising({ what, path }); return; }
       loadedPath.current = null;
       // A note that is gone does not open; the dialog must not fall on the one shown before.
@@ -1696,10 +1707,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           { id: "settings", label: t("settings.title", "Settings"), icon: "gear", run: () => settingsBridge.current.open?.() },
         ];
       },
-      openBeside: nativeDesktop && !mobile ? (path) => void openBeside(path) : undefined,
+      openBeside: mobile ? undefined : (path) => void openBeside(path),
+      moveBeside: mobile ? undefined : (id) => void moveBeside(id),
       typeSettings: objectShell ? (name) => { setTypeShown({ name }); settingsBridge.current.open?.("objects"); } : undefined,
       openLinkBeside: mobile ? undefined : (target) => void host.resolveLink(note?.path ?? "", target).then((found) => {
-        if (found) return openBeside(found.path, true);
+        if (found) return openBeside(found.path);
         setStatus(t("link.missing", "There is no note named {target}.", { target }));
       }).catch((error) => setStatus(errorMessage(error))),
       tab: ({ id, path }) => {
@@ -1759,7 +1771,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       titleBar={titleBar}
       initialSettings={initialSettings}
       vaultKey={vaultKey}
-      settingsBridge={settingsBridge}
+      settingsBridge={settingsBridge} onTabToSide={mobile ? undefined : (id) => void moveBeside(id)}
       activeTab={activeTab.id}
       tabPanelId={panelId}
       tabLabel={activeTab.label}
@@ -1770,18 +1782,20 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       contextHidden={searchOn || aiOn}
       onOpenAi={() => selectView(AI)}
       agent={agentProps}
-      tabs={(settingsOpen, closeSettings) => <WorkspaceTabs
-        workspace={settingsOpen ? activateTab(workspace, SETTINGS_TAB) : workspace} panelId={panelId} settingsOpen={settingsOpen}
+      tabs={(settings) => <WorkspaceTabs
+        workspace={!settings.open ? workspace : { tabs: [...workspace.tabs, SETTINGS_TAB], active: settings.shown ? SETTINGS_TAB.id : workspace.active }}
+        panelId={panelId} settingsOpen={settings.shown}
         onActivate={(tab) => {
-          if (tab.id === SETTINGS_TAB.id || busy) return;
-          if (settingsOpen) closeSettings();
+          if (tab.id === SETTINGS_TAB.id) { settings.back(); return; }
+          if (busy) return;
+          settings.leave();
           if (tab.id !== workspace.active) void restoreTab(tab);
         }}
         onNew={() => {
-          if (settingsOpen) closeSettings();
+          settings.leave();
           selectView({ ...homeTab, id: `${homeTab.id}:${newId()}` });
         }}
-        onClose={(id) => id === SETTINGS_TAB.id ? closeSettings() : void removeTab(id)}
+        onClose={(id) => id === SETTINGS_TAB.id ? settings.close() : void removeTab(id)}
         onMove={(from, to) => setWorkspace((current) => {
           if (from >= current.tabs.length || to >= current.tabs.length) return current;
           const tabs = [...current.tabs];
@@ -1795,7 +1809,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             onClick={() => selectView(HEARTH)}><span className="hearth-nav-mark" aria-hidden="true"
               style={{ "--hearth-nav-mark": `url(${hearthSymbol})` } as React.CSSProperties} /></button>
           : <button type="button" className="icobtn" aria-label={QUICK.label} title={QUICK.label}
-            onClick={() => { settingsBridge.current.close?.(); selectView(QUICK); }}><Icon name="spark" /></button>}
+            onClick={() => { settingsBridge.current.leave?.(); selectView(QUICK); }}><Icon name="spark" /></button>}
         <button type="button" className="icobtn" aria-label={SEARCH.label} title={SEARCH.label} onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         <button type="button" className="icobtn" aria-label={GRAPH.label} title={GRAPH.label} onClick={() => selectView(GRAPH)}><Icon name="graph" /></button>
       </>}
@@ -1810,7 +1824,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onClick={() => selectView(HEARTH)}><span className="hearth-nav-mark" aria-hidden="true"
                 style={{ "--hearth-nav-mark": `url(${hearthSymbol})` } as React.CSSProperties} /></button>
             : <button type="button" className="icobtn quick-open" title={QUICK.label} aria-label={QUICK.label}
-              aria-keyshortcuts="Control+K Meta+K" onClick={() => { settingsBridge.current.close?.(); selectView(QUICK); }}><Icon name="spark" /></button>}
+              aria-keyshortcuts="Control+K Meta+K" onClick={() => { settingsBridge.current.leave?.(); selectView(QUICK); }}><Icon name="spark" /></button>}
           <button type="button" className="icobtn deep-open" title={SEARCH.label} aria-label={SEARCH.label}
             onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         </div>
@@ -1872,10 +1886,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               if (file?.state.unsaved || file?.state.busy) { file.set({ gone: true }); return; }
               if ((shownAttachment ?? note)?.path === path) { setAttachment(null); void removeTab(activeTab.id); }
             }}
-            open={chooseFile} openBeside={nativeDesktop && !mobile ? openBeside : undefined} />
+            open={chooseFile} openBeside={mobile ? undefined : openBeside} />
           {recent.length > 0 && !mobile && (
-            <section aria-labelledby="recent-heading">
-              <h2 id="recent-heading" className="cap">Recent</h2>
+            <SideSection id="recent" title={t("workspace.recent", "Recent")}>
               {recent.map((recentPath) => (
                 <button key={recentPath} type="button" className="row" title={recentPath} data-open-path={recentPath}
                   aria-current={recentPath === (shownAttachment?.path ?? note?.path)} disabled={busy}
@@ -1883,7 +1896,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                   <Icon name={isArtifactPath(recentPath) ? "artifact" : "file"} /><span>{noteName(recentPath)}</span>
                 </button>
               ))}
-            </section>
+            </SideSection>
           )}
           {sidebar?.(context)}
         </>
@@ -1995,12 +2008,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             {beside.error ? <p role="alert" className="notice">{beside.error}</p> : beside.note ?
               <Preview key={beside.path} host={host} note={beside.note} canWrite={canWrite} vaultKey={vaultKey}
                 onNote={(saved) => {
-                  setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
+                  setBeside((current) => current?.path === saved.path ? { ...current, note: saved } : current);
                   setNote((current) => current?.path === saved.path ? saved : current);
                 }} onStatus={setStatus} onRecovery={setRecoveryId} onFilesImported={refreshFiles} onAbandonedBlockDraft={keepBlockDraft}
                 taskRefresh={filesVersion}
                 objects={objectShell && objects.types.length ? { types: objects.types } : undefined}
-                openPath={(next) => void openBeside(next, true)} />
+                openPath={(next) => void openBeside(next, !beside.kept)} />
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
           </section>}
           {shownAttachment && !remotePicture && <AttachmentSections key={shownAttachment.path} host={host} path={shownAttachment.path}
@@ -2065,7 +2078,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           render: () => <>
             {!objects.error ? <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
               <TypeSettings host={host} types={objects.types} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onMoved={objectsMoved}
-                onOpen={(path) => { settingsBridge.current.close?.(); void openPath(path); }} open={typeShown} /></Suspense>
+                onOpen={(path) => { settingsBridge.current.leave?.(); void openPath(path); }} open={typeShown} /></Suspense>
               : <BrokenTypes state={objects} />}
           </>,
         }] : []),
