@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Editor } from "../../../packages/ui/src/editor";
+import { bootDone, bootFailed, bootReady } from "../../../packages/ui/src/boot-ui";
 import { errorMessage } from "../../../packages/ui/src/host";
 import { AtRestSection, checkingAtRest, type AtRestStatus } from "../../../packages/ui/src/at-rest";
 import { TagRenameTool } from "../../../packages/ui/src/tag-rename-tool";
@@ -167,6 +168,8 @@ if (setup || welcomeRequested) {
 // The system webview opens no window for a link of its own.
 openLinksWith(document, (address) => tauriHost.openUrl(address));
 nativePaste.current = () => invoke<boolean>("paste");
+// The window has the same colour before the page is there, next time.
+addEventListener("pkm-canvas", (event) => void invoke("remember_canvas", { color: (event as CustomEvent<string>).detail }).catch(() => undefined));
 void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform]) => {
   setSystemLocale(platform.date_locale);
   let vault = current;
@@ -201,4 +204,7 @@ void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform
       } else location.reload();
     }} />
   </SettingsProvider>);
-});
+  // From here on a click is for the app, also while the start screen fades.
+  bootReady();
+  requestAnimationFrame(() => requestAnimationFrame(() => bootDone(true)));
+}).catch(bootFailed);

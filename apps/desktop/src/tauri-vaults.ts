@@ -54,8 +54,10 @@ export const tauriVaults: VaultHost = {
   },
   copyHearthArtifact: (cardId, targetId, fileName) =>
     invoke<void>("hearth_export_to_vault", { cardId, targetId, fileName }),
-  async openFolder(location) {
-    await invoke("open_vault", { folder: location });
+  folderAnswer: (location) => invoke<boolean | null>("folder_answer", { folder: location }),
+  async openFolder(location, options) {
+    const { writable } = await invoke<VaultInfo>("open_vault", { folder: location });
+    if (options?.edit && !writable) await setVaultWritable(true);
   },
   showWelcome,
   forgetVault: (location) => invoke("forget_vault", { folder: location }),
