@@ -84,3 +84,42 @@ export function glideList(root: HTMLElement, selector: string): () => void {
   resized.observe(root);
   return () => { added.disconnect(); resized.disconnect(); };
 }
+
+/** Where the parts of the window are: its panels, the text, and what stands above it. */
+type Drawn = Map<HTMLElement, { left: number; width: number }>;
+const PANEL = "panel-glide";
+
+export function drawnParts(root: HTMLElement): Drawn {
+  const parts = root.querySelectorAll<HTMLElement>(":scope > :is(.side, .right-col), .doc-inner, .doc-head > * > *");
+  return new Map(Array.from(parts, (part) => {
+    const { left, width } = part.getBoundingClientRect();
+    return [part, { left, width }];
+  }));
+}
+
+/**
+ * Shows the way from `before` to how things are now, after a panel opened or
+ * closed. The page is laid out once and only its picture moves: a width that
+ * changes in every frame breaks the lines of a long note anew each time.
+ */
+export function glideParts(root: HTMLElement, before: Drawn): void {
+  if (stillness()) return;
+  const timing = { duration: duration("--motion-slow"), easing: "cubic-bezier(.2,.8,.2,1)", id: PANEL };
+  for (const part of before.keys()) for (const on of [part, part.parentElement]) {
+    for (const running of on?.getAnimations() ?? []) if (running.id === PANEL) running.cancel();
+  }
+  for (const [part, now] of drawnParts(root)) {
+    const was = before.get(part);
+    if (!was?.width || !now.width) continue;
+    const grown = now.width - was.width;
+    if (part.parentElement === root) {
+      // A panel comes in from its edge of the window; what is left of one appears.
+      if (grown > 1) part.animate([{ transform: `translateX(${part.matches(".side") ? -grown : grown}px)` }, {}], timing);
+      else if (grown < -1) part.animate([{ opacity: 0 }, {}], timing);
+      continue;
+    }
+    const by = was.left - now.left;
+    // The text moves with what it scrolls in, which clips it at the edge.
+    if (Math.abs(by) >= 1) (part.matches(".doc-inner") ? part.parentElement! : part).animate([{ transform: `translateX(${by}px)` }, {}], timing);
+  }
+}

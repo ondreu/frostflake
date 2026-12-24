@@ -85,7 +85,7 @@ test("Glacier Dark text reaches 4.5:1 on every surface", () => {
 });
 
 test("the copies of Glacier Dark that cannot read tokens match the theme", () => {
-  const boot = readFileSync(new URL("../../../apps/web/index.html", import.meta.url), "utf8").split("prefers-color-scheme: dark")[1];
+  const boot = readFileSync(new URL("../build/start-screen.ts", import.meta.url), "utf8").split("prefers-color-scheme: dark")[1];
   for (const [name, role] of [["canvas", "canvas"], ["text", "text"], ["muted", "text-muted"], ["line", "border"], ["accent", "accent-strong"]]) {
     assert.equal(new RegExp(`--ff-${name}: (#[0-9A-F]{6})`).exec(boot)?.[1], token("glacier-dark", `color-${role}`));
   }

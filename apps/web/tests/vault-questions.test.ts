@@ -19,10 +19,12 @@ function setup(answer: (worker: Fake, data: { id: number; name: string }) => voi
 test("a small vault is answered in place, a large one in the worker", async () => {
   const { ask, seen } = setup((worker, { id, name }) => worker.onmessage!({ data: { id, status: 0, text: name } } as never));
   assert.deepEqual(await ask("pkm_graph", {}, LARGE_VAULT), [0, "here"]);
+  assert.deepEqual(await ask("pkm_similar_pairs", {}, 50), [0, "here"]);
   assert.equal(seen.started, 0);
+  assert.deepEqual(await ask("pkm_similar_pairs", {}, 51), [0, "pkm_similar_pairs"], "comparing notes takes longer");
   const both = await Promise.all([ask("pkm_graph", {}, LARGE_VAULT + 1), ask("pkm_similar_pairs", {}, LARGE_VAULT + 1)]);
   assert.deepEqual(both, [[0, "pkm_graph"], [0, "pkm_similar_pairs"]]);
-  assert.deepEqual(seen, { here: 1, started: 1, ended: 0 });
+  assert.deepEqual(seen, { here: 2, started: 1, ended: 0 });
   await wait(60);
   assert.equal(seen.ended, 1, "it lets go of the notes when nothing is asked");
   await ask("pkm_graph", {}, LARGE_VAULT + 1);

@@ -13,8 +13,11 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use pkm_retrieval::find::{Choices, FindFile, FindIndex, FindPage, FindRequest, NoteHit};
-use pkm_retrieval::similar::{NearNotes, SimilarOptions, SimilarPair};
+use pkm_retrieval::find::{
+    Choices, FindFile, FindIndex, FindPage, FindRequest, NoteHit, SimilarHit,
+};
+use pkm_retrieval::graph::{Graph, GraphOptions, NoteLinks, ReadNote};
+use pkm_retrieval::similar::{DEFAULT_PER_NOTE, MAX_PAIRS, NearNotes, SimilarOptions, SimilarPair};
 use serde::Serialize;
 
 use crate::listing::{is_artifact, is_base, is_canvas, is_excalidraw, is_markdown, is_sheet};
@@ -58,6 +61,8 @@ struct ReadPassage {
 struct State {
     index: FindIndex,
     stamps: HashMap<String, Stamp>,
+    /// The links of notes whose text is still the one they were read from.
+    links: HashMap<String, NoteLinks>,
     /// Notes whose text is not read yet, or changed.
     waiting: VecDeque<String>,
     /// Those the model has read.
@@ -103,6 +108,11 @@ impl State {
             self.walk(vault)?;
             self.walked = Some((Instant::now(), started.elapsed()));
         }
+        self.read_waiting(vault, budget.saturating_sub(started.elapsed()))
+    }
+
+    fn read_waiting(&mut self, vault: &Vault, budget: Duration) -> Result<(), VaultError> {
+        let started = Instant::now();
         while started.elapsed() < budget
             && let Some(path) = self.waiting.pop_front()
         {
@@ -147,6 +157,7 @@ impl State {
         for path in gone {
             self.stamps.remove(&path);
             self.index.remove(&path);
+            self.links.remove(&path);
             self.read.remove(&path);
             self.near.remove(&path);
             self.pruned = false;
@@ -200,10 +211,29 @@ impl State {
             source: source.as_deref(),
             modified,
         });
+        self.links.remove(path);
         self.read.remove(path);
         self.near.remove(path);
         self.pruned = false;
         Ok(())
+    }
+
+    /// Reads the links of notes that have none yet for up to `budget`; whether all have them now.
+    fn read_links(&mut self, budget: Duration) -> bool {
+        let started = Instant::now();
+        let State { index, links, .. } = self;
+        for path in index.notes() {
+            if links.contains_key(path) {
+                continue;
+            }
+            if started.elapsed() >= budget {
+                return false;
+            }
+            if let Some(text) = index.source(path) {
+                links.insert(path.to_owned(), NoteLinks::read(text));
+            }
+        }
+        true
     }
 
     fn reading(&self) -> Option<Reading> {
@@ -255,6 +285,79 @@ impl Vault {
         let mut state = self.finder.lock();
         state.refresh(self, budget)?;
         Ok(state.index.choices(|path| self.access.can_read(path)))
+    }
+
+    /// The notes this client may read that are most like `path`: by meaning
+    /// once a model has read them, else by their words. Changed notes are
+    /// read first, a little at a time, so that a search meanwhile is answered.
+    pub fn similar_notes(&self, path: &str, limit: usize) -> Result<Vec<SimilarHit>, VaultError> {
+        const PIECE: Duration = Duration::from_millis(50);
+        self.finder.lock().refresh(self, PIECE)?;
+        while {
+            let mut state = self.finder.lock();
+            state.read_waiting(self, PIECE)?;
+            state.reading().is_some()
+        } {
+            std::thread::yield_now();
+        }
+        let near = self.near_pairs(&SimilarOptions {
+            per_note: limit.max(DEFAULT_PER_NOTE),
+            max_pairs: MAX_PAIRS,
+        });
+        if let Some(pairs) = near {
+            // Best first already.
+            return Ok(pairs
+                .into_iter()
+                .filter(|pair| pair.a == path || pair.b == path)
+                .take(limit)
+                .map(|pair| SimilarHit {
+                    path: if pair.a == path { pair.b } else { pair.a },
+                    score: pair.score,
+                })
+                .collect());
+        }
+        Ok(self
+            .finder
+            .lock()
+            .index
+            .similar_to(path, limit, |path| self.access.can_read(path)))
+    }
+
+    /// The same answer as [`Vault::graph`], from what is kept in memory: only
+    /// changed notes are read. For a host that asks for every note it opens.
+    /// The files are always looked through first, so that a link just written
+    /// is there; reading is done a little at a time, so that a search
+    /// meanwhile is answered.
+    pub fn kept_graph(&self, options: &GraphOptions) -> Result<Graph, VaultError> {
+        const PIECE: Duration = Duration::from_millis(50);
+        {
+            let mut state = self.finder.lock();
+            let started = Instant::now();
+            state.walk(self)?;
+            state.walked = Some((Instant::now(), started.elapsed()));
+        }
+        loop {
+            let mut state = self.finder.lock();
+            state.read_waiting(self, PIECE)?;
+            if state.reading().is_none() && state.read_links(PIECE) {
+                let State { index, links, .. } = &*state;
+                let mut notes: Vec<ReadNote> = index
+                    .notes()
+                    .filter(|path| self.access.can_read(path))
+                    .filter_map(|path| {
+                        Some(ReadNote {
+                            path,
+                            text: index.source(path)?,
+                            links: links.get(path)?,
+                        })
+                    })
+                    .collect();
+                notes.sort_unstable_by_key(|note| note.path);
+                return Ok(pkm_retrieval::graph::build_read(&notes, options));
+            }
+            drop(state);
+            std::thread::yield_now();
+        }
     }
 
     /// Notes near `request.query` in meaning, without those its words find

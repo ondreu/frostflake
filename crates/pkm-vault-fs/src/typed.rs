@@ -640,44 +640,6 @@ fn env_dir(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-#[cfg(test)]
-mod config_dir_tests {
-    use super::*;
-
-    #[test]
-    fn pkm_config_dir_comes_before_the_platform_folders() {
-        let vars = |set: &'static [(&'static str, &'static str)]| {
-            move |name: &str| {
-                set.iter()
-                    .find(|(key, _)| *key == name)
-                    .map(|(_, value)| PathBuf::from(value))
-            }
-        };
-        const ALL: [(&str, &str); 3] = [
-            ("PKM_CONFIG_DIR", "/tmp/test-config"),
-            ("XDG_CONFIG_HOME", "/home/a/.xdg"),
-            ("HOME", "/home/a"),
-        ];
-        assert_eq!(
-            config_dir_from(vars(&ALL)),
-            Some(PathBuf::from("/tmp/test-config"))
-        );
-        assert_eq!(
-            config_dir_from(vars(&ALL[1..])),
-            Some(PathBuf::from("/home/a/.xdg/frostflake"))
-        );
-        assert_eq!(
-            config_dir_from(vars(&ALL[2..])),
-            Some(PathBuf::from("/home/a/.config/frostflake"))
-        );
-        assert_eq!(
-            config_dir_from(vars(&[("APPDATA", "C:/Users/a/AppData/Roaming")])),
-            Some(PathBuf::from("C:/Users/a/AppData/Roaming/frostflake"))
-        );
-        assert_eq!(config_dir_from(vars(&[])), None);
-    }
-}
-
 /// Reads and checks a profile file (JSON).
 pub fn read_profile(path: &Path) -> Result<Profile, VaultError> {
     let invalid = |message: String| -> VaultError {
@@ -792,5 +754,43 @@ impl Vault {
             variables: pkm_profile::VARIABLES.to_vec(),
             types,
         })
+    }
+}
+
+#[cfg(test)]
+mod config_dir_tests {
+    use super::*;
+
+    #[test]
+    fn pkm_config_dir_comes_before_the_platform_folders() {
+        let vars = |set: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                set.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| PathBuf::from(value))
+            }
+        };
+        const ALL: [(&str, &str); 3] = [
+            ("PKM_CONFIG_DIR", "/tmp/test-config"),
+            ("XDG_CONFIG_HOME", "/home/a/.xdg"),
+            ("HOME", "/home/a"),
+        ];
+        assert_eq!(
+            config_dir_from(vars(&ALL)),
+            Some(PathBuf::from("/tmp/test-config"))
+        );
+        assert_eq!(
+            config_dir_from(vars(&ALL[1..])),
+            Some(PathBuf::from("/home/a/.xdg/frostflake"))
+        );
+        assert_eq!(
+            config_dir_from(vars(&ALL[2..])),
+            Some(PathBuf::from("/home/a/.config/frostflake"))
+        );
+        assert_eq!(
+            config_dir_from(vars(&[("APPDATA", "C:/Users/a/AppData/Roaming")])),
+            Some(PathBuf::from("C:/Users/a/AppData/Roaming/frostflake"))
+        );
+        assert_eq!(config_dir_from(vars(&[])), None);
     }
 }

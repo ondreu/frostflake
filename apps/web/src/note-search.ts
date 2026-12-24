@@ -154,6 +154,14 @@ export function noteSearch(store: Source & { name: string; sharedByName?: boolea
     meaning: (request: SearchRequest, alone: boolean) => ask<{ hits: SearchHit[]; read: Reading }>("meaning", { request, alone }),
     /** Similar notes by what they mean; null without a model that has read them all. */
     near: async (perNote?: number, maxPairs?: number): Promise<SimilarPair[] | null> => model ? ask<SimilarPair[]>("near", { perNote, maxPairs }) : null,
+    /** The notes most like one of them, once all are read. */
+    async similar(path: string, limit: number): Promise<{ path: string; score: number }[]> {
+      for (;;) {
+        const { hits, reading } = await ask<{ hits: { path: string; score: number }[]; reading: Reading | null }>("similar", { path, limit });
+        if (!reading) return hits;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    },
     stale() {
       if (fed) fed.stale();
       else worker?.post("stale", {});

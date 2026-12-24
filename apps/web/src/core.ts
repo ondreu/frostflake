@@ -40,6 +40,7 @@ type Exports = {
   pkm_find_choices(): number;
   pkm_find_passages(ptr: number, len: number): number;
   pkm_find_words(ptr: number, len: number): number;
+  pkm_find_similar(ptr: number, len: number): number;
   pkm_find_meaning(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -237,6 +238,8 @@ export type Core = {
   findPassages(path: string): NotePassage[];
   /** What a model is asked for a query: its words without filters. */
   findWords(query: string): string;
+  /** The notes in the index most like one of them, best first. */
+  findSimilar(path: string, limit: number): { path: string; score: number }[];
   /** The notes nearest in meaning, from passages compared by the caller: path, first and last byte, similarity. */
   findMeaning(request: SearchRequest, alone: boolean, scored: [string, number, number, number][]): SearchHit[];
   /**
@@ -1095,6 +1098,7 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
     findChoices: () => answer(wasm.pkm_find_choices()),
     findPassages: (path) => ask(wasm.pkm_find_passages, path),
     findWords: (query) => ask(wasm.pkm_find_words, query),
+    findSimilar: (path, limit) => ask(wasm.pkm_find_similar, JSON.stringify({ path, limit })),
     findMeaning: (request, alone, scored) => ask(wasm.pkm_find_meaning, JSON.stringify({ request, alone, scored })),
     async queryBase(base, view, nowMs, notes, path) {
       // `path` is the saved base's vault path, which `this` refers to; the

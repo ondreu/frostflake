@@ -167,3 +167,20 @@ test("a worker that fails is replaced once, and a refused question says why", as
   await wait(40);
   assert.equal(made[1].ended, 1, "an idle worker gives its memory back");
 });
+
+test("similar notes are asked of the index, again while it still reads", async () => {
+  const { store } = vault();
+  const posted: { id: number; op: string; path?: string }[] = [];
+  const thread = { postMessage: (message: { id: number; op: string }) => { posted.push(message); }, terminate() {}, onmessage: null as unknown, onerror: null };
+  const desk = noteSearch({ ...store, sharedByName: true }, "v", () => new SearchWorker(thread as never), 20);
+  const answer = desk.similar("a.md", 5);
+  const reply = (value: unknown) => (thread.onmessage as (event: unknown) => void)({ data: { id: posted.findLast(({ op }) => op === "similar")!.id, value } });
+  await wait(1);
+  reply({ hits: [], reading: { done: 1, total: 2 } });
+  await wait(260);
+  const hits = [{ path: "b.md", score: 0.5 }];
+  reply({ hits, reading: null });
+  assert.deepEqual(await answer, hits);
+  assert.equal(posted.filter(({ op, path }) => op === "similar" && path === "a.md").length, 2);
+  await wait(40);
+});

@@ -84,7 +84,10 @@ const SHEETS_BROTLI_CAP = 420_000;
 // query language, with its interpreter for JavaScript filters, live here now
 // instead of in pkm_web, which got smaller by it. Measured at 1,541,808 raw
 // / 406,567 Brotli bytes with zero imports; the cap is that plus ~4%.
-const TASKS_BROTLI_CAP = 420_000;
+// Raised from 420,000 on December 24, 2026: a module of the very same
+// 1,601,612 raw bytes measured 417,705 and 421,260 Brotli bytes, as a change
+// elsewhere in the shared core puts its functions in another order.
+const TASKS_BROTLI_CAP = 426_000;
 // The workflows module is lazily loaded like Mermaid (fetched only when a
 // Bases view, daily note, object type, tag tree, graph, conflict, or table
 // recalculation is used). Measured after the split from pkm_web

@@ -82,7 +82,7 @@ test("No preset choice and no sliders remain on Welcome", () => {
 
 test("The recent notebooks list stays", () => {
   const welcome = source("welcome.tsx");
-  assert.match(welcome, /welcome\.recentVaults/, "recent notebooks remain on the welcome screen");
+  assert.match(welcome, /welcome\.yourNotebooks/, "recent notebooks remain on the welcome screen");
   assert.match(welcome, /className="welcome-vault"/, "each recent notebook opens from the list");
 });
 
