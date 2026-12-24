@@ -457,7 +457,7 @@ impl PairingHost {
         shared.service.answer_calls(Some(PairingCall { tag, port }));
         let caller = options
             .announce
-            .map(|to| Caller::open(to, tag, port))
+            .map(|to| Caller::open(to, tag, port, shared.service.hears(to.port())))
             .transpose()?;
         let mut threads = Vec::new();
         let lan = Arc::clone(&shared);
@@ -513,8 +513,8 @@ impl Drop for PairingHost {
 /// Calls out on the local network and answers calls.
 struct Caller {
     socket: UdpSocket,
-    /// The discovery port, when it can be shared; the running service
-    /// answers calls there too.
+    /// The discovery port, when it can be shared and the running service
+    /// does not answer calls there itself.
     port: Option<UdpSocket>,
     to: SocketAddr,
     packet: [u8; PACKET],
@@ -523,10 +523,10 @@ struct Caller {
 }
 
 impl Caller {
-    fn open(to: SocketAddr, tag: [u8; 8], port: u16) -> io::Result<Self> {
+    fn open(to: SocketAddr, tag: [u8; 8], port: u16, answered: bool) -> io::Result<Self> {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
         socket.set_broadcast(true)?;
-        let shared = discovery::is_broadcast(to)
+        let shared = (!answered && discovery::is_broadcast(to))
             .then(|| discovery::socket(to.port()).ok())
             .flatten();
         if let Some(shared) = &shared {
@@ -1622,6 +1622,72 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{service::LanSettings, state::MeshState};
+
+    /// Where no broadcasts pass, a device tells each neighbour by itself. A
+    /// pairing window that is open here must not take what is meant for the
+    /// service.
+    #[test]
+    fn an_open_window_leaves_announcements_to_the_service() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let root = pkm_mesh::RecoveryKit::generate().root_key("pass");
+        let state = MeshState::create_first(dirs[0].path(), &root, "Desk").unwrap();
+        let vault = state.device.roster.create_op().id().hex();
+        let port = UdpSocket::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let heard = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&heard);
+        let service = MeshService::start(
+            state,
+            pkm_vault_fs::Vault::open(dirs[1].path()).unwrap(),
+            LanSettings {
+                listen: "127.0.0.1:0".into(),
+                peers: Vec::new(),
+                discover: Some(port),
+                announce: Some(([127, 0, 0, 1], port).into()),
+                interval: 30,
+            },
+            Box::new(move |line| {
+                if line.starts_with("discovered") {
+                    count.fetch_add(1, Ordering::SeqCst);
+                }
+            }),
+        )
+        .unwrap();
+        let window = PairingHost::open(
+            Arc::clone(&service),
+            HostOptions {
+                listen_host: "127.0.0.1".into(),
+                listen_port: 0,
+                announce: Some(([127, 255, 255, 255], port).into()),
+                lifetime: Duration::from_secs(60),
+                notebook: "Garden".into(),
+                server_key: None,
+                relay: RelayChoice::Unset,
+                common_relay: None,
+                meeting: None,
+                adopt: None,
+            },
+        )
+        .unwrap();
+        // The system picks the listener by the sender, so there are many.
+        let tag = discovery::tag(&vault, discovery::hour_now());
+        for device in 1..=32 {
+            let phone = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+            let packet = discovery::encode(u64::from(device), &tag, device);
+            phone.send_to(&packet, ("127.0.0.1", port)).unwrap();
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        while heard.load(Ordering::SeqCst) < 32 && Instant::now() < until {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(heard.load(Ordering::SeqCst), 32);
+        window.cancel();
+        service.stop();
+    }
 
     #[test]
     fn proofs_are_counted_in_the_file_and_given_back() {
