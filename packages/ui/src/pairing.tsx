@@ -217,16 +217,20 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
 function Scanner({ host, onCode, onClose }: { host: JoinHost; onCode: (text: string) => void; onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [hint, setHint] = useState("");
+  const [refused, setRefused] = useState(false);
   const found = useRef(onCode);
   found.current = onCode;
   useEffect(() => startCodeScanner(video.current!, host.readCode!.bind(host), (result) => {
     if (result.seen === "code") found.current(result.text);
     else if (result.seen === "other") setHint(t("pair.scan.other", "That is another QR code. Use the one under Settings → Sync → Add a device."));
-    else if (result.seen === "refused") setHint(t("pair.scan.refused", "The camera cannot be used. Allow it for Frostflake in the system's settings, or type the code instead."));
+    else {
+      setRefused(true);
+      setHint(t("pair.scan.refused", "The camera cannot be used. Allow it for Frostflake in the system's settings, or type the code instead."));
+    }
   }), [host]);
   return (
     <div className="pair-scan">
-      <video ref={video} muted playsInline aria-label={t("pair.scan.view", "Camera")} />
+      <video ref={video} hidden={refused} muted playsInline aria-label={t("pair.scan.view", "Camera")} />
       <p className="instruction" role="status">{hint || t("pair.scan.point", "Point the camera at the QR code on your other device.")}</p>
       <button type="button" className="secondary" onClick={onClose}>{t("pair.scan.type", "Type the code instead")}</button>
     </div>

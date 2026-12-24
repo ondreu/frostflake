@@ -61,7 +61,9 @@ const joinStatus = {
 }[show] ?? null;
 const joining = { deviceName: async () => "Laptop", start: async (code) => { if (code === "ABC-DEF-GHK") throw new Error("That code has a typing mistake. Compare it with the other screen."); window.joined = code; },
   status: async () => joinStatus, answer: async () => {}, cancel: async () => {}, open: async () => {}, pickPlace: phone ? undefined : async () => true,
-  readCode: phone ? async () => ({ seen: "nothing" }) : undefined };
+  // What the camera gave is kept for the check, and a code is "seen" on request.
+  readCode: phone ? async (width, grey) => { window.picture = { width, height: grey.length / width, shades: new Set(grey).size };
+    return window.see ?? { seen: "nothing" }; } : undefined };
 const host = {
   state: async () => ({ mode: "off", can_set_up: true, reason: null, suggested_name: "Laptop", problem: null }),
   discardKit: async () => {}, serverNeedsKit: async () => true, serverNewKit: async () => ({ words, challenge: [3, 9, 20] }),
@@ -113,14 +115,15 @@ const server = await createServer({ root: webRoot, configFile: join(webRoot, "vi
   server: { host: "127.0.0.1", port: 0 }, logLevel: "error" });
 await server.listen();
 const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
+const chromium = (option("--browser") ?? "chromium") === "chromium";
 const browser = await playwright[option("--browser") ?? "chromium"].launch();
 let checked = 0;
 try {
   for (const [shell, viewport, theme] of [["desktop", { width: 1160, height: 900 }, swapped ? "dark" : "light"], ["phone", { width: 390, height: 844 }, swapped ? "light" : "dark"]]) {
     const phone = shell === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
-    const visit = async (state, more = "") => {
-      const tab = await context.newPage();
+    const visit = async (state, more = "", where = context) => {
+      const tab = await where.newPage();
       tab.errors = [];
       tab.on("pageerror", (error) => tab.errors.push(error.message));
       await tab.goto(`${origin}/sync-probe.html?state=${state}&theme=${theme}${phone ? "&phone" : ""}${more}`);
@@ -190,6 +193,34 @@ try {
     await choose(tab, "Cancel");
     await code.waitFor();
     await tab.close();
+    if (phone && chromium) {
+      // No camera: it says so and typing still works.
+      tab = await visit("off-desktop", "&show=searching");
+      await choose(tab, "Join a synced notebook");
+      await choose(tab, "Scan the code");
+      await tab.getByText("The camera cannot be used.").waitFor();
+      assert.equal(await tab.locator(".pair-scan video").isVisible(), false, "no empty picture");
+      await look(tab, "scan-refused");
+      await choose(tab, "Type the code instead");
+      await tab.locator(".pair-input").waitFor();
+      await tab.close();
+      // Chromium's made-up camera: a picture is read, another code is named,
+      // and the right one starts the search.
+      const camera = await playwright.chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+      tab = await visit("off-desktop", "&show=searching", await camera.newContext({ viewport, deviceScaleFactor: 2 }));
+      await choose(tab, "Join a synced notebook");
+      await choose(tab, "Scan the code");
+      await tab.waitForFunction(() => window.picture?.shades > 8);
+      const picture = await tab.evaluate(() => window.picture);
+      assert.ok(Math.max(picture.width, picture.height) <= 640 && Number.isInteger(picture.height), `a whole picture, made small: ${JSON.stringify(picture)}`);
+      await tab.evaluate(() => { window.see = { seen: "other" }; });
+      await tab.getByText("That is another QR code.").waitFor();
+      await look(tab, "scan");
+      await tab.evaluate(() => { window.track = document.querySelector("video").srcObject.getTracks()[0]; window.see = { seen: "code", text: "made-up QR text" }; });
+      await tab.getByText("Looking for your other device…").waitFor();
+      assert.deepEqual(await tab.evaluate(() => [window.joined, window.track.readyState]), ["made-up QR text", "ended"], "the search starts and the camera is off");
+      await camera.close();
+    }
     for (const [show, step, text] of [
       ["confirm", "Confirm", "Join Garden from Desk?"], ["copying", "Copy notes", "Copying your notes…"], ["joined", null, "The rest comes by itself"],
       ["lost", "Find it", "Put both devices on the same Wi-Fi."], ["lost-vpn", "Find it", "A VPN is on here"],
