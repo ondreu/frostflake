@@ -87,6 +87,20 @@ for (const still of [false, true]) {
   await row("Zebra.md").waitFor({ timeout: 60000 });
   await page.waitForTimeout(500);
 
+  // The editor is fetched ahead, so the first note is drawn at once and never says that it is being read: React would
+  // keep those words for 300 ms.
+  await page.waitForFunction(() => performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\/rich-editor-/.test(name) && responseEnd), null, { timeout: 20000 });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    window.waited = false;
+    new MutationObserver(() => { window.waited ||= document.querySelector("[data-loading=editor]") !== null; })
+      .observe(document.body, { childList: true, subtree: true });
+  });
+  await row("Zebra.md").click();
+  await page.locator(".ProseMirror").first().waitFor();
+  if (await page.evaluate(() => window.waited)) failures.push(say("the first note waited for the editor"));
+  await page.waitForTimeout(500);
+
   await track(page, say("rows under a folder that opens"), "box", '[data-explorer-note="Zebra.md"]',
     () => page.locator(".tree-row", { hasText: "Folder" }).first().click(), { still });
   await track(page, say("rows under a folder that closes"), "box", '[data-explorer-note="Zebra.md"]',

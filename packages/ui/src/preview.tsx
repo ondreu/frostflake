@@ -1,6 +1,7 @@
 import type { ObjectType } from "./host";
 import type { Said } from "./said";
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { loadedAhead } from "./ahead";
 import type { NoteHost, Snapshot } from "./host";
 import type { WorkbookLocation } from "./workbook-view";
 
@@ -39,14 +40,16 @@ export type PreviewProps = {
 /** Where to go in a note: a heading, a block id, or the unit that holds a byte offset (a task's start). */
 export type Anchor = { heading?: string; block?: string; byte?: number };
 
-// The editor is loaded on first use: the Tiptap bundle is not needed for a
-// Source view or a grid.
-const RichEditor = lazy(() => import("./rich-editor"));
+// The editor is a chunk of its own: the window stands before it, and a
+// Source view or a grid does without the Tiptap bundle. It is fetched ahead,
+// so that the first note need not wait for it.
+const { Part: RichEditor, load: loadRichEditor } = loadedAhead(() => import("./rich-editor"));
+export { loadRichEditor };
 
 /** The note's live-preview editor (see rich-editor.tsx). */
 export function Preview(props: PreviewProps) {
   return (
-    <Suspense fallback={<p className="instruction">Reading the note…</p>}>
+    <Suspense fallback={<p className="instruction" data-loading="editor">Reading the note…</p>}>
       <RichEditor {...props} />
     </Suspense>
   );
