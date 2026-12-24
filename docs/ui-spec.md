@@ -386,7 +386,8 @@ are taken out. Android keeps at most 500 characters of it. One rule in
 - After *Note…* or *Object…* the links lead to the new note. After *Task…*
   and *Append to…* they lead nowhere, as before; the original is in Trash.
 - Captures from before this are not renamed, and only a note still named by its
-  time is renamed on finishing.
+  time is renamed on finishing. The ` (2)` that sync adds when two devices made
+  the same name still counts as that.
 
 **The view** is the same in a folder notebook and in an object notebook: one
 box that is always there (Enter saves, Shift+Enter makes a new line, unsaved

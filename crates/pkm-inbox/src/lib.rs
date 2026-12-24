@@ -179,13 +179,21 @@ pub fn capture_file_name(created: &str) -> Option<String> {
 
 /// Whether the note still has the name [`capture_file_name`] and
 /// [`capture_path`] gave it: only such a note gets its title as its name when
-/// it is finished. A name somebody chose is never changed.
+/// it is finished. Sync adds ` (2)` when two devices made the same name; that
+/// is still not a name somebody chose, and those are never changed.
 pub fn has_capture_name(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let stem = match stem
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+    {
+        Some((before, copy)) if digits(copy) => before,
+        _ => stem,
+    };
     let (minute, number) = stem.split_once(' ').unwrap_or((stem, "2"));
     extension.eq_ignore_ascii_case("md") && minute.len() == 12 && digits(minute) && digits(number)
 }

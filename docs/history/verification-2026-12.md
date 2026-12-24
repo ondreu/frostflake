@@ -2736,4 +2736,7 @@ so `run_heavy.sh` ran without its memory scope. Pictures:
 - **Not verified.** `android_capture_smoke.sh` was adapted but not run; no
   phone or emulator. The Linux desktop window by hand.
 - **Known.** Two devices that are offline and capture in the same minute make
-  the same path; sync settles that as for any two new files with one name.
+  the same path. Nothing is lost: sync over a server names one of them
+  `… (2).md`, which still counts as a capture's name; sync between devices
+  shows one and asks about the other, as for any two new files with one name.
+  Read in the code, not tried with two devices.

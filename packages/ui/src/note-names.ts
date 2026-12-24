@@ -7,8 +7,9 @@
 import type { Json, NoteHost } from "./host";
 import { linkName } from "./link-name.ts";
 
-/** The name a capture was saved under; only such a note gets its title as its name when it is finished. */
-export const hasCaptureName = (path: string): boolean => /(?:^|\/)\d{12}(?: \d+)?\.md$/i.test(path);
+/** The name a capture was saved under; only such a note gets its title as its name when it is finished.
+ * Sync adds ` (2)` when two devices made the same name. */
+export const hasCaptureName = (path: string): boolean => /(?:^|\/)\d{12}(?: \d+)?(?: \(\d+\))?\.md$/i.test(path);
 
 const titles = new Map<string, string>();
 const listeners = new Set<() => void>();

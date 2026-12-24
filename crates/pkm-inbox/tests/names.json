@@ -15,6 +15,11 @@
   "has_capture_name": [
     ["Inbox/202612240905.md", true],
     ["202612240905 12.md", true],
+    ["Inbox/202612240905 (2).md", true],
+    ["Inbox/202612240905 2 (2).md", true],
+    ["Inbox/202612240905 (two).md", false],
+    ["Inbox/202612240905(2).md", false],
+    ["Inbox/202612240905 ().md", false],
     ["Inbox/202612240905 .md", false],
     ["Inbox/2026122409.md", false],
     ["Inbox/202612240905 plan.md", false],
