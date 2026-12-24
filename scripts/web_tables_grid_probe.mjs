@@ -146,7 +146,14 @@ async function evidenceJourney(page, name, device, excelRequests) {
         assert.ok(await shown(toolbar.getByRole("button", { name: label, exact: true })), `${label} is a direct toolbar action`);
       }
       assert.equal(await toolbar.getByRole("button", { name: "Edit", exact: true }).count(), 0, "a cell is edited by typing in it");
+      // A click on a cell that a panel still glides over is tried again with the grid scrolled sideways, and a scrolled grid keeps more columns.
+      await page.waitForFunction(() => {
+        const cell = document.querySelector('.workbook-view [data-grid-cell="B2"]');
+        const box = cell.getBoundingClientRect();
+        return cell.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      });
       await panel.locator('[data-grid-cell="B2"]').click();
+      assert.equal(await scroller.evaluate((element) => element.scrollLeft), 0, "a click on a visible cell does not scroll the grid");
       const freeze = toolbar.getByRole("button", { name: /^(Freeze above and left|Unfreeze)$/ });
       await freeze.click();
       assert.equal(await freeze.getAttribute("aria-pressed"), "true");
