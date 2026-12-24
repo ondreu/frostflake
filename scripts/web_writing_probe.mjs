@@ -136,7 +136,17 @@ async function run({ name, width, height, dark = false }) {
 }
 const OPEN = async (page, phone) => {
   if (phone) { const { openScreen } = await import("./web_phone.mjs"); await openScreen(page, "Explorer"); await page.locator(`[data-open-path="${NOTE}"]`).first().click(); }
-  else { await page.keyboard.press("Control+k"); await page.keyboard.type("Writing"); await page.waitForTimeout(400); await page.keyboard.press("Enter"); }
+  else {
+    // The host is there before the page listens for keys, so a first press can go nowhere.
+    const field = page.locator("dialog[open]").getByRole("combobox");
+    for (let tries = 0; tries < 20 && !await field.isVisible(); tries += 1) {
+      await page.keyboard.press("Control+k");
+      await field.waitFor({ timeout: 1_000 }).catch(() => {});
+    }
+    await field.fill("Writing");
+    await page.locator(`dialog[open] li[role="option"][title="${NOTE}"]`).waitFor();
+    await page.keyboard.press("Enter");
+  }
   await page.locator(`.note-header[data-path="${NOTE}"]`).waitFor({ state: "attached" });
 };
 try {
