@@ -150,6 +150,9 @@ try {
   await window.click(await window.find("xpath",
     "//div[contains(@class, 'safety-restore')]//button[normalize-space()='Preview']"));
   await window.until("document.querySelector('.safety-restore p[role=status]')?.textContent.includes('new folder')");
+  // The day's own backup may still run after "Verified" came from the other
+  // one. Until it ends the button is off, and a click on it does nothing.
+  await window.until("[...document.querySelectorAll('.safety-restore button')].some((button) => button.textContent === 'Restore into a new folder' && !button.disabled)");
   await window.click(await window.button("Restore into a new folder"));
   await window.until("document.body.innerText.includes('A copy was restored into a new folder.')");
 
