@@ -5313,6 +5313,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sync_setup::server_remove_device,
         can_write,
         can_batch,
+        mcp_program,
         can_recover,
         list_recoveries,
         read_recovery,
@@ -5489,6 +5490,48 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
     ])
 }
 
+/// What an AI client starts for this vault's MCP server: this app. An
+/// AppImage runs from a folder that is gone when it closes, so its own file
+/// is named.
+#[tauri::command]
+fn mcp_program() -> Option<String> {
+    if cfg!(target_os = "android") {
+        return None;
+    }
+    env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| env::current_exe().ok())
+        .and_then(|path| path.into_os_string().into_string().ok())
+}
+
+/// `mcp VAULT …`: serves the vault to an AI client and opens no window.
+#[cfg(not(target_os = "android"))]
+pub fn run_mcp() -> Result<(), Box<dyn std::error::Error>> {
+    pkm_mcp::run(env::args_os().skip(2), Some(mcp_state))
+}
+
+/// The records behind an AI client's changes, in the user's data folder and
+/// apart from the app's own.
+#[cfg(not(target_os = "android"))]
+fn mcp_state(vault: &std::path::Path) -> io::Result<PathBuf> {
+    let base = data_base()
+        .ok_or_else(|| io::Error::other("no data folder; name one with PKM_BATCH_STATE"))?;
+    pkm_vault_fs::batch_state_dir(&base.join("mcp"), &pkm_vault_fs::vault_id(vault))
+}
+
+/// The user's data folder for Frostflake, as far as the environment tells.
+fn data_base() -> Option<PathBuf> {
+    let dir = |name: &str| {
+        env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    dir("XDG_DATA_HOME")
+        .map(|dir| dir.join("frostflake"))
+        .or_else(|| dir("HOME").map(|dir| dir.join(".local/share/frostflake")))
+        .or_else(|| dir("LOCALAPPDATA").map(|dir| dir.join("frostflake")))
+}
+
 /// Private snapshot root for a vault opened from the command line, before
 /// Tauri has an app-data directory. `PKM_SNAPSHOT_STATE` is the explicit host
 /// root (shared with MCP); otherwise the user's data directory is used. The
@@ -5496,10 +5539,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
 fn cli_snapshot_root(vault_id: &str) -> Option<PathBuf> {
     let base = env::var_os("PKM_SNAPSHOT_STATE")
         .map(PathBuf::from)
-        .or_else(|| env::var_os("XDG_DATA_HOME").map(|dir| PathBuf::from(dir).join("frostflake")))
-        .or_else(|| {
-            env::var_os("HOME").map(|dir| PathBuf::from(dir).join(".local/share/frostflake"))
-        })?;
+        .or_else(data_base)?;
     Some(pkm_vault_fs::snapshot_root(&base, vault_id))
 }
 
