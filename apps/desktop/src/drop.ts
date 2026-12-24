@@ -8,7 +8,7 @@ function noteAt(target: Element): Element | null {
   if (own) return own;
   const beside = target.closest(".beside-editor");
   if (beside) return beside.querySelector(".preview");
-  return [...target.closest(".doc")?.querySelectorAll(".preview") ?? []]
+  return Array.from(target.closest(".doc")?.querySelectorAll(".preview") ?? [])
     .find((preview) => !preview.closest(".beside-editor, .canvas-card-editor")) ?? null;
 }
 
