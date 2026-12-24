@@ -29,6 +29,7 @@ test("original path strips one counter", () => {
   assert.equal(originalPathFor("Research/Note.md"), null);
   assert.equal(isTrashPath(".trash/A.md"), true);
   assert.equal(isTrashPath("A.md"), false);
+  for (const path of [".trash/", ".trash/../A.md", ".trash/a/../../A.md", ".trash/./A.md", ".trash//A.md"]) assert.equal(isTrashPath(path), false, path);
 });
 
 test("restore target numbers only when taken", () => {
