@@ -1030,6 +1030,14 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 /* The grip is as tall as a finger there: its middle stands at the middle of the first line. */
 .phone-shell .block-tools { top: 0; height: 1lh; align-items: center; }
 .phone-shell .unit[data-unit="task"] > .block-controls > .block-tools { top: 14px; }
+/* A finger's area around it: the whole gutter and the first few pixels of the line. While the note is
+   written in, it ends where the text starts, so that the first letter takes the caret and can be selected. */
+.phone-shell .block-grip { font: inherit; min-height: 0; }
+.phone-shell .block-grip::after { inset: -6px -10px -6px -8px; }
+.phone-shell .ProseMirror:focus .block-grip::after { right: -2px; }
+/* Items of a list have no gap: each area starts with its own line, and the next item's lies over its end. */
+.phone-shell .unit[data-unit="list_item"] > .block-controls > .block-tools > .block-grip { height: 1lh; }
+.phone-shell .unit[data-unit="list_item"] > .block-controls > .block-tools > .block-grip::after { top: 0; bottom: calc(1lh - 44px); }
 
 /* Ambient snowfall: decorative, behind the quick access content. */
 .graph-snow { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; opacity: .65; }

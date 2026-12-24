@@ -72,6 +72,8 @@ import { runSkill, useAiVault, useAiVisible } from "./ai-view";
 import { sendToHearth } from "./hearth-pending";
 import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
+import type { PhoneTabs } from "./phone-tabs";
+import { blankTab, nextOpen } from "./phone-tabs-model.ts";
 import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
 import { t } from "./i18n";
 import { readHomeStart, useSettings, type SettingsSection } from "./settings";
@@ -221,7 +223,7 @@ const SETTINGS_TAB: Tab = { id: "settings", label: t("settings.title", "Settings
 const HEARTH: Tab = { id: "hearth", label: hearthLabel, icon: "home" };
 const DAILY: Tab = { id: "daily", label: t("workspace.daily", "Daily"), icon: "calendar" };
 const TRASH: Tab = { id: "trash", label: t("trash.title", "Trash"), icon: "trash" };
-const workspaceKey = (vaultKey: string) => `frostflake.workspace.${vaultKey}`;
+const workspaceKey = (vaultKey: string, phone = false) => `frostflake.${phone ? "phone-tabs" : "workspace"}.${vaultKey}`;
 
 function fileTab(path: string, icon: IconName, baseView?: number): Tab {
   if (icon === "file" && isArtifactPath(path)) icon = "artifact";
@@ -351,7 +353,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const homeTab = homeView === "hearth" ? HEARTH : QUICK;
   useEffect(() => () => clearArtifactSession(vaultKey), [vaultKey]);
   const [workspace, setWorkspace] = useState(() => !mobile && vaultKey ? applyHomeChoice(readWorkspace(workspaceKey(vaultKey), homeTab), homeTab)
-    : { tabs: [homeTab], active: homeTab.id });
+    // The phone starts on Home, with the notes that were open one tap away.
+    : blankTab(vaultKey ? readWorkspace(workspaceKey(vaultKey, true), homeTab) : { tabs: [], active: "" }, homeTab));
+  /** The phone opened this from a list or a sheet, and shows it, also when it was open already. */
+  const [asked, setAsked] = useState<{ path: string } | null>(null);
   const request = useRef(0);
   const startingTab = useRef(!mobile ? workspace.tabs.find((tab) => tab.id === workspace.active) : undefined);
   const activeTab = workspace.tabs.find((tab) => tab.id === workspace.active) ?? QUICK;
@@ -821,6 +826,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   /** Navigation replaces the current tab; a new tab comes from + or a middle click. */
   function openFileTab(tab: Tab, index?: number, restoring?: Tab) {
+    if (mobile && !restoring && index === undefined && tab.path) setAsked({ path: tab.path });
     setWorkspace((current) => {
       if (restoring) return activateTab(current, restoring);
       const active = current.tabs.find(({ id }) => id === current.active);
@@ -850,8 +856,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (steps.length) return goHistory(steps[0]);
     if (path.startsWith("files:")) { openFiles(path.slice(6) as ListedKind); return true; }
     const tab = workspace.tabs.find((each) => each.path === path && !each.workbook) ?? [GRAPH, TASKS, INBOX, DAILY, TRASH].find(({ id }) => id === path);
-    if (tab) void restoreTab(tab);
-    else void openPath(path);
+    // Its tab was closed since: it gets one again, and the tab that is open keeps its own.
+    const base = /\.base$/i.test(path);
+    void restoreTab(tab ?? fileTab(path, base ? "table" : "file", base ? 0 : undefined));
     return true;
   }
 
@@ -903,8 +910,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
 
   useEffect(() => {
-    if (!vaultKey || mobile) return;
-    try { localStorage.setItem(workspaceKey(vaultKey), JSON.stringify(workspace)); } catch { /* Device storage unavailable. */ }
+    if (!vaultKey) return;
+    try { localStorage.setItem(workspaceKey(vaultKey, mobile), JSON.stringify(workspace)); } catch { /* Device storage unavailable. */ }
   }, [vaultKey, mobile, workspace]);
 
   useEffect(() => {
@@ -1267,17 +1274,20 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     await restoreTab(back.tab);
   }
 
-  async function removeTab(id: string) {
-    if (busy || (id === activeTab.id && activeTab.workbook && !await saveWorkbook())) return;
+  /** Answers false when the tab stays. */
+  async function removeTab(id: string): Promise<boolean> {
+    if (busy || (id === activeTab.id && activeTab.workbook && !await saveWorkbook())) return false;
     const file = findFile(menuState.current.workspace.tabs.find((tab) => tab.id === id && !tab.workbook)?.path);
-    if (file?.state.unsaved && !await mayLeave([file])) return;
+    if (file?.state.unsaved && !await mayLeave([file])) return false;
     // As they are after that question.
     const { workspace } = menuState.current;
     const next = closeTab(workspace, id, homeTab);
     rememberClosed(workspace.tabs, [id]);
     if (workspace.active === id && next.active !== id) {
       const closed = workspace.tabs.find((tab) => tab.id === id)!;
-      const target = (file && openerOf(next.tabs, closed, file.opener)) ?? next.tabs.find((tab) => tab.id === next.active) ?? QUICK;
+      // The phone goes on with another open note; its home pages are no tabs to land on.
+      const target = (file && openerOf(next.tabs, closed, file.opener)) ?? (mobile && !closed.workbook ? nextOpen(workspace, id) : null)
+        ?? next.tabs.find((tab) => tab.id === next.active) ?? QUICK;
       next.active = target.id;
       setWorkspace(next);
       if (target.path && target.baseView === undefined) {
@@ -1285,7 +1295,26 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         else await openPath(target.path, undefined, undefined, target);
       }
     } else setWorkspace(next);
+    return true;
   }
+
+  /** The phone's switcher: the same tabs, in a sheet. */
+  const phoneTabs: PhoneTabs = {
+    workspace,
+    choose: (tab) => {
+      if (busy) return;
+      setAsked({ path: tab.path ?? (tab.files ? `files:${tab.files}` : tab.id === SEARCH.id ? "deep-search" : tab.id) });
+      void restoreTab(tab);
+    },
+    close: (tab) => removeTab(tab.id),
+    add: async () => {
+      if (busy) return false;
+      const file = findFile(activeTab.path);
+      if (file?.state.unsaved && !await mayLeave([file])) return false;
+      setWorkspace((current) => blankTab(current, homeTab));
+      return true;
+    },
+  };
 
   const [trashUndo, setTrashUndo] = useState<{ trashPath: string; path: string } | null>(null);
   const [missingNote, setMissingNote] = useState<{ path: string; trashPath?: string } | null>(null);
@@ -1718,6 +1747,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   });
   useEffect(() => () => { appMenu.current = null; }, []);
   const phone: PhoneApp = {
+    tabs: phoneTabs, asked,
     home: homeView, hearthAvailable, pinned: mobile ? pinnedNotes : undefined,
     add: phoneInbox || phoneItems().length ? () => setCapturing(true) : undefined,
     ownTitle: phoneNote && !isSheet(note.path) && !isCanvas(note.path) && !drawing,

@@ -4,27 +4,20 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/frostflake_widget"
-    android:gravity="center_vertical"
-    android:orientation="horizontal">
-    <TextView
+    android:orientation="vertical">
+    <ImageView
         android:id="@+id/widget_text"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
         android:layout_weight="1"
-        android:drawableStart="@drawable/frostflake_ic_write"
-        android:drawablePadding="8dp"
-        android:ellipsize="end"
-        android:gravity="center_vertical"
-        android:maxLines="1"
-        android:paddingStart="16dp"
-        android:paddingEnd="8dp"
-        android:text="@string/frostflake_capture_prompt"
-        android:textColor="@color/frostflake_text_muted"
-        android:textSize="15sp" />
+        android:contentDescription="@string/frostflake_capture_name"
+        android:scaleType="center"
+        android:src="@drawable/frostflake_ic_write" />
     <ImageView
         android:id="@+id/widget_photo"
-        android:layout_width="56dp"
-        android:layout_height="match_parent"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:contentDescription="@string/frostflake_capture_photo_name"
         android:scaleType="center"
         android:src="@drawable/frostflake_ic_camera" />
