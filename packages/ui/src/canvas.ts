@@ -55,12 +55,7 @@ const text = (value: unknown) => (typeof value === "string" ? value : undefined)
 const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 const side = (value: unknown) => (SIDES as unknown[]).includes(value) ? value as Side : undefined;
 
-const NODE_FIELDS = ["id", "type", "x", "y", "width", "height", "color"];
 /** What this view knows of a node of each kind, besides its box. */
-const FIELDS: Record<CanvasNode["type"], string[]> = {
-  text: ["text", "textSize"], file: ["file", "subpath"], link: ["url"], group: ["label", "background", "backgroundStyle"],
-};
-const EDGE_FIELDS = ["id", "fromNode", "toNode", "fromSide", "toSide", "fromEnd", "toEnd", "color", "label"];
 
 /**
  * Reads a canvas file. Throws an Error with a message in words when the
@@ -124,8 +119,8 @@ export function parseCanvas(source: string): Canvas {
       }
     }
     if (!node) { problems.push(`The node ${id} is of a kind this view does not draw.`); continue; }
-    const known = [...NODE_FIELDS, ...FIELDS[node.type]];
-    if (Object.keys(raw).some((field) => !known.includes(field)) || (node.type === "text" && raw.textSize !== node.textSize)) node.more = true;
+    // A field of another program, or a known one with a value the card does not carry.
+    if (Object.entries(raw).some(([field, value]) => (node as Record<string, unknown>)[field] !== value)) node.more = true;
     ids.add(id);
     nodes.push(node);
   }
@@ -156,7 +151,8 @@ export function parseCanvas(source: string): Canvas {
     if (toSide) edge.toSide = toSide;
     if (color) edge.color = color;
     if (label) edge.label = label;
-    if (Object.keys(raw).some((field) => !EDGE_FIELDS.includes(field))) edge.more = true;
+    const carried: Record<string, unknown> = { ...edge, fromEnd: edge.fromArrow ? "arrow" : "none", toEnd: edge.toArrow ? "arrow" : "none" };
+    if (Object.entries(raw).some(([field, value]) => carried[field] !== value)) edge.more = true;
     edges.push(edge);
   }
   // In the file's order, which is its z-order (the last on top). The view

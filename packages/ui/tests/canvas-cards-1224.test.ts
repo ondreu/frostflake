@@ -116,3 +116,23 @@ test("sites that refuse frames are known, their embed addresses are not refused"
   for (const url of ["https://player.vimeo.com/video/1", "https://www.google.com/maps/embed?pb=1", "https://example.org/embed/1"]) assert.ok(isEmbedAddress(url), url);
   assert.ok(!isEmbedAddress("https://example.org/embedded-systems"));
 });
+
+test("a card or connection with a value the app does not carry is copied, never cut", () => {
+  const node = (id: string, extra = {}) => ({ id, type: "text", text: "a", x: 0, y: 0, width: 100, height: 60, ...extra });
+  const whole = (nodes: object[], edges: object[] = []) => {
+    const canvas = parseCanvas(JSON.stringify({ nodes, edges }));
+    return wholeClip(clipOf(canvas, canvas.nodes.map(({ id }) => id))!);
+  };
+  const edge = (extra = {}) => [{ id: "e", fromNode: "a", toNode: "b", ...extra }];
+  const pair = [node("a"), node("b")];
+  assert.equal(whole(pair, edge()), true);
+  assert.equal(whole(pair, edge({ fromSide: "top", toSide: "left", fromEnd: "none", toEnd: "arrow", color: "3", label: "so" })), true);
+  assert.equal(whole(pair, edge({ fromEnd: "arrow", toEnd: "none" })), true);
+  for (const extra of [{ fromSide: "middle" }, { toSide: 4 }, { fromEnd: "weird" }, { toEnd: "dot" }, { label: "" }, { color: "" }]) {
+    assert.equal(whole(pair, edge(extra)), false, JSON.stringify(extra));
+  }
+  assert.equal(whole([node("a", { color: "2" })]), true);
+  for (const extra of [{ color: "" }, { text: 5 }, { textSize: "huge" }, { own: 1 }]) assert.equal(whole([node("a", extra)]), false, JSON.stringify(extra));
+  assert.equal(whole([{ ...node("g"), type: "group", text: undefined, backgroundStyle: "tile" }]), false);
+  assert.equal(whole([{ ...node("f"), type: "file", text: undefined, file: "a.md", subpath: "" }]), false);
+});
