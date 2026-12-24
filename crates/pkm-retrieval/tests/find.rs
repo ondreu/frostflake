@@ -407,3 +407,58 @@ fn the_filters_offer_what_the_notes_have() {
     assert_eq!(names(&choices.tags), ["reading", "research/ice"]);
     assert_eq!(names(&choices.folders), ["Daily", "Projects"]);
 }
+
+#[test]
+fn a_note_finds_the_others_that_share_its_rare_words() {
+    let bread = "# Bread\n\nKnead the rye dough, let it rise and bake the loaf.\n";
+    let mut index = index(&[
+        ("Bread.md", bread),
+        (
+            "Rye bread.md",
+            "# Rye bread\n\nThe dough of rye rises overnight; bake it like a loaf.\n",
+        ),
+        (
+            "Trains.md",
+            "# Trains\n\nThe night train leaves the northern station at ten.\n",
+        ),
+        ("Secret.md", bread),
+        ("Table.csv", "rye,dough,loaf"),
+    ]);
+    // Words are rare only among many notes.
+    for other in 0..20 {
+        index.upsert(FindFile {
+            path: &format!("Stations/{other}.md"),
+            source: Some(&format!("The station{other} has platform{other}.")),
+            modified: None,
+        });
+    }
+    let like = |index: &FindIndex, path: &str| -> Vec<(String, f64)> {
+        index
+            .similar_to(path, 5, |path| path != "Secret.md")
+            .into_iter()
+            .map(|hit| (hit.path, hit.score))
+            .collect()
+    };
+    let found = like(&index, "Bread.md");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "Rye bread.md");
+    assert!((0.30..1.0).contains(&found[0].1));
+    assert!(like(&index, "Trains.md").is_empty());
+    assert!(
+        like(&index, "Secret.md").is_empty(),
+        "nothing about a note one may not read"
+    );
+    assert!(like(&index, "Gone.md").is_empty());
+
+    index.upsert(FindFile {
+        path: "Trains.md",
+        source: Some(bread),
+        modified: None,
+    });
+    let found = like(&index, "Bread.md");
+    assert!(
+        found.iter().any(|(path, _)| path == "Trains.md"),
+        "a change is seen at once: {found:?}"
+    );
+    assert_eq!(index.similar_to("Bread.md", 1, |_| true).len(), 1);
+}

@@ -5025,6 +5025,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "webkit2gtk",
+ "webkit2gtk-sys",
 ]
 
 [[package]]

@@ -20,6 +20,7 @@ type Message = { id: number } & (
   | { op: "choices" }
   | { op: "meaning"; request: SearchRequest; alone: boolean }
   | { op: "near"; perNote?: number; maxPairs?: number }
+  | { op: "similar"; path: string; limit: number; reading?: Reading | null }
   | { op: "model"; ports: MessagePort[]; vault: string }
   | { op: "no-model" }
 );
@@ -72,6 +73,16 @@ async function handle(message: Message): Promise<unknown> {
       if (own) await (await own).ready();
       await opening;
       return meaning?.pairs(message.perNote, message.maxPairs) ?? null;
+    case "similar": {
+      const reading = own ? await (await own).ready() : message.reading ?? null;
+      if (reading) return { hits: [], reading };
+      await opening;
+      const { path, limit } = message;
+      const pairs = meaning?.pairs(Math.max(limit, 5), 10_000);
+      const hits = pairs ? pairs.filter(({ a, b }) => a === path || b === path).slice(0, limit).map(({ a, b, score }) => ({ path: a === path ? b : a, score }))
+        : core.findSimilar(path, limit);
+      return { hits, reading };
+    }
     case "model":
       meaning?.end();
       meaning = null;

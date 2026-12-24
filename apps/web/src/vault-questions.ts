@@ -6,6 +6,8 @@ import type { VaultAnswer, VaultQuestion } from "./vault-worker.ts";
 
 /** Above this many notes the answer takes long enough to be seen as a halt. */
 export const LARGE_VAULT = 1000;
+/** Each note is compared with the others, which takes far longer than links. */
+const LARGE_FOR_SIMILAR = 50;
 const IDLE = 20_000;
 
 type WorkerLike = Pick<Worker, "postMessage" | "terminate"> & {
@@ -51,7 +53,7 @@ export function vaultQuestions(
 
   /** The core's status and answer. `size` is the number of notes in the request. */
   return async (name: Name, request: unknown, size: number): Promise<[number, string]> => {
-    if (size <= LARGE_VAULT) return here(name, request);
+    if (size <= (name === "pkm_similar_pairs" ? LARGE_FOR_SIMILAR : LARGE_VAULT)) return here(name, request);
     try {
       const to = open();
       clearTimeout(timer);
