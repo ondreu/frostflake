@@ -1717,3 +1717,17 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .ai-mcp-row .seg button { white-space: nowrap; }
 .ai-mcp-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .ai-mcp pre { margin: 0; padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
+/* The colour of a type of object: its icon, and a thin stripe where the object names its type. One lightness for all, so none shouts. */
+:root { --type-tone: 52% .09; }
+:root[data-theme="dark"] { --type-tone: 78% .08; }
+[data-type-color="blue"] { --type-color: oklch(var(--type-tone) 250); }
+[data-type-color="teal"] { --type-color: oklch(var(--type-tone) 200); }
+[data-type-color="green"] { --type-color: oklch(var(--type-tone) 150); }
+[data-type-color="amber"] { --type-color: oklch(var(--type-tone) 90); }
+[data-type-color="orange"] { --type-color: oklch(var(--type-tone) 55); }
+[data-type-color="rose"] { --type-color: oklch(var(--type-tone) 10); }
+[data-type-color="violet"] { --type-color: oklch(var(--type-tone) 300); }
+[data-type-color="gray"] { --type-color: var(--color-text-muted); }
+svg.icon[data-type-color][data-type-color], [data-type-color]:is(.bv-tile, .type-chip, .type-icon) > .icon:first-child { color: var(--type-color); }
+.type-chip[data-type-color] { box-shadow: inset 3px 0 0 var(--type-color); }

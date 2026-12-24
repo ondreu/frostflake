@@ -1,3 +1,4 @@
+import { typeColor } from "./type-color.ts";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import "./bases.css";
 import "./object-page.css";
@@ -148,7 +149,7 @@ export function ObjectLinks({ host, path, type, types, refresh, canWrite, onOpen
   if (!filled.length && !found.mentions.length && !(creates && empty.length)) return null;
   return <section className="obj-links" aria-label={t("objects.linked", "Linked")}>
     {filled.map((relation) => <div key={`${relation.type.name}:${relation.property.key}`} data-relation={`${relation.type.name}:${relation.property.key}`}>
-      <h3><Icon name={iconFor(relation.type.icon)} />{heading(relation)}<span className="bv-count">{relation.items.length}</span>
+      <h3><Icon name={iconFor(relation.type.icon)} color={typeColor(relation.type)} />{heading(relation)}<span className="bv-count">{relation.items.length}</span>
         {creates && <button type="button" className="icobtn" disabled={busy} aria-label={t("objects.newType", "New {type}", { type: relation.type.name })} title={t("objects.newType", "New {type}", { type: relation.type.name })} onClick={() => void create(relation)}><Icon name="plus" /></button>}</h3>
       <ul>{relation.items.map((item) => row(item, <Value value={item.note} kind="choice" relative={false} onOpen={onOpen} />))}</ul></div>)}
     {found.mentions.length > 0 && <div data-relation="mentions"><h3><Icon name="link" />{t("objects.mentionedIn", "Mentioned in")}<span className="bv-count">{found.mentions.length}</span></h3>

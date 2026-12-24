@@ -1,3 +1,4 @@
+import { typeColor } from "./type-color.ts";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ChoiceCards, type ChoiceCard } from "./choice-cards";
 import { errorMessage } from "./host";
@@ -94,7 +95,7 @@ function TypeCard({ type, draft, found, onDraft }: {
       <label className="import-type-check"><input type="checkbox" checked={type.on}
         aria-label={t("import.useType", "Make {name} a type", { name: type.plural || type.name })}
         onChange={(event) => change({ on: event.currentTarget.checked })} /></label>
-      <Icon name={iconFor(type.icon)} />
+      <Icon name={iconFor(type.icon)} color={typeColor(type)} />
       <div className="import-type-text">
         <b>{type.plural || type.name}<span>{noteCount(count)}</span></b>
         <p>{reasons.join(", ")}</p>
@@ -188,7 +189,7 @@ function Summary({ preview }: { preview: Preview }) {
     <div className="import-section" data-import-summary>
       {objects ? <>
         <ul className="import-totals" data-import-counts>
-          {objects.types.map((kind) => <li key={kind.name}><Icon name={iconFor(kind.icon)} />
+          {objects.types.map((kind) => <li key={kind.name}><Icon name={iconFor(kind.icon)} color={typeColor(kind)} />
             {`${kind.notes.toLocaleString("en")} ${kind.notes === 1 ? kind.name : kind.plural}`}</li>)}
           <li><Icon name="file" />{objects.plain_notes === 1 ? t("import.plain.one", "1 plain note")
             : t("import.plain.many", "{count} plain notes", { count: objects.plain_notes.toLocaleString("en") })}</li>

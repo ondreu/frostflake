@@ -234,6 +234,8 @@ export type ObjectType = {
   /** The plural/folder word ("Books"); derived by the core when absent. */
   plural?: string;
   icon: string;
+  /** The colour of the icon; the app picks one when it is left out. */
+  color?: string;
   /** The vault folder the type's notes go in (a pattern with variables). */
   folder: string;
   /** The file name pattern, rendered and made safe on every platform. */
@@ -281,6 +283,7 @@ export type CreateObjectTypeRequest = {
   name: string;
   plural?: string;
   icon?: string;
+  color?: string;
   folder?: string;
   template?: string;
   base?: string;
@@ -301,6 +304,8 @@ export type UpdateObjectTypeRequest = {
   name?: string;
   plural?: string;
   icon?: string;
+  /** Null: the app picks it again. */
+  color?: string | null;
   properties?: ObjectProperty[];
   expected_revision: string;
   dry_run?: boolean;

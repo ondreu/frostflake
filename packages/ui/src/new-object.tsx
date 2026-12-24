@@ -1,3 +1,4 @@
+import { typeColor } from "./type-color.ts";
 import { useEffect, useId, useRef, useState } from "react";
 import { errorMessage, type NoteHost, type ObjectProperty, type ObjectReceipt, type ObjectType } from "./host";
 import { TemplatePicker, templateFolder, useTemplates } from "./templates";
@@ -91,7 +92,7 @@ export function NewObjectButton({ types, plain, disabled, floating = false, onPi
           ))}
           {!entries && types.map((type) => (
             <button key={type.name} type="button" role="menuitem" tabIndex={-1} onClick={() => { close(true); onPick(type.name); }}>
-              <Icon name={iconFor(type.icon)} /><span>{type.name}</span>
+              <Icon name={iconFor(type.icon)} color={typeColor(type)} /><span>{type.name}</span>
             </button>
           ))}
           {plain && !entries && <button type="button" role="menuitem" tabIndex={-1} onClick={() => { close(true); onNote(); }}>

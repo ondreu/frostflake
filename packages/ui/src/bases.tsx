@@ -1,3 +1,4 @@
+import { typeColor } from "./type-color.ts";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import "./bases.css";
 import {
@@ -389,7 +390,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         && !(event.target as HTMLElement).closest("input, textarea, dialog")) { event.preventDefault(); void (notice.revert ? revert(notice.revert) : undo(notice.undo!)); }
     }}>
       {!embedded && <header className="bv-top">
-        {object ? <><span className="bv-tile" aria-hidden="true"><Icon name={iconFor(object.type.icon)} /></span>
+        {object ? <><span className="bv-tile" data-type-color={typeColor(object.type)} aria-hidden="true"><Icon name={iconFor(object.type.icon)} /></span>
           <div className="bv-named"><h1 className="base-title">{objectListName(object.type, t)}</h1><span className="bv-faint bv-total"><span role="status">{count}</span>{object.elsewhere && <> · <button type="button" className="bv-elsewhere" data-elsewhere onClick={object.elsewhere.open}>{object.elsewhere.label}</button></>}</span></div></>
           : files ? <><span className="bv-tile" aria-hidden="true"><Icon name={iconFor(files.icon)} /></span>
             <div className="bv-named"><h1 className="base-title">{files.label}</h1><span className="bv-faint bv-total" role="status">{count}</span></div></>
@@ -454,7 +455,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         <p>{fresh.unsupported.join("; ")}</p><p>{t("bases.notShownKept", "It stays in the file as it is.")}</p></details>}
 
       {fresh.total === 0 && layout !== "board" && layout !== "calendar" ? <div className="bv-empty">
-        {object && !filterCount && <><Icon name={iconFor(object.type.icon)} className="bv-empty-icon" /><p><strong>{t("objects.noneYet", "No {types} yet", { types: pluralWord(object.type) })}</strong></p></>}
+        {object && !filterCount && <><Icon name={iconFor(object.type.icon)} color={typeColor(object.type)} className="bv-empty-icon" /><p><strong>{t("objects.noneYet", "No {types} yet", { types: pluralWord(object.type) })}</strong></p></>}
         <p>{object && !filterCount ? t("objects.noneHint", "The first one shows up here, with its properties beside it.") : files && !filterCount ? t("objects.noneOfKind", "Nothing here yet.") : filterCount || definition.baseFilters ? t("bases.noMatch", "No notes match the filters.") : t("bases.noNotes", "No notes here yet.")}</p>
         {canCreate && !(object && mobile) && <button type="button" className="secondary" onClick={(event) => setPanel({ kind: "new", preset: {}, at: at(event) })}><Icon name="plus" />{newLabel}</button>}</div>
         : found.total === 0 && query ? <div className="bv-empty"><p>{t("bases.nothingFound", "Nothing here matches “{query}”.", { query })}</p></div>

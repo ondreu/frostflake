@@ -1,3 +1,4 @@
+import { typeColor } from "./type-color.ts";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   addDays, addMonths, dateLabel, dayOf, isBlank, kindOfValue, longDay, monthDays, monthLabel, numberLabel, plainLink, todayIso,
@@ -259,7 +260,7 @@ function LinkEditor({ host, name, target, value, onSave }: { host: NoteHost; nam
     <div className="bv-list">
       {!isBlank(value) && !query && <PickRow label={plainLink(String(value))} on onClick={() => onSave(value!)} />}
       {shown.map((path) => <button key={path} type="button" className="bv-item" title={path} onClick={() => onSave(link(path))}>
-        <Icon name={target ? iconFor(target.icon) : "file"} /><span className="bv-item-label">{leaf(path)}</span>
+        <Icon name={target ? iconFor(target.icon) : "file"} color={target && typeColor(target)} /><span className="bv-item-label">{leaf(path)}</span>
         {!folder && path.includes("/") && <span className="bv-item-detail">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>)}
       {query && host.createNote && !paths.some((path) => leaf(path).toLowerCase() === query) && <button type="button" className="bv-item"
         onClick={() => void create()}><Icon name="plus" />
