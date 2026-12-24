@@ -440,6 +440,20 @@ fn a_damaged_file_is_built_again() {
 }
 
 #[test]
+fn an_older_file_that_was_left_behind_goes_at_the_next_start() {
+    // Windows cannot delete the one another window still has open.
+    let (_home, root, index) = home_with(20);
+    drop(answers(&kept(&root, &index)));
+    fs::rename(index.join("notes-1.db"), index.join("notes-2.db")).unwrap();
+    fs::copy(index.join("notes-2.db"), index.join("notes-1.db")).unwrap();
+    let vault = kept(&root, &index);
+    assert!(!paths(&vault, "alpha").is_empty());
+    assert_eq!(vault.indexed_texts_for_tests(), 0);
+    drop(vault);
+    assert_eq!(file_of(&index), index.join("notes-2.db"));
+}
+
+#[test]
 fn a_file_of_another_version_is_left_for_a_new_one() {
     let (_home, root, index) = home_with(20);
     drop(answers(&kept(&root, &index)));

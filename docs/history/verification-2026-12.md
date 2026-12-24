@@ -2769,4 +2769,8 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
   note a second time (580 ms with 10,000 notes, now 30 ms). The card in Settings
   said to rebuild "if search misses something"; the user asked why it would, and
   it now says what is kept in plain words.
+- **The `windows` job failed first** (run 51684548025): Windows deletes no open
+  file, so an index made in place of a damaged one, or by Rebuild, left the old
+  file behind. It now goes once it is closed, or at the next start;
+  `an_older_file_that_was_left_behind_goes_at_the_next_start` fails without it.
 - **Not verified.** 1,000,000 notes in the real app, Android, a cold disk.

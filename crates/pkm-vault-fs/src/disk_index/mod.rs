@@ -402,6 +402,19 @@ fn beyond(from: &str) -> String {
     format!("{from}\u{10ffff}")
 }
 
+/// Deletes the files before `number`. A window that still uses one keeps it
+/// until it closes: no name is used twice, so nothing is taken from under it.
+/// Windows refuses to delete that one; the next start does it.
+fn remove_older(dir: &Path, number: u32) -> io::Result<()> {
+    for (_, file) in index_files(dir)?
+        .into_iter()
+        .filter(|(old, _)| *old < number)
+    {
+        let _ = fs::remove_file(file);
+    }
+    Ok(())
+}
+
 impl DiskIndex {
     /// Opens the index in `dir`, or begins one when there is none that can be
     /// used. `filter` is the vault's task filter.
@@ -418,7 +431,10 @@ impl DiskIndex {
         let newest = index_files(dir)?.iter().map(|(number, _)| *number).max();
         if let Some(newest) = newest {
             match Self::load(dir, newest, filter) {
-                Ok(index) => return Ok(index),
+                Ok(index) => {
+                    remove_older(dir, newest)?;
+                    return Ok(index);
+                }
                 Err(Trouble::Damaged) => {}
                 Err(Trouble::NotNow(error)) => return Err(error),
             }
@@ -432,8 +448,10 @@ impl DiskIndex {
             .iter()
             .map(|(number, _)| *number)
             .max();
-        *self = Self::begin(&self.dir, newest.map_or(1, |newest| newest + 1), filter)?;
-        Ok(())
+        let number = newest.map_or(1, |newest| newest + 1);
+        *self = Self::begin(&self.dir, number, filter)?;
+        // Windows deletes no open file, and the last one was open until now.
+        remove_older(&self.dir, number)
     }
 
     fn begin(dir: &Path, number: u32, filter: &str) -> io::Result<Self> {
@@ -441,14 +459,7 @@ impl DiskIndex {
             Trouble::Damaged => io::Error::other("the new search index cannot be read"),
             Trouble::NotNow(error) => error,
         })?;
-        // A window that still uses an older one keeps it until it closes:
-        // no name is used twice, so nothing is taken from under it.
-        for (_, file) in index_files(dir)?
-            .into_iter()
-            .filter(|(old, _)| *old < number)
-        {
-            let _ = fs::remove_file(file);
-        }
+        remove_older(dir, number)?;
         Ok(index)
     }
 
