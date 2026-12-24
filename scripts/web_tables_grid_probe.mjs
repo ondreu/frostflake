@@ -619,7 +619,7 @@ try {
         console.log(`PASS ${name}: in-note editing, literal Markdown, tabs and CSV formula`);
       } catch (error) {
         failures.push({ name, message: error?.message ?? String(error) });
-        console.error(`FAIL ${name}: ${error?.message ?? error}`);
+        console.error(`FAIL ${name}: ${error?.stack ?? error}`);
         if (page) {
           await page.screenshot({ path: join(evidenceDir, `${name}-failure.png`), animations: "disabled" }).catch(() => {});
           console.error("Visible navigation:", await page.locator("nav").evaluateAll((nodes) => nodes.map((node) => ({
