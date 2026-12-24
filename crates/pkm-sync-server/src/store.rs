@@ -3172,25 +3172,33 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).unwrap();
         let vault = store.create_vault().unwrap();
-        for round in 0..40u32 {
-            let bytes = round.to_le_bytes();
-            let blob = BlobId::of(&bytes);
-            let start = std::sync::Barrier::new(4);
-            std::thread::scope(|scope| {
-                let sent: Vec<_> = (0..4)
-                    .map(|_| {
-                        scope.spawn(|| {
-                            start.wait();
-                            store.put_blob(vault, blob, &bytes)
-                        })
+        let bytes = b"the same bytes";
+        let blob = BlobId::of(bytes);
+        store.put_blob(vault, blob, bytes).unwrap();
+        // The moment is short, so there are many: the row goes away again and
+        // again while four devices send.
+        let sending = std::sync::atomic::AtomicUsize::new(4);
+        std::thread::scope(|scope| {
+            let sent: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let refused = (0..5000)
+                            .filter_map(|_| store.put_blob(vault, blob, bytes).err())
+                            .next();
+                        sending.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                        refused
                     })
-                    .collect();
-                for one in sent {
-                    one.join().unwrap().unwrap();
-                }
-            });
-            assert_eq!(store.get_blob(vault, blob).unwrap(), bytes);
-        }
+                })
+                .collect();
+            while sending.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                store.database().execute("DELETE FROM blobs", []).unwrap();
+            }
+            for one in sent {
+                assert!(one.join().unwrap().is_none(), "a device was refused");
+            }
+        });
+        store.put_blob(vault, blob, bytes).unwrap();
+        assert_eq!(store.get_blob(vault, blob).unwrap(), bytes);
     }
 
     /// The cleanup may take a file away while the same bytes are sent again:
