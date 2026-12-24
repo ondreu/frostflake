@@ -802,6 +802,13 @@ impl MeshService {
         *lock(&self.calls) = call;
     }
 
+    /// Whether this service holds the discovery port `port`. The system gives
+    /// a datagram meant for one device to only one of the sockets on a port,
+    /// so nothing else in this process may listen there.
+    pub(crate) fn hears(&self, port: u16) -> bool {
+        self.settings.discover == Some(port)
+    }
+
     /// Whether a member of the group has not been met in the last rounds.
     fn misses_someone(&self) -> bool {
         let since = contacts::now().saturating_sub(self.settings.interval * SWEEP_EVERY);
