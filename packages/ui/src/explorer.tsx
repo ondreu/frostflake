@@ -6,6 +6,7 @@ import { errorMessage, type FolderAction, type FolderEntry, type FolderPlan, typ
   type NoteDraft, type ObjectType, type Snapshot, type VaultTag, type VaultTags } from "./host";
 import { createPortal } from "react-dom";
 import { t } from "./i18n";
+import { SideSection } from "./side-section";
 import { Icon, iconFor } from "./icons";
 import { drawingName, withDrawingDeleted, withDrawingSaved, withFolderSaved } from "./drawing-model";
 import { planNewFolder, explorerDeleteNotice, folderErrorSentence, placeholderTitle } from "./display-copy";
@@ -890,8 +891,23 @@ function TagRows({ tags, selected, onSelect }: {
   })}</ul>;
 }
 
+/** The tags of an object notebook, under its objects; a notebook without a tag has no such part. */
+function SideTags({ host, refresh, open }: { host: NoteHost; refresh: number; open: (path: string) => void }) {
+  const [count, setCount] = useState<number | null>(null);
+  // A save changes the list; the tags are read once the writing has paused.
+  const [settled, setSettled] = useState(refresh);
+  useEffect(() => { const timer = setTimeout(() => setSettled(refresh), 600); return () => clearTimeout(timer); }, [refresh]);
+  return <SideSection id="tags" title={t("explorer.tags", "Tags")} hidden={count === 0} className="side-tags">
+    <TagExplorer host={host} refresh={settled} open={open} onTree={setCount} />
+  </SideSection>;
+}
+
 /** Tags and their notes. Renaming lives in Settings → Vault → Vault maintenance. */
-function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number; open: (path: string) => void }) {
+export function TagExplorer({ host, refresh, open, onTree }: {
+  host: NoteHost; refresh: number; open: (path: string) => void;
+  /** Told what tags there are once they are read. */
+  onTree?: (count: number) => void;
+}) {
   const [tree, setTree] = useState<VaultTags | null>(null);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -901,12 +917,12 @@ function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number;
   const loadTree = useCallback(() => {
     let active = true;
     void host.tagTree?.().then((value) => {
-      if (active) { setTree(value); setError(""); }
+      if (active) { setTree(value); setError(""); onTree?.(value.tags.length); }
     }, (failure) => {
       if (active) setError(errorMessage(failure));
     });
     return () => { active = false; };
-  }, [host]);
+  }, [host, onTree]);
 
   useEffect(() => {
     const stop = loadTree();
@@ -940,7 +956,7 @@ function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number;
       {notes?.length === 0 && <p>{t("explorer.noTaggedNotes", "No notes carry this tag yet.")}</p>}
       {!!notes?.length && <ul className="tree">
         {notes.map((hit) => <li key={hit.path}>
-          <button type="button" className="row tree-row" data-tag-note={hit.path} onClick={() => open(hit.path)}>
+          <button type="button" className="row tree-row" data-tag-note={hit.path} data-note-path={hit.path} onClick={() => open(hit.path)}>
             <FileIcon path={hit.path} /><span>{hit.title}</span><small>{hit.path}</small>
           </button>
         </li>)}
@@ -1089,6 +1105,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
         <Suspense fallback={<p className="tree-note" role="status">{t("objects.loading", "Loading objects…")}</p>}>
           <ObjectsPanel host={host} types={objects ?? []} current={current} open={open} files={files} onFiles={(kind) => { if (!disabled) onFiles?.(kind); }} refresh={refresh}
             canWrite={canWrite && !disabled} onImported={onImported} onNew={onNewObject} onNewType={onNewType} />
+          {host.tagTree && <SideTags host={host} refresh={refresh} open={open} />}
         </Suspense>
       </section>
     );

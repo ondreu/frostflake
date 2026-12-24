@@ -59,7 +59,13 @@ async function run({ name, width, height, dark = false }) {
     return out;
   });
   const until = async (what, check) => {
-    for (let tries = 0; tries < 150; tries += 1) { const value = await check().catch(() => false); if (value) return value; await page.waitForTimeout(100); }
+    const end = Date.now() + 20_000;
+    while (Date.now() < end) {
+      // A check that waits for something itself may not use up the whole time.
+      const value = await Promise.race([check().catch(() => false), page.waitForTimeout(2_000).then(() => false)]);
+      if (value) return value;
+      await page.waitForTimeout(100);
+    }
     await shot("stuck");
     throw new Error(`${name}: timed out waiting for ${what}`);
   };
@@ -142,12 +148,22 @@ async function run({ name, width, height, dark = false }) {
     }
     await noNumber("the note", page.locator("main:visible, .phone-shell:visible").first());
     await shot("3-link");
+    if (!phone) {
+      // The link's own menu goes by the file, whatever words the link shows.
+      await link.click({ button: "right" });
+      await noNumber("the link's menu", page.getByRole("menu").first());
+      await page.getByRole("menuitem", { name: "Open in side panel" }).click();
+      const side = page.locator(".beside-editor");
+      await until("the capture beside the note", async () => /For the\s+Pump house/.test(await side.innerText()));
+      await noNumber("the side panel", side.locator(".beside-head"));
+      await side.getByRole("button", { name: "Close second editor" }).click();
+    }
     await link.click();
     if (!phone) {
       const tab = page.locator(`[data-workspace-tab="file:${linked}"]`);
       await until("the tab's title", async () => (await tab.innerText()).includes(TITLE));
       await noNumber("the tabs", page.locator(".workspace-tabs, [role=tablist]").first());
-      const recent = page.locator(`section[aria-labelledby="recent-heading"] [data-open-path="${linked}"]`);
+      const recent = page.locator(`[data-side-section="recent"] [data-open-path="${linked}"]`);
       await until("Recent", async () => (await recent.innerText()).includes(TITLE));
       await noNumber("Recent", recent);
     }

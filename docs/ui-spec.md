@@ -71,7 +71,7 @@ pointer, and only what works there is listed. Nothing is greyed out.
 | Place | Entries |
 | --- | --- |
 | Text | Undo, Redo, Cut, Copy, Paste, Select all, as far as each applies; in a note also the formatting of the selected text |
-| Link | Open, Open beside, Copy; how the link is shown (link, content, card) |
+| Link | Open, Open in side panel (also Ctrl and a click), Copy; how the link is shown (link, content, card) |
 | Image or embed | Copy image, and what its own bar offers |
 | Table | The table's own menu |
 | File or folder in the Explorer | Open, Rename, Copy path, Delete. Rename is there for notes, tables, bases, canvases and drawings; Delete for files the app can read as text |

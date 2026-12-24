@@ -2732,7 +2732,9 @@ so `run_heavy.sh` ran without its memory scope. Pictures:
   `web_object_shell_probe.mjs`, changed because captures have other names now.
 - **Found and fixed on the way.** A title with `/` or `#` was cut in the words
   around a backlink; Trash showed numbers after a restart; Hearth's quick
-  capture put a date and random letters into the title to keep files apart.
+  capture put a date and random letters into the title to keep files apart;
+  the assistant could not find a capture by its title; a link's own menu took
+  the shown title for the address.
 - **Not verified.** `android_capture_smoke.sh` was adapted but not run; no
   phone or emulator. The Linux desktop window by hand.
 - **Known.** Two devices that are offline and capture in the same minute make

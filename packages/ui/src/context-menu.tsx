@@ -13,6 +13,8 @@ import { Icon, type IconName } from "./icons";
 import type { PopItem } from "./pop-menu";
 import { SheetMenu, type SheetItem } from "./phone-sheet";
 import { noteLabel } from "./search-view.ts";
+import { linkName } from "./link-name";
+import { shownLink } from "./note-names.ts";
 import { t } from "./i18n";
 
 // The app's one right-click menu. What is under the pointer decides what is in
@@ -131,6 +133,27 @@ function textGroups(target: Element): { groups: Entry[][]; selection: string | n
   return null;
 }
 
+/** What the phone's menu is about: a link to a capture says its title too, though it names the file. */
+const menuTitle = (named: string) => shownLink(named) === linkName(named) ? noteLabel(named) : shownLink(named);
+
+/** Everything that opens a note names it: a row by its path, a link by its target. */
+const NOTE_OPENER = "[data-open-path], [data-note-path], [data-wikilink]";
+const openerPath = (element: HTMLElement) => element.dataset.openPath ?? element.dataset.notePath ?? element.dataset.wikilink ?? "";
+const INTERNAL_LINK = "[data-menu-link], button.wikilink";
+
+/** Opens what is under the pointer in the side panel; null where that is no note, or there is no side panel. */
+function besideOf(target: Element): (() => void) | null {
+  const menu = appMenu.current;
+  const opener = target.closest<HTMLElement>(`${NOTE_OPENER}, ${INTERNAL_LINK}`);
+  if (!menu || !opener) return null;
+  if (opener.matches(NOTE_OPENER)) {
+    const path = openerPath(opener), open = menu.openBeside;
+    return open && /\.md$/i.test(path) ? () => open(path) : null;
+  }
+  const address = opener.dataset.menuLink ?? opener.getAttribute("title") ?? "", open = menu.openLinkBeside;
+  return open && address ? () => open(address) : null;
+}
+
 /** What the menu says about the place under the pointer; null where there is nothing to say. */
 function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "selection"> | null {
   const sheet = !!document.querySelector(".phone-shell");
@@ -142,14 +165,16 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
   if (tab) {
     const id = tab.dataset.workspaceTab ?? "", path = tab.dataset.tabPath ?? "";
     const { rename, remove } = appMenu.current?.tab({ id, path }) ?? {};
+    const beside = !sheet && /\.md$/i.test(path) ? appMenu.current?.moveBeside : undefined;
     const explorer = explorerRoot();
     const items = tabMenuItems(path ? "document" : "view", {
-      hasRename: !!rename, hasTrash: !!remove, hasReveal: !!explorer,
+      hasRename: !!rename, hasTrash: !!remove, hasReveal: !!explorer, hasBeside: !!beside,
       othersCount: Math.max(0, Number(tab.dataset.tabTotal ?? 1) - 1),
       rightCount: Math.max(0, Number(tab.dataset.tabTotal ?? 1) - Number(tab.dataset.tabIndex ?? 0) - 1),
     });
     return { title: path || tab.textContent?.trim() || undefined, sheet, selection: null, groups: [of(items, (entry) => {
       if (entry === "copyPath") return copy(path);
+      if (entry === "openBeside") return () => beside!(id);
       if (entry === "reveal") return () => reveal(path);
       // In the tree where the row can be seen; else in the note's own dialog.
       if (entry === "rename") return explorerRow(path) ? send("pkm-explorer-command", { command: entry, path }) : rename!;
@@ -158,7 +183,7 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     })] };
   }
 
-  const link = target.closest<HTMLElement>("[data-menu-link], a[href], button.wikilink, button.base-wikilink");
+  const link = target.closest<HTMLElement>(`${INTERNAL_LINK}, a[href]`);
   if (link && !link.closest("[data-explorer-note]")) {
     const external = link.matches("a[href]") && !link.dataset.menuLink;
     const address = link.dataset.menuLink ?? (external ? link.getAttribute("href") : link.getAttribute("title")) ?? "";
@@ -186,15 +211,15 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     if (path || items.length || undo) return { title: path || undefined, sheet, selection: null, groups };
   }
 
-  const file = target.closest<HTMLElement>("[data-open-path]");
+  const file = target.closest<HTMLElement>(NOTE_OPENER);
   const typeName = target.closest<HTMLElement>("[data-object-type]")?.dataset.objectType;
   const typeSettings = typeName ? appMenu.current?.typeSettings : undefined;
   if (file) {
-    const path = file.dataset.openPath!;
+    const path = openerPath(file);
     const beside = !sheet && /\.md$/i.test(path) ? appMenu.current?.openBeside : undefined;
     return { title: path, sheet, selection: null, groups: [of([
       { id: "open", label: t("common.open", "Open") },
-      ...(beside ? [{ id: "openBeside", label: t("explorer.openBeside", "Open beside") }] : []),
+      ...(beside ? [{ id: "openBeside", label: t("explorer.openBeside", "Open in side panel") }] : []),
       { id: "copyPath", label: t("common.copyPath", "Copy path") },
       ...(explorerRoot() ? [{ id: "reveal", label: t("tab.reveal", "Reveal in Explorer") }] : []),
       ...(typeSettings ? [{ id: "typeSettings", label: t("objects.typeSettings", "Settings of {type}", { type: typeName! }) }] : []),
@@ -244,6 +269,20 @@ export function AppContextMenu({ agent }: { agent?: AgentProps } = {}) {
     setPlacement(menuPlacement(menu, { width: window.innerWidth, height: window.innerHeight },
       { width: rect?.width ?? 240, height: Math.max(rect?.height ?? 520, element ? element.scrollHeight + element.offsetHeight - element.clientHeight : 0) }, inset));
   }, [menu, grown, openId]);
+
+  // Ctrl and a click opens any note in the side panel, before the row or the link does its own.
+  useEffect(() => {
+    const click = (event: MouseEvent) => {
+      if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
+      const open = besideOf(event.target);
+      if (!open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      open();
+    };
+    window.addEventListener("click", click, true);
+    return () => window.removeEventListener("click", click, true);
+  }, []);
 
   useEffect(() => {
     const show = (event: MouseEvent) => {
@@ -333,7 +372,7 @@ export function AppContextMenu({ agent }: { agent?: AgentProps } = {}) {
   const label = t("common.contextMenu", "Context menu");
   if (menu.sheet) {
     const items = menu.groups.flat().flatMap((entry) => entry.items ? groupsOf(entry.items).flat() : [entry]);
-    return <SheetMenu title={menu.title ? noteLabel(menu.title) : undefined} label={label} onClose={close}
+    return <SheetMenu title={menu.title ? menuTitle(menu.title) : undefined} label={label} onClose={close}
       items={items.map((entry): SheetItem => ({ id: entry.id, label: entry.label, icon: entry.icon ?? ICONS[entry.id], checked: entry.checked, danger: entry.danger, onSelect: () => choose(entry.run) }))} />;
   }
   const place = placement ?? menuPlacement(menu, { width: window.innerWidth, height: window.innerHeight }, { width: 240, height: 520 });

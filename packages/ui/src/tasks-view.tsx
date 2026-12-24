@@ -3,6 +3,7 @@ import { Popover, boxOf } from "./base-popover";
 import { useDailySettings } from "./ai-daily";
 import { errorMessage, type NoteHost, type QuickTask, type TaskFields, type VaultTask } from "./host";
 import { t } from "./i18n";
+import { carryCard } from "./drag-picture.ts";
 import { Icon } from "./icons";
 import type { Box } from "./menu-anchor";
 import { useIsMobile } from "./mobile";
@@ -298,7 +299,7 @@ function Row({ task, store }: { task: VaultTask; store: TaskStore }) {
       <StatusButton task={task} canWrite={canWrite} onStatus={(status) => void actions.setStatus(task, status)} />
       <button type="button" className={closed ? "ttl done" : "ttl"} onClick={() => (canWrite ? store.edit(task) : store.open(task))}>{plainTitle(task)}</button>
       <span className="tchips"><TaskChips task={task} limit={phone ? 3 : 5} onChange={change} onWait={(other) => void actions.waitFor(task, other, store.tasks)} /></span>
-      <button type="button" className="tsrc" title={shownPath(task.path)} onClick={() => store.open(task)}>
+      <button type="button" className="tsrc" data-note-path={task.path} title={shownPath(task.path)} onClick={() => store.open(task)}>
         {task.object && <Icon name="objects" />}{task.object ? t("tasks.ownPage", "Own page") : noteName(task.path)}</button>
       {canWrite && <TaskMenuButton task={task} actions={actions} open />}
     </div>
@@ -313,7 +314,7 @@ function Card({ task, store, brief = false }: { task: VaultTask; store: TaskStor
   const [menu, setMenu] = useState<Box | null>(null);
   const closed = isDone(task) || isCancelled(task);
   return <div className="tcard" data-task={taskKey(task)} data-brief={brief || undefined} draggable={canWrite}
-    onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData(DRAGGED, taskKey(task)); }}
+    onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData(DRAGGED, taskKey(task)); carryCard(event); }}
     onContextMenu={(event) => { if (!canWrite || event.defaultPrevented) return; event.preventDefault(); setMenu(pointBox(event.clientX, event.clientY)); }}>
     <div className="tcard-head">
       <StatusButton task={task} canWrite={canWrite} onStatus={(status) => void actions.setStatus(task, status)} />

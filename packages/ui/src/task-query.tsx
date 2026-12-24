@@ -110,7 +110,7 @@ function Rows({ tasks, result, store, canWrite }: { tasks: VaultTask[]; result: 
     <span className="tchips"><TaskChips task={task} hidden={hidden} created onChange={canWrite ? (change) => void actions.update(task, change) : undefined}
       onWait={(other) => void actions.waitFor(task, other, store.tasks)} />
       {result.show?.includes("urgency") && <span className="tchip">{urgency(task, store.today).toFixed(1)}</span>}</span>
-    {!hidden.has("backlink") && !hidden.has("backlinks") && <button type="button" className="tsrc" title={shownPath(task.path)}
+    {!hidden.has("backlink") && !hidden.has("backlinks") && <button type="button" className="tsrc" data-note-path={task.path} title={shownPath(task.path)}
       onClick={() => store.open(task)}>{noteName(task.path)}</button>}
     {canWrite && !hidden.has("edit button") && <TaskMenuButton task={task} actions={actions} open />}
   </div></li>;

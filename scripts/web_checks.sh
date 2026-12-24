@@ -157,6 +157,7 @@ rest3() {
   # The Inbox, tasks and daily notes by the vault's own rules.
   node scripts/web_rules_probe.mjs
   node scripts/web_left_panel_probe.mjs
+  node scripts/web_panels_probe.mjs
   node scripts/web_graph_panel_probe.mjs "$@"
   node scripts/web_graph_look_probe.mjs
   node scripts/web_side_panel_probe.mjs "$@"

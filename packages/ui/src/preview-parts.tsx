@@ -368,7 +368,7 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
   return (
     <article className="embed-note" data-embed-note="" data-embed-path={path} data-embed-depth={depth}
       data-embed-heading={anchor.heading} data-embed-block={anchor.block}>
-      <header className="embed-head"><button type="button" className="embed-open" title={shownPath(path)} onClick={() => ctx.openPath(path)}>
+      <header className="embed-head"><button type="button" className="embed-open" data-note-path={path} title={shownPath(path)} onClick={() => ctx.openPath(path)}>
         <FileIcon path={path} /><span>{name}</span></button></header>
       {depthReached ? <p className="diagram-note">Embedding depth limit reached.</p>
         : note === null ? <p className="att-pending">Loading {path}…</p>
@@ -754,7 +754,7 @@ function NoteLink({ node, ctx }: { node: Extract<Inline, { t: "wikilink" }>; ctx
     return sole ? sole(draw) : draw(false);
   }
   const date = ctx.settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
-  return <button ref={button} type="button" className={date ? "wikilink date" : "wikilink"} title={shownLink(node.target) === node.target.split("/").pop() ? node.target : shownLink(node.target)} onClick={() => void ctx.follow(node.target)}
+  return <button ref={button} type="button" className={date ? "wikilink date" : "wikilink"} data-menu-link={node.target} title={shownLink(node.target) === node.target.split("/").pop() ? node.target : shownLink(node.target)} onClick={() => void ctx.follow(node.target)}
     {...(actions ? hold : {})}>
     <LinkIcon target={node.target} />{date ? relativeDate(date, new Date()) : node.label === node.target ? shownLink(node.target) : node.label}
   </button>;
