@@ -1256,8 +1256,15 @@ async function copyChecks(session, { none }) {
 
 const WRAPPER = "---\ntype: File\nfile: \"[[Files/manual.pdf]]\"\n---\n# Pump manual\n\nMy own words about it, kept as typed.\n";
 /** The list of a PDF's annotations in its File object, and links to them from any note, in an object notebook. */
-async function linkChecks(session, name) {
-  const { page, shot, check, phone } = session;
+async function linkChecks(session) {
+  const { page, check, phone } = session;
+  /** In both themes. */
+  const shot = async (what) => {
+    for (const colorScheme of phone ? ["light", "dark"] : ["dark", "light"]) {
+      await page.emulateMedia({ colorScheme });
+      await session.shot(`${what}-${colorScheme}`);
+    }
+  };
   const press = (locator) => phone ? locator.tap() : locator.click();
   const show = async (path) => {
     // The app's own way to a note, whatever panel is in sight.
@@ -1332,6 +1339,7 @@ async function linkChecks(session, name) {
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
     await show("Notes/Service.md");
+    await page.locator(".preview .wikilink").first().waitFor();
     await shot("link-in-note");
     for (const text of ["manual, page 3", "manual"]) {
       await press(page.locator(".preview").locator(".wikilink, a").filter({ hasText: text }).last());
@@ -1387,7 +1395,7 @@ if (wanted("copies")) {
 if (wanted("links")) {
   for (const phone of [false, true]) {
     const session = await start(phone ? "links-phone" : "links", { phone, dark: phone, objects: { "Files/manual.pdf": pdf(4), "Files/Pump manual.md": WRAPPER } });
-    await linkChecks(session, phone ? "links-phone" : "links");
+    await linkChecks(session);
     await session.context.close();
   }
 }
