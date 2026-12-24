@@ -479,7 +479,10 @@ mod tests {
         let until = |notes: usize| {
             let end = std::time::Instant::now() + Duration::from_secs(20);
             while model.status().read.is_none_or(|read| read.done != notes) {
-                assert!(std::time::Instant::now() < end, "{notes} notes were not read");
+                assert!(
+                    std::time::Instant::now() < end,
+                    "{notes} notes were not read"
+                );
                 std::thread::sleep(Duration::from_millis(10));
             }
         };

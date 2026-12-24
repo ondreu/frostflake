@@ -384,14 +384,10 @@ fn shown(score: f32, floor: f32) -> f64 {
 /// Eight sums side by side, which the compiler turns into vector code.
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut sums = [0.0_f32; 8];
-    let (left, right) = (a.chunks_exact(8), b.chunks_exact(8));
-    let rest: f32 = left
-        .remainder()
-        .iter()
-        .zip(right.remainder())
-        .map(|(a, b)| a * b)
-        .sum();
-    for (a, b) in left.zip(right) {
+    let (left, left_rest) = a.as_chunks::<8>();
+    let (right, right_rest) = b.as_chunks::<8>();
+    let rest: f32 = left_rest.iter().zip(right_rest).map(|(a, b)| a * b).sum();
+    for (a, b) in left.iter().zip(right) {
         for at in 0..8 {
             sums[at] += a[at] * b[at];
         }
