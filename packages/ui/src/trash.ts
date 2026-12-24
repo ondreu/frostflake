@@ -33,7 +33,9 @@ export function stripTrashPrefix(path: string): string | null {
   const slash = path.indexOf("/");
   if (slash < 0) return null;
   if (fold(path.slice(0, slash)) !== TRASH_FOLDER) return null;
-  return path.slice(slash + 1) || null;
+  const rest = path.slice(slash + 1);
+  // `.trash/../Note.md` names a file outside the trash.
+  return rest.split("/").some((part) => part === "" || part === "." || part === "..") ? null : rest;
 }
 
 export function isTrashPath(path: string): boolean {

@@ -13,13 +13,18 @@
 //! still `.trash` here: the OS trash is invisible to sync, and this
 //! module never uses it.
 
-use std::{fs, io, path::Path};
+use std::{
+    fs,
+    io::{self, Read},
+    path::Path,
+};
 
-use cap_std::ambient_authority;
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, OpenOptions};
 use pkm_core::{
     Revision,
     trash::{
-        TrashEntry, TrashMeta, is_trash_path, original_path_for, restore_target_for,
+        TrashEntry, TrashMeta, is_trash_path, original_path_for, restore_target_for, stays_inside,
         trash_meta_path, trash_path_for,
     },
 };
@@ -98,34 +103,12 @@ impl Vault {
         let _guard = crate::SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
-        let root = self.root_path.clone();
-        let from = root.join(trash_path);
-        let bytes = fs::read(&from)?;
+        let (from_dir, from_name) = self.open_parent(trash_path, false)?;
+        let bytes = read_in(&from_dir, &from_name)?;
         let taken_paths = self.vault_paths_snapshot();
         let target = restore_target_for(&original, &taken_paths);
         let taken = target != original;
-        let to = root.join(&target);
-        if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let (from_dir, from_name) = {
-            let parent = from.parent().ok_or(VaultError::InvalidTrashPath)?;
-            (
-                cap_std::fs::Dir::open_ambient_dir(parent, ambient_authority())?,
-                from.file_name()
-                    .ok_or(VaultError::InvalidTrashPath)?
-                    .to_owned(),
-            )
-        };
-        let (to_dir, to_name) = {
-            let parent = to.parent().ok_or(VaultError::InvalidTrashPath)?;
-            (
-                cap_std::fs::Dir::open_ambient_dir(parent, ambient_authority())?,
-                to.file_name()
-                    .ok_or(VaultError::InvalidTrashPath)?
-                    .to_owned(),
-            )
-        };
+        let (to_dir, to_name) = self.open_parent(&target, true)?;
         self.audited(
             crate::audit::PlannedWrite {
                 kind: "restore",
@@ -140,14 +123,19 @@ impl Vault {
                 reason: Some("restore from trash"),
             },
             || {
-                crate::rename::rename_no_replace(&from_dir, &from_name, &to_dir, &to_name)?;
+                crate::rename::rename_no_replace(
+                    &from_dir,
+                    from_name.as_ref(),
+                    &to_dir,
+                    to_name.as_ref(),
+                )?;
                 durable::sync_directory_after(&from_dir, "move_directories")?;
                 durable::sync_directory_after(&to_dir, "move_directories")?;
                 Ok(())
             },
             |_| None,
         )?;
-        remove_trash_meta(&root, trash_path);
+        self.remove_trash_meta(trash_path);
         Ok(RestoreReceipt {
             path: target,
             original_path: original,
@@ -169,19 +157,8 @@ impl Vault {
         let _guard = crate::SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
-        let root = self.root_path.clone();
-        let target = root.join(trash_path);
-        let bytes = fs::read(&target)?;
-        let (directory, name) = {
-            let parent = target.parent().ok_or(VaultError::InvalidTrashPath)?;
-            (
-                cap_std::fs::Dir::open_ambient_dir(parent, ambient_authority())?,
-                target
-                    .file_name()
-                    .ok_or(VaultError::InvalidTrashPath)?
-                    .to_owned(),
-            )
-        };
+        let (directory, name) = self.open_parent(trash_path, false)?;
+        let bytes = read_in(&directory, &name)?;
         self.audited(
             crate::audit::PlannedWrite {
                 kind: "delete_forever",
@@ -202,8 +179,38 @@ impl Vault {
             },
             |_| None,
         )?;
-        remove_trash_meta(&root, trash_path);
+        self.remove_trash_meta(trash_path);
         Ok(())
+    }
+
+    /// The folder a vault path is in, and its name there. No folder on the
+    /// way may be a link: a permanent delete or a restore through one would
+    /// reach a file outside the trash or the vault.
+    fn open_parent(&self, path: &str, create: bool) -> Result<(Dir, String), VaultError> {
+        if !stays_inside(path) {
+            return Err(VaultError::InvalidTrashPath);
+        }
+        let mut parts = path.split('/');
+        let name = parts.next_back().ok_or(VaultError::InvalidTrashPath)?;
+        let mut directory = self.root.try_clone()?;
+        for folder in parts {
+            directory = match directory.open_dir_nofollow(folder) {
+                Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
+                    directory.create_dir(folder)?;
+                    directory.open_dir_nofollow(folder)?
+                }
+                opened => opened?,
+            };
+        }
+        Ok((directory, name.to_owned()))
+    }
+
+    fn remove_trash_meta(&self, trash_path: &str) {
+        if let Some(meta_path) = trash_meta_path(trash_path)
+            && let Ok((directory, name)) = self.open_parent(&meta_path, false)
+        {
+            let _ = directory.remove_file(name);
+        }
     }
 
     /// The revision a trashed file must still be at for the caller to
@@ -212,7 +219,8 @@ impl Vault {
         if !is_trash_path(trash_path) {
             return Err(VaultError::InvalidTrashPath);
         }
-        let bytes = fs::read(self.root_path.join(trash_path))?;
+        let (directory, name) = self.open_parent(trash_path, false)?;
+        let bytes = read_in(&directory, &name)?;
         Ok(Revision::of(&bytes))
     }
 
@@ -220,7 +228,7 @@ impl Vault {
         if let Some(meta_path) = trash_meta_path(trash_path)
             && let Ok(Some(bytes)) = self.read_vault_file(&meta_path, 64 * 1024)
             && let Ok(meta) = serde_json::from_slice::<TrashMeta>(&bytes)
-            && !meta.original_path.is_empty()
+            && stays_inside(&meta.original_path)
             && !meta
                 .original_path
                 .split('/')
@@ -305,10 +313,18 @@ impl Vault {
     }
 }
 
-fn remove_trash_meta(root: &Path, trash_path: &str) {
-    if let Some(meta_path) = trash_meta_path(trash_path) {
-        let _ = fs::remove_file(root.join(meta_path));
+/// Reads a plain file; a link in its place is not followed.
+fn read_in(directory: &Dir, name: &str) -> Result<Vec<u8>, VaultError> {
+    let mut file = directory.open_with(
+        name,
+        OpenOptions::new().read(true).follow(FollowSymlinks::No),
+    )?;
+    if !file.metadata()?.is_file() {
+        return Err(VaultError::NotRegularFile);
     }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 fn collect_trash(root: &Path, dir: &Path, out: &mut Vec<TrashEntry>) -> Result<(), VaultError> {
