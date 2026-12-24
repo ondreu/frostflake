@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use pkm_vault_fs::{FolderScope, Vault};
+use pkm_vault_fs::Vault;
 
 fn write(root: &std::path::Path, notes: usize) {
     for index in 0..notes {
@@ -68,7 +68,7 @@ fn a_folder_out_of_reach_does_not_stop_a_client_that_may_not_see_it() {
     }
     let mut vault = Vault::open(root.path()).unwrap();
     vault
-        .set_scopes(Some(FolderScope::new(&["F0"]).unwrap()), None)
+        .set_scopes(Some(pkm_vault_fs::FolderScope::new(&["F0"]).unwrap()), None)
         .unwrap();
     let tasks = vault.index_tasks(None);
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
