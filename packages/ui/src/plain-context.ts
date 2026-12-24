@@ -3,6 +3,8 @@
 // shows the text without the Markdown, and the link's words still marked.
 // Pure, so `node --test` runs it.
 
+import { shownLink } from "./note-names.ts";
+
 export type PlainContext = { before: string; hit: string; after: string };
 
 /** What a line starts with: quote marks, a callout's name, a heading's or list item's mark, a checkbox. */
@@ -16,6 +18,12 @@ const MARKS = /^(?:\*{1,3}|_{1,3}|~~|==)/;
 const BLOCK_ID = /^[ \t]+\^[\w-]+[ \t]*(?=\n|$)/;
 /** An embed's words that are about its look: a size, or the way it is shown. */
 const LOOK = /^\s*(?:\d+(?:x\d+)?|card(?:\s*:\s*([\s\S]*))?)\s*$/;
+
+/** What a link without words of its own says: the note, then the headings in it. */
+function linkWords(target: string): string {
+  const [note, ...places] = target.replace(/#\^.*$/, "").split("#");
+  return [note && shownLink(note), ...places].filter(Boolean).join(" › ");
+}
 
 const isWord = (char: string | undefined) => char !== undefined && /[\p{L}\p{N}]/u.test(char);
 
@@ -44,7 +52,7 @@ export function plainContext(text: string, start: number, end: number): PlainCon
     if ((char === "[" || char === "!") && (found = WIKI.exec(rest))) {
       const look = found[1] && found[3] !== undefined ? LOOK.exec(found[3]) : null;
       const words = look ? look[1] : found[3];
-      put(words?.trim() || found[2].replace(/^.*\//, "").replace(/#\^.*$/, "").replace(/#/g, " › ").replace(/^ › /, ""), at, at + found[0].length);
+      put(words?.trim() || linkWords(found[2]), at, at + found[0].length);
       at += found[0].length;
       continue;
     }

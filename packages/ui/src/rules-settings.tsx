@@ -13,13 +13,14 @@ import { Row, SetCard, Toggle, useSettings } from "./settings";
 import { SCOPE } from "./settings-catalog.ts";
 import { GLOBAL_FILTER } from "./tasks-model.ts";
 import { useVaultRules } from "./use-rules.ts";
+import { titleOf } from "./note-names.ts";
 
 // Settings: what belongs to the Inbox, what is a daily note, which checkboxes
 // are tasks, and what finishing a capture does. A rule is a draft with its
 // result beside it until it is saved. The core decides what a rule finds.
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+const nameOf = (path: string) => titleOf(path) ?? path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 
 /** Asks again a moment after the last change; the answer to an older question is dropped. */
 function useAnswer<T>(ask: (() => Promise<T>) | null, key: string): { value: T | null; problem: string; asking: boolean } {

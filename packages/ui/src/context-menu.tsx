@@ -13,6 +13,8 @@ import { Icon, type IconName } from "./icons";
 import type { PopItem } from "./pop-menu";
 import { SheetMenu, type SheetItem } from "./phone-sheet";
 import { noteLabel } from "./search-view.ts";
+import { linkName } from "./link-name";
+import { shownLink } from "./note-names.ts";
 import { t } from "./i18n";
 
 // The app's one right-click menu. What is under the pointer decides what is in
@@ -130,6 +132,9 @@ function textGroups(target: Element): { groups: Entry[][]; selection: string | n
   if (words && chosen!.getRangeAt(0).intersectsNode(target)) return { groups: [of([{ id: "copy", label: t("common.copy", "Copy") }], command)], selection: null };
   return null;
 }
+
+/** What the phone's menu is about: a link to a capture says its title too, though it names the file. */
+const menuTitle = (named: string) => shownLink(named) === linkName(named) ? noteLabel(named) : shownLink(named);
 
 /** Everything that opens a note names it: a row by its path, a link by its target. */
 const NOTE_OPENER = "[data-open-path], [data-note-path], [data-wikilink]";
@@ -367,7 +372,7 @@ export function AppContextMenu({ agent }: { agent?: AgentProps } = {}) {
   const label = t("common.contextMenu", "Context menu");
   if (menu.sheet) {
     const items = menu.groups.flat().flatMap((entry) => entry.items ? groupsOf(entry.items).flat() : [entry]);
-    return <SheetMenu title={menu.title ? noteLabel(menu.title) : undefined} label={label} onClose={close}
+    return <SheetMenu title={menu.title ? menuTitle(menu.title) : undefined} label={label} onClose={close}
       items={items.map((entry): SheetItem => ({ id: entry.id, label: entry.label, icon: entry.icon ?? ICONS[entry.id], checked: entry.checked, danger: entry.danger, onSelect: () => choose(entry.run) }))} />;
   }
   const place = placement ?? menuPlacement(menu, { width: window.innerWidth, height: window.innerHeight }, { width: 240, height: 520 });

@@ -2,12 +2,11 @@
 // node --test covers it.
 
 import type { SearchCriteria, SearchHit, SearchPage } from "./host.ts";
+import { shownName } from "./note-names.ts";
 import { fold } from "./switch.ts";
 
-/** The name people know a file by: without its folder and its ending. */
-export function noteLabel(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1).replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|csv|base|canvas|excalidraw)$/i, "");
-}
+/** The name people know a file by. */
+export const noteLabel = shownName;
 export const folderOf = (path: string) => path.split("/").slice(0, -1).join("/");
 
 export type HitGroup = {

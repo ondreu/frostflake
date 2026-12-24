@@ -1,8 +1,11 @@
 import { t } from "./i18n";
+import { FileIcon } from "./file-icon";
 import { Icon } from "./icons";
+import { shownPath } from "./note-names.ts";
 import { PhoneSheet } from "./phone-sheet";
 import { openTabs } from "./phone-tabs-model.ts";
 import type { Tab, Workspace } from "./workspace-navigation";
+import { tabLabel } from "./workspace-tabs";
 
 /** The workspace's own tabs, for the phone. */
 export type PhoneTabs = {
@@ -31,11 +34,11 @@ export function TabsSheet({ tabs, current, onChoose, onCloseTab, onAdd, onClose 
   return <PhoneSheet title={t("phone.openNotesTitle", "Open notes")} className="tabs-sheet" onClose={onClose}>
     <ul>
       {open.map((tab) => <li key={tab.id}>
-        <button type="button" className="tab-choose" aria-current={tab.id === current || undefined} title={tab.path} onClick={() => onChoose(tab)}>
-          <Icon name={tab.icon} /><span>{tab.label}</span>
+        <button type="button" className="tab-choose" aria-current={tab.id === current || undefined} title={tab.path && shownPath(tab.path)} onClick={() => onChoose(tab)}>
+          <FileIcon path={tab.path} name={tab.icon} /><span>{tabLabel(tab)}</span>
           {tab.path?.includes("/") && <small>{tab.path.split("/").slice(0, -1).join("/")}</small>}
         </button>
-        <button type="button" className="icobtn" aria-label={t("workspace.closeTab", "Close {tab}", { tab: tab.label })} onClick={() => onCloseTab(tab)}><Icon name="x" /></button>
+        <button type="button" className="icobtn" aria-label={t("workspace.closeTab", "Close {tab}", { tab: tabLabel(tab) })} onClick={() => onCloseTab(tab)}><Icon name="x" /></button>
       </li>)}
     </ul>
     <button type="button" className="phone-find tab-add" onClick={onAdd}><Icon name="plus" />{t("phone.openAnother", "Open another note")}</button>

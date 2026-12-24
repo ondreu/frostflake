@@ -4,6 +4,7 @@
 
 import type { NoteHost } from "./host";
 import type { InboxCandidate } from "./inbox-model.ts";
+import { learnTitles } from "./note-names.ts";
 
 type Reader = Pick<NoteHost, "listPaths" | "readNote" | "properties" | "listInbox">;
 
@@ -45,5 +46,7 @@ export async function gatherInbox(host: Reader): Promise<InboxCandidate[]> {
     }
   };
   await Promise.all(Array.from({ length: Math.min(16, paths.length) }, () => worker()));
-  return candidates.filter((candidate): candidate is InboxCandidate => candidate !== null);
+  const found = candidates.filter((candidate): candidate is InboxCandidate => candidate !== null);
+  learnTitles(found);
+  return found;
 }

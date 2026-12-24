@@ -1042,6 +1042,17 @@ async fn process_inbox_note(
     result
 }
 
+/// The link edits that lead everything pointing at `from` to `to`; nothing is written.
+#[tauri::command]
+async fn plan_links(
+    session: tauri::State<'_, Session>,
+    from: String,
+    to: String,
+) -> Result<pkm_vault_fs::LinkPlan, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || vault.plan_move_links(&from, &to)).await
+}
+
 /// The vault's own rules for the Inbox and daily notes.
 #[tauri::command]
 async fn vault_rules(
@@ -2110,6 +2121,7 @@ async fn list_trash(session: tauri::State<'_, Session>) -> Result<Vec<TrashRow>,
         for entry in listed {
             let revision = vault.trash_revision(&entry.trash_path)?.to_string();
             out.push(TrashRow {
+                title: vault.trash_title(&entry.trash_path),
                 trash_path: entry.trash_path,
                 original_path: entry.original_path,
                 original_folder: entry.original_folder,
@@ -2132,6 +2144,7 @@ struct TrashRow {
     name: String,
     deleted_at_ms: i64,
     revision: String,
+    title: Option<String>,
 }
 
 /// Moves a trashed file back to its original path (numbered when taken).
@@ -5473,6 +5486,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         list_daily_notes,
         capture_note,
         process_inbox_note,
+        plan_links,
         vault_rules,
         save_vault_rules,
         preview_vault_rule,

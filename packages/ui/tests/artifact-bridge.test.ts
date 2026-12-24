@@ -182,7 +182,7 @@ test("Inbox capture uses a create-only note plus revision-checked Inbox metadata
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.deepEqual(result.data, {
-    captured: true, inboxFiled: true, token: (result.data as { token: string }).token, title: "Capture", undoAvailable: true,
+    captured: true, inboxFiled: true, token: (result.data as { token: string }).token, title: "Remember this", undoAvailable: true,
   });
   assert.equal(typeof undo, "function");
   await undo!();

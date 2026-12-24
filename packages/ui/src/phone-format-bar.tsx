@@ -7,6 +7,7 @@ import { Icon, iconFor, type IconName } from "./icons";
 import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
 import { PhoneTools, hideKeyboard, useFieldFocus, type PhoneTool } from "./phone-tools";
 import { SLASH_ITEMS } from "./slash-menu";
+import { shownName } from "./note-names.ts";
 
 export type PhoneBlockAction = "moveUp" | "moveDown" | "duplicate" | "delete";
 
@@ -159,7 +160,7 @@ function LinkSheet({ embed, suggest, onUrl, onPath, onClose }: {
   const wanted = text.trim();
   const url = !embed && /^([a-z][a-z0-9+.-]*:|\/\/|www\.)/i.test(wanted);
   const found = url ? [] : paths.filter((path) => (embed ? /\.(md|canvas|excalidraw|base|png|jpe?g|gif|webp|svg|pdf)$/i : /\.md$/i).test(path))
-    .filter((path) => path.toLowerCase().includes(wanted.toLowerCase())).slice(0, 8);
+    .filter((path) => `${path} ${shownName(path)}`.toLowerCase().includes(wanted.toLowerCase())).slice(0, 8);
   const title = embed ? t("format.embed", "Insert embed") : t("format.link", "Link");
   return <PhoneSheet title={title} onClose={onClose}>
     <form onSubmit={(event) => {
@@ -173,7 +174,7 @@ function LinkSheet({ embed, suggest, onUrl, onPath, onClose }: {
       <div className="sheet-menu">
         {url && <button type="submit"><Icon name="link" /><span>{t("format.linkTo", "Link to {address}", { address: wanted })}</span></button>}
         {found.map((path) => <button key={path} type="button" onClick={() => onPath(path)}>
-          <FileIcon path={path} /><span>{path.split("/").pop()?.replace(/\.md$/i, "")}</span><small>{path.split("/").slice(0, -1).join("/")}</small></button>)}
+          <FileIcon path={path} /><span>{shownName(path)}</span><small>{path.split("/").slice(0, -1).join("/")}</small></button>)}
         {!url && wanted && !found.length && <p className="instruction">{t("format.linkNone", "No note matches. Type a web address starting with https:// to link outside.")}</p>}
       </div>
     </form>

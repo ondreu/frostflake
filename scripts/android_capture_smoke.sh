@@ -37,7 +37,9 @@ focused() { "$ADB" shell dumpsys activity activities | grep -E "topResumedActivi
 entries() { app "ls files/captures 2>/dev/null" | grep -E '^[0-9a-f]{32}$' || true; }
 drafted() { app "sh -c 'cat files/captures/*/capture.json'" 2>/dev/null | grep -F "$1" >/dev/null; }
 inbox() { app "ls vaults/Test/Inbox 2>/dev/null"; }
-in_inbox() { inbox | grep -xF "$1" >/dev/null; }
+# A capture's file is named by its time: the note is found by its title.
+note_of() { app "sh -c 'grep -lx \"title: $1\" vaults/Test/Inbox/*.md'" 2>/dev/null; }
+in_inbox() { note_of "$1" | grep -E '/[0-9]{12}( [0-9]+)?\.md$' >/dev/null; }
 queue_empty() { [ -z "$(entries)" ]; }
 running() { "$ADB" shell pidof "$PACKAGE" >/dev/null; }
 not() { ! "$@"; }
@@ -88,8 +90,8 @@ fresh() { "$ADB" shell input keyevent KEYCODE_WAKEUP; "$ADB" shell wm dismiss-ke
 
 case_typed() { # the app has never been opened; Save puts the note in the Inbox
   fresh; start; type_text "Buy milk"; shot typed
-  tap "$PACKAGE:id/capture_save"; wait_for "the note" 40 in_inbox "Buy milk.md"
-  app "cat 'vaults/Test/Inbox/Buy milk.md'" | grep '^inbox: mobile$' >/dev/null || die "not an Inbox note"
+  tap "$PACKAGE:id/capture_save"; wait_for "the note" 40 in_inbox "Buy milk"
+  app "cat '$(note_of "Buy milk")'" | grep '^inbox: mobile$' >/dev/null || die "not an Inbox note"
   wait_for "an empty queue" 10 queue_empty
 }
 case_killed() { # killed in mid-sentence; the next capture brings it in
@@ -98,36 +100,36 @@ case_killed() { # killed in mid-sentence; the next capture brings it in
   drafted "Half a sent" || die "the draft is gone after the kill"
   "$ADB" shell input keyevent KEYCODE_HOME
   "$ADB" shell cmd jobscheduler run -f "$PACKAGE" 7201 >/dev/null 2>&1 || true
-  start; wait_for "the abandoned capture" 40 in_inbox "Half a sent.md"
+  start; wait_for "the abandoned capture" 40 in_inbox "Half a sent"
   "$ADB" shell input keyevent KEYCODE_BACK
 }
 case_left() { # closed with Back instead of Save, and swiped off the screen while typing
   fresh; start; type_text "Closed by back"
   "$ADB" shell input keyevent KEYCODE_BACK; sleep 2
   if focused CaptureActivity; then "$ADB" shell input keyevent KEYCODE_BACK; fi
-  wait_for "the note" 40 in_inbox "Closed by back.md"
+  wait_for "the note" 40 in_inbox "Closed by back"
   start; type_text "Swiped away"
   "$ADB" shell input keyevent KEYCODE_HOME; sleep 2
   "$ADB" shell am force-stop "$PACKAGE"
   drafted "Swiped away" || die "the draft is gone after the app was stopped"
-  start; wait_for "the swiped capture" 40 in_inbox "Swiped away.md"
+  start; wait_for "the swiped capture" 40 in_inbox "Swiped away"
   "$ADB" shell input keyevent KEYCODE_BACK
 }
 case_share() { # text from another app, then an image with bytes checked
   fresh
   start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://example.org/page' --es android.intent.extra.SUBJECT 'Example\ page'
-  shot share; tap "$PACKAGE:id/capture_save"; wait_for "the shared note" 40 in_inbox "Example page.md"
-  app "cat 'vaults/Test/Inbox/Example page.md'" | grep -x 'https://example.org/page' >/dev/null || die "the link is missing"
+  shot share; tap "$PACKAGE:id/capture_save"; wait_for "the shared note" 40 in_inbox "Example page"
+  app "cat '$(note_of "Example page")'" | grep -x 'https://example.org/page' >/dev/null || die "the link is missing"
 }
 case_offline() { # no network at all
   "$ADB" shell cmd connectivity airplane-mode enable; sleep 1
-  fresh; start; type_text "On a plane"; tap "$PACKAGE:id/capture_save"; wait_for "the note" 40 in_inbox "On a plane.md"
+  fresh; start; type_text "On a plane"; tap "$PACKAGE:id/capture_save"; wait_for "the note" 40 in_inbox "On a plane"
   "$ADB" shell cmd connectivity airplane-mode disable
 }
 case_nobook() { # no notebook yet: it waits, and lands when there is one
   fresh nobook; start; type_text "Too early"; shot nobook; tap "$PACKAGE:id/capture_save"
   wait_for "the waiting capture" 20 drafted '"ready":true'
-  notebook; start; wait_for "the note" 40 in_inbox "Too early.md"; "$ADB" shell input keyevent KEYCODE_BACK
+  notebook; start; wait_for "the note" 40 in_inbox "Too early"; "$ADB" shell input keyevent KEYCODE_BACK
 }
 photo_done() { tap "com.android.camera2:id/done_button"; }
 take_photo() {
@@ -143,8 +145,8 @@ case_photo() { # from the home screen shortcut's intent to a photo in the note
   fresh; start_photo
   take_photo
   type_text "Meter"; shot photo; tap "$PACKAGE:id/capture_save"
-  wait_for "the note" 40 in_inbox "Meter.md"; has_photo || die "the photo is not in the notebook"
-  app "cat vaults/Test/Inbox/Meter.md" | grep -E '^!\[\[.*Photo .*\.jpg\]\]$' >/dev/null || die "the note does not show the photo"
+  wait_for "the note" 40 in_inbox "Meter"; has_photo || die "the photo is not in the notebook"
+  app "cat '$(note_of "Meter")'" | grep -E '^!\[\[.*Photo .*\.jpg\]\]$' >/dev/null || die "the note does not show the photo"
 }
 start_photo() { "$ADB" shell am start -n "$PACKAGE/.CaptureActivity" -a "$PACKAGE.CAPTURE_PHOTO" >/dev/null; wait_for "the camera" 90 focused camera; sleep 5; }
 case_camerakill() { # Android kills the app while the camera is in front
@@ -184,7 +186,7 @@ case_full() { # the last write fails: the words stay on screen, nothing says sav
   wait_for "“Not saved”" 5 on_screen "Not saved"
   [ -z "$(inbox)" ] || die "half of the capture was saved: $(inbox)"
   locked 700; wait_for "the Save button" 10 tap "$PACKAGE:id/capture_save"
-  wait_for "the whole note" 40 in_inbox "Keep me too.md"
+  wait_for "the whole note" 40 in_inbox "Keep me too"
   [ "$(inbox | grep -c .)" = 1 ] || die "more than one note: $(inbox)"
 }
 case_fullkeep() { # a failed write while typing shows at once, and again after a look at another app
@@ -194,7 +196,7 @@ case_fullkeep() { # a failed write while typing shows at once, and again after a
   "$ADB" shell input keyevent KEYCODE_HOME; sleep 5
   "$ADB" shell am start -n "$PACKAGE/.CaptureActivity" >/dev/null
   wait_for "the words again" 20 on_screen "First then"; on_screen "Not saved" || die "the screen no longer says so"
-  locked 700; tap "$PACKAGE:id/capture_save"; wait_for "the whole note" 40 in_inbox "First then.md"
+  locked 700; tap "$PACKAGE:id/capture_save"; wait_for "the whole note" 40 in_inbox "First then"
 }
 case_recreated() { # shared, left, killed and saved by the job; then Android brings the screen back
   fresh; start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "Only\ once"
@@ -202,11 +204,11 @@ case_recreated() { # shared, left, killed and saved by the job; then Android bri
   "$ADB" shell input keyevent KEYCODE_HOME; sleep 6
   wait_for "the saved state" 30 state_saved; kill_app
   "$ADB" shell cmd jobscheduler run -f "$PACKAGE" 7201 >/dev/null
-  wait_for "the note" 60 in_inbox "Only once.md"; wait_for "an empty queue" 10 queue_empty
+  wait_for "the note" 60 in_inbox "Only once"; wait_for "an empty queue" 10 queue_empty
   kill_app
   # The same screen, with its saved state and its first intent, for a new capture.
   start; if on_screen "Only once"; then die "the saved capture is back on screen"; fi
-  type_text "Another"; tap "$PACKAGE:id/capture_save"; wait_for "the new note" 40 in_inbox "Another.md"
+  type_text "Another"; tap "$PACKAGE:id/capture_save"; wait_for "the new note" 40 in_inbox "Another"
   [ "$(inbox | grep -c .)" = 2 ] || die "the share was saved twice: $(inbox)"
 }
 # One finished capture with a text, a good file and one over the 64 MiB cap.
@@ -220,8 +222,8 @@ waiting_entry() {
 }
 case_refused() { # one file too large: the rest is saved, and the file waits for the user
   fresh; waiting_entry "Holiday" "" yes; start
-  wait_for "the note" 60 in_inbox "Holiday.md"
-  app "cat vaults/Test/Inbox/Holiday.md" | grep "film.mp4 is not in this notebook: it is over 64 MB" >/dev/null || die "the note does not name the file"
+  wait_for "the note" 60 in_inbox "Holiday"
+  app "cat '$(note_of "Holiday")'" | grep "film.mp4 is not in this notebook: it is over 64 MB" >/dev/null || die "the note does not name the file"
   wait_for "the row about the file" 20 on_screen "film.mp4 is only on this phone"; shot refused
   tap "$PACKAGE:id/capture_refused"; sleep 3; shot refused_dialog; tap "android:id/button1"; sleep 5
   [ -n "$(entries)" ] || die "a file still refused is gone"
@@ -239,7 +241,7 @@ case_away() { # its own notebook is away: it waits, although another could take 
   [ -n "$(entries)" ] || die "the capture went to another notebook: $(app "find vaults/Other -name '*.md'")"
   "$ADB" shell input keyevent KEYCODE_BACK; sleep 2; start # the keyboard is back at once
   "$ADB" shell input keyevent KEYCODE_BACK; "$ADB" shell input keyevent KEYCODE_BACK; sleep 2
-  app "mv vaults/Away vaults/Test"; start; wait_for "the note" 40 in_inbox "Mine.md"; "$ADB" shell input keyevent KEYCODE_BACK
+  app "mv vaults/Away vaults/Test"; start; wait_for "the note" 40 in_inbox "Mine"; "$ADB" shell input keyevent KEYCODE_BACK
 }
 
 # share_file NAME BYTES: another app hands over a file from the phone's media store.
@@ -255,9 +257,9 @@ share_file() {
 received() { [ -n "$(app "find files/captures -path '*/files/*' -name '*$1'" 2>/dev/null)" ]; }
 case_files() { # a reserved name and a file that really is empty
   fresh; share_file CON.txt 5; wait_for "the file" 60 received CON.txt; shot files
-  share_file nothing.txt 0; wait_for "the first note" 60 in_inbox "_CON.md"
+  share_file nothing.txt 0; wait_for "the first note" 60 in_inbox "CON"
   wait_for "the empty file" 60 received nothing.txt
-  wait_for "the Save button" 10 tap "$PACKAGE:id/capture_save"; wait_for "the second note" 60 in_inbox "nothing.md"
+  wait_for "the Save button" 10 tap "$PACKAGE:id/capture_save"; wait_for "the second note" 60 in_inbox "nothing"
   [ "$(app "find vaults/Test -name '_CON.txt' -size 5c -o -name 'nothing.txt' -size 0" | grep -c .)" = 2 ] || die "a file is missing"
   wait_for "an empty queue" 10 queue_empty
 }
@@ -279,14 +281,14 @@ case_fulldisk() { # the phone's storage really is full
   "$ADB" shell input text "%safter"; sleep 5; tap "$PACKAGE:id/capture_save"; sleep 8; shot fulldisk
   if ! on_screen "Not saved" || ! on_screen "Before after"; then free_disk; die "the words did not stay on screen, or nothing said why"; fi
   free_disk; sleep 2; tap "$PACKAGE:id/capture_save"
-  wait_for "the whole note" 60 in_inbox "Before after.md"; one_note || die "more than one note: $(inbox)"
+  wait_for "the whole note" 60 in_inbox "Before after"; one_note || die "more than one note: $(inbox)"
 }
 case_twoshares() { # the second arrives before the first is saved
   fresh; local n
   for n in One Two Three; do "$ADB" shell am start -n "$PACKAGE/.CaptureActivity" -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "$n\ share" >/dev/null; done
-  wait_for "the first note" 60 in_inbox "One share.md"; wait_for "the second note" 60 in_inbox "Two share.md"
+  wait_for "the first note" 60 in_inbox "One share"; wait_for "the second note" 60 in_inbox "Two share"
   wait_for "the third draft" 30 drafted "Three share"; wait_for "the Save button" 10 tap "$PACKAGE:id/capture_save"
-  wait_for "the third note" 60 in_inbox "Three share.md"; [ "$(inbox | grep -c .)" = 3 ] || die "not one note each: $(inbox)"
+  wait_for "the third note" 60 in_inbox "Three share"; [ "$(inbox | grep -c .)" = 3 ] || die "not one note each: $(inbox)"
 }
 one_note() { [ "$(inbox | grep -c .)" = 1 ]; }
 

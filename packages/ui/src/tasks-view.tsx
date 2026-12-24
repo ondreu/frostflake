@@ -20,6 +20,7 @@ import {
   priorityLabel, quadrantDrop, setVaultStatuses, taskKey, weekdayName,
   type ColumnKey, type FilterChip, type GroupBy, type QuadrantKey, type SortKey, type TaskFilters, type TaskGroup,
 } from "./tasks-model";
+import { shownPath } from "./note-names.ts";
 
 const TaskRule = lazy(() => import("./rules-settings").then((module) => ({ default: module.TaskRule })));
 
@@ -298,7 +299,7 @@ function Row({ task, store }: { task: VaultTask; store: TaskStore }) {
       <StatusButton task={task} canWrite={canWrite} onStatus={(status) => void actions.setStatus(task, status)} />
       <button type="button" className={closed ? "ttl done" : "ttl"} onClick={() => (canWrite ? store.edit(task) : store.open(task))}>{plainTitle(task)}</button>
       <span className="tchips"><TaskChips task={task} limit={phone ? 3 : 5} onChange={change} onWait={(other) => void actions.waitFor(task, other, store.tasks)} /></span>
-      <button type="button" className="tsrc" data-note-path={task.path} title={task.path} onClick={() => store.open(task)}>
+      <button type="button" className="tsrc" data-note-path={task.path} title={shownPath(task.path)} onClick={() => store.open(task)}>
         {task.object && <Icon name="objects" />}{task.object ? t("tasks.ownPage", "Own page") : noteName(task.path)}</button>
       {canWrite && <TaskMenuButton task={task} actions={actions} open />}
     </div>

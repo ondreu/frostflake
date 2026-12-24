@@ -163,7 +163,8 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await inbox.getByRole("textbox", { name: "Capture something" }).fill("Trade fair in Brno");
     await inbox.getByRole("button", { name: "Save to Inbox" }).click();
     await row("Trade fair in Brno").waitFor();
-    const fair = "Inbox/Trade fair in Brno.md";
+    const fair = await row("Trade fair in Brno").getAttribute("data-path");
+    assert.match(fair, /^Inbox\/\d{12}( \d+)?\.md$/, `${name}: a capture's file is named by its time`);
     ok(/tags:[^]*inbox/.test(await read(fair)) , `${name}: a new capture gets the marked condition: ${await read(fair)}`);
     await sideways("the Inbox");
     await shot("inbox");
@@ -324,7 +325,7 @@ async function run({ name, width, height, dark = false, objects = false }) {
     const thought = inbox.getByPlaceholder(/A thought/);
     await thought.fill("Kept without rules");
     await inbox.getByRole("button", { name: "Save to Inbox" }).click();
-    await until("the capture without rules", () => read("Inbox/Kept without rules.md"));
+    await until("the capture without rules", async () => Object.entries(await all()).some(([path, text]) => /^Inbox\/\d{12}( \d+)?\.md$/.test(path) && /^title: Kept without rules$/m.test(text)));
     same(await page.evaluate(async () => [...await window.pkmSpike.store.readBytes(".frostflake/rules.json")]), [0xff], `${name}: the rules file is as it was`);
     same(errors, [], `${name}: no errors`);
   } catch (error) { await shot("failed").catch(() => undefined); throw error; } finally { await context.close(); }

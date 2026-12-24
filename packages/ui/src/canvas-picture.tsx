@@ -4,12 +4,13 @@ import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import "./canvas-picture.css";
+import { titleOf } from "./note-names.ts";
 
 // A canvas as a picture: its cards with their words, its groups and its
 // connections. Drawn from the file alone, so a note that embeds a canvas
 // loads neither the editor nor what the cards hold.
 
-const nameOf = (path: string) => (path.split("/").pop() ?? path).replace(/\.(md|canvas)$/i, "");
+const nameOf = (path: string) => titleOf(path) ?? (path.split("/").pop() ?? path).replace(/\.(md|canvas)$/i, "");
 
 /** The words of a line of Markdown without its marks. */
 const plain = (line: string) => line.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")

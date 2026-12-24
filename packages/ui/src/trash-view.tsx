@@ -4,6 +4,7 @@ import { t } from "./i18n";
 import { Icon } from "./icons";
 import { dateTime } from "./date-format.ts";
 import { displayDeletedRow, mergeDeleted } from "./deleted-model";
+import { shownPath } from "./note-names.ts";
 
 // Vault-level Recently deleted: `.trash/` entries plus private snapshot
 // tombstones, including files removed outside the app. Internal bookkeeping
@@ -63,7 +64,7 @@ export function TrashView({ host, canWrite, refresh, onRestored, onStatus }: {
       onStatus?.(
         restored.taken
           ? t("trash.restoredTaken", "Restored as {path} (the original name was taken).", { path: restored.path })
-          : t("trash.restored", "Restored {path}.", { path: restored.path }),
+          : t("trash.restored", "Restored {path}.", { path: row.title ?? shownPath(restored.path) }),
       );
       onRestored?.(restored.path);
       void loadRows().catch(() => { /* The optimistic removal above still holds. */ });
@@ -81,7 +82,7 @@ export function TrashView({ host, canWrite, refresh, onRestored, onStatus }: {
     try {
       await host.deleteForever(row.id);
       setRows((all) => (all ?? []).filter((item) => item.id !== row.id));
-      onStatus?.(t("trash.deletedForever", "Deleted forever: {path}.", { path: row.path }));
+      onStatus?.(t("trash.deletedForever", "Deleted forever: {path}.", { path: shownPath(row.path) }));
     } catch (cause) {
       onStatus?.(errorMessage(cause));
     } finally {

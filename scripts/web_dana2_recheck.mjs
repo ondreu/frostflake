@@ -109,7 +109,7 @@ try {
       await captureCard.getByRole("button", { name: "Capture", exact: true }).click();
       await captureCard.getByText("Saved to Inbox.", { exact: true }).waitFor({ timeout: 15_000 });
       const paths = await page.evaluate(async () => await window.pkmSpike.host.listPaths());
-      const captured = paths.find((path) => /^Inbox\/Capture /.test(path));
+      const captured = paths.find((path) => /^Inbox\/(Capture |\d{12})/.test(path));
       assert.ok(captured, `Inbox must hold the note: ${JSON.stringify(paths)}`);
       const source = await page.evaluate(async (path) => (await window.pkmSpike.host.readNote(path)).source, captured);
       assert.match(source, /art project ideas for class/);

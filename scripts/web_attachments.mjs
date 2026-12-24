@@ -256,6 +256,8 @@ try {
   await page.locator(".file-page img.att-image").waitFor();
   await page.locator('.workspace-tab[data-active="true"] .workspace-tab-close').click();
   await page.locator(".file-page").waitFor({ state: "detached" });
+  // The pictures load again; until they have, the page shifts under the pointer.
+  await waitForImages(page, 6);
   await firstEmbed.hover();
   await page.locator(".media-resize").first().getByRole("button", { name: "View larger", exact: true }).click();
   await page.locator(".file-page img.att-image").waitFor();

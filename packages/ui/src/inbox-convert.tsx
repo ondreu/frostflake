@@ -4,16 +4,17 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Json, NoteHost, ObjectProperty, ObjectType, VaultRules } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
-import { appendCapture, captureRest, captureTags, convertCapture, fillNote, typedValue, type Undo } from "./inbox-finish.ts";
+import { appendCapture, captureRest, captureTags, convertCapture, createTitled, fillNote, typedValue, type Undo } from "./inbox-finish.ts";
 import type { InboxActions } from "./inbox-actions.ts";
 import { inboxOrder, objectFileTitle, wikilink, type InboxItem } from "./object-shell-model.ts";
-import { captureExcerpt, inboxTitle, type InboxNote } from "./inbox-model.ts";
+import { captureExcerpt, shownTitle, type InboxNote } from "./inbox-model.ts";
 import { objectErrorMessage } from "./objects-model.ts";
 import { InboxDays, InboxRow } from "./inbox-parts";
 import { usePhoneLayer } from "./phone-sheet";
 import { Toggle } from "./settings";
 import { TemplatePicker, useTemplates } from "./templates";
 import { withDrawingSaved } from "./drawing-model";
+import { shownName } from "./note-names.ts";
 
 // The windows over the Inbox: make a note (or, in an object notebook, an
 // object) of a capture, and add one to a note. Loaded when first needed.
@@ -81,11 +82,10 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
         const made = await convertCapture(host, note.path, capture.source, async () => {
           if (type) {
             const properties = Object.fromEntries(type.properties.flatMap(({ key, auto }) => (!auto && values[key]?.trim() ? [[key, values[key].trim()]] : [])));
-            const { path } = await host.createObject!({ type: type.name, title, properties });
-            return fillNote(host, path, { body, tags });
+            const { path, set } = await createTitled(note.path, title, (name) => host.createObject!({ type: type.name, title: name, properties }));
+            return fillNote(host, path, { body, set, tags });
           }
-          const { path } = await host.createNote!({ title, folder, templatePath: template || undefined });
-          const set: Record<string, Json> = {};
+          const { path, set } = await createTitled(note.path, title, (name) => host.createNote!({ title: name, folder, templatePath: template || undefined }));
           for (const { key, value } of extras) if (key.trim()) set[key.trim()] = typedValue(value);
           return fillNote(host, path, { body, set, tags });
         });
@@ -196,7 +196,7 @@ export function AppendWindow({ host, note, objects, actions, onClose }: {
     return () => { live = false; };
   }, [host, note.path]);
   const words = query.trim().toLowerCase();
-  const shown = (paths ?? []).filter((path) => !words || path.toLowerCase().includes(words)).slice(0, 50);
+  const shown = (paths ?? []).filter((path) => !words || `${path} ${shownName(path)}`.toLowerCase().includes(words)).slice(0, 50);
 
   async function pick(target: string) {
     if (busy) return;
@@ -246,7 +246,8 @@ export function ProcessedItems({ host, refresh, onOpen }: { host: NoteHost; refr
       await Promise.all(paths.map(async (path) => {
         try {
           const note = await host.readNote(path);
-          found.push({ path, properties: (await host.properties(note.source)).properties ?? [], preview: captureExcerpt(note.source, inboxTitle(path)) });
+          const properties = (await host.properties(note.source)).properties ?? [];
+          found.push({ path, properties, preview: captureExcerpt(note.source, shownTitle(path, properties)) });
         } catch { /* gone since it was listed */ }
       }));
       if (live) setItems(inboxOrder(found).processed);

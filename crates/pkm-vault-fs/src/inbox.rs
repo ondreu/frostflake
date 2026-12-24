@@ -27,6 +27,36 @@ pub struct ProcessedReceipt {
     pub trash_path: Option<String>,
 }
 
+/// The file name of a capture made at `now` (a resolved time): its local
+/// minute. A time in UTC (`…Z`) does not say what the clock on the wall was,
+/// so it is read in this system's zone; any other is in its own offset.
+pub fn capture_name(now: &str) -> Result<String, VaultError> {
+    capture_name_in(now, &jiff::tz::TimeZone::system())
+}
+
+fn capture_name_in(now: &str, zone: &jiff::tz::TimeZone) -> Result<String, VaultError> {
+    let invalid = |message: String| VaultError::NoteType {
+        item_id: "inbox".into(),
+        code: "invalid_now",
+        message,
+    };
+    let pieces = jiff::fmt::temporal::Pieces::parse(now)
+        .map_err(|error| invalid(format!("now must be RFC 3339 with an offset: {error}")))?;
+    let local = if matches!(
+        pieces.offset(),
+        Some(jiff::fmt::temporal::PiecesOffset::Zulu)
+    ) {
+        now.parse::<jiff::Timestamp>()
+            .map_err(|error| invalid(error.to_string()))?
+            .to_zoned_datetime(zone.clone())
+            .datetime()
+    } else {
+        pieces.date().to_datetime(pieces.time().unwrap_or_default())
+    };
+    pkm_inbox::capture_file_name(&local.to_string())
+        .ok_or_else(|| invalid("now has no year of four digits".into()))
+}
+
 impl Vault {
     /// Every note in the Inbox, grouped by source, newest first: the vault's
     /// own rule, or an unprocessed capture without one. Notes outside the
@@ -48,15 +78,16 @@ impl Vault {
             .map_err(VaultError::Capture)
     }
 
-    /// Creates one capture: `folder/title.md` (without a folder where the
-    /// vault's rule says, else `Inbox`; created when missing) with `title`,
+    /// Creates one capture: `folder/YYYYMMDDHHmm.md` (see [`capture_name`];
+    /// without a folder where the vault's rule says, else `Inbox`; created
+    /// when missing) with `title`,
     /// its source, `created`, and `tags` when given, what the rule asks for,
     /// then the body — planned by [`Vault::plan_capture`], the same bytes
     /// MCP `capture` writes, through the batch create path. A name collision takes the next
     /// free name (` 2`, ` 3`, …); nothing is ever overwritten. `writable`
     /// is the host's permission: without it the capture is refused with
     /// `read_only` and nothing is written. This is a fresh user action,
-    /// never a replay: a second capture of the same title lands beside
+    /// never a replay: a second capture in the same minute lands beside
     /// the first.
     pub fn capture_note(
         &self,
@@ -78,7 +109,7 @@ impl Vault {
                 tags,
             },
         )?;
-        let name = pkm_inbox::capture_file_name(title);
+        let name = capture_name(&now)?;
         let text = self.with_new_dates(plan.source, &now)?;
         self.create_numbered(
             &plan.folder,
@@ -167,7 +198,9 @@ impl Vault {
     /// `processed: true`). The named modes do one thing each: `flag` adds
     /// `processed: true`, `replace` sets `inbox: processed`, `move` moves it
     /// to `folder` (links rewritten, or nothing is written), `archive` moves
-    /// it and then flags it, `trash` moves it to the Trash. `writable`
+    /// it and then flags it, `trash` moves it to the Trash. A capture that
+    /// stays in the vault gets its title as its file name on the way, links
+    /// included (see [`Vault::finished_path`]). `writable`
     /// without it refuses with `read_only`.
     pub fn process_inbox_note(
         &self,
@@ -224,8 +257,8 @@ impl Vault {
         };
         plan(before.source())?;
         let mut path = path.to_owned();
-        if let Some(folder) = done.folder() {
-            let target = pkm_inbox::move_target(&path, &folder);
+        if done.to != DoneTo::Trash {
+            let target = self.finished_path(&path, before.source(), done.folder().as_deref())?;
             if target != path {
                 self.move_note_previewed(&path, expected_revision, &target)?;
                 path = target;
@@ -261,6 +294,39 @@ impl Vault {
             }
         }
         Ok(receipt)
+    }
+
+    /// Where a finished capture goes: `folder`, or where it is, under its
+    /// title when it still has the name it was captured with and the title
+    /// gives one. A name in use gets a number, as links are by name anywhere
+    /// in the vault.
+    fn finished_path(
+        &self,
+        path: &str,
+        source: &str,
+        folder: Option<&str>,
+    ) -> Result<String, VaultError> {
+        let title = pkm_rules::NoteFacts::new(path, source).text("title");
+        let name = pkm_inbox::title_file_name(&title).filter(|_| pkm_inbox::has_capture_name(path));
+        let kept = folder.map_or_else(
+            || path.to_owned(),
+            |folder| pkm_inbox::move_target(path, folder),
+        );
+        let Some(name) = name else {
+            return Ok(kept);
+        };
+        let place = kept.rsplit_once('/').map_or("", |(folder, _)| folder);
+        for number in 1..=999 {
+            let target = pkm_inbox::capture_path(place, &name, number);
+            let file = target.rsplit('/').next().unwrap_or(&target);
+            if self
+                .equivalent_path_except(file.as_ref(), Some(path))?
+                .is_none()
+            {
+                return Ok(target);
+            }
+        }
+        Err(VaultError::InvalidNotePath)
     }
 
     /// Moves a note to the Trash at its revision; the place it waits in.
@@ -411,5 +477,28 @@ impl Vault {
                 "the capture was not moved: {reason}"
             ))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_capture_is_named_by_the_clock_on_the_wall() {
+        let prague = jiff::tz::TimeZone::get("Europe/Prague").unwrap();
+        for (now, name) in [
+            ("2026-12-24T09:05:59+01:00", "202612240905"),
+            ("2026-12-24T09:05:59-08:00", "202612240905"),
+            ("2026-07-01T00:00:00+02:00[Europe/Prague]", "202607010000"),
+            // Only the moment is known: the zone says what the clock showed.
+            ("2026-12-31T23:30:00Z", "202701010030"),
+        ] {
+            assert_eq!(capture_name_in(now, &prague).unwrap(), name, "{now}");
+        }
+        assert_eq!(
+            capture_name_in("yesterday", &prague).unwrap_err().code(),
+            "invalid_now"
+        );
     }
 }

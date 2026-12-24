@@ -25,7 +25,7 @@ pub const DEFAULT_CAPTURE_FOLDER: &str = "Inbox";
 pub enum CaptureError {
     /// The `inbox` source is not one word of letters, digits, and `-`.
     InvalidSource(String),
-    /// The title has no characters a file name can use.
+    /// The title is empty.
     EmptyTitle,
     /// The capture has no body line to turn into a task.
     NoTaskLine,
@@ -50,9 +50,7 @@ impl std::fmt::Display for CaptureError {
                     "the capture source {source:?} is not one word of letters, digits, and `-`"
                 )
             }
-            Self::EmptyTitle => {
-                formatter.write_str("the title has no characters a file name can use")
-            }
+            Self::EmptyTitle => formatter.write_str("the title is empty"),
             Self::NoTaskLine => formatter.write_str("the capture has no line to turn into a task"),
         }
     }
@@ -160,16 +158,56 @@ pub fn plan_archive(path: &str, folder: &str) -> ArchivePlan {
     }
 }
 
-/// The file name a capture of `title` takes, made safe exactly as every
-/// surface makes it (`file_name_part`: refused characters become `-`,
-/// reserved device names gain `_`). Empty when the title has nothing a
-/// file name can use.
-pub fn capture_file_name(title: &str) -> String {
-    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    pkm_template::file_name_part(&title)
+/// The file name of a new capture, without `.md`: `YYYYMMDDHHmm` of the
+/// local time it was made at, as `created` spells it (`2026-12-24T09:05:00+01:00`
+/// is `202612240905`). Never made from the title, which is a property: a long
+/// one would be cut off wherever a file name shows. `None` when `created` does
+/// not start with a date and a time.
+pub fn capture_file_name(created: &str) -> Option<String> {
+    let bytes = created.as_bytes().get(..16)?;
+    let mut name = String::with_capacity(12);
+    for (at, byte) in bytes.iter().enumerate() {
+        match (at, byte) {
+            (4 | 7, b'-') | (10, b'T' | b't' | b' ') | (13, b':') => {}
+            (4 | 7 | 10 | 13, _) => return None,
+            (_, b'0'..=b'9') => name.push(char::from(*byte)),
+            _ => return None,
+        }
+    }
+    Some(name)
 }
 
-/// The vault path of a capture: `folder/title.md`, numbered ` 2`, ` 3`, …
+/// Whether the note still has the name [`capture_file_name`] and
+/// [`capture_path`] gave it: only such a note gets its title as its name when
+/// it is finished. Sync adds ` (2)` when two devices made the same name; that
+/// is still not a name somebody chose, and those are never changed.
+pub fn has_capture_name(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let stem = match stem
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+    {
+        Some((before, copy)) if digits(copy) => before,
+        _ => stem,
+    };
+    let (minute, number) = stem.split_once(' ').unwrap_or((stem, "2"));
+    extension.eq_ignore_ascii_case("md") && minute.len() == 12 && digits(minute) && digits(number)
+}
+
+/// The file name (without `.md`) a finished capture gets from its title, made
+/// safe exactly as every surface makes it (`file_name_part`: refused
+/// characters become `-`, reserved device names gain `_`). `None` when the
+/// title has nothing a file name can use; the note then keeps its name.
+pub fn title_file_name(title: &str) -> Option<String> {
+    let name = pkm_template::file_name_part(title);
+    name.chars().any(char::is_alphanumeric).then_some(name)
+}
+
+/// The vault path of a capture: `folder/name.md`, numbered ` 2`, ` 3`, …
 /// for the next free name when `number` is past the first. The folder is
 /// trimmed of surrounding slashes; an empty folder is the vault root.
 /// `number` 1 is the plain name.
@@ -185,6 +223,12 @@ pub fn capture_path(folder: &str, name: &str, number: usize) -> String {
     } else {
         format!("{folder}/{file}")
     }
+}
+
+/// The title as it was typed, on one line: only line breaks and blank edges,
+/// which nobody sees, are taken out.
+pub fn capture_title(title: &str) -> String {
+    title.trim().replace("\r\n", " ").replace(['\r', '\n'], " ")
 }
 
 /// The exact bytes of a capture note: frontmatter `title`, `inbox`,
@@ -203,11 +247,8 @@ pub fn render_capture(
     if !valid_source(source) {
         return Err(CaptureError::InvalidSource(source.to_owned()));
     }
-    // One line, as a note title is written: whitespace collapsed.
-    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    if capture_file_name(&title).is_empty()
-        || !capture_file_name(&title).chars().any(char::is_alphanumeric)
-    {
+    let title = capture_title(title);
+    if title.is_empty() {
         return Err(CaptureError::EmptyTitle);
     }
     let mut metadata = vec![

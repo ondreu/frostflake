@@ -101,11 +101,13 @@ test("R6-3 (behavioural): a permission denial still says nothing was saved", asy
 
 test("R6-2 (behavioural): two identical captures on the same day both create a note", async () => {
   const paths: string[] = [];
+  const titles: string[] = [];
   const host: Partial<NoteHost> = {
     capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
     captureNote: async ({ title }) => {
-      const path = `Inbox/${title}.md`;
-      if (paths.includes(path)) throw new Error(`${path} is already in this vault.`);
+      titles.push(title);
+      // Every host names the file by its time and numbers the next one.
+      const path = `Inbox/202612170905${paths.length ? ` ${paths.length + 1}` : ""}.md`;
       paths.push(path);
       return { path, revision: "r1" };
     },
@@ -121,7 +123,7 @@ test("R6-2 (behavioural): two identical captures on the same day both create a n
   assert.equal(first.ok, true, "first capture must succeed");
   assert.equal(second.ok, true, "a second identical capture must not clash with the first");
   assert.equal(paths.length, 2);
-  assert.notEqual(paths[0], paths[1], "the two notes need distinct paths");
+  assert.deepEqual(titles, ["Remember the bins", "Remember the bins"], "both keep the words as they were written");
 });
 
 test("R5-16 (behavioural): the Recovery words label is not the four-column word grid", () => {

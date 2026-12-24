@@ -163,7 +163,7 @@ export const read: AreaModule["read"] = async (call, { host, daily, report }: Ar
       const groups = await core(host.listInbox!());
       const notes = groups.flatMap((group) => group.notes);
       report?.({ kind: "read", label: "Looked in the Inbox", paths: notes.slice(0, 20).map((note) => note.path) });
-      return notes.length ? JSON.stringify(notes.slice(0, 100).map(({ path, source, created, preview }) => ({ path, source, created, preview }))) : "The Inbox is empty.";
+      return notes.length ? JSON.stringify(notes.slice(0, 100).map(({ path, title, source, created, preview }) => ({ path, title, source, created, preview }))) : "The Inbox is empty.";
     }
     case "list_templates": {
       const { templates } = await core(host.listTemplates!());

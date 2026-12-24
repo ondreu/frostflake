@@ -191,7 +191,7 @@ impl<'a> NoteFacts<'a> {
     }
 
     /// A property as text; "" when it is missing or not one plain value.
-    pub(crate) fn text(&self, key: &str) -> String {
+    pub fn text(&self, key: &str) -> String {
         self.fields.get(key).map(scalar).unwrap_or_default()
     }
 

@@ -6,6 +6,7 @@ import type { BaseResult, Json, ObjectProperty, ObjectType, SchemaChange, Schema
 import { columnId, columnProperty, dateLabel, isBlank, plainLink, type PropertyChoice, type ValueKind } from "./base-model.ts";
 import { t } from "./i18n.ts";
 import type { IconName } from "./icons";
+import { titleOf } from "./note-names.ts";
 
 export type PropertyLook = "text" | "choice" | "number" | "stars" | "date" | "checkbox" | "list" | "link";
 
@@ -158,7 +159,7 @@ export function shownPair(first: unknown, second: unknown): [string, string] {
 export function lostValues(type: ObjectType, plan: SchemaChangePlan): LostValue[] {
   const templates = new Set([type.template, ...(type.templates ?? [])]);
   return plan.files.filter((file) => !templates.has(file.path) && !isBlank(file.former_value as Json))
-    .map((file) => ({ path: file.path, name: objectName(file.path), value: shownValue(file.former_value) }))
+    .map((file) => ({ path: file.path, name: titleOf(file.path) ?? objectName(file.path), value: shownValue(file.former_value) }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -320,7 +321,7 @@ export function relationsOf(result: BaseResult, path: string, type: ObjectType, 
   for (const row of result.groups.flatMap((group) => group.rows)) {
     if (templates.has(row.path) || !/\.md$/i.test(row.path)) continue;
     const name = String(row.cells[at("type")] ?? "");
-    const mention = (note: Json): Mention => ({ path: row.path, name: objectName(row.path), type: name, note });
+    const mention = (note: Json): Mention => ({ path: row.path, name: titleOf(row.path) ?? objectName(row.path), type: name, note });
     let related = false;
     for (const relation of relations) {
       if (relation.type.name !== name || !pointsAt(row.cells[at(relation.property.key)], path)) continue;

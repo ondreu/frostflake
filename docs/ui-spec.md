@@ -367,6 +367,28 @@ capture could meet is refused.
 the marked condition with "any of these". If the rules cannot be read, the
 capture is kept the usual way; it is never lost.
 
+**Its name** (user, December 24). A capture is saved as `YYYYMMDDHHmm.md`, by
+the clock on the wall where it was made; a name that is taken anywhere in the
+vault gets ` 2`, ` 3` and so on, and no file is written over. The title goes
+into the `title` property as it was typed; only line breaks and blank edges
+are taken out. Android keeps at most 500 characters of it. One rule in
+`crates/pkm-inbox` serves every way in, and
+`crates/pkm-inbox/tests/names.json` holds the web's copy to it.
+
+- People see the title, not the number: Inbox, tabs, Recent, search, the
+  switcher, links and backlinks, the graph, Trash and the phone. The file name
+  stands in Explorer and in the rename field. The title at the top of the note
+  can be edited; that changes the property and not the file.
+- Finishing (the check, a move, Archive, a rule) gives the note its title as
+  its file name, and links follow. A taken name is numbered; a title that
+  gives no name (`???`) leaves the number. One Undo takes back the whole step.
+  A note somebody wrote in since then keeps that text.
+- After *Note…* or *Object…* the links lead to the new note. After *Task…*
+  and *Append to…* they lead nowhere, as before; the original is in Trash.
+- Captures from before this are not renamed, and only a note still named by its
+  time is renamed on finishing. The ` (2)` that sync adds when two devices made
+  the same name still counts as that.
+
 **The view** is the same in a folder notebook and in an object notebook: one
 box that is always there (Enter saves, Shift+Enter makes a new line, unsaved
 text stays), then the captures by day. Each row has a round check at its

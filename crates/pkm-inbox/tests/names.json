@@ -1,0 +1,53 @@
+{
+  "capture_file_name": [
+    ["2026-12-24T09:05:59+01:00", "202612240905"],
+    ["2026-01-02 03:04", "202601020304"],
+    ["2026-12-24", null],
+    ["24.12.2026 09:05", null],
+    ["", null],
+    ["2026-12-2é 09:05", null]
+  ],
+  "capture_path": [
+    ["Inbox", "202612240905", 1, "Inbox/202612240905.md"],
+    ["/In/", "202612240905", 2, "In/202612240905 2.md"],
+    ["", "202612240905", 3, "202612240905 3.md"]
+  ],
+  "has_capture_name": [
+    ["Inbox/202612240905.md", true],
+    ["202612240905 12.md", true],
+    ["Inbox/202612240905 (2).md", true],
+    ["Inbox/202612240905 2 (2).md", true],
+    ["Inbox/202612240905 (two).md", false],
+    ["Inbox/202612240905(2).md", false],
+    ["Inbox/202612240905 ().md", false],
+    ["Inbox/202612240905 .md", false],
+    ["Inbox/2026122409.md", false],
+    ["Inbox/202612240905 plan.md", false],
+    ["Inbox/202612240905.txt", false],
+    ["202612240905/Idea.md", false],
+    ["Inbox/٢٠٢٦١٢٢٤٠٩٠٥.md", false]
+  ],
+  "title_file_name": [
+    ["Buy bulbs", "Buy bulbs"],
+    ["a/b: \"c\"?  #x [y]", "a-b- -c-- x y"],
+    ["Kytka 🌱", "Kytka 🌱"],
+    ["!!!", null],
+    ["🎉🎉", null],
+    ["  ", null],
+    ["???", null],
+    ["..hidden. ", "hidden"],
+    ["CON", "_CON"],
+    ["com1.txt", "_com1.txt"],
+    ["word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word", "word word word word word word word word word word word word word word word word word word word word word word word word"],
+    ["žžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžž", "žžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžžž"],
+    ["ab", "a b"],
+    ["﻿x", "﻿x"],
+    ["tab\there", "tab here"],
+    ["½", "½"]
+  ],
+  "capture_title": [
+    ["  Buy  bulbs ", "Buy  bulbs"],
+    ["a\r\nb\nc", "a b c"],
+    ["What? A/B: \"yes\"", "What? A/B: \"yes\""]
+  ]
+}

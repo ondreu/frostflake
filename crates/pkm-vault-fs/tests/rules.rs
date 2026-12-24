@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 use pkm_daily::DailySettings;
 use pkm_rules::Change;
-use pkm_vault_fs::{AddTaskFields, Vault};
+use pkm_vault_fs::{AddTaskFields, BatchItem, BatchOperation, BatchRequest, Vault};
 use serde_json::json;
 
 const NOW: &str = "2026-12-23T10:00:00+01:00";
@@ -98,9 +98,12 @@ fn a_rule_is_previewed_saved_and_followed_and_changes_no_note() {
     assert_eq!(notes(root.path()), before);
 
     let (path, source) = capture(&vault, "New");
-    assert_eq!(path, "Inbox/New.md");
+    assert_eq!(path, "Inbox/202612231000.md");
     assert!(source.contains("status: new\n"), "{source}");
-    assert_eq!(listed(&vault), ["In/One.md", "Inbox/New.md", "Two.md"]);
+    assert_eq!(
+        listed(&vault),
+        ["In/One.md", "Inbox/202612231000.md", "Two.md"]
+    );
 }
 
 #[test]
@@ -108,7 +111,7 @@ fn unreadable_rules_stop_the_list_but_never_a_capture() {
     let (_root, _state, vault) = fixture(&[(".frostflake/rules.json", "{oops")]);
     assert_eq!(vault.list_inbox().unwrap_err().code(), "invalid_rules");
     let (path, source) = capture(&vault, "Kept");
-    assert_eq!(path, "Inbox/Kept.md");
+    assert_eq!(path, "Inbox/202612231000.md");
     assert!(source.contains("inbox: app\n"));
     // Saving a rule puts a readable file in its place.
     vault
@@ -116,7 +119,7 @@ fn unreadable_rules_stop_the_list_but_never_a_capture() {
             json!({"inbox": {"rule": {"conditions": [{"folder": "Inbox"}]}}}),
         ))
         .unwrap();
-    assert_eq!(listed(&vault), ["Inbox/Kept.md"]);
+    assert_eq!(listed(&vault), ["Inbox/202612231000.md"]);
 }
 
 #[test]
@@ -126,7 +129,7 @@ fn rules_that_are_no_text_cost_neither_a_capture_nor_a_day() {
         let (root, _state, vault) = fixture(&[(".frostflake/rules.json", "")]);
         fs::write(root.path().join(".frostflake/rules.json"), bytes).unwrap();
         assert_eq!(vault.list_inbox().unwrap_err().code(), "invalid_rules");
-        assert_eq!(capture(&vault, "Kept").0, "Inbox/Kept.md");
+        assert_eq!(capture(&vault, "Kept").0, "Inbox/202612231000.md");
         let settings = DailySettings::default();
         let today = vault.daily_note("2026-12-23", &settings, Some(NOW), true);
         assert!(today.unwrap().created);
@@ -148,13 +151,13 @@ fn a_rule_does_not_put_notes_among_the_vaults_templates() {
         vault.save_rules(rule).unwrap_err().code(),
         "templates_folder"
     );
-    assert_eq!(capture(&vault, "Buy bulbs").0, "Inbox/Buy bulbs.md");
+    assert_eq!(capture(&vault, "Buy bulbs").0, "Inbox/202612231000.md");
 }
 
 #[test]
 fn finishing_does_what_the_vault_says() {
     let done = |done: serde_json::Value| {
-        let (root, state, vault) = fixture(&[("Link.md", "[[Idea]]\n")]);
+        let (root, state, vault) = fixture(&[("Link.md", "[[202612231000]]\n")]);
         vault
             .save_rules(change(json!({"inbox": {"done": done}})))
             .unwrap();
@@ -171,7 +174,7 @@ fn finishing_does_what_the_vault_says() {
     };
     let (root, _state, _vault, receipt) = done(json!({"to": "trash"}));
     let trash = receipt.trash_path.unwrap();
-    assert!(!root.path().join("Inbox/Idea.md").exists());
+    assert!(!root.path().join("Inbox/202612231000.md").exists());
     assert!(root.path().join(trash).exists());
 
     let (_root, _state, vault, receipt) = done(
@@ -195,8 +198,8 @@ fn without_a_setting_finishing_flags_the_capture_as_it_did() {
     let receipt = vault
         .process_inbox_note(&path, &revision, "done", "", true)
         .unwrap();
-    assert_eq!(receipt.path, path);
-    let after = vault.read_note(&path).unwrap();
+    assert_eq!(receipt.path, "Inbox/Idea.md");
+    let after = vault.read_note(&receipt.path).unwrap();
     assert_eq!(
         after.source(),
         source.replacen("---\n\nBody", "processed: true\n---\n\nBody", 1)
@@ -367,14 +370,135 @@ fn finishing_can_be_taken_back_and_done_again() {
     let (path, _) = capture(&vault, "Idea");
     let revision = vault.read_note(&path).unwrap().revision().to_string();
     // The folder is made; it was refused with `folder_not_found` before.
-    for _ in 0..2 {
+    for turn in 0..2 {
         let moved = vault
             .process_inbox_note(&path, &revision, "move", "New/Deep", true)
             .unwrap();
         assert_eq!(moved.path, "New/Deep/Idea.md");
-        let back = vault
-            .process_inbox_note(&moved.path, &moved.revision, "move", "Inbox", true)
-            .unwrap();
-        assert_eq!((back.path, back.revision), (path.clone(), revision.clone()));
+        // Undo is the same move the other way round.
+        let undo = BatchRequest {
+            batch_id: format!("undo-{turn}"),
+            items: vec![BatchItem {
+                item_id: "undo".into(),
+                path: moved.path.clone(),
+                operation: BatchOperation::Move {
+                    expected_revision: moved.revision,
+                    new_path: path.clone(),
+                    link_updates: Vec::new(),
+                },
+            }],
+            reason: None,
+            now: None,
+            time_zone: None,
+        };
+        vault.apply_batch(undo).unwrap();
+        let back = vault.read_note(&path).unwrap();
+        assert_eq!(back.revision().to_string(), revision);
     }
+}
+
+fn finish(vault: &Vault, path: &str, mode: &str, folder: &str) -> String {
+    let revision = vault.read_note(path).unwrap().revision().to_string();
+    vault
+        .process_inbox_note(path, &revision, mode, folder, true)
+        .unwrap()
+        .path
+}
+
+#[test]
+fn two_captures_in_one_minute_are_two_files() {
+    let (root, _state, vault) = fixture(&[("Notes/202612231000.md", "Mine\n")]);
+    let first = capture(&vault, "One");
+    let second = capture(&vault, "Two");
+    // The name is in use in another folder, so `[[202612231000]]` stays one note.
+    assert_eq!(first.0, "Inbox/202612231000 2.md");
+    assert_eq!(second.0, "Inbox/202612231000 3.md");
+    assert!(first.1.contains("title: One\n") && second.1.contains("title: Two\n"));
+    assert_eq!(
+        notes(root.path())["Notes/202612231000.md"],
+        b"Mine\n".to_vec()
+    );
+}
+
+#[test]
+fn the_trash_says_what_a_capture_was_called() {
+    let (_root, _state, vault) = fixture(&[]);
+    vault
+        .save_rules(change(json!({"inbox": {"done": {"to": "trash"}}})))
+        .unwrap();
+    let (path, _) = capture(&vault, "What? A/B");
+    finish(&vault, &path, "done", "");
+    let entry = vault.list_trash().unwrap().remove(0);
+    assert_eq!(entry.original_path, path);
+    assert_eq!(
+        vault.trash_title(&entry.trash_path).as_deref(),
+        Some("What? A/B")
+    );
+}
+
+#[test]
+fn a_finished_capture_is_called_what_its_title_says() {
+    for (mode, folder, at) in [
+        ("done", "", "Inbox"),
+        ("flag", "", "Inbox"),
+        ("move", "Filed", "Filed"),
+        ("archive", "Filed", "Filed"),
+    ] {
+        let (root, _state, vault) = fixture(&[("Link.md", "See [[202612231000|it]].\r\n")]);
+        let (path, _) = capture(&vault, "What? A/B: \"yes\"");
+        let made = finish(&vault, &path, mode, folder);
+        assert_eq!(made, format!("{at}/What- A-B- -yes-.md"), "{mode}");
+        let files = notes(root.path());
+        assert!(!files.contains_key(&path), "{mode}");
+        let text = String::from_utf8(files[&made].clone()).unwrap();
+        assert!(
+            text.contains(r#"title: "What? A/B: \"yes\"""#),
+            "{mode}: {text}"
+        );
+        assert_eq!(
+            String::from_utf8(files["Link.md"].clone()).unwrap(),
+            "See [[What- A-B- -yes-|it]].\r\n",
+            "{mode}"
+        );
+    }
+}
+
+#[test]
+fn a_taken_title_is_numbered_on_finishing() {
+    let (root, _state, vault) = fixture(&[
+        ("Notes/idea.md", "Another\n"),
+        ("Filed/Idea 2.md", "And another\n"),
+    ]);
+    let (path, _) = capture(&vault, "Idea");
+    assert_eq!(finish(&vault, &path, "move", "Filed"), "Filed/Idea 3.md");
+    let files = notes(root.path());
+    assert_eq!(files["Notes/idea.md"], b"Another\n");
+    assert_eq!(files["Filed/Idea 2.md"], b"And another\n");
+}
+
+#[test]
+fn a_capture_keeps_a_name_nothing_better_is_known_for() {
+    // A title no file can be called, a name the user gave it, and a capture
+    // from before captures were named by their time.
+    let (_root, _state, vault) = fixture(&[
+        ("Inbox/Mine.md", "---\ntitle: Else\ninbox: app\n---\n"),
+        ("Inbox/202612231001.md", "---\ninbox: app\n---\nText\n"),
+    ]);
+    let (path, _) = capture(&vault, "???");
+    assert_eq!(finish(&vault, &path, "done", ""), path);
+    assert_eq!(finish(&vault, "Inbox/Mine.md", "done", ""), "Inbox/Mine.md");
+    assert_eq!(
+        finish(&vault, "Inbox/202612231001.md", "move", "Filed"),
+        "Filed/202612231001.md"
+    );
+}
+
+#[test]
+fn a_title_changed_in_the_inbox_names_the_file_only_when_it_is_finished() {
+    let (root, _state, vault) = fixture(&[]);
+    let (path, source) = capture(&vault, "Idea");
+    let file = root.path().join(&path);
+    fs::write(&file, source.replace("title: Idea", "title: Better idea")).unwrap();
+    assert_eq!(listed(&vault), [path.as_str()]);
+    assert_eq!(finish(&vault, &path, "done", ""), "Inbox/Better idea.md");
 }

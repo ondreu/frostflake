@@ -2,6 +2,7 @@
 // The union is read-only; restoring is a separate additive write.
 
 import type { DeletedEntry, TrashEntry } from "./host";
+import { titleOf } from "./note-names.ts";
 
 const fold = (path: string) => path.normalize("NFC").toLocaleLowerCase();
 
@@ -16,7 +17,7 @@ function internalPath(path: string): boolean {
 export function displayDeletedRow(row: DeletedEntry): { name: string; folder: string } {
   const parts = row.path.split("/");
   const file = parts.pop() ?? row.path;
-  const name = file.replace(/\.json$/i, "").replace(/\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");
+  const name = row.title ?? titleOf(row.path) ?? file.replace(/\.json$/i, "").replace(/\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");
   const folder = parts.join("/");
   return { name, folder: internalPath(row.path) || internalPath(folder) ? "" : folder };
 }
@@ -37,6 +38,7 @@ export function mergeDeleted(snapshots: DeletedEntry[], trash: TrashEntry[]): De
       time: new Date(entry.deletedAtMs).toISOString(),
       size: 0,
       source: "trash",
+      ...(entry.title ? { title: entry.title } : {}),
     });
   }
   return [...byPath.values()].sort(

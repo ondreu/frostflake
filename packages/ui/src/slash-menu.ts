@@ -1,6 +1,8 @@
 // The slash menu's model: items, their order, filtering, and the exact Markdown
-// each one inserts. Self-contained (no imports) so `node --experimental-strip-types`
+// each one inserts. No React here, so `node --experimental-strip-types`
 // runs the unit tests directly, like edit-map.ts.
+
+import { shownName } from "./note-names.ts";
 
 export type SlashGroup = "Text" | "Lists" | "Blocks" | "Dates" | "Templates" | "Agents";
 
@@ -128,7 +130,7 @@ export function itemDay(id: string, today: Date): string | null {
 /** Notes whose name or folder contains every word typed after `@`. */
 export function filterMentions(paths: readonly string[], query: string): string[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return paths.filter((path) => /\.md$/i.test(path) && words.every((word) => path.toLowerCase().includes(word))).slice(0, 30);
+  return paths.filter((path) => /\.md$/i.test(path) && words.every((word) => `${path} ${shownName(path)}`.toLowerCase().includes(word))).slice(0, 30);
 }
 
 /** What `@` offers: a new object first, with the typed name, then the notes. `@+` asks for the new object alone. */

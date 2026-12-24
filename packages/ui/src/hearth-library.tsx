@@ -12,6 +12,7 @@ import { HabitForm, NoteChooser, type CardSetup } from "./hearth-setup";
 import { usePhoneLayer } from "./phone-sheet";
 import type { NoteHost } from "./host";
 import "./hearth-library.css";
+import { shownName } from "./note-names.ts";
 
 const HearthCreate = lazy(() => import("./hearth-create"));
 
@@ -265,7 +266,7 @@ export function HearthLibrary({ open, onClose, host, canWrite, phone = false, re
     {setup.id === "habit"
       ? <HabitForm host={host} canWrite={canWrite} busy={pending} onBack={() => setSetup(null)} onDone={(value) => void addItem(setup, "template", undefined, value)} />
       : <NoteChooser host={host} recent={recent} onPick={(path) => void addItem(setup, "template", undefined,
-        { notePath: path, title: (path.split("/").pop() ?? path).replace(/\.md$/i, "") })} />}
+        { notePath: path, title: shownName(path) })} />}
   </dialog>;
   return <dialog ref={dialog} className="hearth-library" aria-modal="true" aria-label={t("hearth.library.title", "Add a card")}
     onCancel={(event) => { event.preventDefault(); onClose(); }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
