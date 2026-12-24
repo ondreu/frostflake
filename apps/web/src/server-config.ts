@@ -19,6 +19,8 @@ export type StoredSyncConfig = {
   device_id?: string;
   /** The pinned key-chain trust JSON, after setup/pairing. */
   trust?: string;
+  /** Older epochs' keys, sealed for this browser when it restored the vault. */
+  wraps?: string;
 };
 
 type PublicConfig = Pick<StoredSyncConfig, "server" | "vault_id" | "device">;
@@ -48,6 +50,9 @@ export async function saveSyncConfig(key: string, settings: StoredSyncConfig): P
   if (settings.trust) {
     await sealSecret(key, "trust", new TextEncoder().encode(settings.trust.trim()));
   }
+  if (settings.wraps) {
+    await sealSecret(key, "wraps", new TextEncoder().encode(settings.wraps));
+  }
   localStorage.setItem(publicKey(key), JSON.stringify(publicPart));
 }
 
@@ -68,12 +73,14 @@ export async function loadSyncConfig(key: string): Promise<StoredSyncConfig | nu
   const signing = await useSecret(key, "signing", (value) => new TextDecoder().decode(value));
   const deviceId = await useSecret(key, "deviceId", (value) => new TextDecoder().decode(value));
   const trust = await useSecret(key, "trust", (value) => new TextDecoder().decode(value));
+  const wraps = await useSecret(key, "wraps", (value) => new TextDecoder().decode(value));
   return {
     ...publicPart, token, key: contentKey,
     ...(wrapping === null ? {} : { wrapping }),
     ...(signing === null ? {} : { signing }),
     ...(deviceId === null ? {} : { device_id: deviceId }),
     ...(trust === null ? {} : { trust }),
+    ...(wraps === null ? {} : { wraps }),
   };
 }
 

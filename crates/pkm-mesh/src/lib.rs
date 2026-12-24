@@ -34,8 +34,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub mod disk;
+pub mod handshake;
 pub mod membership;
-pub mod pairing;
+pub mod passphrase;
 pub mod session;
 pub mod store;
 
@@ -43,6 +44,7 @@ pub use membership::{
     Argon2Params, Change, DeviceKey, InvalidKit, Member, MemberKey, Op, OpId, RecoveryKit, RootKey,
     Roster, RosterError, Signer,
 };
+pub use passphrase::{MIN_PASSPHRASE, PassphraseKey, TooShort, check_passphrase};
 
 use pkm_core::paths::path_key;
 use sha2::{Digest, Sha256};
@@ -2743,10 +2745,6 @@ impl Device {
             self.remove_with(key.as_ref(), *device);
         }
         Ok(())
-    }
-
-    fn check_member(&self) -> Result<(), MembershipError> {
-        self.check_membership_action()
     }
 
     fn check_membership_action(&self) -> Result<(), MembershipError> {

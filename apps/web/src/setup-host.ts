@@ -1,5 +1,5 @@
 import type {
-  KitRestore, KitView, PairingStatus, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
+  KitRestore, KitView, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
 } from "../../../packages/ui/src/sync-setup.tsx";
 import { loadSyncPublicConfig, saveSyncPublicConfig } from "./server-config.ts";
 
@@ -59,11 +59,9 @@ export function webSetupHost(stateKey: string, onStarted: () => void): SyncSetup
     newKit: unsupported,
     createGroup: unsupported,
     addDevice: unsupported,
-    pairing: async (): Promise<PairingStatus | null> => null,
+    pairing: async () => null,
     answerPairing: unsupported,
     cancelPairing: unsupported,
-    findDevices: async () => [],
-    join: unsupported,
     removeDevices: unsupported,
     async serverNeedsKit() {
       return worker.call<boolean>({ op: "kitNeeds", stateKey });
@@ -91,12 +89,9 @@ export function webSetupHost(stateKey: string, onStarted: () => void): SyncSetup
       await worker.call({ op: "kitDiscard" });
     },
     async serverSetup(address: string, setupCode: string, name: string, answers: string[] | null, restore?: KitRestore) {
-      if (restore) {
-        await worker.call({ op: "kitRestore", words: restore.words, passphrase: restore.passphrase ?? "" });
-      }
-      const result = await worker.call<{ server: string; vault_id: string; device: string }>({
-        op: "claim", stateKey, server: address, code: setupCode, name, answers,
-      });
+      const result = await worker.call<{ server: string; vault_id: string; device: string }>(restore
+        ? { op: "restore", stateKey, server: address, name, words: restore.words, passphrase: restore.passphrase ?? "" }
+        : { op: "claim", stateKey, server: address, code: setupCode, name, answers });
       kit = null;
       await save(result.server, result.vault_id, result.device);
       onStarted();

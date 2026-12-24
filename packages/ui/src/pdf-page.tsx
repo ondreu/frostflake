@@ -3,11 +3,14 @@ import { AnnotationMode, getDocument, GlobalWorkerOptions, PermissionFlag, TextL
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import { canRedo, canUndo, lastIndex, quoteMarkdown, redo, shown, stepTo, undo, type Steps } from "./annotate-model";
 import { fileChanged, fileVersion, useFileVersion } from "./attachment-changes";
+import { annotationsOf, findAnnotation, placeText, type PdfAnnotation } from "./pdf-annotations";
+import { copyAnnotationLink, kindName } from "./pdf-annotation-list";
 import { canAnnotate, type FileTools } from "./file-opening";
 import { Colours, FileFrame, useAnchor, useFileMenu, useStrokes, useZoom, Widths, type Colour, type FilePageProps, type Notice, type Tool } from "./file-page";
 import { Held, useHeld } from "./held";
 import { errorMessage, type NoteHost } from "./host";
 import { t } from "./i18n";
+import { isNotKept } from "./kept-versions";
 import type { PopItem } from "./pop-menu";
 import { placeBeside, type OpenFile, type Work } from "./open-files";
 import { bubble, countOf, curves, HIGHLIGHT_OPACITY, isSigned, linesOf, NO_MARKS, notesFromShapes, onlyAdded, storageOf, textOf, type Box, type PdfMark, type PdfMarks, type Piece, type Quad } from "./pdf-marks";
@@ -27,7 +30,10 @@ const MOST_PIXELS = 12_000_000;
 
 type Sheet = { viewport: PageViewport };
 /** A mark that is in the file already. */
-type Saved = { id: string; popup?: string; page: number; kind: string; text: string; boxes: Box[]; bare: boolean };
+type Saved = PdfAnnotation & { boxes: Box[] };
+const savedOf = (viewport: PageViewport, one: PdfAnnotation): Saved => ({ ...one, boxes: one.places.map((place) => boxOf(viewport, place)) });
+/** The kinds that can be picked on the page and taken out; a shape around a whole paragraph would catch every tap in it. */
+const PICKED = /^(Highlight|Underline|StrikeOut|Squiggly|Text|Ink|FreeText)$/;
 type Opened = { task: PDFDocumentLoadingTask; document: PDFDocumentProxy; bytes: Uint8Array<ArrayBuffer>; revision: string | null; sheets: Sheet[]; signed: boolean; /** Its author allows no notes in it. */ forbidden: boolean };
 
 async function openBytes(bytes: Uint8Array<ArrayBuffer>, revision: string | null): Promise<Opened> {
@@ -182,11 +188,7 @@ const Page = memo(function Page({ document, number, viewport, fit, zoom, scrolle
       if (!live) return;
       container.replaceChildren(...Array.from(made.childNodes));
       container.dataset.ready = "";
-      const saved = (found as Record<string, any>[]).filter(({ subtype, id }) => id && /^(Highlight|Underline|StrikeOut|Squiggly|Text|Ink|FreeText)$/.test(subtype)).map((one): Saved => {
-        const quads = one.quadPoints as ArrayLike<number> | null;
-        return { id: one.id, popup: one.popupRef ?? undefined, page: number, kind: one.subtype, text: one.contentsObj?.str ?? "", bare: one.subtype === "Text" && !one.hasAppearance,
-          boxes: quads?.length ? Array.from({ length: quads.length / 8 }, (_, index) => boxOf(viewport, Array.from(quads).slice(index * 8, index * 8 + 8))) : [boxOf(viewport, one.rect)] };
-      });
+      const saved = annotationsOf(found, number).filter(({ kind }) => PICKED.test(kind)).map((one) => savedOf(viewport, one));
       onSaved(number, saved);
       setBare(saved.filter((one) => one.bare));
     }).catch(() => undefined);
@@ -330,6 +332,8 @@ type PdfState = {
   notice: Notice | null;
 };
 
+const copySaved = (name: string) => t("annotate.copiedHistory", "Saved as a copy, {name}. The original could not be stored in the version history here, so it was not written over.", { name });
+
 /** The open document and the marks on it, which go on when the page is not shown. */
 let works = 0;
 class PdfWork implements Work {
@@ -377,7 +381,8 @@ class PdfWork implements Work {
     const marks = shown(steps);
     const storage = opened.document.annotationStorage;
     // A file that is gone is not written again under its name: that may be somebody's wish.
-    const copy = asNew || file.state.gone;
+    let copy = asNew || file.state.gone;
+    let notKept = false;
     file.set({ busy: true });
     this.held.set({ notice: null });
     const keys: string[] = [];
@@ -396,17 +401,25 @@ class PdfWork implements Work {
       let target = path;
       try {
         if (next.sheets.length !== opened.sheets.length || await marksIn(next, marks) !== await marksIn(opened, marks) + countOf(marks) - marks.removed.length) throw wrong();
+        if (!copy) {
+          try { next.revision = await this.writeOver(path, bytes); } catch (error) {
+            if (!isNotKept(error)) throw error;
+            copy = notKept = true;
+          }
+        }
         if (copy) {
           const name = nameOf(path).replace(/(\.pdf)?$/i, " (marked).pdf");
           target = (await host.importAttachment!({ bytes, ...await placeBeside(host, path, name) })).path;
           next.revision = (await host.readAttachment!(target)).revision;
-        } else next.revision = await host.replaceAttachment!({ path, bytes, expectedRevision: opened.revision! });
+        }
       } catch (error) { void next.task.destroy(); throw error; }
       fileChanged(target);
       file.stamp = null;
       this.version = fileVersion(target);
       this.saved.clear();
-      this.held.set({ opened: next, steps: { states: [NO_MARKS], at: 0 }, notice: { text: copy ? t("annotate.savedAs", "Saved as {name}.", { name: nameOf(target) }) : t("annotate.savedPdf", "Saved in {name}. Other programs show these marks too.", { name: nameOf(target) }) } });
+      const text = notKept ? copySaved(nameOf(target)) : copy ? t("annotate.savedAs", "Saved as {name}.", { name: nameOf(target) }) : t("annotate.savedPdf", "Saved in {name}. Other programs show these marks too.", { name: nameOf(target) });
+      this.held.set({ opened: next, steps: { states: [NO_MARKS], at: 0 }, notice: { text } });
+      if (notKept && !follow) this.tools.say(text);
       // The document before is let go once its pages are off the screen.
       window.setTimeout(() => void opened.task.destroy(), 1000);
       if (target !== path) { file.set({ gone: false }); if (follow) this.tools.goOn(file, target); }
@@ -421,6 +434,20 @@ class PdfWork implements Work {
     } finally {
       for (const key of keys) storage.remove(key);
       file.set({ busy: false });
+    }
+  }
+
+  /** Writes the marked PDF into the file itself. Refused with `original_not_kept` where what it replaces cannot be stored first. */
+  private async writeOver(path: string, bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+    const { host } = this.tools;
+    const { opened } = this.held.now;
+    const request = { path, bytes, expectedRevision: opened.revision! };
+    try { return await host.replaceAttachment!(request); } catch (error) {
+      // A copy made earlier for that reason goes on being written: its original lies beside it, whole.
+      const stem = isNotKept(error) && /^(.*) \(marked\)(?: \d+)?\.pdf$/i.exec(path);
+      const original = stem && await host.readAttachment!(`${stem[1]}.pdf`).catch(() => null);
+      if (!original || !onlyAdded(original.bytes, opened.bytes)) throw error;
+      return host.replaceAttachment!({ ...request, ownCopy: true });
     }
   }
 
@@ -454,7 +481,7 @@ export default function PdfPage({ file, canWrite, tools }: FilePageProps) {
   }, [file, file.work, tools, work, stale, path, version]);
   const { items, notice } = useFileMenu(file, tools);
   if (work) return <PdfRoll key={work.id} file={file} work={work} tools={tools} canWrite={canWrite} items={items} said={notice} />;
-  return <FileFrame file={file} tools={tools} title={nameOf(path)} annotating={false} onAnnotate={null} savable={false} busy={false} history={{ undo: null, redo: null }} zoom={null}
+  return <FileFrame file={file} tools={tools} canWrite={canWrite} title={nameOf(path)} annotating={false} onAnnotate={null} savable={false} busy={false} history={{ undo: null, redo: null }} zoom={null}
     onSave={() => {}} toolList={[]} tool="" onTool={() => {}} choices={null} notices={[...(unread ? [{ alert: true, text: unread }] : []), ...(notice ? [notice] : [])]} menu={items}>
     {!unread && <p className="file-loading" role="status">{t("attachments.pdfLoading", "Loading PDF…")}</p>}
   </FileFrame>;
@@ -505,8 +532,31 @@ function PdfRoll({ file, work, tools, canWrite, items, said }: { file: OpenFile;
   useEffect(() => {
     if (!ready || !box || !go) return;
     goTo(Math.min(go.page, sheets.length));
-    file.set({ go: null });
-  }, [ready, box, goTo, go, file, sheets.length]);
+    const { annotation } = go;
+    if (!annotation) { file.set({ go: null }); return; }
+    let live = true;
+    void findAnnotation(pdf, { page: go.page, annotation }).then((one) => {
+      if (!live) return;
+      file.set({ go: null });
+      if (!one || latest().removed.some(({ id }) => id === one.id)) {
+        held.set({ card: null, notice: { alert: true, text: t("annotate.linkGone", "This annotation is no longer in {name}. Page {page} is shown instead.", { name: nameOf(file.state.path), page: Math.min(go.page, sheets.length) }) } });
+        return;
+      }
+      const saved = savedOf(sheets[one.page - 1].viewport, one);
+      const surface = scroller.current;
+      const sheet = sheetAt(one.page)?.getBoundingClientRect();
+      if (surface && sheet) {
+        const room = surface.getBoundingClientRect();
+        // Below the card, which covers the top of the page.
+        surface.scrollTop += sheet.top + saved.boxes[0].top * scale() - room.top - room.height * .45;
+        surface.scrollLeft += sheet.left + (saved.boxes[0].left + saved.boxes[0].right) / 2 * scale() - room.left - room.width / 2;
+      }
+      held.set({ notice: null });
+      work.show(() => ({ kind: "saved", saved, text: saved.comment }));
+    });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, box, goTo, go, file, sheets.length, pdf]);
   const seen = useRef(0);
   const onScroll = () => {
     remember();
@@ -566,14 +616,20 @@ function PdfRoll({ file, work, tools, canWrite, items, said }: { file: OpenFile;
     if (marks.length) add(...marks);
     document.getSelection()?.removeAllRanges();
   };
-  async function copyQuote(text: string, number: number) {
+  async function copyQuote(text: string, number: number, saved?: Saved) {
     finishCard();
     try {
       if (!text) throw new Error(t("annotate.noWords", "No words were found there to quote."));
-      await navigator.clipboard.writeText(quoteMarkdown(text, path, number));
+      await navigator.clipboard.writeText(quoteMarkdown(text, path, number, saved && placeText(saved)));
       document.getSelection()?.removeAllRanges();
       setNotice({ text: t("annotate.quoteCopied", "Copied as a quote with a link to page {page}. Paste it into a note.", { page: number }) });
     } catch (error) { setNotice({ alert: true, text: errorMessage(error) }); }
+  }
+  async function copyLink(saved: Saved) {
+    try {
+      await copyAnnotationLink(path, saved);
+      setNotice({ text: t("annotate.linkCopied", "Link copied. Paste it into any note.") });
+    } catch { setNotice({ alert: true, text: t("annotate.linkFailed", "The link could not be copied.") }); }
   }
 
   /** The mark at a place: one just made first, then one in the file. */
@@ -587,7 +643,7 @@ function PdfRoll({ file, work, tools, canWrite, items, said }: { file: OpenFile;
     if (index >= 0) return { kind: "mark", index, text: marks[index].kind === "note" ? (marks[index] as { text: string }).text : "" };
     const list = work.saved.get(number) ?? [];
     const old = list[lastIndex(list, (one) => !removed.some(({ id }) => id === one.id) && one.boxes.some((part) => holds(part, x, y, one.kind === "Highlight" ? reach / 4 : reach)))];
-    return old ? { kind: "saved", saved: old, text: old.text } : null;
+    return old ? { kind: "saved", saved: old, text: old.comment } : null;
   }
   const inSheet = (sheet: HTMLElement, event: { clientX: number; clientY: number }): [number, number] => {
     const rect = sheet.getBoundingClientRect();
@@ -732,13 +788,13 @@ function PdfRoll({ file, work, tools, canWrite, items, said }: { file: OpenFile;
   // Asked for from a note.
   useEffect(() => { if (annotating && (opened.forbidden || !markable)) annotate(!markable ? false : true); });
   const step = (by: 1 | -1) => goTo(Math.max(1, Math.min(sheets.length, page + by)));
-  return <FileFrame file={file} tools={tools} title={nameOf(path)} annotating={annotating} onAnnotate={markable ? annotate : null} savable={unsaved} busy={busy} history={history} zoom={{ value: zoom.value, step: zoom.step }}
+  return <FileFrame file={file} tools={tools} canWrite={canWrite} title={nameOf(path)} annotating={annotating} onAnnotate={markable ? annotate : null} savable={unsaved} busy={busy} history={history} zoom={{ value: zoom.value, step: zoom.step }}
     onSave={() => void work.save(true)} toolList={TOOLS()} tool={tool} onTool={(next) => { finishCard(); document.getSelection()?.removeAllRanges(); held.set({ tool: next, notice: null }); }} choices={choices} notices={notices}
     menu={items} onStep={sheets.length > 1 ? step : undefined}
     detail={sheets.length > 1 ? <PageField page={page} total={sheets.length} onGo={goTo} /> : undefined}>
     <div ref={scroller} className="annotate-stage" onScroll={onScroll} onClick={onClick} data-tool={tool}>
       <div ref={content} className="annotate-pages" data-tool={tool}>
-        {box && ready && sheets.map(({ viewport }, index) => <PageSlot key={index} live={liveOn?.page === index + 1 ? liveOn : null} shape={liveShape} viewport={viewport}>
+        {box && ready && sheets.map(({ viewport }, index) => <PageSlot key={index} lit={card?.kind === "saved" && card.saved.page === index + 1 ? card.saved.boxes : null} live={liveOn?.page === index + 1 ? liveOn : null} shape={liveShape} viewport={viewport}>
           <Page document={pdf} number={index + 1} viewport={viewport} fit={fit} zoom={zoom.value} scroller={box}
             marks={marksOf.get(index + 1) ?? none} removed={now.removed.filter((one) => one.page === index + 1).map(({ id }) => `${id} `).join("")} onSaved={onSaved} />
         </PageSlot>)}
@@ -751,8 +807,8 @@ function PdfRoll({ file, work, tools, canWrite, items, said }: { file: OpenFile;
         if (card.kind === "mark") { const mark = now.marks[card.index]; void copyQuote(mark.kind === "ink" ? "" : mark.text, mark.page); return; }
         if (card.kind !== "saved") return;
         const sheet = sheetAt(card.saved.page);
-        void copyQuote(card.saved.kind === "Text" ? card.saved.text : sheet ? textOf(piecesIn(sheet, card.saved.boxes, scale())) : "", card.saved.page);
-      }} />}
+        void copyQuote(card.saved.kind === "Text" ? card.saved.comment : sheet ? textOf(piecesIn(sheet, card.saved.boxes, scale())) : "", card.saved.page, card.saved);
+      }} onLink={() => { if (card.kind === "saved") void copyLink(card.saved); }} />}
   </FileFrame>;
 }
 
@@ -766,10 +822,13 @@ async function marksIn({ document: pdf }: Opened, touched: PdfMarks): Promise<nu
 }
 
 /** A page with the stroke being drawn on it, so a stroke draws no page anew. */
-function PageSlot({ live, shape, viewport, children }: {
+function PageSlot({ lit, live, shape, viewport, children }: {
+  /** The places of the mark that is looked at. */
+  lit: Box[] | null;
   live: { color: string; width: number; fill: boolean } | null; shape: React.RefObject<SVGPathElement | null>; viewport: PageViewport; children: React.ReactNode;
 }) {
-  return <div className="annotate-slot">{children}{live && <svg className={live.fill ? "annotate-live annotate-mixed" : "annotate-live"} viewBox={`0 0 ${viewport.width} ${viewport.height}`} aria-hidden="true">
+  return <div className="annotate-slot">{children}{lit?.map(({ left, top, right, bottom }, index) => <i key={index} className="annotate-lit" data-lit aria-hidden="true"
+    style={{ left: `${left / viewport.width * 100}%`, top: `${top / viewport.height * 100}%`, width: `${(right - left) / viewport.width * 100}%`, height: `${(bottom - top) / viewport.height * 100}%` }} />)}{live && <svg className={live.fill ? "annotate-live annotate-mixed" : "annotate-live"} viewBox={`0 0 ${viewport.width} ${viewport.height}`} aria-hidden="true">
     <path ref={shape} fill={live.fill ? live.color : "none"} fillOpacity={HIGHLIGHT_OPACITY} stroke={live.fill ? "none" : live.color} strokeWidth={live.width} strokeLinecap="round" strokeLinejoin="round" />
   </svg>}</div>;
 }
@@ -790,21 +849,22 @@ function PageField({ page, total, onGo }: { page: number; total: number; onGo: (
   </label>;
 }
 
-function CardView({ card, reading, markable, mark, onText, onDone, onRemove, onHighlight, onQuote }: {
-  card: Card; reading: boolean; markable: boolean; mark?: PdfMark; onText: (text: string) => void; onDone: () => void; onRemove: () => void; onHighlight: () => void; onQuote: () => void;
+function CardView({ card, reading, markable, mark, onText, onDone, onRemove, onHighlight, onQuote, onLink }: {
+  card: Card; reading: boolean; markable: boolean; mark?: PdfMark; onText: (text: string) => void; onDone: () => void; onRemove: () => void; onHighlight: () => void; onQuote: () => void; onLink: () => void;
 }) {
-  const quotable = card.kind === "words" || (card.kind === "saved" ? card.saved.kind !== "Ink" : mark?.kind === "highlight" || mark?.kind === "note");
+  const quotable = card.kind === "words" || (card.kind === "saved" ? /^(Highlight|Underline|StrikeOut|Squiggly|Text)$/.test(card.saved.kind) : mark?.kind === "highlight" || mark?.kind === "note");
   const typed = !reading && (card.kind === "new" || mark?.kind === "note");
   const names: Record<string, string> = { Text: t("annotate.note", "Note"), Ink: t("annotate.drawing", "Drawing"), Highlight: t("annotate.highlighted", "Highlighted text") };
   return <div className="annotate-card" role="group" aria-label={t("annotate.mark", "Mark")} data-annotate-card={card.kind}>
     {typed && <textarea autoFocus rows={3} aria-label={t("annotate.noteText", "Note text")} placeholder={t("annotate.notePlaceholder", "Write a note")} value={(card as { text: string }).text}
       onChange={(event) => onText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); onDone(); } }} />}
-    {card.kind === "saved" && <p>{card.text || names[card.saved.kind] || t("annotate.mark", "Mark")}</p>}
+    {card.kind === "saved" && (card.saved.words || card.text ? <>{card.saved.words && <q>{card.saved.words}</q>}{card.text && <p>{card.text}</p>}</> : <p>{names[card.saved.kind] ?? kindName(card.saved.kind)}</p>)}
     {card.kind === "mark" && !typed && <p>{mark?.kind === "note" ? mark.text : mark?.kind === "ink" ? names.Ink : mark?.kind === "highlight" ? mark.text || names.Highlight : ""}</p>}
     <div className="annotate-card-actions">
       {card.kind === "words" && markable && <button type="button" className="primary" data-annotate="highlight" onClick={onHighlight}>{t("annotate.highlighter", "Highlight")}</button>}
       {quotable && <button type="button" className="secondary" data-annotate="quote" onClick={onQuote}>{t("annotate.quote", "Copy as quote")}</button>}
-      {!reading && (card.kind === "mark" || card.kind === "saved") && <button type="button" className="ghost" data-annotate="delete" onClick={onRemove}>{t("common.delete", "Delete")}</button>}
+      {card.kind === "saved" && <button type="button" className="secondary" data-annotate="link" onClick={onLink}>{t("annotate.copyLink", "Copy link")}</button>}
+      {!reading && (card.kind === "mark" || (card.kind === "saved" && PICKED.test(card.saved.kind))) && <button type="button" className="ghost" data-annotate="delete" onClick={onRemove}>{t("common.delete", "Delete")}</button>}
       {card.kind !== "words" && <button type="button" className={typed ? "primary" : "ghost"} data-annotate="done" onClick={onDone}>{typed ? t("common.done", "Done") : t("common.close", "Close")}</button>}
     </div>
   </div>;

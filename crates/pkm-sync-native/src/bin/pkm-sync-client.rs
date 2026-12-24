@@ -659,10 +659,18 @@ fn main() -> ExitCode {
             }
         };
         let words = text.lines().nth(1).unwrap_or("").trim();
-        let kit = if passphrase.is_empty() {
-            RecoveryKit::from_words(words)
-        } else {
-            RecoveryKit::from_words_with_passphrase(words, &passphrase)
+        let expected = expected_fingerprint(&arguments);
+        let plain = RecoveryKit::from_words(words).ok().filter(|kit| {
+            // The words alone are enough for a vault whose passphrase is
+            // only another way in; one from before has other keys.
+            passphrase.is_empty()
+                || expected.as_deref().is_some_and(|expected| {
+                    kit.recovery_public("")[..16].eq_ignore_ascii_case(expected.trim())
+                })
+        });
+        let kit = match plain {
+            Some(kit) => Ok(kit),
+            None => RecoveryKit::from_words_with_passphrase(words, &passphrase),
         };
         let kit = match kit {
             Ok(kit) => kit,
@@ -674,7 +682,7 @@ fn main() -> ExitCode {
         // An expected public fingerprint (the first 16 hex digits of the
         // kit's recovery key, as saved with the vault) is the verifier: a
         // wrong passphrase or wrong words give the same quiet refusal.
-        if let Some(expected) = expected_fingerprint(&arguments) {
+        if let Some(expected) = expected {
             let actual = &kit.recovery_public("")[..16];
             if !actual.eq_ignore_ascii_case(expected.trim()) {
                 eprintln!("pkm-sync-client: invalid recovery words or passphrase");

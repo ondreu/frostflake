@@ -182,7 +182,7 @@ function PdfEmbedView({ host, path, page, canWrite }: { host: NoteHost; path: st
   const { url, error } = useAttachmentUrl(host, path, "application/pdf");
   if (error) return <p role="alert">{error}</p>;
   const waiting = <p role="status">{t("attachments.pdfLoading", "Loading PDF…")}</p>;
-  return url ? <Suspense fallback={waiting}><PdfNoteEmbed host={host} path={path} url={url} name={baseName(path)} startPage={page} canWrite={canWrite} open={(next) => openFile({ path: next })} /></Suspense> : waiting;
+  return url ? <Suspense fallback={waiting}><PdfNoteEmbed host={host} path={path} url={url} name={baseName(path)} startPage={page} canWrite={canWrite} list open={(next) => openFile({ path: next })} /></Suspense> : waiting;
 }
 
 /** A text file, read-only, in a monospace block. */

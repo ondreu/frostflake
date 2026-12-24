@@ -82,13 +82,17 @@ pub fn socket(port: u16) -> std::io::Result<UdpSocket> {
 /// This device's local networks: its address and the broadcast address of
 /// each. Tunnels and single-address links have nobody to call to.
 pub fn networks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
+    local(|net| (net.addr(), net.broadcast()))
+}
+
+fn local<T>(read: impl Fn(&netdev::ipnet::Ipv4Net) -> T) -> Vec<T> {
     netdev::get_interfaces()
         .iter()
         .filter(|found| found.is_up() && !found.is_loopback() && !found.is_point_to_point())
         .filter(|found| !found.is_tun())
         .flat_map(|found| found.ipv4.iter())
         .filter(|net| net.prefix_len() <= 30)
-        .map(|net| (net.addr(), net.broadcast()))
+        .map(read)
         .collect()
 }
 
@@ -129,6 +133,51 @@ pub fn send(socket: &UdpSocket, packet: &[u8], to: SocketAddr) -> std::io::Resul
     }
 }
 
+/// Every other address on this device's local networks, for routers that
+/// pass no broadcasts. Of a network with more than 254 addresses only the
+/// 254 around this device are tried.
+pub fn neighbours() -> Vec<Ipv4Addr> {
+    let own = local(|net| (net.addr(), net.network(), net.broadcast()));
+    let mut all: Vec<Ipv4Addr> = own
+        .iter()
+        .flat_map(|&(address, first, last)| around(address, first, last))
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all.retain(|address| own.iter().all(|(mine, ..)| mine != address));
+    all
+}
+
+/// The usable addresses between `first` and `last` that share the first
+/// three numbers with `address`.
+fn around(address: Ipv4Addr, first: Ipv4Addr, last: Ipv4Addr) -> impl Iterator<Item = Ipv4Addr> {
+    let [address, first, last] = [address, first, last].map(u32::from);
+    let from = first.max(address & !0xff);
+    let to = last.min(address | 0xff);
+    (from + 1..to).map(Ipv4Addr::from)
+}
+
+/// Sends `packet` to `port` on each of [`neighbours`]; true when at least
+/// one left this device.
+pub fn sweep(socket: &UdpSocket, packet: &[u8], port: u16) -> bool {
+    let mut sent = false;
+    for address in neighbours() {
+        sent |= socket.send_to(packet, (address, port)).is_ok();
+    }
+    sent
+}
+
+/// Whether a tunnel (a VPN) is up here. It may keep this device off its own
+/// local network.
+pub fn tunnel() -> bool {
+    netdev::get_interfaces().iter().any(|found| {
+        found.is_up()
+            && !found.is_loopback()
+            && (found.is_tun() || found.is_point_to_point())
+            && !(found.ipv4.is_empty() && found.ipv6.is_empty())
+    })
+}
+
 /// A random number for this process.
 pub fn instance() -> u64 {
     let mut bytes = [0u8; 8];
@@ -157,6 +206,30 @@ mod tests {
     /// Regression (fuzz, noise_framing target): `hour + 1` overflowed
     /// in debug builds when hour == u64::MAX. The neighbouring-hour
     /// set must saturate instead of panicking on untrusted hour input.
+    #[test]
+    fn the_neighbours_are_the_whole_network_up_to_254() {
+        let count = |address: [u8; 4], first: [u8; 4], last: [u8; 4]| {
+            let all: Vec<_> = around(address.into(), first.into(), last.into()).collect();
+            (
+                all.len(),
+                all[0].octets()[3],
+                all[all.len() - 1].octets()[3],
+            )
+        };
+        assert_eq!(
+            count([192, 168, 1, 200], [192, 168, 1, 0], [192, 168, 1, 255]),
+            (254, 1, 254)
+        );
+        assert_eq!(
+            count([10, 0, 7, 9], [10, 0, 0, 0], [10, 0, 255, 255]),
+            (254, 1, 254)
+        );
+        assert_eq!(
+            count([10, 0, 0, 130], [10, 0, 0, 128], [10, 0, 0, 159]),
+            (30, 129, 158)
+        );
+    }
+
     #[test]
     fn decode_at_max_hour_does_not_overflow() {
         let vault = "vaulttest";

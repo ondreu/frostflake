@@ -12,13 +12,16 @@ export type NoteVectors = {
 
 const NAME = "frostflake-search-vectors";
 /** One model, one database version: another model's vectors never mix with these. */
-const VERSION = 1;
+const VERSION = 2;
 type Row = { vault: string; path: string; passages: PassageVector[] };
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const opening = indexedDB.open(NAME, VERSION);
-    opening.onupgradeneeded = () => { opening.result.createObjectStore("notes", { keyPath: ["vault", "path"] }); };
+    opening.onupgradeneeded = () => {
+      if (opening.result.objectStoreNames.contains("notes")) opening.result.deleteObjectStore("notes");
+      opening.result.createObjectStore("notes", { keyPath: ["vault", "path"] });
+    };
     opening.onerror = () => reject(opening.error);
     opening.onsuccess = () => {
       const db = opening.result;

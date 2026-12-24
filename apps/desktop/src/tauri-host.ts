@@ -356,9 +356,11 @@ export const tauriHost: NoteHost = {
     const bytes = new Uint8Array(await invoke<ArrayBuffer>("read_attachment", { path }));
     return { bytes, revision: await sha256(bytes) };
   },
-  replaceAttachment: ({ path, bytes, expectedRevision }) => invoke<string>("replace_attachment", {
-    request: { path, expectedRevision, bytesBase64: base64(bytes) },
+  replaceAttachment: ({ path, bytes, expectedRevision, ownCopy = false }) => invoke<string>("replace_attachment", {
+    request: { path, expectedRevision, bytesBase64: base64(bytes), ownCopy },
   }),
+  attachmentVersions: (path) => invoke<LocalVersion[]>("attachment_versions", { path }),
+  readAttachmentVersion: async (path, revision) => new Uint8Array(await invoke<ArrayBuffer>("read_attachment_version", { path, revision })),
   mcpProgram: () => invoke<string | null>("mcp_program"),
   async clipboardPicture() {
     const bytes = new Uint8Array(await invoke<ArrayBuffer>("clipboard_picture"));

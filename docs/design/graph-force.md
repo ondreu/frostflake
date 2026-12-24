@@ -42,8 +42,14 @@ list is removed; the node buttons remain the accessible equivalent.
   seen while it is made. Look (color, names, note size, link width, arrows),
   Show (similar notes, notes not created yet, notes without links,
   attachments), Layout (repulsion, link length, link strength, pull to center;
-  in percent of the usual), and only these folders or tags. The choices are
+  in percent of the usual; or the snowflake below), and only these folders or tags. The choices are
   kept on the device, the folder and tag filters are not.
+- The page is called Flake. As a snowflake (Customize, Layout, Shape) the best
+  linked note is in the middle and every other note has a place on one of six
+  equal arms, next to the notes it links to. There is nothing to push or pull,
+  so those sliders are hidden. The same graph always gives the same snowflake.
+- Similar notes come from the search model once it has read every note, else
+  from the words notes share.
 - Colours and shape come from tokens; both themes. With reduced motion only the
   finished layout is shown. At rest or behind another tab the graph does no work.
 - 2,000 nodes render in one canvas.

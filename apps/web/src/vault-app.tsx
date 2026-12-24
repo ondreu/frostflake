@@ -5,7 +5,7 @@ import { ConflictReview, conflictStore, reviewLabel, useConflicts, type Conflict
 import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui/src/pending-conflicts.tsx";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings.tsx";
-import { ServerAddDevice, ServerDevices, SyncSetup } from "../../../packages/ui/src/sync-setup.tsx";
+import { ServerAddDevice, ServerDevices, setupStart, SyncSetup, type SetupStart } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
 import { SyncFold, SyncStatusCard } from "../../../packages/ui/src/sync-page.tsx";
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
@@ -191,12 +191,12 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
 /** The browser has no folder preference: say so instead of pretending. */
 const vaultHostStub = { defaultFolder: async () => null };
 
-function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles, statePrefix, syncStart, joining }: {
+function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles, statePrefix, syncStart, setup }: {
   host: NoteHost; conflicts: ConflictStore; open: (path: string) => void; busy: boolean; canWrite: boolean;
   refreshFiles: () => void;
   /** The sync state's name, before the server's vault ID. */
   statePrefix: string;
-  joining?: boolean;
+  setup?: SetupStart;
   /** Starts (and reports a failure to start) the one sync session. */
   syncStart: SyncStarter<WebSync>;
 }) {
@@ -289,7 +289,7 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
         <p className="sync-summary" role="status">Loading sync settings…</p>
       ) : (
         <>
-        <SyncSetup host={setupHost} joining={joining} peerAvailable={false} onStarted={() => { void startSaved(); }} />
+        <SyncSetup host={setupHost} start={setup} onStarted={() => { void startSaved(); }} />
         <SyncFold className="sync-card" title={t("sync.manual", "Enter the values by hand (advanced)")}>
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (
@@ -363,8 +363,8 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
     </main>);
     return;
   }
-  const joining = params.get("setup") === "join";
-  if (joining) {
+  const setup = setupStart(params.get("setup"));
+  if (setup) {
     params.delete("setup");
     history.replaceState(history.state, "", `?${params}`);
   }
@@ -441,7 +441,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
   defer(() => { performance.mark("ff:vault:sync-start"); void syncStart.start(); });
   defer(() => { performance.mark("ff:vault:conflicts-start"); void conflicts.refresh(); });
   root.render(
-    <SyncedEditor host={host} subtitle={vaultName} initialSettings={joining ? "sync" : undefined} vaultKey={vault?.id ?? directory?.id ?? `spike-${store.kind}`}
+    <SyncedEditor host={host} subtitle={vaultName} initialSettings={setup ? "sync" : undefined} vaultKey={vault?.id ?? directory?.id ?? `spike-${store.kind}`}
       externalVault={!!directory} vaultLocation={directory ? directory.name : vault?.location}
       vaultSwitcher={vault || directory ? webVaultHost(vaults, undefined, core, vault ?? undefined) : undefined}
       status={(context) => (
@@ -454,7 +454,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
           id: "sync", name: "Sync", icon: "sync",
           render: () => <SyncSettingsView host={host} conflicts={conflicts}
             open={(path) => void context.openPath(path)} busy={context.busy} canWrite={context.capabilities.write} refreshFiles={context.refreshFiles}
-            statePrefix={statePrefix} syncStart={syncStart} joining={joining} />,
+            statePrefix={statePrefix} syncStart={syncStart} setup={setup} />,
         },
         {
           id: "safety", name: t("safety.title", "Safety"), icon: "shield" as const,

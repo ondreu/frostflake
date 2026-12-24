@@ -148,6 +148,7 @@ mod tests {
         query_prefix: "",
         document_prefix: "",
         max_tokens: 8,
+        unrelated: 0.3,
     };
 
     fn served(url: &str) -> &'static [u8] {

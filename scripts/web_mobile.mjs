@@ -148,7 +148,7 @@ try {
   const badge = async (name) => Number(await dock.getByRole("button", { name: new RegExp(`^${name}`) }).locator("em.badge").textContent({ timeout: 10_000 }));
   await openScreen(page, "Home");
   const tiles = page.locator(".phone-tiles");
-  assert.deepEqual((await tiles.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, "")), ["Inbox", "Graph"], "no AI tile before a model is set up (web_ai_workspace_probe.mjs covers it with one)");
+  assert.deepEqual((await tiles.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, "")), ["Inbox", "Flake"], "no AI tile before a model is set up (web_ai_workspace_probe.mjs covers it with one)");
   const inboxCount = Number(await tiles.getByRole("button", { name: /^Inbox/ }).locator("em.badge").textContent({ timeout: 10_000 }));
   assert.ok(inboxCount > 0, `the Inbox badge counts the unprocessed captures: ${inboxCount}`);
   assert.ok(await badge("Tasks") > 0, "the Tasks badge counts open tasks");
@@ -456,7 +456,7 @@ try {
   // at 412 px, and no toolbar control covers the note counter.
   const graphPhone = await openPhone(browser, url);
   await importFixture(graphPhone.page);
-  await openScreen(graphPhone.page, "Graph");
+  await openScreen(graphPhone.page, "Flake");
   const graph = graphPhone.page.locator(".glacier-graph");
   await graph.waitFor();
   await graph.locator(".graph-stage").waitFor();

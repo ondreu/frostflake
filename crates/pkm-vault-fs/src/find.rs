@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use pkm_retrieval::find::{Choices, FindFile, FindIndex, FindPage, FindRequest, NoteHit};
+use pkm_retrieval::similar::{NearNotes, SimilarOptions, SimilarPair};
 use serde::Serialize;
 
 use crate::listing::{is_artifact, is_base, is_canvas, is_excalidraw, is_markdown, is_sheet};
@@ -61,6 +62,8 @@ struct State {
     waiting: VecDeque<String>,
     /// Those the model has read.
     read: HashMap<String, Vec<ReadPassage>>,
+    /// Those of them that mean much the same.
+    near: NearNotes,
     /// When the last walk ended and how long it took.
     walked: Option<(Instant, Duration)>,
     /// Whether vectors of passages that are gone were dropped since the last change.
@@ -84,6 +87,7 @@ impl Finder {
     pub(crate) fn forget_vectors(&self) {
         let mut state = self.lock();
         state.read.clear();
+        state.near.clear();
         state.pruned = false;
     }
 }
@@ -144,6 +148,7 @@ impl State {
             self.stamps.remove(&path);
             self.index.remove(&path);
             self.read.remove(&path);
+            self.near.remove(&path);
             self.pruned = false;
         }
         for (path, stamp, note) in changed {
@@ -196,6 +201,7 @@ impl State {
             modified,
         });
         self.read.remove(path);
+        self.near.remove(path);
         self.pruned = false;
         Ok(())
     }
@@ -349,7 +355,7 @@ impl Vault {
                 })
                 .collect();
             let vectors = dense.vectors_of(&keys).map_err(io::Error::other)?;
-            let read = passages
+            let read: Vec<ReadPassage> = passages
                 .iter()
                 .zip(keys)
                 .zip(vectors)
@@ -365,6 +371,8 @@ impl Vault {
                 break;
             }
             if state.index.source(&path) == Some(source.as_str()) {
+                let vectors = read.iter().map(|passage| &*passage.vector);
+                state.near.set(&path, vectors, dense.embedder.unrelated());
                 state.read.insert(path, read);
             }
             drop(state);
@@ -373,6 +381,20 @@ impl Vault {
             }
         }
         Ok(self.finder.lock().read_by_model())
+    }
+
+    /// The pairs of notes that mean much the same; None until the model has
+    /// read the whole vault, when words alone have to do.
+    pub(crate) fn near_pairs(&self, options: &SimilarOptions) -> Option<Vec<SimilarPair>> {
+        let dense = self.dense().filter(|_| self.meaning_ready())?;
+        let state = self.finder.lock();
+        Some(
+            state
+                .near
+                .pairs(options, dense.embedder.unrelated(), |path| {
+                    self.access.can_read(path)
+                }),
+        )
     }
 
     /// Whether the model has read every note this process knows of.

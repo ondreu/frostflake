@@ -62,7 +62,20 @@ pub struct Snapshot {
     pub kind: String,
     pub deleted: bool,
     pub size: u64,
+    /// The hash of the bytes written in place of these, where the write kept
+    /// them on purpose ([`SnapshotStore::keep`]). It ties a file to its
+    /// earlier versions whatever its name became.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// The hash of the [`ORIGINAL`] these bytes were made from, or their own.
+    /// It is found by this also when the rows between were pruned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
+
+/// The `kind` of bytes no write of this app made: the file as it came. Such a
+/// row is never pruned, for the file itself has been written over since.
+pub const ORIGINAL: &str = "original";
 
 /// A vault-level Recently deleted row. `source` is `snapshot` (this store,
 /// including deletes noticed by a scan) or `trash` when a host adds the
@@ -136,17 +149,8 @@ impl SnapshotStore {
         {
             return Ok(None);
         }
-        let blob = self.root.join("blobs").join(&hash);
-        if !blob.exists() {
-            let tmp = self
-                .root
-                .join("blobs")
-                .join(format!(".tmp-{}-{hash}", std::process::id()));
-            let mut file = File::create(&tmp)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&tmp, &blob)?;
+        if !self.root.join("blobs").join(&hash).exists() {
+            self.write_blob(&hash, bytes)?;
         }
         let snapshot = Snapshot {
             id: format!("{hash}-{at}-{kind}-{}", previous.len()),
@@ -157,17 +161,142 @@ impl SnapshotStore {
             kind: kind.to_owned(),
             deleted,
             size: bytes.len() as u64,
+            next: None,
+            origin: None,
         };
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.index_path(path))?;
-        let mut line = serde_json::to_string(&snapshot)
+        self.append(path, &snapshot)?;
+        Ok(Some(snapshot))
+    }
+
+    fn write_blob(&self, hash: &str, bytes: &[u8]) -> io::Result<()> {
+        let blobs = self.root.join("blobs");
+        let tmp = blobs.join(format!(".tmp-{}-{hash}", std::process::id()));
+        let mut file = File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, blobs.join(hash))
+    }
+
+    fn append(&self, path: &str, snapshot: &Snapshot) -> io::Result<()> {
+        let mut line = serde_json::to_string(snapshot)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         line.push('\n');
+        let index = self.index_path(path);
+        // After a power cut in the middle of a line, this one starts anew.
+        if fs::read(&index).is_ok_and(|text| text.last().is_some_and(|last| *last != b'\n')) {
+            line.insert(0, '\n');
+        }
+        let mut file = OpenOptions::new().create(true).append(true).open(index)?;
         file.write_all(line.as_bytes())?;
-        file.sync_all()?;
-        Ok(Some(snapshot))
+        file.sync_all()
+    }
+
+    /// Stores `bytes` of the file at `path` before `next` (a SHA-256) takes
+    /// their place, and reads them back: an error means they are not safe
+    /// here and the file must not be written over. Bytes that no write of
+    /// this app made become an [`ORIGINAL`], which is never pruned.
+    pub fn keep(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        next: &str,
+        at: i64,
+        time: &str,
+    ) -> io::Result<Snapshot> {
+        validate_path(path)?;
+        let hash = hash_hex(bytes);
+        let made_here = |row: &Snapshot| row.next.as_deref() == Some(hash.as_str());
+        let previous = self.list(path)?;
+        let parent = match previous.iter().find(|row| made_here(row)).cloned() {
+            Some(row) => Some(row),
+            None => self.rows()?.into_iter().find(made_here),
+        };
+        let blob = self.root.join("blobs").join(&hash);
+        if fs::read(&blob).map(|kept| hash_hex(&kept) == hash).ok() != Some(true) {
+            self.write_blob(&hash, bytes)?;
+        }
+        let kind = if parent.is_some() { "edit" } else { ORIGINAL };
+        let origin = parent
+            .and_then(|row| row.origin)
+            .unwrap_or_else(|| hash.clone());
+        let snapshot = Snapshot {
+            id: format!("{hash}-{at}-{kind}-{}", previous.len()),
+            path: path.to_owned(),
+            hash,
+            at,
+            time: time.to_owned(),
+            kind: kind.to_owned(),
+            deleted: false,
+            size: bytes.len() as u64,
+            next: Some(next.to_owned()),
+            origin: Some(origin),
+        };
+        self.append(path, &snapshot)?;
+        #[cfg(unix)]
+        for part in ["blobs", "index"] {
+            File::open(self.root.join(part))?.sync_all()?;
+        }
+        let listed = self.list(path)?.iter().any(|row| row.id == snapshot.id);
+        if !listed || self.bytes(&snapshot)? != bytes {
+            return Err(io::Error::other("the snapshot could not be read back"));
+        }
+        Ok(snapshot)
+    }
+
+    /// Every row of every path.
+    fn rows(&self) -> io::Result<Vec<Snapshot>> {
+        let mut rows = Vec::new();
+        for entry in fs::read_dir(self.root.join("index"))? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() {
+                rows.extend(read_index(&entry.path())?);
+            }
+        }
+        Ok(rows)
+    }
+
+    /// The earlier versions of the file at `path`, whose bytes have the hash
+    /// `current` now, newest first: those kept under this name, and those
+    /// kept under the names it had before.
+    pub fn lineage(&self, path: &str, current: &str) -> io::Result<Vec<Snapshot>> {
+        let mut found = self.list(path)?;
+        let mut all: Option<Vec<Snapshot>> = None;
+        let mut names = HashSet::from([path.to_owned()]);
+        let mut seen = HashSet::new();
+        let mut hash = current.to_owned();
+        while seen.insert(hash.clone()) {
+            let came_from = |row: &&Snapshot| row.next.as_deref() == Some(hash.as_str());
+            let mut before = found.iter().find(came_from).cloned();
+            if before.is_none() {
+                if all.is_none() {
+                    all = Some(self.rows()?);
+                }
+                before = all.iter().flatten().find(came_from).cloned();
+            }
+            let Some(row) = before else { break };
+            if names.insert(row.path.clone()) {
+                found.extend(self.list(&row.path)?);
+            }
+            // The rows between may be pruned; the original is not.
+            let first = |other: &&Snapshot| {
+                other.kind == ORIGINAL && row.origin.as_deref() == Some(other.hash.as_str())
+            };
+            if !found.iter().any(|other| first(&other)) {
+                if all.is_none() {
+                    all = Some(self.rows()?);
+                }
+                found.extend(all.iter().flatten().find(first).cloned());
+            }
+            if row.kind == ORIGINAL {
+                break;
+            }
+            hash = row.hash;
+        }
+        let mut listed = HashSet::new();
+        found.retain(|row| listed.insert((row.path.clone(), row.id.clone())));
+        found.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+        Ok(found)
     }
 
     /// This path's retained snapshots, newest first. A torn final line from
@@ -234,9 +363,16 @@ impl SnapshotStore {
         all.sort_by_key(|(_, snapshot)| snapshot.at);
         let mut protected: HashSet<String> = HashSet::new();
         let mut last_for_path: HashMap<String, (i64, String)> = HashMap::new();
+        let mut last_kept: HashMap<String, String> = HashMap::new();
         let mut seen_day: HashMap<(String, i64), String> = HashMap::new();
         for (_, snapshot) in &all {
             last_for_path.insert(snapshot.path.clone(), (snapshot.at, snapshot.id.clone()));
+            if snapshot.kind == ORIGINAL {
+                protected.insert(snapshot.id.clone());
+            }
+            if snapshot.next.is_some() {
+                last_kept.insert(snapshot.path.clone(), snapshot.id.clone());
+            }
             if snapshot.at >= now - retention.recent_days * DAY_MS {
                 protected.insert(snapshot.id.clone());
             } else if snapshot.at >= now - retention.daily_days * DAY_MS {
@@ -255,7 +391,8 @@ impl SnapshotStore {
                 protected.insert(snapshot.id.clone());
             }
         }
-        for id in seen_day.values() {
+        // The last one kept of each file names the original it was made from.
+        for id in seen_day.values().chain(last_kept.values()) {
             protected.insert(id.clone());
         }
 
@@ -478,6 +615,62 @@ impl Vault {
         // A snapshot is cache, never a write gate: a full private store must
         // not stop the user's note from being saved.
         let _ = store.record(path, bytes, kind, at, &time, deleted);
+    }
+
+    /// Stores the bytes a write is about to replace where they can be had
+    /// back, or refuses: unlike [`Self::snapshot_before_write`] this is a
+    /// gate, for a picture or a PDF has no other copy of its original.
+    pub(crate) fn keep_replaced(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        next: pkm_core::Revision,
+    ) -> Result<(), VaultError> {
+        let now = jiff::Timestamp::now();
+        self.snapshot_store()
+            .ok_or_else(|| io::Error::other("this vault keeps no local versions"))
+            .and_then(|store| {
+                store.keep(
+                    path,
+                    bytes,
+                    &next.to_string(),
+                    now.as_millisecond(),
+                    &now.to_string(),
+                )
+            })
+            .map(|_| ())
+            .map_err(|error| VaultError::Attachment {
+                code: "original_not_kept",
+                message: format!("the file as it is could not be stored first: {error}"),
+            })
+    }
+
+    /// The earlier versions of a picture or PDF, newest first, also those
+    /// kept before it was renamed or moved.
+    pub fn attachment_versions(&self, path: &str) -> Result<Vec<Snapshot>, VaultError> {
+        self.check_read(Path::new(path))?;
+        let Some(store) = self.snapshot_store() else {
+            return Ok(Vec::new());
+        };
+        // A file that is gone still has the versions under its name.
+        let current = self
+            .attachment_info(path)
+            .map(|info| info.revision)
+            .unwrap_or_default();
+        Ok(store.lineage(path, &current)?)
+    }
+
+    /// The exact bytes of one of [`Self::attachment_versions`].
+    pub fn attachment_version(&self, path: &str, revision: &str) -> Result<Vec<u8>, VaultError> {
+        let row = self
+            .attachment_versions(path)?
+            .into_iter()
+            .find(|row| row.hash == revision)
+            .ok_or_else(|| VaultError::Attachment {
+                code: "version_not_found",
+                message: "that version is not kept on this device".to_owned(),
+            })?;
+        self.read_note_snapshot(&row)
     }
 
     /// A change noticed by a scan of an external vault: the file changed or

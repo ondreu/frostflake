@@ -5,14 +5,19 @@
 
 export type KitRestore = { words: string; passphrase?: string };
 
-/** The stable i18n key and English default of the one refusal shown for a
- *  kit that does not unlock the vault. It never says whether the words or
- *  the passphrase were the part that was wrong. */
-export const KIT_RESTORE_WRONG_KEY = "sync.restore.wrong";
-export const kitRestoreError = "The words or passphrase do not match. Check both and try again.";
+/** The shortest passphrase a new vault may have; mirrors `pkm_mesh::MIN_PASSPHRASE`. */
+export const MIN_PASSPHRASE = 16;
+
+/** Empty is fine: then only the 24 words open the vault. */
+export const passphraseFits = (passphrase: string) =>
+  passphrase.trim() === "" || [...passphrase.trim()].length >= MIN_PASSPHRASE;
+
+/** The words, the passphrase, or both. */
+export const canRestore = (fields: RestoreKitFields) =>
+  Boolean(fields.name.trim() && fields.address.trim() && (fields.words.trim() || fields.passphrase.trim()));
 
 export type RestoreKitFields = {
-  name: string; address: string; code: string; words: string; passphrase: string;
+  name: string; address: string; words: string; passphrase: string;
 };
 
 type RestoreHost = {
@@ -33,5 +38,5 @@ export function submitRestoreKit(host: RestoreHost, fields: RestoreKitFields): P
     words: fields.words.trim().replace(/\s+/g, " "),
     passphrase: fields.passphrase,
   };
-  return host.serverSetup(fields.address.trim(), fields.code.trim(), fields.name.trim(), null, restore);
+  return host.serverSetup(fields.address.trim(), "", fields.name.trim(), null, restore);
 }

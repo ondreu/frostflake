@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use pkm_embed::{EmbedError, Embedder, InstallError, SNOWFLAKE_ARCTIC_EMBED_XS as MODEL};
+use pkm_embed::{EmbedError, Embedder, InstallError, MODEL, SNOWFLAKE_ARCTIC_EMBED_XS as BEFORE};
+use pkm_retrieval::PassageEmbedder;
 use pkm_vault_fs::{Reading, Vault};
 use serde::Serialize;
 
@@ -20,6 +21,11 @@ use crate::{CommandError, Session, command_task};
 /// long it rests then: reading a large vault must not be felt.
 const WORK: Duration = Duration::from_millis(200);
 const REST: Duration = Duration::from_millis(50);
+/// How soon a note that was written is read. Looking costs a walk of the files.
+#[cfg(not(test))]
+const AGAIN: Duration = Duration::from_secs(20);
+#[cfg(test)]
+const AGAIN: Duration = Duration::from_millis(20);
 
 /// What the UI says about the model; the same words as the browser's host.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -54,7 +60,7 @@ pub struct ModelStatus {
 struct Held {
     state: ModelState,
     error: Option<&'static str>,
-    model: Option<Arc<Embedder>>,
+    model: Option<Arc<dyn PassageEmbedder>>,
     /// Stops the download that runs.
     stop: Arc<AtomicBool>,
     /// The open vault and its folder.
@@ -109,10 +115,23 @@ impl SearchModel {
             return;
         }
         let this = Arc::clone(self);
+        let open = Arc::downgrade(vault);
         std::thread::spawn(move || {
             this.load();
-            this.read_vault();
+            // Notes written from now on, here or by another app, are read soon
+            // after, not only when somebody searches.
+            while open.strong_count() > 0 && this.is_open(&open) {
+                this.read_vault();
+                std::thread::sleep(AGAIN);
+            }
         });
+    }
+
+    fn is_open(&self, vault: &Weak<Vault>) -> bool {
+        self.held()
+            .vault
+            .as_ref()
+            .is_some_and(|(now, _)| now.ptr_eq(vault))
     }
 
     /// Loads the model when it is on the disk and no one did yet.
@@ -130,6 +149,7 @@ impl SearchModel {
         match opened {
             Some(Ok(model)) => {
                 held.model = Some(Arc::new(model));
+                give_back();
                 held.state = ModelState::Ready;
                 held.error = None;
             }
@@ -266,6 +286,12 @@ impl SearchModel {
         }
         match result {
             Ok(()) => {
+                // The model it replaces, and what that one computed, have no use left.
+                let old = pkm_embed::uninstall(&BEFORE, cache)
+                    .and_then(|()| pkm_vault_fs::remove_vectors(&BEFORE.version()));
+                if let Err(error) = old {
+                    log_line!("pkm-desktop: the old search model stays: {error}");
+                }
                 self.load();
                 self.read_vault();
             }
@@ -295,6 +321,19 @@ impl SearchModel {
         }
         pkm_embed::uninstall(&MODEL, cache)?;
         pkm_vault_fs::remove_vectors(&MODEL.version())
+    }
+}
+
+/// Opening the model takes twice the memory it keeps. glibc holds on to the
+/// rest unless it is told not to; elsewhere it goes back by itself.
+fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: a glibc call that takes a number and may be made at any time.
+        unsafe { malloc_trim(0) };
     }
 }
 
@@ -378,7 +417,7 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         let model = Arc::new(SearchModel::default());
         assert_eq!(model.status().state, ModelState::Missing);
-        assert_eq!(model.status().bytes, 23_684_641);
+        assert_eq!(model.status().bytes, 164_462_521);
 
         // Stopped from outside after the first piece.
         let other = Arc::clone(&model);
@@ -409,6 +448,47 @@ mod tests {
         );
         let left: Vec<_> = walk(cache.path());
         assert!(left.is_empty(), "left behind: {left:?}");
+    }
+
+    struct Same;
+    impl PassageEmbedder for Same {
+        fn version(&self) -> String {
+            "same".into()
+        }
+        fn embed_query(&self, _: &str) -> Result<Vec<f32>, String> {
+            Ok(vec![1.0])
+        }
+        fn embed_document(&self, _: &str) -> Result<Vec<f32>, String> {
+            Ok(vec![1.0])
+        }
+    }
+
+    #[test]
+    fn a_note_written_later_is_read_without_a_search() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("First.md"), "One.\n").unwrap();
+        let vault = Arc::new(Vault::open(dir.path()).unwrap());
+        vault.set_embedder(Arc::new(Same));
+        let model = Arc::new(SearchModel::default());
+        {
+            let mut held = model.held();
+            held.model = Some(Arc::new(Same));
+            held.state = ModelState::Ready;
+        }
+        model.attach(&vault, dir.path());
+        let until = |notes: usize| {
+            let end = std::time::Instant::now() + Duration::from_secs(20);
+            while model.status().read.is_none_or(|read| read.done != notes) {
+                assert!(
+                    std::time::Instant::now() < end,
+                    "{notes} notes were not read"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        until(1);
+        std::fs::write(dir.path().join("Second.md"), "Two.\n").unwrap();
+        until(2);
     }
 
     fn walk(dir: &Path) -> Vec<PathBuf> {
