@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { aiShared, hasAiKey, loadAiKey, providerPatch, readAiConfig, readAiKey, setAiVault, setKeyVault, shareAi, writeAiConfig, writeAiKey, DEFAULT_AI_CONFIG } from "../src/ai-config.ts";
 import { chatsNotKept, chatState, currentConversation, deleteChat, newChat, olderChats, reloadChatStore, resetChatStore, sendMessage, setChatVault, takeOlderChats } from "../src/ai-chat-store.ts";
-import { mcpSnippets } from "../src/ai-mcp-snippets.ts";
+import { mcpBrief, mcpSnippets } from "../src/ai-mcp-snippets.ts";
 import type { NoteHost } from "../src/host.ts";
 
 const map = new Map<string, string>();
@@ -189,9 +190,25 @@ test("choosing one's own client keeps the address and model, and going back rest
 
 test("the setup for a client is read-only unless allowed, and survives odd folder names", () => {
   const plain = mcpSnippets({ folder: "/home/me/My 'notes'", write: false });
-  assert.equal(plain.claude, `claude mcp add frostflake -- pkm-mcp '/home/me/My '\\''notes'\\'''`);
+  assert.equal(plain.claude, `claude mcp add --scope user frostflake -- pkm-mcp '/home/me/My '\\''notes'\\'''`);
   assert.doesNotMatch(Object.values(plain).join(), /allow-write/);
   assert.deepEqual(JSON.parse(plain.json).mcpServers.frostflake.args, ["/home/me/My 'notes'"]);
   const write = mcpSnippets({ folder: "/v", write: true });
   for (const text of Object.values(write)) { assert.match(text, /--allow-write/); assert.match(text, /PKM_BATCH_STATE/); }
+});
+
+test("with the app on this computer an agent gets everything it needs to connect itself", () => {
+  const setup = { folder: "/home/me/My notes", write: true, app: "/home/me/Apps/Frostflake.AppImage" };
+  assert.equal(mcpSnippets(setup).claude, "claude mcp add --scope user frostflake -- /home/me/Apps/Frostflake.AppImage mcp '/home/me/My notes' --allow-write");
+  assert.deepEqual(JSON.parse(mcpSnippets(setup).json).mcpServers.frostflake, { command: setup.app, args: ["mcp", setup.folder, "--allow-write"] });
+  for (const client of ["claude", "codex", "json"] as const) {
+    const brief = mcpBrief(client, setup);
+    assert.ok(brief.includes(mcpSnippets(setup)[client]));
+    assert.match(brief, /nothing to install or build, and no sudo/);
+    assert.doesNotMatch(brief, /PKM_BATCH_STATE|cargo|\/path\/to/);
+    assert.match(mcpBrief(client, { ...setup, write: false }), /can read the vault and not change it/);
+  }
+  assert.match(mcpBrief("claude", { folder: "/v", write: true }), /private folder of my own/);
+  const server = readFileSync(new URL("../../../crates/pkm-mcp/src/lib.rs", import.meta.url), "utf8");
+  for (const [, tool] of mcpBrief("claude", setup).matchAll(/(vault_\w+|list_\w+)/g)) assert.ok(server.includes(`async fn ${tool}(`), `the server has ${tool}`);
 });

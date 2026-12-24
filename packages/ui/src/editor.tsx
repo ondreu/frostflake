@@ -331,7 +331,7 @@ function LineWidthControl() {
 
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
   sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onCaptures, onFileDrop, syncChanges }: EditorProps) {
-  useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null);
+  useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null, host.mcpProgram);
   const mobile = useIsMobile();
   const panelId = useId();
   const hearthSession = useRef<{ key: string | undefined; state: HearthSession }>({ key: vaultKey, state: { cards: new Map() } });
@@ -2266,6 +2266,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             isArtifactPath(shownAttachment.path)
               ? <Suspense fallback={<p role="status">{t("artifact.loading", "Loading artifact…")}</p>}>
                 <ArtifactPage host={host} path={shownAttachment.path} canWrite={canWrite}
+                  onHearth={homeView === "hearth" && canWrite && host.hearthCardWrite ? (card) => { sendToHearth(card); if (!mobile) selectView(HEARTH); } : undefined}
                   title={<DocumentTitle key={shownAttachment.path} name={noteName(shownAttachment.path)}
                     onRename={canWrite && host.moveNote ? (name) => renameTitle(shownAttachment.path, name) : undefined} />}
                   onOpenNote={(next) => openPath(next)} onOpenTasks={() => selectView(TASKS)} onChanged={refreshFiles}

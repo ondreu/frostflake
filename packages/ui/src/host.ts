@@ -1309,6 +1309,8 @@ export interface NoteHost {
    * read_only.
    */
   importPaths?(request: { paths: string[]; folder?: string; notePath?: string }): Promise<ImportedAttachment[]>;
+  /** The program an AI client on this computer starts for the vault's MCP server, or null where there is none. */
+  mcpProgram?(): Promise<string | null>;
   /** The picture on the system clipboard as PNG, or null. Only where a paste does not hand the page the file itself. */
   clipboardPicture?(): Promise<Uint8Array | null>;
   /** System paths of the files on the clipboard, for `importPaths`. */
