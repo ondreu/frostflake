@@ -799,14 +799,24 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
   brings it back, and Trash lists it. An object notebook shows its types as tiles with counts;
   kinds without a file are folded. A type's list has "New <type>" at the bottom.
 - **Note**: the title appears in the top line once it has scrolled away,
-  beside the save and sync state. The bottom bar has Back, AI (Search while no
-  model is set up), add, Links with the backlink count, and More. Under the title
+  beside the save and sync state. The bottom bar has Back, Tabs, AI (Search while
+  no model is set up), add, Links with the backlink count, and More. Under the title
   one chip opens the properties in a sheet; an object shows its type above the
   title and its properties under it.
   Opening a note with text does not bring up the keyboard; a tap starts writing,
-  and the line written in stays above the toolbar and the keyboard. Holding a
+  and the line written in stays above the toolbar and the keyboard: after Enter
+  and paste, when the keyboard opens or grows, and in Source and Daily.
+  A note scrolled by hand stays there until something is written. Holding a
   block's handle lifts the block; it follows the finger, the note scrolls at its
-  edges, and a line shows where it will land. A tap on the handle opens its menu.
+  edges, and a line shows where it will land. A tap on the handle opens its menu. The handle's touch area is the
+  whole margin, 44px high beside a paragraph, and reaches 8px into the start of
+  the line; while the note is being written in it stops at the text, so the
+  caret can be put before the first letter. In a list it is one item high.
+- **Open notes**: every opened note stays open, as a tab does on the desktop.
+  Tabs, with their number, is in a note's bottom bar and beside "Find a note" on
+  Home. Its sheet lists them: a tap goes to a note, the cross closes it, and
+  "Open another note" opens Search. They are still open after a restart, which
+  starts on Home. The desktop keeps its own list.
 - **Toolbar**: on the keyboard, edge to edge, in place of the bottom bar while
   writing; the same for Preview and Source. Three states: one row, two rows,
   every tool with its name. Insert, Style and block, and Link open sheets. It
@@ -827,7 +837,8 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
   asking. Text and files shared from other apps open the same sheet. Until a
   capture is in the Inbox it stays on the phone, and the message after closing
   says which of the two happened. Settings → Inbox puts the widget on the home
-  screen.
+  screen: one cell wide and two high, Write above Photo. Made wider, it shows
+  them side by side.
 - **Photo** (Android): in the capture sheet the camera button takes a photo
   into the capture. In a note, Insert → Take a photo puts it at the caret, in
   Preview and in Source (second toolbar row). If the note cannot take it, it goes to the

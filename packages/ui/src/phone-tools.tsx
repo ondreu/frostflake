@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
-import { revealCaret } from "./caret-view";
+import { revealCaret, scrollerOf } from "./caret-view";
 import { t } from "./i18n";
 import { keyboardHeight, nativeInsets, onKeyboard, setKeyboard } from "./phone-insets";
 import { SWIPE_THRESHOLD, sheetRows, stepSheet, tapSheet, type SheetState } from "./sheet-state";
@@ -15,6 +15,9 @@ const HANDLE_LABEL: Record<SheetState, string> = {
 
 /** How far a finger may wander, in pixels, and still tap. */
 const TAP_SLOP = 8;
+
+/** By then a browser's own smooth scroll has arrived. */
+const SLIDE_MS = 500;
 
 /** Taller than any browser bar that slides in or out, lower than any keyboard. */
 const KEYBOARD_MIN = 150;
@@ -51,11 +54,21 @@ export function useKeyboardInset() {
   }, []);
 }
 
-/** Keeps the caret above the toolbar and the keyboard: as they rise, as the toolbar grows, and as the caret moves. */
+/**
+ * Keeps the caret above the toolbar and the keyboard: as they rise, as the
+ * toolbar grows, as the caret moves, and as the note changes its height above
+ * the caret (a paste that is drawn late, a picture that loads). It looks again
+ * after a slide, which any other scroll stops on its way. A note the person
+ * scrolls stays where they put it until they write again.
+ */
 function useCaretInSight(toolbar: RefObject<HTMLElement | null>) {
   useEffect(() => {
     let frame = 0;
     let smooth = false;
+    let slid: ReturnType<typeof setTimeout> | undefined;
+    let away = false;
+    let settled = true;
+    const again = () => { if (!away) later(); };
     const later = (gently = false) => {
       smooth ||= gently;
       frame ||= requestAnimationFrame(() => {
@@ -63,20 +76,41 @@ function useCaretInSight(toolbar: RefObject<HTMLElement | null>) {
         const gentle = smooth && !calm();
         smooth = false;
         revealCaret(keyboardHeight() + (toolbar.current?.offsetHeight ?? 0), gentle);
+        // A slide can be stopped on its way, and the page may still settle after a key.
+        if (gentle || !settled) { clearTimeout(slid); slid = setTimeout(() => { settled = true; again(); }, SLIDE_MS); }
       });
     };
-    const moved = () => later();
+    const moved = () => { away = false; settled = false; later(); };
     const covered = () => later(true);
     covered();
     const stop = onKeyboard(covered);
     const grown = new ResizeObserver(covered);
     if (toolbar.current) grown.observe(toolbar.current);
+    const looked = (event: Event) => { if (!toolbar.current?.contains(event.target as Node)) away = true; };
+    const taller = new ResizeObserver(again);
+    const field = () => {
+      taller.disconnect();
+      const active = document.activeElement;
+      if (!active) return;
+      taller.observe(active);
+      // What stands above the field may fill in late, such as the head of a day.
+      for (let part: Element | null = active, box = scrollerOf(active); box && part && part !== box; part = part.parentElement) {
+        for (const above of Array.from(part.parentElement?.children ?? [])) if (above !== part) taller.observe(above, { box: "border-box" });
+      }
+    };
+    field();
+    document.addEventListener("focusin", field);
+    for (const event of ["touchmove", "wheel"] as const) document.addEventListener(event, looked, { passive: true });
     document.addEventListener("selectionchange", moved);
     document.addEventListener("input", moved);
     return () => {
       cancelAnimationFrame(frame);
+      clearTimeout(slid);
       stop();
       grown.disconnect();
+      taller.disconnect();
+      document.removeEventListener("focusin", field);
+      for (const event of ["touchmove", "wheel"] as const) document.removeEventListener(event, looked);
       document.removeEventListener("selectionchange", moved);
       document.removeEventListener("input", moved);
     };

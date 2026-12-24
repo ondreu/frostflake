@@ -142,6 +142,31 @@
   .phone-shell .phone-chip { gap: var(--space-2); height: 44px; padding: 0 var(--space-4); border-radius: var(--radius-pill); background: var(--color-surface-2); color: var(--color-text-secondary); font-size: .8125rem; }
   .phone-shell .phone-chip.accent { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 
+  /* Daily and the other lists are written in as well: room to scroll the last line above the toolbar and the keyboard. */
+  .phone-shell:has(.phone-tools) .phone-tab { padding-bottom: calc(var(--toolbar-h, 0px) + var(--space-8) + var(--keyboard-inset, 0px)); }
+  /* The margin of a note, so that the handles in it are whole. */
+  .phone-shell .phone-tab[data-tab="daily"] { padding-inline: var(--space-5); }
+  /* A link in the text is no 44px button: it made its line taller than the bullet, number or box beside it. */
+  .phone-shell .unit .wikilink { min-height: 0; }
+  .phone-shell .u-item { align-items: baseline; }
+  .phone-shell .u-item > * > input[type="checkbox"] { contain: layout; top: calc((16px - 1cap) / 2); }
+
+  /* ---------- open notes ---------- */
+  .phone-find-row { display: flex; align-items: center; gap: var(--space-3); }
+  .phone-find-row > .phone-find { flex: 1; min-width: 0; }
+  .phone-shell .phone-find-row > .phone-tabs-button { width: 52px; height: 52px; border: 1px solid var(--color-border); background: var(--color-surface); }
+  .tab-count { display: grid; place-items: center; box-sizing: border-box; min-width: 22px; height: 22px; padding: 0 var(--space-1); border: 1.8px solid currentColor; border-radius: 7px; font: 700 .75rem/1 var(--font-ui); }
+  .tabs-sheet ul { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; }
+  .tabs-sheet li { display: flex; align-items: center; gap: var(--space-1); }
+  .phone-sheet .tab-choose { flex: 1; min-width: 0; justify-content: flex-start; gap: var(--space-4); height: auto; min-height: 52px; padding: var(--space-2) var(--space-4); border-radius: var(--radius-card);
+    background: none; color: var(--color-text); font-size: .9375rem; font-weight: 450; text-align: start; }
+  .phone-sheet .tab-choose[aria-current] { background: var(--color-accent-soft); color: var(--color-accent-ink); font-weight: 600; }
+  .tab-choose > :is(span, small) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tab-choose > span { flex: 1 1 auto; }
+  .tab-choose > small { flex: 0 0 auto; max-width: 40%; color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 400; }
+  .phone-sheet li > .icobtn { flex: none; width: 48px; height: 48px; }
+  .phone-sheet .tab-add { justify-content: center; width: 100%; margin-top: var(--space-3); height: 52px; border: 0; border-radius: var(--radius-pill); background: var(--color-accent-soft); color: var(--color-accent-ink); font-size: .9375rem; font-weight: 600; }
+
   /* ---------- bottom sheets ---------- */
   .phone-sheet-layer { position: fixed; inset: 0; z-index: 70; }
   .phone-sheet-layer .note-sheet-backdrop { z-index: 70; background: rgb(8 14 20 / 45%); animation: phone-fade var(--motion-normal) ease-out; }

@@ -14,9 +14,12 @@ import { phoneHistory } from "./phone-history.ts";
 import { HOME, opened, toNote as noteMove, type MobileScreen, type Seen } from "./phone-way.ts";
 import { PhoneTiles, type HomeParts } from "./phone-home";
 import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
+import { TabsButton, TabsSheet, type PhoneTabs } from "./phone-tabs";
+import { openTabs } from "./phone-tabs-model.ts";
 import { PhoneTools, hideKeyboard, useFieldFocus, useKeyboardInset, type PhoneTool } from "./phone-tools";
 import { useSettings } from "./settings";
 import { listEdit, wrapEdit, type TextEdit } from "./source-tools-model.ts";
+import type { Tab } from "./workspace-navigation";
 
 export { MobileSearch } from "./phone-search";
 
@@ -66,6 +69,10 @@ const saved = (nav: Nav): SavedView => ({ pkmMobile: nav });
 
 /** What the app hands the phone shell for its one-hand controls. */
 export type PhoneApp = {
+  /** The open notes; switching between them is the workspace's own. */
+  tabs?: PhoneTabs;
+  /** What was opened last, a new object each time: opening the note that is open already must show it too. */
+  asked?: { path: string } | null;
   /** The dock's add button: quick capture, or the things to create; absent in a read-only vault. */
   add?: () => void;
   /** The home page shown, and whether Hearth can be chosen at all. */
@@ -113,7 +120,7 @@ type MobileShellProps = {
   status?: string;
 };
 
-type OpenSheet = "home" | "homePage" | "explorer" | "note" | "ai" | null;
+type OpenSheet = "home" | "homePage" | "explorer" | "note" | "ai" | "tabs" | null;
 
 /**
  * The phone shell, made for one hand: a bottom dock (Home, Explorer, add,
@@ -146,6 +153,12 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   const renamed = useRef(new Map<string, string>());
   // The note a panel was opened over; choosing that same note goes back to it.
   const under = useRef<string | undefined>(undefined);
+  /** The note of each screen under this one, by depth. */
+  const trail = useRef<(string | undefined)[]>([]);
+  /** The document whose tab is being closed: the one that comes in its place is no step forward. */
+  const closing = useRef<string | null>(null);
+  const keepSheet = useRef(false);
+  const answered = useRef(phone.asked);
 
   const scroller = useRef<HTMLDivElement>(null);
   /** Where each document was left; Back returns there. */
@@ -163,6 +176,8 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
 
   function apply(next: Nav) {
     navRef.current = next;
+    trail.current.length = next.depth;
+    trail.current[next.depth] = next.view === "note" ? next.doc : undefined;
     setNav(next);
   }
   function push(next: Omit<Nav, "depth">) {
@@ -207,6 +222,21 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   }
   useEffect(() => {
     const before = seen.current.path;
+    const closed = docPath && closing.current !== null && closing.current === before && docPath !== before;
+    if (closed) {
+      closing.current = null;
+      keepSheet.current = true;
+      seen.current = { path: docPath, place: docPlace, closed: false };
+      wanted.current = null;
+      const now = navRef.current;
+      if (now.view !== "note") return;
+      // Back to the screen it is on already would do nothing.
+      const twice = now.depth > 0 && trail.current[now.depth - 1] === docPath;
+      const next = { ...now, doc: docPath, depth: now.depth - (twice ? 1 : 0) };
+      if (twice) phoneHistory().drop(saved(next)); else phoneHistory().replace(saved(next));
+      apply(next);
+      return;
+    }
     const now = opened(seen.current, docPath, docPlace);
     seen.current = now.seen;
     if (now.what === "renamed") {
@@ -227,9 +257,18 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
     wanted.current = null;
     toNote();
   }, [docPath, docPlace]);
+  // A note that is open already changes nothing above when it is opened again.
+  useEffect(() => {
+    if (!phone.asked || phone.asked === answered.current || phone.asked.path !== docPath) return;
+    answered.current = phone.asked;
+    toNote();
+  }, [phone.asked, docPath]);
   useEffect(() => setScrolled(false), [docPath, nav.view]);
   // A sheet belongs to the screen it was opened on.
-  useEffect(() => setSheet(null), [docPath, nav.view, nav.tab, nav.panel]);
+  useEffect(() => {
+    if (closing.current === null && !keepSheet.current) setSheet(null);
+    keepSheet.current = false;
+  }, [docPath, nav.view, nav.tab, nav.panel]);
 
   const { dock: docked, tiles } = splitDock<MobileDockItem>([
     { id: "home", label: t("workspace.home", "Home"), icon: "home", render: () => null },
@@ -269,6 +308,21 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
     return () => stops.forEach((stop) => stop());
   }, []);
   const back = () => window.history.back();
+  const { tabs } = phone;
+  const tabCount = tabs ? openTabs(tabs.workspace).length : 0;
+  async function closeTab(tab: Tab) {
+    const last = tabCount === 1;
+    if (tab.id === tabs!.workspace.active) closing.current = docPath ?? null;
+    const gone = await tabs!.close(tab);
+    if (!gone || last) closing.current = null;
+    if (!gone || !last) return;
+    setSheet(null);
+    if (navRef.current.view === "note") go.current("home");
+  }
+  async function addTab() {
+    setSheet(null);
+    if (await tabs!.add()) showPanel("search");
+  }
 
   const current = items.find((item) => item.id === tab) ?? items[0];
   const activePanel = panels.find((item) => item.id === nav.panel);
@@ -305,8 +359,9 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
     showNote: toNote, menu: more("home"), pinned: phone.pinned,
     tiles: <PhoneTiles tiles={tiles} onChoose={chooseTab} />,
   };
-  const find = <button type="button" className="phone-find" onClick={() => showPanel("search")}>
-    <Icon name="search" />{t("phone.find", "Find a note")}</button>;
+  const find = <div className="phone-find-row"><button type="button" className="phone-find" onClick={() => showPanel("search")}>
+    <Icon name="search" />{t("phone.find", "Find a note")}</button>
+    {tabs && tabCount > 0 && <TabsButton tabs={tabs} open={sheet === "tabs"} onOpen={() => setSheet("tabs")} />}</div>;
   const addButton = <button type="button" className="phone-add" aria-label={t("phone.add", "Add")} aria-haspopup="dialog" disabled={!phone.add} onClick={phone.add}>
     <Icon name="plus" /></button>;
 
@@ -362,6 +417,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
             <div className="phone-pill phone-bar" role="group" aria-label={t("phone.noteBar", "Note")}>
               <button type="button" className="phone-icon" aria-label={t("workspace.back", "Back")} onClick={back}>
                 <Icon name="chevron" className="back-icon" /><span>{t("workspace.back", "Back")}</span></button>
+              {tabs && <TabsButton label tabs={tabs} open={sheet === "tabs"} onOpen={() => setSheet("tabs")} />}
               {aiReady
                 ? <button type="button" className="phone-icon" aria-label={aiLabel} aria-haspopup="dialog" onClick={() => setSheet("ai")}>
                   <Icon name="chat" /><span>{aiLabel}</span></button>
@@ -401,6 +457,9 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
       ]} />}
       {sheet === "explorer" && <SheetMenu label={t("common.more", "More")} items={explorerSheet} onClose={closeSheet} />}
       {sheet === "note" && <SheetMenu title={title} label={t("common.more", "More")} items={noteSheet} onClose={closeSheet} />}
+      {sheet === "tabs" && tabs && <TabsSheet tabs={tabs} current={tabs.workspace.active} onClose={closeSheet}
+        onChoose={(tab) => { closeSheet(); if (tab.id === tabs.workspace.active) toNote(); else tabs.choose(tab); }}
+        onCloseTab={(tab) => void closeTab(tab)} onAdd={() => void addTab()} />}
       {sheet === "ai" && agent && <PhoneSheet title={aiLabel} className="agent-dock-sheet" onClose={closeSheet} actions={
         <button type="button" className="link" onClick={() => { closeSheet(); chooseTab("agent"); }}>{t("ai.fullScreen", "Full screen")}</button>}>
         <AgentSheetBody {...agent} onOpen={(path) => { closeSheet(); agent.onOpen(path); }} />
