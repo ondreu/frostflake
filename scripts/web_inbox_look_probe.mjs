@@ -151,6 +151,22 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await row.waitFor();
 
     // Everything else stands in one row: Convert to, Append to, and More.
+    await inbox.locator(".inbox-row", { hasText: "Refresh" }).waitFor();
+    if (!phone) {
+      // Pressed while the list still comes to rest: that scroll does not close the menu, a later one does.
+      const scroll = (press) => row.evaluate(async (node, press) => {
+        const page = node.closest(".doc-scroll");
+        node.closest(".inbox-view").style.minHeight = "3000px";
+        page.scrollTop += page.scrollTop > 40 ? -20 : 20;
+        const more = node.querySelector("[data-inbox-more]");
+        if (press) { more.focus({ preventScroll: true }); more.click(); }
+        for (let frame = 0; frame < 6; frame += 1) await new Promise(requestAnimationFrame);
+        return document.querySelectorAll('[data-menu-item="details"]').length;
+      }, press);
+      assert.equal(await scroll(true), 1, `${name}: More stays open after a scroll that came before it`); checks += 1;
+      assert.equal(await scroll(false), 0, `${name}: and closes when the page moves away under it`); checks += 1;
+      await row.evaluate((node) => { node.closest(".inbox-view").style.minHeight = ""; });
+    }
     await row.getByRole("button", { name: "More for Idea for the garden" }).click();
     await page.locator('[data-menu-item="details"]').click();
     await page.getByRole("group", { name: "Capture details" }).waitFor();

@@ -1193,8 +1193,9 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
     // write must not reverse anything twice or clobber a newer action.
     if (!action || disabled || undoing.current) return;
     undoing.current = true;
-    /** Reverses one action and says what came back; null when the host cannot. */
-    const reverse = async (action: ExplorerUndo, inGroup = false): Promise<string | null> => {
+    /** Reverses one action and says what came back; null when the host cannot. `written` runs as soon as
+     *  the files are back: an Undo still offered while the notes are read again would undo nothing. */
+    const reverse = async (action: ExplorerUndo, written: () => void, inGroup = false): Promise<string | null> => {
       // Folder writes reverse by receipt. A failure leaves the receipt's
       // action visible: the tree changed, so nothing was retried silently.
       const call = folderUndoCall(action.kind, action.receiptId);
@@ -1202,6 +1203,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
         const undoFolder = () => host.undoFolder!(call.id);
         const receipt = action.kind !== "folder-delete" && action.from && action.to
           ? await withFolderSaved(action.to, action.from, undoFolder) : await undoFolder();
+        written();
         if (action.kind !== "folder-delete" && receipt.from === action.to) {
           for (const entry of action.entries ?? []) {
             if (!entry.to.startsWith(receipt.from)) continue;
@@ -1213,11 +1215,13 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
       }
       if (action.kind === "delete" && host.restoreFromTrash && action.trashPath) {
         const restored = await host.restoreFromTrash(action.trashPath);
+        written();
         return t("trash.restored", "Restored {path}.", { path: restored.path });
       }
       if (action.kind === "create" && host.deleteNote && action.revision) {
         const deleted = await withDrawingDeleted(action.path, () =>
           host.deleteNote!({ path: action.path, expectedRevision: action.revision! }));
+        written();
         onDeleted?.(action.path, deleted.trashPath);
         return t("explorer.createUndone", "Removed the new note {path} to Trash.", { path: action.path });
       }
@@ -1228,6 +1232,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
           const revision = saved?.revision ?? (inGroup ? (await host.readNote(action.to!)).revision : action.revision!);
           return host.moveNote!(action.to!, revision, action.from!);
         });
+        written();
         onMoved?.(moved, action.to);
         return t("explorer.moveUndone", "Move undone: {path}.", { path: moved.path });
       }
@@ -1235,16 +1240,19 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
     };
     try {
       if (!action.steps) {
-        const said = await reverse(action);
-        if (said === null) return;
-        setUndo((current) => undoAfterWrite(current, action));
-        onImported?.(said);
+        const said = await reverse(action, () => setUndo((current) => undoAfterWrite(current, action)));
+        if (said !== null) onImported?.(said);
         return;
       }
       // The last step first. What cannot go back stops here: it and the steps before it stay undoable.
       const left = [...action.steps];
       try {
-        while (left.length) { await reverse(left[left.length - 1], true); left.pop(); }
+        while (left.length) {
+          const step = left[left.length - 1];
+          await reverse(step, () => { left.pop(); }, true);
+          // The host cannot take this one back: say nothing was forgotten, and stop.
+          if (left[left.length - 1] === step) return;
+        }
       } finally {
         if (left.length < action.steps.length) setUndo((current) => (current === action ? groupUndo(left) : current));
       }

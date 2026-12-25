@@ -69,7 +69,13 @@ export function PopMenu({ at, items, label, start = false, onClose }: {
     const opener = came.current;
     const outside = (event: Event) => { if (!menu.current?.contains(event.target as Node)) close.current(); };
     // The phone's sheet stays while the keyboard leaves and the note settles.
-    const scrolled = (event: Event) => { if (!window.matchMedia("(max-width: 600px)").matches) outside(event); };
+    // Elsewhere a scroll closes it once its button has moved away: the end of a scroll from before the
+    // press, or a list that grew and kept its place, leaves the button where it was.
+    const moved = () => {
+      const now = at.width ? opener?.getBoundingClientRect() : null;
+      return !now || !now.width || Math.abs(now.top - at.top) > 2 || Math.abs(now.right - at.right) > 2;
+    };
+    const scrolled = (event: Event) => { if (!window.matchMedia("(max-width: 600px)").matches && moved()) outside(event); };
     window.addEventListener("pointerdown", outside, true);
     window.addEventListener("scroll", scrolled, true);
     return () => {
