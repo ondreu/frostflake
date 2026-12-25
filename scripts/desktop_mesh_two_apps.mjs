@@ -142,7 +142,7 @@ async function launch(config, places, url = driver) {
 
 async function createVault(window, name) {
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="New notebook"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label^="New notebook"]'));
   await window.fill("form.welcome-card input:not([type])", name);
   await window.click(await window.button("Choose a folder…"));
   await window.until("return document.querySelector('.welcome-location') !== null");

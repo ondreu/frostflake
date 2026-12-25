@@ -8,7 +8,7 @@ import type { AgentProps } from "./agent-dock";
 import { openAi } from "./ai-open";
 import { useAiVisible, useSkills } from "./ai-view";
 import { canPaste, copyPicture, pasteInto } from "./menu-clipboard";
-import { appMenu, embedMenus, linkShapes, openMenu, spokenFor, textMenus } from "./menu-targets";
+import { appMenu, embedMenus, linkShapes, openMenu, spokenFor, textMenus, thingMenus } from "./menu-targets";
 import { Icon, type IconName } from "./icons";
 import type { PopItem } from "./pop-menu";
 import { SheetMenu, type SheetItem } from "./phone-sheet";
@@ -160,6 +160,9 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
   const chosen = window.getSelection();
   const copySelected: Entry[][] = chosen && !chosen.isCollapsed && chosen.getRangeAt(0).intersectsNode(target)
     ? [of([{ id: "copy", label: t("common.copy", "Copy") }], command)] : [];
+
+  const thing = spokenFor(thingMenus, target)?.();
+  if (thing) return { title: thing.title, sheet: window.matchMedia("(max-width: 820px)").matches, selection: null, groups: groupsOf(thing.items) };
 
   const tab = target.closest<HTMLElement>("[data-workspace-tab]");
   if (tab) {
