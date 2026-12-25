@@ -4,6 +4,7 @@
 // card that comes from outside.
 import { loadAiKey, noteAiStatus, readAiConfig, readAiKey } from "./ai-config.ts";
 import { ARTIFACT_RULES, checkArtifact, DATA_RULES, reportText } from "./ai-artifact-rules.ts";
+import { artifactAsks, describeAsks } from "./artifact-asks.ts";
 import { streamChat, type ChatTurn } from "./ai-providers.ts";
 
 export const CARD_RULES = `You write one small card for Hearth, the start page of the notes app Frostflake. Answer with one complete HTML document in a single \`\`\`html block and nothing else.
@@ -73,7 +74,7 @@ export function previewData() {
       case "query.note-preview": return { title: NOTES[0], text: "The first lines of a made-up note." };
       case "query.resurface-note": return { token: "n2", title: NOTES[2], reason: null, total: 1 };
       case "query.frontmatter": return { status: "active" };
-      case "query.base": return { columns: [{ id: "name", name: "Name" }, { id: "status", name: "Status" }], rows: NOTES.slice(0, 3).map((name) => ({ name, cells: [name, "active"] })) };
+      case "query.base": return { columns: [{ id: "name", name: "Name" }, { id: "status", name: "Status" }], rows: NOTES.slice(0, 3).map((name, index) => ({ token: `n${index}`, title: name, name: `${name}.md`, cells: [name, "active"] })) };
       case "query.daily-properties": case "query.csv-rows": return [];
       case "action.toggle-task": { const task = tasks.find((item) => item.token === input.token); if (task) task.status = task.status === "done" ? "open" : "done"; return { changed: true }; }
       case "network.get": throw new Error("The preview has no internet access.");
@@ -83,23 +84,4 @@ export function previewData() {
 }
 
 /** What the card's code will ask for, in plain words, from the calls found in it. */
-export function cardAsks(source: string): { icon: "tasks" | "file" | "calendar" | "check" | "plus" | "link" | "search"; text: string }[] {
-  const calls = new Set([...source.matchAll(/frostflake\s*\.\s*(query|action|network)\s*\.\s*([a-zA-Z]+)/g)].map((match) => match[2]));
-  const asks: ReturnType<typeof cardAsks> = [];
-  const add = (names: string[], icon: ReturnType<typeof cardAsks>[number]["icon"], text: string) => { if (names.some((name) => calls.has(name))) asks.push({ icon, text }); };
-  add(["tasks"], "tasks", "Read your tasks");
-  add(["search"], "search", "Search your notes");
-  add(["recentNotes", "frequentNotes", "pinnedNotes", "selectedNote"], "file", "See the names of recent, pinned or often used notes");
-  add(["notePreview", "resurfaceNote", "frontmatter"], "file", "Read the first lines or properties of notes");
-  add(["base"], "file", "Read one of your bases");
-  add(["dailyNote", "dailyNotes", "dailyProperties"], "calendar", "Read your daily notes");
-  add(["csvRows"], "file", "Read rows of a table file");
-  add(["toggleTask"], "check", "Complete a task when you press it, with Undo");
-  add(["appendDaily", "createDaily", "captureInbox", "createFromTemplate", "setDailyProperty", "upsertCsvRow"], "plus", "Add text or a note when you press a button");
-  add(["openNote", "openDaily", "openTasks"], "file", "Open notes when you press them");
-  const hosts = [...new Set([...source.matchAll(/https?:\/\/([a-z0-9.-]+(?::\d+)?)/gi)].map((match) => match[1].toLowerCase()))];
-  if (calls.has("get") || hosts.length) asks.push({ icon: "link", text: hosts.length ? `Reach the internet: ${hosts.join(", ")}` : "Reach the internet" });
-  // `frostflake.request("…")` or an unusual spelling: named, not hidden.
-  if (/frostflake\s*(\[|\.\s*request)/.test(source)) asks.push({ icon: "link", text: "Something this preview cannot name. Look at the code first." });
-  return asks;
-}
+export const cardAsks = (source: string) => describeAsks(artifactAsks(source));

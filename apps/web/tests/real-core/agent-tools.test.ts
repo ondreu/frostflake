@@ -130,6 +130,12 @@ test("tables: Markdown and CSV are read and changed, and every other byte stays"
   assert.ok(plan.endsWith(tail), "what stood after the table is untouched");
   assert.match(plan, /\| food \| +55 \|\n\| bus \| +12 \|\n/);
 
+  // One value fills a new column; what a change does not know is refused, not dropped.
+  await a.wrote("edit_table", { path: "Budget.csv", changes: [{ op: "add_column", header: "twice", value: "=[@cost]*2" }] });
+  assert.equal(await a.text("Budget.csv"), "item,cost,note,who,twice\nrent,120,\"a, b\",me,=[@cost]*2\nfood,50,,,=[@cost]*2\nbus,12,,,=[@cost]*2\n");
+  await a.wrote("edit_table", { path: "Budget.csv", changes: [{ op: "delete_column", column: "twice" }] });
+  await a.refused("edit_table", { path: "Budget.csv", changes: [{ op: "add_column", header: "x", formula: "=1" }] }, /add_column has no “formula”, so nothing was done\. It takes: header, column, value, values/);
+
   // Sorting goes by what a formula shows, not by its text.
   await a.wrote("edit_table", { path: "Budget", changes: [{ op: "set_cell", row: 2, column: "cost", value: "=B2+1" }, { op: "sort", column: "cost", direction: "descending" }] });
   assert.match(await a.text("Budget.csv"), /^item,cost,note,who\nfood,=[^\n]*\nrent,120,/);
@@ -141,6 +147,38 @@ test("tables: Markdown and CSV are read and changed, and every other byte stays"
   await a.refused("edit_table", { path: "Budget", changes: [{ op: "set_cell", row: 9, column: "cost", value: "1" }] }, /no row 9/);
   await a.refused("edit_table", { path: "Budget", changes: [{ op: "set_cell", row: 1, column: "price", value: "1" }] }, /no column “price”.*item, cost/);
   await a.refused("edit_table", { path: "Budget", changes: [{ op: "add_row", values: { item: "x" } }, { op: "explode" }] }, /no table change “explode”/);
+});
+
+test("CSV formulas: the model learns them, reads their values, and gets the new values with every change", async () => {
+  const a = await agent({ ...FILES, "Costs.csv": "Item,Qty,Price,Total\r\n\"Tea, green\",2,3.5,=[@Qty]*[@Price]\r\nMilk,4,1,\r\nAll,,,=SUM(D2:D3)\r\n" });
+  assert.match(await a.run("load_tools", { groups: ["tables"] }), /A Markdown table never holds one[\s\S]*LOOKUP\(value, search, result\)/);
+  assert.match(await a.run("read_table", { path: "Costs" }), /"formula":"=\[@Qty\]\*\[@Price\]","value":"7"/);
+
+  const added = await a.wrote("edit_table", { path: "Costs", changes: [{ op: "set_cell", row: 2, column: "Total", value: "=[@Qty]*[@Price]" }] });
+  assert.match(added.result, /row 2 Total \(D3\) =\[@Qty\]\*\[@Price\] is 4; row 3 Total \(D4\) =SUM\(D2:D3\) is 11/);
+  assert.equal(await a.text("Costs.csv"), "Item,Qty,Price,Total\r\n\"Tea, green\",2,3.5,=[@Qty]*[@Price]\r\nMilk,4,1,=[@Qty]*[@Price]\r\nAll,,,=SUM(D2:D3)\r\n");
+
+  // An error comes first, with what it means.
+  assert.match((await a.wrote("edit_table", { path: "Costs", changes: [{ op: "set_cell", row: 1, column: "Price", value: "a lot" }] })).result,
+    /formulas show an error; correct them\. Formulas now: row 1 Total \(D2\).*#VALUE! \(.+\)/);
+
+  // The total stays last when asked.
+  await a.wrote("edit_table", { path: "Costs", changes: [{ op: "set_cell", row: 1, column: "Price", value: "0.5" }, { op: "sort", column: "Total", direction: "descending", keep_last: 1 }] });
+  assert.match(await a.text("Costs.csv"), /Total\r\nMilk,[^\n]*\n"Tea, green",[^\n]*\nAll,,,=SUM\(D2:D3\)\r\n$/);
+
+  await a.refused("edit_table", { path: "Costs", changes: [{ op: "set_cell", row: 1, column: "Total", value: "=VLOOKUP(A2,A2:C4,3)" }] },
+    /There is no function VLOOKUP\. The closest are LOOKUP\(value, search, result\).*All functions: SUM/);
+  await a.refused("edit_table", { path: "Plan", changes: [{ op: "add_column", header: "tax", values: ["=B2*0.2"] }] }, /A Markdown table holds no formulas.*to_csv/);
+});
+
+test("a Markdown table becomes a CSV block, where a formula works", async () => {
+  const a = await agent();
+  const done = await a.wrote("edit_table", { path: "Plan", changes: [{ op: "to_csv" }, { op: "add_row", values: ["all", "=SUM(B2:B3)"] }] });
+  assert.match(done.result, /=SUM\(B2:B3\) is 150/);
+  const [head, tail] = PLAN.split(/\| item[\s\S]*\| 50 \|\n/);
+  const plan = await a.text("Plan.md");
+  assert.ok(plan.startsWith(head) && plan.endsWith(tail), "the rest of the note is byte for byte");
+  assert.match(plan, /```csv\nitem,cost\nrent,100\nfood,50\nall,=SUM\(B2:B3\)\n```/);
 });
 
 test("bases are queried, created and changed", async () => {
@@ -325,7 +363,7 @@ test("a tag is renamed everywhere, with a preview, and can be taken back", async
 test("folders, properties and types go through the host's preview, apply and undo", async () => {
   // These need a store with folder journals (the browser probe covers them for real).
   const calls: string[] = [];
-  const base = await agent();
+  const base = await agent({ ...FILES, "Projects/Two.md": (FILES["Projects/Two.md"] as string).replace("---\n", "---\ntype: Note\n") });
   const host: Host = { ...base.host,
     planFolder: async (action) => action.kind === "move" && action.path === "Projects"
       ? { action, from: "Projects", to: action.new_path, entries: [{ path: "Projects", revision: null }, { path: "Projects/One.md", revision: "1" }], links: [], problems: [], collisions: action.new_path === "Templates" ? ["Templates"] : [], revision: "r" }
@@ -355,6 +393,57 @@ test("folders, properties and types go through the host's preview, apply and und
   await base.refused("move_folder", { path: "Ghost", new_path: "Else" }, /no folder “Ghost”/);
   await base.refused("rename_property", { from: "color", to: "c" }, /Nothing uses the property “color”/);
   await base.refused("change_note_type", { path: "Plan", type: "Film" }, /no type “Film”\. The types are: Book/);
+});
+
+const TRIPS = `<!doctype html><title>Trips</title><main id="app"></main><script>frostflake.query.tasks();</script>
+<script type="application/json" data-frostflake-state="ndjson">
+{"id":"r1","ts":"2026-01-01T00:00:00Z","d":"test","v":1}
+</script>
+`;
+
+test("a card follows its artifact, an older copy can be linked, and the model reads what runs", async () => {
+  const { noteRun, noteRunError, clearArtifactRuns } = await import("../../../../packages/ui/src/artifact-runs.ts");
+  const a = await agent({ ...FILES, "Pages/Trips.artifact.html": TRIPS });
+  const layout = async () => (await a.host.hearthRead!())!.layout.cards as any[];
+
+  const added = await a.wrote("add_home_card", { title: "Trips", path: "Trips" });
+  assert.match(added.result, /follows Pages\/Trips\.artifact\.html: change that file and the card runs the new version.*try_card/);
+  const [card] = await layout();
+  assert.equal(card.follows, "Pages/Trips.artifact.html");
+  assert.doesNotMatch((await a.host.hearthCardRead!(card.id)).source, /"r1"/, "the spare page has no saved data");
+
+  // A copy from before: its page stays, and it is linked on request.
+  await a.wrote("add_home_card", { title: "Old trips", html: TRIPS.replace("tasks", "search") });
+  const old = (await layout())[1], page = (await a.host.hearthCardRead!(old.id)).source;
+  assert.equal(old.follows, undefined);
+  const linked = await a.wrote("add_home_card", { card: "Old trips", path: "Trips" });
+  assert.equal((await layout())[1].follows, "Pages/Trips.artifact.html");
+  assert.equal((await a.host.hearthCardRead!(old.id)).source, page);
+  await a.refused("add_home_card", { card: "Old trips", path: "Trips" }, /follows Pages\/Trips\.artifact\.html already/);
+  await linked.undo!();
+  assert.equal((await layout())[1].follows, undefined, "undone");
+
+  // What runs, from the window's own record.
+  const file = await a.host.readArtifact!("Pages/Trips.artifact.html", { kind: "file" });
+  assert.match(await a.run("read_home"), /"page":"follows Pages\/Trips\.artifact\.html","version":"[0-9a-f]{8}","state":"not run in this window yet"/);
+  noteRun("Pages/Trips.artifact.html", file.trustRevision, "running");
+  noteRunError("Pages/Trips.artifact.html", "Error: no such list (line 4 of the script)");
+  noteRun("Pages/Trips.artifact.html", file.trustRevision, "stopped", "Stopped: its code worked for 5 seconds without a pause.");
+  let [facts] = JSON.parse(await a.run("read_home"));
+  assert.deepEqual([facts.state, facts.why, facts.errors[0].text], ["stopped", "Stopped: its code worked for 5 seconds without a pause.", "Error: no such list (line 4 of the script)"]);
+  await a.wrote("replace_in_artifact", { path: "Trips", find: "query.tasks()", replace: "query.tasks({})" });
+  [facts] = JSON.parse(await a.run("read_home"));
+  assert.match(facts.newer, /the present one starts when Home is open/);
+  assert.match(await a.text("Pages/Trips.artifact.html"), /"r1"/, "the saved data stays through an edit");
+  clearArtifactRuns();
+
+  await a.refused("try_card", { card: "Trips" }, /cannot be tried here/);
+});
+
+test("an argument a tool does not have is refused by name, and nothing is written", async () => {
+  const a = await agent(), before = await a.text("Plan.md");
+  await a.refused("add_task", { text: "Buy oats", note_path: "Plan" }, /add_task has no argument “note_path”, so nothing was done\. It takes: text, path/);
+  assert.equal(await a.text("Plan.md"), before);
 });
 
 test("Home cards and pins are added, listed and taken away", async () => {
@@ -415,6 +504,7 @@ test("undo takes back the latest change and asks when that removes a file", asyn
   await a.refused("undo_last_change", {}, /no change of this chat/);
   a.context.lastChange = () => ({ title: "Create X.md", preview: { path: "X.md", before: "", after: "x" }, removes: true, takeBack: async () => { undone++; return null; } });
   const card = await a.wrote("undo_last_change");
+  assert.match(card.result, /latest change of this chat that still stood is taken back/);
   assert.equal(card.change.ask, true);
   assert.equal(card.change.undoes, true);
   assert.equal(undone, 1);
@@ -427,4 +517,41 @@ test("read-only mode refuses every new write", async () => {
   assert.match(await a.run("undo_last_change"), /Writing is turned off/);
   assert.deepEqual(await snapshot(a), was);
   assert.equal(a.cards.length, 0);
+});
+
+test("a base gets computed columns, tells their values, and a function it does not know is refused", async () => {
+  const a = await agent({ ...FILES, "Trips/Rome.md": "---\nstart: 2026-03-10\nend: 2026-03-14\n---\n# Rome\n", "Trips/Oslo.md": "---\nstart: 2026-04-01\nend: 2026-04-02\n---\n# Oslo\n" });
+  const nights = "((date(end) - date(start)) / 86400000).round(0)";
+  const made = await a.wrote("create_base", { title: "Trips", filters: ['file.inFolder("Trips")'], columns: ["file.name", "start"], formulas: { Nights: nights }, view_name: "All trips" });
+  assert.match(made.result, /It is at Trips\.base and lists 2 notes in the view “All trips”\. Computed now: .*Rome\.md: Nights 4/);
+  assert.match(await a.run("query_base", { path: "Trips" }), /"Nights":4/);
+  const before = await a.text("Trips.base");
+  const wider = await a.wrote("change_base", { path: "Trips", formulas: { Long: "if(formula.Nights > 2, \"yes\", \"no\")" } });
+  assert.match(wider.result, /Oslo\.md: Nights 1, Long no/);
+  assert.match(await a.text("Trips.base"), /name: All trips/);
+  await a.wrote("change_base", { path: "Trips", formulas: { Long: "" } });
+  assert.doesNotMatch(await a.text("Trips.base"), /Long/);
+  assert.ok(before.includes("Nights"));
+  await a.refused("change_base", { path: "Trips", formulas: { Bad: "DAYS(end, start)" } }, /cannot be shown: .*Nothing was written; load_tools with bases/);
+});
+
+test("a diagram that does not draw is refused before it is written, with the reason", async () => {
+  const a = await agent();
+  const bad = "# Trip\n\n```mermaid\nflowchart TD\n  A[Tent (two people)] --> B\n```\n";
+  await a.refused("create_note", { title: "Trip", body: bad }, /“flowchart TD” cannot be drawn, so nothing was written: Parse error on line 2/);
+  await a.refused("append_to_note", { path: "Plan", text: "```mermaid\nnonsense\n```" }, /cannot be drawn/);
+  await a.refused("replace_in_note", { path: "Flow", find: "A[Start]", replace: "A[Start (x)]" }, /cannot be drawn/);
+  await a.wrote("replace_in_note", { path: "Flow", find: "After.", replace: "Later." });
+  await a.wrote("replace_in_note", { path: "Flow", find: "A[Start]", replace: 'A["Start (x)"]' });
+  await a.refused("edit_diagram", { path: "Plan", operations: [{ op: "add_node" }] }, /has no Mermaid diagram\. To make one/);
+  const callout = "> [!note] Way\n> ```mermaid\n> flowchart TD\n>   A --> B\n> ```\n";
+  await a.wrote("append_to_note", { path: "Plan", text: callout });
+});
+
+test("a new file says where it is, and a note without a type is told how to get one", async () => {
+  const a = await agent();
+  assert.match((await a.wrote("create_note", { title: "Visit", folder: "Trips", body: "Text" })).result, /It is at Trips\/Visit\.md\./);
+  assert.match((await a.wrote("create_canvas", { title: "Board", nodes: [{ id: "a", text: "One", x: 0, y: 0, width: 200, height: 80 }] })).result, /It is at Board\.canvas\./);
+  await a.wrote("create_object_type", { name: "Trip", properties: [{ key: "status", kind: "text", choices: ["idea", "booked"] }] });
+  await a.refused("change_note_type", { path: "Plan", type: "Trip" }, /has no type yet.*set_properties.*"type": "Trip"/);
 });

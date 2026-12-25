@@ -14,7 +14,7 @@ import { t } from "./i18n";
 import { SheetMenu } from "./phone-sheet";
 import { useSettings } from "./settings";
 import { useDailySettings, useInboxDevice } from "./ai-daily";
-import { setArtifactChecker } from "./ai-artifact-rules";
+import { setArtifactChecker, setCardTrier } from "./ai-artifact-rules";
 import "./ai.css";
 
 const AiPages = lazy(() => import("./ai-pages"));
@@ -22,6 +22,7 @@ const AddAgent = lazy(() => import("./ai-add-agent"));
 
 // The test run of an artifact draws a page, so it is loaded with the first one.
 setArtifactChecker(async (source, signal) => (await import("./ai-artifact-check")).checkArtifact(source, signal));
+setCardTrier(async (host, card, signal) => (await import("./ai-artifact-check")).tryCard(host, card, signal));
 
 export const aiLabel = t("ai.title", "AI");
 export const disconnected = t("ai.notConnected", "Not connected");

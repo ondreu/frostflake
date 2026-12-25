@@ -1,5 +1,6 @@
 import { createElement, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 
+import { CONTROLS } from "./artifact-gesture.ts";
 import type { ArtifactDomNode, ArtifactDomElementNode } from "./artifact-vm-types";
 
 export type ArtifactDomEvent = {
@@ -7,6 +8,8 @@ export type ArtifactDomEvent = {
   targetId: string;
   value?: string;
   checked?: boolean;
+  /** Text was typed, or left: no choice and no press. */
+  typed?: boolean;
 };
 
 const TAGS = new Set((
@@ -298,9 +301,19 @@ export function artifactDomElements(
       const value = element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement
         ? element.value.slice(0, 4096) : undefined;
       const checked = element instanceof HTMLInputElement && /^(checkbox|radio)$/.test(element.type) ? element.checked : undefined;
-      dispatch({ type, targetId: id, value, checked });
+      const typed = (type === "input" || type === "change") && checked === undefined && !(element instanceof HTMLSelectElement);
+      dispatch({ type, targetId: id, value, checked, typed });
     };
     props.onClick = (event: SyntheticEvent<HTMLElement>) => forward("click", event);
+    if (get("data-open-note")) {
+      props["data-opens"] = "note";
+      if (!CONTROLS.has(tag)) {
+        // Reachable and pressed like a link.
+        props.role ??= "link";
+        props.tabIndex = 0;
+        props.onKeyDown = (event: KeyboardEvent<HTMLElement>) => { if (event.key === "Enter" && event.target === event.currentTarget) forward("click", event); };
+      }
+    }
     if (["input", "select", "textarea"].includes(tag)) {
       props.onInput = (event: SyntheticEvent<HTMLElement>) => forward("input", event);
       props.onChange = (event: SyntheticEvent<HTMLElement>) => forward("change", event);

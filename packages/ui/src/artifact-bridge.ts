@@ -1,3 +1,4 @@
+import { clickRefusal, type ClickRefusal } from "./artifact-gesture.ts";
 import { undoPatches } from "./history.ts";
 import type { DailySettings, FolderEntry, NoteHost, Patch, PinnedEntry, SearchHit, VaultTask } from "./host";
 import type { ArtifactAction, ArtifactQuery, ArtifactCapability } from "./artifact-permissions";
@@ -41,9 +42,13 @@ export type ArtifactBridgeOptions = {
   dailySettings?: () => DailySettings;
 };
 
-export type ArtifactBridgeContext = { trustedGesture: boolean };
+export type ArtifactBridgeContext = { trustedGesture: boolean; /** Why there is no click, for the answer. */ refusal?: ClickRefusal };
 export type ArtifactBridgeMessage = { id?: string | number; type: "query" | "action"; name: string; args?: Record<string, unknown> };
 export type ArtifactBridgeReply = { id?: string | number; ok: true; data: unknown } | { id?: string | number; ok: false; error: string };
+
+/** The user said no, or was not asked again after a no. */
+/** Word for word: cards, also those already in vaults, compare it. */
+const NOT_ALLOWED = "Permission denied.";
 
 const queryNames = new Set<ArtifactQuery>([
   "tasks", "search", "recent-notes", "frequent-notes", "pinned-notes", "selected-note", "daily-note", "frontmatter", "base",
@@ -186,7 +191,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const summary = name === "daily-properties"
         ? "Allow this artifact to read declared properties from your daily notes?"
         : "Allow this artifact to read declared columns from its CSV attachment?";
-      if (!await allowed(capability, summary)) throw new Error("Permission denied.");
+      if (!await allowed(capability, summary)) throw new Error(NOT_ALLOWED);
       const settings = { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false,
         ...(options.dailySettings?.() ?? {}) };
       return name === "daily-properties"
@@ -197,7 +202,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (!options.host.queryTasks) throw new Error("Task queries are unavailable.");
       const source = boundedString(args.query, 2_000);
       if (!source) throw new Error("A task query is required.");
-      if (!await allowed(capability, "Allow this artifact to query tasks?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to query tasks?")) throw new Error(NOT_ALLOWED);
       const result = await options.host.queryTasks(source, options.today?.());
       return result.tasks.slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((task) => safeTask(task, rememberTask(task),
         isNotePath(task.path) ? { token: rememberNote(task.path, capability), title: safeNoteTitle(task.path) } : null));
@@ -205,7 +210,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     if (name === "search") {
       const text = boundedString(args.text, 300);
       if (!text) throw new Error("Search text is required.");
-      if (!await allowed(capability, "Allow this artifact to search notes?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to search notes?")) throw new Error(NOT_ALLOWED);
       const result = await options.host.search(text, null, null);
       return result.hits.filter((hit) => pathVisible(hit.path)).slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((hit) => {
         const token = rememberNote(hit.path, capability); return { token, ...safeHit(hit) };
@@ -213,12 +218,12 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     }
     if (name === "recent-notes") {
       if (!options.recentNotes) throw new Error("Recent notes are unavailable.");
-      if (!await allowed(capability, "Allow this artifact to query recent notes?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to query recent notes?")) throw new Error(NOT_ALLOWED);
       return safeRecent(options.recentNotes, capability);
     }
     if (name === "frequent-notes") {
       if (!options.frequentNotes) throw new Error("Frequent notes are unavailable.");
-      if (!await allowed(capability, "Allow this artifact to query frequent notes?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to query frequent notes?")) throw new Error(NOT_ALLOWED);
       const available = new Set(await options.host.listPaths());
       return options.frequentNotes.filter((path) => isNotePath(path) && available.has(path)).slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((path) => ({
         token: rememberNote(path, capability), title: safeNoteTitle(path),
@@ -226,7 +231,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     }
     if (name === "pinned-notes") {
       if (!options.host.listPinned) throw new Error("Pinned notes are unavailable.");
-      if (!await allowed(capability, "Allow this artifact to query pinned notes?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to query pinned notes?")) throw new Error(NOT_ALLOWED);
       const [pinned, paths] = await Promise.all([options.host.listPinned(), options.host.listPaths()]);
       const available = new Set(paths);
       return pinned.filter((pin) => !pin.missing && isNotePath(pin.path) && available.has(pin.path)).slice(0, ARTIFACT_BRIDGE_LIMITS.rows)
@@ -235,13 +240,13 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     if (name === "selected-note") {
       const path = options.selectedNotePath;
       if (!path || !isNotePath(path)) return null;
-      if (!await allowed(capability, "Allow this artifact to query the selected note?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to query the selected note?")) throw new Error(NOT_ALLOWED);
       if (!(await options.host.listPaths()).includes(path)) return null;
       return { token: rememberNote(path, capability), title: safeNoteTitle(path) };
     }
     if (name === "daily-note") {
       if (!options.host.listDailyNotes) throw new Error("Daily notes are unavailable.");
-      if (!await allowed(capability, "Allow this artifact to preview today's daily note?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to preview today's daily note?")) throw new Error(NOT_ALLOWED);
       const entry = await todayEntry();
       const day = options.today?.() ?? localDate();
       if (!entry) return { exists: false, day, title: "Today's daily note" };
@@ -254,7 +259,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (!options.host.listDailyNotes) throw new Error("Daily notes are unavailable.");
       const from = boundedString(args.from, 10), to = boundedString(args.to, 10);
       if (!from || !to || !DAY.test(from) || !DAY.test(to) || from > to) throw new Error("A valid date range is required.");
-      if (!await allowed(capability, "Allow this artifact to see which days have a daily note?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to see which days have a daily note?")) throw new Error(NOT_ALLOWED);
       const [page, paths] = await Promise.all([
         options.host.listDailyNotes(undefined, 400, options.dailySettings?.()), options.host.listPaths(),
       ]);
@@ -266,14 +271,14 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const token = boundedString(args.token, 64);
       const note = token ? noteTokens.get(token) : undefined;
       if (!note || !options.hasPermission(note.source)) throw new Error("Choose a note from a query permission that is still enabled.");
-      if (!await allowed(capability, "Allow this artifact to read the first lines of its notes?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to read the first lines of its notes?")) throw new Error(NOT_ALLOWED);
       const title = safeNoteTitle(note.path);
       return { title, text: plainNotePreview((await options.host.readNote(note.path)).source, title) };
     }
     if (name === "resurface-note") {
       const skip = args.skip === undefined ? 0 : args.skip;
       if (typeof skip !== "number" || !Number.isInteger(skip) || skip < 0 || skip > 10_000) throw new Error("Invalid position.");
-      if (!await allowed(capability, "Allow this artifact to pick an older note from your vault?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to pick an older note from your vault?")) throw new Error(NOT_ALLOWED);
       const picks = await resurfaceOrder();
       if (!picks.length) return null;
       const pick = picks[skip % picks.length];
@@ -283,31 +288,38 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const token = boundedString(args.token, 64);
       const note = token ? noteTokens.get(token) : undefined;
       if (!note || !options.hasPermission(note.source)) throw new Error("Choose a note from a query permission that is still enabled.");
-      if (!await allowed(capability, "Allow this artifact to read note properties?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to read note properties?")) throw new Error(NOT_ALLOWED);
       const snapshot = await options.host.readNote(note.path);
       const properties = await options.host.properties(snapshot.source);
       return Object.fromEntries((properties.properties ?? []).slice(0, 40).map(([key, value]) => [clip(key, 100), value]));
     }
     // Bases are selected from host-listed paths. No arbitrary path or hidden file is accepted.
     const baseName = boundedString(args.name, 240);
-    const rawView = args.view === undefined ? 0 : args.view;
+    const rawView = args.view === undefined || args.view === "" ? 0 : args.view;
     if (!baseName) throw new Error("A named base is required.");
     if (!/\.base$/i.test(baseName) || !pathVisible(baseName)) throw new Error("That base is unavailable.");
-    if (typeof rawView !== "number" || !Number.isInteger(rawView) || rawView < 0 || rawView >= 20) throw new Error("Invalid Base view.");
-    const view = rawView;
-    if (!await allowed(capability, "Allow this artifact to query a named Base view?")) throw new Error("Permission denied.");
+    const byName = typeof rawView === "string" ? boundedString(rawView, 200) : null;
+    if (!byName && (typeof rawView !== "number" || !Number.isInteger(rawView) || rawView < 0 || rawView >= 20)) throw new Error("Give view as its name, or its number from 0.");
+    if (!await allowed(capability, "Allow this artifact to query a named Base view?")) throw new Error(NOT_ALLOWED);
     if (!(await options.host.listPaths()).includes(baseName)) {
       throw new Error("That base is unavailable.");
     }
-    const result = await options.host.queryBase(baseName, view);
+    let result = await options.host.queryBase(baseName, byName ? 0 : rawView as number);
+    if (byName) {
+      const at = result.views.findIndex((entry) => entry.name === byName);
+      if (at < 0) throw new Error(`This base has no view “${byName}”. Its views are: ${result.views.map((entry) => clip(entry.name, 100)).join(", ")}.`);
+      if (at) result = await options.host.queryBase(baseName, at);
+    }
     return { columns: result.columns.slice(0, 30).map(({ id, name: label }) => ({ id: clip(id, 100), name: clip(label, 100) })),
       rows: result.groups.flatMap((group) => group.rows).slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((row) => ({
-        name: row.path.split("/").pop() ?? "", cells: row.cells.slice(0, 30),
+        // A note can be opened with the user's press; any other file only has its name.
+        token: isNotePath(row.path) ? rememberNote(row.path, capability) : null,
+        title: safeNoteTitle(row.path), name: row.path.split("/").pop() ?? "", cells: row.cells.slice(0, 30),
       })) };
   }
 
   async function act(name: ArtifactAction, args: Record<string, unknown>, context: ArtifactBridgeContext) {
-    if (!context?.trustedGesture) throw new Error("A trusted user gesture is required.");
+    if (!context?.trustedGesture) throw new Error(clickRefusal(`action.${name}`, context?.refusal));
     const capability: ArtifactCapability = `vault:action:${name}`;
     if (name === "set-daily-property" || name === "upsert-csv-row") {
       const api = vaultBinding();
@@ -315,7 +327,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const summary = name === "set-daily-property"
         ? "Allow this artifact to set one declared property on a daily note?"
         : "Allow this artifact to add or update one keyed CSV row?";
-      if (!await allowed(capability, summary)) throw new Error("Permission denied.");
+      if (!await allowed(capability, summary)) throw new Error(NOT_ALLOWED);
       const settings = { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false,
         ...(options.dailySettings?.() ?? {}) };
       const result = name === "set-daily-property"
@@ -328,21 +340,21 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     }
     if (name === "open-tasks") {
       if (!options.onOpenTasks) throw new Error("Tasks are unavailable.");
-      if (!await allowed(capability, "Allow this artifact to open Tasks?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to open Tasks?")) throw new Error(NOT_ALLOWED);
       await options.onOpenTasks();
       return { opened: true };
     }
     if (name === "open-note") {
       const token = boundedString(args.token, 64), note = token ? noteTokens.get(token) : undefined;
-      if (!note || !options.hasPermission(note.source) || !isNotePath(note.path) || !options.openNote) throw new Error("Choose a note from an active notes query.");
-      if (!await allowed(capability, "Allow this card to open the note it just saved?")) throw new Error("Permission denied.");
+      if (!note || !options.hasPermission(note.source) || !isNotePath(note.path) || !options.openNote) throw new Error("frostflake.action.openNote() was refused: this token is not from a query of this page. Pass { token } as a query such as tasks, search or recentNotes returned it (for a task: task.note.token). A path or a title is not a token.");
+      if (!await allowed(capability, "Allow this card to open the note you choose?")) throw new Error(NOT_ALLOWED);
       await options.host.readNote(note.path);
       await options.openNote(note.path);
       return { opened: true, title: safeNoteTitle(note.path) };
     }
     if (name === "open-daily") {
       if (!options.openNote) throw new Error("Note navigation is unavailable.");
-      if (!await allowed(capability, "Allow this artifact to open today's daily note?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to open today's daily note?")) throw new Error(NOT_ALLOWED);
       const entry = await todayEntry();
       if (!entry) throw new Error("Today's daily note does not exist yet.");
       await options.host.readNote(entry.path);
@@ -352,7 +364,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     if (name === "create-daily") {
       if (!options.host.dailyNote || !options.openNote) throw new Error("Daily notes are unavailable.");
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
-      if (!await allowed(capability, "Allow this artifact to create today's configured daily note?")) throw new Error("Permission denied.");
+      if (!await allowed(capability, "Allow this artifact to create today's configured daily note?")) throw new Error(NOT_ALLOWED);
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
       const created = await options.host.dailyNote(options.today?.() ?? localDate(), options.dailySettings?.());
       const note = await options.host.readNote(created.path);
@@ -366,7 +378,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         throw new Error("Inbox capture is unavailable or empty.");
       }
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
-      if (!await allowed(capability, `Allow this artifact to capture “${clip(text, 120)}” in the Inbox?`)) throw new Error("Permission denied.");
+      if (!await allowed(capability, `Allow this artifact to capture “${clip(text, 120)}” in the Inbox?`)) throw new Error(NOT_ALLOWED);
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
       const title = captureTitle(text, new Date().toISOString());
       // The same capture as everywhere else, so the vault's own Inbox rule holds for it.
@@ -403,7 +415,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         ? wire && foldCompletion({ startByte: wire.startByte, endByte: wire.endByte, replacement: wire.replacement }, wire.nextLine, current.source)[0]
         : await options.host.planTaskEdit!(current.source, task, { kind: "status", status: done ? "done" : "open", today });
       if (!patch) return { changed: false };
-      if (!await allowed(capability, `Allow this artifact to toggle “${clip(task.text, 120)}”?`)) throw new Error("Permission denied.");
+      if (!await allowed(capability, `Allow this artifact to toggle “${clip(task.text, 120)}”?`)) throw new Error(NOT_ALLOWED);
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
       const saved = await options.host.editNote({ path: task.path, revision: current.revision, patches: [patch] });
       const [inverse] = undoPatches(current.source, [patch], saved.source);
@@ -419,7 +431,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     if (name === "append-daily") {
       const line = boundedString(args.line, 500);
       if (!line || /[\r\n]/.test(line) || !options.host.dailyNote || !options.host.planArtifactDailyAppend) throw new Error("A single daily-note line is required.");
-      if (!await allowed(capability, `Allow this artifact to append “${clip(line, 120)}” to today's daily note?`)) throw new Error("Permission denied.");
+      if (!await allowed(capability, `Allow this artifact to append “${clip(line, 120)}” to today's daily note?`)) throw new Error(NOT_ALLOWED);
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
       const daily = await options.host.dailyNote(options.today?.() ?? localDate(), options.dailySettings?.());
       const current = await options.host.readNote(daily.path);
@@ -447,7 +459,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       cursor = page.next_cursor;
     }
     if (!match || match.kind !== "note" || !pathVisible(match.path)) throw new Error("Choose a template from the configured templates folder.");
-    if (!await allowed(capability, `Allow this artifact to create “${clip(title, 100)}” from template “${clip(template, 100)}”?`)) throw new Error("Permission denied.");
+    if (!await allowed(capability, `Allow this artifact to create “${clip(title, 100)}” from template “${clip(template, 100)}”?`)) throw new Error(NOT_ALLOWED);
     if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
     const saved = await options.host.createNote({ title, templatePath: match.path });
     if (saved.revision && options.host.deleteNote) {

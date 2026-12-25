@@ -1,7 +1,9 @@
 //! CSV sheet formulas: computed values are display-only; the CSV keeps the
 //! formula text. Red-first tests for the shared core (see docs/table-formulas.md).
 
-use pkm_core::sheet::{cell_edit_json, recalculate_sheet, sheet_formulas_json};
+use pkm_core::sheet::{
+    cell_edit_json, check_cell, recalculate_sheet, sheet_formulas_json, shown_formulas,
+};
 
 #[test]
 fn sheet_formula_values_are_computed_without_writing_the_csv() {
@@ -89,4 +91,38 @@ fn csv_formulas_still_evaluate_in_the_full_grid() {
         edited.contains("=B2*C2") && edited.contains("=B3*C3"),
         "formula text was never overwritten"
     );
+}
+
+#[test]
+fn formula_cells_are_read_with_their_value_and_what_an_error_means() {
+    let sheet =
+        "Item,Qty,Price,Total\nTea,2,3.5,=[@Qty]*[@Price]\nMilk,0,2,=C3/B3\nAll,,,=SUM(D2:D2)\n";
+    let shown = shown_formulas(sheet, None).unwrap();
+    let facts: Vec<(&str, &str, &str)> = shown
+        .iter()
+        .map(|cell| (&*cell.cell, &*cell.formula, &*cell.value))
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("D2", "=[@Qty]*[@Price]", "7"),
+            ("D3", "=C3/B3", "#DIV/0!"),
+            ("D4", "=SUM(D2:D2)", "7"),
+        ]
+    );
+    assert_eq!(shown[0].problem, None);
+    assert!(shown[1].problem.unwrap().contains("divides by zero"));
+    let wide = format!("{}Z\n{}=1+1\n", ",".repeat(27), ",".repeat(27));
+    assert_eq!(shown_formulas(&wide, None).unwrap()[0].cell, "AB2");
+    let other = shown_formulas("A\n='Costs'!B2\n", None).unwrap();
+    assert!(other[0].problem.unwrap().contains("workbook view"));
+}
+
+#[test]
+fn a_cell_text_that_cannot_be_a_formula_is_explained() {
+    assert_eq!(check_cell("plain"), Ok(()));
+    assert_eq!(check_cell("= SUM(B2:B4)"), Ok(()));
+    let said = check_cell("=SUMIF(A:A, \"x\", B:B)").unwrap_err();
+    assert!(said.starts_with("=SUMIF("), "{said}");
+    assert!(said.contains("There is no function SUMIF"), "{said}");
 }

@@ -203,7 +203,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "list_inbox", "vault_rules", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment", "list_trash", "restore_from_trash",
             "list_versions", "read_version", "recently_deleted",
             "preview_schema_change", "preview_type_change", "preview_bulk_change",
-            "move_note", "edit_base", "find_broken_links", "move_done_tasks", "search_by_date"}, tools
+            "move_note", "edit_base", "find_broken_links", "move_done_tasks", "search_by_date", "help"}, tools
         # rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
@@ -442,7 +442,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_versions", "read_version", "recently_deleted", "restore_version",
                     "preview_schema_change", "preview_type_change", "preview_bulk_change",
                     "create_canvas", "create_base", "edit_base", "move_note", "find_broken_links",
-                    "move_done_tasks", "search_by_date"}
+                    "move_done_tasks", "search_by_date", "help"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object", "create_object_type", "create_type_template", "update_object_type", "rename_object_type", "remove_object_type", "adopt_object_candidate", "set_property_type",
                              "create_drawing", "edit_drawing", "add_task", "edit_task", "convert_task", "explain_change",

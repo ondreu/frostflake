@@ -1,0 +1,8 @@
+- Callout: "> [!note] Title", then lines starting with "> ". "> [!tip]- Title" starts folded, "+" starts open. Kinds: note, tip, info, success, question, warning, danger, example, quote; any other word works too.
+- Link: [[Note]], [[Note#Heading]], [[Note|shown text]]. Embed: ![[Note]], ![[Note#Heading]], ![[picture.png]], ![[Drawing.excalidraw]], ![[Board.canvas]], ![[Sheet.csv]], ![[Page.artifact.html]], ![[Books.base]].
+- One block elsewhere: end the paragraph or list item with " ^name", then [[Note#^name]] links to it and ![[Note#^name]] shows it live. A block after a table or list gets the ^name on a line of its own.
+- Properties stand at the very start between two lines "---", in YAML: "due: 2026-01-31", "tags: [home, travel]". A note's type is the property "type".
+- Task: "- [ ] Text #task [due:: 2026-01-31]"; also [scheduled:: …], [start:: …], [repeat:: every week], [priority:: high]; "[x]" is done. The task tools write these and take words such as "tomorrow".
+- A comment on a passage is stored as %%>%%passage%%the comment%%; readers see only the passage. The comment tools write it.
+- Highlight ==text==, comment nobody sees %%text%%, footnote [^1], formula $x^2$ or $$ on lines of their own, code in three backticks with its language.
+- Mermaid, CSV tables and base views are code blocks: ```mermaid, ```csv, ```base.

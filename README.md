@@ -60,7 +60,8 @@ disk. No account, no subscription, no lock-in.
   from any note.
 - **Search.** One search over names, text, tags and properties. Search by
   meaning runs on your own device.
-- **Hearth.** A home page made of cards, which you or an AI can build.
+- **Hearth.** A home page made of cards, which you or an AI can build. A card can
+  follow a page in your notes and always shows its newest version.
 - **Looks.** Light and dark, and more than thirty colour themes.
 - **Import.** Bring a folder of Markdown or an export from another app. You see
   a preview first, and an honest list of what could not be carried over.

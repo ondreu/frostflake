@@ -12,6 +12,8 @@ export type CardStopReason = "watchdog" | "teardown" | "revoked";
 export type CardWatchdog = {
   register(id: string, initial?: CardLifecycleState): CardLifecycleState;
   heartbeat(id: string): void;
+  /** The card does not run now (it waits for Run, or is off screen); its silence means nothing. */
+  rest(id: string): void;
   setVisible(id: string, visible: boolean): CardLifecycleState;
   revoke(id: string): CardLifecycleState;
   restart(id: string): CardLifecycleState;
@@ -57,18 +59,22 @@ export function createCardWatchdog(options: {
       const entry = cards.get(id);
       if (entry?.state === "running") arm(id, entry);
     },
+    rest(id) {
+      const entry = cards.get(id);
+      if (entry) disarm(entry);
+    },
     setVisible(id, visible) {
       let entry = cards.get(id);
       if (!entry) {
+        // Timed only from its first sign of life: a card that still loads, or
+        // waits for Run, has not stopped responding.
         entry = { state: visible ? "running" : "paused" };
         cards.set(id, entry);
-        if (visible) arm(id, entry);
         return entry.state;
       }
       if (entry.state === "stopped") return entry.state;
       if (visible && entry.state === "paused") {
         entry.state = "running";
-        arm(id, entry);
       } else if (!visible && entry.state === "running") {
         entry.state = "paused";
         disarm(entry);
@@ -92,7 +98,6 @@ export function createCardWatchdog(options: {
         cards.set(id, entry);
       }
       entry.state = "running";
-      arm(id, entry);
       return entry.state;
     },
     teardownAll() {

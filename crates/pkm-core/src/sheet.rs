@@ -633,6 +633,90 @@ fn formula_values(
     values
 }
 
+/// A formula cell as an assistant or MCP client reads it: where it is, what
+/// was written and what it shows, with what to do when that is an error.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ShownFormula {
+    /// As formulas name it: the header is row 1, so the first row is `D2`.
+    pub cell: String,
+    pub formula: String,
+    pub value: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<&'static str>,
+}
+
+/// Every formula cell of a sheet with its present value, row by row.
+pub fn shown_formulas(
+    source: &str,
+    delimiter: Option<char>,
+) -> Result<Vec<ShownFormula>, SheetError> {
+    let rows: Vec<Vec<String>> = parse_ex(source, delimiter)?
+        .rows
+        .into_iter()
+        .map(|row| row.cells.into_iter().map(|cell| cell.value).collect())
+        .collect();
+    let table = formula_table(rows.clone(), true);
+    let values = pkm_formula::recalculate(&table);
+    let body = rows.into_iter().skip(1).zip(values).enumerate();
+    Ok(body
+        .flat_map(|(row, (texts, values))| {
+            let cells = texts.into_iter().zip(values).enumerate();
+            cells
+                .filter_map(|(column, (formula, value))| {
+                    let value = value?;
+                    let problem = match &value {
+                        pkm_formula::Value::Error(_) if formula.contains('!') => Some(OTHER_SHEET),
+                        pkm_formula::Value::Error(error) => Some(error.about()),
+                        _ => None,
+                    };
+                    Some(ShownFormula {
+                        cell: format!("{}{}", column_letters(column), row + 2),
+                        formula,
+                        value: pkm_formula::render(&value, &table.format),
+                        problem,
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect())
+}
+
+/// Sheets are only read together in the app's workbook view.
+const OTHER_SHEET: &str =
+    "it reads another table of the note, which only the app's workbook view works out";
+
+/// `A`, `B`, … `Z`, `AA` for a column counted from 0.
+fn column_letters(column: usize) -> String {
+    let mut letters = String::new();
+    let mut left = column + 1;
+    while left > 0 {
+        left -= 1;
+        letters.insert(0, char::from(b'A' + (left % 26) as u8));
+        left /= 26;
+    }
+    letters
+}
+
+/// What a formula may contain, from the engine's own list of functions.
+pub fn formula_help() -> String {
+    pkm_formula::functions::help()
+}
+
+/// Refuses the text of a cell below the header when it is a formula that
+/// cannot work whatever the sheet holds, in words that say what to write.
+pub fn check_cell(value: &str) -> Result<(), String> {
+    match value.strip_prefix('=') {
+        Some(formula) => pkm_formula::functions::check(formula.trim())
+            .map_err(|problem| format!("{value} cannot be used. {problem}")),
+        None => Ok(()),
+    }
+}
+
+/// `check_cell` for the apps: what is wrong as a JSON string, or `null`.
+pub fn check_cell_json(value: &str) -> String {
+    serde_json::json!(check_cell(value).err()).to_string()
+}
+
 /// One named sheet as sent by the workbook view.
 #[derive(serde::Deserialize)]
 pub struct WorkbookSheet {

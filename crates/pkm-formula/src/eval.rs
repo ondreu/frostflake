@@ -69,7 +69,7 @@ struct Workbook {
     results: Vec<Option<Value>>,
 }
 
-struct Evaluation<'a> {
+pub(crate) struct Evaluation<'a> {
     workbook: &'a Workbook,
     sheet: usize,
 }
@@ -160,7 +160,7 @@ enum Operand {
     Range(Rect),
 }
 
-type Outcome<T> = Result<T, ErrorKind>;
+pub(crate) type Outcome<T> = Result<T, ErrorKind>;
 
 impl Workbook {
     fn run(&mut self) {
@@ -330,14 +330,14 @@ impl Evaluation<'_> {
         }
     }
 
-    fn value(&self, expr: &Expr, row: u32) -> Outcome<Value> {
+    pub(crate) fn value(&self, expr: &Expr, row: u32) -> Outcome<Value> {
         match self.scalar(self.eval(expr, row)?) {
             Value::Error(error) => Err(error),
             value => Ok(value),
         }
     }
 
-    fn number(&self, expr: &Expr, row: u32) -> Outcome<f64> {
+    pub(crate) fn number(&self, expr: &Expr, row: u32) -> Outcome<f64> {
         to_number(&self.value(expr, row)?)
     }
 
@@ -406,7 +406,7 @@ impl Evaluation<'_> {
     }
 
     /// A value as text for `&`, `CONCAT`, and `LEN`.
-    fn text(&self, value: &Value) -> Outcome<String> {
+    pub(crate) fn text(&self, value: &Value) -> Outcome<String> {
         match value {
             Value::Error(error) => Err(*error),
             value => Ok(crate::render(
@@ -418,7 +418,7 @@ impl Evaluation<'_> {
 
     /// The values of each argument: a range's cells row by row, or the one
     /// value (which may be an error; callers decide).
-    fn each(
+    pub(crate) fn each(
         &self,
         args: &[Expr],
         row: u32,
@@ -440,7 +440,7 @@ impl Evaluation<'_> {
 
     /// The numbers of the arguments as `SUM` reads them: numbers in ranges,
     /// scalars coerced, errors propagated.
-    fn numbers(&self, args: &[Expr], row: u32) -> Outcome<Vec<f64>> {
+    pub(crate) fn numbers(&self, args: &[Expr], row: u32) -> Outcome<Vec<f64>> {
         let mut out = Vec::new();
         self.each(args, row, |value, in_range| {
             match (value, in_range) {
@@ -454,137 +454,19 @@ impl Evaluation<'_> {
         Ok(out)
     }
 
+    /// The table gives what a function takes and what computes it, so a
+    /// function can only be called when it is listed there.
     fn call(&self, name: &str, args: &[Expr], row: u32) -> Outcome<Value> {
-        let arity = |min: usize, max: usize| {
-            if args.len() < min || args.len() > max {
-                Err(ErrorKind::Value)
-            } else {
-                Ok(())
-            }
-        };
-        let number = |value: f64| {
-            if value.is_finite() {
-                Ok(Value::Number(value))
-            } else {
-                Err(ErrorKind::Value)
-            }
-        };
-        match name {
-            "SUM" => number(self.numbers(args, row)?.iter().sum()),
-            "AVERAGE" | "AVG" => {
-                let numbers = self.numbers(args, row)?;
-                if numbers.is_empty() {
-                    return Err(ErrorKind::Div0);
-                }
-                number(numbers.iter().sum::<f64>() / numbers.len() as f64)
-            }
-            "MIN" | "MAX" => {
-                let numbers = self.numbers(args, row)?;
-                let pick = if name == "MIN" { f64::min } else { f64::max };
-                Ok(Value::Number(
-                    numbers.into_iter().reduce(pick).unwrap_or(0.0),
-                ))
-            }
-            "COUNT" | "COUNTA" => {
-                let mut count = 0usize;
-                self.each(args, row, |value, _| {
-                    let counted = match value {
-                        Value::Number(_) => true,
-                        Value::Empty => false,
-                        _ => name == "COUNTA",
-                    };
-                    count += usize::from(counted);
-                    Ok(())
-                })?;
-                Ok(Value::Number(count as f64))
-            }
-            "ROUND" => {
-                arity(1, 2)?;
-                let value = self.number(&args[0], row)?;
-                let digits = match args.get(1) {
-                    Some(arg) => self.number(arg, row)?.trunc().clamp(-400.0, 400.0) as i32,
-                    None => 0,
-                };
-                number(number::round_digits(value, digits))
-            }
-            "ABS" => {
-                arity(1, 1)?;
-                number(self.number(&args[0], row)?.abs())
-            }
-            "IF" => {
-                arity(2, 3)?;
-                if to_bool(&self.value(&args[0], row)?)? {
-                    self.value(&args[1], row)
-                } else {
-                    match args.get(2) {
-                        Some(arg) => self.value(arg, row),
-                        None => Ok(Value::Bool(false)),
-                    }
-                }
-            }
-            "AND" | "OR" => {
-                let mut found = Vec::new();
-                self.each(args, row, |value, in_range| {
-                    match (value, in_range) {
-                        (Value::Error(error), _) => return Err(error),
-                        (Value::Bool(value), _) => found.push(value),
-                        (Value::Number(value), _) => found.push(value != 0.0),
-                        (_, true) => {}
-                        (value, false) => found.push(to_bool(&value)?),
-                    }
-                    Ok(())
-                })?;
-                if found.is_empty() {
-                    return Err(ErrorKind::Value);
-                }
-                Ok(Value::Bool(if name == "AND" {
-                    found.iter().all(|&value| value)
-                } else {
-                    found.iter().any(|&value| value)
-                }))
-            }
-            "NOT" => {
-                arity(1, 1)?;
-                Ok(Value::Bool(!to_bool(&self.value(&args[0], row)?)?))
-            }
-            "CONCAT" => {
-                let mut out = String::new();
-                self.each(args, row, |value, _| {
-                    out.push_str(&self.text(&value)?);
-                    Ok(())
-                })?;
-                Ok(Value::Text(out))
-            }
-            "LEN" => {
-                arity(1, 1)?;
-                let text = self.text(&self.value(&args[0], row)?)?;
-                Ok(Value::Number(text.chars().count() as f64))
-            }
-            "LOOKUP" => {
-                arity(3, 3)?;
-                let wanted = self.value(&args[0], row)?;
-                let search = self.cells_of(&args[1], row)?;
-                let result = self.cells_of(&args[2], row)?;
-                if search.len() != result.len() {
-                    return Err(ErrorKind::Value);
-                }
-                let found = search.iter().position(|value| {
-                    !matches!(value, Value::Error(_))
-                        && compare(&wanted, value) == Some(Ordering::Equal)
-                });
-                match found.map(|index| result[index].clone()) {
-                    Some(Value::Error(error)) => Err(error),
-                    Some(value) => Ok(value),
-                    None => Err(ErrorKind::NotAvailable),
-                }
-            }
-            _ => Err(ErrorKind::Name),
+        let function = crate::functions::find(name).ok_or(ErrorKind::Name)?;
+        if !function.takes(args.len()) {
+            return Err(ErrorKind::Value);
         }
+        (function.run)(self, args, row)
     }
 
     /// The cells of a one-row or one-column range (a single value counts
     /// as one cell).
-    fn cells_of(&self, expr: &Expr, row: u32) -> Outcome<Vec<Value>> {
+    pub(crate) fn cells_of(&self, expr: &Expr, row: u32) -> Outcome<Vec<Value>> {
         match self.eval(expr, row)? {
             Operand::Value(Value::Error(error)) => Err(error),
             Operand::Value(value) => Ok(vec![value]),
@@ -596,7 +478,7 @@ impl Evaluation<'_> {
     }
 }
 
-fn to_number(value: &Value) -> Outcome<f64> {
+pub(crate) fn to_number(value: &Value) -> Outcome<f64> {
     match value {
         Value::Number(number) => Ok(*number),
         Value::Bool(value) => Ok(f64::from(u8::from(*value))),
@@ -606,7 +488,7 @@ fn to_number(value: &Value) -> Outcome<f64> {
     }
 }
 
-fn to_bool(value: &Value) -> Outcome<bool> {
+pub(crate) fn to_bool(value: &Value) -> Outcome<bool> {
     match value {
         Value::Number(number) => Ok(*number != 0.0),
         Value::Bool(value) => Ok(*value),
@@ -618,7 +500,7 @@ fn to_bool(value: &Value) -> Outcome<bool> {
 
 /// The comparison of two non-error values of the same kind (empty taking
 /// the other's kind); `None` for different kinds.
-fn compare(left: &Value, right: &Value) -> Option<Ordering> {
+pub(crate) fn compare(left: &Value, right: &Value) -> Option<Ordering> {
     match (left, right) {
         (Value::Empty, Value::Empty) => Some(Ordering::Equal),
         (Value::Number(a), Value::Number(b)) => a.partial_cmp(b),

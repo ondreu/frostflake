@@ -2,6 +2,7 @@
 // calls the app uses. Every write is a proposed change: it is shown to the
 // user and applied through the revision-checked host write only when the
 // write mode allows it (read-only offers no write tools at all).
+import { checkDiagrams } from "./ai-diagram-check.ts";
 import type { AiWriteMode } from "./ai-config.ts";
 import type { ToolCall, ToolSpec } from "./ai-providers.ts";
 import { chartFrom, type Chart } from "./ai-chart-model.ts";
@@ -77,11 +78,11 @@ const READ_TOOLS: ToolSpec[] = [
 ];
 
 const WRITE_TOOLS: ToolSpec[] = [
-  { name: "create_note", description: "Create a new note. The user sees it before it is written.",
+  { name: "create_note", description: "Create a new note. The user sees it before it is written. The answer says where it is.",
     parameters: { type: "object", properties: {
-      title: { type: "string", description: "The note's name without .md" },
+      title: { type: "string", description: "The note's name without .md; it is shown as the heading, so the body starts below it" },
       folder: { type: "string", description: "Folder path, \"\" for the root" },
-      body: { type: "string", description: "Markdown content" },
+      body: { type: "string", description: "Markdown content; with a template it goes after the template's text" },
       template: { type: "string", description: "Start from this template of the vault, by name" },
     }, required: ["title", "body"] } },
   { name: "undo_last_change", description: "Take back the latest change you made in this chat. The user sees it first.",
@@ -146,6 +147,8 @@ const DECLINED = "The user did not apply this change (declined).";
 // Names no note: the app may have resolved the model's "Hub" to a full path it never saw.
 const REPAIR = "The test run found problems, so the user has not seen it yet. Correct them and call the tool again with the whole page.";
 const APPLIED = "Done: the user applied this change.";
+/** Names nothing of the vault, so it needs no consent of its own. */
+const TAKEN_BACK = `${APPLIED} The latest change of this chat that still stood is taken back; the ones before it stand.`;
 
 /**
  * Whether a tool's result can carry vault content and so needs the user's
@@ -159,7 +162,7 @@ export function resultCarriesVaultContent(name: string, result: string): boolean
   // A page the model just wrote, tested with made-up data.
   if (name === "create_artifact" && result.startsWith(REPAIR)) return false;
   if (!WRITE_NAMES.has(name)) return true;
-  return !(result === WRITES_OFF || result === DECLINED || result === APPLIED);
+  return !(result === WRITES_OFF || result === DECLINED || result === APPLIED || result === TAKEN_BACK);
 }
 
 /** Every tool this host and write mode allow. */
@@ -183,7 +186,7 @@ function allowed(host: NoteHost, mode: AiWriteMode, web: boolean): ToolSpec[] {
 export function toolSpecs(host: NoteHost, mode: AiWriteMode, web = false, groups?: ReadonlySet<GroupName>): ToolSpec[] {
   const all = allowed(host, mode, web);
   const names = new Set(all.map((tool) => tool.name));
-  const open = (Object.keys(GROUPS) as GroupName[]).filter((group) => GROUPS[group].tools.some((name) => names.has(name)));
+  const open = (Object.keys(GROUPS) as GroupName[]).filter((group) => !GROUPS[group].tools.length || GROUPS[group].tools.some((name) => names.has(name)));
   const load: ToolSpec = { name: "load_tools",
     description: `Get the tools of one or more groups, then call them. Ask before saying something cannot be done. Groups:\n${open.map((group) => `${group}: ${GROUPS[group].about}`).join("\n")}`,
     parameters: { type: "object", properties: { groups: { type: "array", items: { type: "string", enum: open } } }, required: ["groups"] } };
@@ -220,9 +223,11 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
         templatePath = templates.find((item) => item.name.toLowerCase() === wanted || item.path.toLowerCase() === wanted)?.path;
         needs(templatePath, `No template matches “${str(args.template)}”. The templates are: ${templates.map((item) => item.name).join(", ") || "none"}.`);
       }
+      await checkDiagrams("", body);
       const preview = { path, before: "", after: templatePath ? `From the template ${templatePath}\n${body}` : body };
       return {
         id: changeId(), title: `Create ${path}`, preview, reversible: !!host.deleteNote, creates: true,
+        said: () => `It is at ${preview.path}.${preview.path === path ? "" : ` This notebook files notes by itself${folder ? `, so “${folder}” was not used; move_note moves it there if the user wants it` : ""}.`}`,
         async apply() {
           const receipt = await host.createNote!({ title, folder: folder || undefined, body, ...(templatePath ? { templatePath } : {}) });
           // The host may choose the folder or a free name itself.
@@ -243,6 +248,7 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
       const after = note.source.slice(0, plan.index) + replace + note.source.slice(plan.index + find.length);
       const change = patchChange(host, path, note.revision, note.source, plan.startByte, plan.endByte, replace, `Edit ${path}`,
         { path, before, after: around(after, plan.index, plan.index + replace.length) });
+      await checkDiagrams(note.source, after);
       // Taking a passage out altogether is a deletion.
       return replace === "" ? { ...change, ask: true } : change;
     }
@@ -255,6 +261,7 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
       const joiner = note.source === "" || note.source.endsWith("\n\n") ? "" : note.source.endsWith("\n") ? "\n" : "\n\n";
       const addition = `${joiner}${text}${text.endsWith("\n") ? "" : "\n"}`;
       const end = bytes(note.source);
+      await checkDiagrams("", text);
       // Nothing is removed: the card shows only what is added.
       return patchChange(host, path, note.revision, note.source, end, end, addition, `Add to ${path}`,
         { path, before: "", after: text.replace(/\n+$/, "") });
@@ -292,7 +299,7 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
 
 const areaContext = (context: ToolContext): AreaContext => ({
   host: context.host, daily: context.daily, inbox: context.inbox, report: context.report,
-  lastChange: context.lastChange, files: context.files, pdfText: context.pdfText,
+  lastChange: context.lastChange, files: context.files, pdfText: context.pdfText, signal: context.signal,
 });
 
 /** Notes by the day they last changed, from `from` to `to`, in the user's own time zone. */
@@ -325,11 +332,21 @@ async function countByDay(host: NoteHost, from: string, to: string) {
     days: Object.fromEntries(days), folders: Object.fromEntries([...folders].sort((a, b) => b[1] - a[1])) };
 }
 
+/** An argument the tool does not have would change what it does without anyone knowing: refused, with those it has. */
+function checkArguments(call: ToolCall, spec: ToolSpec | undefined) {
+  const taken = (spec?.parameters as { properties?: Record<string, unknown> } | undefined)?.properties;
+  if (!taken) return;
+  const unknown = Object.keys(call.args).filter((name) => !Object.hasOwn(taken, name));
+  needs(!unknown.length, `${call.name} has no argument ${unknown.map((name) => `“${name}”`).join(", ")}, so nothing was done. It takes: ${Object.keys(taken).join(", ") || "nothing"}.`);
+}
+
 /** Runs one tool call and returns what the model reads back. Failures become text the model can act on. */
 export async function runTool(call: ToolCall, context: ToolContext): Promise<string> {
   const { host } = context;
   const args = call.args;
   try {
+    const spec = allowed(host, context.mode, !!context.web).find((tool) => tool.name === call.name);
+    checkArguments(call, spec);
     if (WRITE_NAMES.has(call.name)) {
       if (context.mode === "read") return WRITES_OFF;
       const change = await proposeWrite(call, context);
@@ -342,7 +359,8 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
       const decision = await context.approve(change);
       if (!decision.applied) return decision.reason === "declined" ? DECLINED : `The user did not apply this change (${decision.reason}).`;
       for (const path of new Set([decision.path, ...change.also ?? []])) context.changed?.(path);
-      const said = change.said?.();
+      if (change.undoes) return TAKEN_BACK;
+      const said = change.said?.() ?? (change.creates ? `It is at ${change.preview.path}.` : "");
       return said ? `${APPLIED} ${said}` : APPLIED;
     }
     switch (call.name) {
@@ -433,9 +451,11 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
     }
     if (call.name === "load_tools") {
       const offered = new Set(allowed(host, context.mode, !!context.web).map((tool) => tool.name));
-      const got = askedGroups(args).flatMap((group) => GROUPS[group].tools.filter((name) => offered.has(name)));
-      needs(got.length, `Name one or more of these groups: ${Object.keys(GROUPS).join(", ")}.`);
-      return `Loaded: ${got.join(", ")}. Call them now.`;
+      const groups = askedGroups(args);
+      const got = groups.flatMap((group) => GROUPS[group].tools.filter((name) => offered.has(name)));
+      needs(got.length || groups.includes("writing"), `Name one or more of these groups: ${Object.keys(GROUPS).join(", ")}.`);
+      const { helpFor } = await import("./ai-help.ts");
+      return [...got.length ? [`Loaded: ${got.join(", ")}. Call them now.`] : [], ...helpFor(groups)].join("\n\n");
     }
     const area = areaOf(call.name);
     if (area) {

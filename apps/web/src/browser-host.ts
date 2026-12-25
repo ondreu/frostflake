@@ -1844,6 +1844,10 @@ export function browserHost(
       if (status !== 0) return { error: text || "The sheet is not valid UTF-8." };
       return JSON.parse(text) as SheetFormulas;
     },
+    async checkCell(value) {
+      const [status, bytes] = (await loadSheets()).call("pkm_check_cell", [new TextEncoder().encode(value)]);
+      return status === 0 ? JSON.parse(new TextDecoder().decode(bytes)) as string | null : null;
+    },
     async workbookFormulas(workbook) {
       const sheets = await loadSheets();
       const [status, bytes] = sheets.call("pkm_workbook_formulas", [new TextEncoder().encode(JSON.stringify(workbook))]);

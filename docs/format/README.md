@@ -346,8 +346,8 @@ An external vault's detected daily convention is offered, never imposed.
 `crates/pkm-vault-fs/src/daily.rs`; tests `crates/pkm-vault-fs/tests/daily.rs`
 and the MCP detection test named in N4.
 
-**Rule T1 — a task is a Markdown checkbox.** `append_line` writes one
-`- [ ] …` line and the vault's filter (default `#task`, configurable in
+**Rule T1 — a task is a Markdown checkbox.** A task tool (`add_task`)
+writes one `- [ ] …` line and the vault's filter (default `#task`, configurable in
 `.frostflake/tasks.json`) decides which checkboxes count. An empty filter
 makes every checkbox a task. Natural dates and recurrence are parsed by the
 shared core; query blocks read tasks, they do not store results. Any one

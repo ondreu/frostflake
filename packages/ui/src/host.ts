@@ -582,7 +582,7 @@ export type TableEdit =
   | { op: "insert_column"; column: number; header?: string; values?: string[] }
   | { op: "delete_column"; column: number }
   | { op: "move_column"; from: number; to: number }
-  | { op: "sort"; column: number; direction?: "ascending" | "descending" }
+  | { op: "sort"; column: number; direction?: "ascending" | "descending"; keep_last?: number }
   | { op: "fill_down"; column: number; from_row: number; to_row: number }
   | { op: "duplicate_row"; row: number }
   | { op: "duplicate_column"; column: number }
@@ -600,10 +600,12 @@ export type CsvBlockEdit =
   | { op: "insert_row"; row: number; values: string[] }
   | { op: "delete_row"; row: number }
   | { op: "set_cells"; cells: { row: number; column: number; value: string }[] }
-  | { op: "insert_column"; column: number }
+  | { op: "insert_column"; column: number; header?: string; values?: string[] }
   | { op: "delete_column"; column: number }
   | { op: "move_row"; from: number; to: number }
   | { op: "move_column"; from: number; to: number }
+  /** By what the column shows; `keep_last` rows at the end stay, such as a total. */
+  | { op: "sort"; column: number; descending?: boolean; keep_last?: number }
   /** The old index of each row in its new place; row 0 stays. */
   | { op: "sort_rows"; order: number[] };
 /** A CSV/TSV fence: its grid, display values and byte range in the note. */
@@ -1441,6 +1443,8 @@ export interface NoteHost {
   sheet(source: string): Promise<SheetGrid>;
   /** Computed values of the sheet's formulas, shown without writing the CSV. */
   sheetFormulas(source: string): Promise<SheetFormulas>;
+  /** Why a cell's text cannot work as a formula and what to write instead, or null. */
+  checkCell?(value: string): Promise<string | null>;
   workbookFormulas?(sheets: WorkbookFormulaSheet[]): Promise<WorkbookFormulas>;
   /** A `csv`/`tsv` fence by index, with its grid and display values. */
   csvBlock(source: string, index: number): Promise<CsvBlockData>;

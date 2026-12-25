@@ -57,3 +57,17 @@ test("revoked cards report the revocation and stay stopped until re-enabled", ()
   assert.equal(watchdog.restart("card"), "running");
   assert.equal(watchdog.state("card"), "running");
 });
+
+test("a card that waits for Run, or stopped running, is not taken for a hanging one", async () => {
+  const stopped: string[] = [];
+  const watchdog = createCardWatchdog({ timeoutMs: 15, onStop: (id, reason) => { stopped.push(`${id}:${reason}`); } });
+  watchdog.setVisible("waits", true);
+  watchdog.setVisible("rests", true);
+  watchdog.heartbeat("rests");
+  watchdog.rest("rests");
+  watchdog.setVisible("hangs", true);
+  watchdog.heartbeat("hangs");
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(stopped, ["hangs:watchdog"]);
+  watchdog.dispose();
+});

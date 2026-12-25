@@ -280,6 +280,31 @@ fn add_and_delete_edge() {
 }
 
 #[test]
+fn deleting_an_edge_keeps_its_boxes_and_their_labels() {
+    let without = |body: &str, from: &str, to: &str| {
+        edit(body, json!([{"op": "delete_edge", "from": from, "to": to}]))
+    };
+    assert_eq!(
+        without(
+            "flowchart TD\n    A[Rain barrel] -->|by hose| B[Pump]\n    B --> C\n",
+            "A",
+            "B"
+        ),
+        "flowchart TD\n    A[Rain barrel]\n    B[Pump]\n    B --> C\n"
+    );
+    // A chain falls into its two halves.
+    assert_eq!(
+        without("flowchart TD\n  A[One] --> B[Two] --> C[Three]\n", "A", "B"),
+        "flowchart TD\n  A[One]\n  B[Two] --> C[Three]\n"
+    );
+    // A bare box stays when only this line names it, and once is enough.
+    assert_eq!(
+        without("flowchart TD\n  A --> B\n  B --> C\n", "A", "B"),
+        "flowchart TD\n  A\n  B --> C\n"
+    );
+}
+
+#[test]
 fn rename_node_rewrites_its_id_everywhere() {
     let body = "flowchart TD\n    start[Start] --> mid{Mid?}\n    mid --> done[Done]\n    start --> done\n";
     let edited = edit(

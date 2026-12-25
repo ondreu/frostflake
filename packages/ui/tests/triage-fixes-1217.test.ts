@@ -102,7 +102,7 @@ test("R6-2: a captured note has a recognisable name and a plain open prompt", ()
   assert.match(capture, /captureTitle\(/, "the title is what the captured text says");
   assert.doesNotMatch(capture, /Capture \$\{createdAt/, "no timestamp-plus-random-id machine name");
   assert.doesNotMatch(capture, /randomToken\(\)/, "the file is told apart by its number, so the title stays as it was written");
-  assert.match(bridge, /Allow this card to open the note it just saved\?/, "plain open prompt");
+  assert.match(bridge, /Allow this card to open the note you choose\?/, "plain open prompt");
   assert.doesNotMatch(bridge, /Allow this artifact to open “/, "no artifact wording and no long id in the note prompt");
 });
 

@@ -1,4 +1,4 @@
-import { createArtifactBridge, type ArtifactBridgeReply } from "./artifact-bridge.ts";
+import { createArtifactBridge, type ArtifactBridgeContext, type ArtifactBridgeReply } from "./artifact-bridge.ts";
 import type { ArtifactCapability } from "./artifact-permissions.ts";
 import type { NoteHost } from "./host.ts";
 import type { VaultBridgeBinding } from "./artifact-bridge.ts";
@@ -22,7 +22,7 @@ export type BridgeGuard = {
   /** Per-request check the runner calls before dispatching to the bridge. */
   beforeRequest(method: string, gesture: boolean): Promise<BridgeGuardCheck>;
   /** Guarded dispatch: recheck, budget, then the real bridge. */
-  dispatch(input: unknown, context: { trustedGesture: boolean }): Promise<ArtifactBridgeReply>;
+  dispatch(input: unknown, context: ArtifactBridgeContext): Promise<ArtifactBridgeReply>;
   /** Why the guard last refused (also what the card shows), or null. */
   reason(): BridgeGuardReason | null;
   /** True while the card still holds its run grant. */

@@ -1,0 +1,5 @@
+- A card made from an artifact file follows it: after an edit of the file the card runs the new version, with the data saved in the file. If the new version asks for more access than the user allowed, it waits for their OK on the card.
+- A card with a page of its own does not change when an artifact does. Let it follow a file instead (its own page and what it saved are kept).
+- A new card starts after the user presses Run on it once; built-in cards start by themselves. Each kind of access is asked for at its first use.
+- A card runs only while Home is open. When it stops, it says why, and Run again starts it.
+- A page has 5 seconds for one piece of work, 120 requests a minute and 2 MB.

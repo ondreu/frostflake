@@ -5,7 +5,10 @@ import type { ArtifactDomNode } from "./artifact-vm-types";
 import { useEffect, useRef, useState } from "react";
 import { artifactBusy, artifactDomElements, artifactFields, parseArtifactHtml, type ArtifactDomEvent } from "./artifact-dom";
 import { ARTIFACT_INLINE_MAX_BYTES, artifactSourceBytes } from "./artifact-runner-policy";
-import { startArtifactVm } from "./artifact-vm";
+import { createClickPass, noteToOpen, type ClickRefusal } from "./artifact-gesture.ts";
+import type { ArtifactRun, StopReason } from "./artifact-runs.ts";
+import { stopText } from "./artifact-stops.ts";
+import { startArtifactVm, type ArtifactVmError } from "./artifact-vm";
 import { loadArtifactProfile } from "./artifact-profile";
 import { t } from "./i18n";
 
@@ -13,7 +16,10 @@ export type ArtifactBridgeRequest = {
   method: string;
   args: unknown[];
   gesture: boolean;
+  /** Without a gesture: why the call has none. */
+  refusal?: ClickRefusal;
 };
+const STOPS: Record<ArtifactVmError, StopReason> = { "too-large": "too-large", timeout: "timeout", runtime: "error", worker: "sandbox" };
 
 export type ArtifactRunnerProps = {
   source: string;
@@ -29,9 +35,17 @@ export type ArtifactRunnerProps = {
   onHeartbeat?: () => void;
   /** Called every 2 s while running so a silent busy loop is still a heartbeat. */
   onWatchdogTick?: () => void;
+  /** Called when it no longer runs, so that silence is not taken for a hang. */
+  onRest?: () => void;
   onRequest?: (message: ArtifactBridgeRequest) => Promise<unknown>;
   onRun?: () => Promise<boolean> | boolean;
   autoRun?: boolean;
+  /** Why it waits for the button, and what the button says then. */
+  waiting?: { text: string; run: string };
+  /** What it does now, and why it stopped or waits. */
+  onState?: (state: ArtifactRun["state"], why?: string) => void;
+  /** An error in its code that did not stop it, or a call that was refused. */
+  onProblem?: (text: string) => void;
   /** Changes when the vault or the day changed: the card is asked to read again. */
   refreshKey?: string | number;
   /** Keeps half-written text of this card while it is off screen or Hearth is closed. */
@@ -55,7 +69,7 @@ export function clearArtifactDrafts() { drafts.clear(); }
 
 export function ArtifactRunner({
   source, byteLen, profile, title = t("artifact.html", "HTML artifact"), className = "", height, stateVersion, active = true, onRun,
-  onRequest, autoRun, onHeartbeat, onWatchdogTick, refreshKey, draftKey,
+  onRequest, autoRun, onHeartbeat, onWatchdogTick, refreshKey, draftKey, waiting, onState, onProblem, onRest,
 }: ArtifactRunnerProps) {
   const [running, setRunning] = useState(Boolean(autoRun));
   // Auto-run is permission-derived by the host and may become true after the
@@ -67,7 +81,7 @@ export function ArtifactRunner({
     if (previousAutoRun.current !== next) {
       previousAutoRun.current = next;
       setRunning(next);
-      if (!next) setFailure(false);
+      if (!next) { setFailure(false); setTrouble(""); }
     }
   }, [autoRun]);
   const [attempt, setAttempt] = useState(0);
@@ -91,11 +105,15 @@ export function ArtifactRunner({
     return () => observer.disconnect();
   }, []);
   const [failure, setFailure] = useState<string | false>(false);
+  /** Something the user pressed that did not work. */
+  const [trouble, setTrouble] = useState("");
   const vm = useRef<ReturnType<typeof startArtifactVm> | null>(null);
   const request = useRef(onRequest);
   const heartbeatCallback = useRef(onHeartbeat);
   const ticker = useRef(createStableHeartbeat(() => {}, 2_000));
-  const authorizedEvent = useRef<{ id: string; expires: number } | null>(null);
+  const click = useRef(createClickPass());
+  const report = useRef({ onState, onProblem, onRest });
+  report.current = { onState, onProblem, onRest };
   request.current = onRequest;
   // Re-renders must only swap the callback, never re-arm the timer: a healthy
   // card signals every 2 s while its watchdog waits 5 s for real silence.
@@ -123,7 +141,7 @@ export function ArtifactRunner({
       if (!live) return;
       live = false;
       clearTimeout(patience);
-      authorizedEvent.current = null;
+      click.current.clear();
       vm.current?.terminate();
       vm.current = null;
     };
@@ -133,8 +151,8 @@ export function ArtifactRunner({
       vm.current = startArtifactVm(parsed.scripts.join("\n;\n"), {
         initialDom: parsed.dom, profileSource,
         onSnapshot: (tree) => {
-          heartbeatCallback.current?.();
           if (!live) return;
+          heartbeatCallback.current?.();
           for (const field of artifactFields(tree)) {
             const kept = restore.get(field.name);
             restore.delete(field.name);
@@ -147,19 +165,18 @@ export function ArtifactRunner({
           if (settled || !artifactBusy(tree)) settle();
           else setSnapshot((previous) => previous ?? tree);
         },
-        onError: (_reason, message) => { if (live) setFailure(message || "Artifact failed."); stop(); },
+        onError: (reason, message) => { if (live) setFailure(stopText(STOPS[reason], message)); stop(); },
+        onLog: ({ level, text }) => { if (live && (level === "error" || level === "warn")) report.current.onProblem?.(text); },
         onRequest: (message) => {
           if (!live) return;
-          const event = authorizedEvent.current;
-          const gesture = !!event && message.eventId === event.id && performance.now() <= event.expires;
-          if (gesture && /^(?:action\.|state\.(?:append|replace)$|network\.)/.test(message.method)) authorizedEvent.current = null;
+          const pressed = click.current.take(message.method, message.eventId);
           const activeVm = vm.current;
           const dispatch = request.current;
           if (!activeVm || !dispatch) {
             activeVm?.respond(message.id, undefined, { code: "permission_denied" });
             return;
           }
-          void dispatch({ method: message.method, args: message.args, gesture }).then(
+          void dispatch({ method: message.method, args: message.args, ...pressed }).then(
             (result) => { if (live) activeVm.respond(message.id, result); },
             (error: unknown) => {
               if (!live) return;
@@ -172,7 +189,7 @@ export function ArtifactRunner({
           );
         },
       });
-    }).catch((error: unknown) => { if (live) setFailure((error as Error)?.message || "Artifact failed."); stop(); });
+    }).catch((error: unknown) => { if (live) setFailure(stopText("sandbox")); report.current.onProblem?.((error as Error)?.message ?? ""); stop(); });
     return stop;
   }, [source, profile, running, near, tooLarge, attempt, active]);
 
@@ -190,34 +207,48 @@ export function ArtifactRunner({
     vm.current?.dispatch({ type: "refresh", targetId: "root", gesture: false, eventId: "" });
   }, [refreshKey]);
 
-  const send = (event: ArtifactDomEvent) => {
+  const send = ({ typed, ...event }: ArtifactDomEvent) => {
     if (!vm.current) return;
     if (event.type === "input" && draftKey && event.value !== undefined) {
       const field = artifactFields(snapshot).find((entry) => entry.nodeId === event.targetId);
       if (field) keepDraft(draftKey, field.name, event.value);
     }
-    const id = newId();
-    authorizedEvent.current = { id, expires: performance.now() + 1500 };
+    const id = click.current.begin(newId(), typed);
+    setTrouble("");
+    // data-open-note: the host opens the note itself, with this click's one action.
+    const token = event.type === "click" ? noteToOpen(snapshot, event.targetId) : null;
+    if (token !== null && request.current) {
+      click.current.take("action.open-note", id);
+      request.current({ method: "action.open-note", args: [{ token }], gesture: true }).catch((error: unknown) => {
+        const text = (error as { code?: string })?.code ?? "";
+        setTrouble(t("artifact.openFailed", "The note could not be opened."));
+        report.current.onProblem?.(`data-open-note: ${text}`);
+      });
+    }
     vm.current.dispatch({ ...event, eventId: id, gesture: true });
   };
 
   useEffect(() => {
     if (!running || !active || !onWatchdogTick) return;
     ticker.current.start();
-    return () => ticker.current.stop();
+    return () => { ticker.current.stop(); report.current.onRest?.(); };
   }, [running, active, Boolean(onWatchdogTick)]);
 
+  const why = tooLarge ? stopText("too-large") : failure || (!running ? waiting?.text : undefined);
+  const state: ArtifactRun["state"] = tooLarge || failure ? "stopped" : !running ? "waiting" : near && active ? "running" : "off-screen";
+  useEffect(() => { report.current.onState?.(state, why || undefined); }, [state, why]);
+  useEffect(() => () => report.current.onState?.("off-screen"), []);
+
   return <section ref={container} className="artifact-runner" aria-label={title}>
-    {tooLarge && <p role="status">{t("artifact.tooLarge", "Artifact source exceeds the 2 MB limit.")}</p>}
-    {failure && <p role="alert">{t("artifact.executionStopped", "The artifact stopped. You can try running it again.")}{" "}
-      <small className="artifact-problem">{failure.slice(0, 300)}</small></p>}
+    {why && <p role={failure || tooLarge ? "alert" : "status"} className="artifact-problem">{why}</p>}
+    {trouble && running && !failure && <p role="alert" className="artifact-problem">{trouble}</p>}
     {!tooLarge && (!running || failure) && <button type="button" className="secondary" onClick={() => {
       void Promise.resolve(onRun?.() ?? true).then((allowed) => {
         if (!allowed) return;
         if (failure) setAttempt((previous) => previous + 1);
         setRunning(true);
       });
-    }}>{t("artifact.run", "Run artifact")}</button>}
+    }}>{failure ? t("artifact.runAgain", "Run again") : waiting?.run ?? t("artifact.run", "Run artifact")}</button>}
     {running && !failure && !tooLarge && <div className={className} style={{ maxHeight: height, overflow: "auto", position: "relative", isolation: "isolate" }} inert={stale && snapshot !== null || undefined}>
       {snapshot ? artifactDomElements(snapshot, send) : <p role="status" className="artifact-starting">{t("artifact.starting", "Loading card…")}</p>}
     </div>}

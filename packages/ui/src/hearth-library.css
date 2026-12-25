@@ -94,7 +94,7 @@ dialog.hearth-library::backdrop { background: rgba(15, 20, 23, .62); backdrop-fi
 .hearth-library__list[data-tab="templates"] .hearth-library__item > .hearth-library__primary { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border-radius: inherit; background: none; color: transparent; font-size: 0; }
 .hearth-library__list[data-tab="templates"] .hearth-library__item > .hearth-library__primary:focus-visible { }
 .hearth-notes { display: flex; flex-direction: column; min-height: 0; flex: 1; }
-.hearth-notes .hearth-library__search { flex: none; margin: 0 0 var(--space-3); }
+.hearth-dialog .hearth-notes .hearth-library__search { display: flex; gap: var(--space-3); flex: none; margin: 0 0 var(--space-3); }
 .hearth-library--setup > :is(.hearth-notes, .hearth-habits) { padding: var(--space-3) var(--pad-dialog) var(--pad-dialog); }
 .hearth-notes ul { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; }
 .hearth-notes li { display: flex; align-items: center; gap: var(--space-3); min-height: 40px; padding: var(--space-2) var(--space-3); border-radius: 10px; font-size: 13px; cursor: pointer; }

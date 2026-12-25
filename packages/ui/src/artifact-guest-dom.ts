@@ -47,7 +47,7 @@ export const GUEST_DOM = String.raw`
 
   const request = (method, args) => new Promise((resolve, reject) => {
     const id = ++nextRequestId;
-    pending.set(id, { resolve, reject, method });
+    pending.set(id, { resolve, reject, method, eventId: currentEventId });
     __ff_send(id, method, JSON.stringify(args), currentEventId || "");
   });
 
@@ -479,21 +479,20 @@ export const GUEST_DOM = String.raw`
       }
       if (input.checked) target.checked = true; else target.attrs.checked = "false";
     }
-    currentEventId = input.gesture ? String(input.eventId || "") : "";
-    try {
-      const more = { value: input.value, checked: input.checked, key: input.key };
-      if (type === "click") press(target, trusted(type, Boolean(input.gesture), more));
-      else if (type === "submit") {
-        // Enter in a field: the key first, then the form it belongs to.
-        const keys = { ...more, key: "Enter", code: "Enter", keyCode: 13 };
-        if (fire(target, trusted("keydown", Boolean(input.gesture), keys))) {
-          fire(target, trusted("keypress", Boolean(input.gesture), keys));
-          const form = target.closest("form");
-          fire(form && !heard(target, "submit") ? form : target, trusted("submit", Boolean(input.gesture), more));
-        }
-        fire(target, trusted("keyup", Boolean(input.gesture), keys));
-      } else fire(target, trusted(type, Boolean(input.gesture), more));
-    } finally { currentEventId = null; }
+    // Kept until the next turn begins, so that it holds after an await too.
+    currentEventId = input.gesture || input.trial ? String(input.eventId || "") : "";
+    const more = { value: input.value, checked: input.checked, key: input.key };
+    if (type === "click") press(target, trusted(type, Boolean(input.gesture), more));
+    else if (type === "submit") {
+      // Enter in a field: the key first, then the form it belongs to.
+      const keys = { ...more, key: "Enter", code: "Enter", keyCode: 13 };
+      if (fire(target, trusted("keydown", Boolean(input.gesture), keys))) {
+        fire(target, trusted("keypress", Boolean(input.gesture), keys));
+        const form = target.closest("form");
+        fire(form && !heard(target, "submit") ? form : target, trusted("submit", Boolean(input.gesture), more));
+      }
+      fire(target, trusted("keyup", Boolean(input.gesture), keys));
+    } else fire(target, trusted(type, Boolean(input.gesture), more));
   }
 
   let snapshotCount = 0;
@@ -597,6 +596,7 @@ export const GUEST_DOM = String.raw`
     const item = timers.get(id);
     if (!item) return;
     if (!item.repeat) timers.delete(id);
+    currentEventId = null;
     guarded(item.callback, undefined, ...item.args);
   };
   globalThis.__ff_snapshot = () => { snapshotCount = 0; return JSON.stringify(snapshot(root)); };
@@ -604,8 +604,10 @@ export const GUEST_DOM = String.raw`
     const request = pending.get(response.id);
     if (!request) return;
     pending.delete(response.id);
+    currentEventId = request.eventId;
     if (response.error) {
-      log("warn", request.method + " was answered with: " + (response.error.code || "an error"));
+      const said = response.error.code || "an error";
+      log("warn", said.startsWith("frostflake.") ? said : request.method + " was answered with: " + said);
       request.reject(Object.assign(new Error(response.error.code || "Artifact request failed"), response.error));
     } else request.resolve(response.result);
   };
@@ -627,6 +629,7 @@ export const GUEST_DOM = String.raw`
     }),
   };
   globalThis.__ff_stateChanged = () => {
+    currentEventId = null;
     if (typeof state.onchange === "function") state.get().then(records => state.onchange(records), () => {});
   };
   globalThis.frostflake = {

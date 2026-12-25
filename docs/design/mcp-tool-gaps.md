@@ -71,7 +71,6 @@ no edit tools; `!allow_write || !vault.can_batch()` -> no `apply_batch`,
 | `remove_comment` | W! | no | yes | Removes a comment + marker, keeps annotated text. |
 | `read_sheet` | R | n/a | no | `.csv` sheet as typed rows/cells, paged (100 default, 500 max per page). |
 | `set_cell` | W! | no | yes | Sets one CSV cell (row 0 = header); quotes as needed. |
-| `recalculate_table` | W | no | yes | Recalculates Markdown-table formula cells (`value %% =FORMULA %%`). |
 | `edit_table` | W | no | yes | One structural table op (set_cell/move row/...) as one planned byte patch. |
 | `list_tags` | R | n/a | no | Tag tree (`#a/b/c` nests); inline + frontmatter (`tags`/`tag`). |
 | `list_pinned` | R | n/a | no | Sidebar pin list from `.frostflake/pinned.json` (synced), with `missing` flags. |
@@ -199,8 +198,8 @@ preview contract.
    (`list_note_types`) mean capture/create/task tools land in the vault's own
    folders/formats/templates without the agent hard-coding paths — a gem for
    imported Obsidian vaults (daily-notes.json, Periodic Notes, Tasks, Bases).
-9. **Table formulas the agent can recompute.** `recalculate_table` evaluates the
-   `value %% =FORMULA %%` cells in the shared core; a `query_table`/`explain_cell`
+9. **Table formulas the agent can read.** CSV formulas are calculated on every
+   read in the shared core, and an edit answers with the new values; a `query_table`/`explain_cell`
    tool can show inputs -> formula -> result, which CSV-only peers cannot.
 10. **Typed diagram/canvas/drawing models.** `read_mermaid`/`edit_mermaid`,
     `change_canvas`, `read_drawing`/`edit_drawing` operate on models, not text

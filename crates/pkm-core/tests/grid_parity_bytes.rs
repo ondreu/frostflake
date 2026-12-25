@@ -30,6 +30,7 @@ fn keep_the_sorted_order_patches_only_the_table_byte_range() {
         &TableEdit::Sort {
             column: 1,
             direction: SortDirection::Descending,
+            keep_last: 0,
         },
     )
     .expect("sort plan")
@@ -114,6 +115,7 @@ fn a_sequence_of_grid_edits_keeps_the_frame_byte_for_byte() {
         TableEdit::Sort {
             column: 1,
             direction: SortDirection::Ascending,
+            keep_last: 0,
         },
     ];
     for edit in edits {

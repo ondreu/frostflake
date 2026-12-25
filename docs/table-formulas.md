@@ -210,6 +210,24 @@ variant may come later under its own name; `LOOKUP` keeps this meaning.
 
 An unknown function is `#NAME?`; a wrong number of arguments is `#VALUE!`.
 
+The list is the engine's own (`crates/pkm-formula/src/functions.rs`): the evaluator calls a function
+through its entry there, and the entry carries the name, the arguments and one line about it. The grid's
+completion, what the assistant is told, and the MCP server's `help` topic are written from it, and a test
+fails when a function has no description, when this table differs, or when the app's copy is out of date.
+
+## What the assistant and MCP clients get
+
+- Reading a sheet or CSV block gives every formula cell with its formula, its present value and, for an
+  error, what it means.
+- A change is answered with the values of all formula cells as they are after it, errors first. There is no
+  recalculate tool: nothing is stored that could be stale.
+- A formula that cannot work whatever the cells hold is refused before anything is written: an unknown
+  function (with the closest ones and the whole list), a wrong number of arguments, `$`, `;`, a bare word.
+- A Markdown table never takes a formula; the refusal names the change that turns it into a CSV block.
+- A sort can keep rows at the end in place, such as a total.
+- A formula that reads another table of the note (`'Costs'!B2`) is worked out only in the app's workbook
+  view. Both clients say so instead of showing a bare error.
+
 ## Errors
 
 | Text | When |
@@ -245,23 +263,6 @@ The rules in detail:
 
 The parser never panics: anything it cannot read is `#ERROR!` in that cell
 only.
-
-## Dependencies, cycles, and order
-
-Every formula's references are collected statically from its syntax tree,
-including both `IF` branches, ranges expanded to their cells. Formula cells
-and their references form a graph; plain cells are leaves. Strongly
-connected components (iterative Tarjan, no recursion) find cycles: every
-formula cell in a component of two or more cells, or referring to itself,
-is `#CYCLE!`. A cell that reads a `#CYCLE!` cell gets `#CYCLE!` by normal
-error propagation. Because the graph is static, a cycle through an `IF`
-branch that is never taken is still a cycle.
-
-Formula cells are evaluated once each, in a fixed topological order of
-that graph (dependencies first; Tarjan's order from the cells in row-major
-order). Evaluation is pure:
-the result depends only on the cell texts, not on the cells' order in the
-file or the evaluation order (a test permutes cells and compares).
 
 ## Dependencies, cycles, and order
 

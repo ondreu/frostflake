@@ -680,7 +680,7 @@ async fn create_base_and_edit_base_keep_every_other_byte() {
     assert_eq!(made["path"], "Views/Work.base");
     assert_eq!(made["source"], fixture.read("Views/Work.base").as_str());
     let rows = client
-        .ok("query_base", json!({"path": "Views/Work.base"}))
+        .ok("query_base", json!({"base": "Views/Work.base"}))
         .await;
     assert!(rows.to_string().contains("Notes/A.md"), "{rows}");
     let code = client

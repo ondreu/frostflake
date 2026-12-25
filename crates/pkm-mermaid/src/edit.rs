@@ -741,12 +741,18 @@ impl<'a> Working<'a> {
             Operation::DeleteEdge { from, to, index } => {
                 let (line_index, segment) =
                     self.find_edge(from.as_deref(), to.as_deref(), *index)?;
-                let text = self.lines[line_index].clone();
-                let new_text = delete_edge_segment(&text, segment);
-                if new_text.trim().is_empty() {
+                let indent = self.indent_at(line_index);
+                let kept = self.without_edge(line_index, &segment);
+                if kept.is_empty() {
                     self.delete_line(line_index);
-                } else {
-                    self.lines[line_index] = new_text;
+                }
+                for (offset, part) in kept.into_iter().enumerate() {
+                    let line = [&*indent, &*part].concat();
+                    if offset == 0 {
+                        self.replace_line(line_index, line);
+                    } else {
+                        self.insert_line(line_index + offset, line);
+                    }
                 }
                 Ok(())
             }
@@ -2555,6 +2561,42 @@ impl<'a> Working<'a> {
         }
     }
 
+    /// What stays of an edge line without one of its arrows: the parts left
+    /// and right of it that still say something. A box is kept when its label,
+    /// shape or class is written here, or when no other line names it, so that
+    /// taking away an arrow never takes a box or its label along.
+    fn without_edge(&self, line_index: usize, edge: &flow::EdgeOcc) -> Vec<String> {
+        let text = &self.lines[line_index];
+        let FlowLine::Edge(nodes, links) = flow::parse_flow_line(text) else {
+            return Vec::new();
+        };
+        let mut kept = Vec::new();
+        for (first, last) in [(0, edge.from), (edge.to, nodes.len() - 1)] {
+            let node = &nodes[first];
+            let written = &text[node.span.0..nodes[last].span.1];
+            let bare = written == &text[node.id_span.0..node.id_span.1];
+            let linked = links
+                .iter()
+                .any(|link| first <= link.from && link.to <= last);
+            if linked || !bare || !self.names(&node.id, line_index) {
+                kept.push(written.to_owned());
+            }
+        }
+        kept
+    }
+
+    /// Whether a line other than `but` names the box `id`.
+    fn names(&self, id: &str, but: usize) -> bool {
+        self.lines.iter().enumerate().any(|(at, line)| {
+            at != but
+                && match flow::parse_flow_line(line) {
+                    FlowLine::Node(node) => node.id == id,
+                    FlowLine::Edge(nodes, _) => nodes.iter().any(|node| node.id == id),
+                    _ => false,
+                }
+        })
+    }
+
     /// Finds the edge named by (from, to, index) in diagram order.
     /// Returns the working line index and a re-parsed segment view.
     fn find_edge(
@@ -2703,37 +2745,25 @@ fn set_header_direction(header: &str, direction: &str) -> String {
 }
 
 fn relabel_line(text: &str, occ: &flow::NodeOcc, label: &str) -> String {
-    let (label_start, label_end) = match occ.label_span {
-        Some(span) => span,
-        None => {
-            // Bare node: grow brackets from the shape.
-            let form = NodeForm::from_shape(occ.shape).unwrap_or(NodeForm::Rect);
-            let rendered = flow::render_node(&occ.id, label, form, occ.shape);
-            let (start, end) = occ.span;
-            let mut out = String::with_capacity(text.len());
-            out.push_str(&text[..start]);
-            out.push_str(&rendered);
-            out.push_str(&text[end..]);
-            return out;
-        }
-    };
+    let mut out = text.to_owned();
     // Can the new label live in the existing brackets unquoted? When it
     // contains the closer (or a quote), rewrite the whole node quoted.
-    let needs_quote = label.contains(['"', '[', ']', '{', '}', '(', ')', ';'])
-        || matches!(occ.form, NodeForm::Rhombus) && label.contains('}');
-    if needs_quote {
-        let rendered = flow::render_node(&occ.id, label, occ.form, occ.shape);
-        let (start, end) = occ.span;
-        let mut out = String::with_capacity(text.len());
-        out.push_str(&text[..start]);
-        out.push_str(&rendered);
-        out.push_str(&text[end..]);
-        out
-    } else {
-        let mut out = text.to_owned();
-        out.replace_range(label_start..label_end, label);
-        out
-    }
+    let (span, new) = match occ.label_span {
+        Some(span) if !label.contains(['"', '[', ']', '{', '}', '(', ')', ';']) => {
+            (span, label.to_owned())
+        }
+        known => {
+            // Bare node: grow brackets from the shape.
+            let form = match known {
+                Some(_) => occ.form,
+                None => NodeForm::from_shape(occ.shape).unwrap_or(NodeForm::Rect),
+            };
+            let node = flow::render_node(&occ.id, label, form, occ.shape);
+            (occ.span, node)
+        }
+    };
+    out.replace_range(span.0..span.1, &new);
+    out
 }
 
 fn segment_label(text: &str, segment: &flow::EdgeOcc) -> Option<String> {
@@ -2789,28 +2819,6 @@ fn retype_edge_line(
     line.replace_range(segment.arrow_span.0..segment.arrow_span.1, arrow);
     let _ = label;
     line
-}
-
-fn delete_edge_segment(text: &str, segment: flow::EdgeOcc) -> String {
-    let (start, end) = segment.segment_span;
-    let mut line = String::with_capacity(text.len());
-    line.push_str(&text[..start]);
-    line.push_str(&text[end..]);
-    // Collapse the double space a middle deletion leaves around arrows.
-    let mut cleaned = String::new();
-    let mut previous_space = false;
-    for ch in line.chars() {
-        if ch == ' ' {
-            if previous_space {
-                continue;
-            }
-            previous_space = true;
-        } else {
-            previous_space = false;
-        }
-        cleaned.push(ch);
-    }
-    cleaned.trim_end().to_owned()
 }
 
 /// Removes every occurrence of `id` from an edge line, re-joining the

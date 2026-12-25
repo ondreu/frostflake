@@ -66,13 +66,16 @@ fn edit() -> impl Strategy<Value = TableEdit> {
             }),
         (0usize..5).prop_map(|column| TableEdit::DeleteColumn { column }),
         (0usize..5, 0usize..5).prop_map(|(from, to)| TableEdit::MoveColumn { from, to }),
-        (0usize..5, prop::bool::ANY).prop_map(|(column, descending)| TableEdit::Sort {
-            column,
-            direction: if descending {
-                pkm_core::table::SortDirection::Descending
-            } else {
-                pkm_core::table::SortDirection::Ascending
-            },
+        (0usize..5, prop::bool::ANY, 0usize..3).prop_map(|(column, descending, keep_last)| {
+            TableEdit::Sort {
+                column,
+                direction: if descending {
+                    pkm_core::table::SortDirection::Descending
+                } else {
+                    pkm_core::table::SortDirection::Ascending
+                },
+                keep_last,
+            }
         }),
         (0usize..4, 0usize..4, cell()).prop_map(|(row, column, value)| TableEdit::SetCell {
             row,

@@ -3,6 +3,7 @@
 // block, writes the one under the pointer, and says which function takes
 // what. Rows and columns that move are the core's (pkm-formula's rewrite).
 // No React here, so `node --test` runs it.
+import { FORMULA_FUNCTIONS } from "./formula-functions.ts";
 import { columnName, type GridSuggestion } from "./grid.ts";
 import { inRange, normalizeRange, type GridRange, type Position } from "./grid-parity.ts";
 
@@ -176,27 +177,6 @@ export function referencedRanges(draft: string, rows: number): GridRange[] {
 
 // ---------- Functions ----------
 
-export type FormulaFunction = { name: string; args: string[]; about: string };
-
-/** docs/table-formulas.md, "Functions": optional arguments stand in brackets, `…` takes any number. */
-export const FORMULA_FUNCTIONS: readonly FormulaFunction[] = [
-  { name: "SUM", args: ["value", "…"], about: "Adds numbers" },
-  { name: "AVERAGE", args: ["value", "…"], about: "The mean of numbers" },
-  { name: "MIN", args: ["value", "…"], about: "The smallest number" },
-  { name: "MAX", args: ["value", "…"], about: "The largest number" },
-  { name: "COUNT", args: ["value", "…"], about: "How many numbers" },
-  { name: "COUNTA", args: ["value", "…"], about: "How many filled cells" },
-  { name: "ROUND", args: ["number", "[digits]"], about: "Rounds a number" },
-  { name: "ABS", args: ["number"], about: "A number without its sign" },
-  { name: "IF", args: ["condition", "then", "[else]"], about: "One value or another" },
-  { name: "AND", args: ["condition", "…"], about: "True when all are" },
-  { name: "OR", args: ["condition", "…"], about: "True when one is" },
-  { name: "NOT", args: ["condition"], about: "Turns true and false round" },
-  { name: "CONCAT", args: ["value", "…"], about: "Joins texts" },
-  { name: "LEN", args: ["text"], about: "How long a text is" },
-  { name: "LOOKUP", args: ["value", "search", "result"], about: "Finds a value and gives its neighbour" },
-];
-
 /** Functions whose name begins as the word at the caret does. */
 export function suggestFunctions(draft: string, caret: number): GridSuggestion[] {
   if (!isFormula(draft)) return [];
@@ -220,7 +200,7 @@ export function functionHint(draft: string, caret: number): { name: string; args
     if (token.trim()) name = /^[A-Za-z]+$/.test(token) ? token.toUpperCase() : "";
   }
   for (const call of open.reverse()) {
-    const known = FORMULA_FUNCTIONS.find((item) => item.name === (call.name === "AVG" ? "AVERAGE" : call.name));
+    const known = FORMULA_FUNCTIONS.find((item) => item.name === call.name || item.alias === call.name);
     if (known) return { name: known.name, args: known.args, active: Math.min(call.argument, known.args.length - 1) };
     if (call.name) return null;
   }

@@ -3,6 +3,8 @@ import type { ArtifactRuntimeEvent, ArtifactVmRequest } from "./artifact-vm-type
 
 export const ARTIFACT_VM_SOURCE_MAX_BYTES = 2 * 1024 * 1024;
 export const ARTIFACT_VM_WATCHDOG_MS = 5_000;
+/** For loading the sandbox itself, before any code of the artifact runs: a busy device is not a fault of the page. */
+export const ARTIFACT_VM_LOAD_MS = 30_000;
 
 export type ArtifactVmError = "too-large" | "timeout" | "runtime" | "worker";
 export type ArtifactLog = { level: "log" | "warn" | "error"; text: string };
@@ -45,12 +47,14 @@ export function startArtifactVm(source: string, options: ArtifactVmOptions): Art
   };
   const armWatchdog = () => {
     if (closed || watchdog !== undefined) return;
+    const loading = !started;
     watchdog = setTimeout(() => {
       if (closed) return;
       closed = true;
       worker.terminate();
-      options.onError("timeout", "Artifact exceeded its 5 second execution limit.");
-    }, maxDuration);
+      if (loading) options.onError("worker", "The sandbox did not load.");
+      else options.onError("timeout", "Artifact exceeded its 5 second execution limit.");
+    }, loading ? ARTIFACT_VM_LOAD_MS : maxDuration);
   };
   const terminate = () => {
     if (closed) return;
@@ -64,7 +68,9 @@ export function startArtifactVm(source: string, options: ArtifactVmOptions): Art
       if (closed) return;
       const message = event.data as Record<string, unknown>;
       if (message.type === "ready") {
+        clearWatchdog();
         started = true;
+        armWatchdog();
         worker.postMessage({
           type: "start",
           source,
@@ -84,7 +90,7 @@ export function startArtifactVm(source: string, options: ArtifactVmOptions): Art
         closed = true;
         clearWatchdog();
         worker.terminate();
-        options.onError(message.code === "timeout" ? "timeout" : "runtime", String(message.message ?? "Artifact failed."));
+        options.onError(message.code === "timeout" ? "timeout" : message.code === "worker" ? "worker" : "runtime", String(message.message ?? "Artifact failed."));
       }
   };
   worker.onerror = () => {
