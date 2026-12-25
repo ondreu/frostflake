@@ -941,7 +941,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               onDragOver={(event) => { event.stopPropagation(); dragOver(event, parentFolder(entry.path)); }}
               onDrop={(event) => { event.stopPropagation(); void dropFiles(event, parentFolder(entry.path)); }}
               onKeyDown={(event) => {
-                if (openBeside && event.ctrlKey && event.key === "Enter") { event.preventDefault(); openBeside(entry.path); }
+                // Only beside: the tree's own Enter would open it in the editor as well.
+                if (openBeside && event.ctrlKey && event.key === "Enter") { event.preventDefault(); event.stopPropagation(); openBeside(entry.path); }
               }}
               onClick={(event) => {
                 if (Date.now() < suppressClickUntil.current || pick(event, "note", entry.path)) return;

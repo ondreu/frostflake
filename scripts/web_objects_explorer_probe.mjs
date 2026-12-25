@@ -193,6 +193,21 @@ async function explorer(browser, viewport, theme) {
         assert.deepEqual(await pickedPaths(page), []);
       }, page);
 
+      await check("Ctrl+Enter opens a selected note beside, and the note in the editor stays", async () => {
+        const main = () => page.evaluate(() => document.querySelector(".doc .note-header")?.dataset.path);
+        await row(page, "Work/Alpha.md").click();
+        await until("Alpha in the editor", async () => await main() === "Work/Alpha.md");
+        await row(page, "Work/Gamma.md").click({ modifiers: ["Control"] });
+        await row(page, "Work/Gamma.md").press("Control+Enter");
+        await page.locator('.beside-editor h3[title="Work/Gamma.md"]').waitFor();
+        await page.waitForTimeout(500);
+        assert.equal(await main(), "Work/Alpha.md");
+        await page.locator(".beside-head button[aria-label='Close second editor']").click();
+        await page.locator(".beside-editor").waitFor({ state: "detached" });
+        await row(page, "Work/Alpha.md").click();
+        assert.deepEqual(await pickedPaths(page), []);
+      }, page);
+
       await check("several files dragged into a folder move together, stay out of Recent, and one Undo brings them back", async () => {
         const recent = await recentPaths(page);
         await row(page, "Work/Beta.md").click({ modifiers: ["Control"] });
