@@ -623,6 +623,15 @@ impl From<EditError> for VaultError {
     }
 }
 
+/// What an edit's old bytes are to the version history.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Replaced {
+    /// Always a version.
+    Version,
+    /// One of the many saves of a writing session, here or on another device.
+    Typing,
+}
+
 pub struct EditReceipt {
     pub note: Note,
     pub recovery_id: Option<String>,
@@ -1077,7 +1086,25 @@ impl Vault {
         replacement: &str,
         reason: Option<&str>,
     ) -> Result<EditReceipt, VaultError> {
-        let path = path.as_ref();
+        self.edit_stamped(
+            path.as_ref(),
+            expected_revision,
+            range,
+            replacement,
+            reason,
+            Replaced::Version,
+        )
+    }
+
+    fn edit_stamped(
+        &self,
+        path: &Path,
+        expected_revision: Revision,
+        range: Range<usize>,
+        replacement: &str,
+        reason: Option<&str>,
+        replaced: Replaced,
+    ) -> Result<EditReceipt, VaultError> {
         self.check_write(path)?;
         let name = path.to_str().ok_or(VaultError::InvalidNotePath)?;
         let stamped = self
@@ -1095,12 +1122,20 @@ impl Vault {
                         edit.range,
                         &edit.replacement,
                         reason,
+                        replaced,
                     )?
                 },
                 Some(edit.time),
             ),
             None => (
-                self.edit_note_as_given(path, expected_revision, range, replacement, reason)?,
+                self.edit_note_as_given(
+                    path,
+                    expected_revision,
+                    range,
+                    replacement,
+                    reason,
+                    replaced,
+                )?,
                 None,
             ),
         };
@@ -1119,6 +1154,7 @@ impl Vault {
         range: Range<usize>,
         replacement: &str,
         reason: Option<&str>,
+        replaced: Replaced,
     ) -> Result<EditReceipt, VaultError> {
         let path = path.as_ref();
         self.check_write(path)?;
@@ -1129,10 +1165,8 @@ impl Vault {
         if let Ok(current) = self.read_note(path) {
             let name = path.to_str().ok_or(VaultError::InvalidNotePath)?;
             let bytes = current.source().as_bytes();
-            // A write with a reason is an agent's or a command's, not the
-            // next second of someone's typing: what it replaces is a version.
             match current.apply_edit(expected_revision, range.clone(), replacement) {
-                Ok(next) if reason.is_none() || reason == crate::sync_replica::REASON => {
+                Ok(next) if replaced == Replaced::Typing => {
                     self.snapshot_before_save(name, bytes, next.source().as_bytes(), "edit");
                 }
                 _ => self.snapshot_before_write(name, bytes, "edit", false),
@@ -1192,13 +1226,53 @@ impl Vault {
         patches: &[pkm_core::transaction::Patch],
         reason: Option<&str>,
     ) -> Result<EditReceipt, VaultError> {
-        let path = path.as_ref();
+        self.edit_patches(
+            path.as_ref(),
+            expected_revision,
+            patches,
+            reason,
+            Replaced::Version,
+        )
+    }
+
+    /// Like [`Vault::edit_note_patches`], for what an editor saves by itself
+    /// while someone types: what it replaces is a version of its own only as
+    /// [`SnapshotStore::record_save`] says. Every other edit, a restore or an
+    /// agent's above all, always leaves the version it replaced.
+    pub fn save_typing(
+        &self,
+        path: impl AsRef<Path>,
+        expected_revision: Revision,
+        patches: &[pkm_core::transaction::Patch],
+    ) -> Result<EditReceipt, VaultError> {
+        self.edit_patches(
+            path.as_ref(),
+            expected_revision,
+            patches,
+            None,
+            Replaced::Typing,
+        )
+    }
+
+    fn edit_patches(
+        &self,
+        path: &Path,
+        expected_revision: Revision,
+        patches: &[pkm_core::transaction::Patch],
+        reason: Option<&str>,
+        replaced: Replaced,
+    ) -> Result<EditReceipt, VaultError> {
         self.check_write(path)?;
         let current = self.read_note(path)?;
         match current.compose_patches(expected_revision, patches)? {
-            Some((range, replacement)) => {
-                self.edit_note_with_reason(path, expected_revision, range, &replacement, reason)
-            }
+            Some((range, replacement)) => self.edit_stamped(
+                path,
+                expected_revision,
+                range,
+                &replacement,
+                reason,
+                replaced,
+            ),
             None => Ok(EditReceipt {
                 stamp: None,
                 note: current,

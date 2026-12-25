@@ -299,8 +299,11 @@ fn an_hour_of_writing_leaves_few_versions_and_no_deleted_text_out() {
     let filler = "Some words that nobody touches.\n\n".repeat(1500);
     let mut text = format!("{filler}Here: ");
     let mut second = 0;
+    let mut removed = 0;
     let mut save = |text: &mut String, next: String| {
         second += 1;
+        let same = text.bytes().zip(next.bytes()).take_while(|(a, b)| a == b);
+        removed += text.len() - same.count();
         let at = second * 1000;
         store
             .record_save("Long.md", text.as_bytes(), next.as_bytes(), "edit", at, "t")
@@ -328,8 +331,8 @@ fn an_hour_of_writing_leaves_few_versions_and_no_deleted_text_out() {
     let rows = store.list("Long.md").unwrap();
     println!("{} versions of {second} saves", rows.len());
     assert!(
-        rows.len() <= 30 + deleted.len() + 1,
-        "{} versions",
+        rows.len() <= 31 + removed / 16,
+        "{} versions, {removed} bytes deleted",
         rows.len()
     );
     assert!(rows.len() >= 30, "at least one for every two minutes");
@@ -373,22 +376,24 @@ fn a_vault_keeps_what_a_save_deletes_but_not_every_save() {
     vault
         .set_snapshot_root(dir.path().join("private/snapshots"))
         .unwrap();
-    let edit = |next: &str, reason: Option<&str>| {
+    let edit = |next: &str, typing: bool| {
         let now = vault.read_note("Note.md").unwrap();
-        vault
-            .edit_note_with_reason(
-                "Note.md",
-                now.revision(),
-                0..now.source().len(),
-                next,
-                reason,
-            )
-            .unwrap();
+        let whole = [pkm_core::transaction::Patch {
+            start_byte: 0,
+            end_byte: now.source().len(),
+            replacement: next.to_owned(),
+        }];
+        if typing {
+            vault.save_typing("Note.md", now.revision(), &whole)
+        } else {
+            vault.edit_note_patches("Note.md", now.revision(), &whole, None)
+        }
+        .unwrap();
     };
     for words in 1..=20 {
         edit(
             &format!("Start.{}\n", " A few more words.".repeat(words)),
-            None,
+            true,
         );
     }
     let texts = || -> Vec<String> {
@@ -400,10 +405,88 @@ fn a_vault_keeps_what_a_save_deletes_but_not_every_save() {
     };
     assert_eq!(texts(), ["Start.\n"], "twenty saves within a moment");
     let long = fs::read_to_string(root.join("Note.md")).unwrap();
-    edit("Start.\n", None);
+    edit("Start.\n", true);
     assert_eq!(texts(), [long.as_str(), "Start.\n"], "deleted text is kept");
-    edit("Start. And on.\n", None);
-    // An agent's change is not the user's typing: what it found is a version.
-    edit("Start. And on. Agent.\n", Some("asked to"));
+    edit("Start. And on.\n", true);
+    // A restore or an agent's change is not the user's typing, also when
+    // nobody gave a reason for it: what it found is a version.
+    edit("Start. And on. Agent.\n", false);
     assert_eq!(texts()[0], "Start. And on.\n");
+}
+
+/// Saves `texts` one after the other, a second apart and each through a store
+/// of its own (another process, or a restart), and says what is kept.
+fn kept_of(texts: &[String]) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || SnapshotStore::open(dir.path().join("state")).unwrap();
+    for (second, pair) in texts.windows(2).enumerate() {
+        let (now, next) = (pair[0].as_bytes(), pair[1].as_bytes());
+        // Hooked twice, as a write from another device is: it counts once.
+        for _ in 0..2 {
+            open()
+                .record_save("Note.md", now, next, "edit", second as i64 * 1000, "t")
+                .unwrap();
+        }
+    }
+    let store = open();
+    let rows = store.list("Note.md").unwrap();
+    let text = |row| String::from_utf8(store.bytes(row).unwrap()).unwrap();
+    rows.iter().map(text).collect()
+}
+
+#[test]
+fn several_short_deletions_in_one_save_are_a_version() {
+    let note = |a: &str, b: &str, c: &str| format!("One{a}.\nTwo.\nSix{b}.\nTen.\nEnd{c}.\n");
+    let full = note(" red pump", " big valve", " old seal");
+    let kept = kept_of(&[
+        note("", "", ""),
+        full.clone(),
+        format!("{full}More.\n"),
+        format!("{}More.\n", note("", "", "")),
+    ]);
+    assert!(kept.iter().any(|text| text.contains(&full)), "{kept:?}");
+}
+
+#[test]
+fn text_deleted_slowly_is_in_a_version_but_for_a_few_letters() {
+    let sentence = "The valve in the cellar must be closed before the frost comes.";
+    for step in [1, 3, 7, 15] {
+        let mut texts = vec!["Start. ".to_owned(), format!("Start. {sentence}")];
+        let mut left = sentence.len();
+        while left > 0 {
+            left = left.saturating_sub(step);
+            texts.push(format!("Start. {}", &sentence[..left]));
+        }
+        let kept = kept_of(&texts);
+        let most = kept.iter().map(String::len).max().unwrap() - "Start. ".len();
+        assert!(
+            sentence.len() - most < 16,
+            "{step} a save: {most} of {} bytes are kept",
+            sentence.len()
+        );
+        assert!(kept.len() <= 3, "{step} a save: {} versions", kept.len());
+    }
+}
+
+/// What was counted cannot be read: the next save is a version.
+#[test]
+fn a_damaged_count_costs_a_version_and_no_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SnapshotStore::open(dir.path().join("state")).unwrap();
+    let mut second = 0;
+    let mut save = |now: &str, next: &str| {
+        second += 1000;
+        let (now, next) = (now.as_bytes(), next.as_bytes());
+        store
+            .record_save("Note.md", now, next, "edit", second, "t")
+            .unwrap()
+            .is_some()
+    };
+    assert!(save("Start.\n", "Start. On.\n"));
+    assert!(!save("Start. On.\n", "Start. O.\n"));
+    let lost = dir.path().join("state/lost");
+    let file = fs::read_dir(&lost).unwrap().next().unwrap().unwrap().path();
+    fs::write(&file, b"{\"id\":").unwrap();
+    assert!(save("Start. O.\n", "Start. One.\n"));
+    assert!(!save("Start. One.\n", "Start. One. Two.\n"));
 }

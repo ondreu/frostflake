@@ -243,6 +243,7 @@ impl Replica for Memory {
 struct MemoryState {
     state: RefCell<Option<SyncState>>,
     bases: RefCell<BTreeMap<String, Vec<u8>>>,
+    seen: RefCell<BTreeMap<String, Vec<u8>>>,
     outgoing: RefCell<BTreeMap<BlobId, Vec<u8>>>,
 }
 
@@ -258,6 +259,20 @@ impl StateStore for MemoryState {
         self.bases
             .borrow_mut()
             .insert(revision.into(), bytes.to_vec());
+        Ok(())
+    }
+    async fn list_bases(&self) -> Result<Vec<String>, SyncError> {
+        Ok(self.bases.borrow().keys().cloned().collect())
+    }
+    async fn remove_base(&self, revision: &str) -> Result<(), SyncError> {
+        self.bases.borrow_mut().remove(revision);
+        Ok(())
+    }
+    async fn load_seen(&self, shard: &str) -> Result<Vec<u8>, SyncError> {
+        Ok(self.seen.borrow().get(shard).cloned().unwrap_or_default())
+    }
+    async fn save_seen(&self, shard: &str, bytes: &[u8]) -> Result<(), SyncError> {
+        self.seen.borrow_mut().insert(shard.into(), bytes.to_vec());
         Ok(())
     }
     async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
@@ -1733,6 +1748,18 @@ impl StateStore for CountingState {
     async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
         self.inner.load_base(revision).await
     }
+    async fn list_bases(&self) -> Result<Vec<String>, SyncError> {
+        self.inner.list_bases().await
+    }
+    async fn remove_base(&self, revision: &str) -> Result<(), SyncError> {
+        self.inner.remove_base(revision).await
+    }
+    async fn load_seen(&self, shard: &str) -> Result<Vec<u8>, SyncError> {
+        self.inner.load_seen(shard).await
+    }
+    async fn save_seen(&self, shard: &str, bytes: &[u8]) -> Result<(), SyncError> {
+        self.inner.save_seen(shard, bytes).await
+    }
     async fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
         self.inner.save_outgoing(blob, bytes).await
     }
@@ -1989,4 +2016,194 @@ fn crash_mid_initial_push_resumes_without_loss_or_duplicates() {
     let heads = world.store.heads(world.vault).unwrap();
     assert_eq!(heads.sequence, NOTES as u64);
     assert_eq!(heads.heads.len(), NOTES);
+}
+
+// ----- The merge bases a device keeps -----
+
+fn colour(word: &str) -> String {
+    format!("# Plan\n\nThe colour is {word}.\n\nEnd.\n")
+}
+
+/// Someone types for a while, a save and a sync a second. Neither device keeps
+/// more than what its files are at, and merging works on.
+#[test]
+fn typing_leaves_no_trail_of_merge_bases() {
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    let mut text = colour("grey");
+    laptop.replica.put("Plan.md", &text);
+    laptop.replica.put("Other.md", "Left alone.\n");
+    settle(&[&laptop, &phone]);
+    for n in 0..120 {
+        text.push_str(&format!("Line {n}.\n"));
+        laptop.replica.put("Plan.md", &text);
+        laptop.sync();
+        phone.sync();
+        for device in [&laptop, &phone] {
+            let kept = device.state.bases.borrow().len();
+            assert!(kept <= 4, "{} keeps {kept} after {n} saves", device.name);
+        }
+    }
+    laptop
+        .replica
+        .put("Plan.md", &text.replace("Line 3.", "Line three."));
+    phone
+        .replica
+        .put("Plan.md", &text.replace("Line 90.", "Line ninety."));
+    settle(&[&laptop, &phone]);
+    let merged = laptop.replica.text("Plan.md").unwrap();
+    assert!(merged.contains("Line three.") && merged.contains("Line ninety."));
+    assert!(laptop.pending().is_empty() && phone.pending().is_empty());
+}
+
+/// An open conflict keeps its texts for as long as it is open, whatever else
+/// is written meanwhile, and so does a side that was settled.
+#[test]
+fn the_sides_of_a_conflict_stay_while_other_notes_are_written() {
+    use pkm_sync::engine::ConflictChoice;
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    laptop.replica.put("Plan.md", &colour("grey"));
+    settle(&[&laptop, &phone]);
+    laptop.replica.put("Plan.md", &colour("red"));
+    phone.replica.put("Plan.md", &colour("blue"));
+    laptop.sync();
+    phone.sync();
+    for n in 0..20 {
+        phone.replica.put("Other.md", &format!("Line {n}.\n"));
+        phone.sync();
+    }
+    let texts = |device: &Device| -> Vec<String> {
+        let bases = device.state.bases.borrow();
+        bases
+            .values()
+            .map(|bytes| String::from_utf8(bytes.clone()).unwrap())
+            .collect()
+    };
+    assert_eq!(phone.pending().len(), 1);
+    for word in ["grey", "red", "blue"] {
+        assert!(texts(&phone).contains(&colour(word)), "{word} is gone");
+    }
+    assert!(phone.resolve_pending("Plan.md", ConflictChoice::KeepShown));
+    for n in 0..5 {
+        phone.replica.put("Other.md", &format!("More {n}.\n"));
+        phone.sync();
+    }
+    assert!(texts(&phone).contains(&colour("blue")));
+    assert!(!texts(&phone).contains(&colour("grey")));
+    assert!(texts(&phone).len() <= 5, "{:?}", texts(&phone));
+}
+
+/// A second conflict on a note whose first one was never answered: the first
+/// other side has no record of its own any more, and its text stays.
+#[test]
+fn a_conflict_that_takes_the_place_of_another_keeps_its_text() {
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    laptop.replica.put("Plan.md", &colour("grey"));
+    settle(&[&laptop, &phone]);
+    laptop.replica.put("Plan.md", &colour("red"));
+    phone.replica.put("Plan.md", &colour("blue"));
+    laptop.sync();
+    phone.sync();
+    laptop.replica.put("Plan.md", &colour("green"));
+    phone.replica.put("Plan.md", &colour("yellow"));
+    laptop.sync();
+    phone.sync();
+    for n in 0..5 {
+        phone.replica.put("Other.md", &format!("Line {n}.\n"));
+        phone.sync();
+    }
+    let bases = phone.state.bases.borrow();
+    for word in ["blue", "yellow", "green"] {
+        let text = colour(word).into_bytes();
+        assert!(bases.values().any(|kept| *kept == text), "{word} is gone");
+    }
+}
+
+/// The server goes back to a backup made many saves ago. What it offers then
+/// is known as an older state although its text was given up: the newer text
+/// goes back to it, nobody is asked, and it is a merge base again.
+#[test]
+fn an_old_backup_is_told_from_news_without_its_text() {
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    let lines = |to: usize| -> String { (0..to).map(|n| format!("Line {n}.\n")).collect() };
+    laptop.replica.put("Plan.md", &lines(10));
+    settle(&[&laptop, &phone]);
+    let saved = tempfile::tempdir().unwrap();
+    backup(world._root.path(), saved.path());
+    for n in 11..=40 {
+        laptop.replica.put("Plan.md", &lines(n));
+        laptop.sync();
+        phone.sync();
+    }
+    let old = lines(10).into_bytes();
+    for device in [&laptop, &phone] {
+        let bases = device.state.bases.borrow();
+        assert!(!bases.values().any(|kept| *kept == old));
+    }
+
+    let restored = Store::open(saved.path()).unwrap();
+    laptop.transport.store.set(&restored);
+    phone.transport.store.set(&restored);
+    for device in [&phone, &laptop] {
+        let report = device.sync();
+        assert!(report.rewound, "{report:?}");
+        assert!(report.conflicts.is_empty(), "{report:?}");
+    }
+    settle(&[&laptop, &phone]);
+    for device in [&laptop, &phone] {
+        assert_eq!(device.replica.text("Plan.md").unwrap(), lines(40));
+    }
+}
+
+/// The server went back to a backup whose text this device gave up. Another
+/// device changes that old text before this one could send its newer one: the
+/// text is a merge base again, and the two merge.
+#[test]
+fn the_text_of_an_old_backup_is_a_merge_base_again() {
+    let world = World::new();
+    let laptop = world.device("X13");
+    let lines = |to: usize| -> String { (0..to).map(|n| format!("Line {n}.\n\n")).collect() };
+    laptop.replica.put("Plan.md", &lines(10));
+    laptop.sync();
+    let saved = tempfile::tempdir().unwrap();
+    backup(world._root.path(), saved.path());
+    for n in 11..=20 {
+        laptop.replica.put("Plan.md", &lines(n));
+        laptop.sync();
+    }
+    let restored = Store::open(saved.path()).unwrap();
+    let tablet = world.device("Tablet");
+    for device in [&laptop, &tablet] {
+        device.transport.store.set(&restored);
+    }
+    tablet.sync();
+    // The laptop learns that the server went back, and stops there.
+    laptop.transport.fail_pull.set(2);
+    let engine = Engine {
+        vault: world.vault,
+        keys: &world.key,
+        device: "X13".into(),
+        device_id: None,
+        now_ms: 0,
+        transport: &laptop.transport,
+        replica: &laptop.replica,
+        store: &laptop.state,
+        lazy: None,
+    };
+    assert!(block_on(engine.sync()).is_err());
+    tablet
+        .replica
+        .put("Plan.md", &lines(10).replace("Line 2.", "Line two."));
+    tablet.sync();
+    settle(&[&laptop, &tablet]);
+    for device in [&laptop, &tablet] {
+        assert!(device.pending().is_empty(), "{:?}", device.pending());
+        assert_eq!(
+            device.replica.text("Plan.md").unwrap(),
+            lines(20).replace("Line 2.", "Line two.")
+        );
+    }
 }

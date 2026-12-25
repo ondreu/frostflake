@@ -86,6 +86,12 @@ export type EditRequest = {
   path: string;
   revision: string;
   patches: Patch[];
+  /**
+   * An editor's own save while someone types. Only of these the version
+   * history skips those of one writing session; what any other edit replaces
+   * (a restore, an agent's edit) is always a version.
+   */
+  typing?: boolean;
 };
 
 /**

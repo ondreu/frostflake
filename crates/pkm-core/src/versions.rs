@@ -9,6 +9,8 @@
 //! one source is that source's own (server sequence, mesh topology), which
 //! is deterministic on every device holding the same history.
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 
@@ -33,18 +35,11 @@ pub struct NoteVersion {
 /// More changed lines than this on both sides (as a product) are one change.
 const MOST_CELLS: usize = 400_000;
 
-/// The runs of `old` that `new` no longer has, found line by line and without
-/// what both ends of a change share. Where several places of one line changed,
-/// the run covers all of them, so it says rather too much than too little.
-pub fn removed_runs<'a>(old: &'a [u8], new: &[u8]) -> Vec<&'a [u8]> {
-    fn trimmed<'a>(old: &'a [u8], new: &[u8]) -> &'a [u8] {
-        let most = old.len().min(new.len());
-        let start = (0..most).take_while(|at| old[*at] == new[*at]).count();
-        let end = (0..most - start)
-            .take_while(|at| old[old.len() - 1 - at] == new[new.len() - 1 - at])
-            .count();
-        &old[start..old.len() - end]
-    }
+/// The places of `old` that `new` no longer has, in order, found line by line
+/// and without what both ends of a change share. Where several places of one
+/// line changed, one range covers all of them, so it says rather too much than
+/// too little.
+fn removed(old: &[u8], new: &[u8]) -> Vec<Range<usize>> {
     let lines =
         |text| -> Vec<&[u8]> { <[u8]>::split_inclusive(text, |byte| *byte == b'\n').collect() };
     let (old_lines, new_lines) = (lines(old), lines(new));
@@ -64,35 +59,98 @@ pub fn removed_runs<'a>(old: &'a [u8], new: &[u8]) -> Vec<&'a [u8]> {
         &old_lines[same..old_lines.len() - tail],
         &new_lines[same..new_lines.len() - tail],
     );
-    // The lines of one slice follow each other in the text they came from.
-    let at =
-        |lines: &[&[u8]], index: usize| lines[..index].iter().map(|line| line.len()).sum::<usize>();
-    let run = |from: usize, to: usize| &old[start + at(old_lines, from)..start + at(old_lines, to)];
-    let mut runs = Vec::new();
+    let at = |index: usize| -> usize {
+        start
+            + old_lines[..index]
+                .iter()
+                .map(|line| line.len())
+                .sum::<usize>()
+    };
+    let trimmed = |from: usize, to: usize, new: &[u8]| -> Range<usize> {
+        let whole = at(from)..at(to);
+        let old = &old[whole.clone()];
+        let most = old.len().min(new.len());
+        let start = (0..most).take_while(|at| old[*at] == new[*at]).count();
+        let end = (0..most - start)
+            .take_while(|at| old[old.len() - 1 - at] == new[new.len() - 1 - at])
+            .count();
+        whole.start + start..whole.end - end
+    };
+    let mut ranges = Vec::new();
     if old_lines.len().saturating_mul(new_lines.len()) > MOST_CELLS {
-        runs.push(trimmed(run(0, old_lines.len()), &new_lines.concat()));
+        ranges.push(trimmed(0, old_lines.len(), &new_lines.concat()));
     } else {
         for op in capture_diff_slices(Algorithm::Myers, old_lines, new_lines) {
             let (from, to) = (op.old_range(), op.new_range());
             if !matches!(op, DiffOp::Equal { .. }) {
-                runs.push(trimmed(run(from.start, from.end), &new_lines[to].concat()));
+                ranges.push(trimmed(from.start, from.end, &new_lines[to].concat()));
             }
         }
     }
-    runs.retain(|run| !run.is_empty());
-    runs
+    ranges.retain(|range| !range.is_empty());
+    ranges
+}
+
+/// What the ends of a change share with the older text is chance below this
+/// many bytes: a letter typed last is often the one the older text ends in.
+const CHANCE: usize = 16;
+
+/// How many bytes of `now` are in neither the text `kept` before it nor the
+/// one `next` after it: written since `kept`, and gone again without a trace.
+/// Rather too many than too few.
+pub fn lost_between(kept: &[u8], now: &[u8], next: &[u8]) -> usize {
+    let gone = removed(now, next);
+    if gone.is_empty() {
+        return 0;
+    }
+    let written = removed(now, kept).into_iter().map(|range| {
+        let line = now[..range.start]
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |at| at + 1);
+        let rest = if now[..range.end].ends_with(b"\n") {
+            0
+        } else {
+            let rest = &now[range.end..];
+            let end = rest.iter().position(|byte| *byte == b'\n');
+            end.unwrap_or(rest.len())
+        };
+        let start = if range.start - line < CHANCE {
+            line
+        } else {
+            range.start
+        };
+        start..if rest < CHANCE {
+            range.end + rest
+        } else {
+            range.end
+        }
+    });
+    let mut fresh = written.peekable();
+    let mut lost = 0;
+    for gone in gone {
+        while let Some(written) = fresh.peek() {
+            let both = gone.start.max(written.start)..gone.end.min(written.end);
+            lost += both.len();
+            if written.end > gone.end {
+                break;
+            }
+            fresh.next();
+        }
+    }
+    lost
 }
 
 #[cfg(test)]
 mod tests {
-    use super::removed_runs;
+    use super::{lost_between, removed};
 
     #[test]
-    fn removed_runs_name_what_is_gone() {
+    fn removed_names_what_is_gone() {
         let runs = |old: &str, new: &str| -> Vec<String> {
-            removed_runs(old.as_bytes(), new.as_bytes())
+            removed(old.as_bytes(), new.as_bytes())
                 .into_iter()
-                .map(|run| String::from_utf8_lossy(run).into_owned())
+                .map(|run| old[run].to_owned())
                 .collect()
         };
         let none: [&str; 0] = [];
@@ -105,5 +163,26 @@ mod tests {
         );
         assert_eq!(runs("All of it", ""), ["All of it"]);
         assert_eq!(runs("", "All of it"), none);
+    }
+
+    #[test]
+    fn lost_is_what_was_written_and_deleted_in_between() {
+        let lost = |kept: &str, now: &str, next: &str| {
+            lost_between(kept.as_bytes(), now.as_bytes(), next.as_bytes())
+        };
+        assert_eq!(lost("One.\n", "One. Two.\n", "One. Two. Six.\n"), 0);
+        assert_eq!(lost("One.\n", "One. Two.\n", "One. Tw\n"), 2);
+        // The older text still has what goes now.
+        let long = "A sentence of the older text that is long enough. ";
+        assert_eq!(lost(long, &format!("{long}More."), " More."), 0);
+        // Its letters are elsewhere in the older text; it is gone all the same.
+        assert_eq!(lost("no on o n\n", "no on o n\non\n", "no on o n\n"), 3);
+        assert_eq!(lost("a\nb\nc\n", "a1\nb\nc22\nd\n", "a\nb\nc\nd\n"), 3);
+        assert_eq!(lost("a\nb", "x\ny\nz", ""), 5);
+        // The older text happens to end in the same letters.
+        assert_eq!(
+            lost("Go on. teh", "Go on. the cat. teh", "Go on. the cat. t"),
+            2
+        );
     }
 }

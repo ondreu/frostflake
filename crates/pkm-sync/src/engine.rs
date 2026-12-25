@@ -182,6 +182,14 @@ pub trait StateStore {
     /// The plaintext of a synced revision, kept as a merge base.
     async fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError>;
     async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError>;
+    /// The revisions whose plaintext is stored.
+    async fn list_bases(&self) -> Result<Vec<String>, SyncError>;
+    async fn remove_base(&self, revision: &str) -> Result<(), SyncError>;
+    /// The part `shard` (two hex digits) of the list of revisions this device
+    /// had once and gave up the text of, empty when there is none.
+    async fn load_seen(&self, shard: &str) -> Result<Vec<u8>, SyncError>;
+    /// Replaces that part durably before returning.
+    async fn save_seen(&self, shard: &str, bytes: &[u8]) -> Result<(), SyncError>;
     /// Sealed blobs of the unfinished push, so a retry sends the same ids.
     async fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError>;
     async fn load_outgoing(&self, blob: BlobId) -> Result<Vec<u8>, SyncError>;
@@ -429,13 +437,45 @@ impl SyncState {
         let Some(record) = self.conflicts.remove(file) else {
             return;
         };
+        self.remember(file, record.shown_revision);
+        self.remember(file, record.other_revision);
+    }
+
+    /// Keeps the text of `revision` findable in the history of `file`.
+    fn remember(&mut self, file: &FileId, revision: String) {
         let sides = self.settled.entry(*file).or_default();
-        for side in [record.shown_revision, record.other_revision] {
-            sides.retain(|known| *known != side);
-            sides.push(side);
-        }
+        sides.retain(|known| *known != revision);
+        sides.push(revision);
         let old = sides.len().saturating_sub(SETTLED_SIDES);
         sides.drain(..old);
+    }
+
+    /// Records a pending conflict. The sides of an unanswered one it takes the
+    /// place of are remembered.
+    fn pend(&mut self, file: FileId, record: PendingRecord) {
+        self.settle(&file);
+        self.conflicts.insert(file, record);
+    }
+
+    /// Every revision this state still needs the text of: what each file was
+    /// last synced as, the push on its way, the open conflicts with their
+    /// bases, answers not pushed yet, and the sides of settled conflicts.
+    fn needed_bases(&self) -> BTreeSet<String> {
+        let files = self.files.values().filter(|file| !file.deleted);
+        let pending = self.pending.iter().flat_map(|pending| &pending.records);
+        let conflicts = self.conflicts.values().flat_map(|record| {
+            [&record.shown_revision, &record.other_revision]
+                .into_iter()
+                .chain(&record.base_revision)
+        });
+        files
+            .map(|file| &file.revision)
+            .chain(pending.map(|(_, revision)| revision))
+            .chain(conflicts)
+            .chain(self.resolved.values())
+            .chain(self.settled.values().flatten())
+            .cloned()
+            .collect()
     }
 
     fn advance(&mut self, seq: u64, version: VersionId) {
@@ -593,6 +633,20 @@ pub fn revision_of(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// How much of a revision (a SHA-256) is kept to recognise it by.
+const SEEN_BYTES: usize = 16;
+
+/// Where a revision this device had is noted, and as what. `None` for a name
+/// that is no revision.
+fn seen_as(revision: &str) -> Option<(String, [u8; SEEN_BYTES])> {
+    let digits = revision.get(..SEEN_BYTES * 2)?;
+    let mut short = [0; SEEN_BYTES];
+    for (at, byte) in short.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(digits.get(at * 2..at * 2 + 2)?, 16).ok()?;
+    }
+    Some((digits[..2].to_owned(), short))
+}
+
 impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// The rule for this vault, read from `.frostflake/sync.json`. A missing
     /// or invalid file means the defaults, on every device alike.
@@ -609,16 +663,80 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// checks every served listing before applying any of it and signs a
     /// checkpoint after each accepted push (CMR-03).
     pub async fn sync_with(&self, guard: &dyn HistoryGuard) -> Result<Report, SyncError> {
+        let stored = self.store.list_bases().await.unwrap_or_default();
         let mut state = self.store.load().await?.unwrap_or_default();
+        let report = self.rounds(&mut state, guard).await?;
+        // The sync itself is done; what could not be tidied is next time.
+        let _ = self.drop_bases(&state, stored).await;
+        Ok(report)
+    }
+
+    /// Gives up the text of every synced version nothing refers to any more.
+    /// While someone types there is a new one every second; the server has
+    /// them all. Only what was `stored` before this sync goes, and only if
+    /// the saved state does not need it either: another handle on the state
+    /// (a conflict being answered) may have stored a text just now.
+    ///
+    /// That this device had the version is remembered without its text:
+    /// [`Self::rewind`] tells an older state of a note from news by it.
+    async fn drop_bases(&self, state: &SyncState, stored: Vec<String>) -> Result<(), SyncError> {
+        let mut needed = state.needed_bases();
+        if stored.iter().all(|revision| needed.contains(revision)) {
+            return Ok(());
+        }
+        needed.extend(self.store.load().await?.unwrap_or_default().needed_bases());
+        let mut shards: BTreeMap<String, Vec<(String, [u8; SEEN_BYTES])>> = BTreeMap::new();
+        for revision in stored {
+            if let Some((shard, short)) = seen_as(&revision)
+                && !needed.contains(&revision)
+            {
+                shards.entry(shard).or_default().push((revision, short));
+            }
+        }
+        for (shard, gone) in shards {
+            let mut seen = self.store.load_seen(&shard).await?;
+            let before = seen.len();
+            for (_, short) in &gone {
+                if !seen.chunks(SEEN_BYTES).any(|known| known == short) {
+                    seen.extend(short);
+                }
+            }
+            if seen.len() > before {
+                self.store.save_seen(&shard, &seen).await?;
+            }
+            for (revision, _) in gone {
+                self.store.remove_base(&revision).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether this device had the text of `revision` once.
+    async fn had(&self, revision: &str) -> Result<bool, SyncError> {
+        if self.store.load_base(revision).await?.is_some() {
+            return Ok(true);
+        }
+        let Some((shard, short)) = seen_as(revision) else {
+            return Ok(false);
+        };
+        let seen = self.store.load_seen(&shard).await?;
+        Ok(seen.chunks(SEEN_BYTES).any(|known| known == short))
+    }
+
+    async fn rounds(
+        &self,
+        state: &mut SyncState,
+        guard: &dyn HistoryGuard,
+    ) -> Result<Report, SyncError> {
         let mut report = Report::default();
         let rules = self.rules().await;
         for _ in 0..MAX_ROUNDS {
             if let Some(pending) = state.pending.clone() {
-                self.send(&mut state, pending, &mut report, guard).await?;
+                self.send(state, pending, &mut report, guard).await?;
             }
-            self.pull(&mut state, &mut report, &rules, guard).await?;
-            self.publish_shared(&state).await;
-            let changes = self.scan(&state, &mut report, &rules).await?;
+            self.pull(state, &mut report, &rules, guard).await?;
+            self.publish_shared(state).await;
+            let changes = self.scan(state, &mut report, &rules).await?;
             if changes.is_empty() {
                 report.converged = true;
                 return Ok(report);
@@ -648,13 +766,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             for batch in batches {
                 let pending = self.prepare_batch(batch).await?;
                 state.pending = Some(pending.clone());
-                self.store.save(&state).await?;
-                if !self.send(&mut state, pending, &mut report, guard).await? {
+                self.store.save(state).await?;
+                if !self.send(state, pending, &mut report, guard).await? {
                     // Lost a compare-and-swap: pull and merge first.
                     break;
                 }
             }
-            self.publish_shared(&state).await;
+            self.publish_shared(state).await;
         }
         Ok(report)
     }
@@ -985,11 +1103,16 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             // state of the note: the server lost what came after, so the
             // local bytes go back as an edit of it. Anything else is news
             // from another device and is applied like any remote version.
-            let seen = version.content != Content::Tombstone
-                && self.store.load_base(&metadata.revision).await?.is_some();
+            let seen =
+                version.content != Content::Tombstone && self.had(&metadata.revision).await?;
             if !seen {
                 remote.push(head);
                 continue;
+            }
+            // It is the base of the next merge again.
+            if file.materialized && self.store.load_base(&metadata.revision).await?.is_none() {
+                let bytes = self.content(head, &metadata).await?;
+                self.store.save_base(&metadata.revision, &bytes).await?;
             }
             // Keep the local path when the local bytes differ (the edit then
             // carries the path); take the server's path when they match, so
@@ -1036,7 +1159,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 let shown_revision = open_metadata(self.keys, self.vault, &head.version)
                     .map(|metadata| metadata.revision)
                     .unwrap_or_default();
-                state.conflicts.insert(
+                state.pend(
                     head.version.file_id,
                     PendingRecord {
                         path: file.path.clone(),
@@ -1397,6 +1520,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             && revision_of(&bytes) == *current
                         {
                             let _ = self.store.save_base(current, &bytes).await;
+                            state.remember(&version.file_id, current.clone());
                         }
                         let aside = free_numbered(path, &local.taken());
                         self.replica.rename(path, &aside, current).await?;
@@ -1422,6 +1546,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     && revision_of(&bytes) == *current
                 {
                     let _ = self.store.save_base(current, &bytes).await;
+                    state.remember(&version.file_id, current.clone());
                 }
             }
             Some(file) => {
@@ -1938,7 +2063,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         let changed = state.conflicts.get(&file_id).is_none_or(|record| {
             record.shown_revision != shown_revision || record.other_revision != other_revision
         });
-        state.conflicts.insert(
+        state.pend(
             file_id,
             PendingRecord {
                 path: path.to_owned(),
@@ -2154,7 +2279,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     self.retain_in_history(winner_file, &winner.path, &current, &bytes)
                         .await?;
                     let binary = pkm_core::is_binary_content(&winner.path, &bytes);
-                    state.conflicts.insert(
+                    state.pend(
                         winner_file,
                         PendingRecord {
                             path: winner.path.clone(),
@@ -2321,7 +2446,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             pkm_core::merge::ConflictKind::Structure => "structure",
             pkm_core::merge::ConflictKind::NoBase => "no_base",
         };
-        state.conflicts.insert(
+        state.pend(
             file_id,
             PendingRecord {
                 path: shown_path.to_owned(),
@@ -2506,7 +2631,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             {
                 let _ = self.store.save_base(base_rev, &bytes).await;
             }
-            state.conflicts.insert(
+            state.pend(
                 publish.record.file,
                 PendingRecord {
                     path: if publish.record.path.is_empty() {
@@ -2598,7 +2723,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 if !retained {
                     continue;
                 }
-                state.conflicts.insert(
+                state.pend(
                     publish.record.file,
                     PendingRecord {
                         path: if publish.record.path.is_empty() {
@@ -3378,6 +3503,7 @@ mod tests {
     struct MemoryState {
         state: RefCell<Option<SyncState>>,
         bases: RefCell<BTreeMap<String, Vec<u8>>>,
+        seen: RefCell<BTreeMap<String, Vec<u8>>>,
         outgoing: RefCell<BTreeMap<BlobId, Vec<u8>>>,
     }
 
@@ -3393,6 +3519,20 @@ mod tests {
             self.bases
                 .borrow_mut()
                 .insert(revision.into(), bytes.to_vec());
+            Ok(())
+        }
+        async fn list_bases(&self) -> Result<Vec<String>, SyncError> {
+            Ok(self.bases.borrow().keys().cloned().collect())
+        }
+        async fn remove_base(&self, revision: &str) -> Result<(), SyncError> {
+            self.bases.borrow_mut().remove(revision);
+            Ok(())
+        }
+        async fn load_seen(&self, shard: &str) -> Result<Vec<u8>, SyncError> {
+            Ok(self.seen.borrow().get(shard).cloned().unwrap_or_default())
+        }
+        async fn save_seen(&self, shard: &str, bytes: &[u8]) -> Result<(), SyncError> {
+            self.seen.borrow_mut().insert(shard.into(), bytes.to_vec());
             Ok(())
         }
         async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
@@ -3568,7 +3708,7 @@ mod tests {
                 revive: false,
             },
         );
-        state.conflicts.insert(
+        state.pend(
             file,
             PendingRecord {
                 path: "Plan.md".into(),
@@ -3658,7 +3798,7 @@ mod tests {
                 revive: false,
             },
         );
-        state.conflicts.insert(
+        state.pend(
             file,
             PendingRecord {
                 path: "Plan.md".into(),
@@ -3801,7 +3941,7 @@ mod tests {
                 revive: false,
             },
         );
-        state.conflicts.insert(
+        state.pend(
             file,
             PendingRecord {
                 path: "Plan.md".into(),
@@ -4002,7 +4142,7 @@ mod tests {
             let mut state = futures_executor::block_on(engine.store.load())
                 .unwrap()
                 .unwrap();
-            state.conflicts.insert(
+            state.pend(
                 file,
                 PendingRecord {
                     path: "Plan.md".into(),

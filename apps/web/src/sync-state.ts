@@ -2,10 +2,12 @@
 // Split out of sync.ts so the OPFS read/write race can be tested without
 // instantiating the WASM sync module.
 
-/** The sync state of one vault: `state.json`, `bases/`, `outgoing/`. */
+/** The sync state of one vault: `state.json`, `bases/`, `seen/`, `outgoing/`. */
 export interface SyncState {
   read(folder: string | null, name: string): Promise<Uint8Array | null>;
   write(folder: string | null, name: string, bytes: Uint8Array): Promise<void>;
+  list(folder: string): Promise<string[]>;
+  remove(folder: string, name: string): Promise<void>;
   clear(folder: string): Promise<void>;
   reset(): Promise<void>;
 }
@@ -62,6 +64,18 @@ export class OpfsSyncState implements SyncState {
     }
   }
 
+  private async listUnlocked(folder: string): Promise<string[]> {
+    const names: string[] = [];
+    for await (const name of (await this.folder(folder)).keys()) names.push(name);
+    return names;
+  }
+
+  private async removeUnlocked(folder: string, name: string) {
+    await (await this.folder(folder)).removeEntry(name).catch((error) => {
+      if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
+    });
+  }
+
   private async clearUnlocked(folder: string) {
     await this.root.removeEntry(folder, { recursive: true }).catch((error) => {
       if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
@@ -79,6 +93,14 @@ export class OpfsSyncState implements SyncState {
 
   write(folder: string | null, name: string, bytes: Uint8Array) {
     return this.locked(() => this.writeUnlocked(folder, name, bytes));
+  }
+
+  list(folder: string) {
+    return this.locked(() => this.listUnlocked(folder));
+  }
+
+  remove(folder: string, name: string) {
+    return this.locked(() => this.removeUnlocked(folder, name));
   }
 
   clear(folder: string) {
@@ -133,6 +155,20 @@ export class IndexedDbSyncState implements SyncState {
   write(folder: string | null, name: string, bytes: Uint8Array) {
     return this.transaction<void>("readwrite", (store, done) => {
       store.put(bytes.slice().buffer, this.key(folder, name)).onsuccess = () => done();
+    });
+  }
+
+  list(folder: string) {
+    const start = `${folder}/`;
+    return this.transaction<string[]>("readonly", (store, done) => {
+      const keys = store.getAllKeys();
+      keys.onsuccess = () => done((keys.result as string[]).filter((key) => key.startsWith(start)).map((key) => key.slice(start.length)));
+    });
+  }
+
+  remove(folder: string, name: string) {
+    return this.transaction<void>("readwrite", (store, done) => {
+      store.delete(this.key(folder, name)).onsuccess = () => done();
     });
   }
 

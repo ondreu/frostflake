@@ -431,7 +431,14 @@ impl Vault {
                         .into());
                     }
                     return self
-                        .edit_note_as_given(path, expected, 0..current.source().len(), text, REASON)
+                        .edit_note_as_given(
+                            path,
+                            expected,
+                            0..current.source().len(),
+                            text,
+                            REASON,
+                            crate::Replaced::Typing,
+                        )
                         .map(|_| ());
                 }
                 // In a hidden folder it is no note to the app, but it syncs:

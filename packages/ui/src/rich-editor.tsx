@@ -2725,7 +2725,7 @@ class NoteController {
       let saved = latest;
       if (patches.length) {
         try {
-          saved = await host.editNote({ path: latest.path, revision: latest.revision, patches });
+          saved = await host.editNote({ path: latest.path, revision: latest.revision, patches, typing: true });
         } catch (error) {
           if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
           return { moved: await host.readNote(latest.path) };
@@ -3181,7 +3181,7 @@ class NoteController {
     this.log = log;
     let snapshot: Snapshot;
     try {
-      snapshot = await host.editNote({ path: base.path, revision: base.revision, patches: plan.patches });
+      snapshot = await host.editNote({ path: base.path, revision: base.revision, patches: plan.patches, typing: true });
     } catch (error) {
       this.log = null;
       const result = error as { kind?: string; recovery_id?: string } | null;

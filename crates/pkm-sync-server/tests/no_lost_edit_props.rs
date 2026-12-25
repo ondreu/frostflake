@@ -212,6 +212,7 @@ struct MemoryState {
     state: RefCell<Option<SyncState>>,
     durable: RefCell<Option<SyncState>>,
     bases: RefCell<BTreeMap<String, Vec<u8>>>,
+    seen: RefCell<BTreeMap<String, Vec<u8>>>,
     outgoing: RefCell<BTreeMap<BlobId, Vec<u8>>>,
 }
 
@@ -240,6 +241,20 @@ impl StateStore for MemoryState {
         self.bases
             .borrow_mut()
             .insert(revision.into(), bytes.to_vec());
+        Ok(())
+    }
+    async fn list_bases(&self) -> Result<Vec<String>, SyncError> {
+        Ok(self.bases.borrow().keys().cloned().collect())
+    }
+    async fn remove_base(&self, revision: &str) -> Result<(), SyncError> {
+        self.bases.borrow_mut().remove(revision);
+        Ok(())
+    }
+    async fn load_seen(&self, shard: &str) -> Result<Vec<u8>, SyncError> {
+        Ok(self.seen.borrow().get(shard).cloned().unwrap_or_default())
+    }
+    async fn save_seen(&self, shard: &str, bytes: &[u8]) -> Result<(), SyncError> {
+        self.seen.borrow_mut().insert(shard.into(), bytes.to_vec());
         Ok(())
     }
     async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {

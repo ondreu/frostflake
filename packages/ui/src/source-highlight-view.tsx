@@ -143,7 +143,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
         onStatus(t("editor.saved", "Saved."));
       };
       try {
-        done(await host.editNote({ path: from.path, revision: from.revision, patches: [patch] }), value);
+        done(await host.editNote({ path: from.path, revision: from.revision, patches: [patch], typing: true }), value);
       } catch (error) {
         const result = error as { kind?: string; recovery_id?: string } | null;
         if (result?.kind === "conflict") {
@@ -171,7 +171,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
                 onSaved(latest);
                 return;
               }
-              done(await host.editNote({ path: latest.path, revision: latest.revision, patches: [again] }), merged);
+              done(await host.editNote({ path: latest.path, revision: latest.revision, patches: [again], typing: true }), merged);
               return;
             }
             const minePatch = patchFor(from.source, typed);

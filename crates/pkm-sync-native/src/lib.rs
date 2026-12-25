@@ -213,7 +213,7 @@ pub fn trusted_roots(
 // ----- State store -----
 
 /// Sync state in a private directory outside the vault: `state.json`,
-/// merge bases under `bases/`, and the outbox under `outgoing/`. Every file
+/// merge bases under `bases/`, the revisions of those given up under `seen/`, and the outbox under `outgoing/`. Every file
 /// is written to a temporary name, synced, renamed, and the directory
 /// synced.
 pub struct FileStateStore {
@@ -269,6 +269,14 @@ fn hex_name(name: &str) -> Result<&str, SyncError> {
         Ok(name)
     } else {
         Err(SyncError::State(format!("not a hash: {name}")))
+    }
+}
+
+fn shard_name(shard: &str) -> Result<&str, SyncError> {
+    if shard.len() == 2 && shard.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(shard)
+    } else {
+        Err(SyncError::State(format!("not a part of the list: {shard}")))
     }
 }
 
@@ -518,6 +526,40 @@ impl StateStore for FileStateStore {
     async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
         let name = hex_name(revision)?;
         read_optional(&self.root.join("bases").join(name)).map_err(state_error)
+    }
+
+    async fn list_bases(&self) -> Result<Vec<String>, SyncError> {
+        let entries = match fs::read_dir(self.root.join("bases")) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(state_error(error)),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let name = entry.map_err(state_error)?.file_name();
+            if let Some(name) = name.to_str().filter(|name| hex_name(name).is_ok()) {
+                names.push(name.to_owned());
+            }
+        }
+        Ok(names)
+    }
+
+    async fn remove_base(&self, revision: &str) -> Result<(), SyncError> {
+        let name = hex_name(revision)?;
+        match fs::remove_file(self.root.join("bases").join(name)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(state_error(error)),
+            _ => Ok(()),
+        }
+    }
+
+    async fn load_seen(&self, shard: &str) -> Result<Vec<u8>, SyncError> {
+        let name = shard_name(shard)?;
+        let seen = read_optional(&self.root.join("seen").join(name)).map_err(state_error)?;
+        Ok(seen.unwrap_or_default())
+    }
+
+    async fn save_seen(&self, shard: &str, bytes: &[u8]) -> Result<(), SyncError> {
+        write_durably(&self.root.join("seen"), shard_name(shard)?, bytes).map_err(state_error)
     }
 
     async fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {

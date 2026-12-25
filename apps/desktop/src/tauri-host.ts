@@ -126,7 +126,7 @@ export const tauriHost: NoteHost = {
   pageCard: (url) => invoke<{ url: string; frames: boolean | null; html: string }>("page_card", { url }),
   videoFrame: (src) => invoke<string | null>("video_frame", { src }),
   detectConventions: () => invoke<Conventions>("detect_conventions"),
-  editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches }),
+  editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches, typing: request.typing }),
   async moveNote(path, revision, newPath) {
     // The batch move, previewed then applied with its link updates, as the
     // vault panel's move does; nothing is written when the preview refuses.

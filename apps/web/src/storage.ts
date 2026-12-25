@@ -16,6 +16,8 @@ export type EditRequest = {
   path: string;
   expectedRevision: string;
   patches: Patch[];
+  /** An editor's own save while someone types, for the version history alone. */
+  typing?: boolean;
 };
 
 export interface NoteStore {
