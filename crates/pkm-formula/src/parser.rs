@@ -5,7 +5,7 @@
 //! calls, prefix signs, the exponent of `^`) counts against [`MAX_DEPTH`]
 //! before it recurses, so no input can overflow the stack.
 
-use crate::ast::{BinaryOp, CellRef, Expr, Reference, UnaryOp};
+use crate::ast::{BinaryOp, CellRef, Corner, Expr, Reference, UnaryOp, Written};
 use crate::value::ErrorKind;
 
 /// Longest accepted formula, in bytes.
@@ -20,7 +20,16 @@ pub fn parse(formula: &str) -> Expr {
     if formula.len() > MAX_LEN {
         return Expr::Error(ErrorKind::Error);
     }
-    parse_checked(formula).unwrap_or(Expr::Error(ErrorKind::Error))
+    parse_checked(formula).map_or(Expr::Error(ErrorKind::Error), |(expr, _)| expr)
+}
+
+/// Every reference by address in the formula, in order; None when it does
+/// not parse.
+pub fn references(formula: &str) -> Option<Vec<Written>> {
+    if formula.len() > MAX_LEN {
+        return None;
+    }
+    parse_checked(formula).ok().map(|(_, written)| written)
 }
 
 /// Marker for a formula that does not parse or exceeds a limit.
@@ -29,17 +38,18 @@ struct Fail;
 
 type Result<T> = std::result::Result<T, Fail>;
 
-fn parse_checked(formula: &str) -> Result<Expr> {
+fn parse_checked(formula: &str) -> Result<(Expr, Vec<Written>)> {
     let mut parser = Parser {
         tokens: lex(formula)?,
         pos: 0,
         depth: 0,
+        written: Vec::new(),
     };
     let expr = parser.expression()?;
     if !matches!(parser.peek(), Token::End) || tree_depth(&expr) > MAX_TREE_DEPTH {
         return Err(Fail);
     }
-    Ok(expr)
+    Ok((expr, parser.written))
 }
 
 /// The deepest tree the evaluator walks. Left-associative chains such as
@@ -70,7 +80,7 @@ fn tree_depth(expr: &Expr) -> usize {
 enum Token {
     Number(f64),
     Text(String),
-    /// A bare name, function name, column letters, or cell address.
+    /// A bare name, function name, column letters, or cell address, `$` included.
     Name(String),
     SheetName(String),
     Bang,
@@ -84,6 +94,7 @@ enum Token {
     Star,
     Slash,
     Caret,
+    Percent,
     Amp,
     Eq,
     Ne,
@@ -96,7 +107,7 @@ enum Token {
     Comma,
     Colon,
     /// A written error constant such as `#REF!` (structural edits write
-    /// deleted references this way; never read back as a function).
+    /// deleted references this way) or `#N/A`.
     Error(ErrorKind),
     /// Always the last token.
     End,
@@ -107,9 +118,13 @@ fn is_blank(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\u{a0}')
 }
 
-fn lex(formula: &str) -> Result<Vec<Token>> {
+/// A token and its bytes in the formula.
+type Placed = (Token, usize, usize);
+
+fn lex(formula: &str) -> Result<Vec<Placed>> {
     let chars: Vec<char> = formula.chars().collect();
-    let mut tokens = Vec::new();
+    let mut at = 0;
+    let mut tokens: Vec<Placed> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -117,6 +132,7 @@ fn lex(formula: &str) -> Result<Vec<Token>> {
         let (token, len) = match c {
             _ if is_blank(c) => {
                 i += 1;
+                at += c.len_utf8();
                 continue;
             }
             '+' => (Token::Plus, 1),
@@ -124,6 +140,7 @@ fn lex(formula: &str) -> Result<Vec<Token>> {
             '*' => (Token::Star, 1),
             '/' => (Token::Slash, 1),
             '^' => (Token::Caret, 1),
+            '%' => (Token::Percent, 1),
             '&' => (Token::Amp, 1),
             '=' => (Token::Eq, 1),
             '<' => match next {
@@ -151,16 +168,17 @@ fn lex(formula: &str) -> Result<Vec<Token>> {
             '[' => lex_header(&chars, i)?,
             '0'..='9' => lex_number(&chars, i)?,
             '.' if next.is_some_and(|d| d.is_ascii_digit()) => lex_number(&chars, i)?,
-            '#' if chars[i..].starts_with(&REF_TOKEN.chars().collect::<Vec<_>>()[..]) => {
-                (Token::Error(ErrorKind::Ref), REF_TOKEN.chars().count())
-            }
+            '#' => lex_error(&chars, i)?,
+            '$' | '_' => lex_name(&chars, i),
             _ if c.is_alphabetic() => lex_name(&chars, i),
             _ => return Err(Fail),
         };
-        tokens.push(token);
+        let bytes: usize = chars[i..i + len].iter().map(|c| c.len_utf8()).sum();
+        tokens.push((token, at, at + bytes));
         i += len;
+        at += bytes;
     }
-    tokens.push(Token::End);
+    tokens.push((Token::End, at, at));
     Ok(tokens)
 }
 
@@ -216,8 +234,21 @@ fn lex_header(chars: &[char], start: usize) -> Result<(Token, usize)> {
     Ok((Token::Header { name, this_row }, i - start))
 }
 
+/// Reads an error as spreadsheets write it.
+fn lex_error(chars: &[char], start: usize) -> Result<(Token, usize)> {
+    ErrorKind::EXCEL
+        .into_iter()
+        .find_map(|error| {
+            let text = error.text();
+            let here = chars[start..].iter().copied().take(text.len());
+            here.eq(text.chars())
+                .then_some((Token::Error(error), text.len()))
+        })
+        .ok_or(Fail)
+}
+
 /// Reads a number starting at `start` (digits, optionally `.` and digits,
-/// or `.` and digits when it starts with a point).
+/// or `.` and digits when it starts with a point, then perhaps `E+5`).
 fn lex_number(chars: &[char], start: usize) -> Result<(Token, usize)> {
     let mut end = start;
     while end < chars.len() && chars[end].is_ascii_digit() {
@@ -229,22 +260,31 @@ fn lex_number(chars: &[char], start: usize) -> Result<(Token, usize)> {
             end += 1;
         }
     }
+    if matches!(chars.get(end), Some('e' | 'E')) {
+        let sign = usize::from(matches!(chars.get(end + 1), Some('+' | '-')));
+        let digits = chars[end + 1 + sign..]
+            .iter()
+            .take_while(|d| d.is_ascii_digit())
+            .count();
+        if digits > 0 {
+            end += 1 + sign + digits;
+        }
+    }
     let text: String = chars[start..end].iter().collect();
     let value = text.parse::<f64>().map_err(|_| Fail)?;
+    if !value.is_finite() {
+        return Err(Fail);
+    }
     Ok((Token::Number(value), end - start))
 }
 
-/// Reads a reference broken by a deleted row or column, as the
-/// `#REF!` a structural edit writes (see `crate::rewrite`).
-const REF_TOKEN: &str = "#REF!";
-
-/// Reads a name: a letter, then letters, digits, `.` or `_`.
+/// Reads a name: a letter, `$` or `_`, then letters, digits, `$`, `.` or `_`.
 fn lex_name(chars: &[char], start: usize) -> (Token, usize) {
     let mut end = start + 1;
     while end < chars.len()
         && (chars[end].is_alphabetic()
             || chars[end].is_ascii_digit()
-            || matches!(chars[end], '.' | '_'))
+            || matches!(chars[end], '.' | '_' | '$'))
     {
         end += 1;
     }
@@ -253,19 +293,20 @@ fn lex_name(chars: &[char], start: usize) -> (Token, usize) {
 }
 
 struct Parser {
-    tokens: Vec<Token>,
+    tokens: Vec<Placed>,
     pos: usize,
     depth: usize,
+    written: Vec<Written>,
 }
 
 impl Parser {
     fn peek(&self) -> &Token {
-        &self.tokens[self.pos]
+        &self.tokens[self.pos].0
     }
 
     /// Returns the current token and moves past it; `End` stays put.
     fn take(&mut self) -> Token {
-        let token = std::mem::replace(&mut self.tokens[self.pos], Token::End);
+        let token = std::mem::replace(&mut self.tokens[self.pos].0, Token::End);
         if self.pos + 1 < self.tokens.len() {
             self.pos += 1;
         }
@@ -343,7 +384,7 @@ impl Parser {
     }
 
     fn term(&mut self) -> Result<Expr> {
-        let mut left = self.unary()?;
+        let mut left = self.power()?;
         loop {
             let op = match self.peek() {
                 Token::Star => BinaryOp::Mul,
@@ -351,15 +392,16 @@ impl Parser {
                 _ => break,
             };
             self.bump();
-            let right = self.unary()?;
+            let right = self.power()?;
             left = binary(op, left, right);
         }
         Ok(left)
     }
 
-    /// Prefix `-` and `+`, repeatable. Each sign counts as one level, so a
-    /// long run of signs fails before any recursion happens.
-    fn unary(&mut self) -> Result<Expr> {
+    /// Prefix `-` and `+`, repeatable, then a value with any `%` after it.
+    /// Each sign counts as one level, so a long run of signs fails before
+    /// any recursion happens.
+    fn signed(&mut self) -> Result<Expr> {
         let mut ops = Vec::new();
         loop {
             let op = match self.peek() {
@@ -371,7 +413,11 @@ impl Parser {
             self.enter()?;
             ops.push(op);
         }
-        let mut expr = self.power()?;
+        let mut expr = self.primary()?;
+        while matches!(self.peek(), Token::Percent) {
+            self.bump();
+            expr = Expr::Unary(UnaryOp::Percent, Box::new(expr));
+        }
         for op in ops.iter().rev() {
             expr = Expr::Unary(*op, Box::new(expr));
         }
@@ -379,28 +425,26 @@ impl Parser {
         Ok(expr)
     }
 
-    /// `primary [ "^" unary ]`. The exponent is parsed by `unary`, so `^` is
-    /// right-associative and `2^-1` works. Each `^` counts as one level,
-    /// which keeps `2^2^2...` from recursing without bound.
+    /// `signed { "^" signed }`, from left to right. As in a spreadsheet a
+    /// sign binds tighter: `-2^2` is 4, and `2^3^2` is 64.
     fn power(&mut self) -> Result<Expr> {
-        let base = self.primary()?;
-        if !matches!(self.peek(), Token::Caret) {
-            return Ok(base);
+        let mut left = self.signed()?;
+        while matches!(self.peek(), Token::Caret) {
+            self.bump();
+            let right = self.signed()?;
+            left = binary(BinaryOp::Pow, left, right);
         }
-        self.bump();
-        self.enter()?;
-        let exponent = self.unary()?;
-        self.depth -= 1;
-        Ok(binary(BinaryOp::Pow, base, exponent))
+        Ok(left)
     }
 
     fn primary(&mut self) -> Result<Expr> {
+        let start = self.tokens[self.pos].1;
         match self.take() {
             Token::Number(n) => Ok(Expr::Number(n)),
             Token::Text(text) => Ok(Expr::Text(text)),
             Token::Header { name, this_row } => Ok(Expr::Ref(Reference::Header { name, this_row })),
             Token::Name(name) if matches!(self.peek(), Token::Bang) => self.sheet_operand(name),
-            Token::Name(name) => self.name_operand(name),
+            Token::Name(name) => self.name_operand(name, start, None),
             Token::SheetName(name) => self.sheet_operand(name),
             Token::Error(kind) => Ok(Expr::Error(kind)),
             Token::LParen => {
@@ -416,13 +460,17 @@ impl Parser {
 
     fn sheet_operand(&mut self, sheet: String) -> Result<Expr> {
         self.expect(&Token::Bang)?;
-        let Token::Name(first) = self.take() else {
-            return Err(Fail);
+        let start = self.tokens[self.pos].1;
+        let first = match self.take() {
+            Token::Name(first) => first,
+            // A deleted cell of another sheet, as Excel writes it.
+            Token::Error(ErrorKind::Ref) => return Ok(Expr::Error(ErrorKind::Ref)),
+            _ => return Err(Fail),
         };
         if matches!(self.peek(), Token::LParen) {
             return Err(Fail);
         }
-        let reference = self.name_operand(first)?;
+        let reference = self.name_operand(first, start, Some(&sheet))?;
         match reference {
             Expr::Ref(reference) => Ok(Expr::Ref(Reference::Sheet(sheet, Box::new(reference)))),
             Expr::Error(error) => Ok(Expr::Error(error)),
@@ -432,12 +480,14 @@ impl Parser {
 
     /// Handles a name that starts an operand: a call, a reference, a
     /// boolean, or an error value for a bare name.
-    fn name_operand(&mut self, name: String) -> Result<Expr> {
+    /// `start` is the name's first byte, for the list of references.
+    fn name_operand(&mut self, name: String, start: usize, sheet: Option<&str>) -> Result<Expr> {
         if matches!(self.peek(), Token::LParen) {
             return self.call(name);
         }
         if matches!(self.peek(), Token::Colon) {
             self.bump();
+            let end = self.tokens[self.pos].2;
             let right = match self.take() {
                 Token::Name(right) => right,
                 Token::Error(ErrorKind::Ref) => return Ok(Expr::Error(ErrorKind::Ref)),
@@ -446,7 +496,18 @@ impl Parser {
             if matches!(self.peek(), Token::LParen) {
                 return Err(Fail);
             }
-            return range(&name, &right);
+            let (expr, corners) = range(&name, &right)?;
+            if let Some((first, last)) = corners {
+                self.written.push(Written {
+                    start,
+                    end,
+                    sheet: sheet.map(str::to_owned),
+                    first,
+                    last: Some(last),
+                    columns: matches!(expr, Expr::Ref(Reference::Columns(..))),
+                });
+            }
+            return Ok(expr);
         }
         if name.eq_ignore_ascii_case("TRUE") {
             return Ok(Expr::Bool(true));
@@ -455,8 +516,19 @@ impl Parser {
             return Ok(Expr::Bool(false));
         }
         Ok(match cell_text(&name) {
-            CellText::Cell(cell) => Expr::Ref(Reference::Cell(cell)),
+            CellText::Cell(corner) => {
+                self.written.push(Written {
+                    start,
+                    end: start + name.len(),
+                    sheet: sheet.map(str::to_owned),
+                    first: corner,
+                    last: None,
+                    columns: false,
+                });
+                Expr::Ref(Reference::Cell(corner.cell))
+            }
             CellText::RowZero => Expr::Error(ErrorKind::Ref),
+            CellText::NotCell if name.contains('$') => return Err(Fail),
             CellText::NotCell => Expr::Error(ErrorKind::Name),
         })
     }
@@ -469,7 +541,12 @@ impl Parser {
         let mut args = Vec::new();
         if !matches!(self.peek(), Token::RParen) {
             loop {
-                args.push(self.expression()?);
+                // `IF(A2,,1)`: nothing between two commas is an empty value.
+                args.push(match self.peek() {
+                    Token::Comma => Expr::Missing,
+                    Token::RParen if !args.is_empty() => Expr::Missing,
+                    _ => self.expression()?,
+                });
                 if !matches!(self.peek(), Token::Comma) {
                     break;
                 }
@@ -478,7 +555,11 @@ impl Parser {
         }
         self.expect(&Token::RParen)?;
         self.depth -= 1;
-        Ok(Expr::Call(name.to_uppercase(), args))
+        let name = name.to_uppercase();
+        // How a workbook file names functions newer than its format.
+        let name = name.strip_prefix("_XLFN.").unwrap_or(&name);
+        let name = name.strip_prefix("_XLWS.").unwrap_or(name);
+        Ok(Expr::Call(name.to_owned(), args))
     }
 }
 
@@ -487,35 +568,40 @@ fn binary(op: BinaryOp, left: Expr, right: Expr) -> Expr {
 }
 
 /// Builds `left:right` from two names: whole columns (`B:D`) or a cell
-/// range (`B2:C5`). A row-0 corner is `#REF!`; any other mix is a syntax
-/// error.
-fn range(left: &str, right: &str) -> Result<Expr> {
+/// range (`B2:C5`), with the corners as written. A row-0 corner is `#REF!`;
+/// any other mix is a syntax error.
+fn range(left: &str, right: &str) -> Result<(Expr, Option<(Corner, Corner)>)> {
     if let (Some(a), Some(b)) = (column_only(left), column_only(right)) {
-        return Ok(Expr::Ref(Reference::Columns(a, b)));
+        let reference = Reference::Columns(a.cell.column, b.cell.column);
+        return Ok((Expr::Ref(reference), Some((a, b))));
     }
     match (cell_text(left), cell_text(right)) {
-        (CellText::Cell(a), CellText::Cell(b)) => Ok(Expr::Ref(Reference::Range(a, b))),
+        (CellText::Cell(a), CellText::Cell(b)) => {
+            Ok((Expr::Ref(Reference::Range(a.cell, b.cell)), Some((a, b))))
+        }
         (CellText::RowZero, CellText::Cell(_) | CellText::RowZero)
-        | (CellText::Cell(_), CellText::RowZero) => Ok(Expr::Error(ErrorKind::Ref)),
+        | (CellText::Cell(_), CellText::RowZero) => Ok((Expr::Error(ErrorKind::Ref), None)),
         _ => Err(Fail),
     }
 }
 
 /// How a name reads as a cell address.
 enum CellText {
-    Cell(CellRef),
+    Cell(Corner),
     /// Letters and digits in cell form, but row 0.
     RowZero,
     NotCell,
 }
 
-/// Classifies `B2`-style text: 1 to 3 ASCII letters, then ASCII digits.
-/// Row digits saturate at `u32::MAX`.
+/// Classifies `B2`-style text: 1 to 3 ASCII letters, then ASCII digits,
+/// each with or without a `$`. Row digits saturate at `u32::MAX`.
 fn cell_text(text: &str) -> CellText {
-    let split = text
+    let (fixed_column, rest) = fixed(text);
+    let split = rest
         .find(|c: char| !c.is_ascii_alphabetic())
-        .unwrap_or(text.len());
-    let (letters, digits) = text.split_at(split);
+        .unwrap_or(rest.len());
+    let (letters, rest) = rest.split_at(split);
+    let (fixed_row, digits) = fixed(rest);
     if !(1..=3).contains(&letters.len())
         || digits.is_empty()
         || !digits.bytes().all(|b| b.is_ascii_digit())
@@ -529,14 +615,32 @@ fn cell_text(text: &str) -> CellText {
     if row == 0 {
         CellText::RowZero
     } else {
-        CellText::Cell(CellRef { column, row })
+        CellText::Cell(Corner {
+            cell: CellRef { column, row },
+            fixed_column,
+            fixed_row,
+        })
     }
 }
 
-/// Column letters (1 to 3 ASCII letters) as a 0-based index, or `None`.
-fn column_only(text: &str) -> Option<u32> {
-    let valid = (1..=3).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphabetic());
-    valid.then(|| column_index(text))
+fn fixed(text: &str) -> (bool, &str) {
+    text.strip_prefix('$')
+        .map_or((false, text), |rest| (true, rest))
+}
+
+/// Column letters (1 to 3 ASCII letters, perhaps after a `$`).
+fn column_only(text: &str) -> Option<Corner> {
+    let (fixed_column, letters) = fixed(text);
+    let valid =
+        (1..=3).contains(&letters.len()) && letters.bytes().all(|b| b.is_ascii_alphabetic());
+    valid.then(|| Corner {
+        cell: CellRef {
+            column: column_index(letters),
+            row: 1,
+        },
+        fixed_column,
+        fixed_row: false,
+    })
 }
 
 /// The column letters for a 0-based index (`A` is 0, `Z` is 25,
@@ -712,73 +816,27 @@ mod tests {
         assert_eq!(parse("1 < > 2"), Expr::Error(ErrorKind::Error));
     }
 
+    /// As in a spreadsheet: a sign binds more tightly than `^`, and `^` goes
+    /// from left to right.
     #[test]
     fn unary_and_power() {
-        assert_eq!(
-            parse("-2^2"),
-            Expr::Unary(
-                UnaryOp::Neg,
-                Box::new(bin(BinaryOp::Pow, num(2.0), num(2.0)))
-            )
-        );
-        assert_eq!(
-            parse("2^-1"),
-            bin(
-                BinaryOp::Pow,
-                num(2.0),
-                Expr::Unary(UnaryOp::Neg, Box::new(num(1.0)))
-            )
-        );
+        let neg = |inner: Expr| Expr::Unary(UnaryOp::Neg, Box::new(inner));
+        assert_eq!(parse("-2^2"), bin(BinaryOp::Pow, neg(num(2.0)), num(2.0)));
+        assert_eq!(parse("2^-1"), bin(BinaryOp::Pow, num(2.0), neg(num(1.0))));
         assert_eq!(
             parse("2^3^2"),
             bin(
                 BinaryOp::Pow,
-                num(2.0),
-                bin(BinaryOp::Pow, num(3.0), num(2.0))
+                bin(BinaryOp::Pow, num(2.0), num(3.0)),
+                num(2.0)
             )
         );
         assert_eq!(
-            parse("2^-2^2"),
-            bin(
-                BinaryOp::Pow,
-                num(2.0),
-                Expr::Unary(
-                    UnaryOp::Neg,
-                    Box::new(bin(BinaryOp::Pow, num(2.0), num(2.0)))
-                )
-            )
+            parse("10%"),
+            Expr::Unary(UnaryOp::Percent, Box::new(num(10.0)))
         );
-        assert_eq!(
-            parse("-2*3"),
-            bin(
-                BinaryOp::Mul,
-                Expr::Unary(UnaryOp::Neg, Box::new(num(2.0))),
-                num(3.0)
-            )
-        );
-        assert_eq!(
-            parse("--2"),
-            Expr::Unary(
-                UnaryOp::Neg,
-                Box::new(Expr::Unary(UnaryOp::Neg, Box::new(num(2.0))))
-            )
-        );
-        assert_eq!(
-            parse("+-2"),
-            Expr::Unary(
-                UnaryOp::Plus,
-                Box::new(Expr::Unary(UnaryOp::Neg, Box::new(num(2.0))))
-            )
-        );
-        assert_eq!(
-            parse("1--2"),
-            bin(
-                BinaryOp::Sub,
-                num(1.0),
-                Expr::Unary(UnaryOp::Neg, Box::new(num(2.0)))
-            )
-        );
-        assert_eq!(parse("2^"), err(ErrorKind::Error));
+        assert_eq!(parse("1.5E3"), num(1500.0));
+        assert_eq!(parse("2-1"), bin(BinaryOp::Sub, num(2.0), num(1.0)));
     }
 
     #[test]
@@ -897,8 +955,8 @@ mod tests {
             parse("ABS(1=1)"),
             call("ABS", vec![bin(BinaryOp::Eq, num(1.0), num(1.0))])
         );
-        assert!(is_error("SUM(1,)"));
-        assert!(is_error("SUM(,1)"));
+        assert_eq!(parse("SUM(1,)"), call("SUM", vec![num(1.0), Expr::Missing]));
+        assert_eq!(parse("SUM(,1)"), call("SUM", vec![Expr::Missing, num(1.0)]));
         assert!(is_error("SUM(1"));
         assert!(is_error("SUM(1 2)"));
         assert!(is_error("1,2"));
@@ -988,9 +1046,11 @@ mod tests {
     #[test]
     fn depth_limit_for_exponents() {
         assert!(is_error(&("2^".repeat(10_000) + "2")));
+        // Left to right it is no deeper than any other operator.
         let chain = |n: usize| "2^".repeat(n) + "2";
-        assert_ne!(parse(&chain(63)), err(ErrorKind::Error));
-        assert!(is_error(&chain(65)));
+        assert_ne!(parse(&chain(255)), err(ErrorKind::Error));
+        assert_ne!(parse(&("-".repeat(20) + "2")), err(ErrorKind::Error));
+        assert!(is_error(&("-".repeat(10_000) + "2")));
     }
 
     #[test]

@@ -6,15 +6,27 @@
 //! and turns changed values into byte patches.
 
 pub mod ast;
+mod criteria;
+pub mod date;
+mod dates;
 mod eval;
+mod finance;
 pub mod functions;
+mod lookup;
+mod maths;
 pub mod number;
 pub mod parser;
 pub mod rewrite;
+mod stats;
+mod text_format;
+mod texts;
 pub mod value;
 
 pub use number::NumberFormat;
-pub use value::{ErrorKind, Value};
+pub use value::{ErrorKind, Show, Value};
+
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// One body cell as the engine sees it.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,14 +38,44 @@ pub enum Cell {
     Formula(String),
 }
 
-/// A table: header texts (row 1) and body rows (row 2 onwards). The
-/// table's width is the header's length; body cells past it are ignored
-/// and missing ones are empty.
+/// A table: header texts (row 1) and body rows (row 2 onwards). It is as
+/// wide as its longest row; missing cells are empty.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
     pub header: Vec<String>,
     pub rows: Vec<Vec<Cell>>,
     pub format: NumberFormat,
+}
+
+impl Table {
+    pub(crate) fn width(&self) -> usize {
+        let longest = self.rows.iter().map(Vec::len).max().unwrap_or(0);
+        self.header.len().max(longest)
+    }
+}
+
+static NOW: AtomicU64 = AtomicU64::new(0);
+static CLOCK: OnceLock<fn() -> f64> = OnceLock::new();
+
+/// Tells the engine the local time for `TODAY` and `NOW`, as a spreadsheet
+/// counts it (see [`date::serial`]). A browser module has no clock of its
+/// own, so its host does this before it asks for values.
+pub fn set_now(serial: f64) {
+    NOW.store(serial.to_bits(), Ordering::Relaxed);
+}
+
+/// Where a program with a clock of its own reads the local time from.
+pub fn set_clock(clock: fn() -> f64) {
+    let _ = CLOCK.set(clock);
+}
+
+/// The local time; None when nobody told it.
+pub(crate) fn now() -> Option<f64> {
+    let serial = CLOCK.get().map_or_else(
+        || f64::from_bits(NOW.load(Ordering::Relaxed)),
+        |clock| clock(),
+    );
+    (serial >= 1.0).then_some(serial)
 }
 
 /// Evaluates every formula cell. The result has one entry per body row and
@@ -50,14 +92,16 @@ pub fn recalculate_workbook(sheets: &[(&str, &Table)]) -> Vec<Vec<Vec<Option<Val
     eval::recalculate_workbook(sheets)
 }
 
-/// A value as cell text (before Markdown escaping): numbers in `format`,
+/// A value as cell text: numbers in `format` and in the look they have,
 /// booleans `TRUE`/`FALSE`, empty as `""`, errors as their text. A
-/// non-finite number is `#VALUE!`.
+/// non-finite number is `#NUM!`; one past the calendar is a plain number.
 pub fn render(value: &Value, format: &NumberFormat) -> String {
     match value {
         Value::Number(number) => {
-            number::format(*number, format).unwrap_or_else(|| ErrorKind::Value.text().to_owned())
+            number::format(*number, format).unwrap_or_else(|| ErrorKind::Num.text().to_owned())
         }
+        Value::Shown(number, show) => number::format_shown(*number, *show, format)
+            .unwrap_or_else(|| render(&Value::Number(*number), format)),
         Value::Text(text) => text.clone(),
         Value::Bool(true) => "TRUE".to_owned(),
         Value::Bool(false) => "FALSE".to_owned(),
