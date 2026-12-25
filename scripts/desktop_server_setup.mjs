@@ -65,9 +65,44 @@ class Window {
   type(element, text) { return this.call("POST", `/element/${element}/value`, { text }); }
   clear(element) { return this.call("POST", `/element/${element}/clear`, {}); }
   async fill(selector, text) {
-    const element = await this.css(selector);
-    await this.clear(element);
-    await this.type(element, text);
+    const holds = `return document.querySelector(arguments[0])?.value === arguments[1]`;
+    // A late render can put the suggested text back after clear(): the laptop
+    // was then called "vmLaptop". The text is in only once the field shows it alone.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const element = await this.css(selector);
+      await this.clear(element);
+      if (!await this.run(holds, selector, "")) continue;
+      await this.type(element, text);
+      if (await this.run(holds, selector, text)) return;
+    }
+    throw new Error(`${selector} did not take the typed text`);
+  }
+  /**
+   * Presses a button of a form or section and waits for `done`. Three times in CI
+   * nothing followed, and the page did not say why. So this does: whether the
+   * click arrived, and what the form was doing. It is clicked again only when
+   * the page never got a click, which is the driver's doing and not the app's.
+   */
+  async press(within, label, done) {
+    await this.run(`window.pressed = 0;
+      document.addEventListener("click", (event) => {
+        if (event.target.closest?.("button")?.textContent === arguments[0]) window.pressed += 1;
+      }, { capture: true, once: true });`, label);
+    await this.click(await this.button(label));
+    await new Promise((later) => setTimeout(later, 1_500));
+    if (!await this.run("return window.pressed") && !await this.run(done)) {
+      console.log(`${label}: the page got no click, once more`);
+      await this.click(await this.button(label));
+    }
+    try {
+      return await this.until(done);
+    } catch (error) {
+      const state = await this.run(`const part = document.querySelector(arguments[0]);
+        return { clicks: window.pressed, there: !!part, message: part?.querySelector("[role=alert]")?.textContent,
+          working: [...part?.querySelectorAll("button") ?? []].filter((button) => button.disabled).map((button) => button.textContent),
+          empty: [...part?.querySelectorAll("input") ?? []].filter((input) => !input.value).length };`, within);
+      throw new Error(`${label}: ${JSON.stringify(state)}\n${error.message}`);
+    }
   }
   async until(script, ...args) {
     for (let attempt = 0; attempt < 500; attempt++) {
@@ -262,21 +297,14 @@ try {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, arguments[2]);
       input.dispatchEvent(new Event('input', { bubbles: true }));`, inputs, index, ` ${words[position - 1].toUpperCase()} `);
   }
-  await first.window.click(await first.window.button("Finish setup"));
-  await first.window.until("return document.querySelector(\"section[aria-label='Add a server device'] button\")?.textContent === 'Add a device'");
+  await first.window.press("form[aria-label='Check the recovery kit']", "Finish setup",
+    "return document.querySelector(\"section[aria-label='Add a server device'] button\")?.textContent === 'Add a device'");
   const firstConfigText = await readFile(join(firstConfig + ".log"), "utf8").catch(() => "");
   assert.ok(!firstConfigText.includes(words.join(" ")), "the recovery kit appeared in the app log");
 
   // 2. Add a device: the first window shows the link and code.
-  // Twice in CI this click had no effect; why is not known, so the log says when it happens.
-  await first.window.click(await first.window.button("Add a device"));
-  await new Promise((done) => setTimeout(done, 1_500));
-  if (await first.window.run(`return !document.querySelector('.server-join-link')
-    && [...document.querySelectorAll("section[aria-label='Add a server device'] button")].some((button) => button.textContent === 'Add a device' && !button.disabled)`)) {
-    console.log("Add a device: the click was lost, once more");
-    await first.window.click(await first.window.button("Add a device"));
-  }
-  const joinUrl = await first.window.until("return document.querySelector('.server-join-link')?.textContent");
+  const joinUrl = await first.window.press("section[aria-label='Add a server device']", "Add a device",
+    "return document.querySelector('.server-join-link')?.textContent");
   const code = (await first.window.until("return document.querySelector('.pairing-code')?.textContent")).replace(" ", "");
   assert.match(joinUrl, /^http:\/\/127\.0\.0\.1:\d+\/v1\/pairing\//);
 
