@@ -359,6 +359,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       if (binding && binding.module.isVaultCapability(capability)) return approveVault();
       if (refused.current.has(capability)) return false;
       if (!hash || !permitted("run") || !await askPermission(permissionText(instance, title, capability, summary))) { refused.current.add(capability); return false; }
+      // Taken back in Settings while the question was open.
+      if (!permitted("run")) return false;
       if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, capability, hash);
       else sessionPermissions.current.add(capability);
       return permitted(capability);

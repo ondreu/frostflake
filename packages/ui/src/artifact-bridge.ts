@@ -1,12 +1,14 @@
 import { clickRefusal, type ClickRefusal } from "./artifact-gesture.ts";
 import { undoPatches } from "./history.ts";
 import type { DailySettings, FolderEntry, NoteHost, Patch, PinnedEntry, SearchHit, VaultTask } from "./host";
-import type { ArtifactAction, ArtifactQuery, ArtifactCapability } from "./artifact-permissions";
+import { APPEND_NOTE, type ArtifactAction, type ArtifactQuery, type ArtifactCapability } from "./artifact-permissions.ts";
 import type { VaultManifest } from "./artifact-vault-api.ts";
 import { plainNotePreview } from "./artifact-note-preview.ts";
 import { nextKeptText, taskNotice } from "./task-actions.ts";
 import { foldCompletion } from "./tasks-model.ts";
 import { titleOf } from "./note-names.ts";
+import { isDrawingPath } from "./drawing-model.ts";
+import { isDrawing } from "./excalidraw.ts";
 type VaultApiModule = typeof import("./artifact-vault-api.ts");
 
 /** Limits are deliberately small: bridge replies are delivered into a live frame. */
@@ -56,7 +58,7 @@ const queryNames = new Set<ArtifactQuery>([
   "daily-properties", "csv-rows",
 ]);
 const actionNames = new Set<ArtifactAction>([
-  "append-daily", "toggle-task", "create-from-template", "open-note", "open-daily", "create-daily", "capture-inbox",
+  "append-daily", "append-note", "toggle-task", "create-from-template", "open-note", "open-daily", "create-daily", "capture-inbox",
   "open-tasks", "set-daily-property", "upsert-csv-row",
 ]);
 const enc = new TextEncoder();
@@ -71,6 +73,14 @@ const clip = (value: string, limit: number) => value.length > limit ? value.slic
 function captureTitle(text: string, createdAt: string): string {
   const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
   return first.replace(/[#*_>`~[\]]/g, "").trim() || `Capture ${createdAt.slice(0, 10)}`;
+}
+/** Characters that would show a question in another order or on another line. */
+const MISLEADING = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
+/** A line as the question shows it: a task is called a task, not written as "- [ ]". */
+function plainLine(line: string): string {
+  const [, task, item] = /^\s*[-*+]\s+(?:\[.\]\s+(.+)|(.+))$/.exec(line) ?? [];
+  const said = (task ?? item ?? line).trim();
+  return `${task ? "the task " : ""}“${said.length > 200 ? `${clip(said, 200)}…` : said}”`;
 }
 /** Host failures are shaped objects, not Error instances. Keep the message
  *  the host already wrote instead of hiding it behind a generic sentence. */
@@ -318,6 +328,23 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       })) };
   }
 
+  /** The note a page means: by the token of a query, by its path, or by a name only one note has. */
+  async function namedNote(args: Record<string, unknown>): Promise<string> {
+    if (args.token !== undefined) {
+      const token = boundedString(args.token, 64), note = token ? noteTokens.get(token) : undefined;
+      if (!note || args.note !== undefined || !options.hasPermission(note.source)) throw new Error("Give note, or the token of a note from a query of this page.");
+      return note.path;
+    }
+    const name = boundedString(args.note, 1_000)?.replace(/\.md$/i, "").normalize("NFC").toLowerCase();
+    if (!name) throw new Error("Give note: the path or the name of a note.");
+    const notes = (await options.host.listPaths()).filter(isNotePath).map((path) => ({ path, plain: path.replace(/\.md$/i, "").normalize("NFC").toLowerCase() }));
+    const exact = notes.filter(({ plain }) => plain === name);
+    const found = exact.length ? exact : name.includes("/") ? [] : notes.filter(({ plain }) => plain.split("/").pop() === name);
+    if (!found.length) throw new Error(`There is no note “${clip(String(args.note), 160)}”. It may have been renamed or moved.`);
+    if (found.length > 1) throw new Error(`More than one note is called “${clip(String(args.note), 160)}”. Give the whole path.`);
+    return found[0].path;
+  }
+
   async function act(name: ArtifactAction, args: Record<string, unknown>, context: ArtifactBridgeContext) {
     if (!context?.trustedGesture) throw new Error(clickRefusal(`action.${name}`, context?.refusal));
     const capability: ArtifactCapability = `vault:action:${name}`;
@@ -428,15 +455,27 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (wire?.nextKept) taskNotice({ text: nextKeptText() });
       return { changed: true };
     }
-    if (name === "append-daily") {
-      const line = boundedString(args.line, 500);
-      if (!line || /[\r\n]/.test(line) || !options.host.dailyNote || !options.host.planArtifactDailyAppend) throw new Error("A single daily-note line is required.");
-      if (!await allowed(capability, `Allow this artifact to append “${clip(line, 120)}” to today's daily note?`)) throw new Error(NOT_ALLOWED);
-      if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
-      const daily = await options.host.dailyNote(options.today?.() ?? localDate(), options.dailySettings?.());
-      const current = await options.host.readNote(daily.path);
-      const patch = await options.host.planArtifactDailyAppend(current.source, line);
-      const saved = await options.host.editNote({ path: daily.path, revision: current.revision, patches: [patch] });
+    if (name === "append-daily" || name === "append-note") {
+      const line = boundedString(args.line, 500), plan = options.host.planArtifactDailyAppend;
+      if (!line || !line.trim() || /[\r\n]/.test(line) || MISLEADING.test(line.replaceAll("\t", " ")) || !plan || name === "append-daily" && !options.host.dailyNote) throw new Error("A single line of text is required.");
+      const named = name === "append-note" ? await namedNote(args) : null;
+      const writable = async () => { if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only."); };
+      // What cannot work is said before the user is asked.
+      const fits = (source: string) => { if (named && (isDrawingPath(named) || isDrawing(source))) throw new Error("That note is a drawing. Choose another one."); };
+      if (named) {
+        if (MISLEADING.test(named)) throw new Error("That note's name has characters a card cannot use.");
+        await writable();
+        fits((await options.host.readNote(named)).source);
+      }
+      if (!await (named
+        ? allowed(`${APPEND_NOTE}${named}`, `Allow this card to add lines to the note “${named.replace(/\.md$/i, "")}”? The first one is ${plainLine(line)}.`)
+        : allowed(capability, `Allow this artifact to append “${clip(line, 120)}” to today's daily note?`))) throw new Error(NOT_ALLOWED);
+      await writable();
+      const path = named ?? (await options.host.dailyNote!(options.today?.() ?? localDate(), options.dailySettings?.())).path;
+      const current = await options.host.readNote(path);
+      fits(current.source);
+      const patch = await plan.call(options.host, current.source, line);
+      const saved = await options.host.editNote({ path, revision: current.revision, patches: [patch] });
       const [inverse] = undoPatches(current.source, [patch], saved.source);
       offerUndo(async () => {
         const undone = await options.host.editNote({ path: saved.path, revision: saved.revision, patches: [inverse] });
@@ -444,7 +483,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         return undone;
       }, name);
       vaultChanged();
-      return { added: true };
+      return named ? { added: true, title: safeNoteTitle(named) } : { added: true };
     }
     const title = boundedString(args.title, 120), template = boundedString(args.template, 160);
     if (!title || !template || /[/\\]/.test(template) || !options.host.createNote) throw new Error("A title and named template are required.");
@@ -498,7 +537,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         }
         if (!actionNames.has(input.name as ArtifactAction)) throw new Error("Unknown action.");
         const actionKeys: Record<ArtifactAction, string[]> = {
-          "append-daily": ["line"], "toggle-task": ["token"], "create-from-template": ["title", "template"],
+          "append-daily": ["line"], "append-note": ["note", "token", "line"], "toggle-task": ["token"], "create-from-template": ["title", "template"],
           "open-note": ["token"], "open-daily": [], "create-daily": [], "capture-inbox": ["text"], "open-tasks": [],
           "set-daily-property": ["day", "key", "value"], "upsert-csv-row": ["key", "cells", "column", "value"],
         };

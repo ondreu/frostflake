@@ -967,6 +967,15 @@ script. The host does it, with the same permission and the same pass; the token
 must come from a query the artifact made. A button inside a row keeps its own
 use.
 
+`frostflake.action.appendNote({ note, line })` adds one line at the end of any
+note, as `appendDaily` does for today's. `note` is a path or a name only one
+note has; `token` from a query works too. Permission is per note
+(`vault:action:append-note:<path>`): the question names the note and the first
+line, another note is another question, and Settings lists and revokes each.
+Hidden folders, drawings, a read-only vault and a name more than one note has
+are refused before the question. The line is added to the note as it is after
+the answer. Every line can be undone.
+
 ### Rendering and limits
 
 - **Lazy render:** only cards in or near the viewport run; the rest show
