@@ -6,6 +6,9 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.Build
 import android.webkit.WebView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -22,6 +25,10 @@ object CaptureBridge {
 
     @JvmStatic
     fun attach(activity: Activity, webView: WebView) {
+        // What was done in the app shows on the tasks widget once the app is out of sight.
+        (activity as? LifecycleOwner)?.lifecycle?.addObserver(LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) TaskWidgetJob.soon(activity.applicationContext, 0)
+        })
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
         WebViewCompat.addWebMessageListener(webView, "FrostflakeCapture", origins) { _, message, _, mainFrame, reply ->
@@ -42,9 +49,10 @@ object CaptureBridge {
                 reply.postMessage("""{"type":"capture"}""")
             }
             "widget" -> {
+                val widget = if (message.optString("kind") == "tasks") TaskWidget::class.java else CaptureWidget::class.java
                 val manager = activity.getSystemService(AppWidgetManager::class.java)
                 val asked = Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported &&
-                    manager.requestPinAppWidget(ComponentName(activity, CaptureWidget::class.java), null, null)
+                    manager.requestPinAppWidget(ComponentName(activity, widget), null, null)
                 reply.postMessage(JSONObject().put("type", "widget").put("asked", asked).toString())
             }
         }

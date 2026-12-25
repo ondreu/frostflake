@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
@@ -118,7 +118,8 @@ export function PhoneSheet({ title, label = title, onClose, expandable = false, 
 
 /** One row of a sheet menu. `checked` makes it a radio choice; `danger` sets a destructive action apart. */
 export type SheetItem = {
-  id: string; label: string; icon?: IconName; /** A type's colour. */ iconColor?: string; checked?: boolean; disabled?: boolean; hint?: string; /** A line under the label. */ detail?: string; danger?: boolean; onSelect: () => void;
+  id: string; label: string; icon?: IconName; /** A type's colour. */ iconColor?: string; checked?: boolean; disabled?: boolean; hint?: string; /** A line under the label. */ detail?: string; danger?: boolean;
+  /** Rows of one group stand together under its name. */ group?: string; onSelect: () => void;
 };
 
 /** A menu in a bottom sheet: 48px rows, arrow keys, closed by choosing. */
@@ -136,8 +137,9 @@ export function SheetMenu({ title, label = title, items, onClose }: { title?: st
   return (
     <PhoneSheet title={title} label={label} onClose={onClose}>
       <div role="menu" aria-label={label} className="sheet-menu" ref={list} onKeyDown={keys}>
-        {items.map((item) => (
-          <button key={item.id} type="button" role={item.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={item.checked}
+        {items.map((item, index) => <Fragment key={item.id}>
+          {item.group && item.group !== items[index - 1]?.group && <div className="sheet-group" role="presentation">{item.group}</div>}
+          <button type="button" role={item.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={item.checked}
             data-sheet-item={item.id} disabled={item.disabled} className={item.danger ? "danger" : undefined} aria-label={item.label}
             onClick={() => { item.onSelect(); onClose(); }}>
             {item.icon ? <Icon name={item.icon} color={item.iconColor} /> : <span className="menu-gap" aria-hidden="true" />}
@@ -145,7 +147,7 @@ export function SheetMenu({ title, label = title, items, onClose }: { title?: st
             {item.hint && <small>{item.hint}</small>}
             {item.checked && <Icon name="check" className="menu-check" />}
           </button>
-        ))}
+        </Fragment>)}
       </div>
     </PhoneSheet>
   );

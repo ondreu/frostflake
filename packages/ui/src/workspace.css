@@ -995,8 +995,9 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 @media (pointer: coarse) {
   .block-menu-item { min-height: 44px; }
   .block-grip { width: 22px; height: 32px; }
-  /* Held, it lifts the block: the finger must neither scroll nor select, and gets the whole gutter. */
-  .block-grip { position: relative; touch-action: none; user-select: none; -webkit-touch-callout: none; }
+  /* Held, it lifts the block: the finger must not select, and gets the whole gutter. A swipe that
+     starts there scrolls the note; once the block is lifted, block-controls.tsx stops that. */
+  .block-grip { position: relative; touch-action: pan-y; user-select: none; -webkit-touch-callout: none; }
   .block-grip::after { content: ""; position: absolute; inset: 0 -2px 0 -8px; }
 }
 .block-source { display: grid; min-width: 0; gap: var(--space-3); padding: var(--space-3) 0; }
@@ -1052,10 +1053,12 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 /* The grip is as tall as a finger there: its middle stands at the middle of the first line. */
 .phone-shell .block-tools { top: 0; height: 1lh; align-items: center; }
 .phone-shell .unit[data-unit="task"] > .block-controls > .block-tools { top: 14px; }
-/* A finger's area around it: the whole gutter and the first few pixels of the line. While the note is
-   written in, it ends where the text starts, so that the first letter takes the caret and can be selected. */
+/* A finger's area around it, the icon stays as it is: the whole gutter (--note-gutter) and the
+   first 8px of the line. While the note is written in, it ends where the text starts, so that the first
+   letter takes the caret and can be selected. A checkbox keeps all but its edge. */
 .phone-shell .block-grip { font: inherit; min-height: 0; }
-.phone-shell .block-grip::after { inset: -6px -10px -6px -8px; }
+.phone-shell .block-grip::after { inset: -6px -10px -6px -10px; }
+.phone-shell .block-grip[data-box]::after { right: -4px; }
 .phone-shell .ProseMirror:focus .block-grip::after { right: -2px; }
 /* Items of a list have no gap: each area starts with its own line, and the next item's lies over its end. */
 .phone-shell .unit[data-unit="list_item"] > .block-controls > .block-tools > .block-grip { height: 1lh; }

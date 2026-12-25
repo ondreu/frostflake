@@ -178,9 +178,10 @@ export function pastedBlocks(text: string): PastedBlock[] {
       let end = i + 1;
       while (end < lines.length && /^ {0,3}>/.test(lines[end])) end += 1;
       if (/^ {0,3}>[ \t]*\[![^\]]+\]/.test(line)) out.push({ type: "atom", raw: lines.slice(i, end).join("\n") });
-      else for (const quoted of lines.slice(i, end)) {
-        const said = quoted.replace(/^[ \t>]+/, "").trim();
-        if (said) out.push({ type: "text", attrs: { ...PARAGRAPH, kind: "quote" }, lead: "> ", text: said });
+      else {
+        const said = lines.slice(i, end).map((quoted) => quoted.replace(/^[ \t>]+/, "").trim()).filter(Boolean);
+        // One without words is a quote to write in, as the slash menu inserts it.
+        for (const text of said.length ? said : [""]) out.push({ type: "text", attrs: { ...PARAGRAPH, kind: "quote" }, lead: "> ", text });
       }
       i = end - 1;
       continue;

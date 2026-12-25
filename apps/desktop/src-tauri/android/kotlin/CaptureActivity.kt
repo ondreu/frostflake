@@ -73,6 +73,13 @@ class CaptureActivity : Activity() {
     @Volatile private var latest = ""
     /** The words of the capture handed over last. */
     private var handed = ""
+    /** The microphone is open for this capture. */
+    private var dictating: Dictating? = null
+    private var dictated = Dictated(0)
+    /** The text is changing because words were heard, not because the user types. */
+    private var placing = false
+    /** The phone's own recognizer does not know the language, so Android's speech service is next. */
+    private var phoneCannot = false
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -100,6 +107,7 @@ class CaptureActivity : Activity() {
         scrim.setOnClickListener { finish() }
         save.setOnClickListener { finish() }
         findViewById<ImageButton>(R.id.capture_photo).setOnClickListener { takePhoto() }
+        findViewById<ImageButton>(R.id.capture_dictate).setOnClickListener { dictate() }
         findViewById<ImageButton>(R.id.capture_discard).setOnClickListener { askToDiscard() }
 
         entry = before ?: CaptureEntry.create(this)
@@ -114,7 +122,11 @@ class CaptureActivity : Activity() {
         field.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(text: Editable?) = keep()
+            override fun afterTextChanged(text: Editable?) {
+                // Typing takes over: the next words would land in the middle of it.
+                if (!placing) stopDictating()
+                keep()
+            }
         })
         findViewById<View>(R.id.capture_refused).setOnClickListener { askAboutRefused() }
         showNotebook()
@@ -225,6 +237,8 @@ class CaptureActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        // The microphone is open only while the screen that says so is in front.
+        stopDictating()
         if (closed || !claimed) return
         if (isFinishing) {
             commit()
@@ -353,6 +367,87 @@ class CaptureActivity : Activity() {
         }
     }
 
+    /** The microphone button: starts dictation, asking only for what is still missing, or ends it. */
+    private fun dictate() {
+        dictating?.let { it.finish(); return }
+        if (closed || !claimed) return
+        val settings = getSharedPreferences(DICTATION, Context.MODE_PRIVATE)
+        val way = dictationWay(Dictating.onPhone(this), phoneCannot, Dictating.service(this), settings.getBoolean(MAY_LEAVE, false))
+        when (way) {
+            DictationWay.NONE -> { say(if (phoneCannot) R.string.frostflake_dictate_language else R.string.frostflake_dictate_none); return }
+            DictationWay.ASK -> {
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.frostflake_dictate_leaves_title)
+                    .setMessage(R.string.frostflake_dictate_leaves)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.frostflake_dictate) { _, _ ->
+                        settings.edit().putBoolean(MAY_LEAVE, true).apply()
+                        dictate()
+                    }
+                    .show()
+                return
+            }
+            else -> Unit
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MICROPHONE)
+            return
+        }
+        // A word the keyboard is still composing is finished first.
+        field.clearComposingText()
+        getSystemService(InputMethodManager::class.java).restartInput(field)
+        dictated = Dictated(field.selectionEnd.coerceAtLeast(0))
+        val started = attempt {
+            Dictating(this, way == DictationWay.ON_PHONE, ::place, ::dictationEnded).also {
+                dictating = it
+                it.start()
+            }
+        }
+        if (started == null) dictationEnded(DictationEnd.FAILED) else showDictating()
+    }
+
+    /** Puts words where dictation began; they are on disk as they come. */
+    private fun place(words: String, final: Boolean) {
+        val edit = dictated.hear(field.text, words)
+        if (edit != null) {
+            placing = true
+            field.text.replace(edit.start, edit.end, edit.words)
+            field.setSelection(edit.after)
+            placing = false
+        }
+        if (final) dictated.settle()
+    }
+
+    private fun dictationEnded(how: DictationEnd?) {
+        stopDictating()
+        when (how) {
+            null, DictationEnd.QUIET -> Unit
+            DictationEnd.NOTHING_HEARD -> say(R.string.frostflake_dictate_silence)
+            DictationEnd.OFFLINE -> say(R.string.frostflake_dictate_offline)
+            DictationEnd.LOCKED -> say(R.string.frostflake_dictate_locked)
+            DictationEnd.FAILED -> say(R.string.frostflake_dictate_failed)
+            DictationEnd.OTHER_SERVICE -> {
+                phoneCannot = true
+                dictate()
+            }
+        }
+    }
+
+    /** Closes the microphone; the words so far stay. */
+    private fun stopDictating() {
+        val open = dictating ?: return
+        dictating = null
+        open.cancel()
+        showDictating()
+    }
+
+    private fun showDictating() {
+        val button = findViewById<ImageButton>(R.id.capture_dictate)
+        button.isActivated = dictating != null
+        button.contentDescription = getString(if (dictating != null) R.string.frostflake_dictate_stop else R.string.frostflake_dictate)
+        showState()
+    }
+
     private fun takePhoto() {
         if (closed || !claimed || opening) return
         opening = true
@@ -393,6 +488,12 @@ class CaptureActivity : Activity() {
 
     override fun onRequestPermissionsResult(request: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(request, permissions, results)
+        if (request == REQUEST_MICROPHONE) {
+            // Android drops a question that was interrupted: no answer is not a no.
+            if (results.isEmpty()) return
+            if (results[0] == PackageManager.PERMISSION_GRANTED) dictate() else say(R.string.frostflake_dictate_locked)
+            return
+        }
         if (request != REQUEST_CAMERA) return
         // Brought back by Android meanwhile: the camera is one more tap away.
         if (!claimed) { answer = RESULT_CANCELED; return }
@@ -451,6 +552,7 @@ class CaptureActivity : Activity() {
      * cannot be, nothing is handed over: the screen keeps them and says so.
      */
     private fun commit() {
+        stopDictating()
         if (closed) return
         val (entry, text, app) = Triple(entry, latest, applicationContext)
         val copying = receiving > 0
@@ -523,6 +625,7 @@ class CaptureActivity : Activity() {
     }
 
     private fun askToDiscard() {
+        stopDictating()
         if (isEmpty()) {
             finish()
             return
@@ -548,8 +651,13 @@ class CaptureActivity : Activity() {
         save.isEnabled = !isEmpty()
         save.alpha = if (save.isEnabled) 1f else 0.5f
         val state = findViewById<TextView>(R.id.capture_state)
-        state.visibility = if (failed || receiving > 0) View.VISIBLE else View.GONE
-        state.setText(if (failed) R.string.frostflake_capture_not_saved else R.string.frostflake_capture_receiving)
+        val listening = dictating
+        state.visibility = if (failed || receiving > 0 || listening != null) View.VISIBLE else View.GONE
+        state.setText(when {
+            failed -> R.string.frostflake_capture_not_saved
+            listening != null -> if (listening.onPhone) R.string.frostflake_dictate_here else R.string.frostflake_dictate_away
+            else -> R.string.frostflake_capture_receiving
+        })
     }
 
     private fun showFiles() {
@@ -667,6 +775,10 @@ class CaptureActivity : Activity() {
         private const val KEY_FAILED = "failed"
         private const val REQUEST_PHOTO = 1
         private const val REQUEST_CAMERA = 2
+        private const val REQUEST_MICROPHONE = 3
+        private const val DICTATION = "dictation"
+        /** The user was told that Android's speech service may send speech away, and agreed. */
+        private const val MAY_LEAVE = "may_leave"
 
         /** The app has the camera permission to scan another device's code, and
          *  Android then wants it for the camera app as well. */
