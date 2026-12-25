@@ -8,10 +8,9 @@
 //   cargo build --locked -p pkm-mcp
 //   tauri-driver &   # listens on 127.0.0.1:4444
 //   node scripts/desktop_window.mjs apps/desktop/src-tauri/target/debug/pkm-desktop target/debug/pkm-mcp
-import { createRequire } from "node:module";
 import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1879,11 +1878,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   }
   assert.ok(xlsx, "the XLSX export wrote a file outside the vault");
   assert.equal(xlsx.subarray(0, 2).toString(), "PK");
-  const { Workbook } = createRequire(new URL("../apps/desktop/package.json", import.meta.url))("exceljs");
-  const workbook = new Workbook();
-  await workbook.xlsx.load(xlsx);
-  const total = workbook.worksheets[0].getCell("C2");
-  assert.deepEqual([total.formula, total.result], ["A2*B2", 6], "the export keeps values and formulas");
+  // Read without a library: this job of the CI has no node modules.
+  const sheetXml = execFileSync("python3", ["-c",
+    "import sys, zipfile; sys.stdout.write(zipfile.ZipFile(sys.argv[1]).read('xl/worksheets/sheet1.xml').decode())", exportPath], { encoding: "utf8" });
+  assert.match(sheetXml, /<c r="C2"[^>]*><f>A2\*B2<\/f><v>6<\/v>/, "the export keeps values and formulas");
   assert.deepEqual(await files(sheetsVault), {
     [budgetPath]: sha256(encode(budgetText)), [basePath]: sha256(encode(baseText)),
   }, "the export never writes into the vault");
