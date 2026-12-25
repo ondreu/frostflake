@@ -401,7 +401,7 @@ try {
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.button("Import notes…"));
+  await window.click(await window.css('button.welcome-choice[aria-label="Import notes…"]'));
   await window.until("return document.querySelector('[data-import-wizard]') !== null");
   await window.run(`const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     const inputs = document.querySelectorAll('[data-import-wizard] input');
