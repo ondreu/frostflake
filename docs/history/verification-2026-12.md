@@ -2796,6 +2796,8 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
   held text. "Keep mine" wrote the whole old note over later writing. Undo could
   put text back in the wrong place after a change from elsewhere. Each save
   drew every link of the open note again (2,500 in the long-note check).
+  Source view started two saves at once when one took longer than 0.8 s, which
+  was a conflict with itself, and merged whole lines only.
 - **Ran.** Rust tests and clippy of the core, mesh and sync crates, `pkm-mcp`,
   all frontend unit tests, 35 browser checks for the editor, drafts, sync,
   tasks, objects, Hearth and phone; the rest runs in CI.

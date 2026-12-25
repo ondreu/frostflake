@@ -6,6 +6,7 @@ import { DraftQueue, nextDraftStamp } from "./draft-store";
 import { t } from "./i18n";
 import { hasLoneSurrogate, rebaseSourceEdit } from "./source-edit-model";
 import { hunksOf, movedBy } from "./text-hunks";
+import { flushSync } from "react-dom";
 
 // The Source view (lazy chunk). User decision, December 20, 2026: Source is
 // directly editable, as easy as the normal view (the separate Replacement
@@ -21,6 +22,8 @@ import { hunksOf, movedBy } from "./text-hunks";
 // under the note's own key, so the normal open-time restore finds it.
 
 const SAVE_AFTER_MS = 800;
+/** How often what is typed is merged anew because more was typed during the merge. */
+const MOST_MERGES = 8;
 
 // The BOM is not shown in the field (an invisible character a Backspace at
 // the very start would silently delete); every save writes it back.
@@ -81,7 +84,8 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
       caret.current ??= { before: current.current, start: at.selectionStart, end: at.selectionEnd, way: at.selectionDirection };
     }
     current.current = next;
-    setText(next);
+    // Drawn before the next key can come: typed into the older text, it would take the change made elsewhere back.
+    queueMicrotask(() => flushSync(() => setText(current.current)));
   }
   useLayoutEffect(() => {
     const kept = caret.current;
@@ -94,10 +98,20 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
     field.current.setSelectionRange(start, end, kept.way);
   }, [text]);
 
+  /** What is typed, on top of `latest`: by lines, else by words as the core merges. Null when the same words changed. */
+  async function merge(from: Snapshot, typed: string, latest: Snapshot): Promise<string | null> {
+    const byLines = rebaseSourceEdit(shown(from.source), typed, shown(latest.source));
+    const patch = patchFor(from.source, typed);
+    if (byLines !== null || !patch || !host.mergeNotes) return byLines;
+    const merged = await host.mergeNotes(from.source, applyPatch(from.source, 0, patch), latest.source);
+    return merged.clean ? shown(merged.text) : null;
+  }
+
   async function flush(): Promise<void> {
     window.clearTimeout(timer.current);
     timer.current = undefined;
-    if (running.current) await running.current;
+    // One save at a time: several may wait here, and two at once would be in conflict with each other.
+    while (running.current) await running.current;
     if (!dirty.current || !canWrite) return;
     const from = base.current;
     const value = current.current;
@@ -138,8 +152,13 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
             // A change elsewhere that does not touch this edit merges: the
             // edit is replayed on the latest bytes, at the latest revision.
             // Text typed while the save ran rebases with it.
-            const typed = current.current;
-            const merged = rebaseSourceEdit(shown(from.source), typed, shown(latest.source));
+            let typed = current.current;
+            let merged = await merge(from, typed, latest);
+            for (let attempt = 0; current.current !== typed; attempt += 1) {
+              if (attempt === MOST_MERGES) { setPhase("dirty"); schedule(); return; }
+              typed = current.current;
+              merged = await merge(from, typed, latest);
+            }
             const again = merged === null ? null : patchFor(latest.source, merged);
             if (merged !== null) {
               show(merged);

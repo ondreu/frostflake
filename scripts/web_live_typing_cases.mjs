@@ -26,13 +26,17 @@ function other(r, after, words, every = 260) {
   }, [r.path, after, words, every]);
 }
 
-/** The other device changes one text into another at once. */
+/** The other device changes one text into another; the page does not hear of it. */
 const replace = (r, from, to) => r.page.evaluate(async ([path, from, to]) => {
   const { host } = window.pkmSpike;
-  const { source, revision } = await host.readNote(path);
-  const startByte = new TextEncoder().encode(source.slice(0, source.indexOf(from))).length;
-  await host.editNote({ path, revision, patches: [{ startByte, endByte: startByte + new TextEncoder().encode(from).length, replacement: to }] });
-  window.pkmSpike.reread();
+  for (;;) {
+    const { source, revision } = await host.readNote(path);
+    const startByte = new TextEncoder().encode(source.slice(0, source.indexOf(from))).length;
+    try {
+      await host.editNote({ path, revision, patches: [{ startByte, endByte: startByte + new TextEncoder().encode(from).length, replacement: to }] });
+      break;
+    } catch (error) { if (error?.kind !== "conflict") throw error; }
+  }
 }, [r.path, from, to]);
 
 /** Selects from `from` characters into the paragraph that holds `text`, or puts the caret there. */
@@ -44,6 +48,14 @@ const select = async (r, text, from, to = from) => {
     getSelection().setBaseAndExtent(p.firstChild, at + from, p.firstChild, at + to);
   }, [text, from, to]);
   await r.wait(60);
+};
+/** Opens Source view with the caret behind `text`. */
+const source = async (r, text) => {
+  await r.page.getByLabel("View options").click();
+  await r.page.getByRole("button", { name: "Source", exact: true }).click();
+  const field = r.page.locator(".source-input");
+  await field.waitFor();
+  await field.evaluate((node, text) => { node.focus(); const at = node.value.indexOf(text) + text.length; node.setSelectionRange(at, at); }, text);
 };
 const banners = (r) => r.page.locator(".banner").allInnerTexts();
 const type = (r, text, delay = 70) => r.page.keyboard.type(text, { delay });
@@ -123,8 +135,9 @@ export const cases = [
     async run(r) {
       await r.note("P.md");
       await select(r, "middle", 0, 6);
-      await type(r, "centre", 20);
+      // The other device was first; this one has not heard of it when it saves.
       await replace(r, "middle", "heart");
+      await type(r, "centre", 20);
       const banner = r.page.locator(".draft-conflict");
       await banner.waitFor();
       assert.match(await banner.innerText(), /The centre stays\./);
@@ -166,11 +179,7 @@ export const cases = [
     notes: { "P.md": NOTE },
     async run(r) {
       await r.note("P.md");
-      await r.page.getByLabel("View options").click();
-      await r.page.getByRole("button", { name: "Source", exact: true }).click();
-      const field = r.page.locator(".source-input");
-      await field.waitFor();
-      await field.evaluate((node) => { node.focus(); const at = node.value.indexOf("stays.") + 6; node.setSelectionRange(at, at); });
+      await source(r, "stays.");
       const mine = " Written in the source, on and on.";
       await Promise.all([other(r, "First.", words("theirs", 8), 250), type(r, mine)]);
       const wanted = NOTE.replace("First.", `First. ${words("theirs", 8).join(" ")}`).replace("stays.", `stays.${mine}`);
@@ -179,6 +188,36 @@ export const cases = [
       await r.wait(300);
       await type(r, " End.");
       await r.saved(wanted.replace("theirs17", "theirs17 quiet").replace(mine, `${mine} End.`), "the caret stayed");
+      assert.deepEqual(await banners(r), []);
+    },
+  },
+  {
+    name: "live: Source view is never in conflict with its own slow saves",
+    notes: { "P.md": NOTE },
+    async run(r) {
+      await r.note("P.md");
+      await source(r, "stays.");
+      await r.page.evaluate(() => {
+        const { host } = window.pkmSpike;
+        const { editNote } = host;
+        host.editNote = async (request) => { await new Promise((done) => setTimeout(done, 1900)); return editNote.call(host, request); };
+      });
+      const mine = " One person writes on and on while every save takes its time, and nobody else is here.";
+      await type(r, mine);
+      await r.wait(6500);
+      assert.equal(await r.source(), NOTE.replace("stays.", `stays.${mine}`));
+      assert.deepEqual(await banners(r), []);
+    },
+  },
+  {
+    name: "live: Source view merges two places of one line",
+    notes: { "P.md": NOTE },
+    async run(r) {
+      await r.note("P.md");
+      await source(r, "stays.");
+      const mine = " Mine at its end, on and on.";
+      await Promise.all([other(r, "The", words("theirs", 8), 250), type(r, mine)]);
+      await r.saved(NOTE.replace("The middle stays.", `The ${words("theirs", 8).join(" ")} middle stays.${mine}`));
       assert.deepEqual(await banners(r), []);
     },
   },
