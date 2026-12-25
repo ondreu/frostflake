@@ -2844,3 +2844,36 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
   file behind. It now goes once it is closed, or at the next start;
   `an_older_file_that_was_left_behind_goes_at_the_next_start` fails without it.
 - **Not verified.** 1,000,000 notes in the real app, Android, a cold disk.
+
+## Arranging Hearth, No thanks and the bigger fire (December 25, 2026, `claude/practical-sagan-lfzb2t`)
+
+On `main` `f444111`, in a session container. `scripts/run_heavy.sh` cannot run
+there (no lock folder, no user systemd), so the commands ran directly with the
+same job, thread and heap limits and without the memory scope.
+
+- `hearth-grid.test.ts`: cards make room on 300 random dashboards without
+  overlaps, a card can pass others, and a drag that moved nothing returns the
+  layout it was given. All unit tests of `packages/ui` and `apps/web`: 1722
+  passed. `tsc --noEmit`, the web build and `check_snowbox.mjs` passed.
+- `web_hearth_arrange_probe.mjs` (new, in `web_checks.sh`), desktop and phone,
+  light and dark, synthetic vaults: drag, resize, keyboard, leaving each of
+  them, "No thanks" with Undo and after a reload, and the fire coming to rest.
+- Also passed: `web_hearth.mjs` (OPFS and IndexedDB), the embers, cards,
+  follow, 1214, everyday, phone layout, polish and shell menu probes.
+- `web_dock_embers.mjs` fails, on untouched `main` too: it looks for a Hearth
+  button in the phone's header that is no longer there. CI does not run it.
+- CPU in headless Chromium without a GPU: 26% of a core with somebody there,
+  0.0% at rest; 19.8% with only the ten earlier embers.
+- Not run: the native Linux window, a physical phone, the two densities side
+  by side, and the complete check scripts (left to CI).
+
+**Month, List, Focus timer and Clock (same day and branch).**
+`web_hearth_more_cards_probe.mjs` (new, in `web_checks.sh`) on two desktops and
+two phones, light and dark: no question, no request to another machine, no note
+changed by showing them; a tick and a new entry in a CRLF note change those
+bytes only and Undo restores them; timer and city survive a restart.
+`hearth-template-guest.test.ts`, `hearth-builtin.test.ts` and
+`artifact-clock.test.ts` hold the rules. Found on the way and fixed with a test
+that failed before: cards read only the newest 100 daily notes, so This week
+marked no older days and Look back never offered a year ago to somebody who
+writes daily.

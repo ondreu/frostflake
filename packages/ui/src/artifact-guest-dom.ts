@@ -635,7 +635,11 @@ export const GUEST_DOM = String.raw`
   globalThis.frostflake = {
     request,
     state,
-    host: { canWrite: () => request("host.can-write", []) },
+    host: {
+      canWrite: () => request("host.can-write", []),
+      clock: args => request("host.clock", [args || {}]),
+      cities: args => request("host.cities", [args || {}]),
+    },
     network: { get: url => request("network.get", [url]) },
     query: {
       tasks: args => request("query.tasks", [args || {}]),
@@ -646,6 +650,8 @@ export const GUEST_DOM = String.raw`
       selectedNote: args => request("query.selected-note", [args || {}]),
       dailyNote: args => request("query.daily-note", [args || {}]),
       dailyNotes: args => request("query.daily-notes", [args || {}]),
+      dueDays: args => request("query.due-days", [args || {}]),
+      checkboxes: args => request("query.checkboxes", [args || {}]),
       notePreview: args => request("query.note-preview", [args || {}]),
       resurfaceNote: args => request("query.resurface-note", [args || {}]),
       frontmatter: args => request("query.frontmatter", [args || {}]),

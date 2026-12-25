@@ -53,7 +53,7 @@ const POSITIONS = new Set(["static", "relative", "absolute", "sticky"]);
  * value is dropped; none of them carries behaviour.
  */
 const PARTS = new Set((
-  "actions big check chip chips date day dot empty entry field habit lead link list meta nav note primary row spacer " +
+  "actions big check chip chips date day dot empty entry field habit lead link list meta month nav note primary row spacer " +
   "stack streak tick title week"
 ).split(" "));
 const TONES = new Set(["done", "due", "late", "on", "today"]);
