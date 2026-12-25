@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_LOOK, colorSlots, fitCamera, keepPlace, forcesOf, groupOf, namesAt, noteAt, readLook, roomForNames, withoutLinks, zoomAt } from "../src/graph-look.ts";
+import { DEFAULT_LOOK, colorSlots, drawnRadius, fitCamera, keepPlace, forcesOf, groupOf, namesAt, noteAt, readLook, roomForNames, withoutLinks, zoomAt } from "../src/graph-look.ts";
 import { createSimulation } from "../src/graph-force.ts";
 
 test("a saved look is read back, and a damaged one falls back to the usual", () => {
@@ -8,7 +8,7 @@ test("a saved look is read back, and a damaged one falls back to the usual", () 
   assert.deepEqual(readLook(JSON.stringify(mine)), mine);
   assert.deepEqual(readLook(null), DEFAULT_LOOK);
   assert.deepEqual(readLook("{broken"), DEFAULT_LOOK);
-  assert.deepEqual(readLook('{"repulsion":99999,"names":"loud","arrows":"yes","color":null}'), DEFAULT_LOOK);
+  assert.deepEqual(readLook('{"repulsion":99999,"names":"loud","arrows":"yes","color":null,"similarWhen":"never","areas":1}'), DEFAULT_LOOK);
 });
 
 test("a note's group is its top folder or its first tag", () => {
@@ -103,10 +103,18 @@ test("a note is pointed at on itself, not from far off, and a finger has more ro
   assert.equal(at(22, true), 1, "the nearer of two within reach");
 });
 
-test("names wait until the graph is zoomed in", () => {
-  assert.equal(namesAt(0.5), 0);
-  assert.ok(namesAt(0.95) > 0 && namesAt(0.95) < 1);
-  assert.equal(namesAt(1.2), 1);
+test("names wait until the graph is zoomed in, the best linked notes first", () => {
+  assert.equal(namesAt(0.5, 20), 0);
+  assert.ok(namesAt(0.95, 8) > 0 && namesAt(0.95, 8) < 1);
+  assert.equal(namesAt(0.95, 1), 0);
+  assert.equal(namesAt(1.5, 1), 1);
+  assert.ok(namesAt(1.2, 4, true) < namesAt(1.2, 4), "where groups have names, those of notes come later");
+});
+
+test("zooming in makes room: notes grow slower than the space between them", () => {
+  const onScreen = (scale: number) => drawnRadius(4, DEFAULT_LOOK, 1 / scale, false) * scale;
+  assert.ok(onScreen(2) > onScreen(1));
+  assert.ok(onScreen(2) < onScreen(1) * 1.7);
 });
 
 test("similar but not linked leaves out pairs that link either way", () => {

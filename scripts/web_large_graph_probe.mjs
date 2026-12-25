@@ -143,7 +143,7 @@ try {
   } else {
     await page.mouse.move(at.x - 2, at.y);
     await page.mouse.move(at.x, at.y);
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(400);
     await shot("hover");
     wanted = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".graph-node")?.dataset.id, at);
     assert.ok(wanted, "the note under the pointer has no element");

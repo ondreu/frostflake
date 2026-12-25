@@ -548,11 +548,13 @@ asks for no typed date. The day's name stands once, above its note.
 
 ### Graph
 
-Notes as dots, solid wikilinks and semantic edges: similarity 30–100% maps to 0–70% opacity; below 30% invisible. Click opens the second editor; preserve graph state. Opening a note from the graph shows it as a peek in the side panel at the peek width (480 px by default, 360 to min(720, 50 % of the window)), which is remembered apart from the normal width (300 px by default, 240 to min(520, 40 % of the window)); double-clicking the grip resets either. Switching the main tab to another note closes the peek and restores the normal width.
+Notes as dots, wikilinks as thin solid lines, similar notes as dotted arcs. The color groups are adjoining, lightly tinted areas of one map with one outline; nothing glows and no gap separates them. Click opens the second editor; preserve graph state. Opening a note from the graph shows it as a peek in the side panel at the peek width (480 px by default, 360 to min(720, 50 % of the window)), which is remembered apart from the normal width (300 px by default, 240 to min(520, 40 % of the window)); double-clicking the grip resets either. Switching the main tab to another note closes the peek and restores the normal width.
 
 - **Pointing.** The mouse takes a note only on it (its dot and 3 px around); a finger has more room. A click opens the note. On touch the first tap shows the note with its links, the second opens it, and a tap beside the notes lets go.
-- **Names** appear once the graph is zoomed in; the open notes, and the note pointed at with its neighbours, always have theirs. Customize also has all names and only on hover.
-- **Lines.** Customize switches links and similar notes separately; "Only similar but not linked" keeps the similar pairs that have no link yet.
+- **Calm.** The note under the pointer gets its ring at once. Its links light up, and the others step back, only when the pointer rests on it for about a tenth of a second, and softly; a pointer that crosses the graph changes nothing, and from one note to the next the graph does not brighten in between. Customize switches the stepping back off.
+- **Zoom** glides to where the wheel sends it, around the pointer, and a dragged picture runs out softly. With reduced motion it is there at once.
+- **Names.** From far the areas have the names of their groups. Closer in, those of notes fade in, the best linked first, and the arrows of links come with them; the open notes, and the note pointed at with its neighbours, always have theirs. Customize also has all names and only on hover.
+- **Lines.** Similar notes are shown for the note in focus, with how alike they are; Customize also has them always, where similarity 30–100% maps to 0–70% opacity and below 30% there is no line. Customize switches links and similar notes separately; "Only similar but not linked" keeps the similar pairs that have no link yet.
 - **Open notes.** The note in the main tab has a ring, the one in the side panel a ring in a halo.
 
 ### Comments
