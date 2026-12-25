@@ -39,6 +39,12 @@ test("search finds settings by other words, ignores accents, and skips pages tha
   assert.equal(searchSettings("editor", pages)[0]!.row, false, "the page itself comes first");
 });
 
+test("a row this app does not have is not found", () => {
+  const rebuild = (without: string[]) => searchSettings("rebuild", [{ ...page("search"), without }]).map((hit) => hit.label);
+  assert.deepEqual(rebuild([]), ["Saved for search"]);
+  assert.deepEqual(rebuild(["Saved for search"]), []);
+});
+
 test("every searchable setting names a row that exists", () => {
   const rows = new Set([...sources.matchAll(/t\("[^"]+", "([^"]+)"\)/g)].map((match) => match[1]));
   for (const entry of SETTING_ENTRIES) assert.ok(rows.has(entry.label), `no row titled ${entry.label}`);

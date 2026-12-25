@@ -155,7 +155,7 @@ export function readHomeStart(): HomeStart {
 }
 
 /** A settings section an app adds, such as Sync. */
-export type SettingsSection = { id: string; name: string; icon: IconName; render: () => ReactNode };
+export type SettingsSection = { id: string; name: string; icon: IconName; render: () => ReactNode; /** Titles of rows this app does not have. */ without?: readonly string[] };
 
 type SettingsContext = {
   settings: Settings;
@@ -458,7 +458,7 @@ const HOME_CHOICES: { value: HomeStart; label: string }[] = [
 ];
 const homeTitle = t("hearth.settings.home", "Home page");
 
-type Page = { id: string; name: string; icon: IconName };
+type Page = { id: string; name: string; icon: IconName; without?: readonly string[] };
 
 /** Opens the found setting's row: scrolls to it, marks it for a moment and focuses its control. */
 function useFoundRow(body: RefObject<HTMLElement | null>, found: SearchHit | null) {

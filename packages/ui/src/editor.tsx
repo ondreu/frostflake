@@ -88,6 +88,7 @@ import type { VaultHost } from "./welcome";
 import { useSyncFileRefresh } from "./sync-refresh-hook";
 import { SheetView } from "./sheet";
 import { SearchModelSettings } from "./search-model-card";
+import { SearchIndexSettings } from "./search-index-card";
 import { QuickSwitcher, QUICK_SWITCHER_SHORTCUT, isQuickSwitcherShortcut, quickSwitcherShortcutLabel, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
 import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks } from "./tasks-view";
@@ -2167,8 +2168,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               : <BrokenTypes state={objects} />}
           </>,
         }] : []),
-        ...(host.searchModel ? [{ id: "search", name: t("settings.searchPage", "Search"), icon: "search" as const,
-          render: () => <SearchModelSettings host={host} /> }] : []),
+        ...(host.searchModel || host.searchIndex ? [{ id: "search", name: t("settings.searchPage", "Search"), icon: "search" as const,
+          without: host.searchIndex ? [] : [t("searchIndex.size", "Saved for search")],
+          render: () => <>
+            {host.searchModel && <SearchModelSettings host={host} />}
+            {host.searchIndex && <SearchIndexSettings host={host} />}
+          </> }] : []),
         ...(settings?.(context) ?? []),
       ]}
       probe={(

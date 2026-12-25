@@ -31,6 +31,18 @@ impl Vault {
         if wanted.is_empty() {
             return Ok(Vec::new());
         }
+        #[cfg(feature = "disk-index")]
+        if let Some(notes) = self.kept_tags()? {
+            // By path already.
+            return Ok(notes
+                .into_iter()
+                .filter(|(_, tags)| {
+                    tags.iter()
+                        .any(|name| tag_matches(name, &wanted, TagMatch::Descendants))
+                })
+                .map(|(path, _)| path.into())
+                .collect());
+        }
         let mut cache = self
             .tag_cache
             .0
@@ -85,6 +97,13 @@ impl Vault {
     /// the notes that carry it and the notes that carry it or a name below
     /// it (see `docs/tags.md`). With `prefix`, only that name's subtree.
     pub fn tag_tree(&self, prefix: Option<&str>) -> Result<TagTree, VaultError> {
+        #[cfg(feature = "disk-index")]
+        if let Some(notes) = self.kept_tags()? {
+            return Ok(pkm_retrieval::tags::tag_tree(
+                notes.iter().map(|(_, tags)| &tags[..]),
+                prefix,
+            ));
+        }
         let mut cache = self
             .tag_cache
             .0

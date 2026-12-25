@@ -171,7 +171,7 @@ impl Vault {
                         if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
                             notes.push((
                                 path.to_owned(),
-                                parsed.source.clone(),
+                                parsed.source().clone(),
                                 parsed.movable_links.clone(),
                             ));
                             visited.push(path.to_owned());
@@ -180,7 +180,7 @@ impl Vault {
                     Some("canvas") => {
                         files.push(path.to_owned());
                         if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
-                            canvases.push((path.to_owned(), parsed.source.clone()));
+                            canvases.push((path.to_owned(), parsed.source().clone()));
                             visited.push(path.to_owned());
                         }
                     }

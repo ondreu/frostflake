@@ -12,7 +12,7 @@ use pkm_retrieval::task_api::{self, query_task};
 use pkm_retrieval::task_objects;
 
 use crate::bases::is_template_file;
-use crate::note_cache::NoteTasks;
+use crate::note_cache::{Need, NoteTasks};
 use crate::object_transactions::TaskConversion;
 use crate::search::visit_notes;
 use crate::{Vault, VaultError};
@@ -102,71 +102,53 @@ impl Vault {
             .collect();
         let templates = self.templates_folder();
         let mut found: Vec<(String, TaskHit)> = Vec::new();
-        let mut visited: Vec<String> = Vec::new();
         let filter = query.global_filter.filter(|filter| !filter.is_empty());
-        self.read_ahead(&format!("tasks {}", filter.unwrap_or("")), |path, note| {
-            let _ = note.tasks_for(path, filter);
-        });
-        visit_notes(
-            &self.root,
-            "",
-            &self.access,
-            &mut |directory, name, path| {
-                if folder.is_some_and(|folder| {
-                    !path
-                        .strip_prefix(folder)
-                        .is_some_and(|rest| rest.starts_with('/'))
-                }) {
-                    return Ok(());
-                }
-                if is_template_file(path, &templates) {
-                    return Ok(());
-                }
-                let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? else {
-                    return Ok(());
+        let notes = self.scan_notes(Need::Tasks(filter), |path| {
+            folder.is_none_or(|folder| {
+                path.strip_prefix(folder)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            }) && !is_template_file(path, &templates)
+        })?;
+        notes.each(|path, parsed| {
+            let tasks = parsed.tasks_for(path, filter)?.tasks;
+            let revision = parsed.revision.as_ref();
+            for task in tasks.iter().cloned() {
+                let state_ok = match query.state {
+                    TaskStateFilter::Open => task.state == "open",
+                    TaskStateFilter::Done => task.state == "done",
+                    TaskStateFilter::Any => true,
                 };
-                visited.push(path.to_owned());
-                let tasks = parsed.tasks_for(path, filter)?.tasks;
-                let revision = parsed.revision.as_ref();
-                for task in tasks.iter().cloned() {
-                    let state_ok = match query.state {
-                        TaskStateFilter::Open => task.state == "open",
-                        TaskStateFilter::Done => task.state == "done",
-                        TaskStateFilter::Any => true,
-                    };
-                    let due = task.due.as_deref();
-                    let due_ok = query
-                        .due_from
-                        .is_none_or(|from| due.is_some_and(|due| due >= from))
-                        && query
-                            .due_to
-                            .is_none_or(|to| due.is_some_and(|due| due <= to));
-                    let tags_ok = required.iter().all(|filter| {
-                        task.tags
-                            .iter()
-                            .chain(parsed.tags().iter())
-                            .any(|tag| tag_matches(tag, filter, query.tag_match))
-                    });
-                    if !(state_ok && due_ok && tags_ok) {
-                        continue;
-                    }
-                    let key = sort_key(path, &task);
-                    if cursor.is_some_and(|cursor| key.as_str() <= cursor) {
-                        continue;
-                    }
-                    found.push((
-                        key,
-                        TaskHit {
-                            path: path.to_owned(),
-                            revision: revision.to_owned(),
-                            task,
-                        },
-                    ));
+                let due = task.due.as_deref();
+                let due_ok = query
+                    .due_from
+                    .is_none_or(|from| due.is_some_and(|due| due >= from))
+                    && query
+                        .due_to
+                        .is_none_or(|to| due.is_some_and(|due| due <= to));
+                let tags_ok = required.iter().all(|filter| {
+                    task.tags
+                        .iter()
+                        .chain(parsed.tags().iter())
+                        .any(|tag| tag_matches(tag, filter, query.tag_match))
+                });
+                if !(state_ok && due_ok && tags_ok) {
+                    continue;
                 }
-                Ok(())
-            },
-        )?;
-        self.evict_note_cache(&visited)?;
+                let key = sort_key(path, &task);
+                if cursor.is_some_and(|cursor| key.as_str() <= cursor) {
+                    continue;
+                }
+                found.push((
+                    key,
+                    TaskHit {
+                        path: path.to_owned(),
+                        revision: revision.to_owned(),
+                        task,
+                    },
+                ));
+            }
+            Ok(())
+        })?;
         found.sort_by(|a, b| a.0.cmp(&b.0));
         let more = found.len() > limit;
         found.truncate(limit);
@@ -239,38 +221,26 @@ impl Vault {
         let filter = global_filter.filter(|filter| !filter.is_empty());
         let templates = self.templates_folder();
         let mut hits: Vec<QueryTaskHit> = Vec::new();
-        let mut visited: Vec<String> = Vec::new();
-        self.read_ahead(&format!("tasks {}", filter.unwrap_or("")), |path, note| {
-            let _ = note.tasks_for(path, filter);
-        });
-        visit_notes(
-            &self.root,
-            "",
-            &self.access,
-            &mut |directory, name, path| {
-                if is_template_file(path, &templates) {
-                    return Ok(());
-                }
-                let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? else {
-                    return Ok(());
-                };
-                visited.push(path.to_owned());
-                // Tasks and their heading rows come from the parse cache:
-                // a repeat scan re-derives neither.
-                let NoteTasks { tasks, headings } = parsed.tasks_for(path, filter)?;
-                for (task, (_, heading)) in tasks.iter().zip(headings.iter()) {
-                    hits.push(QueryTaskHit {
-                        revision: parsed.revision.as_ref().to_owned(),
-                        task: query_task(path, task, heading.clone()),
-                    });
-                }
-                if let Some(properties) = &mut properties {
-                    properties.insert(path.to_owned(), parsed.properties().as_ref().clone());
-                }
-                Ok(())
-            },
-        )?;
-        self.evict_note_cache(&visited)?;
+        let notes = self.scan_notes(Need::Tasks(filter), |path| {
+            !is_template_file(path, &templates)
+        })?;
+        notes.each(|path, parsed| {
+            // Tasks and their heading rows come from the parse cache:
+            // a repeat scan re-derives neither.
+            let NoteTasks { tasks, headings } = parsed.tasks_for(path, filter)?;
+            for (task, (_, heading)) in tasks.iter().zip(headings.iter()) {
+                hits.push(QueryTaskHit {
+                    revision: parsed.revision.as_ref().to_owned(),
+                    task: query_task(path, task, heading.clone()),
+                });
+            }
+            if let Some(properties) = &mut properties
+                && !tasks.is_empty()
+            {
+                properties.insert(path.to_owned(), parsed.properties().as_ref().clone());
+            }
+            Ok(())
+        })?;
         Ok(hits)
     }
 

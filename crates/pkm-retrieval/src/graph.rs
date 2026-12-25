@@ -3,12 +3,14 @@
 //! neighbourhood of one note. No I/O: the caller passes the notes it may
 //! read, natively or in WebAssembly, and the apps only lay it out.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::backlink_context::{self, BacklinkContext};
-use crate::links::LinkResolver;
+use crate::links::{LinkResolver, Resolved};
+pub use crate::metadata::Link;
 use crate::metadata::{self, LinkKind};
 
 /// A note as the graph reads it.
@@ -67,12 +69,38 @@ pub struct Edge {
 }
 
 /// One link before node limiting, with indexes into the unfiltered nodes, so
-/// several links between the same two notes stay separate.
+/// several links between the same two notes stay separate. A large vault has
+/// millions, so it is small.
 struct Hit {
-    source: usize,
-    target: usize,
+    source: u32,
+    target: u32,
     /// Where it is in the note's text.
-    link: std::ops::Range<usize>,
+    link: std::ops::Range<u32>,
+}
+
+/// The notes of a graph, for a host that does not have them all in memory.
+pub trait Notes {
+    fn count(&self) -> usize;
+    fn path(&self, at: usize) -> &str;
+    /// Gives `visit` the tags and the links of a note, if it is still there.
+    fn read(&self, at: usize, visit: &mut dyn FnMut(&[String], &[Link]));
+    /// The text its links were read from.
+    fn text(&self, at: usize) -> Option<Arc<str>>;
+}
+
+impl Notes for [&ReadNote<'_>] {
+    fn count(&self) -> usize {
+        self.len()
+    }
+    fn path(&self, at: usize) -> &str {
+        self[at].path
+    }
+    fn read(&self, at: usize, visit: &mut dyn FnMut(&[String], &[Link])) {
+        visit(&self[at].links.tags, &self[at].links.links);
+    }
+    fn text(&self, at: usize) -> Option<Arc<str>> {
+        Some(Arc::from(self[at].text))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -217,74 +245,68 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
 /// [`build`] over notes whose links are read already.
 pub fn build_read(notes: &[ReadNote], options: &GraphOptions) -> Graph {
     let notes: Vec<&ReadNote> = notes.iter().filter(|note| is_note(note.path)).collect();
-    let resolver = LinkResolver::new(notes.iter().map(|note| note.path.to_owned()));
-    let mut nodes: Vec<Node> = notes
-        .iter()
-        .map(|note| Node {
-            id: note.path.to_owned(),
-            name: name_of(note.path),
-            ghost: false,
-            tags: note.links.tags.clone(),
-            degree: 0,
-        })
-        .collect();
-    let index: HashMap<String, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(i, node)| (node.id.clone(), i))
-        .collect();
-    let mut ghosts: HashMap<String, usize> = HashMap::new();
+    build_from(&notes[..], options)
+}
+
+/// [`build`] over `notes`, all of them notes, which are read one at a time.
+pub fn build_from<N: Notes + ?Sized>(notes: &N, options: &GraphOptions) -> Graph {
+    let count = notes.count();
+    let resolver = LinkResolver::new((0..count).map(|at| notes.path(at).to_owned()));
+    // After the notes come the ghosts, by the target as first written.
+    let mut ghosts: Vec<String> = Vec::new();
+    let mut ghost_of: HashMap<String, u32> = HashMap::new();
     let mut hits: Vec<Hit> = Vec::new();
-    for (from, note) in notes.iter().enumerate() {
-        for link in &note.links.links {
-            let to = match resolver.resolve(note.path, link) {
-                Some(path) => match index.get(&path) {
-                    Some(&to) => to,
-                    None => continue,
-                },
-                None => {
-                    if !options.ghosts
-                        || link.kind == LinkKind::Markdown
-                        || !names_a_note(&link.target)
-                    {
-                        continue;
+    for from in 0..count {
+        let path = notes.path(from);
+        notes.read(from, &mut |_, links| {
+            for link in links {
+                let to = match resolver.find(path, link) {
+                    Some(Resolved::Itself) => from as u32,
+                    Some(Resolved::At(to)) => to as u32,
+                    None => {
+                        if !options.ghosts
+                            || link.kind == LinkKind::Markdown
+                            || !names_a_note(&link.target)
+                        {
+                            continue;
+                        }
+                        let key = link.target.trim().to_lowercase();
+                        let key = key.strip_suffix(".md").unwrap_or(&key).to_owned();
+                        *ghost_of.entry(key).or_insert_with(|| {
+                            ghosts.push(link.target.trim().to_owned());
+                            (count + ghosts.len() - 1) as u32
+                        })
                     }
-                    let key = link.target.trim().to_lowercase();
-                    let key = key.strip_suffix(".md").unwrap_or(&key).to_owned();
-                    *ghosts.entry(key).or_insert_with(|| {
-                        let target = link.target.trim();
-                        nodes.push(Node {
-                            id: target.to_owned(),
-                            name: name_of(target),
-                            ghost: true,
-                            tags: Vec::new(),
-                            degree: 0,
-                        });
-                        nodes.len() - 1
-                    })
+                };
+                if to != from as u32 {
+                    hits.push(Hit {
+                        source: from as u32,
+                        target: to,
+                        link: link.start_byte as u32..link.end_byte as u32,
+                    });
                 }
-            };
-            if to != from {
-                hits.push(Hit {
-                    source: from,
-                    target: to,
-                    link: link.start_byte..link.end_byte,
-                });
             }
-        }
+        });
     }
-    let degrees: BTreeMap<(usize, usize), ()> = hits
-        .iter()
-        .map(|hit| ((hit.source, hit.target), ()))
-        .collect();
-    for &(from, to) in degrees.keys() {
-        nodes[from].degree += 1;
-        nodes[to].degree += 1;
+    drop((resolver, ghost_of));
+    let mut degrees = vec![0u32; count + ghosts.len()];
+    let mut pairs: Vec<(u32, u32)> = hits.iter().map(|hit| (hit.source, hit.target)).collect();
+    pairs.sort_unstable();
+    pairs.dedup();
+    for (from, to) in pairs {
+        degrees[from as usize] += 1;
+        degrees[to as usize] += 1;
     }
     // The nodes to show: the neighbourhood of the center, or all.
-    let mut keep: Vec<usize> = match options.center.as_ref().and_then(|center| index.get(center)) {
-        Some(&center) => {
-            let mut near: HashMap<usize, Vec<usize>> = HashMap::new();
+    let center = options
+        .center
+        .as_ref()
+        .map(|center| (0..count).find(|&at| notes.path(at) == center));
+    let most = |node: u32| (std::cmp::Reverse(degrees[node as usize]), node);
+    let mut keep: Vec<u32> = match center {
+        Some(Some(center)) => {
+            let center = center as u32;
+            let mut near: HashMap<u32, Vec<u32>> = HashMap::new();
             for hit in &hits {
                 near.entry(hit.source).or_default().push(hit.target);
                 near.entry(hit.target).or_default().push(hit.source);
@@ -302,51 +324,77 @@ pub fn build_read(notes: &[ReadNote], options: &GraphOptions) -> Graph {
                     }
                 }
             }
-            let mut keep: Vec<usize> = distance.into_keys().collect();
-            keep.sort_by_key(|&node| (node != center, std::cmp::Reverse(nodes[node].degree), node));
+            let mut keep: Vec<u32> = distance.into_keys().collect();
+            keep.sort_unstable_by_key(|&node| (node != center, most(node)));
             keep
         }
-        None if options.center.is_some() => Vec::new(),
+        Some(None) => Vec::new(),
         None => {
-            let mut keep: Vec<usize> = (0..nodes.len()).collect();
-            keep.sort_by_key(|&node| (std::cmp::Reverse(nodes[node].degree), node));
+            let mut keep: Vec<u32> = (0..degrees.len() as u32).collect();
+            keep.sort_unstable_by_key(|&node| most(node));
             keep
         }
     };
     let total = keep.len();
     keep.truncate(options.limit.max(1));
     keep.sort_unstable();
-    let position: HashMap<usize, usize> = keep
+    let position: HashMap<u32, usize> = keep
         .iter()
         .enumerate()
         .map(|(i, &node)| (node, i))
         .collect();
     // Only the links that are shown need their sentence. Those of one note
     // follow each other, so its blocks are found once.
-    let mut open: Option<(usize, backlink_context::Contexts)> = None;
-    Graph {
-        edges: hits
+    let mut edges = Vec::new();
+    for of_note in hits.chunk_by(|a, b| a.source == b.source) {
+        let Some(&source) = position.get(&of_note[0].source) else {
+            continue;
+        };
+        let shown: Vec<(usize, &Hit)> = of_note
             .iter()
-            .filter_map(|hit| {
-                let (source, target) = (*position.get(&hit.source)?, *position.get(&hit.target)?);
-                let context = if options.contexts {
-                    if open.as_ref().is_none_or(|(note, _)| *note != hit.source) {
-                        let text = notes[hit.source].text;
-                        open = Some((hit.source, backlink_context::Contexts::new(text)));
-                    }
-                    let (_, contexts) = open.as_ref()?;
-                    contexts.link(hit.link.start, hit.link.end)
-                } else {
-                    BacklinkContext::default()
-                };
-                Some(Edge {
-                    source,
-                    target,
-                    context,
-                })
-            })
-            .collect(),
-        nodes: keep.into_iter().map(|node| nodes[node].clone()).collect(),
+            .filter_map(|hit| Some((*position.get(&hit.target)?, hit)))
+            .collect();
+        let text = (options.contexts && !shown.is_empty())
+            .then(|| notes.text(of_note[0].source as usize))
+            .flatten();
+        let contexts = text.as_deref().map(backlink_context::Contexts::new);
+        edges.extend(shown.into_iter().map(|(target, hit)| {
+            Edge {
+                source,
+                target,
+                context: contexts
+                    .as_ref()
+                    .map(|contexts| contexts.link(hit.link.start as usize, hit.link.end as usize))
+                    .unwrap_or_default(),
+            }
+        }));
+    }
+    let nodes = keep.into_iter().map(|node| {
+        let degree = degrees[node as usize] as usize;
+        let node = node as usize;
+        if node >= count {
+            let target = &ghosts[node - count];
+            return Node {
+                id: target.clone(),
+                name: name_of(target),
+                ghost: true,
+                tags: Vec::new(),
+                degree,
+            };
+        }
+        let mut tags = Vec::new();
+        notes.read(node, &mut |of_note, _| tags = of_note.to_vec());
+        Node {
+            id: notes.path(node).to_owned(),
+            name: name_of(notes.path(node)),
+            ghost: false,
+            tags,
+            degree,
+        }
+    });
+    Graph {
+        nodes: nodes.collect(),
+        edges,
         total,
     }
 }

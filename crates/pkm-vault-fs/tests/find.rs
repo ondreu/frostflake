@@ -27,6 +27,7 @@ fn ask(query: &str) -> FindRequest {
 }
 
 fn paths(vault: &Vault, query: &str) -> Vec<String> {
+    vault.walk_again_for_tests();
     vault
         .find_notes(&ask(query), LONG)
         .unwrap()
@@ -216,6 +217,7 @@ fn meaning_adds_notes_the_words_miss_and_never_embeds_in_a_search() -> Outcome {
         "Tax.md",
         "# Tax\n\nPaid in March this year.\n\nDrain the tank first.\n",
     );
+    vault.walk_again_for_tests();
     vault.meaning_step(LONG)?;
     assert_eq!(model.0.load(Ordering::Relaxed), before + 1);
     let found = vault.find_by_meaning(&ask("pump"), false)?.unwrap();
