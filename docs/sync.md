@@ -129,11 +129,27 @@ Kept outside the vault, next to the batch and recovery state, per device:
 - the applied vault sequence,
 - per `file_id`: path, creation sequence, the last synced `version_id`, and
   the plaintext revision of that version; the plaintexts themselves (merge
-  bases) are stored once per revision,
+  bases) are stored once per revision, and dropped after a sync that nothing
+  needs them for any more (next section),
 - the outgoing queue: local changes not yet accepted, each with its parent
   version and group. Entries are sealed like batch journals (`format`,
   `sha256`) and written with the same durable-write rules, including
   `sync_failed`.
+
+### Which merge bases stay
+
+A sync ends by removing the texts in `bases/` that nothing refers to. It keeps
+those of the last synced version of every file, of pushes still waiting for an
+answer, of open conflicts (both sides and their base), of answers on their way,
+and of the sides of the last 32 conflicts settled in each file. Only texts that were
+there when the sync began are looked at, both the state in memory and the
+one on disk must have no use for them, and an error in listing or removing
+leaves them.
+
+Of a removed text its revision stays (16 bytes, in `seen/`). When a server is
+restored from an old backup, that is how a device tells "the server went back"
+from "somebody wrote this"; the text is then fetched from the server again. This
+list is not bounded: about 58 KB for an hour of saving every second.
 
 ### One owner per replica
 
@@ -414,7 +430,9 @@ Part 2 performs the actual move:
 
 ### Retention and garbage collection after rotation
 
-The server currently keeps **every version row forever**. That is deliberate:
+The server currently keeps **every version row forever**: about 180 MB for an
+hour of typing in a 50 KB note, at one push a second. Accepted for now (user,
+December 25, 2026). That is deliberate:
 `/changes` compares a client's `at_seq` and `at` against the version stored at
 that sequence, and reports `rewound` when it cannot find it; `with_sources`
 also walks a version's parent chain to resolve `Inherit` content. Conflict

@@ -26,6 +26,8 @@ Findings still open after removing dated reports, handovers and briefs (checked 
 
 ## Accepted by design (not open work)
 
+- **What saving every second leaves for good** (user, December 25, 2026: accepted for now). A mesh log keeps a signed entry of about 312 bytes for every save, and a sync server keeps every version: about 2.3 MB and 180 MB for an hour of two people typing in a 50 KB note. Changing either needs a protocol change ([p2p](p2p.md), [sync](sync.md)).
+- **Up to 15 bytes typed and deleted again can be in no version.** The local history keeps a version once text that no version holds has been deleted for 16 bytes in all, or two minutes have passed.
 - V9R-04 pending-conflict resolve check-then-act across a sync round; V9R-05 generic grid planner errors; V9R-06 CSV export formula injection guidance; V9R-07 stale pending record path after rename; V9R-09 block-source drafts in memory. Source: `2026-12-12-v9-review.md`.
 - DEX-02 and DEX-03 recovery-mode gating and refusal messages behave as verified (no bug); attachment import reads full bytes after a 64 MiB metadata pre-check (minor). Source: `2026-12-12-desktop-explore.md`.
 - Axum 422 bodies name missing JSON fields only; standard framework behaviour. Source: security hunt §Not fixed here.

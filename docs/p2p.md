@@ -841,7 +841,7 @@ bounded so (`crates/pkm-mesh/src/keep.rs`):
 - **Bytes of the note.** Kept for the heads and what merging them reads, for the
   newest version of each author in their history (a later merge can only start
   from one of these or from a version the other device keeps by the same rule),
-  the same for the bases of those bases down to eight levels, and for the thinned
+  the same for the bases of those bases down to twelve levels, and for the thinned
   history. Everything else keeps its entry and gives up its bytes at the next
   clean-up, which runs when the log passes 32 MiB or twice its size after the
   last one.
@@ -855,8 +855,18 @@ bounded so (`crates/pkm-mesh/src/keep.rs`):
 - **Not bounded: the entries.** Path, parents, digest and signature, about 300
   bytes per save, stay for good. Each log is a hash chain, and a peer checks it
   from the first entry; taking entries out needs a signed floor that all members
-  agree on, or live text that travels outside the log. Both change the protocol
-  and are not decided.
+  agree on, or live text that travels outside the log. Both change the protocol.
+  Accepted for now (user, December 25).
+- **A base that is itself in dispute.** When two devices settled one conflict
+  differently, the versions a merge would start from disagree, from whichever
+  depth (eight, ten or twelve levels) the merge begins. There is then no
+  base for the disputed text: the note pends as a conflict that shows both
+  sides, and may ask about more than the disputed words. Until December 25 one
+  answer stood in for the base, and the other one disappeared from the merge.
+- **A version no member has.** A head whose bytes every member was asked for and
+  nobody has does not hold the note up: the newest older version that can be
+  read stands in for it, and the note pends as a conflict. When nothing of
+  the note can be read, its file stays as it is.
 
 `crates/pkm-mesh-native/tests/live_hour.rs` types a simulated hour on two devices
 in a 50 KB note and holds these bounds.

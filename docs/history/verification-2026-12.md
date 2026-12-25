@@ -2896,8 +2896,8 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
 
 - **An hour of typing.** `live_hour.rs`: two devices write in one 50 KB note every
   second for 3,600 seconds, and every save crosses the other's. 7,301 versions;
-  log at most 33.5 MB and note text in memory at most 33.3 MB (both cleaned up at
-  32 MiB); after a clean-up 56 copies of the note, 2.8 MB; 48 versions in the
+  log at most 33.5 MB and note text in memory at most 32.3 MB (both cleaned up at
+  32 MiB); after a clean-up 61 copies of the note, 3.1 MB; 48 versions in the
   history; 312 bytes per version stay for good. Before, every merge kept its text.
 - **Local history.** 3,600 saves leave 36 versions, and each of five longer
   paragraphs that were written and deleted again is in one (`snapshots.rs`, the
@@ -2929,6 +2929,38 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
   that settled it (`both_sides_of_a_settled_conflict_stay_listed`).
 - **A property form** half filled in closed when frontmatter arrived from outside
   (`web_spike.mjs`).
+
+### After the second data-safety review (December 25, 2026, same branch)
+
+Each test named here fails without its fix.
+
+- **Words lost in a merge.** Two devices that settle one conflict differently keep
+  both answers: `one_conflict_settled_in_two_ways_keeps_both_answers`,
+  `a_disagreement_that_goes_on_is_asked_about_every_time` (`simulation.rs`).
+  `live_hour.rs` then met a needless conflict, at the second when both began their
+  sentence anew: a merge that conflicts is now tried from a greater depth first.
+- **A version nobody has** no longer makes the note wait for ever:
+  `a_version_no_device_has_any_more_is_a_conflict_and_no_endless_wait` (`disk.rs`).
+- **Answering a conflict** kept only one of several earlier versions that fitted:
+  `keeping_the_other_side_keeps_what_the_choice_was_not_about`, 4,000 random rounds.
+- **Text deleted in small pieces.** What saves delete and no version holds is
+  summed over a save's pieces and over the saves since the last version, also
+  through a restart. From 16 bytes it is a version (`snapshots.rs`,
+  `snapshots.test.ts`). The price: an hour with a slip corrected every five
+  seconds leaves 96 versions instead of 36.
+- **Restores and agents' edits** always leave a version, on the web and on the
+  desktop, where the history panel and the in-app assistant had the same gap.
+  Only the editors' own saves are marked as typing.
+- **Merge bases of server sync** go once nothing needs them:
+  `typing_leaves_no_trail_of_merge_bases`,
+  `the_sides_of_a_conflict_stay_while_other_notes_are_written` (`engine.rs`) and
+  `bases.rs` on a real disk. A server restored from an old backup was recognised by
+  those texts; 16 bytes of each stay for that
+  (`an_old_backup_is_told_from_news_without_its_text`,
+  `the_text_of_an_old_backup_is_a_merge_base_again`).
+- **Found on the way.** A second conflict in a note replaced an unanswered one
+  without remembering its sides
+  (`a_conflict_that_takes_the_place_of_another_keeps_its_text`).
 
 ## Arranging Hearth, No thanks and the bigger fire (December 25, 2026, `claude/practical-sagan-lfzb2t`)
 

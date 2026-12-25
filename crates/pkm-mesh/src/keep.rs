@@ -11,7 +11,7 @@
 //!    would be a nearer common ancestor. A device that keeps, for its own
 //!    heads, the newest version of each author therefore holds every base the
 //!    other side does not. The same goes for the bases of the bases, down to
-//!    [`LEVELS`].
+//!    [`DEEPEST`].
 //! 3. A thinned history for the user ([`Replica::history`]).
 //!
 //! Everything else keeps its log entry (path, parents, digest, signature) and
@@ -30,9 +30,14 @@ use crate::{Hash, MemberKey, Replica, VersionId};
 
 /// How many times the bases of a merge are themselves merged over older ones.
 /// Below that the first of them stands in, unless it conflicts with another. A
-/// merge rule, so changing it needs
-/// a new `MERGE_ALGORITHM`.
+/// merge rule, so changing it needs a new `MERGE_ALGORITHM`.
 const LEVELS: usize = 8;
+
+/// How deep it goes when they conflict. The one that stands in at the bottom is
+/// a little off, which looks like a conflict where a sentence was begun anew
+/// just there; from another depth it does not. What conflicts from every depth
+/// is in dispute. As much a merge rule as [`LEVELS`].
+const DEEPEST: usize = LEVELS + 4;
 
 /// The newest versions of a note, all of them listed and kept.
 const RECENT: u32 = 16;
@@ -176,7 +181,9 @@ impl Replica {
     /// text of the other look like something only one side ever had, and the
     /// merge above would drop it without asking. A pure function of the versions.
     pub(crate) fn base_text(&self, path: &str, bases: &[VersionId]) -> Option<String> {
-        self.text_below(path, bases, LEVELS, &mut HashMap::new())
+        (LEVELS..=DEEPEST)
+            .step_by(2)
+            .find_map(|levels| self.text_below(path, bases, levels, &mut HashMap::new()))
     }
 
     fn text_below(
@@ -237,8 +244,8 @@ impl Replica {
         Some(merged)
     }
 
-    /// Every version whose bytes merging the heads `live` reads: exactly what
-    /// [`Replica::base_text`] looks at for them.
+    /// Every version whose bytes merging the heads `live` may read: all that
+    /// [`Replica::base_text`] could look at for them.
     fn merge_reads(&self, live: &[VersionId]) -> BTreeSet<VersionId> {
         let mut reads: BTreeSet<VersionId> = live.iter().copied().collect();
         let Some(first) = live.first() else {
@@ -248,7 +255,7 @@ impl Replica {
             return reads;
         }
         let mut level: BTreeSet<Vec<VersionId>> = self.fold_bases(live).into_iter().collect();
-        for left in (0..=LEVELS).rev() {
+        for left in (0..=DEEPEST).rev() {
             let mut below = BTreeSet::new();
             for ids in level {
                 reads.extend(ids.iter().copied());
@@ -293,7 +300,7 @@ impl Replica {
         }
         let mut reads: BTreeSet<VersionId> = heads.iter().copied().collect();
         let mut level = reads.clone();
-        for _ in 0..=LEVELS {
+        for _ in 0..=DEEPEST + 1 {
             let next: BTreeSet<VersionId> = level
                 .iter()
                 .filter_map(|id| newest.get(id))
