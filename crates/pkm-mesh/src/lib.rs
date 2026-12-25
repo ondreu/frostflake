@@ -2023,11 +2023,10 @@ impl Replica {
     }
 }
 
-/// The revision a version listing names: the SHA-256 of its bytes. A
-/// deletion version deleted its parents' bytes, so it names the bytes
-/// of its nearest content ancestor, like sync's tombstones do — the
-/// revision stays one a path's earlier `read_note` could have returned.
-fn version_revision(replica: &Replica, id: VersionId) -> String {
+/// The version a listing describes `id` by: itself, or for a deletion the
+/// nearest one with content before it. It is found without the bytes, so the
+/// cost does not grow with the versions that gave theirs up.
+fn described(replica: &Replica, id: VersionId) -> Option<&Version> {
     let mut stack = vec![id];
     let mut seen = BTreeSet::new();
     while let Some(next) = stack.pop() {
@@ -2037,33 +2036,31 @@ fn version_revision(replica: &Replica, id: VersionId) -> String {
         let Some(version) = replica.versions.get(&next) else {
             continue;
         };
-        if let Some(bytes) = version.content_bytes() {
-            return hex(&Sha256::digest(bytes.as_ref()));
+        if version.has_content() {
+            return Some(version);
         }
         stack.extend(version.parents.iter().copied());
     }
-    String::new()
+    None
+}
+
+/// The revision a version listing names: the SHA-256 of its bytes. A
+/// deletion version deleted its parents' bytes, so it names the bytes
+/// of its nearest content ancestor, like sync's tombstones do — the
+/// revision stays one a path's earlier `read_note` could have returned.
+fn version_revision(replica: &Replica, id: VersionId) -> String {
+    described(replica, id)
+        .and_then(|version| version.content.content_digest())
+        .map_or_else(String::new, |digest| hex(&digest))
 }
 
 /// The byte length a listing reports. A deletion reports the size of the
 /// bytes it deleted (its nearest content ancestor's), so the size never
 /// disagrees with the revision beside it.
 fn version_size(replica: &Replica, id: VersionId) -> u64 {
-    let mut stack = vec![id];
-    let mut seen = BTreeSet::new();
-    while let Some(next) = stack.pop() {
-        if !seen.insert(next) {
-            continue;
-        }
-        let Some(version) = replica.versions.get(&next) else {
-            continue;
-        };
-        if let Some(bytes) = version.content_bytes() {
-            return bytes.len() as u64;
-        }
-        stack.extend(version.parents.iter().copied());
-    }
-    0
+    described(replica, id)
+        .and_then(Version::content_bytes)
+        .map_or(0, |bytes| bytes.len() as u64)
 }
 
 /// A version's revision for [`Replica::note_versions`]: its bytes' hash,

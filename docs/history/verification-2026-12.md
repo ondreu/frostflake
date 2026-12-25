@@ -2865,3 +2865,28 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
 - **Not verified.** An Android phone; two devices behind different routers.
 - **Known.** Three devices that all add lines at the very end of one note at once
   still conflicted in 12 of 400 random runs; nothing was lost.
+
+### After the data-safety review (December 25, 2026, same branch)
+
+- **An hour of typing.** `live_hour.rs`: two devices write in one 50 KB note every
+  second for 3,600 seconds, and every save crosses the other's. 7,301 versions;
+  log at most 33.5 MB and note text in memory at most 33.3 MB (both cleaned up at
+  32 MiB); after a clean-up 56 copies of the note, 2.8 MB; 48 versions in the
+  history; 312 bytes per version stay for good. Before, every merge kept its text.
+- **Local history.** 3,600 saves leave 36 versions, and each of five longer
+  paragraphs that were written and deleted again is in one (`snapshots.rs`, the
+  same in `snapshots.test.ts`).
+- **The parse cache** held 3.8 GB after that hour: it counted notes, not bytes.
+- **CI, `desktop-window`, one byte too many.** A real bug: when the draft store was
+  slower than the typing, reopening the note merged an old draft back in and
+  a deleted letter returned. Three new cases in `web_drafts.mjs` fail on the build
+  from before.
+- **CI, `desktop-rest2`, never "Saved.".** The text was saved. The check blanked the
+  status line itself and waited for it to change from "Saved." to "Saved.". It now
+  waits for the file.
+- **CI, `web-spike`, no banner.** By design: both sides only add at one place. The
+  check now looks for both additions, and for the banner when one word changed
+  two ways.
+- **Found by the new tests.** With three versions in conflict, "Keep theirs"
+  dropped the unrelated line of the third device. In a note without a final line
+  break an added line could land in the wrong place.

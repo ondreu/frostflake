@@ -64,6 +64,8 @@ opt-level = 3
 opt-level = 2
 [profile.dev.package.pkm-core]
 opt-level = 2
+[profile.dev.package.pkm-mesh]
+opt-level = 2
 [profile.dev.package.similar]
 opt-level = 2
 # The AEAD's generic code is instantiated in the crate that calls it.

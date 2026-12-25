@@ -154,7 +154,9 @@ fn an_hour_of_typing_together_stays_small() {
     // A version nobody needs any more keeps only what names and signs it.
     assert!(each <= 512, "{each} bytes for each version");
     assert!(listed <= 80, "{listed} versions in the history");
-    // Every one that is listed can be read.
+    // Every one that is listed can be read, and at once: it took minutes while
+    // each version without its bytes was looked up through all before it.
+    let reading = std::time::Instant::now();
     for version in a.state.device.replica.note_versions(NOTE) {
         let bytes = a
             .state
@@ -163,6 +165,7 @@ fn an_hour_of_typing_together_stays_small() {
             .read_note_version(NOTE, &version.revision);
         assert_eq!(bytes.expect("listed and gone").len() as u64, version.size);
     }
+    assert!(reading.elapsed().as_secs() < 10, "{:?}", reading.elapsed());
 
     // A restart finds the same note in it.
     let text = a.read();
