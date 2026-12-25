@@ -13,7 +13,7 @@
 
 use std::{
     io,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Mutex, PoisonError},
 };
 
@@ -391,7 +391,10 @@ fn title(task: &QueryTask) -> String {
 /// What the widget calls, whether the app is open or not (`FrostflakeCore.kt`).
 #[cfg(target_os = "android")]
 mod android {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::{
+        panic::{AssertUnwindSafe, catch_unwind},
+        path::PathBuf,
+    };
 
     use jni::{
         JNIEnv,
@@ -399,7 +402,7 @@ mod android {
         sys::{jboolean, jlong, jstring},
     };
 
-    use super::{List, PathBuf};
+    use super::List;
 
     fn text(env: &mut JNIEnv<'_>, value: &JString<'_>) -> String {
         env.get_string(value).map(Into::into).unwrap_or_default()
