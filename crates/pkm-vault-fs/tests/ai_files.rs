@@ -1,4 +1,4 @@
-//! Skills, agent conversations and agent cards: only their three folders,
+//! Skills, agents, memory, conversations and cards: only their own folders,
 //! byte exact, revision checked, and removed through the trash.
 
 use std::fs;
@@ -10,7 +10,7 @@ const SKILL: &str = ".frostflake/skills/Make it shorter.md";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[test]
-fn nothing_outside_the_three_folders_is_reachable() -> Result<()> {
+fn nothing_outside_the_ai_folders_is_reachable() -> Result<()> {
     let fixture = tempfile::tempdir()?;
     fs::write(fixture.path().join("Note.md"), "mine")?;
     let vault = Vault::open(fixture.path())?;
@@ -68,6 +68,30 @@ fn a_skill_changed_elsewhere_is_not_overwritten() -> Result<()> {
         "conflict"
     );
     assert_eq!(fs::read_to_string(fixture.path().join(SKILL))?, "theirs");
+    Ok(())
+}
+
+/// What an agent remembers is the user's: another device's version is never
+/// overwritten, and a deleted memory comes back from the Trash whole.
+#[test]
+fn an_agents_memory_is_guarded_and_restorable() -> Result<()> {
+    const MEMORY: &str = ".frostflake/memory/frosty.md";
+    let fixture = tempfile::tempdir()?;
+    let vault = Vault::open(fixture.path())?;
+    let first = vault.write_ai_file(MEMORY, "- Žije v Brně\n", None)?;
+    assert_eq!(vault.list_ai_files(".frostflake/memory")?, [MEMORY]);
+    let second = vault.write_ai_file(MEMORY, "- Žije v Praze\n", Some(first))?;
+    assert_eq!(
+        vault
+            .write_ai_file(MEMORY, "stale", Some(first))
+            .unwrap_err()
+            .code(),
+        "conflict"
+    );
+    let trashed = vault.trash_ai_file(MEMORY, second)?;
+    assert!(vault.read_ai_file(MEMORY)?.is_none());
+    assert_eq!(vault.restore_from_trash(&trashed)?.path, MEMORY);
+    assert_eq!(vault.read_ai_file(MEMORY)?.unwrap().0, "- Žije v Praze\n");
     Ok(())
 }
 

@@ -147,8 +147,8 @@ over MCP.
 - `/claude do this` on a line of a note shows a Send button under the line.
   **The text alone never starts anything**, so an imported or synced note
   cannot give an agent work. The message holds the line and the note as it
-  was; the note is not changed. Its state shows under the line and on the
-  Agent work page: Waiting, Working, Needs you, Done. These are not tasks.
+  was; the note is not changed. Its state shows under the line and beside its
+  chat in the list: Waiting, Working, Needs you, Done. These are not tasks.
 - Who starts the agent: the desktop app while it is open, or
   `pkm-mcp /vault --allow-write --agents agents.json` on a server. Program,
   arguments and folder live only in that device's own settings, never in the
@@ -170,7 +170,7 @@ over MCP.
 | --- | --- |
 | `ai-composer.tsx`, `ai-attach.tsx`, `ai-attachments.ts` | Message box, pickers, what is sent |
 | `ai-thread.tsx`, `ai-chart*.ts(x)`, `ai-artifact.tsx` | The conversation and its cards |
-| `ai-pages.tsx`, `ai-add-agent.tsx` | Skills, Connections, Agent work, the agent form |
+| `ai-pages.tsx`, `ai-agents-page.tsx`, `ai-add-agent.tsx` | Agents, Skills, Connections, the form for an outside agent |
 | `ai-in-note.tsx`, `ai-writing.ts` | Suggestion, caret and bar in the note |
 | `ai-research.ts`, `ai-clean-page.ts` | Search and pages |
 | `ai-files.ts`, `ai-agents.ts`, `ai-skills.ts`, `agent-lines.tsx` | The three vault folders and the line in a note |
@@ -180,6 +180,54 @@ over MCP.
 
 Checks: `packages/ui/tests/ai-workspace.test.ts`, `crates/pkm-agents/tests`,
 and `scripts/web_ai_workspace_probe.mjs`, all with fake providers.
+
+## Agents of the app, ready-made skills and a calmer chat (December 25)
+
+User decisions (December 25): there is always one agent, "Frosty", and the user
+adds any number, each with a name, instructions, provider, model and memory;
+five skills come ready made and can be edited; the chat never jumps and always
+says what it is doing; an artifact has one small menu instead of four buttons;
+the "Agent work" board is gone, but a job that needs the user stays noticeable.
+
+- **An agent** is a file in `.frostflake/assistants/` and its memory one in
+  `.frostflake/memory/` ([format](../format/README.md)); both sync and go to the
+  Trash. Frosty can be changed and set back, never deleted.
+- **Its connection stays on the device** (`pkm-ai-agent:<vault>:<id>`): as in
+  Settings, perhaps with another model, or its own address, model and key. The
+  shared key never goes to an agent's own address, nor the other way round; a
+  key is dropped when its address changes. An agent's ID ends in random letters,
+  so a new agent never inherits a deleted one's memory or key.
+- **What it may do** (Ask first and the rest) and web search follow Settings.
+  How often it asks before sending belongs to its own address.
+- **Memory.** `remember` and `forget` are change cards: Apply, Undo, and
+  forgetting is asked about in every mode. The memory is vault content, so the
+  consent card lists "What Frosty remembers" before it is first sent in a chat,
+  again for a new line and for a new address. Instructions are not asked about;
+  the form says that they go with every message.
+- **A chat keeps its agent.** Picking another one starts a new chat. Chats from
+  before have no agent and go on with Frosty, as do those of a deleted one. If
+  an agent's file cannot be read, nothing is sent.
+- **Ready-made skills** are `/shorten`, `/translate <language>`,
+  `/meeting notes`, `/summarize` and `/sources`. They are in the app; editing one
+  writes a file of that name, and removing the file brings the original back.
+- **The chat holds still.** Markdown is drawn while it arrives instead of being
+  swapped in at the end, the thread follows its end only while the reader is
+  there, and the line over the message box always takes the same height.
+- **Needs you.** Outside agents that wait are on top of the list, and the number
+  is on the AI button, the dock and the phone's AI tile. A card that waits for
+  the user in the chat counts too.
+- **Errors** drop a provider's own words when they repeat what was sent (the
+  message, notes, instructions or memory); the key is always removed.
+
+| Module | Role |
+| --- | --- |
+| `ai-assistants.ts`, `ai-agents-page.tsx` | The agents' files and memory, and their page |
+| `ai-doing.ts`, `ai-thread.tsx` | What is happening, and the thread that holds still |
+| `canvas-card.tsx` (`CardMarkdown`) | Markdown while it is written, with Mermaid |
+
+Checks: `packages/ui/tests/ai-assistants.test.ts`,
+`scripts/web_ai_agents_probe.mjs` (a fake model that answers slowly; positions
+are measured in every frame).
 
 ## Chats per vault, vault tools and MCP (December 23)
 

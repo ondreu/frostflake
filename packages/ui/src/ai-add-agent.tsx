@@ -55,7 +55,7 @@ export default function AddAgent({ host, onClose }: { host: NoteHost; onClose: (
     } catch (error) { setProblem((error as Error)?.message ?? String(error)); setBusy(false); }
   }
 
-  if (!host.aiFiles) return <AiDialog title={t("agents.add", "Add an agent")} onClose={onClose}><p>{t("agents.noFiles", "This vault cannot keep agent conversations.")}</p></AiDialog>;
+  if (!host.aiFiles) return <AiDialog title={t("agents.add", "Connect an outside agent")} onClose={onClose}><p>{t("agents.noFiles", "This vault cannot keep agent conversations.")}</p></AiDialog>;
   if (added) return <AiDialog title={t("agents.added", "/{name} is added", { name: added })} onClose={onClose}>
     <p>{t("agents.addedText", "You can now write **/{name}** in any note or chat to give it work.", { name: added }).split("**").map((part, index) => index % 2 ? <b key={index}>{part}</b> : part)}</p>
     {!here && <Elsewhere name={added} place={place} />}
@@ -63,7 +63,7 @@ export default function AddAgent({ host, onClose }: { host: NoteHost; onClose: (
     <div className="ai-dialog-foot"><button type="button" className="primary" disabled={busy} onClick={() => void test()}>{t("agents.test", "Send a test message")}</button>
       <button type="button" className="secondary" onClick={onClose}>{t("common.done", "Done")}</button></div>
   </AiDialog>;
-  return <AiDialog title={t("agents.add", "Add an agent")} onClose={onClose}>
+  return <AiDialog title={t("agents.add", "Connect an outside agent")} onClose={onClose}>
     <form className="ai-form" onSubmit={(event) => { event.preventDefault(); if (ready && !busy) void add(); }}>
       {local && <div className="ai-field"><span>{t("agents.where", "Where it runs")}</span><div className="seg" role="group" aria-label={t("agents.where", "Where it runs")}>
         <button type="button" aria-pressed={here} onClick={() => setWhere("here")}>{t("agents.here", "This computer")}</button>

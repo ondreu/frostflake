@@ -2,15 +2,17 @@
 // for each vault. The dock and the workspace read the same store, so a chat
 // started in one continues in the other.
 import {
-  addressOf, destinationOf, loadAiKey, noteAiStatus, readAiConfig, readAiKey, redactKey, shareModeNow, writeAiConfig,
+  addressOf, agentConfig, agentKey, destinationOf, loadAiKey, noteAiStatus, readAgentLink, readAiConfig, readAiKey, redactKey, shareModeNow, writeAgentLink,
+  writeAiConfig,
 } from "./ai-config.ts";
-import { runAgent, systemPrompt, titleFrom } from "./ai-agent.ts";
+import { runAgent, systemPrompt, titleFrom, type Phase } from "./ai-agent.ts";
+import { assistantPrompt, FROSTY, frosty, loadAssistants, memoryLines, readMemory, type Assistant } from "./ai-assistants.ts";
 import { attachmentName, prepareAttachments, type Attachment, type ShareItem } from "./ai-attachments.ts";
 import type { Chart } from "./ai-chart-model.ts";
 import { ProviderError, streamChat, type ChatTurn } from "./ai-providers.ts";
 import { readPage, searchHost, searchReady, searchWeb, urlsIn } from "./ai-research.ts";
 import type { InboxDevice, LastChange } from "./ai-tool-kit.ts";
-import { loadedGroups, resultCarriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
+import { loadedGroups, memorySpecs, resultCarriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
 import { announceWriting, cancelWriting } from "./ai-writing.ts";
 import type { DailySettings, NoteHost } from "./host.ts";
 
@@ -50,12 +52,18 @@ export type Conversation = {
   consent?: string;
   /** Web addresses the AI may open here: found by a search, or written by the user. */
   links?: string[];
+  /** The agent that answers here; none in chats from before there were several: Frosty. */
+  agent?: string;
+  /** The lines of the agent's memory the user agreed to send to `address`. */
+  memory?: string[];
 };
 
 export type ChatState = {
   conversations: Conversation[];
   currentId: string | null;
   running: boolean;
+  /** What the running reply is doing. */
+  phase?: Phase;
 };
 
 /** Chats from before each vault had its own list. Nothing says which vault they belong to, so they wait here until the user takes them into one. */
@@ -189,7 +197,7 @@ function write(vault: string, conversations: Conversation[], currentId: string |
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** What the model is sent, with the consent it was given under: these belong together. */
-const context = ({ turns, address, shared, consent, links }: Conversation) => ({ turns, address, shared, consent, links });
+const context = ({ turns, address, shared, consent, links, memory }: Conversation) => ({ turns, address, shared, consent, links, memory });
 
 /** One chat that two windows wrote to since `base`: every message of both stays. The model goes on from this window's exchange, unless only the other one went on. */
 function joined(mine: Conversation, theirs: Conversation, base: Conversation | undefined): Conversation {
@@ -340,14 +348,22 @@ export function decideShare(entryId: string, send: boolean, always = false) {
   if (!resolve || !conversation) return;
   shares.delete(entryId);
   patchEntry(conversation.id, entryId, { status: send ? "sent" : "withheld" });
-  const address = sending.get(entryId);
+  const about = sending.get(entryId);
   sending.delete(entryId);
   // Only for the address on the card: the one in the settings may have changed since.
-  if (send && always && address) writeAiConfig({ shareMode: "never", shareAddress: address });
+  if (send && always && about) {
+    const choice = { shareMode: "never" as const, shareAddress: about.address };
+    if (about.own) writeAgentLink(about.agent, choice); else writeAiConfig(choice);
+  }
   resolve(send);
 }
-/** The address each waiting consent question is about. */
-const sending = new Map<string, string>();
+/** The address each waiting consent question is about, the agent that asks, and whether the address is its own. */
+const sending = new Map<string, { address: string; agent: string; own: boolean }>();
+/** What a consent card says about its address, while it waits. */
+export function shareAbout(entryId: string): { address: string; once: boolean } | null {
+  const about = sending.get(entryId);
+  return about ? { address: about.address, once: shareModeNow({ ...agentConfig(about.agent), baseUrl: about.address }) === "chat" } : null;
+}
 
 /** The user's answer on one web search. */
 export function decideSearch(entryId: string, allow: boolean) {
@@ -361,24 +377,33 @@ export function decideSearch(entryId: string, allow: boolean) {
 
 const addEntry = (id: string, entry: Entry, save = true) => update(id, (current) => ({ ...current, entries: [...current.entries, entry] }), save);
 
+/** Says what the reply in this conversation's vault is doing. */
+function setPhase(conversationId: string, phase: Phase) {
+  const vault = homeOf(conversationId);
+  const now = chatState(vault);
+  if (now.running && !same(now.phase, phase)) set({ ...now, phase }, false, vault);
+}
+
 /**
  * Lists what would be sent and waits for the user, unless the settings say
  * not to ask for this address; it is listed either way. Stopping the reply
  * answers no. A yes records what the turns now hold.
  */
-async function askShare(conversationId: string, address: string, items: ShareItem[], signal: AbortSignal, previous?: string): Promise<boolean> {
+async function askShare(conversationId: string, agent: string, address: string, items: ShareItem[], signal: AbortSignal, previous?: string): Promise<boolean> {
   const entryId = newId("s");
-  const mode = shareModeNow({ ...readAiConfig(), baseUrl: address });
+  const mode = shareModeNow({ ...agentConfig(agent), baseUrl: address });
   const conversation = () => conversationOf(conversationId);
   const auto = !signal.aborted && (mode === "never" || (mode === "chat" && conversation()?.consent === address));
   addEntry(conversationId, { kind: "share", id: entryId, destination: destinationOf(address), items, status: auto ? "sent" : "pending",
     ...(auto ? { auto } : {}), ...(previous ? { previous } : {}) });
+  if (!auto) setPhase(conversationId, { at: "asking" });
   const send = auto || await new Promise<boolean>((resolve) => {
     shares.set(entryId, resolve);
-    sending.set(entryId, address);
+    sending.set(entryId, { address, agent, own: readAgentLink(agent).own });
     if (signal.aborted) decideShare(entryId, false);
     else signal.addEventListener("abort", () => decideShare(entryId, false), { once: true });
   });
+  setPhase(conversationId, { at: "waiting" });
   if (send && !auto) update(conversationId, (current) => ({ ...current, consent: address }));
   if (send && !previous) update(conversationId, (current) => ({ ...current,
     shared: [...sharedIn({ ...current, entries: current.entries.filter((entry) => entry.id !== entryId) }), ...items] }));
@@ -446,6 +471,8 @@ export type SendOptions = {
   inbox?: InboxDevice;
   /** A saved instruction to run; `text` is what the user added to it. */
   skill?: { name: string; instruction: string } | null;
+  /** The agent for a new chat; a chat that has begun keeps its own. */
+  agent?: string;
   /** Called after a change was written (or undone). */
   changed?: (path: string) => void;
   today?: string;
@@ -458,14 +485,27 @@ export async function sendMessage(options: SendOptions) {
   const text = skill ? [`Follow my saved instruction “${skill.name}”:`, skill.instruction.trim(), typed].filter(Boolean).join("\n\n") : typed;
   if (!text || chatState().running) return;
   const vault = active;
-  const config = readAiConfig();
-  await loadAiKey();
-  // Another vault, or another message, came first.
-  if (active !== vault || chatState(vault).running) return;
-  const key = readAiKey();
   let conversation = currentConversation(vault);
+  const wanted = conversation ? conversation.agent ?? FROSTY : options.agent ?? FROSTY;
+  let assistant: Assistant = frosty();
+  let memory = "";
+  let unread = "";
+  const [list] = await Promise.all([
+    loadAssistants(options.host).catch((error) => { unread = (error as Error)?.message || "its file could not be read"; return null; }),
+    loadAiKey(), loadAiKey(`agent:${wanted}`),
+  ]);
+  if (list) {
+    // A chat whose agent was deleted goes on with Frosty.
+    assistant = list.find((item) => item.id === wanted) ?? list.find((item) => item.id === FROSTY) ?? assistant;
+    await loadAiKey(agentKey(assistant.id));
+    memory = await readMemory(options.host, assistant.id).then((file) => file.text, (error) => { unread = (error as Error)?.message || "its memory could not be read"; return ""; });
+  }
+  // Another vault, or another message, came first.
+  if (active !== vault || chatState(vault).running || currentConversation(vault)?.id !== conversation?.id) return;
+  const config = agentConfig(assistant.id);
+  const key = readAiKey(agentKey(assistant.id));
   if (!conversation) {
-    conversation = { id: newId("chat"), title: titleFrom(skill ? [skill.name, typed].filter(Boolean).join(": ") : typed), updated: Date.now(), entries: [], turns: [] };
+    conversation = { id: newId("chat"), agent: assistant.id, title: titleFrom(skill ? [skill.name, typed].filter(Boolean).join(": ") : typed), updated: Date.now(), entries: [], turns: [] };
     set({ ...chatState(vault), conversations: [conversation, ...chatState(vault).conversations], currentId: conversation.id }, true, vault);
   }
   const id = conversation.id;
@@ -476,14 +516,20 @@ export async function sendMessage(options: SendOptions) {
     ...(attachments.length ? { attachments: attachments.map(attachmentName) } : {}), ...(skill ? { skill: skill.name } : {}) };
   update(id, (current) => ({ ...current, updated: Date.now(), entries: [...current.entries, userEntry],
     links: [...new Set([...current.links ?? [], ...urlsIn(text)])] }));
-  set({ ...chatState(vault), running: true }, false, vault);
+  set({ ...chatState(vault), running: true, phase: { at: "waiting" } }, false, vault);
   const controller = new AbortController();
   controllers.set(vault, controller);
   const signal = controller.signal;
   const finish = () => {
     controllers.delete(vault);
-    set({ ...chatState(vault), running: false }, true, vault);
+    set({ ...chatState(vault), running: false, phase: undefined }, true, vault);
   };
+  // Without its file it is not known who should answer, nor where to: nothing is sent.
+  if (unread) {
+    addEntry(id, { kind: "error", id: newId("e"), text: `The agent could not be read, so nothing was sent. ${unread}` });
+    finish();
+    return;
+  }
   // Earlier vault content goes to a new address only with a new yes; a no keeps
   // the earlier exchange (replies quoting notes included) away from it.
   const address = addressOf(config.baseUrl);
@@ -491,10 +537,10 @@ export async function sendMessage(options: SendOptions) {
   const earlier = before ? sharedIn(before) : [];
   if (before && before.address !== address && earlier.length) {
     const previous = before.address ? destinationOf(before.address) : "another address";
-    const send = await askShare(id, address, earlier.map((item) => ({ ...item, label: `Earlier: ${item.label}` })), signal, previous);
+    const send = await askShare(id, assistant.id, address, earlier.map((item) => ({ ...item, label: `Earlier: ${item.label}` })), signal, previous);
     if (!send) update(id, (current) => ({ ...current, turns: [], shared: [], consent: undefined }));
   }
-  update(id, (current) => ({ ...current, address }));
+  update(id, (current) => ({ ...current, address, ...(current.address === address ? {} : { memory: undefined }) }));
   // Attached content goes only after the user has seen it named and sized, and said yes.
   let prepared: Awaited<ReturnType<typeof prepareAttachments>> = { items: [], documents: [], images: [] };
   if (options.note || attachments.length) {
@@ -503,9 +549,19 @@ export async function sendMessage(options: SendOptions) {
       finish();
       return;
     }
-    if (prepared.items.length && !await askShare(id, address, prepared.items, signal)) {
+  }
+  // What the agent remembers is the user's too: a line goes to an address only after a yes for that line.
+  const agreed = conversationOf(id)?.memory ?? [];
+  const lines = memoryLines(memory);
+  const unasked = lines.some((line) => !agreed.includes(line));
+  const memoryItem: ShareItem[] = unasked ? [{ label: `What ${assistant.name} remembers`, paths: [], size: memory.trim().length, memory: true }] : [];
+  if (memoryItem.length || prepared.items.length) {
+    if (await askShare(id, assistant.id, address, [...memoryItem, ...prepared.items], signal)) {
+      if (unasked) update(id, (current) => ({ ...current, memory: lines }));
+    } else {
+      if (unasked) memory = memory.split(/\r?\n/).filter((line) => agreed.includes(line.trim())).join("\n");
+      if (prepared.items.length) patchEntry(id, userEntry.id, { attached: undefined, attachments: undefined });
       prepared = { items: [], documents: [], images: [] };
-      patchEntry(id, userEntry.id, { attached: undefined, attachments: undefined });
     }
   }
   if (signal.aborted) {
@@ -519,8 +575,13 @@ export async function sendMessage(options: SendOptions) {
   const reads = new Map<string, { label: string; paths: string[] }>();
   const repairs = { used: 0 };
   // Only the everyday tools and the groups this chat has asked for go with a request.
-  const toolsFor = (history: ChatTurn[]) => toolSpecs(options.host, config.writeMode, searchReady(config), loadedGroups(history));
-  const system = systemPrompt(config.writeMode, options.today ?? new Date().toISOString().slice(0, 10), toolsFor(conversationOf(id)?.turns ?? []));
+  // The web is searched as Settings say, with the key saved there: an agent's own address never gets it.
+  const web = readAiConfig();
+  // Every tool costs room in each message, so there is nothing to forget with while nothing is remembered.
+  const keeps = memorySpecs(options.host, config.writeMode, !!memory.trim());
+  const toolsFor = (history: ChatTurn[]) => [...toolSpecs(options.host, config.writeMode, searchReady(web), loadedGroups(history)), ...keeps];
+  const system = systemPrompt(config.writeMode, options.today ?? new Date().toISOString().slice(0, 10), toolsFor(conversationOf(id)?.turns ?? []),
+    assistant.name, assistantPrompt(assistant, memory, keeps.length > 0));
   let assistantId: string | null = null;
   let answered = false;
   try {
@@ -529,6 +590,7 @@ export async function sendMessage(options: SendOptions) {
       turns, signal,
       step: (history, stepSignal) => streamChat({ config, key, system, turns: history, tools: toolsFor(history), signal: stepSignal, fetch: options.fetch }),
       maxSteps: 24,
+      onPhase: (phase) => setPhase(id, phase),
       onText(delta, fresh) {
         if (fresh || !assistantId) {
           assistantId = newId("a");
@@ -553,29 +615,31 @@ export async function sendMessage(options: SendOptions) {
         update(id, (current) => ({ ...current, updated: Date.now(), turns: [...current.turns, turn] }));
       },
       private: (call, result) => resultCarriesVaultContent(call.name, result),
-      share: (results) => askShare(id, address, results.map(({ call, result }) => ({
+      share: (results) => askShare(id, assistant.id, address, results.map(({ call, result }) => ({
         label: reads.get(call.id)?.label ?? `Result of ${call.name.replace(/_/g, " ")}`, paths: reads.get(call.id)?.paths ?? [], size: result.length,
       })), signal),
       runTool: (call) => runTool(call, {
         host: options.host, mode: config.writeMode, changed: options.changed, repairs, daily: options.daily, signal,
-        inbox: options.inbox, lastChange: () => lastChange(id), files: () => attached.get(id) ?? [],
-        ...(searchReady(config) ? { web: {
+        ...(keeps.length ? { agent: assistant } : {}), inbox: options.inbox, lastChange: () => lastChange(id), files: () => attached.get(id) ?? [],
+        ...(searchReady(web) ? { web: {
           async search(query) {
             const entryId = newId("w");
             const free = readAiConfig().searchMode === "never";
-            addEntry(id, { kind: "search", id: entryId, query, destination: searchHost(config), status: free ? "allowed" : "pending" });
+            addEntry(id, { kind: "search", id: entryId, query, destination: searchHost(web), status: free ? "allowed" : "pending" });
+            if (!free) setPhase(id, { at: "asking" });
             const allowed = free || await new Promise<boolean>((resolve) => {
               searches.set(entryId, resolve);
               if (signal.aborted) decideSearch(entryId, false);
               else signal.addEventListener("abort", () => decideSearch(entryId, false), { once: true });
             });
+            setPhase(id, { at: "tool", name: call.name });
             if (!allowed) return null;
-            const found = await searchWeb(query, config, { signal, fetch: options.fetch });
+            const found = await searchWeb(query, web, { signal, fetch: options.fetch });
             update(id, (current) => ({ ...current, links: [...new Set([...current.links ?? [], ...found.results.map((item) => item.url)])] }));
             return found;
           },
           read: (url) => readPage(options.host, url,
-            new Set(conversationOf(id)?.links ?? []), config, { signal, fetch: options.fetch }),
+            new Set(conversationOf(id)?.links ?? []), web, { signal, fetch: options.fetch }),
         } } : {}),
         report(activity) {
           if (activity.kind === "change") reads.set(call.id, { label: `Outcome of “${activity.label}”`, paths: [activity.change.preview.path] });
@@ -598,12 +662,18 @@ export async function sendMessage(options: SendOptions) {
             { kind: "change", id: entryId, title: change.title, preview: change.preview, status: "pending", ...(auto ? { auto } : {}),
               ...(change.page !== undefined && !change.preview.before ? { page: true } : {}), ...(change.problem ? { problem: change.problem } : {}),
               ...(change.move ? { move: true } : {}), ...(change.noOpen ? { noOpen: true } : {}) }] }));
+          if (!auto) setPhase(id, { at: "asking" });
           return new Promise<ChangeDecision>((resolve) => {
             live.set(entryId, { change, resolve });
             if (auto) { void decideChange(entryId, true); return; }
             const onAbort = () => { if (live.get(entryId)?.resolve) void decideChange(entryId, false); };
             if (signal.aborted) { onAbort(); return; }
             signal.addEventListener("abort", onAbort, { once: true });
+          }).then((decision) => {
+            setPhase(id, { at: "tool", name: call.name });
+            // The model wrote this line itself, so its next message may carry it.
+            if (decision.applied && call.name === "remember") update(id, (current) => ({ ...current, memory: [...current.memory ?? [], change.preview.after] }));
+            return decision;
           });
         },
       }),
@@ -637,6 +707,7 @@ export function reloadChatStore() {
   older = null;
   live.clear();
   shares.clear();
+  sending.clear();
   searches.clear();
   attached.clear();
 }

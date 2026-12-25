@@ -1,7 +1,7 @@
-//! The AI workspace's files: skills, agent conversations and agent cards,
+//! The AI workspace's files: skills, agents, their memory, conversations and cards,
 //! each in its own folder under `.frostflake/` (`pkm_core::ai_files`).
 //!
-//! These operations reach those three folders and nothing else. Writes are
+//! These operations reach those folders and nothing else. Writes are
 //! the vault's ordinary staged, revision-checked config writes; removing a
 //! file moves it to the vault's trash, where it can be restored.
 
@@ -19,7 +19,7 @@ use crate::{Vault, VaultError, audit::PlannedWrite, durable};
 const MAX_BYTES: u64 = pkm_sync::excludes::MAX_SETTINGS_BYTES;
 
 impl Vault {
-    /// Every AI file in `folder` (one of the three), sorted. Links and names
+    /// Every AI file in `folder` (one of the AI folders), sorted. Links and names
     /// this app would not write are left out.
     pub fn list_ai_files(&self, folder: &str) -> Result<Vec<String>, VaultError> {
         if !is_ai_folder(folder) {

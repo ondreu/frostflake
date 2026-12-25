@@ -19,6 +19,10 @@ export type ToolSpec = { name: string; description: string; parameters: Record<s
 export type StreamEvent =
   | { type: "text"; delta: string }
   | { type: "tool"; call: ToolCall }
+  /** The model thinks; what it thinks is neither shown nor kept. */
+  | { type: "thinking" }
+  /** The model began to write a tool call, which can take a while before it is whole. */
+  | { type: "calling"; name: string }
   | { type: "done"; reason: string };
 
 export type ChatRequest = {
@@ -75,7 +79,31 @@ function parseArgs(text: string): Record<string, unknown> {
   }
 }
 
-async function failure(response: Response, key: string): Promise<ProviderError> {
+const flat = (text: string) => text.replace(/\\[nrt]/g, " ").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
+/** How much of what was sent an error may repeat by chance, in letters and digits. */
+const ECHO = 24;
+
+/**
+ * What a provider says about a failure, without the key and only when it does
+ * not repeat what was sent: some servers quote the request, and an error is
+ * shown, kept with the chat and listed under Connections.
+ */
+export function safeDetail(detail: string, key: string, sent: readonly string[] = []): string {
+  const shown = redactKey(detail.replace(/\s+/g, " ").trim(), key).slice(0, 300);
+  const words = flat(shown);
+  for (const text of sent) {
+    const part = flat(text);
+    if (part.length < 6) continue;
+    if (part.length <= ECHO) { if (words.includes(part)) return ""; continue; }
+    for (let at = 0; at + ECHO <= words.length; at++) if (part.includes(words.slice(at, at + ECHO))) return "";
+  }
+  return shown;
+}
+/** Everything of the user's in a request. */
+const sentIn = (request: ChatRequest) => [request.system, ...request.turns.flatMap((turn) => turn.role === "tool" ? [turn.result]
+  : turn.role === "assistant" ? [turn.text, ...(turn.toolCalls ?? []).map((call) => JSON.stringify(call.args))] : [turn.text])];
+
+async function failure(response: Response, key: string, sent: readonly string[] = []): Promise<ProviderError> {
   let detail = "";
   try {
     const text = await response.text();
@@ -89,7 +117,8 @@ async function failure(response: Response, key: string): Promise<ProviderError> 
     : response.status === 404 ? "The address or model was not found."
     : response.status === 429 ? "The provider is rate limiting; try again shortly."
     : `The provider answered ${response.status}.`;
-  return new ProviderError(redactKey(detail ? `${reason} ${detail}` : reason, key), response.status);
+  const said = safeDetail(String(detail ?? ""), key, sent);
+  return new ProviderError(said ? `${reason} ${said}` : reason, response.status);
 }
 
 async function send(request: ChatRequest, url: string, headers: Record<string, string>, body: unknown): Promise<Response> {
@@ -101,7 +130,7 @@ async function send(request: ChatRequest, url: string, headers: Record<string, s
     if ((error as Error)?.name === "AbortError") throw error;
     throw new ProviderError("Could not reach the provider. Check the address, that it is running, and that it allows requests from this app (CORS).");
   }
-  if (!response.ok) throw await failure(response, request.key);
+  if (!response.ok) throw await failure(response, request.key, sentIn(request));
   if (!response.body) throw new ProviderError("The provider sent no answer.");
   return response;
 }
@@ -127,6 +156,9 @@ function openaiMessages(system: string, turns: ChatTurn[]) {
   return out;
 }
 
+const streamError = (detail: unknown, request: ChatRequest) =>
+  new ProviderError((typeof detail === "string" && safeDetail(detail, request.key, sentIn(request))) || "The provider reported an error.");
+
 async function* openaiStream(request: ChatRequest): AsyncGenerator<StreamEvent> {
   const { config, key } = request;
   const response = await send(request, `${trimSlash(config.baseUrl)}/chat/completions`,
@@ -141,14 +173,17 @@ async function* openaiStream(request: ChatRequest): AsyncGenerator<StreamEvent> 
     if (data === "[DONE]") break;
     let chunk: any;
     try { chunk = JSON.parse(data); } catch { continue; }
-    if (chunk?.error) throw new ProviderError(redactKey(String(chunk.error.message ?? chunk.error), key));
+    if (chunk?.error) throw streamError(chunk.error.message ?? chunk.error, request);
     const choice = chunk?.choices?.[0];
     if (!choice) continue;
     const delta = choice.delta ?? {};
+    // Not part of the common format: DeepSeek, vLLM and llama.cpp use the first name, Ollama and OpenRouter the second.
+    if (delta.reasoning_content || delta.reasoning) yield { type: "thinking" };
     if (typeof delta.content === "string" && delta.content) yield { type: "text", delta: delta.content };
     for (const part of delta.tool_calls ?? []) {
       const index = typeof part.index === "number" ? part.index : calls.size;
       const call = calls.get(index) ?? { id: "", name: "", args: "" };
+      if (!call.name && part.function?.name) yield { type: "calling", name: part.function.name };
       if (part.id) call.id = part.id;
       if (part.function?.name) call.name += part.function.name;
       if (part.function?.arguments) call.args += part.function.arguments;
@@ -201,12 +236,16 @@ async function* anthropicStream(request: ChatRequest): AsyncGenerator<StreamEven
       case "content_block_start":
         if (event.content_block?.type === "tool_use") {
           blocks.set(event.index, { id: event.content_block.id, name: event.content_block.name, json: "" });
+          yield { type: "calling", name: event.content_block.name };
+        } else if (/thinking$/.test(event.content_block?.type ?? "")) {
+          yield { type: "thinking" };
         } else if (event.content_block?.type === "text" && event.content_block.text) {
           yield { type: "text", delta: event.content_block.text };
         }
         break;
       case "content_block_delta":
         if (event.delta?.type === "text_delta") yield { type: "text", delta: event.delta.text };
+        else if (event.delta?.type === "thinking_delta") yield { type: "thinking" };
         else if (event.delta?.type === "input_json_delta") {
           const block = blocks.get(event.index);
           if (block) block.json += event.delta.partial_json ?? "";
@@ -224,7 +263,7 @@ async function* anthropicStream(request: ChatRequest): AsyncGenerator<StreamEven
         if (event.delta?.stop_reason) reason = event.delta.stop_reason;
         break;
       case "error":
-        throw new ProviderError(redactKey(String(event.error?.message ?? "The provider reported an error."), key));
+        throw streamError(event.error?.message, request);
     }
   }
   yield { type: "done", reason };

@@ -1,4 +1,4 @@
-// The AI workspace's files in a browser vault: the same three folders, names
+// The AI workspace's files in a browser vault: the same folders, names
 // and trash as `Vault::*_ai_file*` in `crates/pkm-vault-fs`.
 import { isAiFolder, isAiPath } from "../../../packages/ui/src/ai-files.ts";
 import type { AiFiles, CommandError } from "../../../packages/ui/src/host.ts";

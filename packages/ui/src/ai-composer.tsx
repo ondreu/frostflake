@@ -6,10 +6,10 @@ import { attachmentKey, attachmentName, imageAttachment, type Attachment } from 
 import type { AttachKind } from "./ai-attach";
 import { chatVault, currentConversation, sendMessage, stopChat } from "./ai-chat-store";
 import { shareModeNow } from "./ai-config";
+import { FROSTY } from "./ai-assistants";
 import { agentLine } from "./ai-files";
 import { onOpenAiBeside, takeAiDraft } from "./ai-open";
-import { setWho, useChat, useSkills, useWho } from "./ai-view";
-import { useAiSetup } from "./ai-settings";
+import { chosenAgent, setWho, useAssistant, useChat, useSkills, useWho } from "./ai-view";
 import { useAgents } from "./agent-lines";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
@@ -17,20 +17,20 @@ import type { IconName } from "./icons";
 import { t } from "./i18n";
 import { SheetMenu } from "./phone-sheet";
 import { useDailySettings, useInboxDevice } from "./ai-daily";
-import type { Skill } from "./ai-skills";
+import { slashSkill, type Skill } from "./ai-skills";
 import { shownName } from "./note-names.ts";
 
 const AttachPicker = lazy(() => import("./ai-attach"));
 
 /** Unsent text and attachments live outside the mounted component, per conversation; they stay when another note is opened. */
-type Draft = { text: string; attachments: Attachment[]; skill: Pick<Skill, "name" | "instruction"> | null };
+type Draft = { text: string; attachments: Attachment[]; skill: Pick<Skill, "name" | "instruction" | "asks"> | null };
 const EMPTY: Draft = { text: "", attachments: [], skill: null };
 const drafts = new Map<string, Draft>();
 
 export function Composer({ host, notePath, onChanged, ready, compact = false }: {
   host: NoteHost; notePath?: string | null; onChanged?: (path: string) => void; ready: boolean; compact?: boolean;
 }) {
-  const { config } = useAiSetup();
+  const { assistant, config } = useAssistant(host);
   const { running } = useChat();
   const { cards, chats } = useAgents(host);
   const skills = useSkills(host);
@@ -80,22 +80,26 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
   // "/" at the start offers skills and agents until a name is finished.
   const typed = /^\/([^\n]{0,40})$/.exec(text)?.[1];
   const choices: { id: string; icon: IconName; label: string; hint: string; pick: () => void }[] = typed === undefined || closed === text || job ? [] : [
-    ...skills.filter((item) => item.name.toLowerCase().includes(typed.toLowerCase())).map((item) => ({ id: `skill:${item.name}`, icon: "spark" as const, label: item.name, hint: item.description,
-      pick: () => setDraft({ text: "", skill: { name: item.name, instruction: item.instruction } }) })),
+    ...skills.filter((item) => item.name.toLowerCase().includes(typed.toLowerCase())).map((item) => ({ id: `skill:${item.name}`, icon: "spark" as const, label: `/${item.name}`, hint: item.description,
+      pick: () => setDraft({ text: "", skill: { name: item.name, instruction: item.instruction, ...(item.asks ? { asks: item.asks } : {}) } }) })),
     ...cards.filter((card) => `${card.name} ${card.label}`.toLowerCase().includes(typed.toLowerCase())).map((card) => ({ id: `agent:${card.name}`, icon: "server" as const,
       label: `/${card.name}`, hint: [card.label, card.place].filter(Boolean).join(", "), pick: () => setDraft({ text: `/${card.name} ` }) })),
-  ].slice(0, 8);
+  ].slice(0, 12);
   useEffect(() => setActive(0), [typed]);
   const choose = (index: number) => { choices[index]?.pick(); box.current?.focus(); };
 
+  // `/translate Czech` runs the skill with what follows it, without picking it from the list first.
+  const typedSkill = skill || job ? null : slashSkill(text, skills);
   const can = (ready || forAgent) && (!!text.trim() || !!skill) && !sending;
   async function send() {
     if (!can || (running && !forAgent)) return;
     setProblem("");
+    const run = skill ?? typedSkill?.skill ?? null;
+    const words = typedSkill ? typedSkill.rest : text;
     const note = attach ? await host.readNote(attach).then((snapshot) => ({ path: snapshot.path, source: snapshot.source }), () => null) : null;
     if (forAgent) {
       const name = who.agent ?? job!.name;
-      const said = who.agent ? [skill?.instruction, text.trim()].filter(Boolean).join("\n\n") : job!.job;
+      const said = who.agent ? [run?.instruction, words.trim()].filter(Boolean).join("\n\n") : job!.job;
       setSending(true);
       try {
         // The note goes along once; later messages of the chat are about the same one.
@@ -108,7 +112,7 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
       return;
     }
     setDraft(EMPTY);
-    await sendMessage({ host, text, note, attachments, skill, daily, inbox, changed: onChanged });
+    await sendMessage({ host, agent: chosenAgent(), text: words, note, attachments, skill: run, daily, inbox, changed: onChanged });
   }
 
   function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -119,6 +123,8 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
         setActive((active + (event.key === "ArrowDown" ? 1 : choices.length - 1)) % choices.length);
         return;
       }
+      // A whole name is a whole command, unless the skill has something to ask for.
+      if (event.key === "Enter" && typedSkill && !typedSkill.skill.asks && !event.shiftKey) { event.preventDefault(); void send(); return; }
       if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); choose(Math.min(active, choices.length - 1)); return; }
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setClosed(text); return; }
     }
@@ -152,7 +158,7 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
     : config.writeMode === "read" ? t("ai.mode.readShort", "Read only")
     : free ? t("ai.mode.freeShort", "Works without asking") : config.writeMode === "auto" ? t("ai.mode.autoShort", "Writes at once, with Undo") : t("ai.mode.confirmShort", "Changes wait for you");
   const placeholder = who.agent ? t("agents.placeholder", "Message {name}…", { name: agentName })
-    : skill ? t("skills.add", "Add something, or just send") : t("ai.placeholder", "Ask about your notes, or ask for a change…");
+    : skill ? skill.asks ?? t("skills.add", "Add something, or just send") : assistant.id === FROSTY ? t("ai.placeholder", "Ask about your notes, or ask for a change…") : t("assistants.placeholder", "Ask {name}…", { name: assistant.name });
 
   return (
     <form className={`ai-composer${compact ? " compact" : ""}`} onSubmit={(event) => { event.preventDefault(); void send(); }}

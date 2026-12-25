@@ -31,12 +31,12 @@ export function PhoneQuick({ parts, vault, status, recent, typeOf, onOpen }: {
   </div>;
 }
 
-export function PhoneTiles({ tiles, onChoose }: { tiles: { id: string; label: string; icon: IconName; badge?: number }[]; onChoose: (id: string) => void }) {
+export function PhoneTiles({ tiles, onChoose }: { tiles: { id: string; label: string; icon: IconName; badge?: number; badgeLabel?: string }[]; onChoose: (id: string) => void }) {
   if (!tiles.length) return null;
   return <nav className="phone-tiles" aria-label={t("phone.more", "More screens")}>
     {tiles.map((tile) => <button key={tile.id} type="button" data-tile={tile.id} onClick={() => onChoose(tile.id)}>
       <Icon name={tile.icon} /><span>{tile.label}</span>
-      {!!tile.badge && <em className="badge" aria-label={t("phone.badge", "{count} new", { count: tile.badge })}>{tile.badge}</em>}
+      {!!tile.badge && <em className="badge" aria-label={tile.badgeLabel ?? t("phone.badge", "{count} new", { count: tile.badge })}>{tile.badge}</em>}
     </button>)}
   </nav>;
 }

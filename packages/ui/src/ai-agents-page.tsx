@@ -1,0 +1,213 @@
+// The agents of the app's own chat: a list, a form for one, and what it remembers.
+import { useEffect, useState } from "react";
+import {
+  FROSTY, FROSTY_PROMPT, freshId, memoryLines, MEMORY_LIMIT, readMemory, saveAssistant, saveMemory, trashAssistant, type Assistant, type Memory,
+} from "./ai-assistants";
+import {
+  addressOf, agentConfig, agentKey, aiKeyStorage, destinationOf, forgetAgentLink, hasAiKey, loadAiKey, PROVIDER_URLS, readAgentLink, readAiConfig, readAiKey,
+  writeAgentLink, writeAiKey, type AgentLink,
+} from "./ai-config";
+import { DotsMenu } from "./ai-frame";
+import { openAi } from "./ai-open";
+import { listModels } from "./ai-providers";
+import { Segments, useAiSetup } from "./ai-settings";
+import { startChat, useAgentSetup, useAssistants, useChat } from "./ai-view";
+import { problem as words } from "./ai-change";
+import type { PageProps } from "./ai-pages";
+import type { NoteHost } from "./host";
+import { Icon } from "./icons";
+import { t } from "./i18n";
+
+export function Agents({ host, canWrite, startNew, onStarted, onSetup }: PageProps) {
+  const list = useAssistants(host);
+  const [editing, setEditing] = useState<string | "new" | null>(startNew ? "new" : null);
+  const [problem, setProblem] = useState("");
+  const can = canWrite && !!host.aiFiles;
+  useEffect(() => { if (startNew) { setEditing("new"); onStarted?.(); } }, [startNew]);
+  const write = (id: string) => { startChat(id); openAi({ page: "chat" }); };
+  async function remove(agent: Assistant) {
+    setProblem("");
+    try {
+      await trashAssistant(host, agent);
+      if (agent.id !== FROSTY) await forgetAgentLink(agent.id);
+      setEditing(null);
+    } catch (error) { setProblem(words(error)); }
+  }
+  const current = list.find((item) => item.id === editing);
+  const failed = problem && <p className="ai-error" role="alert">{problem}</p>;
+  if (editing === "new" || current) return <AgentForm key={editing} host={host} agent={current} canWrite={can} onSetup={onSetup} onWrite={write}
+    onRemove={(agent) => void remove(agent)} onClose={() => { setProblem(""); setEditing(null); }} problem={failed} />;
+  return <div className="ai-page">
+    <div className="ai-page-head"><h2>{t("assistants.title", "Agents")}</h2>
+      {can && <button type="button" className="primary" onClick={() => setEditing("new")}><Icon name="plus" />{t("assistants.new", "New agent")}</button>}</div>
+    <p>{t("assistants.intro", "An agent answers in the chat with its own instructions, its own model and its own memory. Make one for each kind of work, such as writing or planning.")}</p>
+    {failed}
+    <div className="ai-card">{list.map((agent) => <AgentRow key={agent.id} agent={agent} can={can} onEdit={() => setEditing(agent.id)} onWrite={() => write(agent.id)} onRemove={() => void remove(agent)} />)}</div>
+    <p className="ai-quiet">{t("assistants.outro", "Programs outside the app, such as Claude Code, are under Connections.")}</p>
+  </div>;
+}
+
+function AgentRow({ agent, can, onEdit, onWrite, onRemove }: { agent: Assistant; can: boolean; onEdit: () => void; onWrite: () => void; onRemove: () => void }) {
+  const { config, ready } = useAgentSetup(agent.id);
+  const { running } = useChat();
+  return <div className="ai-row skill">
+    <Icon name="chat" />
+    <button type="button" className="ai-row-main" onClick={onEdit}><b>{agent.name}</b><span>{ready
+      ? t("assistants.answers", "{model} at {host}", { model: config.model, host: destinationOf(config.baseUrl) }) : t("assistants.notReady", "No model on this device yet")}</span></button>
+    <button type="button" className="icobtn" disabled={running} aria-label={t("assistants.write", "New chat with {name}", { name: agent.name })} title={t("ai.newChat", "New chat")} onClick={onWrite}><Icon name="plus" /></button>
+    <DotsMenu label={t("skills.more", "More for {name}", { name: agent.name })} title={agent.name} items={[
+      { id: "edit", label: t("common.edit", "Edit"), icon: "drawing", onSelect: onEdit },
+      ...(can && agent.id !== FROSTY ? [{ id: "remove", label: t("skills.trash", "Move to Trash"), icon: "trash" as const, danger: true, onSelect: onRemove }] : [])]} />
+  </div>;
+}
+
+/** An agent's connection as it works now: a model kept for another address than the one in Settings is no longer in use. */
+function linkNow(id: string): AgentLink {
+  const link = readAgentLink(id || "-");
+  return link.own || link.baseUrl === addressOf(readAiConfig().baseUrl) ? link : { ...link, model: "" };
+}
+
+function AgentForm({ host, agent, canWrite, problem, onSetup, onWrite, onRemove, onClose }: {
+  host: NoteHost; agent?: Assistant; canWrite: boolean; problem: React.ReactNode;
+  onSetup: () => void; onWrite: (id: string) => void; onRemove: (agent: Assistant) => void; onClose: () => void;
+}) {
+  const id = agent?.id ?? "";
+  const { config: main, ready: mainReady } = useAiSetup();
+  const { running } = useChat();
+  const [name, setName] = useState(agent?.name ?? "");
+  const [prompt, setPrompt] = useState(agent?.prompt ?? "");
+  const [saved, setSaved] = useState<AgentLink>(() => linkNow(id));
+  const [link, setLink] = useState(saved);
+  const [key, setKey] = useState("");
+  const [hasKey, setHasKey] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [models, setModels] = useState<string[]>([]);
+  const [check, setCheck] = useState("");
+  useEffect(() => { if (id) void loadAiKey(`agent:${id}`).then(() => setHasKey(hasAiKey(`agent:${id}`))); }, [id]);
+  const change = (patch: Partial<AgentLink>) => { setLink({ ...link, ...patch }); setDone(""); setCheck(""); };
+  // A key belongs to the address it was typed for.
+  const moved = saved.own && (addressOf(saved.baseUrl) !== addressOf(link.baseUrl) || saved.provider !== link.provider);
+  const keyKept = hasKey && !moved;
+  const changed = name !== (agent?.name ?? "") || prompt !== (agent?.prompt ?? "") || !!key.trim()
+    || (["own", "provider", "baseUrl", "model", "shareMode"] as const).some((field) => link[field] !== saved[field]);
+
+  async function save() {
+    setBusy(true); setError(""); setDone("");
+    try {
+      const target = id || freshId(name);
+      if (!agent || name !== agent.name || prompt !== agent.prompt) await saveAssistant(host, { id: target, name, prompt }, agent);
+      const address = addressOf(link.own ? link.baseUrl : readAiConfig().baseUrl);
+      const agentLink = `agent:${target}` as const;
+      if (link.own && key.trim()) await writeAiKey(key.trim(), aiKeyStorage(agentLink) === "encrypted", agentLink);
+      else if (!link.own || moved) await writeAiKey("", true, agentLink);
+      // A new address starts again with asking.
+      writeAgentLink(target, { ...link, baseUrl: address, model: link.model.trim(),
+        shareMode: link.own ? link.shareMode : "each", shareAddress: link.own ? address : "" });
+      if (!id) { onClose(); return; }
+      setSaved(linkNow(target)); setLink(linkNow(target));
+      setKey(""); setHasKey(hasAiKey(agentLink));
+      setDone(t("assistants.saved", "Saved."));
+      setBusy(false);
+    } catch (failure) { setError(words(failure)); setBusy(false); }
+  }
+  async function test() {
+    setBusy(true); setCheck("");
+    try {
+      const config = link.own ? { ...readAiConfig(), provider: link.provider, baseUrl: link.baseUrl } : readAiConfig();
+      const found = await listModels(config, link.own ? key.trim() || (keyKept ? readAiKey(`agent:${id}`) : "") : readAiKey());
+      setModels(found);
+      setCheck(found.length ? t("ai.check.models", "Connected. {count} models available.", { count: String(found.length) }) : t("ai.check.ok", "Connected."));
+    } catch (failure) { setCheck(words(failure)); }
+    finally { setBusy(false); }
+  }
+
+  return <div className="ai-page">
+    <div className="ai-page-head"><button type="button" className="icobtn" aria-label={t("assistants.back", "Back to agents")} onClick={onClose}><Icon name="chevron" className="ai-back" /></button>
+      <h2>{agent?.name ?? t("assistants.new", "New agent")}</h2>
+      {agent && <button type="button" className="secondary" disabled={running} onClick={() => onWrite(agent.id)}>{t("ai.newChat", "New chat")}</button>}</div>
+    <form className="ai-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      <label className="ai-field"><span>{t("skills.name", "Name")}</span><input value={name} maxLength={60} autoFocus={!agent} readOnly={!canWrite}
+        placeholder={t("assistants.nameExample", "Editor")} onChange={(event) => { setName(event.currentTarget.value); setDone(""); }} /></label>
+      <label className="ai-field"><span>{t("assistants.prompt", "Instructions")}</span><textarea rows={5} value={prompt} readOnly={!canWrite}
+        placeholder={t("assistants.promptExample", "You help me edit my texts. Be strict about clarity and keep my voice.")} onChange={(event) => { setPrompt(event.currentTarget.value); setDone(""); }} />
+        <small>{t("assistants.promptHint", "What it is for and how it should behave. They go to the model with every message.")}</small></label>
+      {agent?.id === FROSTY && canWrite && prompt !== FROSTY_PROMPT && <button type="button" className="link ai-original" onClick={() => { setPrompt(FROSTY_PROMPT); setDone(""); }}>{t("assistants.original", "Use the original instructions")}</button>}
+      <div className="ai-field"><span>{t("assistants.model", "Provider and model")}</span>
+        <Segments label={t("assistants.model", "Provider and model")} value={link.own ? "own" : "main"} onChange={(value) => change(value === "own"
+          ? { own: true, provider: saved.own ? saved.provider : "openai", baseUrl: saved.own ? saved.baseUrl : "", model: saved.own ? saved.model : "", shareMode: saved.own ? saved.shareMode : "each" }
+          : { own: false, model: saved.own ? "" : saved.model })} options={[
+          { value: "main", label: t("assistants.main", "Same as in Settings") }, { value: "own", label: t("assistants.own", "Its own") }]} />
+        <small>{t("assistants.device", "Chosen on each device separately and never synced. The key is kept on this device and is never shown again.")}</small></div>
+      {link.own && <>
+        <div className="ai-field"><span>{t("ai.provider", "Provider")}</span>
+          <Segments label={t("ai.provider", "Provider")} value={link.provider} onChange={(provider) => change({ provider, model: "", shareMode: "each",
+            baseUrl: !link.baseUrl || link.baseUrl === PROVIDER_URLS[link.provider] ? provider === "anthropic" ? PROVIDER_URLS.anthropic : "" : link.baseUrl })} options={[
+            { value: "openai", label: t("ai.provider.openai", "OpenAI-compatible") }, { value: "anthropic", label: t("ai.provider.anthropic", "Anthropic") }]} /></div>
+        <label className="ai-field"><span>{t("ai.address", "Address")}</span><input value={link.baseUrl} spellCheck={false} autoCapitalize="off" placeholder={PROVIDER_URLS[link.provider]}
+          onChange={(event) => change({ baseUrl: event.currentTarget.value, shareMode: "each" })} /></label>
+        <label className="ai-field"><span>{t("ai.key", "API key")}</span><input type="password" autoComplete="off" spellCheck={false} value={key}
+          placeholder={keyKept ? t("assistants.keyKept", "Saved. Type a new one to replace it.") : link.provider === "anthropic" ? t("ai.key.required", "Required.") : t("ai.key.optional", "Optional; local servers need none.")}
+          onChange={(event) => { setKey(event.currentTarget.value); setDone(""); }} />
+          {hasKey && moved && <small>{t("assistants.keyMoved", "The address changed. The saved key is not sent there: type the key for the new address.")}</small>}</label>
+      </>}
+      <label className="ai-field"><span>{t("ai.model", "Model")}</span><input value={link.model} spellCheck={false} autoCapitalize="off" list="ai-agent-models"
+        placeholder={link.own ? "" : mainReady ? main.model : ""} onChange={(event) => change({ model: event.currentTarget.value })} />
+        <datalist id="ai-agent-models">{models.map((model) => <option key={model} value={model} />)}</datalist>
+        {!link.own && <small>{mainReady ? t("assistants.modelHint", "Leave it empty to use {model}, as in Settings.", { model: main.model })
+          : <>{t("assistants.noMain", "No model is set up in Settings yet.")} <button type="button" className="link" onClick={onSetup}>{t("ai.setup", "Set up AI")}</button></>}</small>}</label>
+      {(link.own || mainReady) && <div className="ai-page-actions"><button type="button" className="secondary" disabled={busy || (link.own && !link.baseUrl.trim())} onClick={() => void test()}>{t("ai.check.run", "Check connection")}</button>
+        {check && <small role="status">{check}</small>}</div>}
+      {link.own && <div className="ai-field"><span>{t("ai.sends", "Sending notes to the model")}</span>
+        <Segments label={t("ai.sends", "Sending notes to the model")} value={link.shareMode} onChange={(shareMode) => change({ shareMode })} options={[
+          { value: "each", label: t("ai.sends.each", "Every time") }, { value: "chat", label: t("ai.sends.chat", "Once a chat") }, { value: "never", label: t("ai.never", "Never ask") }]} />
+        <small>{t("assistants.sendsHint", "How often it asks before your notes go to this address. Changing notes and searching the web follow Settings.")}</small></div>}
+      {error ? <p className="ai-error" role="alert">{error}</p> : problem}
+      <div className="ai-page-actions">
+        <button type="submit" className="primary" disabled={busy || !changed || !name.trim() || (!agent && !canWrite)}>{t("common.save", "Save")}</button>
+        <button type="button" className="secondary" onClick={onClose}>{agent ? t("common.close", "Close") : t("common.cancel", "Cancel")}</button>
+        {done && <small role="status">{done}</small>}
+        <span className="grow" />
+        {agent && agent.id !== FROSTY && canWrite && <button type="button" className="secondary" onClick={() => onRemove(agent)}>{t("skills.trash", "Move to Trash")}</button>}
+      </div>
+    </form>
+    {agent && host.aiFiles && <MemoryEditor host={host} agent={agent} canWrite={canWrite} />}
+  </div>;
+}
+
+/** What an agent remembers, as it stands in its file: the user reads, edits and deletes it here. */
+function MemoryEditor({ host, agent, canWrite }: { host: NoteHost; agent: Assistant; canWrite: boolean }) {
+  const [memory, setMemory] = useState<Memory | null>(null);
+  const [text, setText] = useState("");
+  const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const show = (next: Memory) => { setMemory(next); setText(next.text); };
+  const load = () => readMemory(host, agent.id).then(show, (error) => setNote({ text: words(error), bad: true }));
+  useEffect(() => { void load(); }, [host, agent.id]);
+  async function save(next: string, said: string) {
+    setBusy(true); setNote(null);
+    try { show(await saveMemory(host, agent.id, next, memory!.revision)); setNote({ text: said }); }
+    catch (error) {
+      setNote({ bad: true, text: (error as { kind?: string })?.kind === "conflict"
+        ? t("assistants.memoryConflict", "The memory changed on another device or in a chat, so nothing was saved. Copy what you wrote, then load it again.") : words(error) });
+    } finally { setBusy(false); }
+  }
+  if (!memory) return note ? <p className="ai-error" role="alert">{note.text}</p> : null;
+  const count = memoryLines(memory.text).length;
+  return <section className="ai-memory" aria-label={t("assistants.memory", "Memory")}>
+    <h3>{t("assistants.memory", "Memory")}</h3>
+    <p>{t("assistants.memoryHint", "What {name} keeps between chats. It adds to this when you ask it to remember something, and you see each addition first. The chat asks before it sends it to the model.", { name: agent.name })}</p>
+    <label className="ai-field"><span>{count === 0 ? t("assistants.memoryNone", "Nothing yet. You can also write here yourself, one thing on a line.")
+      : count === 1 ? t("assistants.memoryOne", "1 thing") : t("assistants.memoryCount", "{count} things, one on a line", { count: String(count) })}</span>
+      <textarea rows={Math.min(14, Math.max(4, count + 1))} value={text} maxLength={MEMORY_LIMIT} readOnly={!canWrite} aria-label={t("assistants.memoryOf", "What {name} remembers", { name: agent.name })}
+        onChange={(event) => { setText(event.currentTarget.value); setNote(null); }} /></label>
+    {note && <p className={note.bad ? "ai-error" : "ai-quiet"} role={note.bad ? "alert" : "status"}>{note.text}</p>}
+    {canWrite && <div className="ai-page-actions">
+      <button type="button" className="primary" disabled={busy || text === memory.text} onClick={() => void save(text, t("assistants.saved", "Saved."))}>{t("assistants.memorySave", "Save memory")}</button>
+      {note?.bad && <button type="button" className="secondary" onClick={() => { setNote(null); void load(); }}>{t("assistants.memoryLoad", "Load it again")}</button>}
+      <span className="grow" />
+      {memory.revision !== null && <button type="button" className="secondary" disabled={busy} onClick={() => void save("", t("assistants.memoryGone", "The memory is in the Trash. You can put it back from there."))}>{t("assistants.memoryDelete", "Delete memory")}</button>}
+    </div>}
+  </section>;
+}

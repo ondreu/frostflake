@@ -18,6 +18,8 @@ export type ShareItem = {
   label: string; paths: string[]; size: number;
   /** Bytes, for an image. */
   image?: number;
+  /** The agent's own memory, not a note. */
+  memory?: boolean;
   /** Notes of a folder that do not fit. */
   missing?: string[];
 };

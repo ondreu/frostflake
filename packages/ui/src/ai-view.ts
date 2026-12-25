@@ -1,17 +1,18 @@
 // Who answers in the chat right now, whether the AI shows in the app at all,
 // and running a skill from anywhere.
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { askAgent } from "./ai-agents.ts";
-import { announceChatVault, chatState, chatVault, newChat, sendMessage, setChatVault, subscribeChat } from "./ai-chat-store.ts";
+import { announceChatVault, chatState, chatVault, currentConversation, newChat, sendMessage, setChatVault, subscribeChat, type Conversation } from "./ai-chat-store.ts";
+import { assistantsOf, FROSTY, subscribeAssistants, type Assistant } from "./ai-assistants.ts";
 import type { Skill } from "./ai-skills.ts";
-import { skillsOf, subscribeSkills } from "./ai-skills.ts";
-import { announceAiVault, hasAiKey, aiReady, readAiConfig, setAiVault } from "./ai-config.ts";
+import { skillsOf, subscribeSkills, withReady } from "./ai-skills.ts";
+import { agentConfig, agentKey, agentReady, announceAiVault, hasAiKey, loadAiKey, setAiVault, subscribeAiConfig, type AiConfig } from "./ai-config.ts";
 import { useAiSetup } from "./ai-settings";
 import { useAgents } from "./agent-lines";
 import type { NoteHost } from "./host";
 import { t } from "./i18n";
 
-/** `agent` null: the model. `chat` null: a new conversation with the agent. */
+/** `agent`: one outside the app, null for the app's own chat. `chat` null: a new conversation with the agent. */
 export type Who = { agent: string | null; chat: string | null };
 let who: Who = { agent: null, chat: null };
 const listeners = new Set<() => void>();
@@ -40,6 +41,7 @@ export function useAiVault(vaultKey: string | null | undefined, folder: string |
     setChatVault(vault);
     setAiVault(vault);
     who = { agent: null, chat: null };
+    chosen = null;
   }
   useLayoutEffect(() => {
     announceAiVault();
@@ -50,22 +52,94 @@ export function useAiVault(vaultKey: string | null | undefined, folder: string |
 
 export const useChat = () => useSyncExternalStore(subscribeChat, () => chatState(), () => chatState());
 
+// ----- the app's own agents -----
+
+const CHOSEN = "pkm-ai-chosen";
+/** The agent for the next new chat, once it was read or picked in this vault. */
+let chosen: string | null = null;
+function chosenNow(): string {
+  if (chosen === null) { try { chosen = globalThis.localStorage?.getItem(`${CHOSEN}:${chatVault()}`) || FROSTY; } catch { chosen = FROSTY; } }
+  return chosen;
+}
+function choose(id: string) {
+  chosen = id;
+  try { globalThis.localStorage?.setItem(`${CHOSEN}:${chatVault()}`, id); } catch { /* only a preference */ }
+  listeners.forEach((listener) => listener());
+}
+
+const assistantListeners = new WeakMap<NoteHost, (listener: () => void) => () => void>();
+const nobody = () => () => {};
+const NONE: Assistant[] = [];
+export function useAssistants(host: NoteHost | undefined): Assistant[] {
+  let subscribeHost = host && assistantListeners.get(host);
+  if (host && !subscribeHost) assistantListeners.set(host, subscribeHost = (listener) => subscribeAssistants(host, listener));
+  const list = () => host ? assistantsOf(host) : NONE;
+  return useSyncExternalStore(subscribeHost ?? nobody, list, list);
+}
+
+/** The agent of a chat; one whose agent was deleted goes on with Frosty. */
+export const assistantOf = (list: readonly Assistant[], id: string | undefined) => list.find((item) => item.id === (id ?? FROSTY)) ?? list[0];
+
+/** Whether this agent can answer on this device, and with what. */
+export function useAgentSetup(id: string): { config: AiConfig; hasKey: boolean; ready: boolean } {
+  useEffect(() => { void loadAiKey(agentKey(id)); });
+  // The settings are read again after each change; the objects differ, their text does not.
+  const text = useSyncExternalStore(subscribeAiConfig, () => JSON.stringify([agentConfig(id), hasAiKey(agentKey(id)), agentReady(id)]), () => "");
+  return useMemo(() => { const [config, hasKey, ready] = JSON.parse(text || "[{},false,false]"); return { config, hasKey, ready }; }, [text]);
+}
+
+/** The agent that answers in the chat on the screen, or in the next new one. */
+export function useAssistant(host: NoteHost | undefined) {
+  useChat();
+  useWho();
+  const list = useAssistants(host);
+  const conversation: Conversation | null = currentConversation();
+  const assistant = assistantOf(list, conversation?.entries.length ? conversation.agent : chosenNow()) ?? { id: FROSTY, name: "Frosty", prompt: "", file: null };
+  return { list, assistant, ...useAgentSetup(assistant.id) };
+}
+
+/** A new chat with this agent; the same one keeps an empty chat it already has. */
+export function startChat(id: string) {
+  if (chatState().running) return;
+  setWho({ agent: null, chat: null });
+  choose(id);
+  newChat();
+}
+
+/** The agent a new message would go to now. */
+function answering(host: NoteHost): string {
+  const conversation = currentConversation();
+  return assistantOf(assistantsOf(host), conversation?.entries.length ? conversation.agent : chosenNow())?.id ?? FROSTY;
+}
+export const chosenAgent = chosenNow;
+
+/** What waits for the user: questions of outside agents, and one the chat here asks. */
+export function useAttention(host: NoteHost | undefined): number {
+  const { phase } = useChat();
+  const { chats } = useAgents(host);
+  return chats.filter((item) => item.state === "needs_you").length + (phase?.at === "asking" ? 1 : 0);
+}
+
 /** The AI shows when a model or an agent can answer, or when there are conversations to read. */
 export function useAiVisible(host: NoteHost | undefined): boolean {
-  const { ready } = useAiSetup();
+  const { ready: main } = useAiSetup();
+  const { ready: own } = useAssistant(host);
+  const ready = main || own;
   const { conversations } = useChat();
   const { cards, chats } = useAgents(host);
   return ready || cards.length > 0 || chats.length > 0 || conversations.some((item) => item.entries.length > 0);
 }
 
 const skillListeners = new WeakMap<NoteHost, (listener: () => void) => () => void>();
+/** The user's skills and the ready-made ones. */
 export function useSkills(host: NoteHost): Skill[] {
   let subscribeHost = skillListeners.get(host);
   if (!subscribeHost) skillListeners.set(host, subscribeHost = (listener) => subscribeSkills(host, listener));
-  return useSyncExternalStore(subscribeHost, () => skillsOf(host), () => skillsOf(host));
+  const own = useSyncExternalStore(subscribeHost, () => skillsOf(host), () => skillsOf(host));
+  return useMemo(() => withReady(own), [own]);
 }
 
-export const modelReady = () => aiReady(readAiConfig(), hasAiKey());
+export const modelReady = (host: NoteHost) => agentReady(answering(host));
 
 /** Runs a skill in a new conversation, with the model, or with the chosen agent. */
 export async function runSkill(host: NoteHost, skill: Pick<Skill, "name" | "instruction">, options: {
@@ -76,14 +150,13 @@ export async function runSkill(host: NoteHost, skill: Pick<Skill, "name" | "inst
   const isNote = !!notePath && /\.md$/i.test(notePath);
   const note = isNote && !selection ? await host.readNote(notePath).then(({ path, source }) => ({ path, source })) : null;
   const agent = who.agent;
-  if (agent && !modelReady()) {
+  if (agent && !modelReady(host)) {
     const text = [`${skill.instruction}`, selection ? `The selected text${notePath ? ` in ${notePath}` : ""}:\n\n${selection}` : ""].filter(Boolean).join("\n\n");
     setWho({ agent, chat: await askAgent(host, agent, text, { note }) });
     return;
   }
-  if (!modelReady()) throw new Error(t("skills.noModel", "Connect a model in Settings → AI first."));
-  setWho({ agent: null, chat: null });
-  newChat();
-  await sendMessage({ host, text: "", skill: { name: skill.name, instruction: skill.instruction }, note, changed,
+  if (!modelReady(host)) throw new Error(t("skills.noModel", "Connect a model in Settings → AI first."));
+  startChat(answering(host));
+  await sendMessage({ host, agent: chosenNow(), text: "", skill: { name: skill.name, instruction: skill.instruction }, note, changed,
     attachments: selection && notePath ? [{ kind: "selection", path: notePath, text: selection }] : [] });
 }

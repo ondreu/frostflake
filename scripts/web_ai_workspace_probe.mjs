@@ -255,9 +255,11 @@ const places = [
       await shot(page, "chart");
       await card.getByRole("button", { name: "By folder" }).click();
       assert.equal(await card.locator(".ai-chart-hit").count(), 2);
-      await card.getByRole("button", { name: "Show the numbers" }).click();
+      assert.equal(await card.locator("footer").count(), 0, "no row of large buttons under it");
+      const more = async (name) => { await card.getByRole("button", { name: /^More for/ }).click(); await page.getByRole("menuitem", { name }).click(); };
+      await more("Show the numbers");
       assert.match(await card.locator("table").innerText(), /Projects\s+11/);
-      await card.getByRole("button", { name: "Save as a note" }).click();
+      await more("Save as a note");
       const saved = await eventually(async () => Object.entries(await filesIn(page, "")).find(([path]) => /Notes written this week/.test(path)), "the chart is a note");
       assert.match(saved[1], /\| Mon \| 3 \|/);
       assert.match(saved[1], /artifact html/);
@@ -306,7 +308,7 @@ const places = [
       await openNote(page, "Winter trip.md");
       await command(page, "AI skills", /AI skills/);
       const ws = page.locator(".ai-workspace");
-      await ws.getByRole("button", { name: /^Make it shorter/ }).waitFor();
+      await ws.getByRole("button", { name: /^\/Make it shorter/ }).waitFor();
       await shot(page, "skills");
       await ws.getByRole("button", { name: "New skill" }).click();
       await ws.getByLabel("Name").fill("Find the tasks");
@@ -314,11 +316,11 @@ const places = [
       await ws.getByLabel("Instruction").fill("List every task here.");
       await shot(page, "skill-form");
       await ws.getByRole("button", { name: "Save", exact: true }).click();
-      await ws.getByRole("button", { name: /^Find the tasks/ }).waitFor();
+      await ws.getByRole("button", { name: /^\/Find the tasks/ }).waitFor();
       assert.equal(await bytesOf(page, ".frostflake/skills/Find the tasks.md"), '---\ndescription: "Lists what to do"\n---\n\nList every task here.\n');
       await ws.getByRole("button", { name: "More for Find the tasks" }).click();
       await ws.getByRole("menuitem", { name: "Move to Trash" }).click();
-      await ws.getByRole("button", { name: /^Find the tasks/ }).waitFor({ state: "detached" });
+      await ws.getByRole("button", { name: /^\/Find the tasks/ }).waitFor({ state: "detached" });
       assert.ok(Object.keys(await filesIn(page, ".trash/")).some((path) => path.includes("Find the tasks")), "it is in the Trash, not gone");
       await page.getByRole("button", { name: "Back to chat" }).click();
       const box = ws.getByRole("textbox", { name: "Message" });
@@ -516,11 +518,22 @@ const places = [
       await send(ws, "Yes, please.");
       await eventually(async () => Object.keys(await chats()).length === 4, "the answer is a new file");
       await ws.getByText(/Waiting for Claude Code/).waitFor();
-      await ws.getByRole("button", { name: /Agent work/ }).click();
-      await ws.getByRole("region", { name: "Waiting" }).getByText("build the grid").waitFor();
-      await shot(page, "agent-work");
+      assert.equal(await ws.getByText("Agent work").count(), 0, "the board is gone");
+      // Another question is noticed where the user is, and is on top of the list.
+      const asked = Object.entries(await chats()).map(([path, text]) => ({ id: /([^/]+)\.json$/.exec(path)[1], ...JSON.parse(text) })).filter((event) => event.from === "user").sort((a, b) => a.at - b.at).at(-1);
+      await put(page, { [`.frostflake/chats/${chat}/${String(Date.now() + 5000).padStart(13, "0")}-r.json`]: JSON.stringify({ v: 1, at: Date.now(), from: "agent", agent: "claude", re: asked.id, state: "needs_you", text: "And the header?" }) });
+      const asking = ws.getByRole("region", { name: "Needs you" });
+      await asking.getByRole("button", { name: /^build the grid/ }).waitFor({ timeout: 40000 });
+      await shot(page, "agent-list-needs-you");
+      await openNote(page, "Winter trip.md");
+      const badge = page.getByLabel("1 need you").first();
+      await badge.waitFor();
+      const [ink, ground] = await badge.evaluate((node) => [getComputedStyle(node).color, getComputedStyle(node).backgroundColor]);
+      assert.notEqual(ink, ground, "the number can be read");
+      assert.equal(ink, await page.evaluate(() => { const probe = document.body.appendChild(document.createElement("i")); probe.style.color = "var(--color-surface)"; const { color } = getComputedStyle(probe); probe.remove(); return color; }), "in the badge's own colour");
+      await shot(page, "agent-badge");
       assert.equal(log.length, 0, "no model is asked");
-      return "sent by one press; statuses, question, answer, board";
+      return "sent by one press; statuses, question, answer, and a count that finds the user";
     });
     await attempt("desktop add an agent", async () => {
       await command(page, "AI connections", /AI connections/);
@@ -554,7 +567,7 @@ const places = [
       return "folder from the sheet, listed, sent";
     });
     await attempt("phone pages", async () => {
-      for (const name of ["Skills", "Connections", "Agent work"]) {
+      for (const name of ["Agents", "Skills", "Connections"]) {
         await page.getByRole("button", { name: "Conversations", exact: true }).click();
         await page.locator(".ai-history-foot").getByRole("button", { name }).click();
         await page.locator(".ai-page-head").waitFor();

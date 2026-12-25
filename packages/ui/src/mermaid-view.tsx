@@ -59,7 +59,7 @@ export function MermaidDiagram({ code, id, editor, autoOpen, onAutoOpened }: {
       <div ref={frame} className="mermaid-frame" role={error ? undefined : "img"}
         aria-label={error ? undefined : t("mermaid.diagram", "Diagram: {type}", { type: code.trim().split("\n")[0] })} hidden={Boolean(error)} />
       {error && <pre><code>{code}</code></pre>}
-      <details className="diagram-options">
+      {(editor || !error) && <details className="diagram-options">
         <summary className="icobtn" aria-label={t("mermaid.options", "Diagram options")}><Icon name="dots" /></summary>
         <div className="diagram-menu">
         {editor && <button type="button" className="menu-action" data-mermaid-visual
@@ -68,11 +68,11 @@ export function MermaidDiagram({ code, id, editor, autoOpen, onAutoOpened }: {
             if (summary && "open" in summary) (summary as HTMLDetailsElement).open = false;
             setOpen(true);
           }}><Icon name="drawing" /> {t("mermaid.editDiagram", "Edit diagram")}</button>}
-        <button type="button" className="menu-action" data-mermaid-source-edit onClick={() => editor?.openSource()}>
-          <Icon name="file" /> {t("mermaid.editSource", "Edit source")}</button>
+        {editor && <button type="button" className="menu-action" data-mermaid-source-edit onClick={() => editor.openSource()}>
+          <Icon name="file" /> {t("mermaid.editSource", "Edit source")}</button>}
         {!error && <SavePicture code={code} onProblem={setProblem} />}
         </div>
-      </details>
+      </details>}
       {problem && <p className="diagram-note" role="alert">{problem}</p>}
       {open && editor && <MermaidDialog api={editor} onClose={() => setOpen(false)} />}
     </figure>

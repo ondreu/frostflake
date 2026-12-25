@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import { chartArtifact, chartNumber, chartScale, chartTable, type Chart } from "./ai-chart-model";
 import { artifactMarkdown } from "./artifact-markdown";
+import { DotsMenu, type DotsItem } from "./ai-frame";
 import type { NoteHost } from "./host";
 import { t } from "./i18n";
 
@@ -10,8 +11,8 @@ export type CardTo = { host: NoteHost; onOpen: (path: string) => void; onChanged
   /** Adds a card to Hearth; absent where Hearth is off or the vault is read-only. */
   onHearth?: (card: { title: string; source: string }) => void };
 
-/** The buttons under a chart or an artifact. */
-export function KeepButtons({ title, source, before = "", to, children }: { title: string; source: string; before?: string; to: CardTo; children?: React.ReactNode }) {
+/** The menu in the corner of a chart or an artifact, and what came of a choice. `more` is the card's own last entry. */
+export function KeepMenu({ title, source, before = "", to, more }: { title: string; source: string; before?: string; to: CardTo; more: DotsItem }) {
   const [state, setState] = useState<{ path?: string; text?: string; busy?: boolean }>({});
   async function save(file: boolean) {
     setState({ busy: true });
@@ -23,16 +24,17 @@ export function KeepButtons({ title, source, before = "", to, children }: { titl
       to.onChanged?.(saved.path);
     } catch (error) { setState({ text: (error as Error)?.message ?? String(error) }); }
   }
-  return <footer>
-    {state.path ? <button type="button" className="secondary" onClick={() => to.onOpen(state.path!)}>{/\.html$/i.test(state.path) ? t("ai.keep.openArtifact", "Open the artifact") : t("ai.keep.open", "Open the note")}</button>
-      : <>
-        {to.host.importAttachment && to.canWrite !== false && <button type="button" className="secondary" disabled={state.busy} onClick={() => void save(true)}>{t("ai.keep.artifact", "Save as an artifact")}</button>}
-        {to.host.createNote && <button type="button" className="secondary" disabled={state.busy} onClick={() => void save(false)}>{t("ai.keep.note", "Save as a note")}</button>}
-      </>}
-    {to.onHearth && <button type="button" className="secondary" onClick={() => to.onHearth!({ title, source })}>{t("hearth.library.addToHearth", "Add to Hearth")}</button>}
-    {children}
-    {(state.text || state.path) && <small role="status">{state.text ?? (/\.html$/i.test(state.path!) ? t("ai.keep.savedArtifact", "Saved as an artifact.") : t("ai.keep.saved", "Saved as a new note."))}</small>}
-  </footer>;
+  const items: DotsItem[] = [
+    ...(to.host.importAttachment && to.canWrite !== false ? [{ id: "artifact", icon: "artifact" as const, label: t("ai.keep.artifact", "Save as an artifact"), disabled: state.busy, onSelect: () => void save(true) }] : []),
+    ...(to.host.createNote && to.canWrite !== false ? [{ id: "note", icon: "file" as const, label: t("ai.keep.note", "Save as a note"), disabled: state.busy, onSelect: () => void save(false) }] : []),
+    ...(to.onHearth ? [{ id: "hearth", icon: "home" as const, label: t("hearth.library.addToHearth", "Add to Hearth"), onSelect: () => to.onHearth!({ title, source }) }] : []),
+    more,
+  ];
+  return <>
+    <DotsMenu label={t("ai.keep.more", "More for {title}", { title })} title={t("ai.keep.moreShort", "More")} items={items} />
+    {(state.text || state.path) && <p className="ai-kept" role="status">{state.text ?? (/\.html$/i.test(state.path!) ? t("ai.keep.savedArtifact", "Saved as an artifact.") : t("ai.keep.saved", "Saved as a new note."))}
+      {state.path && <button type="button" className="link" onClick={() => to.onOpen(state.path!)}>{/\.html$/i.test(state.path) ? t("ai.keep.openArtifact", "Open the artifact") : t("ai.keep.open", "Open the note")}</button>}</p>}
+  </>;
 }
 
 export default function ChartCard({ chart, to }: { chart: Chart; to: CardTo }) {
@@ -75,8 +77,7 @@ export default function ChartCard({ chart, to }: { chart: Chart; to: CardTo }) {
     </div>
     {table && <div className="ai-chart-table"><table><thead><tr><th>{view.name}</th><th>{t("ai.chart.value", "Value")}</th></tr></thead>
       <tbody>{points.map((point, place) => <tr key={place}><td>{point.label}</td><td>{chartNumber(point.value)}</td></tr>)}</tbody></table></div>}
-    <KeepButtons title={chart.title} source={chartArtifact(chart)} before={`${chart.subtitle ? `${chart.subtitle}\n\n` : ""}${chartTable(chart)}\n`} to={to}>
-      <button type="button" className="secondary" aria-expanded={table} onClick={() => setTable(!table)}>{table ? t("ai.chart.hideNumbers", "Hide the numbers") : t("ai.chart.numbers", "Show the numbers")}</button>
-    </KeepButtons>
+    <KeepMenu title={chart.title} source={chartArtifact(chart)} before={`${chart.subtitle ? `${chart.subtitle}\n\n` : ""}${chartTable(chart)}\n`} to={to}
+      more={{ id: "numbers", icon: "table", label: table ? t("ai.chart.hideNumbers", "Hide the numbers") : t("ai.chart.numbers", "Show the numbers"), onSelect: () => setTable(!table) }} />
   </article>;
 }
