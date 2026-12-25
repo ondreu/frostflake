@@ -27,6 +27,8 @@ pub mod panic_log;
 mod search_model;
 mod secret_store;
 mod sync_setup;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod task_widget;
 mod vaults;
 mod web_page;
 
@@ -872,6 +874,20 @@ async fn collect_captures(
         open.wrote();
     }
     Ok(result)
+}
+
+/// What happened on the home screen's tasks widget since the page last asked
+/// (see `task_widget.rs`): ticks, which the open vault then syncs, and what
+/// the user tapped to open.
+#[tauri::command]
+fn task_widget_news(session: tauri::State<'_, Session>) -> task_widget::News {
+    let news = task_widget::news();
+    if news.ticked
+        && let Some(open) = session.get()
+    {
+        open.wrote();
+    }
+    news
 }
 
 /// Imports the photo just taken for the open note and returns its embed. The
@@ -5490,6 +5506,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         import_photo,
         release_photo,
         photo_to_inbox,
+        task_widget_news,
         apply_batch,
         plan_folder,
         apply_folder,

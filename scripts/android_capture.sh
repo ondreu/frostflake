@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Adds quick capture, the share target, the camera for notes, the capture
-# widget and the main window's own bridge (its insets, keyboard and Back) to a
+# Adds quick capture, the share target, the camera for notes, the widgets
+# for capture and tasks, and the main window's own bridge (its insets, keyboard and Back) to a
 # generated Tauri Android project: copies
 # apps/desktop/src-tauri/android into it and declares its parts in the
 # manifest. Run after `tauri android init`, before the Gradle build, in any
@@ -32,14 +32,21 @@ start, end = "<!-- frostflake capture -->", "<!-- /frostflake capture -->"
 text = re.sub(rf"\s*{re.escape(start)}.*?{re.escape(end)}", "", text, flags=re.S)
 
 # The camera scans another device's code, the local network carries the sync
-# (asked for since Android 17), and the network's state shows a VPN.
+# (asked for since Android 17), the network's state shows a VPN, and the
+# microphone is for dictation in quick capture.
 permissions = "".join(
     f'\n    <uses-permission android:name="android.permission.{name}" />'
-    for name in ("CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE")
+    for name in ("CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO")
 )
 text = re.sub(r"\s*<application\b", f'''
     {start}{permissions}
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
     {end}
     <application''', text, count=1)
 
@@ -99,6 +106,26 @@ parts = f'''
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/frostflake_capture_widget" />
         </receiver>
+        <receiver
+            android:name=".TaskWidget"
+            android:exported="false"
+            android:label="@string/frostflake_tasks_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/frostflake_tasks_widget" />
+        </receiver>
+        <activity
+            android:name=".TaskOpenActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+        <service
+            android:name=".TaskWidgetJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service
             android:name=".CaptureJob"
             android:exported="false"

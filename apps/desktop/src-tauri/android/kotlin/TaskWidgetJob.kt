@@ -1,0 +1,53 @@
+package cz.frostflake.desktop
+
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.content.Context
+import java.util.Calendar
+
+/** Makes the tasks widget's list again: after a tick, after the app was used, and when a new day begins. */
+class TaskWidgetJob : JobService() {
+    override fun onStartJob(parameters: JobParameters): Boolean {
+        TaskWidget.work.execute {
+            try {
+                // Without a widget the notebook is not read.
+                if (TaskWidget.placed(applicationContext).isNotEmpty()) {
+                    TaskWidget.draw(applicationContext, FrostflakeCore.refreshTasks(applicationContext, TaskWidget.today()))
+                    schedule(applicationContext, TOMORROW, untilTomorrow(Calendar.getInstance()))
+                }
+            } catch (error: Exception) {
+                android.util.Log.e("Frostflake", "tasks widget: ${error.javaClass.simpleName}")
+            }
+            jobFinished(parameters, false)
+        }
+        return true
+    }
+
+    override fun onStopJob(parameters: JobParameters) = true
+
+    companion object {
+        private const val SOON = 7202
+        private const val TOMORROW = 7203
+        /** How long a ticked task stays, to take a slip back. */
+        const val SLIP = 30_000L
+
+        fun soon(context: Context, delay: Long) {
+            if (TaskWidget.placed(context).isNotEmpty()) schedule(context, SOON, delay)
+        }
+
+        private fun schedule(context: Context, id: Int, delay: Long) {
+            val job = JobInfo.Builder(id, ComponentName(context, TaskWidgetJob::class.java))
+                .setMinimumLatency(delay).setOverrideDeadline(delay + 15 * 60_000L).build()
+            context.getSystemService(JobScheduler::class.java).schedule(job)
+        }
+
+        fun cancel(context: Context) {
+            val jobs = context.getSystemService(JobScheduler::class.java)
+            jobs.cancel(SOON)
+            jobs.cancel(TOMORROW)
+        }
+    }
+}
