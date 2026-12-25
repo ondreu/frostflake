@@ -651,6 +651,81 @@ async function typedBeforeDecided(page, { where, elsewhere }) {
   }
   report.checks.push({ case: `typed-before-decided ${where} ${elsewhere}` });
 }
+// (11) The draft store is behind the keys, as on a slow or busy device: what it still holds was typed, saved
+// and deleted again since, and is not put back into the note.
+async function slowStore(page) {
+  const path = "Data/Slow drafts.md";
+  await putExternal(page, path, encode("Lunch.\n"));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.evaluate(() => {
+    const { host } = window.pkmSpike;
+    const { putDraft } = host;
+    host.putDraft = async (draft) => { await new Promise((done) => setTimeout(done, 150)); return putDraft.call(host, draft); };
+  });
+  await openNote(page, path);
+  await typeAtEndOf(page, "Lunch.", " qxxxxxxxx");
+  for (let i = 0; i < 8; i += 1) await page.keyboard.press("Backspace");
+  await waitForBytes(page, path, encode("Lunch. q\n"), "what is left of the typing");
+  await page.waitForTimeout(3500);
+  assert.equal((await bytesOf(page, path)).toString("utf8"), "Lunch. q\n", "deleted text came back from the draft store");
+  assert.doesNotMatch(await page.locator("p.status").textContent(), /Merged/, "a merge with nobody");
+  await settleDrafts(page, path);
+  report.checks.push({ case: "slow-draft-store" });
+}
+
+// (12) Text behind the conflict banner that no store has taken yet: writing and saving go on, the page asks
+// before it is left while the text is only in it, and a copy made at once survives a page that just ends.
+async function unansweredNotStored(page, copies) {
+  const path = `Data/Unanswered ${copies ? "copied" : "only here"}.md`;
+  await putExternal(page, path, encode("First.\n\nSecond.\n"));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.evaluate((copies) => {
+    const { host } = window.pkmSpike;
+    const { putDraft, editNote } = host;
+    host.putDraft = (draft) => draft.path.endsWith("\u0000unanswered") ? new Promise(() => undefined) : putDraft.call(host, draft);
+    let edits = 0;
+    host.editNote = async (request) => {
+      if (++edits === 1) await editNote.call(host, { path: request.path, revision: request.revision, patches: [{ startByte: 0, endByte: 6, replacement: "ELSEWHERE." }] });
+      return editNote.call(host, request);
+    };
+    const write = Storage.prototype.setItem;
+    if (!copies) Storage.prototype.setItem = function (key, value) {
+      if (key.endsWith("\u0000unanswered")) throw new Error("full");
+      write.call(this, key, value);
+    };
+  }, copies);
+  await openNote(page, path);
+  await typeOverWord(page, "First.", "First.", "MINE.");
+  await page.locator(".draft-conflict").filter({ hasText: "MINE." }).waitFor();
+  await typeAtEndOf(page, "Second.", " More.");
+  await waitForBytes(page, path, encode("ELSEWHERE.\n\nSecond. More.\n"), "writing goes on beside the banner");
+  await settleDrafts(page, path);
+  const asks = await page.evaluate(() => {
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    return leaving.defaultPrevented;
+  });
+  assert.equal(asks, !copies, copies ? "nothing would be lost" : "the page lets go of text that is nowhere else");
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  if (copies) {
+    await openNote(page, path);
+    const banner = page.locator(".draft-conflict").filter({ hasText: "MINE." });
+    await banner.waitFor();
+    await banner.getByRole("button", { name: "Keep theirs" }).click();
+    await banner.waitFor({ state: "detached" });
+    await settleDrafts(page, path);
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, path);
+    await page.waitForTimeout(700);
+    assert.equal(await banner.count(), 0, "an answered draft does not come back");
+  }
+  report.checks.push({ case: `unanswered-${copies ? "copied" : "only-here"}` });
+}
+const waitingDrafts = [slowStore, (page) => unansweredNotStored(page, false), (page) => unansweredNotStored(page, true)];
 const typedAfterClose = (page) => typedWhileRestored(page, true);
 const early = [["Second.", false], ["First.", false], ["Second.", true], ["First.", true]]
   .map(([where, elsewhere]) => (page) => typedBeforeDecided(page, { where, elsewhere }));
@@ -669,7 +744,7 @@ try {
     await shortEnterLines(page);
   } else if (options["twice-only"]) {
     const failed = [];
-    for (const check of [openedTwice, openedTwiceAndChanged, typedWhileRestored, typedAfterClose, ...early]) await check(page).catch((error) => failed.push(error));
+    for (const check of [openedTwice, openedTwiceAndChanged, typedWhileRestored, typedAfterClose, ...waitingDrafts, ...early]) await check(page).catch((error) => failed.push(error));
     if (failed.length) throw new AggregateError(failed, failed.map(String).join("\n"));
   } else if (options["burst-only"]) {
     await typingBurst(page);
@@ -684,7 +759,7 @@ try {
     await openedTwiceAndChanged(page);
     await typedWhileRestored(page);
     await typedAfterClose(page);
-    for (const check of early) await check(page);
+    for (const check of [...waitingDrafts, ...early]) await check(page);
   }
   const describe = (errors) => errors.map(String).join("; ");
   assert.deepEqual(page.errors, [], `page one errors: ${describe(page.errors)}`);

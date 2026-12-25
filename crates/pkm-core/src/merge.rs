@@ -15,12 +15,14 @@
 //! frontmatter key -- refuses, and `conflict_info` names it for the prompt.
 //!
 //! When both sides only inserted whole lines at the same place (two devices
-//! appending a task to the same daily note), both insertions are kept,
-//! `theirs` first, so every device that merges the same pair gets the same
-//! bytes; when one insertion starts with the whole other one (a device that
+//! appending a task to the same daily note), both insertions are kept, in the
+//! order of the two texts, so every device that merges the same pair gets the
+//! same bytes; when one insertion starts with the whole other one (a device that
 //! saw fewer of the same appended lines, as after a server lost recent
 //! versions), only the longer one is kept. Words both sides added at one
-//! place of a prose line follow the same rule: neither changed the other's.
+//! place of a prose line follow the same rule: neither changed the other's,
+//! unless both begin or end with the same word, which makes them two versions
+//! of one phrase and a conflict.
 //!
 //! Frontmatter merges per top-level key: different keys changed on each side
 //! both apply, a key one side changed and the other removed keeps the change,
@@ -28,11 +30,9 @@
 //! sides take both sides' additions and removals. The same scalar changed
 //! differently is a conflict, except `updated`: when both sides hold a full
 //! date and time there, the later one is kept, wherever the rest of the merge
-//! goes. No rule looks at a device's clock: the result depends
-//! only on the three texts and which side is `theirs` (insertions keep
-//! `theirs` first, so the order is a function of the inputs, and swapping
-//! the sides of a clean merge that took both insertions puts them in the
-//! other order -- the one asymmetry `merge3` keeps).
+//! goes. No rule looks at a device's clock, and none at which side is which:
+//! the result depends only on the three texts. The editor, a peer and the
+//! server each call their own side `ours`, and all of them get the same bytes.
 
 use std::ops::Range;
 
@@ -212,7 +212,8 @@ impl PendingConflict {
     }
 }
 
-/// Merges `ours` and `theirs`, two edits of `base`.
+/// Merges `ours` and `theirs`, two edits of `base`. Swapping the two changes
+/// nothing.
 pub fn merge3(base: &str, ours: &str, theirs: &str) -> Merge {
     match later_updated(base, ours, theirs) {
         Some((ours, theirs)) => merge3_aligned(base, &ours, &theirs),
@@ -221,6 +222,10 @@ pub fn merge3(base: &str, ours: &str, theirs: &str) -> Merge {
 }
 
 fn merge3_aligned(base: &str, ours: &str, theirs: &str) -> Merge {
+    // Where both sides added something at one place, `theirs` goes first
+    // below. Which of the two that is, is for the texts to say, not for the
+    // caller: the same two edits meet on several devices, from either side.
+    let (theirs, ours) = in_order(ours, theirs);
     if ours == theirs || ours == base || theirs == base {
         return merge3_nonstate(base, ours, theirs);
     }
@@ -252,6 +257,15 @@ fn merge3_aligned(base: &str, ours: &str, theirs: &str) -> Merge {
         return result;
     }
     merge3_nonstate(base, ours, theirs)
+}
+
+/// Two sides of a merge in the one order that every device gives them.
+pub(crate) fn in_order<'a>(one: &'a str, other: &'a str) -> (&'a str, &'a str) {
+    if one <= other {
+        (one, other)
+    } else {
+        (other, one)
+    }
 }
 
 /// Both sides with the later of their two `updated` times, when both changed
@@ -437,6 +451,42 @@ fn artifact_state_sections<'a>(
 }
 
 fn merge3_nonstate(base: &str, ours: &str, theirs: &str) -> Merge {
+    if ours == theirs || theirs == base {
+        return Merge::Clean(ours.to_owned());
+    }
+    if ours == base {
+        return Merge::Clean(theirs.to_owned());
+    }
+    // A note may end without a line break. Its last line is still the same
+    // line when a side writes one below it, so the break at the end is merged
+    // on its own.
+    let texts = [base, ours, theirs];
+    let ends = texts.map(|text| text.ends_with('\n'));
+    if !base.is_empty() && ends != [true; 3] {
+        let end = if texts.iter().any(|text| text.contains("\r\n")) {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let [base, ours, theirs] = texts.map(|text| {
+            if text.is_empty() || text.ends_with('\n') {
+                text.to_owned()
+            } else {
+                format!("{text}{end}")
+            }
+        });
+        let keep = if ends[1] == ends[0] { ends[2] } else { ends[1] };
+        return match merge3_lines(&base, &ours, &theirs) {
+            Merge::Clean(text) if !keep => {
+                Merge::Clean(text.strip_suffix(end).unwrap_or(&text).to_owned())
+            }
+            merged => merged,
+        };
+    }
+    merge3_lines(base, ours, theirs)
+}
+
+fn merge3_lines(base: &str, ours: &str, theirs: &str) -> Merge {
     if ours == theirs || theirs == base {
         return Merge::Clean(ours.to_owned());
     }
@@ -1311,7 +1361,9 @@ fn merge_words(base: &str, ours: &str, theirs: &str) -> Option<String> {
 /// Both sides only added text around `base` (nothing, when both wrote at one
 /// place): all of it is kept, `theirs` first, as with inserted lines. What
 /// goes on from a word of the base stays with that word. None when a side
-/// changed the base itself, or when words would run together.
+/// changed the base itself, when words would run together, or when both begin
+/// or end with the same word: " the cat" and " the dog" are two versions of
+/// one phrase, and one after the other they say neither.
 fn insert_both(base: &str, ours: &str, theirs: &str) -> Option<String> {
     let added = |side: &str| {
         let after = side
@@ -1328,7 +1380,14 @@ fn insert_both(base: &str, ours: &str, theirs: &str) -> Option<String> {
         } else if second.starts_with(first) {
             Some(second.to_owned())
         } else {
-            spaced(first, second).then(|| format!("{first}{second}"))
+            let words = |text: &str| {
+                let mut words = text.split_whitespace().map(str::to_owned);
+                let first = words.next();
+                (first.clone(), words.next_back().or(first))
+            };
+            let ((a_first, a_last), (b_first, b_last)) = (words(first), words(second));
+            let versions = a_first == b_first || a_last == b_last;
+            (!versions && spaced(first, second)).then(|| format!("{first}{second}"))
         }
     };
     // The side that goes on in the word itself is the one next to it.
@@ -2065,7 +2124,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_both_line_insertions_at_one_place_theirs_first() {
+    fn keeps_both_line_insertions_at_one_place_in_text_order() {
         let ours = format!("{BASE}- [ ] Check the valve\r\n");
         let theirs = format!("{BASE}- [ ] Call the supplier\r\n");
         assert_eq!(
@@ -2089,7 +2148,7 @@ mod tests {
         let merged = |ours: &str, theirs: &str| clean(base, &with(ours), &with(theirs));
         assert_eq!(
             merged(" alpha bravo", " one two"),
-            with(" one two alpha bravo")
+            with(" alpha bravo one two")
         );
         assert_eq!(merged(" alpha", " alpha bravo"), with(" alpha bravo"));
         assert_eq!(merged(" ", " one"), with(" one"));
@@ -2111,6 +2170,47 @@ mod tests {
     }
 
     #[test]
+    fn two_versions_of_one_phrase_conflict() {
+        let base = "# Plan\n\nBen writes about\n";
+        let with = |words: &str| base.replace("about", &format!("about{words}"));
+        for (ours, theirs) in [
+            (" the cat", " the dog"),
+            (" the big cat", " the dog"),
+            (" a red car", " that blue car"),
+        ] {
+            assert_eq!(merge3(base, &with(ours), &with(theirs)), Merge::Conflict);
+            assert_eq!(merge3(base, &with(theirs), &with(ours)), Merge::Conflict);
+        }
+        // One that only goes on from the other is still kept once.
+        assert_eq!(
+            clean(base, &with(" the"), &with(" the dog")),
+            with(" the dog")
+        );
+    }
+
+    #[test]
+    fn the_sides_can_be_swapped() {
+        let list = "- [ ] One\n";
+        let front = "---\ntags: [a]\n---\n\nHello.\n";
+        for (base, ours, theirs) in [
+            ("Hello.\n", "Hello. Alpha bravo.\n", "Hello. One two.\n"),
+            ("Hello.\n", "Zulu. Hello.\n", "Alpha. Hello.\n"),
+            (list, "- [ ] One\n- [ ] Zulu\n", "- [ ] One\n- [ ] Alpha\n"),
+            (
+                front,
+                "---\ntags: [a, z]\nowner: Ana\n---\n\nHello.\n",
+                "---\ntags: [a, b]\ndue: 2026-12-09\n---\n\nHello.\n",
+            ),
+        ] {
+            assert_eq!(
+                clean(base, ours, theirs),
+                clean(base, theirs, ours),
+                "{base}"
+            );
+        }
+    }
+
+    #[test]
     fn overlapping_edits_conflict() {
         let ours = BASE.replace("pump", "valve");
         let theirs = BASE.replace("pump", "filter");
@@ -2123,7 +2223,12 @@ mod tests {
     #[test]
     fn handles_empty_texts_and_missing_final_newline() {
         assert_eq!(clean("", "a\n", ""), "a\n");
-        assert_eq!(clean("a", "a\nb", "c\na"), "c\na\nb");
+        for (ours, theirs) in [("a\nb", "c\na"), ("c\na", "a\nb")] {
+            assert_eq!(clean("a", ours, theirs), "c\na\nb");
+        }
+        // The break at the end follows the side that changed it.
+        assert_eq!(clean("a\nb", "a\nb\n", "A\nb"), "A\nb\n");
+        assert_eq!(clean("a\r\nb", "a\r\nb\r\nc", "A\r\nb"), "A\r\nb\r\nc");
         assert_eq!(merge3("", "a", "b"), Merge::Conflict);
         let base = "one\ntwo";
         assert_eq!(clean(base, "one!\ntwo", "one\ntwo?"), "one!\ntwo?");
@@ -2412,7 +2517,7 @@ mod tests {
         let removed = FRONT.replace("status: draft\r\n", "");
         assert_eq!(clean(FRONT, &theirs, &removed), theirs);
         assert_eq!(clean(FRONT, &removed, &theirs), theirs);
-        // New keys on both sides are both kept, theirs first.
+        // New keys on both sides are both kept, in the order of the texts.
         let ours = FRONT.replace("---\r\nBody", "owner: Ana\r\n---\r\nBody");
         let theirs = FRONT.replace("---\r\nBody", "due: 2026-12-09\r\n---\r\nBody");
         assert_eq!(
@@ -2445,14 +2550,14 @@ mod tests {
         );
         assert_eq!(
             clean(FRONT, &theirs, &ours),
-            FRONT.replace("[work, pump]", "[pump, valve, review]")
+            FRONT.replace("[work, pump]", "[pump, review, valve]")
         );
         // Block lists keep their indent and line endings.
         let ours = FRONT.replace("  - Pump\r\n", "  - Pump\r\n  - Pumps\r\n");
         let theirs = FRONT.replace("  - Pump\r\n", "  - Pump check\r\n");
         assert_eq!(
             clean(FRONT, &ours, &theirs),
-            FRONT.replace("  - Pump\r\n", "  - Pump check\r\n  - Pumps\r\n")
+            FRONT.replace("  - Pump\r\n", "  - Pumps\r\n  - Pump check\r\n")
         );
         // Other lists are not sets.
         let base = "---\nsteps: [a, b]\n---\n";
@@ -2544,7 +2649,7 @@ mod tests {
         let theirs = base.replace("\"b, c\"]", "\"b, c\", 'e']");
         assert_eq!(
             clean(base, &ours, &theirs),
-            base.replace("\"b, c\"]", "\"b, c\", 'e', \"d\"]")
+            base.replace("\"b, c\"]", "\"b, c\", \"d\", 'e']")
         );
     }
 

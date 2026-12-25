@@ -825,6 +825,8 @@ class NoteController {
   private decided: string | null = null;
   /** The draft in the banner that also waits under `unansweredDraftKey`. */
   private unanswered: NoteDraft | null = null;
+  /** Whether that text is kept outside this page, however it ends. */
+  private unansweredStored = false;
   /** The other version as the conflict banner shows it; the note may have changed since. */
   private asked: string | null = null;
 
@@ -2888,9 +2890,9 @@ class NoteController {
     });
   }
 
-  /** Whether an unsaved draft is held right now (for the `beforeunload` guard). */
+  /** Whether text is held that is not in the note: an open edit, or one waiting for an answer that no store has yet (for the `beforeunload` guard). */
   hasUnsavedDraft(): boolean {
-    return this.draft !== null;
+    return this.draft !== null || (this.unanswered !== null && !this.unansweredStored);
   }
 
   /**
@@ -2903,7 +2905,7 @@ class NoteController {
    * stored for this text).
    */
   hasStoredDraft(): boolean {
-    return this.draftStored;
+    return (this.draft === null || this.draftStored) && (this.unanswered === null || this.unansweredStored);
   }
 
   /**
@@ -2922,6 +2924,9 @@ class NoteController {
       // to be saved, merged or answered; the store has nothing newer.
       if (this.decided === path && (this.unanswered || this.draft || this.dirty())) return;
       this.decided = null;
+      // On a slow device the store is behind the keys: the draft it holds may be one this editor has
+      // saved, changed or deleted since. Merged into the note now, it would bring deleted text back.
+      await this.draftQueue.drain();
       await this.restoreDraft(path);
     });
   }
@@ -2939,14 +2944,43 @@ class NoteController {
     // already saved then; restoring or merging it resurrects old text.
     const tombstone = draft && await host.draftTombstone?.(path).catch(() => null);
     if (draft && !(tombstone && draft.time < tombstone.clearedAt)) return draft;
-    const waiting = await host.getDraft?.(unansweredDraftKey(path)).catch(() => null);
+    const key = unansweredDraftKey(path);
+    const waiting = readCloseDraft(key, this.env.vaultKey) ?? await host.getDraft?.(key).catch(() => null);
     return waiting ? { ...waiting, path } : null;
+  }
+
+  /**
+   * Keeps a draft that waits for an answer in a place of its own: typing and
+   * saving go on, and neither may take it away. The synchronous copy is there
+   * before anything else runs; it goes once the store has the text. False
+   * when neither took it.
+   */
+  private async storeUnanswered(draft: NoteDraft): Promise<boolean> {
+    const { host, vaultKey } = this.env;
+    const waiting = { ...draft, path: unansweredDraftKey(draft.path) };
+    let stored = putCloseDraft(waiting, vaultKey);
+    const landed = () => {
+      if (this.unanswered === draft) this.unansweredStored = stored;
+      if (stored && this.draft === draft) this.draftStored = true;
+    };
+    landed();
+    if (!host.putDraft) return stored;
+    try {
+      await host.putDraft(waiting);
+      stored = true;
+      if (readCloseDraft(waiting.path, vaultKey)?.time === draft.time) clearCloseDraft(waiting.path, vaultKey);
+    } catch {
+      // The synchronous copy stays, if there is one.
+    }
+    landed();
+    return stored;
   }
 
   /** Drops the draft that waited for an answer, unless another one waits there by now. */
   private async forgetUnanswered(draft: NoteDraft): Promise<void> {
     const { host } = this.env;
     const key = unansweredDraftKey(draft.path);
+    if (readCloseDraft(key, this.env.vaultKey)?.text === draft.text) clearCloseDraft(key, this.env.vaultKey);
     const waiting = await host.getDraft?.(key).catch(() => null);
     if (waiting?.text === draft.text) await host.clearDraft?.(key).catch(() => undefined);
   }
@@ -2964,6 +2998,7 @@ class NoteController {
     let current: { revision: string; source: string } | null = this.base?.path === path ? this.base : null;
     let kept = false;
     let merged = false;
+    let waits = false;
     try {
       for (let attempt = 0; draft && current; attempt += 1) {
         const outcome = await decideDraftAsync(draft, current, merge);
@@ -2996,7 +3031,11 @@ class NoteController {
         clearCloseDraft(path, this.env.vaultKey);
         if (this.dirty()) this.writeDraftSoon();
         if (draft) await this.forgetUnanswered(draft);
-      } else if (draft && !await host.getDraft?.(unansweredDraftKey(path))) await host.putDraft?.({ ...draft, path: unansweredDraftKey(path) });
+      } else if (draft) {
+        // Another one may wait there already: that one is asked about the next time.
+        const waiting = await host.getDraft?.(unansweredDraftKey(path));
+        waits = waiting ? waiting.text === draft.text : await this.storeUnanswered(draft);
+      }
       if (this.base?.path !== path) return;
       if (current && current.revision !== this.base.revision) await this.reload({});
       // The reload may have saved what was typed meanwhile: the banner shows what the file holds after it.
@@ -3015,6 +3054,7 @@ class NoteController {
         // The draft came from the store, so leaving the page loses nothing while the banner is up.
         this.draft = draft;
         this.unanswered = draft;
+        this.unansweredStored = waits;
         this.draftStored = true;
         if (current && current.source !== draft.text) this.ask(draft.text, current.source);
         return;
@@ -3190,10 +3230,7 @@ class NoteController {
     this.draftStored = false;
     this.unanswered = draft;
     this.ask(held, latest.source);
-    // In a place of its own: typing and saving go on, and neither may take it away before it is answered.
-    void this.env.host.putDraft?.({ ...draft, path: unansweredDraftKey(base.path) }).then(() => {
-      if (this.draft === draft) this.draftStored = true;
-    }, () => undefined);
+    void this.storeUnanswered(draft);
     return true;
   }
 

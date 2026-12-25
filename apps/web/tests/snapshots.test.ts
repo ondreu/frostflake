@@ -191,3 +191,49 @@ test("the write hook leaves a version alone that its caller has kept, also where
   await hooked.writeIf("Plan.md", v2, "r", true);
   assert.deepEqual(inner.files.get("Plan.md"), v2);
 });
+
+test("an hour of saves leaves few versions, and no deleted text out of them", async () => {
+  const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const filler = "Some words that nobody touches.\n\n".repeat(1500);
+  let second = 0;
+  const fake = fakeStore(encode(filler));
+  const snapshots = new WebSnapshotStore(new MemoryBackend());
+  const store = withSnapshots(fake as never, snapshots, () => ({ at: (second += 1) * 1000, time: "t" }));
+  let written = filler;
+  const save = (next: string) => store.writeIf("Plan.md", encode(next), "r");
+  const deleted: string[] = [];
+  for (let word = 0; word < 720; word += 1) {
+    const before = written;
+    await save(`${before}word${word} teh`);
+    await save(`${before}word${word} the `);
+    if (word % 144 === 100) {
+      deleted.push(`A paragraph about ${word}, thought better of.`);
+      await save(`${before}${deleted.at(-1)}`);
+    } else await save(`${before}word${word} the cat`);
+    await save(`${before}word${word} the cat sat`);
+    written = `${before}word${word} the cat sat. `;
+    await save(written);
+  }
+  const rows = await snapshots.list("Plan.md");
+  assert.ok(rows.length >= 30 && rows.length <= 31 + deleted.length, `${rows.length} versions of ${second} saves`);
+  const kept = await Promise.all(rows.map(async (row) => text(await snapshots.bytes(row))));
+  for (const paragraph of deleted) assert.ok(kept.some((version) => version.includes(paragraph)), `${paragraph} is in no version`);
+  await store.remove("Plan.md");
+  assert.equal(text(await snapshots.bytes((await snapshots.list("Plan.md"))[0])), written, "a delete is always kept");
+});
+
+test("a save as patches is read as what it takes out", async () => {
+  const fake = fakeStore(new TextEncoder().encode("Start. "));
+  const snapshots = new WebSnapshotStore(new MemoryBackend());
+  let at = 1;
+  const store = withSnapshots(fake as never, snapshots, () => ({ at: at++, time: "t" }));
+  const edit = (startByte: number, endByte: number, replacement: string) =>
+    store.edit({ path: "Plan.md", expectedRevision: "r", patches: [{ startByte, endByte, replacement }] });
+  await edit(7, 7, "A sentence that goes again.");
+  fake.files.set("Plan.md", new TextEncoder().encode("Start. A sentence that goes again."));
+  await edit(34, 34, " More.");
+  assert.equal((await snapshots.list("Plan.md")).length, 1, "writing on");
+  await edit(7, 34, "");
+  assert.equal((await snapshots.list("Plan.md")).length, 2, "text taken out");
+});

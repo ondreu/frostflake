@@ -124,6 +124,7 @@ pub fn session(
                 .receive(&ops)
                 .map_err(|error| format!("merge back roster: {error:?}"))?;
             state.device.refresh_cutoffs();
+            state.device.replica.take_answers(&snapshot.replica);
             state
                 .flush()
                 .map_err(|error| format!("merge back save: {error}"))?;

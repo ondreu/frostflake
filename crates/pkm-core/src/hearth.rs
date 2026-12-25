@@ -286,7 +286,9 @@ pub fn conflict_info_for_path(
 /// Merges Hearth layout entries by card ID, then merges object fields recursively.
 /// A one-sided remove wins over an unchanged card; if the other side edited it,
 /// the edited card survives so a concurrent move/edit remains recoverable.
+/// Swapping the two sides changes nothing.
 pub fn merge_layout3(base: &str, ours: &str, theirs: &str) -> Merge {
+    let (theirs, ours) = merge::in_order(ours, theirs);
     let (Ok(base_layout), Ok(ours_layout), Ok(theirs_layout)) = (
         validate_layout(base),
         validate_layout(ours),

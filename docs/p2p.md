@@ -833,6 +833,34 @@ declined, the address could not be reached, or the folder already has a
 device. Full member keys are public identities and may appear in the
 service's session log, but never in pairing status or errors.
 
+### What a device keeps while people type (December 25)
+
+An open note saves every second, and every save is a version. What stays is
+bounded so (`crates/pkm-mesh/src/keep.rs`):
+
+- **Bytes of the note.** Kept for the heads and what merging them reads, for the
+  newest version of each author in their history (a later merge can only start
+  from one of these or from a version the other device keeps by the same rule),
+  the same for the bases of those bases down to eight levels, and for the thinned
+  history. Everything else keeps its entry and gives up its bytes at the next
+  clean-up, which runs when the log passes 32 MiB or twice its size after the
+  last one.
+- **The history the user sees.** The last 16 steps, then four each time the
+  history doubles. What is listed can always be read.
+- **Missing bytes.** A device asks each peer for what it dropped or never got.
+  Until they come, the file on disk stays as it is and edits there go on from what
+  it held. Only when every member was asked and none has them does the note
+  pend as a conflict. A dropped base cannot be fetched when nobody kept it,
+  which is why the rule above keeps it on one side.
+- **Not bounded: the entries.** Path, parents, digest and signature, about 300
+  bytes per save, stay for good. Each log is a hash chain, and a peer checks it
+  from the first entry; taking entries out needs a signed floor that all members
+  agree on, or live text that travels outside the log. Both change the protocol
+  and are not decided.
+
+`crates/pkm-mesh-native/tests/live_hour.rs` types a simulated hour on two devices
+in a 50 KB note and holds these bounds.
+
 ### Convergence after aborted sessions (December 11, bug B1)
 
 A session's history phase originally moved each direction's missing entries

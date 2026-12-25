@@ -542,3 +542,124 @@ fn two_synced_edits_list_as_two_mesh_versions() {
     let first = replica.read_note_version("Plan.md", &listed[1].revision);
     assert_eq!(first.as_deref(), Some(b"first\n".as_slice()));
 }
+
+fn lines(count: usize) -> Vec<String> {
+    (0..count)
+        .map(|n| format!("Line {n} as it was.\n"))
+        .collect()
+}
+
+/// Both devices drop the bytes of everything old while they are together,
+/// then write without each other, clean up again, and meet: what the merge
+/// reads is still there on one of them.
+#[test]
+fn offline_edits_merge_after_both_devices_dropped_old_versions() {
+    let mut nodes = nodes(&[false, false]);
+    let mut text = lines(9);
+    nodes[0].folder.put("Plan.md", &text.concat());
+    settle(&mut nodes);
+    for n in 0..60 {
+        text[4] = format!("Written together {n}.\n");
+        nodes[n % 2].folder.put("Plan.md", &text.concat());
+        nodes[n % 2].reconcile();
+        meet(&mut nodes, 0, 1);
+        nodes[1 - n % 2].reconcile();
+    }
+    for node in &mut nodes {
+        node.device.compact(0).unwrap();
+    }
+    for (index, line) in [(0, 1), (1, 7)] {
+        let mut mine = text.clone();
+        for n in 0..60 {
+            mine[line] = format!("Offline on {index}, {n}.\n");
+            nodes[index].folder.put("Plan.md", &mine.concat());
+            nodes[index].reconcile();
+        }
+        nodes[index].device.compact(0).unwrap();
+    }
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    text[1] = "Offline on 0, 59.\n".into();
+    text[7] = "Offline on 1, 59.\n".into();
+    assert_eq!(nodes[0].folder.text("Plan.md"), Some(text.concat()));
+    assert!(nodes[0].device.replica.pending_conflicts().is_empty());
+}
+
+/// A session that ends between the versions and the bytes a merge needs: the
+/// note on disk stays as it is, also what is written there meanwhile, and the
+/// next session merges all of it.
+#[test]
+fn a_note_whose_merge_lacks_bytes_stays_as_it_is_until_they_come() {
+    let mut nodes = nodes(&[false, false, false]);
+    let mut text = lines(9);
+    nodes[0].folder.put("Plan.md", &text.concat());
+    settle(&mut nodes);
+    text[4] = "The version the third device leaves with.\n".into();
+    nodes[0].folder.put("Plan.md", &text.concat());
+    settle(&mut nodes);
+    let mut offline = text.clone();
+    offline[7] = "Written offline.\n".into();
+    nodes[2].folder.put("Plan.md", &offline.concat());
+    nodes[2].reconcile();
+    for n in 0..100 {
+        text[1] = format!("Meanwhile {n}.\n");
+        nodes[0].folder.put("Plan.md", &text.concat());
+        nodes[0].reconcile();
+    }
+    meet(&mut nodes, 0, 1);
+    nodes[1].reconcile();
+    for node in &mut nodes[..2] {
+        node.device.compact(0).unwrap();
+    }
+
+    let (left, right) = nodes.split_at_mut(2);
+    pkm_mesh::meet(
+        &mut left[1].device.replica,
+        &mut right[0].device.replica,
+        None,
+    )
+    .unwrap();
+    assert!(nodes[1].device.replica.is_waiting("Plan.md"));
+    nodes[1].reconcile();
+    assert_eq!(nodes[1].folder.text("Plan.md"), Some(text.concat()));
+    text[8] = "Written while waiting.\n".into();
+    nodes[1].folder.put("Plan.md", &text.concat());
+    nodes[1].reconcile();
+    assert_eq!(nodes[1].folder.text("Plan.md"), Some(text.concat()));
+
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    text[7] = "Written offline.\n".into();
+    assert_eq!(nodes[1].folder.text("Plan.md"), Some(text.concat()));
+    assert!(nodes[1].device.replica.pending_conflicts().is_empty());
+}
+
+/// Versions given up are not listed, and are gone when asked for, not empty.
+#[test]
+fn listed_versions_can_be_read_and_dropped_ones_are_not_empty() {
+    let mut nodes = nodes(&[false, false]);
+    let mut revisions = Vec::new();
+    for n in 0..200 {
+        nodes[0].folder.put("Plan.md", &format!("Version {n}.\n"));
+        nodes[0].reconcile();
+        let newest = nodes[0].device.replica.note_versions("Plan.md").remove(0);
+        revisions.push((newest.revision, format!("Version {n}.\n")));
+    }
+    nodes[0].device.compact(0).unwrap();
+    let replica = &nodes[0].device.replica;
+    let listed = replica.note_versions("Plan.md");
+    assert!((16..=40).contains(&listed.len()), "{} listed", listed.len());
+    for (revision, text) in &revisions {
+        let is_listed = listed.iter().any(|version| version.revision == *revision);
+        match replica.read_note_version("Plan.md", revision) {
+            Some(bytes) => assert_eq!(bytes, text.as_bytes()),
+            None => assert!(!is_listed, "{text} is listed and gone"),
+        }
+    }
+    assert!(
+        revisions
+            .iter()
+            .any(|(revision, _)| replica.read_note_version("Plan.md", revision).is_none()),
+        "nothing was given up"
+    );
+}

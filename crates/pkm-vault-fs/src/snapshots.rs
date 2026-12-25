@@ -27,6 +27,14 @@ use pkm_core::versions::NoteVersion;
 
 const DAY_MS: i64 = 86_400_000;
 
+/// While a file is written on, its versions are at least this far apart: the
+/// app saves every second, and the ones between are the same text with a few
+/// words fewer.
+const SESSION_MS: i64 = 120_000;
+
+/// A shorter piece taken out of a file is a correction, not a loss.
+const SHORT_REMOVAL: usize = 16;
+
 /// Retention of this private cache: all records for `recent_days`, then the
 /// first record of each UTC day for `daily_days`, then a byte cap. A deleted
 /// file's last copy is kept for `deleted_days` regardless of the cap.
@@ -166,6 +174,45 @@ impl SnapshotStore {
         };
         self.append(path, &snapshot)?;
         Ok(Some(snapshot))
+    }
+
+    /// Records the bytes a save is about to replace with `next`, unless the
+    /// newest record stands in for them: another save of the last
+    /// [`SESSION_MS`] that holds every longer piece of text `next` takes out.
+    /// So one hour of writing leaves some thirty versions, and one more for
+    /// each longer piece that was written and deleted again in between.
+    pub fn record_save(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        next: &[u8],
+        kind: &str,
+        at: i64,
+        time: &str,
+    ) -> io::Result<Option<Snapshot>> {
+        validate_path(path)?;
+        // A file with a NUL is no text, and nobody types in it.
+        if matches!(kind, "edit" | "sync")
+            && !bytes.contains(&0)
+            && let Some(last) = self.list(path)?.first()
+            && matches!(last.kind.as_str(), "edit" | "sync")
+            && !last.deleted
+            && (0..SESSION_MS).contains(&(at - last.at))
+        {
+            let gone: Vec<&[u8]> = pkm_core::versions::removed_runs(bytes, next)
+                .into_iter()
+                .filter(|run| run.len() >= SHORT_REMOVAL)
+                .collect();
+            let holds = |run: &&[u8], kept: &[u8]| kept.windows(run.len()).any(|part| part == *run);
+            if gone.is_empty()
+                || self
+                    .bytes(last)
+                    .is_ok_and(|kept| gone.iter().all(|run| holds(run, &kept)))
+            {
+                return Ok(None);
+            }
+        }
+        self.record(path, bytes, kind, at, time, false)
     }
 
     fn write_blob(&self, hash: &str, bytes: &[u8]) -> io::Result<()> {
@@ -600,6 +647,23 @@ impl Vault {
 
     fn snapshot_store(&self) -> Option<&Arc<SnapshotStore>> {
         self.snapshots.as_ref()
+    }
+
+    /// Records the bytes a save replaces with `next`, as
+    /// [`SnapshotStore::record_save`] says. Like
+    /// [`Self::snapshot_before_write`], never a write gate.
+    pub(crate) fn snapshot_before_save(&self, path: &str, bytes: &[u8], next: &[u8], kind: &str) {
+        if let Some(store) = self.snapshot_store() {
+            let now = jiff::Timestamp::now();
+            let _ = store.record_save(
+                path,
+                bytes,
+                next,
+                kind,
+                now.as_millisecond(),
+                &now.to_string(),
+            );
+        }
     }
 
     /// Records exact bytes before a core write, or a tombstone for a

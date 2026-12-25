@@ -58,6 +58,14 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.ed25519-dalek]
 opt-level = 3
+# Every sync round merges and parses whole notes: an hour of typing in a long
+# note (pkm-mesh-native's live_hour test) takes a minute instead of ten.
+[profile.dev.package.pkm-syntax]
+opt-level = 2
+[profile.dev.package.pkm-core]
+opt-level = 2
+[profile.dev.package.similar]
+opt-level = 2
 # The AEAD's generic code is instantiated in the crate that calls it.
 [profile.dev.package.pkm-sync]
 opt-level = 1

@@ -920,3 +920,71 @@ fn writing_on_one_device_only_never_conflicts() {
         assert!(b.pending_conflicts().is_empty());
     }
 }
+
+/// Two devices whose changes crossed before, and a third one: the record names
+/// the word the merge refused and nothing the crossing left behind, and the
+/// third device's line is in the note whichever side is chosen.
+#[test]
+fn a_conflict_between_three_heads_names_only_what_did_not_merge() {
+    let note = |first: &str, second: &str, third: &str, fourth: &str| {
+        format!("{first}\n\nBetween.\n\n{second}\n\nBetween.\n\n{third}\n\nBetween.\n\n{fourth}\n")
+    };
+    // The heads' order is by id, and an id depends on random device names, so
+    // every order comes up over the rounds.
+    for round in 0..40 {
+        let name = |device: &str| Replica::new(&format!("{device}{round}"));
+        let (mut a, mut b, mut c) = (name("a"), name("b"), name("c"));
+        write(&mut a, "Plan.md", &note("One", "Two", "Three", "Four"));
+        meet(&mut a, &mut b, None).unwrap();
+        write(&mut a, "Plan.md", &note("One of a", "Two", "Three", "Four"));
+        write(&mut b, "Plan.md", &note("One", "Two of b", "Three", "Four"));
+        meet(&mut a, &mut b, None).unwrap();
+        meet(&mut a, &mut c, None).unwrap();
+        // Each goes on from the merge of both, at once.
+        write(
+            &mut a,
+            "Plan.md",
+            &note("One of a", "Two of b", "Red", "Four"),
+        );
+        write(
+            &mut b,
+            "Plan.md",
+            &note("One of a", "Two of b", "Blue", "Four"),
+        );
+        write(
+            &mut c,
+            "Plan.md",
+            &note("One of a", "Two of b", "Three", "Four of c"),
+        );
+        for _ in 0..2 {
+            meet(&mut a, &mut b, None).unwrap();
+            meet(&mut b, &mut c, None).unwrap();
+        }
+        meet(&mut a, &mut b, None).unwrap();
+        let record = a.pending_conflict("Plan.md").expect("Red or Blue");
+        for device in [&b, &c] {
+            assert_eq!(device.pending_conflict("Plan.md").as_ref(), Some(&record));
+        }
+        assert_eq!(
+            record.base,
+            Some(note("One of a", "Two of b", "Three", "Four"))
+        );
+        assert_eq!(record.ranges.len(), 1, "{record:?}");
+        let (ours, theirs) = (record.ranges[0].ours, record.ranges[0].theirs);
+        let mut words = [
+            record.shown[ours.0..ours.1].trim(),
+            record.other[theirs.0..theirs.1].trim(),
+        ];
+        words.sort_unstable();
+        assert_eq!(words, ["Blue", "Red"]);
+        assert_eq!(a.view()["Plan.md"], record.shown.as_bytes());
+        let choice = [
+            pkm_core::merge::ConflictChoice::KeepShown,
+            pkm_core::merge::ConflictChoice::KeepOther,
+        ][round % 2];
+        assert!(a.resolve_pending("Plan.md", choice));
+        assert!(a.pending_conflicts().is_empty());
+        let settled = String::from_utf8(a.view()["Plan.md"].clone()).unwrap();
+        assert!(settled.contains("Four of c"), "{settled}");
+    }
+}

@@ -2836,14 +2836,34 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// is the version's plaintext hash (the one `read_note` reports);
     /// `time` is the writing device's display clock, never ordering.
     /// A path this device never synced has no history.
+    ///
+    /// While someone writes there is a version every second. Of those a
+    /// device wrote within [`SESSION_MS`] only the last is listed, and any
+    /// that a rename or a clearly shorter version replaced; the server keeps the others, and
+    /// [`Self::read_note_version`] still reads them.
     pub async fn list_note_versions(
         &self,
         path: &str,
     ) -> Result<Vec<pkm_core::versions::NoteVersion>, SyncError> {
         let sequenced = self.file_history(path).await?;
-        let mut out = Vec::with_capacity(sequenced.len());
+        let state = self.store.load().await?.unwrap_or_default();
+        let in_question: BTreeSet<&str> = state
+            .conflicts
+            .values()
+            .flat_map(|record| {
+                let sides = [&record.other_revision, &record.shown_revision];
+                sides.into_iter().chain(record.base_revision.as_ref())
+            })
+            .map(String::as_str)
+            .collect();
+        let mut out = Vec::new();
+        let mut thinned = Thinned::default();
         for item in sequenced.iter().rev() {
             let metadata = open_metadata(self.keys, self.vault, &item.version)?;
+            let asked = in_question.contains(metadata.revision.as_str());
+            if !thinned.lists(&metadata) && !asked {
+                continue;
+            }
             out.push(pkm_core::versions::NoteVersion {
                 revision: metadata.revision,
                 time: display_time(metadata.display_time_ms),
@@ -3181,6 +3201,43 @@ impl Change {
                 Some(*file)
             }
         }
+    }
+}
+
+/// Versions of one device closer together than this are one writing session.
+const SESSION_MS: u64 = 120_000;
+
+/// A version longer than the one after it by less than this lost no more than
+/// a correction.
+const SHORT_REMOVAL: u64 = 16;
+
+/// Which versions of a note a listing shows, asked newest first.
+#[derive(Default)]
+struct Thinned {
+    /// Per device, when the last one shown was written.
+    shown: BTreeMap<String, u64>,
+    /// The path and the size of the version after the one asked about.
+    newer: Option<(String, u64)>,
+}
+
+impl Thinned {
+    fn lists(&mut self, version: &Metadata) -> bool {
+        let (time, size) = (version.display_time_ms, version.size);
+        // Without a clock nothing says which ones belong together.
+        let same_session = time > 0
+            && self
+                .shown
+                .get(&version.device)
+                .is_some_and(|newer| newer.abs_diff(time) < SESSION_MS);
+        let replaced = self
+            .newer
+            .replace((version.path.clone(), size))
+            .is_some_and(|(path, newer)| path != version.path || size >= newer + SHORT_REMOVAL);
+        if same_session && !replaced {
+            return false;
+        }
+        self.shown.insert(version.device.clone(), time);
+        true
     }
 }
 
@@ -3803,7 +3860,7 @@ mod tests {
         let mut parent = None;
         for (seq, bytes, time) in [
             (1u64, &first, 1_700_000_000_000u64),
-            (2, &second, 1_700_000_060_000),
+            (2, &second, 1_700_000_300_000),
         ] {
             let version_id = VersionId::random().unwrap();
             let sealed =
@@ -3887,6 +3944,31 @@ mod tests {
         assert_eq!(bytes, first);
         // A path this device has never synced has no history to read.
         assert!(futures_executor::block_on(engine.list_note_versions("Other.md")).is_err());
+    }
+
+    #[test]
+    fn an_hour_of_saves_lists_few_versions_and_the_ones_that_lost_text() {
+        let mut thinned = super::Thinned::default();
+        // Newest first: a save a second on each of two devices, one of them
+        // with its clock wrong, and once a paragraph is taken out.
+        let mut shown = Vec::new();
+        for second in (0..3600u64).rev() {
+            for (device, skew) in [("Phone", 600_000), ("Laptop", 0)] {
+                let size = 50_000 + second + if second < 1800 { 500 } else { 0 };
+                if thinned.lists(&Metadata {
+                    path: "Plan.md".into(),
+                    revision: String::new(),
+                    size,
+                    device: device.into(),
+                    display_time_ms: 1_700_000_000_000 + second * 1000 + skew,
+                }) {
+                    shown.push((device, second));
+                }
+            }
+        }
+        assert!(shown.len() <= 2 * 31 + 1, "{} listed", shown.len());
+        assert_eq!(shown[0], ("Phone", 3599), "the newest is always there");
+        assert!(shown.contains(&("Laptop", 1799)), "the text before the cut");
     }
 
     // CMR-04 follow-up. A server restored from an older backup is a typed

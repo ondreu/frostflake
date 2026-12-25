@@ -209,8 +209,15 @@ async function replace(window, text, replacement) {
   await window.type(field, replacement);
   await window.run("document.querySelector('.editor textarea.source-input').blur(); return true");
   try {
+    // The file is the save. The status alone cannot tell: it says "Saved."
+    // from the save before, and a second one changes nothing on the page.
+    const file = join(desktop, DAILY);
+    for (let attempt = 0; attempt < 100 && !(await readFile(file, "utf8")).includes(replacement); attempt += 1) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.ok((await readFile(file, "utf8")).includes(replacement), `${replacement} is not in the file`);
     await window.until(`return document.querySelector('.editor textarea.source-input')?.dataset.state === 'clean'
-      && (window.__pkmStatusSeen ?? []).includes('Saved.')`);
+      && document.querySelector('p.status')?.textContent === 'Saved.'`);
   } catch (error) {
     // The save never reported: record the editor state that explains why.
     const state = await window.run(`return JSON.stringify({

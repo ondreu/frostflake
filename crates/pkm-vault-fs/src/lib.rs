@@ -1127,12 +1127,16 @@ impl Vault {
         // including the recovery and audited paths below. Identical bytes
         // dedupe, so a second hook elsewhere cannot add a duplicate row.
         if let Ok(current) = self.read_note(path) {
-            self.snapshot_before_write(
-                path.to_str().ok_or(VaultError::InvalidNotePath)?,
-                current.source().as_bytes(),
-                "edit",
-                false,
-            );
+            let name = path.to_str().ok_or(VaultError::InvalidNotePath)?;
+            let bytes = current.source().as_bytes();
+            // A write with a reason is an agent's or a command's, not the
+            // next second of someone's typing: what it replaces is a version.
+            match current.apply_edit(expected_revision, range.clone(), replacement) {
+                Ok(next) if reason.is_none() || reason == crate::sync_replica::REASON => {
+                    self.snapshot_before_save(name, bytes, next.source().as_bytes(), "edit");
+                }
+                _ => self.snapshot_before_write(name, bytes, "edit", false),
+            }
         }
         let _guard = SAVE_LOCK
             .lock()

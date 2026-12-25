@@ -154,11 +154,12 @@ fn three_core_edits_restore_the_first_version_byte_for_byte() {
     for next in [V2, b"third bytes\n" as &[u8], b"fourth bytes\n" as &[u8]] {
         let current = vault.read_note("Plan.md").unwrap();
         vault
-            .edit_note(
+            .edit_note_with_reason(
                 "Plan.md",
                 current.revision(),
                 0..current.source().len(),
                 std::str::from_utf8(next).unwrap(),
+                Some("a write of its own, not a second of typing"),
             )
             .unwrap();
     }
@@ -287,4 +288,122 @@ fn versions_of_one_millisecond_keep_their_order_and_pruning_keeps_the_last() {
     let left = store.list("a.md").unwrap();
     assert_eq!(left.len(), 1);
     assert!(left[0].deleted, "the last copy of a deleted file stays");
+}
+
+/// Every save of an hour of writing in a 50 KB note, one a second. A save that
+/// only goes on writing is no version of its own; text that goes away is.
+#[test]
+fn an_hour_of_writing_leaves_few_versions_and_no_deleted_text_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SnapshotStore::open(dir.path().join("state")).unwrap();
+    let filler = "Some words that nobody touches.\n\n".repeat(1500);
+    let mut text = format!("{filler}Here: ");
+    let mut second = 0;
+    let mut save = |text: &mut String, next: String| {
+        second += 1;
+        let at = second * 1000;
+        store
+            .record_save("Long.md", text.as_bytes(), next.as_bytes(), "edit", at, "t")
+            .unwrap();
+        *text = next;
+    };
+    let mut deleted = Vec::new();
+    for word in 0..3600 / 5 {
+        // Four seconds of writing, with a slip corrected.
+        let before = text.clone();
+        save(&mut text, format!("{before}word{word:04} teh"));
+        save(&mut text, format!("{before}word{word:04} the "));
+        save(&mut text, format!("{before}word{word:04} the cat "));
+        if word % 144 == 100 {
+            // A paragraph written since the last version, deleted at once.
+            let paragraph = format!("A paragraph about {word}, thought better of.");
+            save(&mut text, format!("{before}{paragraph}"));
+            save(&mut text, format!("{before}word{word:04} the cat sat. "));
+            deleted.push(paragraph);
+        } else {
+            save(&mut text, format!("{before}word{word:04} the cat sat"));
+            save(&mut text, format!("{before}word{word:04} the cat sat. "));
+        }
+    }
+    let rows = store.list("Long.md").unwrap();
+    println!("{} versions of {second} saves", rows.len());
+    assert!(
+        rows.len() <= 30 + deleted.len() + 1,
+        "{} versions",
+        rows.len()
+    );
+    assert!(rows.len() >= 30, "at least one for every two minutes");
+    let kept: Vec<String> = rows
+        .iter()
+        .map(|row| String::from_utf8(store.bytes(row).unwrap()).unwrap())
+        .collect();
+    for paragraph in deleted {
+        assert!(
+            kept.iter().any(|text| text.contains(&paragraph)),
+            "{paragraph} is in no version"
+        );
+    }
+    // A picture is no writing: each one that is replaced is kept.
+    for n in 0..3u8 {
+        let row = store.record_save("a.png", &[0, n], &[0, n + 1], "edit", 5 + i64::from(n), "t");
+        assert!(row.unwrap().is_some());
+    }
+    // A delete and a change made outside are always versions.
+    for (kind, deleted) in [("external", false), ("delete", true)] {
+        let bytes = format!("{text}{kind}");
+        let row = store.record(
+            "Long.md",
+            bytes.as_bytes(),
+            kind,
+            second * 1000 + 1,
+            "t",
+            deleted,
+        );
+        assert!(row.unwrap().is_some());
+    }
+}
+
+#[test]
+fn a_vault_keeps_what_a_save_deletes_but_not_every_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("Note.md"), "Start.\n").unwrap();
+    let mut vault = Vault::open(&root).unwrap();
+    vault
+        .set_snapshot_root(dir.path().join("private/snapshots"))
+        .unwrap();
+    let edit = |next: &str, reason: Option<&str>| {
+        let now = vault.read_note("Note.md").unwrap();
+        vault
+            .edit_note_with_reason(
+                "Note.md",
+                now.revision(),
+                0..now.source().len(),
+                next,
+                reason,
+            )
+            .unwrap();
+    };
+    for words in 1..=20 {
+        edit(
+            &format!("Start.{}\n", " A few more words.".repeat(words)),
+            None,
+        );
+    }
+    let texts = || -> Vec<String> {
+        vault
+            .note_snapshots("Note.md")
+            .iter()
+            .map(|row| String::from_utf8(vault.read_note_snapshot(row).unwrap()).unwrap())
+            .collect()
+    };
+    assert_eq!(texts(), ["Start.\n"], "twenty saves within a moment");
+    let long = fs::read_to_string(root.join("Note.md")).unwrap();
+    edit("Start.\n", None);
+    assert_eq!(texts(), [long.as_str(), "Start.\n"], "deleted text is kept");
+    edit("Start. And on.\n", None);
+    // An agent's change is not the user's typing: what it found is a version.
+    edit("Start. And on. Agent.\n", Some("asked to"));
+    assert_eq!(texts()[0], "Start. And on.\n");
 }

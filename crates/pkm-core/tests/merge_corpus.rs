@@ -352,21 +352,10 @@ fn corpus_outcomes_match_expectations_and_counts() {
             let info = conflict_info(case.base, case.ours, case.theirs).unwrap();
             assert!(!info.ranges.is_empty(), "{}: missing overlap", case.name);
         } else {
-            // Swapping the sides of a clean merge changes nothing -- except
-            // the long-standing both-insertions order (theirs first), which
-            // is deterministic, not symmetric. Determinism is pinned below.
+            // Swapping the sides changes nothing: every device merges the
+            // same pair from its own side.
             let swapped = merge3(case.base, case.theirs, case.ours);
-            let both_insert = matches!(swapped, Merge::Clean(_));
-            if case.name == "both-append-tasks"
-                || case.name == "both-insert-paragraphs"
-                || case.name == "frontmatter-tags-both-add"
-                || case.name == "frontmatter-tags-add-and-remove"
-                || case.name == "frontmatter-new-keys-both"
-            {
-                assert!(both_insert, "{}: swap must stay clean", case.name);
-            } else {
-                assert_eq!(swapped, outcome, "{}: not symmetric", case.name);
-            }
+            assert_eq!(swapped, outcome, "{}: not symmetric", case.name);
             assert_eq!(
                 merge3(case.base, case.ours, case.theirs),
                 outcome,
