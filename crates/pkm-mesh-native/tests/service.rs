@@ -395,3 +395,42 @@ fn a_running_service_removes_a_device_by_its_fingerprint() {
     assert!(gone(&MeshState::open(state_a.path()).unwrap().devices()));
     b.stop();
 }
+
+#[test]
+fn the_answer_to_a_conflict_is_what_the_file_holds_now() {
+    // A canvas never merges, so a second version beside the answer would
+    // bring the conflict back.
+    let (state_a, state_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (folder_a, folder_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (vault_a, vault_b) = (
+        Vault::open(folder_a.path()).unwrap(),
+        Vault::open(folder_b.path()).unwrap(),
+    );
+    let root = RecoveryKit::generate().root_key("pass");
+    let mut a = MeshState::create_first(state_a.path(), &root, "NAS").unwrap();
+    let mut b =
+        MeshState::create_joining(state_b.path(), a.device.roster.create_op().clone()).unwrap();
+    a.device.approve(b.device.member_key(), "Laptop").unwrap();
+    fs::write(folder_a.path().join("Map.canvas"), "{\"nodes\":[1]}").unwrap();
+    fs::write(folder_b.path().join("Map.canvas"), "{\"nodes\":[2]}").unwrap();
+    a.reconcile(&vault_a).unwrap();
+    b.reconcile(&vault_b).unwrap();
+    connect(&mut a.device, &mut b.device, None).unwrap();
+    a.reconcile(&vault_a).unwrap();
+    a.flush().unwrap();
+
+    let a = MeshService::start(a, vault_a, settings(Vec::new()), Box::new(|_| {})).unwrap();
+    let pending = a.pending_conflicts();
+    assert_eq!(pending.len(), 1);
+    let other = pending[0].other.clone();
+    fs::write(folder_a.path().join("Map.canvas"), &other).unwrap();
+    let keep = pkm_core::merge::ConflictChoice::KeepShown;
+    assert_eq!(a.resolve_pending("Map.canvas", keep), Ok(true));
+    a.run(Some(1));
+    assert!(a.pending_conflicts().is_empty());
+    assert_eq!(
+        fs::read_to_string(folder_a.path().join("Map.canvas")).unwrap(),
+        other
+    );
+    assert_eq!(a.resolve_pending("Map.canvas", keep), Ok(false));
+}
