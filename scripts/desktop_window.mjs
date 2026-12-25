@@ -330,6 +330,12 @@ try {
   await window.until("return [...document.querySelectorAll('nav[aria-label=Files] button')].some((button) => button.title === arguments[0])", SOURCES);
   await window.run(`const row = [...document.querySelectorAll('nav[aria-label=Files] button')].find((button) => button.title === arguments[0]);
     row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));`, SOURCES);
+  // Ctrl+click selects and opens nothing; Ctrl+Enter opens the note beside.
+  await window.until("return [...document.querySelectorAll('nav[aria-label=Files] button[data-picked]')].some((button) => button.title === arguments[0])", SOURCES);
+  assert.equal(await window.run("return !!document.querySelector('.beside-editor')"), false);
+  await window.run(`const row = [...document.querySelectorAll('nav[aria-label=Files] button')].find((button) => button.title === arguments[0]);
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    row.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter', ctrlKey: true }));`, SOURCES);
   await window.until("return document.querySelector('.beside-editor h3')?.title === arguments[0] && !!document.querySelector('.beside-editor .preview')", SOURCES);
   assert.equal(await window.run("return document.querySelector('.doc .note-header')?.dataset.path"), DAILY);
   await window.click(await window.css(".beside-head button[aria-label='Close second editor']"));

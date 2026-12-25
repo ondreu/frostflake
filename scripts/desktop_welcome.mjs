@@ -174,16 +174,18 @@ try {
       "Templates/Note.md", "Templates/Person.md", "Templates/Project.md",
       "Templates/Meeting.md", "Templates/Book.md", "Templates/Idea.md",
       "Templates/Task.md", "Templates/Daily.md", "Templates/Inbox item.md", "Templates/File.md",
+      "Templates/Recipe.md", "Templates/Place.md", "Templates/Bookmark.md",
       "Views/Notes.base", "Views/People.base", "Views/Projects.base", "Views/Meetings.base",
       "Views/Books.base", "Views/Ideas.base", "Views/Tasks.base",
       "Views/Inbox.base", "Views/Daily.base", "Views/Files.base",
+      "Views/Recipes.base", "Views/Places.base", "Views/Bookmarks.base",
     ];
     assert.deepEqual(
       Object.keys(seeded).sort(),
       expectedPaths.sort(),
     );
     assert.ok(!seeded[".frostflake/types.json"], "definitions live in templates now");
-    for (const name of ["Note", "Person", "Project", "Meeting", "Book", "Idea", "Task"]) {
+    for (const name of ["Note", "Person", "Project", "Meeting", "Book", "Idea", "Task", "Recipe", "Place", "Bookmark"]) {
       const template = Buffer.from(seeded[`Templates/${name}.md`], "hex").toString("utf8");
       assert.ok(template.includes("frostflake:"), `${name} definition seeded`);
     }
