@@ -76,6 +76,8 @@ export interface ImportHost {
   run(source: string, destination: string, onProgress?: (done: number, total: number) => void): Promise<RunResult>;
   /** Opens the new destination after the run. */
   open?(destination: string): Promise<void>;
+  /** Starts the page over in the notebook `open` opened, where `open` does not do that itself. */
+  startOver?(): void;
 }
 
 /** A destination must be a new folder, never an existing one or a traversal. */

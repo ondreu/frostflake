@@ -208,7 +208,8 @@ try {
     await second.getByRole("button", { name: "Import", exact: true }).click();
     await second.locator("[data-import-run]").waitFor();
     await second.goto(`${url}?welcome=1`);
-    await second.getByRole("button", { name: `Delete ${destination}` }).click();
+    await second.getByRole("button", { name: `More for ${destination}` }).click();
+    await second.getByRole("menuitem", { name: "Delete…" }).click();
     const confirm = second.getByRole("group", { name: `Delete ${destination}` });
     await confirm.getByRole("button", { name: "Delete" }).click();
     await confirm.waitFor({ state: "detached" });

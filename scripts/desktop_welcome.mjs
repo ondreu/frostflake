@@ -139,12 +139,12 @@ try {
   let window = await launch(places);
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
   assert.equal(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.getAttribute('aria-label')"),
-    "New notebook", "New notebook is the primary way in");
+    "New notebook with objects", "a notebook of objects is the primary way in");
   assert.match(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.textContent"),
-    /Start fresh, with objects or your own folders\./, "the primary choice says what a notebook is");
+    /People, projects, books, each with its own list\./, "the primary choice says what a notebook is");
   assert.equal(await window.run("return !!document.querySelector('button.welcome-choice[aria-label=\"Open a folder\"]')"), true,
     "Open a folder is the secondary way in");
-  await window.click(await window.css('button.welcome-choice[aria-label="New notebook"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label^="New notebook"]'));
   const name = await window.css("form.welcome-card input:not([type])");
   await window.clear(name);
   await window.type(name, "Field notes");
@@ -207,7 +207,7 @@ try {
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome-vaults')?.textContent.includes('Field notes')");
   await snap(window, "desktop-welcome");
-  await window.click(await window.css('button.welcome-choice[aria-label="New notebook"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label^="New notebook"]'));
   const again = await window.css("form.welcome-card input:not([type])");
   await window.clear(again);
   await window.type(again, "Obsidian vault");
@@ -219,7 +219,7 @@ try {
   await window.click(await window.button("Back"));
 
   // 3. The created vault reopens from Recent vaults.
-  await window.click(await window.find("xpath", "//button[contains(@class,'welcome-vault')][.//small[text()=$1]]".replace("$1", `'${target}'`)));
+  await window.click(await window.find("xpath", "//li[.//small[text()=$1]]//button[contains(@class,'welcome-vault')]".replace("$1", `'${target}'`)));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Field notes'");
 
   // 4. A folder from another app opens read-only and stays as it was.
@@ -403,8 +403,7 @@ try {
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  // Import moved to the secondary Welcome tools under the short copy.
-  await window.click(await window.button("Import notes…"));
+  await window.click(await window.css('button.welcome-choice[aria-label="Import notes…"]'));
   await window.until("return document.querySelector('[data-import-wizard]') !== null");
   await window.run(`const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     const inputs = document.querySelectorAll('[data-import-wizard] input');
@@ -459,8 +458,9 @@ try {
   assert.ok(rebuilt.length === 1 && rebuilt[0] !== kept[0], `a new index in place of the old: ${rebuilt}`);
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
-  await window.click(await window.css("button[aria-label='Remove Obsidian vault from this list']"));
-  await window.until("return document.querySelector('.welcome') !== null && document.querySelector('button[aria-label=\"Remove Obsidian vault from this list\"]') === null");
+  await window.click(await window.css("button[aria-label='More for Obsidian vault']"));
+  await window.click(await window.css("[role=menuitem][aria-label='Remove from this list']"));
+  await window.until("return document.querySelector('.welcome') !== null && document.querySelector('button[aria-label=\"More for Obsidian vault\"]') === null");
   assert.equal((await readdir(indexes)).includes(vaultId), false, "removing the vault deletes its index");
   assert.deepEqual(await files(obsidian), beforeRebuild, "and none of its files");
   assert.ok((await window.invoke("open_vault", { folder: obsidian })).ok, "it opens again");

@@ -16,7 +16,7 @@ the app.
 The vault reads `.frostflake/notebook.json` with `{"version":1,"kind":"objects"}`
 to identify an object notebook. Without the marker it opens as a folder
 notebook. A new object notebook holds the marker, the definitions, their views
-and the home cards, and no note. The Guide notebook on the welcome screen adds
+and the home cards, and no note. Snowbox, the sample notebook on the welcome screen, adds
 pages that show how the app works, with made-up objects and a few files of
 every kind (`crates/pkm-objects/src/guide/`). The type's plural names its object folder and the base
 at `Views/<Plural>.base`. Tables, drawings and canvases go in `Tables/`,

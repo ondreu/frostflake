@@ -82,7 +82,7 @@ A schema change, a type change, a conversion or an append touches several files.
 ## What this replaces and what stays
 
 - Removed: presets and sliders (`pkm-profile` presets, Welcome customize block, Settings organization), the "Include starter notes" choice only if the user asks (**A:** keep it).
-- December 23, user: a new notebook holds no example files, and the "Include starter notes" choice is gone. The welcome screen offers a Guide notebook instead.
+- December 23, user: a new notebook holds no example files, and the "Include starter notes" choice is gone. The welcome screen offers a sample notebook instead, called Snowbox since December 25 (Guide before).
 - Stays: object types from templates (`docs/objects.md`), type bases, New object, Bases, Tasks, Daily, Hearth, search, sync.
 - For object notebooks the Explorer is not shown; for folder notebooks it is.
 

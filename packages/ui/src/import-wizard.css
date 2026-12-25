@@ -1,5 +1,4 @@
 /* Bringing notes in: where from, what they are, what will happen. */
-.quiet-welcome-content:has(.import-wizard[data-step="types"], .import-wizard[data-step="preview"]) { width: min(100%, 640px); }
 .import-wizard { display: grid; gap: var(--space-5); }
 .import-wizard .instruction { margin: 0; }
 .import-source { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }

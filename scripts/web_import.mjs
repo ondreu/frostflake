@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { openPhoneSettings } from "./web_phone.mjs";
 
 const { values: options } = parseArgs({
   options: {
@@ -27,7 +28,7 @@ const playwright = createRequire(new URL("../apps/web/package.json", import.meta
 const browserType = playwright[options.browser];
 assert.ok(browserType, `Unknown browser ${options.browser}`);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const dist = join(root, "apps/web/dist");
+const dist = process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist");
 const evidence = join(root, "test-results", "web-import");
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
 const server = createServer(async (request, response) => {
@@ -391,6 +392,44 @@ try {
   assert.deepEqual(await page.evaluate(async () => [...(await window.pkmSpike.store.readBytes("Attachments/pic.png"))]), [...attachmentBytes]);
   await page.locator('[data-object-row]', { hasText: "Tracts" }).waitFor();
   assert.equal(await hashTree(shelf), shelfBefore, "the source tree changed");
+
+  // --- From Settings, with a notebook open: the import ends with a way into the
+  // new notebook, as it is and as objects, on a desktop and on a phone.
+  for (const [phone, way] of [[false, "Keep it as it is"], [false, "Turn it into objects"], [true, "Keep it as it is"], [true, "Turn it into objects"]]) {
+    await page.setViewportSize(phone ? { width: 412, height: 915 } : { width: 1440, height: 900 });
+    await page.goto(url);
+    await page.waitForFunction(() => Boolean(window.pkmSpike?.store));
+    const from = new URL(page.url()).searchParams.get("vault");
+    if (phone) await openPhoneSettings(page);
+    else await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+    const settings = phone ? page.getByRole("dialog", { name: "Settings" }) : page.locator(".settings-workspace");
+    await settings.waitFor();
+    const sections = settings.getByRole("button", { name: "Back to settings sections" });
+    if (phone && await sections.count()) await sections.click();
+    await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Vault", exact: true }).click();
+    await settings.locator("[data-settings-import]").click();
+    await chooseFolder(shelf);
+    const name = `Settings ${phone ? "phone" : "desktop"} ${way.startsWith("Keep") ? "kept" : "objects"}`;
+    await page.getByLabel("Name of the new notebook").fill(name);
+    await page.getByRole("radio", { name: way }).check({ force: true });
+    await page.getByRole("button", { name: "Continue" }).click();
+    if (!way.startsWith("Keep")) {
+      await page.locator("[data-step=types]").waitFor();
+      await page.getByRole("button", { name: "Continue" }).click();
+    }
+    await page.locator("[data-import-summary]").waitFor();
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    await page.locator("[data-import-run]").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Open the notebook" }).count(), 1, `${name}: the import ends with a way into the new notebook`);
+    assert.equal(await page.getByRole("button", { name: "Stay here" }).count(), 1, `${name}: the open notebook need not be left`);
+    if (options.screenshots) await page.screenshot({ path: join(evidence, `settings-${phone ? "phone" : "desktop"}-done.png`), animations: "disabled" });
+    await page.getByRole("button", { name: "Open the notebook" }).click();
+    await page.waitForFunction((old) => new URL(location.href).searchParams.get("vault") !== old && Boolean(window.pkmSpike?.store), from);
+    const into = new URL(page.url()).searchParams.get("vault");
+    assert.equal((await list()).find((vault) => vault.id === into)?.name, name, `${name}: the imported notebook is open`);
+    const inside = await page.evaluate(() => window.pkmSpike.store.list());
+    assert.ok(inside.some((path) => path.endsWith("/Book 0.md")) && inside.some((path) => path.endsWith("Loose.md")), `${name}: its notes are there`);
+  }
 
   // --- Phone viewport, both themes: no overflow and controls are hit-testable.
   for (const colorScheme of ["light", "dark"]) {
