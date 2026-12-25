@@ -10,6 +10,7 @@ mod criteria;
 pub mod date;
 mod dates;
 mod eval;
+pub mod excel;
 mod finance;
 pub mod functions;
 mod lookup;
@@ -54,6 +55,35 @@ impl Table {
     }
 }
 
+thread_local! {
+    static AT: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+/// What `work` gives when the time is `serial`, whatever the clock says.
+pub fn at_time<T>(serial: f64, work: impl FnOnce() -> T) -> T {
+    AT.set(Some(serial));
+    let out = work();
+    AT.set(None);
+    out
+}
+
+thread_local! {
+    static PLAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What `work` gives when a text is made from numbers as Excel does it:
+/// `"Due "&B2` has the number of the day there, and here the date.
+pub fn joined_plain<T>(work: impl FnOnce() -> T) -> T {
+    PLAIN.set(true);
+    let out = work();
+    PLAIN.set(false);
+    out
+}
+
+pub(crate) fn joins_plain() -> bool {
+    PLAIN.get()
+}
+
 static NOW: AtomicU64 = AtomicU64::new(0);
 static CLOCK: OnceLock<fn() -> f64> = OnceLock::new();
 
@@ -71,6 +101,9 @@ pub fn set_clock(clock: fn() -> f64) {
 
 /// The local time; None when nobody told it.
 pub(crate) fn now() -> Option<f64> {
+    if let Some(serial) = AT.get() {
+        return Some(serial);
+    }
     let serial = CLOCK.get().map_or_else(
         || f64::from_bits(NOW.load(Ordering::Relaxed)),
         |clock| clock(),

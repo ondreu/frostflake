@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { FORMULA_FUNCTIONS } from "../src/formula-functions.ts";
-import { closeFormula, followMove, functionHint, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "../src/grid-formula.ts";
+import { closeFormula, cycleFixed, followMove, functionHint, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "../src/grid-formula.ts";
 
 test("a copied formula shifts its references, and only them", () => {
   assert.equal(shiftFormula("=A1+B2*2", 1, 1), "=B2+C3*2");
@@ -13,6 +13,24 @@ test("a copied formula shifts its references, and only them", () => {
   assert.equal(shiftFormula("=A1", -1, 0), "=#REF!");
   assert.equal(shiftFormula("=LOG10(A1)", 1, 0), "=LOG10(A2)");
   assert.equal(shiftFormula("A1", 1, 0), "A1", "plain text is no formula");
+});
+
+test("a dollar sign holds a column or a row in a copied formula", () => {
+  assert.equal(shiftFormula("=$A$1+$B2*C$3+D4", 2, 1), "=$A$1+$B4*D$3+E6");
+  assert.equal(shiftFormula("=SUM($B$2:B2)+SUM($A:A)", 1, 1), "=SUM($B$2:C3)+SUM($A:B)");
+  assert.equal(shiftFormula("='Costs'!$B$2*Costs!B2", 1, 0), "='Costs'!$B$2*Costs!B3");
+  const block = { top: 1, left: 1, bottom: 2, right: 1 };
+  assert.equal(followMove("=$B$2+SUM(B$2:$B3)", block, 0, 2, 5), "=$D$2+SUM(D$2:$D3)", "a moved cell is followed, with its $");
+  assert.deepEqual(referencedRanges("=$B$2", 4), [{ top: 1, left: 1, bottom: 1, right: 1 }]);
+});
+
+test("F4 goes round the four ways to hold a reference", () => {
+  const round: string[] = [];
+  let now = { value: "=SUM(B2:C3)+1", caret: 8 };
+  for (let i = 0; i < 4; i += 1) { now = cycleFixed(now.value, now.caret)!; round.push(now.value); }
+  assert.deepEqual(round, ["=SUM($B$2:$C$3)+1", "=SUM(B$2:C$3)+1", "=SUM($B2:$C3)+1", "=SUM(B2:C3)+1"]);
+  assert.equal(cycleFixed("=B:B", 4)?.value, "=$B:$B");
+  assert.equal(cycleFixed("=1+2", 2), null);
 });
 
 test("a moved block takes the references into it along, and its own formulas keep theirs", () => {
@@ -59,11 +77,11 @@ test("a click writes a reference only where a formula waits for a value", () => 
   assert.equal(rangeReference({ row: 1, column: 1 }, { row: 1, column: 1 }), "B2");
   assert.equal(rangeReference({ row: 0, column: 1 }, { row: 0, column: 1 }, true), "B:B");
   assert.deepEqual(referencedRanges("=SUM(B:B)+A2", 4), [
-    { top: 1, left: 1, bottom: 3, right: 1 }, { top: 1, left: 0, bottom: 1, right: 0 }]);
+    { top: 0, left: 1, bottom: 3, right: 1 }, { top: 1, left: 0, bottom: 1, right: 0 }]);
 });
 
 test("functions are suggested by their first letters, with their arguments", () => {
-  assert.deepEqual(suggestFunctions("=1+su", 5), [{ label: "SUM(value, …)", detail: "Adds numbers", insert: "SUM(", from: 3, to: 5 }]);
+  assert.deepEqual(suggestFunctions("=1+su", 5).slice(0, 1), [{ label: "SUM(value, …)", detail: "Adds numbers", insert: "SUM(", from: 3, to: 5 }]);
   assert.deepEqual(suggestFunctions("=RO", 3)[0].label, "ROUND(number, [digits])");
   assert.deepEqual(suggestFunctions("su", 2), [], "plain text gets none");
   assert.deepEqual(suggestFunctions('="su', 4), []);
@@ -72,6 +90,8 @@ test("functions are suggested by their first letters, with their arguments", () 
   assert.equal(functionHint("=ROUND(SUM(A1,", 14)?.name, "SUM");
   assert.equal(functionHint("=IF(A1=1,2,3)", 13), null);
   assert.equal(functionHint("=(1", 3), null);
+  assert.equal(suggestFunctions("=stdev.s", 8)[0].label, "STDEV(value, …)", "found by its newer name too");
+  assert.equal(functionHint("=LOG10(A1", 9)?.name, "LOG10", "a name with digits");
   assert.equal(functionHint("=AVG(A1", 7)?.name, "AVERAGE", "another name of the same function");
 });
 

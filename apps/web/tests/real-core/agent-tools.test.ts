@@ -151,7 +151,7 @@ test("tables: Markdown and CSV are read and changed, and every other byte stays"
 
 test("CSV formulas: the model learns them, reads their values, and gets the new values with every change", async () => {
   const a = await agent({ ...FILES, "Costs.csv": "Item,Qty,Price,Total\r\n\"Tea, green\",2,3.5,=[@Qty]*[@Price]\r\nMilk,4,1,\r\nAll,,,=SUM(D2:D3)\r\n" });
-  assert.match(await a.run("load_tools", { groups: ["tables"] }), /A Markdown table never holds one[\s\S]*LOOKUP\(value, search, result\)/);
+  assert.match(await a.run("load_tools", { groups: ["tables"] }), /A Markdown table never holds one[\s\S]*LOOKUP\(value, search, \[result\]\)/);
   assert.match(await a.run("read_table", { path: "Costs" }), /"formula":"=\[@Qty\]\*\[@Price\]","value":"7"/);
 
   const added = await a.wrote("edit_table", { path: "Costs", changes: [{ op: "set_cell", row: 2, column: "Total", value: "=[@Qty]*[@Price]" }] });
@@ -166,8 +166,8 @@ test("CSV formulas: the model learns them, reads their values, and gets the new 
   await a.wrote("edit_table", { path: "Costs", changes: [{ op: "set_cell", row: 1, column: "Price", value: "0.5" }, { op: "sort", column: "Total", direction: "descending", keep_last: 1 }] });
   assert.match(await a.text("Costs.csv"), /Total\r\nMilk,[^\n]*\n"Tea, green",[^\n]*\nAll,,,=SUM\(D2:D3\)\r\n$/);
 
-  await a.refused("edit_table", { path: "Costs", changes: [{ op: "set_cell", row: 1, column: "Total", value: "=VLOOKUP(A2,A2:C4,3)" }] },
-    /There is no function VLOOKUP\. The closest are LOOKUP\(value, search, result\).*All functions: SUM/);
+  await a.refused("edit_table", { path: "Costs", changes: [{ op: "set_cell", row: 1, column: "Total", value: "=VLOOK(A2,A2:C4,3)" }] },
+    /There is no function VLOOK\. The closest are .*VLOOKUP\(value/);
   await a.refused("edit_table", { path: "Plan", changes: [{ op: "add_column", header: "tax", values: ["=B2*0.2"] }] }, /A Markdown table holds no formulas.*to_csv/);
 });
 

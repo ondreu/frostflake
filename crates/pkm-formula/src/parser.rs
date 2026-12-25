@@ -38,6 +38,22 @@ struct Fail;
 
 type Result<T> = std::result::Result<T, Fail>;
 
+/// The names of the other sheets a formula reads, as they are written.
+pub fn sheets(formula: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut stack = vec![parse(formula)];
+    while let Some(expr) = stack.pop() {
+        match expr {
+            Expr::Ref(Reference::Sheet(name, _)) => names.push(name),
+            Expr::Unary(_, inner) => stack.push(*inner),
+            Expr::Binary(_, left, right) => stack.extend([*left, *right]),
+            Expr::Call(_, args) => stack.extend(args),
+            _ => {}
+        }
+    }
+    names
+}
+
 fn parse_checked(formula: &str) -> Result<(Expr, Vec<Written>)> {
     let mut parser = Parser {
         tokens: lex(formula)?,
@@ -77,7 +93,7 @@ fn tree_depth(expr: &Expr) -> usize {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum Token {
+pub(crate) enum Token {
     Number(f64),
     Text(String),
     /// A bare name, function name, column letters, or cell address, `$` included.
@@ -119,7 +135,13 @@ fn is_blank(c: char) -> bool {
 }
 
 /// A token and its bytes in the formula.
-type Placed = (Token, usize, usize);
+pub(crate) type Placed = (Token, usize, usize);
+
+/// The tokens of a formula, a last `End` included; None when it has something
+/// that is none.
+pub(crate) fn tokens(formula: &str) -> Option<Vec<Placed>> {
+    lex(formula).ok()
+}
 
 fn lex(formula: &str) -> Result<Vec<Placed>> {
     let chars: Vec<char> = formula.chars().collect();

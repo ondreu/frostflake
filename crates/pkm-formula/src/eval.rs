@@ -773,6 +773,13 @@ impl<'a> Evaluation<'a> {
     pub fn text(&self, value: &Value) -> Outcome<String> {
         match value {
             Value::Error(error) => Err(*error),
+            Value::Number(number) | Value::Shown(number, _) if crate::joins_plain() => {
+                let format = NumberFormat {
+                    group: None,
+                    ..*self.format()
+                };
+                Ok(crate::render(&Value::Number(*number), &format))
+            }
             value => Ok(crate::render(value, self.format())),
         }
     }

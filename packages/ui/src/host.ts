@@ -591,6 +591,14 @@ export type TableEdit =
 /** A sheet (CSV file) as a grid of text cells, or why it cannot be shown. */
 export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };
 /** Computed display values for a sheet's cells; `null` for a plain cell. */
+/** A cell as an XLSX file has it: a number, a truth value, an error or a text; its number format and its formula without `=`. */
+export type FileCell = { t?: "n" | "b" | "e" | "s"; v?: string | number | boolean; z?: string; f?: string };
+export type FileSheet = { name: string; cells: FileCell[][] };
+/** What does not survive in a cell; the names are the core's (`sheet_exchange.rs`). */
+export type SheetLoss = "formula_text" | "long_number" | "column_names" | "lookup" | "separators" | "joined" | "formula_value" | "look" | "text_number";
+export type SheetIssue = { kind: SheetLoss; sheet: number; cell: string };
+export type SheetExchangeRequest = { op: "export"; sheets: WorkbookFormulaSheet[] } | { op: "import"; sheets: FileSheet[] };
+export type SheetExchangeAnswer = { sheets: (FileSheet & { rows: string[][] })[]; issues: SheetIssue[] };
 export type WorkbookFormulaSheet = { name: string; rows: string[][]; formulas: boolean };
 export type WorkbookFormulas = { values: (string | null)[][][] };
 export type SheetFormulas = { values: (string | null)[][] } | { error: string };
@@ -1456,8 +1464,13 @@ export interface NoteHost {
   csvBlockToTable(source: string, index: number): Promise<Patch | null>;
   /** CSV text as a Markdown table of shown values (formulas dropped). */
   csvToMarkdownTable(csv: string, delimiter?: string): Promise<string>;
-  /** The bytes of an XLSX workbook with shown values and formulas (export only). */
-  exportXlsx?(name: string, rows: { text: string; formula: string | null }[][]): Promise<Uint8Array>;
+  /** Cells on their way to or from an XLSX file: types, number formats, formulas, and what is lost. Nothing is written. */
+  sheetExchange?(request: SheetExchangeRequest): Promise<SheetExchangeAnswer>;
+  /**
+   * Asks where to save a new file and writes it there, never over one that is there; false when the user did not
+   * choose. Optional: without it the browser downloads.
+   */
+  saveFile?(name: string, bytes: Uint8Array): Promise<boolean>;
   /** Minimal byte patches for one view-definition edit of a saved `.base`. */
   planBaseViewEdit?(source: string, edit: BaseViewEdit): Promise<Patch[]>;
   /**

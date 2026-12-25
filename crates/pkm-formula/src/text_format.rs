@@ -6,7 +6,7 @@ use crate::number::{self, NumberFormat};
 use crate::value::Value;
 
 #[derive(Debug, Clone, PartialEq)]
-enum Part {
+pub(crate) enum Part {
     Literal(String),
     /// `0`, `#` or `?`
     Digit(char),
@@ -51,7 +51,7 @@ const DAYS: [&str; 7] = [
 
 /// The sections of a code, apart by semicolons. None when it has something
 /// that is not known.
-fn read(code: &str) -> Option<Vec<Vec<Part>>> {
+pub(crate) fn read(code: &str) -> Option<Vec<Vec<Part>>> {
     let letters: Vec<char> = code.chars().collect();
     let mut sections = vec![Vec::new()];
     let mut at = 0;

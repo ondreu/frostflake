@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CellConflict, CellWriter, type Unsaved } from "./cell-write";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { t } from "./i18n";
+import { fileValues } from "./sheet-book";
 
 /** The rows of a CSV file or block, what its formulas come to, and the writer that saves changes to it. */
 export function useCsvSheet({ host, note, blockIndex, onNote, open }: {
@@ -35,12 +36,11 @@ export function useCsvSheet({ host, note, blockIndex, onNote, open }: {
         setComputed({ rows: next.grid.rows, values: next.values });
       }, failed);
     } else {
-      const formulas = host.sheetFormulas(note.source).catch((error: unknown) => ({ error: errorMessage(error) }));
       host.sheet(note.source).then(async (next) => {
         if (!live) return;
         if ("error" in next) { setProblem(next.error); return; }
         show(next.rows);
-        const values = await formulas;
+        const values = await fileValues(host, note.path, note.source, next.rows).catch((error: unknown) => ({ error: errorMessage(error) }));
         // Without values a formula shows as it is written.
         if (live && !("error" in values)) setComputed({ rows: next.rows, values: values.values });
       }, failed);

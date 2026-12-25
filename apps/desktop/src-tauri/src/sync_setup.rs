@@ -1214,6 +1214,113 @@ pub async fn mesh_new_kit(session: tauri::State<'_, Session>) -> Result<KitView,
     })
     .await
 }
+/// Asks where a new file goes; None when the user closed the dialog. Test
+/// launchers name the file with `PKM_TEST_SAVE_FILE` instead.
+async fn pick_new_file(
+    app: &tauri::AppHandle,
+    title: &str,
+    name: &str,
+) -> Result<Option<tauri_plugin_fs::FilePath>, CommandError> {
+    use tauri_plugin_dialog::DialogExt;
+    if let Some(file) = env::var_os("PKM_TEST_SAVE_FILE") {
+        return Ok(Some(tauri_plugin_fs::FilePath::Path(PathBuf::from(file))));
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .set_title(title)
+        .set_file_name(name)
+        .save_file(move |file| {
+            let _ = sender.send(file);
+        });
+    tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
+        .await
+        .map_err(|error| worker_failed("pick_new_file", &error))
+}
+
+/// Saves a file the app made, such as an exported table, where the user
+/// chooses. It never writes over a file that is there: that could be the one
+/// the table came from.
+#[tauri::command]
+pub async fn save_file(
+    app: tauri::AppHandle,
+    name: String,
+    bytes: Vec<u8>,
+) -> Result<bool, CommandError> {
+    let Some(picked) = pick_new_file(&app, "Save the file", &name).await? else {
+        return Ok(false);
+    };
+    write_new_file(&app, &bytes, picked).map_err(|error| {
+        failed(
+            "file_not_saved",
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                "That file already exists. Save it under a new name.".to_owned()
+            } else {
+                "The file could not be saved. Choose another folder, then try again.".to_owned()
+            },
+        )
+    })?;
+    Ok(true)
+}
+
+#[cfg(not(target_os = "android"))]
+fn write_new_file(
+    _app: &tauri::AppHandle,
+    bytes: &[u8],
+    picked: tauri_plugin_fs::FilePath,
+) -> std::io::Result<()> {
+    let file = picked
+        .into_path()
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    create_file(&file, bytes)
+}
+
+/// Writes a file that must not exist yet.
+#[cfg(not(target_os = "android"))]
+fn create_file(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut file = std::fs::File::create_new(file)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// The dialog of Android made a new, empty document.
+#[cfg(target_os = "android")]
+fn write_new_file(
+    app: &tauri::AppHandle,
+    bytes: &[u8],
+    picked: tauri_plugin_fs::FilePath,
+) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+
+    let FilePath::Url(uri) = picked else {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    };
+    let mut options = OpenOptions::new();
+    options.read(false).write(true).truncate(true);
+    let mut file = app.fs().open(uri, options)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod save_file_tests {
+    use super::create_file;
+
+    #[test]
+    fn an_export_never_writes_over_a_file_that_is_there() {
+        let dir = std::env::temp_dir().join(format!("pkm-save-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a private test directory");
+        let file = dir.join("Costs.xlsx");
+        create_file(&file, b"new").expect("a new file");
+        let error = create_file(&file, b"other").expect_err("the file is there");
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&file).expect("the file"), b"new");
+        std::fs::remove_dir_all(&dir).expect("clean up the test directory");
+    }
+}
+
 #[tauri::command]
 pub async fn mesh_save_kit(
     app: tauri::AppHandle,
@@ -1236,23 +1343,7 @@ pub async fn mesh_save_kit(
             "Start again: there is no recovery kit to save.",
         ));
     }
-    let picked = match env::var_os("PKM_TEST_SAVE_FILE") {
-        Some(file) => Some(tauri_plugin_fs::FilePath::Path(PathBuf::from(file))),
-        None => {
-            use tauri_plugin_dialog::DialogExt;
-            let (sender, receiver) = std::sync::mpsc::channel();
-            app.dialog()
-                .file()
-                .set_title("Save the recovery kit")
-                .set_file_name(setup::KIT_FILE_NAME)
-                .save_file(move |file| {
-                    let _ = sender.send(file);
-                });
-            tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
-                .await
-                .map_err(|error| worker_failed("server_pick_kit", &error))?
-        }
-    };
+    let picked = pick_new_file(&app, "Save the recovery kit", setup::KIT_FILE_NAME).await?;
     let Some(picked) = picked else {
         return Ok(false);
     };

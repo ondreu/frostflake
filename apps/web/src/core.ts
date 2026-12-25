@@ -450,104 +450,61 @@ function loadMermaid(url = wasmUrl("pkm_mermaid.wasm")): Promise<{
   }));
 }
 
-/** The lazily loaded sheets module: formula values and XLSX export only. */
-type SheetsExports = {
+/** The memory of a lazily loaded module, and functions of up to two inputs. */
+type LazyExports = {
   memory: WebAssembly.Memory;
   pkm_alloc(len: number): number;
   pkm_free(ptr: number, len: number): void;
   pkm_result_ptr(): number;
   pkm_result_len(): number;
-  pkm_sheet(ptr: number, len: number): number;
-  pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_sheet_formulas(ptr: number, len: number): number;
-  pkm_check_cell(ptr: number, len: number): number;
-  pkm_workbook_formulas(ptr: number, len: number): number;
-  pkm_csv_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_csv_block_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_table_to_csv_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_csv_block_to_table(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_csv_to_markdown_table(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_xlsx_export(ptr: number, len: number): number;
-  pkm_template_from_fields(ptr: number, len: number): number;
-  pkm_base_view_edit(ptr: number, len: number): number;
-  pkm_automatic_base_source(ptr: number, len: number): number;
-  pkm_object_definitions(ptr: number, len: number): number;
-  pkm_sync_template(ptr: number, len: number): number;
-  pkm_generated_template(ptr: number, len: number): number;
-  pkm_planned_base(ptr: number, len: number): number;
-  pkm_has_definition(ptr: number, len: number): number;
 };
+type LazyModule<Name extends string> = { call(name: Name, inputs: Uint8Array[]): [number, Uint8Array] };
+type LazyFunction = (...args: number[]) => number;
 
-let sheetsModule: Promise<SheetsExports> | null = null;
-
-/**
- * Loads `pkm_sheets.wasm` on first use, keeping the formula engine and XLSX
- * writer out of the size-capped main module. The ABI matches `loadMermaid`,
- * except the result stays bytes so an XLSX workbook is not decoded as text.
- */
-export function loadSheets(url = wasmUrl("pkm_sheets.wasm")): Promise<{
-  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_check_cell" | "pkm_workbook_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_automatic_base_source" | "pkm_object_definitions" | "pkm_sync_template" | "pkm_generated_template" | "pkm_planned_base" | "pkm_has_definition" | "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", inputs: Uint8Array[]): [number, Uint8Array];
-}> {
-  sheetsModule ??= (async () => {
-    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
-    return instance.exports as unknown as SheetsExports;
-  })();
-  return sheetsModule.then((swasm) => ({
+async function lazyModule<Name extends string>(url: string, before?: (exports: LazyExports) => void): Promise<LazyModule<Name>> {
+  const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+  const wasm = instance.exports as unknown as LazyExports;
+  return {
     call(name, inputs) {
+      before?.(wasm);
       const allocations = inputs.map((bytes) => {
-        const ptr = swasm.pkm_alloc(bytes.length);
-        new Uint8Array(swasm.memory.buffer, ptr, bytes.length).set(bytes);
+        const ptr = wasm.pkm_alloc(bytes.length);
+        new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
         return [ptr, bytes.length] as const;
       });
       let status: number;
-      const args = allocations.flat();
       try {
-        status = name === "pkm_sheet"
-          ? swasm.pkm_sheet(args[0], args[1])
-          : name === "pkm_check_cell"
-            ? swasm.pkm_check_cell(args[0], args[1])
-          : name === "pkm_cell_edit"
-            ? swasm.pkm_cell_edit(args[0], args[1], args[2], args[3])
-            : name === "pkm_sheet_formulas"
-              ? swasm.pkm_sheet_formulas(args[0], args[1])
-              : name === "pkm_workbook_formulas"
-                ? swasm.pkm_workbook_formulas(args[0], args[1])
-                : name === "pkm_xlsx_export"
-                ? swasm.pkm_xlsx_export(args[0], args[1])
-                : name === "pkm_template_from_fields"
-                  ? swasm.pkm_template_from_fields(args[0], args[1])
-                                    : name === "pkm_automatic_base_source"
-                    ? swasm.pkm_automatic_base_source(args[0], args[1])
-: name === "pkm_object_definitions"
-                    ? swasm.pkm_object_definitions(args[0], args[1])
-                    : name === "pkm_sync_template"
-                      ? swasm.pkm_sync_template(args[0], args[1])
-                      : name === "pkm_generated_template"
-                        ? swasm.pkm_generated_template(args[0], args[1])
-                        : name === "pkm_planned_base"
-                          ? swasm.pkm_planned_base(args[0], args[1])
-                          : name === "pkm_has_definition"
-                            ? swasm.pkm_has_definition(args[0], args[1])
-                            : name === "pkm_csv_block"
-                              ? swasm.pkm_csv_block(args[0], args[1], args[2], args[3])
-                              : name === "pkm_csv_block_edit"
-                                ? swasm.pkm_csv_block_edit(args[0], args[1], args[2], args[3])
-                                : name === "pkm_table_to_csv_block"
-                                  ? swasm.pkm_table_to_csv_block(args[0], args[1], args[2], args[3])
-                                  : name === "pkm_csv_block_to_table"
-                                    ? swasm.pkm_csv_block_to_table(args[0], args[1], args[2], args[3])
-                                    : name === "pkm_csv_to_markdown_table"
-                                      ? swasm.pkm_csv_to_markdown_table(args[0], args[1], args[2], args[3])
-                            : swasm.pkm_base_view_edit(args[0], args[1]);
+        status = (instance.exports[name] as LazyFunction)(...allocations.flat());
       } finally {
-        for (const [ptr, len] of allocations) swasm.pkm_free(ptr, len);
+        for (const [ptr, len] of allocations) wasm.pkm_free(ptr, len);
       }
-      const output = new Uint8Array(
-        swasm.memory.buffer, swasm.pkm_result_ptr(), swasm.pkm_result_len(),
-      ).slice();
-      return [status, output];
+      return [status, new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice()];
     },
-  }));
+  };
+}
+
+type SheetsFunction = "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_automatic_base_source" | "pkm_object_definitions"
+  | "pkm_sync_template" | "pkm_generated_template" | "pkm_planned_base" | "pkm_has_definition";
+let sheetsModule: Promise<LazyModule<SheetsFunction>> | null = null;
+
+/** Loads `pkm_sheets.wasm`, object types and Bases, on first use: the main module has a size cap. */
+export function loadSheets(url = wasmUrl("pkm_sheets.wasm")): Promise<LazyModule<SheetsFunction>> {
+  return sheetsModule ??= lazyModule(url);
+}
+
+type TablesFunction = "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_check_cell" | "pkm_workbook_formulas"
+  | "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table"
+  | "pkm_sheet_exchange";
+let tablesModule: Promise<LazyModule<TablesFunction>> | null = null;
+
+/** The local time as a spreadsheet counts it: days since the end of 1899. */
+export function dayNumber(now = new Date()): number {
+  return (now.getTime() - now.getTimezoneOffset() * 60_000) / 86_400_000 + 25_569;
+}
+
+/** Loads `pkm_tables.wasm`, CSV sheets and their formulas, on first use. It is told the time before each call. */
+export function loadTables(url = wasmUrl("pkm_tables.wasm")): Promise<LazyModule<TablesFunction>> {
+  return tablesModule ??= lazyModule(url, (exports) => (exports as unknown as { pkm_set_clock: (serial: number) => void }).pkm_set_clock(dayNumber()));
 }
 
 /** The lazily loaded tasks module: everything about tasks, through one export. */

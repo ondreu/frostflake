@@ -1312,7 +1312,7 @@ pub fn typescript() -> String {
                 "  {{ name: \"{}\", args: [{}], about: \"{}\"{alias} }},\n",
                 function.name,
                 args.join(", "),
-                function.about
+                function.about.replace('"', "\\\"")
             )
         })
         .collect();

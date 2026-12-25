@@ -1,0 +1,110 @@
+// Tables to XLSX files and back, with ExcelJS and the real wasm core: values,
+// formulas, sheets and formats survive, and what does not is named.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { realVault } from "./host.ts";
+
+const { planExport, planImport, withoutNames } = await import("../../../../packages/ui/src/grid-excel.ts");
+const { blockBook, fileBook, fileValues, plainSheet, readSheets } = await import("../../../../packages/ui/src/sheet-book.ts");
+const { Workbook } = createRequire(new URL("../../package.json", import.meta.url))("exceljs") as typeof import("exceljs");
+
+const kinds = (losses: { kind: string }[]) => losses.map(({ kind }) => kind).sort();
+const NOTE = "# Costs\n\n```csv\nItem,Qty,Price,Total,Due\n**Pear**,2,$3.50,=B2*C2,2026-03-08\nApple,10,$1.25,=B3*C3,=E2+7\n[Shop](https://example.org/a),,,=SUM(D$2:D3),\n```\n\n"
+  + "# Share\n\n| Part | Of |\n| --- | --- |\n| Rent | 15 % |\n\n# Totals\n\n```csv\nWhat,Value\nAll,='Costs'!D4\nPart,='Share'!B2*B2\nGood,=B2>10\nBad,=1/0\n```\n";
+
+async function reopened(bytes: Uint8Array) {
+  const workbook = new Workbook();
+  await workbook.xlsx.load(bytes as unknown as ArrayBuffer);
+  return workbook;
+}
+
+test("a note goes to XLSX with values, formulas, sheets and formats, and comes back the same", async () => {
+  const { host } = await realVault({ "Shop.md": NOTE });
+  const sheets = (await readSheets(host, NOTE)).map(plainSheet);
+  const { losses, write } = await planExport(host, sheets);
+  assert.deepEqual(losses, []);
+  const bytes = await write();
+  const file = await reopened(bytes);
+  assert.deepEqual(file.worksheets.map(({ name }) => name), ["Costs", "Share", "Totals"]);
+  const costs = file.getWorksheet("Costs")!;
+  assert.deepEqual([costs.getCell("D2").formula, costs.getCell("D2").result, costs.getCell("D2").numFmt], ["B2*C2", 7, "[$$]0.00"]);
+  assert.equal((costs.getCell("E3").result as Date).toISOString().slice(0, 10), "2026-03-15", "a date is a date there");
+  assert.equal(costs.getCell("A2").text, "Pear");
+  assert.equal((costs.getCell("A4").value as { hyperlink: string }).hyperlink, "https://example.org/a");
+  assert.equal(file.getWorksheet("Share")!.getCell("B2").value, 0.15);
+  assert.equal(file.getWorksheet("Totals")!.getCell("B4").result, true);
+  assert.deepEqual(file.getWorksheet("Totals")!.getCell("B5").result, { error: "#DIV/0!" });
+
+  const back = await planImport(host, bytes);
+  assert.deepEqual(back.losses, []);
+  assert.deepEqual(back.sheets, sheets.map(({ name, rows }) => ({ name, rows })));
+});
+
+test("an import names what a table here cannot hold", async () => {
+  const { host } = await realVault({});
+  const workbook = new Workbook();
+  const sheet = workbook.addWorksheet("Plan");
+  sheet.addRows([["Name", "Amount", "Note"], ["A*b*", 1234.5, "007"], ["Merged", 3, null], ["Old", 4, null]]);
+  sheet.getCell("B2").numFmt = '#,##0.00 "Kč"';
+  sheet.getCell("B3").numFmt = "0.0E+0;[Red]-0.0";
+  sheet.getCell("B4").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFF0000" } };
+  sheet.getCell("C4").value = { formula: "OFFSET(B4,0,0)", result: 4 };
+  sheet.mergeCells("A3:A4");
+  sheet.getCell("A2").note = "ask first";
+  const hidden = workbook.addWorksheet("Old", { state: "hidden" });
+  hidden.addRows([["x"], [1]]);
+  workbook.definedNames.add("Plan!$B$2:$B$4", "Amounts");
+  sheet.getCell("C3").value = { formula: 'SUM(Amounts)&"Amounts"', result: "1241.5Amounts" };
+  sheet.getCell("D3").value = { formula: "SUM(D2,Amounts)", result: 1241.5 };
+  const { sheets, losses } = await planImport(host, new Uint8Array(await workbook.xlsx.writeBuffer()));
+  assert.deepEqual(sheets.map(({ name }) => name), ["Plan", "Old"]);
+  const rows = sheets[0].rows;
+  assert.equal(rows[1][0], "A\\*b\\*", "text that is not bold does not become it");
+  assert.equal(rows[2][0], "Merged");
+  assert.equal(rows[3][0], "", "a merged cell does not repeat its text");
+  assert.equal(rows[3][2], "4", "the value of a formula that this app does not have");
+  assert.equal(rows[2][2], '=SUM(Plan!$B$2:$B$4)&"Amounts"');
+  for (const kind of ["merged", "style", "comment", "hidden", "names", "formula_value", "look", "text_number", "joined"]) assert.ok(kinds(losses).includes(kind), `${kind} in ${kinds(losses)}`);
+  assert.deepEqual(losses.find(({ kind }) => kind === "formula_value")!.cells, ["Plan!C4"]);
+});
+
+test("an export names what Excel cannot hold", async () => {
+  const { host } = await realVault({});
+  const { losses } = await planExport(host, [{ name: "A name longer than thirty-one letters", formulas: [], rows: [
+    ["Qty", "Id", "See"], ["2", "12345678901234567890", "[[Plan]]"], ["=[@Qty]", "=NOPE(1)", ""], ["=SUM([Id])", "x".repeat(40_000), ""]] }]);
+  assert.deepEqual(kinds(losses), ["column_names", "embeds", "formula_text", "long_number", "long_text", "sheet_name"]);
+});
+
+test("a CSV file goes with the files its formulas read, and is computed with them", async () => {
+  const main = "What,Value\nRent,='Costs'!B2*2\nLost,='Nowhere'!A1\n";
+  const { host, text } = await realVault({ "Money/Year.csv": main, "Money/Costs.csv": "Item,Price\nRent,='Rates'!A2\n", "Money/Rates.csv": "Rate\n100\n", "Rates.csv": "Rate\n5\n" });
+  const grid = await host.sheet(main);
+  assert.ok("rows" in grid);
+  const shown = await fileValues(host, "Money/Year.csv", main, grid.rows);
+  assert.deepEqual(shown, { values: [[null, null], [null, "200"], [null, "#REF!"]] });
+  const book = await fileBook(host, "Money/Year.csv", grid.rows);
+  assert.deepEqual(book.map(({ name }) => name), ["Year", "Costs", "Rates"]);
+  const { write } = await planExport(host, book);
+  assert.equal((await reopened(await write())).getWorksheet("Year")!.getCell("B2").result, 200);
+  assert.equal(await text("Money/Year.csv"), main, "the source file is not touched");
+  assert.deepEqual((await blockBook(host, NOTE, 1)).map(({ name }) => name), ["Totals", "Costs", "Share"]);
+});
+
+test("the app and the core name the tables of a note the same", async () => {
+  const note = "| a |\n| --- |\n| 1 |\n\n# Same\n\n```csv\nx\n2\n```\n\n```tsv\ny\n3\n```\n\n## Own\n\n```csv\nz\n='Table 1'!A2+'Table 2'!A2+'Table 3'!A2+'own'!A3\n4\n```\n";
+  const { host } = await realVault({});
+  const sheets = await readSheets(host, note);
+  assert.deepEqual(sheets.map(({ name }) => name), ["Table 1", "Table 2", "Table 3", "Own"]);
+  assert.equal(sheets[3].formulas![1][0], "10");
+});
+
+test("names of ranges become addresses, texts and functions do not", () => {
+  const names = new Map([["rate", "Set!$B$1"], ["sum", "Set!$B$2"]]);
+  assert.equal(withoutNames('=SUM(Rate)*"Rate"+\'Rate\'!A1+Rate!A1+RATE(1,2,3)+rate', names), '=SUM(Set!$B$1)*"Rate"+\'Rate\'!A1+Rate!A1+RATE(1,2,3)+Set!$B$1');
+});
+
+test("a file with a password or no workbook at all is refused in plain words", async () => {
+  const { host } = await realVault({});
+  await assert.rejects(planImport(host, new TextEncoder().encode("not a zip")), /cannot be read as an XLSX workbook/);
+});

@@ -17,6 +17,7 @@ pub mod paths;
 pub mod pinned;
 pub mod portable;
 pub mod sheet;
+pub mod sheet_exchange;
 pub mod table;
 pub mod task_dates;
 pub mod task_script;
@@ -25,7 +26,6 @@ pub mod tasks_query;
 pub mod transaction;
 pub mod trash;
 pub mod versions;
-pub mod xlsx_export;
 
 pub use file_kind::{FileKind, SNIFF_LEN, classify, classify_name, is_binary_content};
 

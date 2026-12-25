@@ -10,9 +10,11 @@ use std::ops::Range;
 
 use serde::Deserialize;
 
-use pkm_formula::rewrite::{Axis, AxisEdit, rewrite_formula};
+use pkm_formula::rewrite::{Axis, AxisEdit, rewrite_elsewhere, rewrite_formula};
+use pkm_syntax::unit::{Inline, UnitReader};
 
-use crate::sheet::{self, Patch, SheetError};
+use crate::blocks::BlockKind;
+use crate::sheet::{self, Patch, SheetError, WorkbookSheet};
 
 /// Why a block operation could not be planned.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +184,106 @@ pub fn at(source: &str, index: usize) -> Result<CsvBlock, CsvBlockError> {
         .ok_or(CsvBlockError::NotFound { index })
 }
 
+/// One table of a note as formulas name it: by the heading above it, or
+/// `Table 2` when two share it or there is none.
+struct NoteSheet {
+    name: String,
+    /// The number of its CSV block; none for a Markdown table.
+    block: Option<usize>,
+    range: Range<usize>,
+}
+
+fn plain(nodes: &[Inline]) -> String {
+    nodes
+        .iter()
+        .map(|node| match node {
+            Inline::Text { text, .. } | Inline::Code { text, .. } => text.clone(),
+            Inline::Strong { children, .. }
+            | Inline::Em { children, .. }
+            | Inline::Del { children, .. }
+            | Inline::Mark { children, .. }
+            | Inline::Link { children, .. } => plain(children),
+            _ => String::new(),
+        })
+        .collect()
+}
+
+/// The tables of a note in order, named as the app's sheet tabs are
+/// (`workbookSheets` in `grid-workbook.ts`; one fixture tests both).
+fn note_sheets(source: &str) -> Vec<NoteSheet> {
+    let tree = pkm_syntax::parse(source);
+    let reader = UnitReader::new(source, &tree);
+    let fences = blocks(source);
+    let mut heading = String::new();
+    let mut sheets = Vec::new();
+    for unit in crate::blocks::blocks(source) {
+        let block = match unit.kind {
+            BlockKind::Heading => {
+                let text = plain(&reader.data(unit.content_start..unit.content_end).inline);
+                text.trim().clone_into(&mut heading);
+                continue;
+            }
+            BlockKind::Table => None,
+            BlockKind::Fence => match fences.iter().find(|one| one.range.start == unit.start) {
+                Some(block) => Some(block.index),
+                None => continue,
+            },
+            _ => continue,
+        };
+        sheets.push(NoteSheet {
+            name: heading.clone(),
+            block,
+            range: unit.start..unit.end,
+        });
+    }
+    let numbered = |index: usize| format!("Table {}", index + 1);
+    let keys: Vec<String> = sheets
+        .iter()
+        .map(|sheet| sheet.name.to_lowercase())
+        .collect();
+    let taken = |key: &str| (0..keys.len()).find(|&at| numbered(at).to_lowercase() == key);
+    for (index, sheet) in sheets.iter_mut().enumerate() {
+        let key = &keys[index];
+        let alone = keys.iter().filter(|other| *other == key).count() == 1;
+        if key.is_empty() || !alone || taken(key).is_some_and(|at| at != index) {
+            sheet.name = numbered(index);
+        }
+    }
+    sheets
+}
+
+/// The tables of a note that the formulas of a block may read by name; none
+/// when no formula names one.
+pub fn sheets_beside(source: &str, block: &CsvBlock) -> Vec<WorkbookSheet> {
+    let body = &source[block.body.clone()];
+    let reads = sheet::texts(body, Some(block.delimiter))
+        .is_ok_and(|rows| !sheet::sheets_read(&rows).is_empty());
+    if !reads {
+        return Vec::new();
+    }
+    let blocks = blocks(source);
+    note_sheets(source)
+        .into_iter()
+        .filter_map(|sheet| {
+            let rows = match sheet.block {
+                Some(index) => {
+                    let block = &blocks[index];
+                    sheet::texts(&source[block.body.clone()], Some(block.delimiter)).ok()?
+                }
+                None => {
+                    let csv = crate::table::table_to_csv(source, sheet.range).ok()?;
+                    sheet::texts(&csv, Some(',')).ok()?
+                }
+            };
+            Some(WorkbookSheet {
+                name: sheet.name,
+                rows,
+                formulas: sheet.block.is_some(),
+            })
+        })
+        .collect()
+}
+
 /// A block as one JSON object for apps: its range, info, delimiter, grid
 /// and display values (formula values are shown, never written).
 pub fn csv_block_json(source: &str, index: usize) -> Result<String, CsvBlockError> {
@@ -190,13 +292,8 @@ pub fn csv_block_json(source: &str, index: usize) -> Result<String, CsvBlockErro
     let grid: serde_json::Value =
         serde_json::from_str(&sheet::sheet_json_ex(body, Some(block.delimiter)))
             .unwrap_or(serde_json::Value::Null);
-    let values: serde_json::Value =
-        serde_json::from_str(&sheet::sheet_formulas_json_ex(body, Some(block.delimiter)))
-            .unwrap_or(serde_json::Value::Null);
-    let values = values
-        .get("values")
-        .cloned()
-        .unwrap_or(serde_json::Value::Null);
+    let values = sheet::values_among(body, Some(block.delimiter), sheets_beside(source, &block));
+    let values = values.map_or(serde_json::Value::Null, |values| serde_json::json!(values));
     Ok(serde_json::json!({
         "start_byte": block.range.start,
         "end_byte": block.range.end,
@@ -270,30 +367,56 @@ pub struct CellValue {
     pub value: String,
 }
 
+/// Which lines an edit moved.
+enum Moved {
+    Insert(u32),
+    Delete(u32),
+    Move {
+        from: u32,
+        to: u32,
+    },
+    /// The new place of each row.
+    Sort(Vec<u32>),
+}
+
+impl Moved {
+    fn edit(&self) -> AxisEdit<'_> {
+        match self {
+            Self::Insert(at) => AxisEdit::Insert(*at),
+            Self::Delete(at) => AxisEdit::Delete(*at),
+            Self::Move { from, to } => AxisEdit::Move {
+                from: *from,
+                to: *to,
+            },
+            Self::Sort(places) => AxisEdit::Permute(places),
+        }
+    }
+}
+
 /// `next` with the references in its formulas following their cells, as a
 /// spreadsheet does. `fresh` is a row this edit wrote: its formulas are new.
 /// Row 0 holds names, never formulas.
 fn follow_cells(
-    next: String,
+    next: &str,
     delimiter: char,
-    edit: AxisEdit<'_>,
-    axis: Axis,
     fresh: Option<usize>,
+    follow: impl Fn(&str) -> String,
 ) -> Result<String, SheetError> {
-    let changed: Vec<(usize, usize, String)> = sheet::parse_ex(&next, Some(delimiter))?
+    let changed: Vec<(usize, usize, String)> = sheet::parse_ex(next, Some(delimiter))?
         .rows
         .iter()
         .enumerate()
         .skip(1)
         .filter(|&(row, _)| Some(row) != fresh)
         .flat_map(|(row, record)| {
+            let follow = &follow;
             record
                 .cells
                 .iter()
                 .enumerate()
                 .filter_map(move |(column, cell)| {
                     let formula = cell.value.strip_prefix('=')?;
-                    let rewritten = rewrite_formula(formula, edit, axis);
+                    let rewritten = follow(formula);
                     (rewritten != formula).then(|| (row, column, format!("={rewritten}")))
                 })
         })
@@ -302,7 +425,7 @@ fn follow_cells(
         .iter()
         .map(|(row, column, value)| (*row, *column, value.as_str()))
         .collect();
-    sheet::set_cells(&next, Some(delimiter), &cells)
+    sheet::set_cells(next, Some(delimiter), &cells)
 }
 
 /// The old index of each row once the rows are sorted by what `column` shows.
@@ -347,6 +470,13 @@ pub fn edit_text(
     delimiter: Option<char>,
     edit: &CsvBlockEdit,
 ) -> Result<Option<Patch>, SheetError> {
+    plan(text, delimiter, edit).map(|(patch, _)| patch)
+}
+
+/// The patch of an edit, and the lines it moved, for the formulas of others.
+type Planned = (Option<Patch>, Option<(Moved, Axis)>);
+
+fn plan(text: &str, delimiter: Option<char>, edit: &CsvBlockEdit) -> Result<Planned, SheetError> {
     let sheet = sheet::parse_ex(text, delimiter)?;
     let delimiter = sheet.delimiter;
     let line = |index: usize| u32::try_from(index).unwrap_or(u32::MAX);
@@ -358,7 +488,7 @@ pub fn edit_text(
     };
     let (next, change, axis, fresh) = match edit {
         CsvBlockEdit::SetCell { row, column, value } => {
-            return Ok(sheet.set(text, *row, *column, value));
+            return Ok((sheet.set(text, *row, *column, value), None));
         }
         CsvBlockEdit::SetCells { cells } => {
             let cells: Vec<(usize, usize, &str)> = cells
@@ -366,24 +496,24 @@ pub fn edit_text(
                 .map(|cell| (cell.row, cell.column, cell.value.as_str()))
                 .collect();
             let next = sheet::set_cells(text, Some(delimiter), &cells)?;
-            return Ok(sheet::between(text, &next));
+            return Ok((sheet::between(text, &next), None));
         }
         CsvBlockEdit::InsertRow { row, values } => {
             let values: Vec<&str> = values.iter().map(String::as_str).collect();
             let Some(patch) = sheet.insert_row(text, *row, &values) else {
-                return Ok(None);
+                return Ok((None, None));
             };
-            let at = AxisEdit::Insert(line(row.saturating_sub(1)));
+            let at = Moved::Insert(line(row.saturating_sub(1)));
             (Some(applied(patch)), at, Axis::Row, Some(*row))
         }
         CsvBlockEdit::DeleteRow { row } => {
             let Some(patch) = sheet.delete_row(text, *row) else {
-                return Ok(None);
+                return Ok((None, None));
             };
             if *row == 0 {
-                return Ok(Some(patch));
+                return Ok((Some(patch), None));
             }
-            let at = AxisEdit::Delete(line(row - 1));
+            let at = Moved::Delete(line(row - 1));
             (Some(applied(patch)), at, Axis::Row, None)
         }
         CsvBlockEdit::InsertColumn {
@@ -392,8 +522,10 @@ pub fn edit_text(
             values,
         } => {
             let next = sheet.insert_column(text, *column);
-            let at = AxisEdit::Insert(line(*column));
-            let next = follow_cells(next, delimiter, at, Axis::Column, None)?;
+            let at = Moved::Insert(line(*column));
+            let next = follow_cells(&next, delimiter, None, |formula| {
+                rewrite_formula(formula, at.edit(), Axis::Column)
+            })?;
             let cells: Vec<(usize, usize, &str)> = std::iter::once(header)
                 .chain(values)
                 .enumerate()
@@ -401,17 +533,17 @@ pub fn edit_text(
                 .map(|(row, value)| (row, *column, value.as_str()))
                 .collect();
             let next = sheet::set_cells(&next, Some(delimiter), &cells)?;
-            return Ok(sheet::between(text, &next));
+            return Ok((sheet::between(text, &next), Some((at, Axis::Column))));
         }
         CsvBlockEdit::DeleteColumn { column } => (
             sheet.delete_column(text, *column),
-            AxisEdit::Delete(line(*column)),
+            Moved::Delete(line(*column)),
             Axis::Column,
             None,
         ),
         CsvBlockEdit::MoveColumn { from, to } => (
             sheet.move_column(text, *from, *to),
-            AxisEdit::Move {
+            Moved::Move {
                 from: line(*from),
                 to: line(*to),
             },
@@ -420,12 +552,12 @@ pub fn edit_text(
         ),
         CsvBlockEdit::MoveRow { from, to } => {
             if *from == 0 || *to == 0 || *from >= sheet.rows.len() || *to >= sheet.rows.len() {
-                return Ok(None);
+                return Ok((None, None));
             }
             let mut order: Vec<usize> = (0..sheet.rows.len()).collect();
             let moved = order.remove(*from);
             order.insert(*to, moved);
-            let change = AxisEdit::Move {
+            let change = Moved::Move {
                 from: line(from - 1),
                 to: line(to - 1),
             };
@@ -437,29 +569,66 @@ pub fn edit_text(
             keep_last,
         } => {
             let order = sorted_order(&sheet, text, *column, *descending, *keep_last);
-            return edit_text(text, Some(delimiter), &CsvBlockEdit::SortRows { order });
+            return plan(text, Some(delimiter), &CsvBlockEdit::SortRows { order });
         }
         CsvBlockEdit::SortRows { order } => {
             let (Some(0), Some(next)) = (order.first(), sheet.reorder(text, order)) else {
-                return Ok(None);
+                return Ok((None, None));
             };
             let mut places = vec![0; order.len() - 1];
             for (new, &old) in order.iter().enumerate().skip(1) {
                 places[old - 1] = line(new - 1);
             }
-            let next = follow_cells(next, delimiter, AxisEdit::Permute(&places), Axis::Row, None)?;
-            return Ok(sheet::between(text, &next));
+            (Some(next), Moved::Sort(places), Axis::Row, None)
         }
     };
     let Some(next) = next else {
-        return Ok(None);
+        return Ok((None, None));
     };
-    let next = follow_cells(next, delimiter, change, axis, fresh)?;
-    Ok(sheet::between(text, &next))
+    let next = follow_cells(&next, delimiter, fresh, |formula| {
+        rewrite_formula(formula, change.edit(), axis)
+    })?;
+    Ok((sheet::between(text, &next), Some((change, axis))))
+}
+
+/// The formulas of the note's other blocks after lines of the block named
+/// `name` moved, as patches; the text stands as it did before the edit.
+fn elsewhere(source: &str, index: usize, moved: &Moved, axis: Axis) -> Vec<Patch> {
+    let blocks = blocks(source);
+    let named =
+        |block: &&CsvBlock| block.index != index && source[block.body.clone()].contains('!');
+    if !blocks.iter().any(|block| named(&block)) {
+        return Vec::new();
+    }
+    let Some(NoteSheet { name, .. }) = note_sheets(source)
+        .into_iter()
+        .find(|sheet| sheet.block == Some(index))
+    else {
+        return Vec::new();
+    };
+    blocks
+        .iter()
+        .filter(named)
+        .filter_map(|block| {
+            let body = &source[block.body.clone()];
+            let next = follow_cells(body, block.delimiter, None, |formula| {
+                rewrite_elsewhere(formula, &name, moved.edit(), axis)
+            })
+            .ok()?;
+            let patch = sheet::between(body, &next)?;
+            Some(Patch {
+                start: block.body.start + patch.start,
+                end: block.body.start + patch.end,
+                replacement: patch.replacement,
+            })
+        })
+        .collect()
 }
 
 /// Plans one edit inside a block as a note-level byte patch. `None` when
-/// nothing changes. The replacement is refused when it would introduce a
+/// nothing changes. Formulas of the note's other blocks that read this one
+/// follow its rows and columns too; the patch then reaches as far as they do.
+/// The replacement is refused when it would introduce a
 /// line that closes the fence.
 pub fn edit(
     source: &str,
@@ -468,7 +637,7 @@ pub fn edit(
 ) -> Result<Option<Patch>, CsvBlockError> {
     let block = at(source, index)?;
     let body = &source[block.body.clone()];
-    let patch = edit_text(body, Some(block.delimiter), edit)
+    let (patch, moved) = plan(body, Some(block.delimiter), edit)
         .map_err(|error| CsvBlockError::InvalidSheet(error.to_string()))?;
     let Some(patch) = patch else {
         return Ok(None);
@@ -500,11 +669,24 @@ pub fn edit(
         }
         cursor = after;
     }
-    Ok(Some(Patch {
+    let patch = Patch {
         start: block.body.start + patch.start,
         end: block.body.start + patch.end,
         replacement: patch.replacement,
-    }))
+    };
+    let mut patches = moved.map_or_else(Vec::new, |(moved, axis)| {
+        elsewhere(source, index, &moved, axis)
+    });
+    if patches.is_empty() {
+        return Ok(Some(patch));
+    }
+    patches.push(patch);
+    patches.sort_by_key(|patch| std::cmp::Reverse(patch.start));
+    let mut next = source.to_owned();
+    for patch in &patches {
+        next.replace_range(patch.start..patch.end, &patch.replacement);
+    }
+    Ok(sheet::between(source, &next))
 }
 
 /// `edit` as JSON: a byte patch, `null`, or `{"error"}`. Without an index the
@@ -802,5 +984,48 @@ mod tests {
             "Prefix line\r\n\r\n```csv\r\nName,Qty\r\nPears,3\r\n```\r\nRight after.\r\nTail without newline",
             "only the table bytes may change"
         );
+    }
+
+    const BOOK: &str = "# Costs\n\n```csv\nItem,Price\nTea,3\nMilk,4\n```\n\n# *Stock*\n\n| Item | Left |\n| --- | --- |\n| Tea | 10 |\n\n## Costs of\ntext\n\n```tsv\nWhat\tSum\nAll\t=SUM('Costs'!B2:B3)\nLeft\t=Stock!B2*Costs!B2\n```\n";
+
+    #[test]
+    fn a_block_reads_the_other_tables_of_its_note_by_name() {
+        let shown = |source: &str| -> serde_json::Value {
+            let json = csv_block_json(source, 1).unwrap();
+            serde_json::from_str::<serde_json::Value>(&json).unwrap()["values"].clone()
+        };
+        assert_eq!(shown(BOOK)[1][1], "7");
+        assert_eq!(shown(BOOK)[2][1], "30");
+        // Two tables of one name are told apart by their number.
+        let twice = BOOK.replace("## Costs of", "## Costs");
+        assert_eq!(shown(&twice)[1][1], "#REF!");
+        assert_eq!(shown(&twice.replace("'Costs'", "'Table 1'"))[1][1], "7");
+    }
+
+    #[test]
+    fn formulas_of_other_blocks_follow_the_rows_and_columns_they_read() {
+        let changed = |edit_of: &CsvBlockEdit| {
+            let patch = edit(BOOK, 0, edit_of).unwrap().unwrap();
+            body(BOOK, &patch)
+        };
+        let next = changed(&CsvBlockEdit::InsertRow {
+            row: 1,
+            values: vec!["Cup".into(), "9".into()],
+        });
+        assert_eq!(
+            next,
+            BOOK.replace("Tea,3", "Cup,9\nTea,3")
+                .replace("'Costs'!B2:B3", "'Costs'!B3:B4")
+                .replace("*Costs!B2", "*Costs!B3")
+        );
+        let next = changed(&CsvBlockEdit::DeleteColumn { column: 1 });
+        assert!(next.contains("SUM('Costs'!#REF!)"), "{next}");
+        // One cell moves nothing.
+        let next = changed(&CsvBlockEdit::SetCell {
+            row: 1,
+            column: 1,
+            value: "5".into(),
+        });
+        assert_eq!(next, BOOK.replace("Tea,3", "Tea,5"));
     }
 }

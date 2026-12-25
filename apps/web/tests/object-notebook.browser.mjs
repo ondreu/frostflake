@@ -20,6 +20,7 @@ const wasmFiles = new Map([
   ["/pkm_web.wasm", ["pkm_web.wasm"]],
   ["/pkm_workflows.wasm", ["pkm_workflows.wasm", "pkm_workflows_web.wasm"]],
   ["/pkm_sheets.wasm", ["pkm_sheets.wasm", "pkm_sheets_web.wasm"]],
+  ["/pkm_tables.wasm", ["pkm_tables.wasm", "pkm_tables_web.wasm"]],
 ]);
 async function readWasm(names) {
   for (const name of names) {

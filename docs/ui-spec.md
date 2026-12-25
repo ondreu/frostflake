@@ -155,6 +155,12 @@ event itself (the canvas, tasks).
 - **One grid** (user, December 23). CSV and Markdown tables open in the same
   grid, which behaves like Excel: `docs/design/grid-parity.md`. Formulas are in
   CSV only. A dialog has one primary button.
+- **Tables and files** (user, December 25). An import or export that keeps
+  everything goes ahead. Otherwise a dialog lists what is lost, with the cells,
+  before anything is written: Cancel or go on. An exported CSV holds the values
+  or the formulas' text, as chosen. The page of an XLSX file has **Import as a
+  table**, which makes a CSV file or a note and leaves the file as it is. F4 in
+  a formula holds a reference with `$`. `docs/table-formulas.md`.
 - **Images, files and embeds in a note** (user, December 21) show only their
   content at rest, with one bar and one menu for all of them:
   `docs/design/note-embeds.md`.

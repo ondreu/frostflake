@@ -97,7 +97,7 @@ fn csv_formulas_still_evaluate_in_the_full_grid() {
 fn formula_cells_are_read_with_their_value_and_what_an_error_means() {
     let sheet =
         "Item,Qty,Price,Total\nTea,2,3.5,=[@Qty]*[@Price]\nMilk,0,2,=C3/B3\nAll,,,=SUM(D2:D2)\n";
-    let shown = shown_formulas(sheet, None).unwrap();
+    let shown = shown_formulas(sheet, None, Vec::new()).unwrap();
     let facts: Vec<(&str, &str, &str)> = shown
         .iter()
         .map(|cell| (&*cell.cell, &*cell.formula, &*cell.value))
@@ -113,16 +113,40 @@ fn formula_cells_are_read_with_their_value_and_what_an_error_means() {
     assert_eq!(shown[0].problem, None);
     assert!(shown[1].problem.unwrap().contains("divides by zero"));
     let wide = format!("{}Z\n{}=1+1\n", ",".repeat(27), ",".repeat(27));
-    assert_eq!(shown_formulas(&wide, None).unwrap()[0].cell, "AB2");
-    let other = shown_formulas("A\n='Costs'!B2\n", None).unwrap();
-    assert!(other[0].problem.unwrap().contains("workbook view"));
+    assert_eq!(
+        shown_formulas(&wide, None, Vec::new()).unwrap()[0].cell,
+        "AB2"
+    );
+    let other = shown_formulas("A\n='Costs'!B2\n", None, Vec::new()).unwrap();
+    assert!(
+        other[0]
+            .problem
+            .unwrap()
+            .contains("sheet that is not there")
+    );
 }
 
 #[test]
 fn a_cell_text_that_cannot_be_a_formula_is_explained() {
     assert_eq!(check_cell("plain"), Ok(()));
     assert_eq!(check_cell("= SUM(B2:B4)"), Ok(()));
-    let said = check_cell("=SUMIF(A:A, \"x\", B:B)").unwrap_err();
-    assert!(said.starts_with("=SUMIF("), "{said}");
-    assert!(said.contains("There is no function SUMIF"), "{said}");
+    let said = check_cell("=SUMIFF(A:A, \"x\", B:B)").unwrap_err();
+    assert!(said.starts_with("=SUMIFF("), "{said}");
+    assert!(said.contains("There is no function SUMIFF"), "{said}");
+}
+
+#[test]
+fn a_csv_file_reads_the_files_beside_it() {
+    use pkm_core::sheet::{files_read, values_among};
+    let own = "What,Sum\nAll,=SUM('Costs'!B2:B3)\nGone,=Nowhere!B2\n";
+    let file = |name: &str| match name {
+        "Costs" => Some("Item,Price\nTea,3\nMilk,=Rates!A2*2\n".to_owned()),
+        "Rates" => Some("Rate\n5\n".to_owned()),
+        _ => None,
+    };
+    let others = files_read(own, file);
+    assert_eq!(others.len(), 2);
+    let values = values_among(own, None, others).unwrap();
+    assert_eq!(values[1][1].as_deref(), Some("13"));
+    assert_eq!(values[2][1].as_deref(), Some("#REF!"));
 }

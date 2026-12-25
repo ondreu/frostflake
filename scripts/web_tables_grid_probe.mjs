@@ -359,17 +359,19 @@ async function evidenceJourney(page, name, device, excelRequests) {
   await panel.getByRole("tab", { name: "Totals" }).click();
   await grid.locator('[data-grid-cell="B2"]', { hasText: /^5$/ }).waitFor();
 
-  async function download(label) {
+  async function download(label, choice) {
     const close = await openToolbarMenu(panel, "Export");
     const response = page.waitForEvent("download");
     await panel.getByRole("button", { name: label, exact: true }).click();
+    if (choice) await page.getByRole("dialog").locator(`[data-${choice}]`).click();
     const result = await response;
     const bytes = readFileSync(await result.path());
     await close();
     return bytes;
   }
 
-  const csvBytes = await download("Export CSV");
+  assert.match((await download("Export CSV", "values")).toString("utf8"), /\*\*Combined\*\*,5\r?\n/, "a CSV file for other programs has the values");
+  const csvBytes = await download("Export CSV", "formulas");
   assert.match(csvBytes.toString("utf8"), /\*\*Combined\*\*,=SUM\('Costs'!B2:B3\)/);
   await panel.locator('input[type="file"]').setInputFiles({ name: "Csv round trip.csv", mimeType: "text/csv", buffer: csvBytes });
   await panel.getByRole("tab", { name: "Csv round trip", exact: true }).waitFor();
@@ -408,8 +410,12 @@ async function evidenceJourney(page, name, device, excelRequests) {
     name: "Dates.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     buffer: Buffer.from(await dateWorkbook.xlsx.writeBuffer()),
   });
+  // A fraction of a second is lost, and said so first.
+  const lost = page.getByRole("dialog", { name: "Import workbook" });
+  assert.match(await lost.locator('[data-loss="look"]').innerText(), /C2/);
+  await lost.locator("[data-import]").click();
   await panel.getByRole("tab", { name: "Dates", exact: true }).waitFor();
-  assert.match(await source(page, workbookPath), /Date,Timestamp,Fraction\r\n2026-03-08,2026-03-08T13:04:05,2026-03-08T13:04:05\.125/);
+  assert.match(await source(page, workbookPath), /Date,Timestamp,Fraction\r\n2026-03-08,2026-03-08 13:04:05,2026-03-08 13:04:05/);
   await panel.getByRole("tab", { name: "Totals", exact: true }).click();
   await grid.locator('[data-grid-cell="A2"]').click();
   await panel.getByPlaceholder("Type a value or =formula").fill("Saved on close");

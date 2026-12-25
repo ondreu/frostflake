@@ -54,7 +54,8 @@ form (no migration, no tests of old files).
 
 - Every behaviour gets a test; every edit is a byte patch preserving all
   bytes outside the edited range; synthetic vaults only.
-- Heavy code stays in the lazy `pkm-sheets-web` module. New ABI functions are
+- Heavy code stays in a lazy module: since December 25 `pkm-tables-web`, before
+  that `pkm-sheets-web`, which keeps object types and Bases. New ABI functions are
   checked in `scripts/web_sheets_abi.mjs` with zero imports and their own
   `#[unsafe(no_mangle)]` attributes; `pkm_web.wasm` is not enlarged and
   `WEB_BROTLI_CAP` stays 570,000. The lazy sheets module grew from 98,920 to

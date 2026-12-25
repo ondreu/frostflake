@@ -4993,7 +4993,6 @@ version = "0.1.0"
 dependencies = [
  "pkm-formula",
  "pkm-syntax",
- "pkm-xlsx",
  "regex-lite",
  "schemars 1.2.3",
  "serde",
@@ -5394,10 +5393,6 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "pkm-xlsx"
-version = "0.1.0"
 
 [[package]]
 name = "plist"

@@ -1860,9 +1860,15 @@ fn check_formula(value: &str) -> Result<(), VaultError> {
 const FORMULAS_TOLD: usize = 100;
 
 /// Adds every formula cell of `text` with its present value, so that a client
-/// never has to work one out or ask for a recalculation.
-fn tell_formulas(answer: &mut Value, text: &str, delimiter: Option<char>) {
-    let Ok(mut cells) = pkm_core::sheet::shown_formulas(text, delimiter) else {
+/// never has to work one out or ask for a recalculation. `others` are the
+/// sheets that formulas may name.
+fn tell_formulas(
+    answer: &mut Value,
+    text: &str,
+    delimiter: Option<char>,
+    others: Vec<pkm_core::sheet::WorkbookSheet>,
+) {
+    let Ok(mut cells) = pkm_core::sheet::shown_formulas(text, delimiter, others) else {
         return;
     };
     if cells.is_empty() {
@@ -1879,6 +1885,36 @@ fn tell_formulas(answer: &mut Value, text: &str, delimiter: Option<char>) {
         answer["formula_errors"] = json!(errors);
     }
     answer["formulas"] = json!(cells);
+}
+
+/// The formulas of a CSV file; `'Costs'!B2` reads `Costs.csv` beside it.
+fn tell_file_formulas(answer: &mut Value, vault: &Vault, path: &str, text: &str) {
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let others = pkm_core::sheet::files_read(text, |name| {
+        if name.contains(['/', '\\']) {
+            return None;
+        }
+        let beside = if folder.is_empty() {
+            format!("{name}.csv")
+        } else {
+            format!("{folder}/{name}.csv")
+        };
+        let note = vault.read_note(&beside).ok()?;
+        Some(note.source().to_owned())
+    });
+    tell_formulas(answer, text, None, others);
+}
+
+/// The formulas of a note's block; it may read the note's other tables.
+fn tell_block_formulas(answer: &mut Value, source: &str, index: usize) {
+    if let Ok(block) = pkm_core::csv_block::at(source, index) {
+        tell_formulas(
+            answer,
+            &source[block.body.clone()],
+            Some(block.delimiter),
+            pkm_core::csv_block::sheets_beside(source, &block),
+        );
+    }
 }
 
 impl From<CsvEditOp> for pkm_core::csv_block::CsvBlockEdit {
@@ -6995,10 +7031,7 @@ impl Server {
                 .map(|json| {
                     let mut value: Value = serde_json::from_str(&json).unwrap_or_default();
                     value["revision"] = json!(note.revision().to_string());
-                    if let Ok(block) = pkm_core::csv_block::at(note.source(), input.index) {
-                        let body = &note.source()[block.body.clone()];
-                        tell_formulas(&mut value, body, Some(block.delimiter));
-                    }
+                    tell_block_formulas(&mut value, note.source(), input.index);
                     value
                 })
         })
@@ -7066,16 +7099,8 @@ impl Server {
                 write_csv_patch(&vault, &path, revision, patch, dry_run, reason.as_deref())?;
             Ok(written.map(|mut value| {
                 match input.index {
-                    None => tell_formulas(&mut value, &next, None),
-                    Some(index) => {
-                        if let Ok(block) = pkm_core::csv_block::at(&next, index) {
-                            tell_formulas(
-                                &mut value,
-                                &next[block.body.clone()],
-                                Some(block.delimiter),
-                            );
-                        }
-                    }
+                    None => tell_file_formulas(&mut value, &vault, &path, &next),
+                    Some(index) => tell_block_formulas(&mut value, &next, index),
                 }
                 value
             }))
@@ -7292,7 +7317,7 @@ impl Server {
                     let mut value = serde_json::to_value(&page).unwrap_or_default();
                     // Values belong to the page's revision only.
                     if note.revision().to_string() == page.revision {
-                        tell_formulas(&mut value, note.source(), None);
+                        tell_file_formulas(&mut value, &vault, &input.path, note.source());
                     }
                     Ok(value)
                 })
@@ -7344,7 +7369,7 @@ impl Server {
                     if let Ok(note) = vault.read_note(&input.path)
                         && note.revision().to_string() == receipt.revision
                     {
-                        tell_formulas(&mut value, note.source(), None);
+                        tell_file_formulas(&mut value, &vault, &input.path, note.source());
                     }
                     value
                 })
@@ -14909,12 +14934,29 @@ mod tests {
         assert_eq!(read["formulas"][0]["cell"], "D2", "{read}");
         assert_eq!(read["formulas"][0]["value"], "7", "{read}");
 
+        // A formula may read the CSV file beside it, but nothing outside the folder.
+        std::fs::write(path.with_file_name("Costs.csv"), "Rate\n4\n").unwrap();
+        for (value, want) in [("='Costs'!A2*2", "8"), ("='../Costs'!A2", "#REF!")] {
+            let planned = server
+                .edit_csv_block(params(json!({
+                    "path": "Budget.csv", "expected_revision": read["revision"], "dry_run": true,
+                    "edit": { "op": "set_cell", "row": 2, "column": 3, "value": value },
+                })))
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            let cells = planned["formulas"].as_array().unwrap();
+            let cell = cells.iter().find(|cell| cell["cell"] == "D3").unwrap();
+            assert_eq!(cell["value"], want, "{planned}");
+        }
+
         // A function that does not exist writes nothing and names the nearest.
         let revision = read["revision"].as_str().unwrap().to_owned();
         let refused = server
             .edit_csv_block(params(json!({
                 "path": "Budget.csv", "expected_revision": revision,
-                "edit": { "op": "set_cell", "row": 2, "column": 3, "value": "=VLOOKUP(A2,A2:C3,3)" },
+                "edit": { "op": "set_cell", "row": 2, "column": 3, "value": "=VLOOK(A2,A2:C3,3)" },
             })))
             .await
             .unwrap();
@@ -14922,7 +14964,7 @@ mod tests {
         assert_eq!(refused["error"], "invalid_formula", "{refused}");
         let said = refused["message"].as_str().unwrap();
         assert!(
-            said.contains("no function VLOOKUP") && said.contains("LOOKUP(value"),
+            said.contains("no function VLOOK") && said.contains("VLOOKUP(value"),
             "{said}"
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), sheet);

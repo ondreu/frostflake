@@ -75,8 +75,14 @@ const MERMAID_BROTLI_CAP = 120_000;
 // the Bases evaluator (filters, grouping, view-definition planning, saving an
 // automatic view as a .base file) and the CSV-table plus compact
 // object-definition ABI. Measured separately: 283,410 and 156,760 Brotli
-// bytes; the cap covers their combined footprint in this merged module.
-const SHEETS_BROTLI_CAP = 420_000;
+// bytes; the cap covered their combined footprint in one module.
+// December 25, 2026: CSV tables have a module of their own, because Excel's
+// functions, XLSX exchange and references across sheets brought the shared one
+// to 431,866, over its 420,000. Object types and Bases alone measure 322,327
+// Brotli (1,211,553 raw) and tables 308,455 (1,177,334 raw); each cap is that
+// plus about 5%, and a note with a CSV table loads less than before.
+const SHEETS_BROTLI_CAP = 340_000;
+const TABLES_BROTLI_CAP = 325_000;
 // The tasks module is lazily loaded like Mermaid and Sheets (fetched by
 // apps/web when a note with checkboxes, the task overview or a query block
 // first needs it). Raised from 190,000 on December 22, 2026: listing,
@@ -156,6 +162,9 @@ const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
   "pkm_sheets_web.wasm": SHEETS_BROTLI_CAP,
+  "pkm_sheets.wasm": SHEETS_BROTLI_CAP,
+  "pkm_tables_web.wasm": TABLES_BROTLI_CAP,
+  "pkm_tables.wasm": TABLES_BROTLI_CAP,
   "pkm_tasks_web.wasm": TASKS_BROTLI_CAP,
   "pkm_workflows_web.wasm": WORKFLOWS_BROTLI_CAP,
   "pkm_workflows.wasm": WORKFLOWS_BROTLI_CAP,

@@ -579,16 +579,17 @@ pub fn recalculate_sheet_ex(
     source: &str,
     delimiter: Option<char>,
 ) -> Result<Vec<Vec<Option<String>>>, SheetError> {
-    let sheet = parse_ex(source, delimiter)?;
-    let table = formula_table(
-        sheet
-            .rows
-            .into_iter()
-            .map(|row| row.cells.into_iter().map(|cell| cell.value).collect())
-            .collect(),
-        true,
-    );
-    let values = pkm_formula::recalculate(&table);
+    values_among(source, delimiter, Vec::new())
+}
+
+/// `recalculate_sheet` for a sheet whose formulas may read `others` by name.
+pub fn values_among(
+    source: &str,
+    delimiter: Option<char>,
+    others: Vec<WorkbookSheet>,
+) -> Result<Vec<Vec<Option<String>>>, SheetError> {
+    let table = formula_table(texts(source, delimiter)?, true);
+    let values = recalculate_among(&table, others);
     Ok(formula_values(&table, values))
 }
 
@@ -645,18 +646,16 @@ pub struct ShownFormula {
     pub problem: Option<&'static str>,
 }
 
-/// Every formula cell of a sheet with its present value, row by row.
+/// Every formula cell of a sheet with its present value, row by row. `others`
+/// are the sheets its formulas may name.
 pub fn shown_formulas(
     source: &str,
     delimiter: Option<char>,
+    others: Vec<WorkbookSheet>,
 ) -> Result<Vec<ShownFormula>, SheetError> {
-    let rows: Vec<Vec<String>> = parse_ex(source, delimiter)?
-        .rows
-        .into_iter()
-        .map(|row| row.cells.into_iter().map(|cell| cell.value).collect())
-        .collect();
+    let rows = texts(source, delimiter)?;
     let table = formula_table(rows.clone(), true);
-    let values = pkm_formula::recalculate(&table);
+    let values = recalculate_among(&table, others);
     let body = rows.into_iter().skip(1).zip(values).enumerate();
     Ok(body
         .flat_map(|(row, (texts, values))| {
@@ -665,7 +664,6 @@ pub fn shown_formulas(
                 .filter_map(|(column, (formula, value))| {
                     let value = value?;
                     let problem = match &value {
-                        pkm_formula::Value::Error(_) if formula.contains('!') => Some(OTHER_SHEET),
                         pkm_formula::Value::Error(error) => Some(error.about()),
                         _ => None,
                     };
@@ -681,9 +679,90 @@ pub fn shown_formulas(
         .collect())
 }
 
-/// Sheets are only read together in the app's workbook view.
-const OTHER_SHEET: &str =
-    "it reads another table of the note, which only the app's workbook view works out";
+/// The local time for `TODAY` and `NOW`; see [`pkm_formula::set_now`].
+pub fn set_now(serial: f64) {
+    pkm_formula::set_now(serial);
+}
+
+/// Where a program with a clock of its own reads that time from.
+pub fn set_clock(clock: fn() -> f64) {
+    pkm_formula::set_clock(clock);
+}
+
+/// A day as formulas count it.
+pub fn day_number(year: i64, month: i64, day: i64) -> f64 {
+    pkm_formula::date::serial(year, month, day)
+}
+
+/// The cells' texts, row by row.
+pub fn texts(source: &str, delimiter: Option<char>) -> Result<Vec<Vec<String>>, SheetError> {
+    Ok(parse_ex(source, delimiter)?
+        .rows
+        .into_iter()
+        .map(|row| row.cells.into_iter().map(|cell| cell.value).collect())
+        .collect())
+}
+
+/// The values of one sheet whose formulas may read the others by name.
+fn recalculate_among(
+    table: &pkm_formula::Table,
+    others: Vec<WorkbookSheet>,
+) -> Vec<Vec<Option<pkm_formula::Value>>> {
+    let others: Vec<_> = others.into_iter().map(WorkbookSheet::table).collect();
+    // One of the others may be this very sheet, by its name.
+    let named: Vec<_> = std::iter::once(("", table))
+        .chain(others.iter().map(|(name, table)| (name.as_str(), table)))
+        .collect();
+    pkm_formula::recalculate_workbook(&named).swap_remove(0)
+}
+
+/// The names of other sheets that the formulas of `rows` read, each once.
+pub fn sheets_read(rows: &[Vec<String>]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for cell in rows.iter().skip(1).flatten() {
+        let Some(formula) = cell.strip_prefix('=').filter(|text| text.contains('!')) else {
+            continue;
+        };
+        for name in pkm_formula::parser::sheets(formula) {
+            if !names.iter().any(|known| known.eq_ignore_ascii_case(&name)) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+/// The most files one CSV file's formulas are followed into.
+const FILES_READ: usize = 16;
+
+/// The CSV files the formulas of a file read, and those they read in turn:
+/// `'Costs'!B2` is `Costs.csv` beside it. `read` gives the text of one.
+pub fn files_read(
+    source: &str,
+    mut read: impl FnMut(&str) -> Option<String>,
+) -> Vec<WorkbookSheet> {
+    let mut found: Vec<WorkbookSheet> = Vec::new();
+    let mut wanted = texts(source, None).map_or_else(|_| Vec::new(), |rows| sheets_read(&rows));
+    let mut asked = 0;
+    while asked < wanted.len() && found.len() < FILES_READ {
+        let name = wanted[asked].clone();
+        asked += 1;
+        let Some(rows) = read(&name).and_then(|text| texts(&text, None).ok()) else {
+            continue;
+        };
+        for next in sheets_read(&rows) {
+            if !wanted.iter().any(|known| known.eq_ignore_ascii_case(&next)) {
+                wanted.push(next);
+            }
+        }
+        found.push(WorkbookSheet {
+            name,
+            rows,
+            formulas: true,
+        });
+    }
+    found
+}
 
 /// `A`, `B`, … `Z`, `AA` for a column counted from 0.
 fn column_letters(column: usize) -> String {
@@ -717,20 +796,24 @@ pub fn check_cell_json(value: &str) -> String {
     serde_json::json!(check_cell(value).err()).to_string()
 }
 
-/// One named sheet as sent by the workbook view.
-#[derive(serde::Deserialize)]
+/// One named sheet: a table of a note, or a CSV file.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct WorkbookSheet {
-    name: String,
-    rows: Vec<Vec<String>>,
-    formulas: bool,
+    pub name: String,
+    pub rows: Vec<Vec<String>>,
+    /// Whether `=` begins a formula, as in CSV; not in a Markdown table.
+    pub formulas: bool,
+}
+
+impl WorkbookSheet {
+    pub(crate) fn table(self) -> (String, pkm_formula::Table) {
+        (self.name, formula_table(self.rows, self.formulas))
+    }
 }
 
 /// Recalculates a whole note workbook using the same evaluator as standalone sheets.
 pub fn workbook_formulas_json(workbook: Vec<WorkbookSheet>) -> String {
-    let tables: Vec<_> = workbook
-        .into_iter()
-        .map(|sheet| (sheet.name, formula_table(sheet.rows, sheet.formulas)))
-        .collect();
+    let tables: Vec<_> = workbook.into_iter().map(WorkbookSheet::table).collect();
     let named: Vec<_> = tables
         .iter()
         .map(|(name, table)| (name.as_str(), table))

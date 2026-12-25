@@ -415,10 +415,8 @@ export const tauriHost: NoteHost = {
     if (output?.error) throw { message: output.error };
     return output.markdown as string;
   },
-  async exportXlsx(name, rows) {
-    const bytes = await invoke<number[]>("export_xlsx", { request: JSON.stringify({ name, rows }) });
-    return new Uint8Array(bytes);
-  },
+  sheetExchange: async (request) => JSON.parse(await invoke<string>("sheet_exchange", { request: JSON.stringify(request) })),
+  saveFile: (name, bytes) => invoke<boolean>("save_file", { name, bytes: Array.from(bytes) }),
   async templateFromFields(typeName: string, properties: [string, string][]) {
     return invoke<string>("template_from_fields", { typeName, properties });
   },

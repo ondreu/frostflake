@@ -4184,45 +4184,10 @@ fn workbook_formulas(sheets: Vec<pkm_core::sheet::WorkbookSheet>) -> String {
     pkm_core::sheet::workbook_formulas_json(sheets)
 }
 
-/// Exports an XLSX workbook (values plus formulas); the JSON request is
-/// `{"name", "rows"}`. It never writes a vault file. Test launchers can set
-/// `PKM_TEST_SAVE_FILE` to have the exact bytes written outside the vault,
-/// the same override the recovery-kit save uses, so a native harness can
-/// check the export without depending on WebKit's download folder.
+/// Cells on their way to or from an XLSX file; it never touches the vault.
 #[tauri::command]
-fn export_xlsx(request: String) -> Result<Vec<u8>, String> {
-    let bytes = pkm_core::xlsx_export::export(request.as_bytes())?;
-    write_export_override(env::var_os("PKM_TEST_SAVE_FILE").as_deref(), &bytes)?;
-    Ok(bytes)
-}
-
-/// The test-only export sink. The path is absolute in the harness and is
-/// written directly, never inside the vault and never deleted by this code.
-fn write_export_override(path: Option<&std::ffi::OsStr>, bytes: &[u8]) -> Result<(), String> {
-    let Some(path) = path else { return Ok(()) };
-    let path = PathBuf::from(path);
-    std::fs::write(&path, bytes)
-        .map_err(|error| format!("Could not write the export to {}: {error}", path.display()))
-}
-
-#[cfg(test)]
-mod export_override_tests {
-    use super::write_export_override;
-    use std::ffi::OsStr;
-
-    #[test]
-    fn export_override_writes_the_exact_bytes_outside_the_vault() {
-        let dir = std::env::temp_dir().join(format!("pkm-export-override-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("a private test directory");
-        let file = dir.join("sheet.xlsx");
-        let bytes = b"PK<f>A2*B2</f><v>6</v>";
-        write_export_override(None, bytes).expect("no override writes nowhere");
-        assert!(!file.exists());
-        write_export_override(Some(OsStr::new(file.to_str().expect("utf8 path"))), bytes)
-            .expect("the override writes");
-        assert_eq!(std::fs::read(&file).expect("the export file"), bytes);
-        std::fs::remove_dir_all(&dir).expect("clean up the test directory");
-    }
+fn sheet_exchange(request: String) -> Result<String, String> {
+    pkm_core::sheet_exchange::exchange_json(request.as_bytes())
 }
 
 /// Plans minimal YAML patches for one view definition edit.
@@ -5572,7 +5537,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sheet_formulas,
         check_cell,
         workbook_formulas,
-        export_xlsx,
+        sheet_exchange,
+        sync_setup::save_file,
         plan_base_view_edit,
         create_base_file,
         template_from_fields,

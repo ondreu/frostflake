@@ -5,7 +5,7 @@ export type FormulaFunction = { name: string; args: string[]; about: string; ali
 /** Optional arguments stand in brackets, `…` takes any number. */
 export const FORMULA_FUNCTIONS: readonly FormulaFunction[] = [
   { name: "SUM", args: ["value", "…"], about: "Adds numbers" },
-  { name: "SUMIF", args: ["range", "condition", "[values]"], about: "Adds the values where a condition holds, such as ">5"" },
+  { name: "SUMIF", args: ["range", "condition", "[values]"], about: "Adds the values where a condition holds, such as \">5\"" },
   { name: "SUMIFS", args: ["values", "range", "condition", "…"], about: "Adds the values where every condition holds" },
   { name: "SUMPRODUCT", args: ["range", "…"], about: "Multiplies ranges cell by cell and adds the products" },
   { name: "SUBTOTAL", args: ["kind", "range", "…"], about: "Adds (kind 9), averages (1), counts (2) … without the subtotals inside" },
@@ -111,7 +111,7 @@ export const FORMULA_FUNCTIONS: readonly FormulaFunction[] = [
   { name: "PROPER", args: ["text"], about: "Each word with a capital" },
   { name: "REPT", args: ["text", "times"], about: "A text several times" },
   { name: "EXACT", args: ["text", "text"], about: "Whether two texts are the same, case too" },
-  { name: "TEXT", args: ["value", "format"], about: "A number or date written as a format says, such as "0.00" or "d mmm yyyy"" },
+  { name: "TEXT", args: ["value", "format"], about: "A number or date written as a format says, such as \"0.00\" or \"d mmm yyyy\"" },
   { name: "FIXED", args: ["number", "[digits]", "[ungrouped]"], about: "A number as text with so many decimals" },
   { name: "VALUE", args: ["text"], about: "A text as a number" },
   { name: "NUMBERVALUE", args: ["text", "[decimal mark]", "[group mark]"], about: "A text as a number with given marks" },
@@ -149,7 +149,7 @@ export const FORMULA_FUNCTIONS: readonly FormulaFunction[] = [
   { name: "EDATE", args: ["date", "months"], about: "The same day some months later" },
   { name: "EOMONTH", args: ["date", "months"], about: "The last day of a month some months later" },
   { name: "DAYS", args: ["end", "start"], about: "How many days lie between two dates" },
-  { name: "DATEDIF", args: ["start", "end", "unit"], about: "Whole years ("Y"), months ("M") or days ("D") between two dates" },
+  { name: "DATEDIF", args: ["start", "end", "unit"], about: "Whole years (\"Y\"), months (\"M\") or days (\"D\") between two dates" },
   { name: "DATEVALUE", args: ["text"], about: "A text as a date" },
   { name: "TIMEVALUE", args: ["text"], about: "A text as a time" },
   { name: "NETWORKDAYS", args: ["start", "end", "[holidays]"], about: "How many working days, both ends included" },

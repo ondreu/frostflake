@@ -12,6 +12,7 @@ import { columnName } from "./grid.ts";
 import { applyPatches } from "./history.ts";
 import type { BaseFilter, BaseResult, BaseViewEdit, Comment, CsvBlockEdit, MermaidOperation, NoteHost, Snapshot, TableEdit } from "./host.ts";
 import { applyPatch, sliceBytes, type Unit } from "./units.ts";
+import { fileValues } from "./sheet-book.ts";
 
 const LIMIT = 40_000;
 const cut = (value: string) => value.length > LIMIT ? `${value.slice(0, LIMIT)}\n[…cut: it is longer]` : value;
@@ -118,28 +119,26 @@ function tableEdit(rows: string[][], change: Record<string, unknown>): TableEdit
 }
 
 /** The present value of each formula cell of a sheet; null where a cell is plain. */
-async function formulaValues(host: NoteHost, source: string, blockIndex: number | undefined): Promise<(string | null)[][]> {
-  const computed = await core(blockIndex === undefined ? host.sheetFormulas(source) : host.csvBlock(source, blockIndex));
+async function formulaValues(host: NoteHost, path: string, source: string, rows: string[][], blockIndex: number | undefined): Promise<(string | null)[][]> {
+  const computed = await core(blockIndex === undefined ? fileValues(host, path, source, rows) : host.csvBlock(source, blockIndex));
   return "values" in computed ? computed.values : [];
 }
 
 const isError = (value: string) => Object.hasOwn(FORMULA_ERRORS, value);
-/** What an error means there; other tables of a note are only read together in the workbook view. */
-const errorSaid = (formula: string, value: string) => formula.includes("!") ? "it reads another table of the note, which only the app's workbook view works out" : FORMULA_ERRORS[value];
 
 /** How many formula cells an answer names; the rest are counted. */
 const VALUES_TOLD = 60;
 
 /** The formulas of a sheet as they work out now, errors first, for the answer to a change. */
-async function valuesNow(host: NoteHost, source: string, blockIndex: number | undefined): Promise<string> {
+async function valuesNow(host: NoteHost, path: string, source: string, blockIndex: number | undefined): Promise<string> {
   const rows = await rowsOf(host, { source } as Snapshot, { kind: "csv", at: 0, blockIndex });
-  const values = await formulaValues(host, source, blockIndex);
+  const values = await formulaValues(host, path, source, rows, blockIndex);
   const cells = values.flatMap((row, r) => row.flatMap((value, c) => value === null ? [] : [{ row: r, name: rows[0]?.[c] || columnName(c), at: `${columnName(c)}${r + 1}`, formula: rows[r]?.[c] ?? "", value }]));
   if (!cells.length) return "";
   const wrong = cells.filter((cell) => isError(cell.value));
   const told = [...wrong, ...cells.filter((cell) => !isError(cell.value))].slice(0, VALUES_TOLD);
   return `${wrong.length ? `${wrong.length} of ${cells.length} formulas show an error; correct them. ` : ""}Formulas now: ${told.map((cell) =>
-    `row ${cell.row} ${cell.name} (${cell.at}) ${cell.formula} is ${cell.value || "empty"}${isError(cell.value) ? ` (${errorSaid(cell.formula, cell.value)})` : ""}`).join("; ")}${
+    `row ${cell.row} ${cell.name} (${cell.at}) ${cell.formula} is ${cell.value || "empty"}${isError(cell.value) ? ` (${FORMULA_ERRORS[cell.value]})` : ""}`).join("; ")}${
     cells.length > told.length ? `; and ${cells.length - told.length} more, see read_table` : ""}.`;
 }
 
@@ -195,7 +194,7 @@ async function editTable(host: NoteHost, args: Record<string, unknown>): Promise
     { path, ...changedLines(note.source, source) });
   const table = (await tablesIn(host, path, source))[index];
   // The values go back with the answer, so there is nothing left to recalculate or to read again.
-  const said = table?.kind === "csv" ? await valuesNow(host, source, table.blockIndex) : "";
+  const said = table?.kind === "csv" ? await valuesNow(host, path, source, table.blockIndex) : "";
   if (said) change.said = () => said;
   return changes.some((item) => item.op === "delete_row" || item.op === "delete_column") ? { ...change, ask: true } : change;
 }
@@ -351,13 +350,13 @@ export const read: AreaModule["read"] = async (call, { host, report }: AreaConte
       const { path, note, index, tables } = await tableNamed(host, args);
       const table = tables[index];
       const rows = await rowsOf(host, note, table);
-      const values = table.kind === "csv" ? await formulaValues(host, note.source, table.blockIndex) : [];
+      const values = table.kind === "csv" ? await formulaValues(host, path, note.source, rows, table.blockIndex) : [];
       report?.({ kind: "read", label: "Read a table of", paths: [path] });
       return cut(JSON.stringify({ path, table: index + 1, of: tables.length, kind: table.kind, header: rows[0] ?? [],
         ...(table.kind === "csv" ? { note: "In a formula the header is row 1, so row 1 here is row 2 there." } : {}),
         rows: rows.slice(1).map((cells, at) => ({ row: at + 1, cells: cells.map((cell, c) => {
           const value = values[at + 1]?.[c];
-          return value == null ? cell : { formula: cell, value, ...(isError(value) ? { problem: errorSaid(cell, value) } : {}) };
+          return value == null ? cell : { formula: cell, value, ...(isError(value) ? { problem: FORMULA_ERRORS[value] } : {}) };
         }) })) }));
     }
     case "query_base": {

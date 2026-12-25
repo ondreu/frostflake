@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   calculate, columnValues, displayedOrder, emptyView, escapeCell, gridCommand, inRange, jumpEdge, jumpFocus,
-  matches, moveFocus, normalizeRange, numeric, onShownRows, parseTsv, pasteCells, rangeCells, rangeValues,
+  matches, moveFocus, normalizeRange, numeric, amount, CURRENCIES, onShownRows, parseTsv, pasteCells, rangeCells, rangeValues,
   shownRow, toTsv, unescapeCell, usedBounds, type Bounds,
 } from "../src/grid-parity.ts";
 
@@ -102,6 +102,8 @@ test("filter and sort compose on the same view", () => {
 });
 
 test("cells with spaces, commas and diacritics parse as numbers only when they are numbers", () => {
+  assert.deepEqual(["$68.10", "-€2,5", "1 234,50 Kč", "15 %", "$1,234", "1,234.5", "3 apples", "$x"].map(amount), [68.1, -2.5, 1234.5, 0.15, 1234, 1234.5, null, null]);
+  assert.equal(calculate(["$120.00", "$340.50"], "sum"), "460.5", "money is added up, as a formula does");
   assert.equal(numeric("1 200"), 1200);
   assert.equal(numeric("2,5"), 2.5);
   assert.equal(numeric("2\u00a0500"), 2500);
@@ -176,4 +178,11 @@ test("sequential grid writes find the table at its position after its hash chang
   const editor = readFileSync(new URL("../src/rich-editor.tsx", import.meta.url), "utf8");
   const plan = editor.slice(editor.indexOf("planTable(unit: Unit"), editor.indexOf("mermaidEdit(", editor.indexOf("planTable(unit: Unit")));
   assert.match(plan, /this\.tableAt\(base\.units, unit\)/, "a range paste must not refuse its second cell");
+});
+
+test("the app reads the currencies that the formula engine reads", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const engine = await readFile(new URL("../../../crates/pkm-formula/src/number.rs", import.meta.url), "utf8");
+  const list = /pub const CURRENCIES[^=]*= \[([^\]]*)\]/.exec(engine)![1];
+  assert.deepEqual(CURRENCIES, [...list.matchAll(/"([^"]+)"/g)].map(([, mark]) => mark));
 });
