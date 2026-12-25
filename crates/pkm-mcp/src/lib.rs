@@ -123,7 +123,7 @@ fn known_file(vault: &Vault, path: &str) -> Result<(), VaultError> {
 fn read_only_refusal() -> CallToolResult {
     CallToolResult::structured_error(json!({
         "error": "read_only",
-        "message": "Start the server with --allow-write to write.",
+        "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write).",
     }))
 }
 
@@ -1935,7 +1935,7 @@ struct EditCsvBlock {
     index: Option<usize>,
     /// The edit; rows count from 0 (the header), columns from 0.
     edit: CsvEditOp,
-    /// Report the byte patch and write nothing (works without --allow-write).
+    /// Report the byte patch and write nothing (works on a read-only server).
     dry_run: Option<bool>,
     /// Why you make this change, recorded in the audit log.
     reason: Option<String>,
@@ -2096,8 +2096,8 @@ struct MoveNote {
     new_path: String,
     /// Revision returned by read_note for the note.
     expected_revision: String,
-    /// Report the links that would change and write nothing (works without
-    /// --allow-write).
+    /// Report the links that would change and write nothing (works on
+    /// a read-only server).
     #[serde(default)]
     dry_run: bool,
     /// An id of your choice for this move; send the same one again to learn
@@ -2135,8 +2135,8 @@ struct MoveDoneTasks {
     expected_revision: String,
     /// Refuse when the archive note is no longer at this revision.
     expected_archive_revision: Option<String>,
-    /// Report what would move and write nothing (works without
-    /// --allow-write).
+    /// Report what would move and write nothing (works on
+    /// a read-only server).
     #[serde(default)]
     dry_run: bool,
     /// Why you make this change, recorded in the audit log: one line of at
@@ -2175,7 +2175,7 @@ struct EditBase {
     /// The changes, applied in order and written as one edit. See the tool's
     /// description for the fields.
     edits: Vec<serde_json::Map<String, serde_json::Value>>,
-    /// Return the new text and write nothing (works without --allow-write).
+    /// Return the new text and write nothing (works on a read-only server).
     #[serde(default)]
     dry_run: bool,
     /// Why you make this change, recorded in the audit log: one line of at
@@ -2375,7 +2375,7 @@ struct EditTable {
     #[serde(flatten)]
     edit: EditTableOp,
     /// Report the patch without writing the note (default false). Works
-    /// without --allow-write.
+    /// on a read-only server.
     dry_run: Option<bool>,
     /// Why you make this change, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
@@ -2399,8 +2399,8 @@ struct RenameTag {
     /// The new name, written as given (letter case kept). It must read as an
     /// inline tag: letters, digits, `_`, `-`, and `/`, not digits alone.
     to: String,
-    /// List every change without writing (default false). Works without
-    /// --allow-write.
+    /// List every change without writing (default false). Works on
+    /// a read-only server.
     dry_run: Option<bool>,
     /// For a write: the `plan` a dry run returned for the same rename. If the
     /// vault changed since, the rename is rejected with tags_changed and
@@ -2425,7 +2425,7 @@ struct DeleteNote {
     expected_revision: String,
     /// List the inbound links the delete would break (path, link, target,
     /// start_byte, end_byte) without writing (default false). Works
-    /// without --allow-write.
+    /// on a read-only server.
     dry_run: Option<bool>,
     /// For a write: your ID for this delete (letters, digits, `-`, `_`).
     /// Resending the same request with the same batch_id after an
@@ -2443,8 +2443,8 @@ struct TrashPath {
     /// (under `.trash/`).
     trash_path: String,
     /// List what would happen without writing (default false). Works
-    /// without --allow-write for restore_from_trash; delete_forever
-    /// still needs --allow-write even for its dry run.
+    /// on a read-only server for restore_from_trash; delete_forever
+    /// still needs a server that may write even for its dry run.
     dry_run: Option<bool>,
     /// The trashed file's revision, as list_trash reported it. A stale
     /// revision refuses and changes nothing.
@@ -3190,8 +3190,8 @@ struct UndoBatch {
     /// The batch_id to reverse.
     batch_id: String,
     /// Plan only: report what undo would restore without writing
-    /// (default false). Works without --allow-write when dry_run is true
-    /// only if the server has batch state; a write needs --allow-write.
+    /// (default false). Works on a read-only server when dry_run is true
+    /// only if the server has batch state; a write needs a server that may write.
     dry_run: Option<bool>,
     /// Your ID for the undo batch itself; resending the same ID reports
     /// the first outcome. Default: a fresh id derived from batch_id.
@@ -3211,7 +3211,7 @@ struct ExtractSection {
     /// exist yet; folders are created).
     new_path: String,
     /// Plan only: write nothing and return the full plan (default false).
-    /// Works without --allow-write.
+    /// Works on a read-only server.
     dry_run: Option<bool>,
     /// Your ID for the extraction batch; resending the same ID reports the
     /// first outcome. Default: derived from path and heading.
@@ -3255,7 +3255,7 @@ struct CompleteTask {
     /// For reschedule: the new due date, YYYY-MM-DD.
     date: Option<String>,
     /// Plan only: report the planned line without writing (default false).
-    /// Works without --allow-write.
+    /// Works on a read-only server.
     dry_run: Option<bool>,
     /// Why you change the task, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
@@ -3286,7 +3286,7 @@ struct EditTask {
     /// The tags after the words, all of them; an empty list removes them.
     tags: Option<Vec<String>>,
     /// Plan only: report the planned line without writing (default
-    /// false). Works without --allow-write.
+    /// false). Works on a read-only server.
     dry_run: Option<bool>,
     /// Why you change the task, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
@@ -3441,7 +3441,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Answer a message from list_chats as the agent it was sent to. State working says you picked it up; needs_you asks the user a question; done and failed end it with your result in Markdown. Adds one message to the conversation and changes no note and no earlier message. Requires --allow-write.",
+        description = "Answer a message from list_chats as the agent it was sent to. State working says you picked it up; needs_you asks the user a question; done and failed end it with your result in Markdown. Adds one message to the conversation and changes no note and no earlier message. Requires a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -3640,7 +3640,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Apply the apply_request of an add/update/move/remove_home_card preview, unchanged, as request. The current layout and card revisions are rechecked before any write. Add writes the card first, then the layout; a layout failure can leave only an unreferenced recoverable card. Remove never deletes card files. This is the explicit confirmation step and requires --allow-write.",
+        description = "Apply the apply_request of an add/update/move/remove_home_card preview, unchanged, as request. The current layout and card revisions are rechecked before any write. Add writes the card first, then the layout; a layout failure can leave only an unreferenced recoverable card. Remove never deletes card files. This is the explicit confirmation step and requires a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -4433,7 +4433,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Propose one exit for a pending conflict without applying it: adopt_mine (the bytes at the path, including edits made while the banner was up), adopt_theirs, adopt_merged (only when the shared core merge is clean), keep_both (theirs under a clearly named sibling), discard (theirs stays in history only), or later. Read-only: it returns the exact target path, bytes and current revision for the user to see. An agent may only propose; after the user confirms, apply with edit_note / resolve_pending_conflict under --allow-write.",
+        description = "Propose one exit for a pending conflict without applying it: adopt_mine (the bytes at the path, including edits made while the banner was up), adopt_theirs, adopt_merged (only when the shared core merge is clean), keep_both (theirs under a clearly named sibling), discard (theirs stays in history only), or later. Read-only: it returns the exact target path, bytes and current revision for the user to see. An agent may only propose; after the user confirms, apply with edit_note / resolve_pending_conflict.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn propose_conflict_exit(
@@ -4665,7 +4665,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Restore one version from the merged timeline as a new revision-checked write against the note's current revision, so a concurrent edit produces a conflict instead of an overwrite. Works for local snapshots without sync. Requires --allow-write and obeys --write-scope.",
+        description = "Restore one version from the merged timeline as a new revision-checked write against the note's current revision, so a concurrent edit produces a conflict instead of an overwrite. Works for local snapshots without sync. Requires a server that may write and obeys --write-scope.",
         annotations(read_only_hint = false, open_world_hint = false)
     )]
     async fn restore_version(
@@ -4772,7 +4772,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Import one file into the vault as an attachment: base64 bytes and a plain file name. The folder is the vault's attachment folder (an external Obsidian vault's attachmentFolderPath, otherwise Attachments/), or folder when given (an explorer drop target); note_path resolves a ./ folder against that note. A taken name gains ` 1`, ` 2`, … — nothing is ever overwritten, so this needs no revision check and resending imports a second copy under the next free name. Returns the vault path that landed and the text a note inserts for it (![[...]] for images, PDFs and media, [[...]] for everything else): insert that text through edit_note/apply_batch to link the file. At most 64 MiB decoded (too_large); an unusable name is invalid_attachment_name. Needs --allow-write; the write is audited.",
+        description = "Import one file into the vault as an attachment: base64 bytes and a plain file name. The folder is the vault's attachment folder (an external Obsidian vault's attachmentFolderPath, otherwise Attachments/), or folder when given (an explorer drop target); note_path resolves a ./ folder against that note. A taken name gains ` 1`, ` 2`, … — nothing is ever overwritten, so this needs no revision check and resending imports a second copy under the next free name. Returns the vault path that landed and the text a note inserts for it (![[...]] for images, PDFs and media, [[...]] for everything else): insert that text through edit_note/apply_batch to link the file. At most 64 MiB decoded (too_large); an unusable name is invalid_attachment_name. Needs a server that may write; the write is audited.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -4787,7 +4787,7 @@ impl Server {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write).",
             })));
         }
         let bytes = match decode_base64(&input.bytes_base64) {
@@ -5181,7 +5181,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Add a task line to a note through the shared write path. It goes to the end of the note (elsewhere: write the line there with edit_note). With no target, append it to today's daily note and create that note through the daily-notes path when it is missing; the vault's global filter tag is added to the line. Optional due, scheduled, and start accept YYYY-MM-DD or natural words (tomorrow, fri, next week) and are written as Dataview fields ([due:: ...]; a date already in text wins); priority is highest/high/medium/low/lowest, repeat is rule text like \"every week\", tags are extra #tags. Bytes outside the inserted line are preserved. Returns the note path, its new revision, and the inserted byte range. Needs --allow-write and a batch journal.",
+        description = "Add a task line to a note through the shared write path. It goes to the end of the note (elsewhere: write the line there with edit_note). With no target, append it to today's daily note and create that note through the daily-notes path when it is missing; the vault's global filter tag is added to the line. Optional due, scheduled, and start accept YYYY-MM-DD or natural words (tomorrow, fri, next week) and are written as Dataview fields ([due:: ...]; a date already in text wins); priority is highest/high/medium/low/lowest, repeat is rule text like \"every week\", tags are extra #tags. Bytes outside the inserted line are preserved. Returns the note path, its new revision, and the inserted byte range. Needs a server that may write and a batch journal.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -5196,7 +5196,7 @@ impl Server {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write).",
             })));
         }
         if !self.vault.can_batch() {
@@ -5325,7 +5325,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Process one inbox capture at `path`, still at `revision`: without a mode it does what the vault's own setting says (see vault_rules); mode `trash` moves it to the Trash, `flag` adds `processed: true`, `replace` sets `inbox: processed`, `move` moves it (with `folder`, default Inbox/Processed) rewriting inbound links or refusing with link_problems, and `archive` moves it there and only then flags it. Unless it goes to the Trash, a capture still named by its time (`YYYYMMDDHHmm.md`) gets its title as its file name, numbered when that is taken, with links to it rewritten; the returned path is the new one. Turn it into a task with add_task first, then flag it here; move its body into a note with apply_batch, then flag it here. A stale revision refuses with a conflict and nothing is written. Returns the capture's path, revision, whether it is processed, and trash_path when it went to the Trash (restore_from_trash brings it back). Writing needs --allow-write and a batch journal.",
+        description = "Process one inbox capture at `path`, still at `revision`: without a mode it does what the vault's own setting says (see vault_rules); mode `trash` moves it to the Trash, `flag` adds `processed: true`, `replace` sets `inbox: processed`, `move` moves it (with `folder`, default Inbox/Processed) rewriting inbound links or refusing with link_problems, and `archive` moves it there and only then flags it. Unless it goes to the Trash, a capture still named by its time (`YYYYMMDDHHmm.md`) gets its title as its file name, numbered when that is taken, with links to it rewritten; the returned path is the new one. Turn it into a task with add_task first, then flag it here; move its body into a note with apply_batch, then flag it here. A stale revision refuses with a conflict and nothing is written. Returns the capture's path, revision, whether it is processed, and trash_path when it went to the Trash (restore_from_trash brings it back). Writing needs a server that may write and a batch journal.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -5340,7 +5340,7 @@ impl Server {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write).",
             })));
         }
         if !self.vault.can_batch() {
@@ -5494,7 +5494,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Rename or move one note and rewrite the links that point at it, as the apps do (the same shared move as an apply_batch move, in one step). The target must be free and its folder must exist; nothing is ever overwritten. A stale expected_revision returns a conflict, and if a linking note changes while the move is planned, nothing is written. If a link cannot be rewritten (for example in a folder this client may not write) the move is refused link_problems. dry_run returns the links that would change and writes nothing. A write needs --allow-write and batch state; the reply lists the files whose links changed.",
+        description = "Rename or move one note and rewrite the links that point at it, as the apps do (the same shared move as an apply_batch move, in one step). The target must be free and its folder must exist; nothing is ever overwritten. A stale expected_revision returns a conflict, and if a linking note changes while the move is planned, nothing is written. If a link cannot be rewritten (for example in a folder this client may not write) the move is refused link_problems. dry_run returns the links that would change and writes nothing. A write needs a server that may write and batch state; the reply lists the files whose links changed.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -5554,7 +5554,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Move the done tasks of one note to the end of another, such as an archive note, byte for byte with everything indented under them. Which checkboxes are tasks follows the vault's task filter (see task_filter). A done task with an open task above or below it stays (kept counts them). The archive is written first and the tasks are removed second, each only at its expected revision, so a failure can leave a task in both notes but never loses one. dry_run returns the lines that would move and writes nothing. A write needs --allow-write; creating a missing archive note also needs batch state.",
+        description = "Move the done tasks of one note to the end of another, such as an archive note, byte for byte with everything indented under them. Which checkboxes are tasks follows the vault's task filter (see task_filter). A done task with an open task above or below it stays (kept counts them). The archive is written first and the tasks are removed second, each only at its expected revision, so a failure can leave a task in both notes but never loses one. dry_run returns the lines that would move and writes nothing. A write needs a server that may write; creating a missing archive note also needs batch state.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -5681,7 +5681,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create a note from a vault template (from list_templates), rendered with the shared note-template variables ({{title}}, {{type}}, {{date}}, {{year}}, {{month}}, {{day}}, {{time}}, {{datetime}}, {{date:FORMAT}}, {{cursor}}) at the caller's local time; unknown variables stay as written. The template's frontmatter becomes the note's. body is appended after the rendered template. A note with the same name anywhere is an error (exists or equivalent_exists), never a second note. Returns the path, revision, and cursor_byte when the template wrote {{cursor}}. Use dry_run to see the rendered source first. After an interrupted reply, resend the exact request with the same batch_id. Writing needs --allow-write and a batch journal.",
+        description = "Create a note from a vault template (from list_templates), rendered with the shared note-template variables ({{title}}, {{type}}, {{date}}, {{year}}, {{month}}, {{day}}, {{time}}, {{datetime}}, {{date:FORMAT}}, {{cursor}}) at the caller's local time; unknown variables stay as written. The template's frontmatter becomes the note's. body is appended after the rendered template. A note with the same name anywhere is an error (exists or equivalent_exists), never a second note. Returns the path, revision, and cursor_byte when the template wrote {{cursor}}. Use dry_run to see the rendered source first. After an interrupted reply, resend the exact request with the same batch_id. Writing needs a server that may write and a batch journal.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -5707,7 +5707,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Insert a vault template (from list_templates) into an existing note at a byte range: the template renders with the note's title and type and the caller's local time ({{title}}, {{type}}, {{date}}, {{time}}, {{cursor}} and the other shared variables; unknown variables stay as written), its frontmatter keys merge into the note's frontmatter without duplicating or overwriting existing keys, and its body replaces at_byte..at_byte+replace_len (default: the end of the note, a pure insertion). One revision-checked write; bytes outside the merge and the range are kept exactly. Returns the new revision and cursor_byte (where {{cursor}} landed, else the insertion point). Use dry_run to preview the patches. Errors include conflict (stale expected_revision), invalid_range, invalid_frontmatter, invalid_template, template_missing, template_folder_missing, read_only and out_of_scope. Writing needs --allow-write.",
+        description = "Insert a vault template (from list_templates) into an existing note at a byte range: the template renders with the note's title and type and the caller's local time ({{title}}, {{type}}, {{date}}, {{time}}, {{cursor}} and the other shared variables; unknown variables stay as written), its frontmatter keys merge into the note's frontmatter without duplicating or overwriting existing keys, and its body replaces at_byte..at_byte+replace_len (default: the end of the note, a pure insertion). One revision-checked write; bytes outside the merge and the range are kept exactly. Returns the new revision and cursor_byte (where {{cursor}} landed, else the insertion point). Use dry_run to preview the patches. Errors include conflict (stale expected_revision), invalid_range, invalid_frontmatter, invalid_template, template_missing, template_folder_missing, read_only and out_of_scope. Writing needs a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -5741,7 +5741,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Capture a note into the inbox: create `<folder>/YYYYMMDDHHmm.md`, named by the local time (folder default Inbox, created when missing), with frontmatter `title` (in full, as given), `inbox: <source>`, `created` (ISO date-time in UTC), and `tags` when given, or as the vault's own Inbox rule asks (see vault_rules), then the Markdown body. The source is one word of letters, digits, and `-` (default agent). A name collision appends ` 2`, ` 3`, and so on; nothing is ever overwritten. When the capture is finished (process_inbox), the file gets its title as its name. Returns the path and the revision. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
+        description = "Capture a note into the inbox: create `<folder>/YYYYMMDDHHmm.md`, named by the local time (folder default Inbox, created when missing), with frontmatter `title` (in full, as given), `inbox: <source>`, `created` (ISO date-time in UTC), and `tags` when given, or as the vault's own Inbox rule asks (see vault_rules), then the Markdown body. The source is one word of letters, digits, and `-` (default agent). A name collision appends ` 2`, ` 3`, and so on; nothing is ever overwritten. When the capture is finished (process_inbox), the file gets its title as its name. Returns the path and the revision. Writing needs a server that may write and a batch journal; a client without the write scope gets out_of_scope.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -5756,7 +5756,7 @@ impl Server {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write).",
             })));
         }
         if !self.vault.can_batch() {
@@ -5861,7 +5861,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create an Excalidraw drawing at `path`, which must end in `.excalidraw.md` (or `.excalidraw`). Elements are of types rectangle, ellipse, diamond, text, arrow, and line, placed with x, y, width, and height; optional stroke_color and background_color (CSS colors). Text on a shape becomes its centered label. An arrow or line with start and end (element ids) is bound to those shapes and stays bound when they move. Ids are optional; each element's id is returned. The file stays compatible with the Obsidian Excalidraw plugin (compressed by default). A taken path is never overwritten: exists or equivalent_exists is returned. Returns the path, revision, element_count, and elements. dry_run plans the file without writing. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
+        description = "Create an Excalidraw drawing at `path`, which must end in `.excalidraw.md` (or `.excalidraw`). Elements are of types rectangle, ellipse, diamond, text, arrow, and line, placed with x, y, width, and height; optional stroke_color and background_color (CSS colors). Text on a shape becomes its centered label. An arrow or line with start and end (element ids) is bound to those shapes and stays bound when they move. Ids are optional; each element's id is returned. The file stays compatible with the Obsidian Excalidraw plugin (compressed by default). A taken path is never overwritten: exists or equivalent_exists is returned. Returns the path, revision, element_count, and elements. dry_run plans the file without writing. Writing needs a server that may write and a batch journal; a client without the write scope gets out_of_scope.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -5916,7 +5916,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit an Excalidraw drawing with operations applied in order, all or nothing: add (an element; type required), update (id, and the fields to change; type cannot change), and delete (id; also removes its bound label and the arrow bindings to it). An arrow bound to a shape is recomputed when the shape moves. Read the drawing with read_drawing first and pass its revision as expected_revision; a stale revision returns conflict with current_revision. If any operation fails (element_not_found, duplicate_id, invalid_value, invalid_scene), nothing is written. Fields the plugin stores that this view does not show are kept. Returns path, revision, changed (false when nothing differs, and nothing is written), and elements. dry_run plans the change without writing. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
+        description = "Edit an Excalidraw drawing with operations applied in order, all or nothing: add (an element; type required), update (id, and the fields to change; type cannot change), and delete (id; also removes its bound label and the arrow bindings to it). An arrow bound to a shape is recomputed when the shape moves. Read the drawing with read_drawing first and pass its revision as expected_revision; a stale revision returns conflict with current_revision. If any operation fails (element_not_found, duplicate_id, invalid_value, invalid_scene), nothing is written. Fields the plugin stores that this view does not show are kept. Returns path, revision, changed (false when nothing differs, and nothing is written), and elements. dry_run plans the change without writing. Writing needs a server that may write and a batch journal; a client without the write scope gets out_of_scope.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -6021,7 +6021,7 @@ impl Server {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write).",
             })));
         }
         if !self.vault.can_batch() {
@@ -6074,7 +6074,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+                json!({"error": "read_only", "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
@@ -6118,7 +6118,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+                json!({"error": "read_only", "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let vault = Arc::clone(&self.vault);
@@ -6147,7 +6147,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+                json!({"error": "read_only", "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
@@ -6221,7 +6221,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write || !self.vault.can_batch() {
             return Ok(CallToolResult::structured_error(
-                json!({"error": "read_only", "message": "Renames need --allow-write with batch state."}),
+                json!({"error": "read_only", "message": "Renames need a server that may write, with batch state."}),
             ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
@@ -6258,7 +6258,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+                json!({"error": "read_only", "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
@@ -6288,7 +6288,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+                json!({"error": "read_only", "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
@@ -6334,7 +6334,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+                json!({"error": "read_only", "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
@@ -6513,7 +6513,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit one mermaid diagram of a note with operations applied in order, all or nothing, as minimal byte patches inside that fence; every other byte of the note stays. Flowchart, sequence, state and class diagrams have operations; change any other kind as text with edit_note. Read with read_mermaid first and pass its revision as expected_revision; a stale revision returns conflict with current_revision. If any operation fails (node_not_found, edge_not_found, duplicate_id, invalid_value, diagram_not_found) nothing is written. Returns path, revision, changed (false when nothing differs), index, and the patches. Writing needs --allow-write.",
+        description = "Edit one mermaid diagram of a note with operations applied in order, all or nothing, as minimal byte patches inside that fence; every other byte of the note stays. Flowchart, sequence, state and class diagrams have operations; change any other kind as text with edit_note. Read with read_mermaid first and pass its revision as expected_revision; a stale revision returns conflict with current_revision. If any operation fails (node_not_found, edge_not_found, duplicate_id, invalid_value, diagram_not_found) nothing is written. Returns path, revision, changed (false when nothing differs), index, and the patches. Writing needs a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -6527,7 +6527,7 @@ impl Server {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write).",
             })));
         }
         let EditMermaid {
@@ -6647,7 +6647,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create a new base (a .base file in Obsidian's Bases format: a saved table, board, list or calendar over notes), as the apps do. Give view (the fields of edit_base: kind, name, filters, order, sort, groupBy, limit, baseFilters, formulas, displayNames and the rest; help, topic bases, tells expressions and functions) or source (the whole YAML); with neither it is a table of every note. It never overwrites: a taken path is refused. Returns the path used, the revision and the text written; query_base shows its rows. Writing needs --allow-write.",
+        description = "Create a new base (a .base file in Obsidian's Bases format: a saved table, board, list or calendar over notes), as the apps do. Give view (the fields of edit_base: kind, name, filters, order, sort, groupBy, limit, baseFilters, formulas, displayNames and the rest; help, topic bases, tells expressions and functions) or source (the whole YAML); with neither it is a table of every note. It never overwrites: a taken path is refused. Returns the path used, the revision and the text written; query_base shows its rows. Writing needs a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -6706,7 +6706,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Change a saved base (.base), planned by the same editor the apps use: only the lines of the keys you name change; comments, unknown keys and other views keep their bytes. edits is a list applied in order, all written as one or nothing. Each edit: view (index from 0 of the view it is for; default 0); op add (append a view from kind and name), duplicate, delete, or move (with to); kind (table, list, cards, gallery, board, calendar, timeline); name; filters (an expression, or {and|or|not: [..]}; this view's); baseFilters (every view's); order (columns, such as file.name or a property); sort ([[property, ascending]]); groupBy (a property, or {property, ascending}); groupOrder; limit; summaries ({column: name}); columnSize; formulas ({name: expression}; its column is formula.name; help, topic bases, tells expressions and functions); displayNames ({property: name}); dateField, endField; coverImage, imageFit. A null value removes a key. Read the base with read_note first; query_base shows the rows. dry_run returns the new text without writing. A write needs --allow-write.",
+        description = "Change a saved base (.base), planned by the same editor the apps use: only the lines of the keys you name change; comments, unknown keys and other views keep their bytes. edits is a list applied in order, all written as one or nothing. Each edit: view (index from 0 of the view it is for; default 0); op add (append a view from kind and name), duplicate, delete, or move (with to); kind (table, list, cards, gallery, board, calendar, timeline); name; filters (an expression, or {and|or|not: [..]}; this view's); baseFilters (every view's); order (columns, such as file.name or a property); sort ([[property, ascending]]); groupBy (a property, or {property, ascending}); groupOrder; limit; summaries ({column: name}); columnSize; formulas ({name: expression}; its column is formula.name; help, topic bases, tells expressions and functions); displayNames ({property: name}); dateField, endField; coverImage, imageFit. A null value removes a key. Read the base with read_note first; query_base shows the rows. dry_run returns the new text without writing. A write needs a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -6789,7 +6789,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create a new .canvas file (JSON Canvas 1.0) with cards (nodes) and connections (edges), written as one new file. It never overwrites: a taken path is refused exists. Card ids and edge ids are yours to choose and must differ from each other; an edge names two card ids. Positions are pixels with y growing downwards; leave space between cards (about 40). In a notebook of objects the file goes to its canvas folder. Returns the path used and the revision; change it later with change_canvas. Writing needs --allow-write.",
+        description = "Create a new .canvas file (JSON Canvas 1.0) with cards (nodes) and connections (edges), written as one new file. It never overwrites: a taken path is refused exists. Card ids and edge ids are yours to choose and must differ from each other; an edge names two card ids. Positions are pixels with y growing downwards; leave space between cards (about 40). In a notebook of objects the file goes to its canvas folder. Returns the path used and the revision; change it later with change_canvas. Writing needs a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -7025,7 +7025,7 @@ impl Server {
         if !dry_run && !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write; dry_run works without it.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write); dry_run works.",
             })));
         }
         let Ok(revision) = input.expected_revision.parse::<Revision>() else {
@@ -7096,7 +7096,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Convert one Markdown table to CSV, with dry_run. target `block` (default) wraps the table's cell texts in a `csv`/`tsv` fence in the same note as one revision-checked edit; `file` writes the CSV into the vault's attachments folder (the existing attachmentFolderPath rule) and replaces the table with its `![[name.csv]]` embed. dry_run returns the patch, the CSV text and the planned file path without writing. Choose the table by table_index or start_byte and end_byte. A write needs --allow-write and a fresh expected_revision.",
+        description = "Convert one Markdown table to CSV, with dry_run. target `block` (default) wraps the table's cell texts in a `csv`/`tsv` fence in the same note as one revision-checked edit; `file` writes the CSV into the vault's attachments folder (the existing attachmentFolderPath rule) and replaces the table with its `![[name.csv]]` embed. dry_run returns the patch, the CSV text and the planned file path without writing. Choose the table by table_index or start_byte and end_byte. A write needs a server that may write and a fresh expected_revision.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -7129,7 +7129,7 @@ impl Server {
         if !dry_run && !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write; dry_run works without it.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write); dry_run works.",
             })));
         }
         let Ok(revision) = input.expected_revision.parse::<Revision>() else {
@@ -7216,7 +7216,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Convert one `csv`/`tsv` block in a Markdown note back to a Markdown table of its shown values: formulas are dropped, their computed values are kept. Asks for a fresh expected_revision; dry_run returns the patch without writing and works without --allow-write; a write needs it.",
+        description = "Convert one `csv`/`tsv` block in a Markdown note back to a Markdown table of its shown values: formulas are dropped, their computed values are kept. Asks for a fresh expected_revision; dry_run returns the patch without writing and works on a read-only server; a write needs it.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -7232,7 +7232,7 @@ impl Server {
         if !dry_run && !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write; dry_run works without it.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write); dry_run works.",
             })));
         }
         let Ok(revision) = input.expected_revision.parse::<Revision>() else {
@@ -7356,7 +7356,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit one Markdown table in an existing note with one structural operation, planned as one byte patch by the shared core: set_cell (row, column, value; row 0 is the header), insert_row (row from 1, one past the last appends, values in column order), delete_row, move_row (from, to), insert_column (column, header, values), delete_column, move_column (from, to), sort (column, direction ascending or descending, stable, numeric-aware, empty cells last), fill_down (column, from_row, to_row; copies the source cell's value and formula comment into the rows below, relative A1 references verbatim, [@Name] follows the row), duplicate_row (row from 1, copy inserted below with references rewritten like an insert), duplicate_column (column from 0, copy inserted right with a uniquely suffixed header), and set_alignment (column, alignment left, center, right, or none; rewrites only that delimiter segment). Only the table's own lines change: padding, line endings (LF or CRLF), and every byte outside the table stay; a `%% … %%` cell is plain text; Markdown tables hold no formulas. Convert one to a CSV block or file with `convert_table_to_csv` when formulas are needed. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte, not both. dry_run returns the patch (start_byte, end_byte, replacement, or null when nothing changes) and writes nothing; it works without --allow-write, a write needs --allow-write and returns the new revision. A stale expected_revision returns a conflict with the current revision.",
+        description = "Edit one Markdown table in an existing note with one structural operation, planned as one byte patch by the shared core: set_cell (row, column, value; row 0 is the header), insert_row (row from 1, one past the last appends, values in column order), delete_row, move_row (from, to), insert_column (column, header, values), delete_column, move_column (from, to), sort (column, direction ascending or descending, stable, numeric-aware, empty cells last), fill_down (column, from_row, to_row; copies the source cell's value and formula comment into the rows below, relative A1 references verbatim, [@Name] follows the row), duplicate_row (row from 1, copy inserted below with references rewritten like an insert), duplicate_column (column from 0, copy inserted right with a uniquely suffixed header), and set_alignment (column, alignment left, center, right, or none; rewrites only that delimiter segment). Only the table's own lines change: padding, line endings (LF or CRLF), and every byte outside the table stay; a `%% … %%` cell is plain text; Markdown tables hold no formulas. Convert one to a CSV block or file with `convert_table_to_csv` when formulas are needed. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte, not both. dry_run returns the patch (start_byte, end_byte, replacement, or null when nothing changes) and writes nothing; it works on a read-only server, a write needs a server that may write and returns the new revision. A stale expected_revision returns a conflict with the current revision.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -7382,7 +7382,7 @@ impl Server {
         if !dry_run && !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write; dry_run works without it.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write); dry_run works.",
             })));
         }
         if pkm_vault_fs::is_sheet_path(&input.path)
@@ -7521,7 +7521,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Pin one note in the sidebar pin list (`.frostflake/pinned.json`), at position (0-based; omitted appends). The note must exist (not_found otherwise); a duplicate is already_pinned. Give expected_revision from list_pinned to refuse a pin list that changed since (conflict). Returns the list afterwards (pinned entries with missing flags, and the new revision). Moving or renaming a pinned note rewrites its entry, and deleting it removes it, both through the batch path. Writing needs --allow-write.",
+        description = "Pin one note in the sidebar pin list (`.frostflake/pinned.json`), at position (0-based; omitted appends). The note must exist (not_found otherwise); a duplicate is already_pinned. Give expected_revision from list_pinned to refuse a pin list that changed since (conflict). Returns the list afterwards (pinned entries with missing flags, and the new revision). Moving or renaming a pinned note rewrites its entry, and deleting it removes it, both through the batch path. Writing needs a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -7536,7 +7536,7 @@ impl Server {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write).",
             })));
         }
         let vault = Arc::clone(&self.vault);
@@ -7575,7 +7575,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Remove one note from the sidebar pin list (`.frostflake/pinned.json`). A path that is not pinned is not_pinned. Give expected_revision from list_pinned to refuse a pin list that changed since (conflict). Returns the list afterwards. Writing needs --allow-write.",
+        description = "Remove one note from the sidebar pin list (`.frostflake/pinned.json`). A path that is not pinned is not_pinned. Give expected_revision from list_pinned to refuse a pin list that changed since (conflict). Returns the list afterwards. Writing needs a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -7590,7 +7590,7 @@ impl Server {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write).",
             })));
         }
         let vault = Arc::clone(&self.vault);
@@ -7642,7 +7642,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Apply a previewed object notebook schema change by its plan ID. Requires --allow-write.",
+        description = "Apply a previewed object notebook schema change by its plan ID. Requires a server that may write.",
         annotations(read_only_hint = false, open_world_hint = false)
     )]
     async fn apply_schema_change(
@@ -7651,7 +7651,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+                json!({"error":"read_only","message":"This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let change = match json_argument("change", input.change) {
@@ -7668,7 +7668,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Undo an object notebook schema change by its receipt ID. Requires --allow-write.",
+        description = "Undo an object notebook schema change by its receipt ID. Requires a server that may write.",
         annotations(read_only_hint = false, open_world_hint = false)
     )]
     async fn undo_schema_change(
@@ -7677,7 +7677,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+                json!({"error":"read_only","message":"This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let vault = Arc::clone(&self.vault);
@@ -7709,7 +7709,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Apply a previewed object notebook type change by its plan ID. Requires --allow-write.",
+        description = "Apply a previewed object notebook type change by its plan ID. Requires a server that may write.",
         annotations(read_only_hint = false, open_world_hint = false)
     )]
     async fn apply_type_change(
@@ -7718,7 +7718,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+                json!({"error":"read_only","message":"This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let mode = match json_argument("mode", input.mode) {
@@ -7735,7 +7735,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Undo an object notebook type change by its receipt ID. Requires --allow-write.",
+        description = "Undo an object notebook type change by its receipt ID. Requires a server that may write.",
         annotations(read_only_hint = false, open_world_hint = false)
     )]
     async fn undo_type_change(
@@ -7744,7 +7744,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+                json!({"error":"read_only","message":"This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let vault = Arc::clone(&self.vault);
@@ -7801,7 +7801,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Apply a previewed bulk change by its plan ID, all of it or nothing. Only call this after the user has seen the preview and explicitly approved it; requires user_approved=true. Requires --allow-write.",
+        description = "Apply a previewed bulk change by its plan ID, all of it or nothing. Only call this after the user has seen the preview and explicitly approved it; requires user_approved=true. Requires a server that may write.",
         annotations(read_only_hint = false, open_world_hint = false)
     )]
     async fn apply_bulk_change(
@@ -7810,7 +7810,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+                json!({"error":"read_only","message":"This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         if !input.user_approved {
@@ -7834,7 +7834,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Undo a bulk change by its receipt ID. Refused as a whole when one of its files changed since. Requires --allow-write.",
+        description = "Undo a bulk change by its receipt ID. Refused as a whole when one of its files changed since. Requires a server that may write.",
         annotations(read_only_hint = false, open_world_hint = false)
     )]
     async fn undo_bulk_change(
@@ -7843,7 +7843,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+                json!({"error":"read_only","message":"This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let vault = Arc::clone(&self.vault);
@@ -7871,7 +7871,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Apply a folder operation after preview_folder. Replans and checks expected_revision before writing. Requires --allow-write.",
+        description = "Apply a folder operation after preview_folder. Replans and checks expected_revision before writing. Requires a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -7885,7 +7885,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+                json!({"error":"read_only","message":"This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let vault = Arc::clone(&self.vault);
@@ -7902,7 +7902,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Undo a folder move or trash operation by its receipt id. Requires --allow-write.",
+        description = "Undo a folder move or trash operation by its receipt id. Requires a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -7916,7 +7916,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(
-                json!({"error":"read_only","message":"Start the server with --allow-write to write."}),
+                json!({"error":"read_only","message":"This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."}),
             ));
         }
         let vault = Arc::clone(&self.vault);
@@ -7927,7 +7927,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Move one note (or sheet, canvas, base, or plain drawing) to the trash at its expected_revision: the file moves to `.trash/<its path>` (numbered on repeats) instead of being removed, so it stays restorable with list_trash and restore_from_trash. Inbound links are not rewritten: they break, and the result lists them as broken_links (path, link, target, start_byte, end_byte) and trash_path. First call with dry_run true: the result lists broken_links and trash_path without writing; it works without --allow-write. Then call again with dry_run false, the same path and expected_revision, and a new batch_id. A stale expected_revision returns a conflict and moves nothing. Resending the same batch_id after an interrupted reply finishes the delete and reports the first outcome. Writing needs --allow-write and batch state.",
+        description = "Move one note (or sheet, canvas, base, or plain drawing) to the trash at its expected_revision: the file moves to `.trash/<its path>` (numbered on repeats) instead of being removed, so it stays restorable with list_trash and restore_from_trash. Inbound links are not rewritten: they break, and the result lists them as broken_links (path, link, target, start_byte, end_byte) and trash_path. First call with dry_run true: the result lists broken_links and trash_path without writing; it works on a read-only server. Then call again with dry_run false, the same path and expected_revision, and a new batch_id. A stale expected_revision returns a conflict and moves nothing. Resending the same batch_id after an interrupted reply finishes the delete and reports the first outcome. Writing needs a server that may write and batch state.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -7943,7 +7943,7 @@ impl Server {
         if !dry_run && !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write; dry_run works without it.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write); dry_run works.",
             })));
         }
         if !dry_run && !self.vault.can_batch() {
@@ -8002,7 +8002,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List the files waiting in the vault trash (`.trash/`): each entry names its trash_path, original_path, original_folder, name, deleted_at_ms, and revision. Newest deletion first. Read-only; needs no --allow-write.",
+        description = "List the files waiting in the vault trash (`.trash/`): each entry names its trash_path, original_path, original_folder, name, deleted_at_ms, and revision. Newest deletion first. Read-only; works on a read-only server.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -8034,7 +8034,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Restore one trashed file to its original path: the bytes move back unchanged, so links to the path work again. When the original path is now taken, the file lands at the next free numbered name and the result says so (taken: true, path). First call with dry_run true to see the destination without writing. A stale expected_revision (as list_trash reported it) returns a conflict and restores nothing. Writing needs --allow-write.",
+        description = "Restore one trashed file to its original path: the bytes move back unchanged, so links to the path work again. When the original path is now taken, the file lands at the next free numbered name and the result says so (taken: true, path). First call with dry_run true to see the destination without writing. A stale expected_revision (as list_trash reported it) returns a conflict and restores nothing. Writing needs a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -8050,7 +8050,7 @@ impl Server {
         if !dry_run && !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write; dry_run works without it.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write); dry_run works.",
             })));
         }
         let trash_path = input.trash_path.clone();
@@ -8104,7 +8104,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Delete one trashed file forever: the file and its trash sidecar are removed permanently (this cannot be undone; restore_from_trash before this point is the way back). Explicit write mode only (--allow-write required even for dry_run). First call with dry_run true: the result names the entry without writing. Then call again with dry_run false and the same expected_revision (as list_trash reported it); a stale revision returns a conflict and deletes nothing.",
+        description = "Delete one trashed file forever: the file and its trash sidecar are removed permanently (this cannot be undone; restore_from_trash before this point is the way back). Explicit write mode only (refused on a read-only server, even for dry_run). First call with dry_run true: the result names the entry without writing. Then call again with dry_run false and the same expected_revision (as list_trash reported it); a stale revision returns a conflict and deletes nothing.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -8119,7 +8119,7 @@ impl Server {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "delete_forever needs explicit write mode (--allow-write), dry runs included.",
+                "message": "delete_forever is refused on a read-only server, dry runs included. The user can start it without --read-only (over HTTP: with --allow-write).",
             })));
         }
         let dry_run = input.dry_run.unwrap_or(false);
@@ -8171,7 +8171,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Rename a tag and every tag below it across the notes this client may read, or merge it into an existing tag: `#from/x` becomes `#to/x` inline and in frontmatter `tags`/`tag` items. Only the tag text changes, byte for byte; code, fences, comments, math, link targets, and URLs are never touched. A note that carries both names ends up with one (duplicate frontmatter items are removed; inline text stays). First call with dry_run true: the result lists tag_updates (path, expected_revision, start_byte, end_byte, replacement), skipped_notes with reasons (out_of_write_scope, frontmatter_unsupported, unexpected_result), and plan. Show the user the changes, then call again with dry_run false, the same from and to, that plan, and a new batch_id. If the vault changed since the dry run, the rename is rejected with tags_changed and nothing is written. Notes changed while the rename runs are not written and are listed in tag_conflicts. A status of would_skip or skipped with reason unchanged means no note carries the tag. Writing needs --allow-write.",
+        description = "Rename a tag and every tag below it across the notes this client may read, or merge it into an existing tag: `#from/x` becomes `#to/x` inline and in frontmatter `tags`/`tag` items. Only the tag text changes, byte for byte; code, fences, comments, math, link targets, and URLs are never touched. A note that carries both names ends up with one (duplicate frontmatter items are removed; inline text stays). First call with dry_run true: the result lists tag_updates (path, expected_revision, start_byte, end_byte, replacement), skipped_notes with reasons (out_of_write_scope, frontmatter_unsupported, unexpected_result), and plan. Show the user the changes, then call again with dry_run false, the same from and to, that plan, and a new batch_id. If the vault changed since the dry run, the rename is rejected with tags_changed and nothing is written. Notes changed while the rename runs are not written and are listed in tag_conflicts. A status of would_skip or skipped with reason unchanged means no note carries the tag. Writing needs a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -8187,7 +8187,7 @@ impl Server {
         if !dry_run && !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write; dry_run works without it.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write); dry_run works.",
             })));
         }
         if !dry_run && !self.vault.can_batch() {
@@ -8464,7 +8464,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Reverse an applied batch by its batch_id as one new batch through the journal: notes it created are deleted, notes it edited return to the exact bytes they had, notes it deleted are re-created. First call with dry_run true: the plan lists every restore (path, expected and restore revisions, action) and other_changed_paths (files the batch also changed, such as a move's other notes; those are reported, and a batch whose journal does not hold the replaced bytes, or a move or tag rename, is refused not_undoable for those items). Show the user the plan, then call again with dry_run false. If any note changed since the batch, the undo is refused undo_conflict naming the changed paths and nothing is written — never partial, never silent. A resend with the same undo_batch_id reports the first outcome. Writing needs --allow-write and batch state.",
+        description = "Reverse an applied batch by its batch_id as one new batch through the journal: notes it created are deleted, notes it edited return to the exact bytes they had, notes it deleted are re-created. First call with dry_run true: the plan lists every restore (path, expected and restore revisions, action) and other_changed_paths (files the batch also changed, such as a move's other notes; those are reported, and a batch whose journal does not hold the replaced bytes, or a move or tag rename, is refused not_undoable for those items). Show the user the plan, then call again with dry_run false. If any note changed since the batch, the undo is refused undo_conflict naming the changed paths and nothing is written — never partial, never silent. A resend with the same undo_batch_id reports the first outcome. Writing needs a server that may write and batch state.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -8480,7 +8480,7 @@ impl Server {
         if !dry_run && !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to undo; dry_run works without it.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write); dry_run works.",
             })));
         }
         if !self.vault.can_batch() {
@@ -8509,7 +8509,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Move one heading section of a note into a new note as one reviewed batch: the section is the heading line and everything under it until a heading of the same or higher level; a [[new note]] link stays in its place. First call with dry_run true: the result gives the moved section, source_after, new_note_before/after, and link_updates — every inbound [[Note#Heading]] link retargeted to the new note (anchor and alias kept) and every link inside the section rewritten for the new folder. Show the user, then call again with dry_run false and a new batch_id. Links that cannot be retargeted (outside the write scope) refuse with link_problems and nothing is written. The batch is at most six items; larger extractions return the plan with a too-many-items error for preview_batch/apply_batch instead. Writing needs --allow-write and batch state; dry_run works without either.",
+        description = "Move one heading section of a note into a new note as one reviewed batch: the section is the heading line and everything under it until a heading of the same or higher level; a [[new note]] link stays in its place. First call with dry_run true: the result gives the moved section, source_after, new_note_before/after, and link_updates — every inbound [[Note#Heading]] link retargeted to the new note (anchor and alias kept) and every link inside the section rewritten for the new folder. Show the user, then call again with dry_run false and a new batch_id. Links that cannot be retargeted (outside the write scope) refuse with link_problems and nothing is written. The batch is at most six items; larger extractions return the plan with a too-many-items error for preview_batch/apply_batch instead. Writing needs a server that may write and batch state; dry_run works without either.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -8525,7 +8525,7 @@ impl Server {
         if !dry_run && !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to extract; dry_run works without it.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write); dry_run works.",
             })));
         }
         if !dry_run && !self.vault.can_batch() {
@@ -8577,7 +8577,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Check off, reopen, or reschedule one task line, byte-exactly through the shared task planner: the line keeps its own form (Dataview [due:: ...] fields, Tasks-plugin emoji dates, or a plain date) and every other byte of the note stays. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id); give neither when the note itself is the task (object: true), and its frontmatter changes instead. action done marks it done (adding the completion field in the line's form; a recurring task also spawns its next occurrence after the line, returned as next_line), open reopens it (and takes that next occurrence back when it is still directly below exactly as written; otherwise it stays and next_kept is true), reschedule sets the due date (date: YYYY-MM-DD or natural words like tomorrow or next friday) in the line's own form. First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, due, and next_line when one spawned. Writing needs --allow-write.",
+        description = "Check off, reopen, or reschedule one task line, byte-exactly through the shared task planner: the line keeps its own form (Dataview [due:: ...] fields, Tasks-plugin emoji dates, or a plain date) and every other byte of the note stays. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id); give neither when the note itself is the task (object: true), and its frontmatter changes instead. action done marks it done (adding the completion field in the line's form; a recurring task also spawns its next occurrence after the line, returned as next_line), open reopens it (and takes that next occurrence back when it is still directly below exactly as written; otherwise it stays and next_kept is true), reschedule sets the due date (date: YYYY-MM-DD or natural words like tomorrow or next friday) in the line's own form. First call with dry_run true to see the planned line without writing; it works on a read-only server. Returns path, revision, line, byte range, replacement, status, due, and next_line when one spawned. Writing needs a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -8593,7 +8593,7 @@ impl Server {
         if !dry_run && !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to change a task; dry_run works without it.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write); dry_run works.",
             })));
         }
         let action = match input.action {
@@ -8649,7 +8649,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Change one task as one byte patch through the shared task planner: any of status, text, tags, and one field with its value (omit value to remove the field). Marking a recurring task done also writes its next occurrence (next_line). Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id); give neither when the note itself is the task (object: true): then the fields are its frontmatter, and its words are the note's name, so rename it with move_note. Emoji fields of an edited line are rewritten as Dataview fields; every other byte of the note stays. First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, and due. Writing needs --allow-write.",
+        description = "Change one task as one byte patch through the shared task planner: any of status, text, tags, and one field with its value (omit value to remove the field). Marking a recurring task done also writes its next occurrence (next_line). Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id); give neither when the note itself is the task (object: true): then the fields are its frontmatter, and its words are the note's name, so rename it with move_note. Emoji fields of an edited line are rewritten as Dataview fields; every other byte of the note stays. First call with dry_run true to see the planned line without writing; it works on a read-only server. Returns path, revision, line, byte range, replacement, status, and due. Writing needs a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -8665,7 +8665,7 @@ impl Server {
         if !dry_run && !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to change a task field; dry_run works without it.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write); dry_run works.",
             })));
         }
         let mut changes = pkm_retrieval::metadata::TaskChanges {
@@ -8719,7 +8719,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Turn a task line into a note of its own: an object of type Task that owns the task's status, dates, priority, repeat, dependencies and tags as frontmatter properties. The line becomes a wikilink to it (its indentation, list marker and block id stay), so nothing is kept twice. Both files are written or neither, also through a crash; retry with the same batch_id. The note goes to the Task type's folder and template; a name in use gets a number. Returns path and revision of the new note, and note, note_revision and the link's byte range for the old one. Needs --allow-write and a batch journal.",
+        description = "Turn a task line into a note of its own: an object of type Task that owns the task's status, dates, priority, repeat, dependencies and tags as frontmatter properties. The line becomes a wikilink to it (its indentation, list marker and block id stay), so nothing is kept twice. Both files are written or neither, also through a crash; retry with the same batch_id. The note goes to the Task type's folder and template; a name in use gets a number. Returns path and revision of the new note, and note, note_revision and the link's byte range for the old one. Needs a server that may write and a batch journal.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -8734,7 +8734,7 @@ impl Server {
         if !self.allow_write {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "read_only",
-                "message": "Start the server with --allow-write to write.",
+                "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write).",
             })));
         }
         if !self.vault.can_batch() {
@@ -9253,13 +9253,13 @@ fn drawing_result(result: DrawingResult) -> Result<CallToolResult, ErrorData> {
     }
 }
 
-/// The refusal of a drawing write without `--allow-write` or a batch
+/// The refusal of a drawing write on a read-only server or without a batch
 /// journal, if either is missing.
 fn drawing_write_refusal(allow_write: bool, vault: &Vault) -> Option<CallToolResult> {
     if !allow_write {
         return Some(CallToolResult::structured_error(json!({
             "error": "read_only",
-            "message": "Start the server with --allow-write to write.",
+            "message": "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write).",
         })));
     }
     if !vault.can_batch() {
@@ -9915,8 +9915,8 @@ struct Arguments {
     agents: Option<PathBuf>,
 }
 
-const USAGE: &str = "usage: pkm-mcp VAULT [--allow-write] [--read-scope FOLDER]... [--write-scope FOLDER]... \
-     [--http ADDRESS:PORT [--allowed-host HOST]... [--allowed-origin ORIGIN]...] [--sync SETTINGS_FILE | --mesh SETTINGS_FILE] [--profile PROFILE_FILE] [--agents AGENTS_FILE]\n\
+const USAGE: &str = "usage: pkm-mcp VAULT [--read-only] [--read-scope FOLDER]... [--write-scope FOLDER]... \
+     [--http ADDRESS:PORT [--allow-write] [--allowed-host HOST]... [--allowed-origin ORIGIN]...] [--sync SETTINGS_FILE | --mesh SETTINGS_FILE] [--profile PROFILE_FILE] [--agents AGENTS_FILE]\n\
      or: pkm-mcp VAULT --check   (report unfinished writes in the state named by \
      PKM_BATCH_STATE or PKM_TEST_RECOVERY_STATE and PKM_AUDIT_LOG; exit 3 unless clean)";
 
@@ -9940,6 +9940,8 @@ fn arguments(mut args: impl Iterator<Item = OsString>) -> io::Result<Arguments> 
         profile: None,
         agents: None,
     };
+    // Whether it may write, when that was said.
+    let mut writes = None;
     while let Some(flag) = args.next() {
         let mut folder = || {
             args.next()
@@ -9947,7 +9949,8 @@ fn arguments(mut args: impl Iterator<Item = OsString>) -> io::Result<Arguments> 
                 .ok_or_else(invalid)
         };
         match flag.to_str() {
-            Some("--allow-write") if !parsed.allow_write => parsed.allow_write = true,
+            Some("--allow-write") if writes.is_none() => writes = Some(true),
+            Some("--read-only") if writes.is_none() => writes = Some(false),
             Some("--read-scope") => parsed.read_scope.push(folder()?),
             Some("--write-scope") => parsed.write_scope.push(folder()?),
             Some("--http") if parsed.http.is_none() => {
@@ -9971,6 +9974,9 @@ fn arguments(mut args: impl Iterator<Item = OsString>) -> io::Result<Arguments> 
             _ => return Err(invalid()),
         }
     }
+    // An agent of the user starts the server for itself and may write. One that
+    // others reach over the network is opened for writing only by name.
+    parsed.allow_write = writes.unwrap_or(parsed.http.is_none() && !parsed.check);
     if (!parsed.allowed_hosts.is_empty() || !parsed.allowed_origins.is_empty())
         && parsed.http.is_none()
     {
@@ -9980,7 +9986,7 @@ fn arguments(mut args: impl Iterator<Item = OsString>) -> io::Result<Arguments> 
         ));
     }
     if parsed.check
-        && (parsed.allow_write
+        && (writes.is_some()
             || parsed.http.is_some()
             || parsed.sync.is_some()
             || parsed.mesh.is_some()
@@ -10009,7 +10015,7 @@ fn arguments(mut args: impl Iterator<Item = OsString>) -> io::Result<Arguments> 
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "{flag} writes what other devices changed into the vault: pass --allow-write"
+                    "{flag} writes what other devices changed into the vault: it needs a server that may write (no --read-only; with --http, --allow-write)"
                 ),
             ));
         }
@@ -10018,13 +10024,13 @@ fn arguments(mut args: impl Iterator<Item = OsString>) -> io::Result<Arguments> 
     if parsed.agents.is_some() && !parsed.allow_write {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "--agents writes the agents' answers into the vault: pass --allow-write",
+            "--agents writes the agents' answers into the vault: it needs a server that may write (no --read-only; with --http, --allow-write)",
         ));
     }
     if !parsed.write_scope.is_empty() && !parsed.allow_write {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "--write-scope needs --allow-write",
+            "--write-scope needs a server that may write (no --read-only; with --http, --allow-write)",
         ));
     }
     Ok(parsed)
@@ -10088,7 +10094,7 @@ fn client_view(
     allow_write: bool,
 ) -> Result<Vault, String> {
     if config.allow_write && !allow_write {
-        return Err("allow_write needs --allow-write".into());
+        return Err("allow_write needs a server that may write".into());
     }
     if !config.write_scope.is_empty() && !config.allow_write {
         return Err("write_scope needs allow_write".into());
@@ -11356,6 +11362,30 @@ mod tests {
 
     /// A dropped argument once put a task for a named note into the daily note.
     #[test]
+    fn a_server_of_ones_own_writes_and_one_on_the_network_only_when_told() {
+        let writes = |flags: &[&str]| {
+            arguments(["/vault"].iter().chain(flags).map(OsString::from))
+                .map(|parsed| parsed.allow_write)
+                .map_err(|error| error.to_string())
+        };
+        let http = ["--http", "127.0.0.1:0"];
+        assert_eq!(writes(&[]), Ok(true));
+        assert_eq!(writes(&["--allow-write"]), Ok(true), "older setups");
+        assert_eq!(writes(&["--read-only"]), Ok(false));
+        assert_eq!(writes(&["--check"]), Ok(false));
+        assert_eq!(writes(&http), Ok(false));
+        assert_eq!(writes(&[http[0], http[1], "--allow-write"]), Ok(true));
+        assert!(writes(&["--read-only", "--allow-write"]).is_err());
+        assert!(writes(&["--check", "--read-only"]).is_err());
+        for flag in ["--sync", "--mesh", "--agents", "--write-scope"] {
+            assert_eq!(writes(&[flag, "x"]), Ok(true), "{flag}");
+            let refused = writes(&["--read-only", flag, "x"]).unwrap_err();
+            assert!(refused.contains("no --read-only"), "{refused}");
+            assert!(writes(&[http[0], http[1], flag, "x"]).is_err(), "{flag}");
+        }
+    }
+
+    #[test]
     fn an_argument_a_tool_does_not_have_is_refused_with_those_it_has() {
         let root = tempfile::tempdir().unwrap();
         let batch = tempfile::tempdir().unwrap();
@@ -11920,7 +11950,7 @@ mod tests {
             "duplicate_column",
             "set_alignment",
             "dry_run",
-            "--allow-write",
+            "read-only",
             "conflict",
         ] {
             assert!(description.contains(word), "{word}");
@@ -13560,7 +13590,7 @@ mod tests {
             Some(false)
         );
         let description = create.description.clone().unwrap_or_default();
-        for word in ["exists", "dry_run", "out_of_scope", "arrow", "allow-write"] {
+        for word in ["exists", "dry_run", "out_of_scope", "arrow", "may write"] {
             assert!(description.contains(word), "{word}");
         }
         let schema = serde_json::to_string(&create.input_schema).unwrap();

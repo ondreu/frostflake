@@ -38,7 +38,7 @@ const WORDS: [names: string[], icon: AskIcon, text: string][] = [
   [["query.daily-note", "query.daily-notes", "query.daily-properties"], "calendar", "Read your daily notes"],
   [["query.csv-rows"], "file", "Read rows of a table file"],
   [["action.toggle-task"], "check", "Complete a task when you press it, with Undo"],
-  [["action.append-daily", "action.create-daily", "action.capture-inbox", "action.create-from-template", "action.set-daily-property", "action.upsert-csv-row"], "plus", "Add text or a note when you press a button"],
+  [["action.append-daily", "action.append-note", "action.create-daily", "action.capture-inbox", "action.create-from-template", "action.set-daily-property", "action.upsert-csv-row"], "plus", "Add text or a note when you press a button"],
   [["action.open-note", "action.open-daily", "action.open-tasks"], "file", "Open notes when you press them"],
 ];
 

@@ -450,6 +450,14 @@ model, as nothing may be stored there.
 **Large vaults.** Typing never waits for the search. While notes are still
 being read, results come from what is read and a line says how many remain.
 
+**The index.** The desktop and Android apps keep what search read in their own
+data, so that a start reads only changed notes. Settings → Search shows its
+size for the open vault and **Rebuild**, which deletes it and reads every note
+again in the background, with a bar. Removing a vault from the list deletes its
+index. The card says in plain words what is saved and never suggests that
+search may miss something. Nobody is asked anything about it: a missing, damaged or old one is made
+again. The web app keeps none and shows no such card.
+
 ### Tasks
 
 Decided with the user on December 22, 2026; the journey and its reasons are in

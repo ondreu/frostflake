@@ -282,3 +282,7 @@ The user approved the notebook choice from screenshots, with the choice that is 
 ## Capture names (December 24, 2026)
 
 `node scripts/web_capture_names_probe.mjs --shots DIR` captures the same words twice as a person does, then looks for a number in every place that names a note: Inbox, search, a link, backlinks, tabs, Recent and the graph; finds the file name in Explorer and the rename field; finishes both and takes one back to the byte; and changes a title while the note waits. Desktop 1440×900 and phone 412×915, light and dark. Looked at: [Inbox](../testing/capture-names-2026-12-24/desktop-light-1-inbox.png), [rename field](../testing/capture-names-2026-12-24/desktop-light-5-rename.png), [graph](../testing/capture-names-2026-12-24/desktop-light-6-graph.png), [links in dark](../testing/capture-names-2026-12-24/desktop-dark-3-link.png), [phone search](../testing/capture-names-2026-12-24/phone-light-2-search.png), [phone note in dark](../testing/capture-names-2026-12-24/phone-dark-3-link.png).
+
+## Search index in Settings (December 24, 2026)
+
+`node scripts/web_search_index_probe.mjs --shots DIR` draws Settings → Search with a made-up host at 1160×900 and 390×844, light and dark: the size, Rebuild, reading with a bar, a rebuild that fails, and no card where nothing is kept. It checks that nothing scrolls sideways, that Rebuild cannot be pressed twice, and its 44 px on the phone. Looked at in both themes. `desktop_welcome.mjs` opens the same card in the native Linux window, rebuilds the index and removes the vault.

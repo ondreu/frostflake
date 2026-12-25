@@ -15,7 +15,7 @@ export function McpSetup() {
   const folder = useSyncExternalStore(subscribeAiConfig, vaultFolder, () => null);
   const [app, setApp] = useState<string | null>(null);
   const [client, setClient] = useState<McpClient>("claude");
-  const [write, setWrite] = useState(false);
+  const [write, setWrite] = useState(true);
   const [copied, setCopied] = useState("");
   useEffect(() => {
     let active = true;

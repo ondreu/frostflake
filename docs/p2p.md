@@ -584,7 +584,7 @@ narrowed the first wording, which claimed it unconditionally.
 
 ### Serverless sync in pkm-mcp (December 7)
 
-`pkm-mcp VAULT --allow-write --mesh SETTINGS_FILE` makes the MCP process one
+`pkm-mcp VAULT --mesh SETTINGS_FILE` makes the MCP process one
 of the user's devices. The settings file is JSON, outside the vault:
 
 ```json
@@ -599,9 +599,9 @@ optional, and `interval` defaults to 30 seconds. The desktop app takes the
 same file: `pkm-desktop VAULT --allow-write --mesh SETTINGS_FILE` (December
 7; the same rules below, and Settings → Sync shows the device map). Decisions from Iris's review (December 6):
 
-- `--mesh` requires `--allow-write`, because it writes what other devices
+- `--mesh` requires a server that may write, because it writes what other devices
   changed into the vault, and `--sync` and `--mesh` are exclusive. Since
-  December 7 `--sync` requires `--allow-write` too (the user left the
+  December 7 `--sync` requires it too (the user left the
   choice to the coding session; a replica still always pushes once it
   runs).
 - The mesh writes through a view of the vault with the agent's scopes off,

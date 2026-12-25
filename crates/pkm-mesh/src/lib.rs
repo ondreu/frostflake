@@ -1798,16 +1798,14 @@ impl Replica {
         Some((shown, live))
     }
 
-    /// Answers the pending conflict at `path`: `KeepShown` records nothing
-    /// (the shown side is already there); `KeepOther`/`KeepBoth` append the
-    /// other side as a new version whose parents are all live heads, so the
-    /// shown side stays reachable in history on every device. Writing the
+    /// Answers the pending conflict at `path` with a new version whose
+    /// parents are all live heads: the shown side again for `KeepShown`, the
+    /// other side for `KeepOther`/`KeepBoth`. The answer reaches every device
+    /// and the side not kept stays reachable in history. Without a version of
+    /// its own the shown side would pend again at the next look. Writing the
     /// path any other way settles it the same way (the normal write path).
     pub fn resolve_pending(&mut self, path: &str, choice: pkm_core::merge::ConflictChoice) -> bool {
         use pkm_core::merge::ConflictChoice;
-        if choice == ConflictChoice::KeepShown {
-            return self.pending_conflict(path).is_some();
-        }
         let Some((shown, live)) = self.conflict_live(path) else {
             return false;
         };
@@ -1822,6 +1820,13 @@ impl Replica {
         let mut parents = live.clone();
         parents.sort();
         parents.dedup();
+        if choice == ConflictChoice::KeepShown {
+            let Some(kept) = self.versions[&live[0]].content_bytes() else {
+                return false;
+            };
+            self.append(Version::new(shown, parents, Some(kept.to_vec())));
+            return true;
+        }
         if choice == ConflictChoice::KeepBoth
             && self
                 .pending_conflict(path)

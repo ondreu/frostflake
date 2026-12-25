@@ -655,6 +655,7 @@ export const GUEST_DOM = String.raw`
     },
     action: {
       appendDaily: args => request("action.append-daily", [args]),
+      appendNote: args => request("action.append-note", [args]),
       toggleTask: args => request("action.toggle-task", [args]),
       createFromTemplate: args => request("action.create-from-template", [args]),
       openNote: args => request("action.open-note", [args]),

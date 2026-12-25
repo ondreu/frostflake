@@ -2492,7 +2492,8 @@ async fn switch_to(
     let vault_id = known.id.clone();
     let (vault, audit) = tauri::async_runtime::spawn_blocking(move || {
         let (vault, audit) = open_vault_at(&opened, writable, None, Some(&data), &vault_id)?;
-        Ok::<_, AnyError>((finish_vault(vault, &opened), audit))
+        let index = pkm_vault_fs::index_root(&data, &vault_id);
+        Ok::<_, AnyError>((finish_vault(vault, &opened, Some(&index)), audit))
     })
     .await
     .map_err(|error| worker_failed("switch_open", &error))?
@@ -2661,9 +2662,12 @@ async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandEr
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take();
     if let Some(previous) = previous {
-        tauri::async_runtime::spawn_blocking(move || previous.stop_sync())
-            .await
-            .map_err(|error| worker_failed("close_stop_sync", &error))?;
+        tauri::async_runtime::spawn_blocking(move || {
+            previous.stop_sync();
+            previous.vault.save_index();
+        })
+        .await
+        .map_err(|error| worker_failed("close_stop_sync", &error))?;
     }
     Ok(())
 }
@@ -2674,25 +2678,39 @@ async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandEr
 #[tauri::command]
 fn forget_vault(config: tauri::State<'_, AppConfig>, folder: String) -> Result<(), CommandError> {
     #[cfg(mobile)]
-    {
+    let path = {
         let path = pkm_vault_fs::vault_location(&config.data, &folder)
             .map_err(|error| failed("invalid_folder", error.to_string()))?;
         if path.exists() {
             pkm_vault_fs::remove_vault(&config.data, &path)
                 .map_err(|error| failed("delete_failed", error.to_string()))?;
         }
-        config
-            .registry
-            .forget(&path)
-            .map_err(|error| failed("config_failed", error.to_string()))
-    }
+        path
+    };
     #[cfg(not(mobile))]
-    {
-        config
-            .registry
-            .forget(std::path::Path::new(&folder))
-            .map_err(|error| failed("config_failed", error.to_string()))
+    let path = PathBuf::from(folder);
+    forget(&config.registry, &config.data, &path)
+}
+
+/// Deletes what search kept of the vault at `path`, then takes it off the
+/// list: a vault whose index is still there stays listed, to try again.
+fn forget(
+    registry: &Registry,
+    data: &std::path::Path,
+    path: &std::path::Path,
+) -> Result<(), CommandError> {
+    if let Some(id) = registry.id_of(path) {
+        pkm_vault_fs::remove_index(&pkm_vault_fs::index_root(data, &id)).map_err(|error| {
+            log_line!("pkm-desktop: a search index could not be deleted: {error}");
+            failed(
+                "index_left",
+                "The vault's search index could not be deleted, so the vault is still in the list. Close other Frostflake windows, then try again.",
+            )
+        })?;
     }
+    registry
+        .forget(path)
+        .map_err(|error| failed("config_failed", error.to_string()))
 }
 
 /// The device map (Settings → Sync), or `None` without `--mesh`.
@@ -5486,6 +5504,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         find_notes,
         find_by_meaning,
         search_choices,
+        search_index_status,
+        search_index_rebuild,
         search_model::search_model_status,
         search_model::search_model_download,
         search_model::search_model_cancel,
@@ -5751,7 +5771,10 @@ fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, A
         },
         writable: allow_write,
     };
-    let vault = finish_vault(vault, &path);
+    // Not in the list, so nothing forgets it: with the other things that may
+    // be deleted at any time.
+    let index = pkm_vault_fs::default_index_dir(&path).map(|dir| dir.join("notes"));
+    let vault = finish_vault(vault, &path, index.as_deref());
     let mut open = Open::new(info, vault, path, allow_write);
     open.audit = audit_log;
     if let Some(sync) = sync {
@@ -5861,6 +5884,10 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             // program must not go on working with nobody to answer to.
             if matches!(event, tauri::RunEvent::Exit) {
                 ai::stop(app);
+                use tauri::Manager;
+                if let Some(open) = app.state::<Session>().get() {
+                    open.vault.save_index();
+                }
             }
         });
     Ok(())
@@ -5921,21 +5948,92 @@ fn open_vault_at(
 }
 
 /// Search for an opened vault: names and words at once, meaning when the
-/// model is on this device. Neither delays the opening.
-fn finish_vault(vault: Vault, path: &std::path::Path) -> Arc<Vault> {
+/// model is on this device. Neither delays the opening. What search reads is
+/// kept in `index`, so that the next start reads changed notes only.
+fn finish_vault(
+    vault: Vault,
+    path: &std::path::Path,
+    index: Option<&std::path::Path>,
+) -> Arc<Vault> {
+    if let Some(index) = index
+        && let Err(error) = vault.keep_index(index)
+    {
+        log_line!("pkm-desktop: the search index stays in memory: {error}");
+    }
     let vault = Arc::new(vault);
     search_model::SHARED.attach(&vault, path);
-    let reading = Arc::downgrade(&vault);
+    read_in_background(&vault);
+    vault
+}
+
+/// Has search read every note, and looks after its index then.
+fn read_in_background(vault: &Arc<Vault>) {
+    /// The first minutes of a vault belong to its user.
+    const BEFORE_CHECK: std::time::Duration = std::time::Duration::from_secs(120);
+    let reading = Arc::downgrade(vault);
     std::thread::spawn(move || {
         while let Some(vault) = reading.upgrade() {
-            match vault.find_notes(&Default::default(), SEARCH_BUDGET) {
-                Ok(found) if found.reading.is_some() => drop(vault),
-                _ => break,
+            match vault.read_ahead_for(SEARCH_BUDGET) {
+                Ok(Some(_)) => drop(vault),
+                _ => {
+                    vault.save_index();
+                    break;
+                }
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        std::thread::sleep(BEFORE_CHECK);
+        if let Some(vault) = reading.upgrade() {
+            // Nobody else has it any more: it is closed.
+            let closed = || Arc::strong_count(&vault) == 1;
+            if let Err(error) = vault.check_index(&closed) {
+                log_line!("pkm-desktop: the search index was not checked: {error}");
+            }
+        }
     });
-    vault
+}
+
+/// The search index on this device, for Settings.
+#[derive(serde::Serialize)]
+struct IndexStatus {
+    /// Its size on the disk.
+    bytes: u64,
+    /// How far reading the notes is; none when all are read.
+    reading: Option<pkm_vault_fs::Reading>,
+}
+
+/// None when the index is in memory.
+#[tauri::command]
+async fn search_index_status(
+    session: tauri::State<'_, Session>,
+) -> Result<Option<IndexStatus>, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || index_status(&vault)).await
+}
+
+fn index_status(vault: &Vault) -> Result<Option<IndexStatus>, VaultError> {
+    let Some(dir) = vault.index_dir() else {
+        return Ok(None);
+    };
+    Ok(Some(IndexStatus {
+        bytes: pkm_vault_fs::index_size(&dir)?,
+        reading: vault.index_reading(),
+    }))
+}
+
+/// Deletes the search index and builds it again in the background.
+#[tauri::command]
+async fn search_index_rebuild(session: tauri::State<'_, Session>) -> Result<(), CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || rebuild_index(&vault)).await
+}
+
+fn rebuild_index(vault: &Arc<Vault>) -> Result<(), VaultError> {
+    vault.rebuild_index()?;
+    // The names at once, so that what is shown next says how much is left.
+    vault.read_ahead_for(std::time::Duration::ZERO)?;
+    read_in_background(vault);
+    Ok(())
 }
 
 /// The plugins every build registers, desktop and Android alike: the kit
@@ -6025,6 +6123,68 @@ mod plugin_tests {
 }
 
 #[cfg(test)]
+mod search_index_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn read_all(vault: &Vault) {
+        let started = Instant::now();
+        while vault.index_reading().is_some() || index_status(vault).unwrap().unwrap().bytes == 0 {
+            assert!(started.elapsed() < Duration::from_secs(30), "never read");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Kept beside the notes' snapshots, in the app's own folder; "Rebuild"
+    /// makes it again; removing the notebook deletes it and no note.
+    #[test]
+    fn removing_a_notebook_deletes_its_search_index() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().join("data");
+        let notes = folder.path().join("Notes");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir(&notes).unwrap();
+        std::fs::write(notes.join("a.md"), "glacier\n").unwrap();
+        let registry = Registry::new(data.clone());
+        let known = registry
+            .remember(&notes, "Notes", VaultKind::External)
+            .unwrap();
+        let other = pkm_vault_fs::index_root(&data, "another");
+        std::fs::create_dir_all(&other).unwrap();
+
+        let index = pkm_vault_fs::index_root(&data, &known.id);
+        assert!(index.starts_with(&data));
+        let vault = finish_vault(Vault::open(&notes).unwrap(), &notes, Some(&index));
+        read_all(&vault);
+        assert_eq!(index_status(&vault).unwrap().unwrap().reading, None);
+        rebuild_index(&vault).unwrap();
+        read_all(&vault);
+        let found = vault
+            .find_notes(
+                &FindRequest {
+                    query: "glacier".into(),
+                    ..Default::default()
+                },
+                SEARCH_BUDGET,
+            )
+            .unwrap();
+        assert_eq!(found.page.total, 1);
+        vault.save_index();
+        drop(vault);
+
+        assert!(index.is_dir());
+        assert!(forget(&registry, &data, &notes).is_ok());
+        assert!(!index.exists(), "the index is left");
+        assert!(registry.list().is_empty());
+        assert_eq!(
+            std::fs::read_to_string(notes.join("a.md")).unwrap(),
+            "glacier\n"
+        );
+        assert!(other.is_dir(), "another notebook's index is gone");
+    }
+}
+
+#[cfg(test)]
 mod closed_stderr_tests {
     use super::*;
     use std::process::{Command, Stdio};
@@ -6041,7 +6201,7 @@ mod closed_stderr_tests {
         };
         let (vault, _audit) =
             open_vault_at(&path, false, None, None, "closed-stderr").expect("the vault opens");
-        let vault = finish_vault(vault, &path);
+        let vault = finish_vault(vault, &path, None);
         assert!(vault.read_note("Hello.md").is_ok());
     }
 
