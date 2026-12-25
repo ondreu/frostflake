@@ -267,7 +267,9 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   const content = useRef<HTMLElement>(null);
   const safeDelete = useRef<HTMLButtonElement>(null);
 
-  const refresh = () => host.listVaults().then(setVaults, (error) => setMessage(errorMessage(error)));
+  /** The notebooks could not be listed: the ways in are offered all the same. */
+  const [unlisted, setUnlisted] = useState(false);
+  const refresh = () => host.listVaults().then(setVaults, (error) => { setUnlisted(true); setMessage(errorMessage(error)); });
   useEffect(() => { void refresh(); }, [host]);
   useEffect(() => { if (deleting) safeDelete.current?.focus(); }, [deleting]);
 
@@ -403,6 +405,8 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
 
   const picks = !!(host.openExternalFolder || host.pickFolder);
   const first = vaults?.length === 0;
+  /** Not before the list is known: a choice that gives way to the first-run ones would swallow a press. */
+  const returning = !!vaults?.length || (vaults === null && unlisted);
   const shown = all ? vaults ?? [] : (vaults ?? []).slice(0, SHOWN);
 
   const notebook = (vault: KnownVault, index: number) => {
@@ -485,14 +489,14 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
           </div>}
       </div>
       {home && <div className="welcome-choices" role="group" aria-label={t("welcome.otherWays", "Other ways to start")}>
-        {!first && <WelcomeChoice icon="plus" label={createLabel} description={WELCOME_COPY.newNotebookDescription} order={2} disabled={working} onClick={() => go("objects")} />}
+        {returning && <WelcomeChoice icon="plus" label={createLabel} description={WELCOME_COPY.newNotebookDescription} order={2} disabled={working} onClick={() => go("objects")} />}
         <WelcomeChoice icon="folder" label={picks ? WELCOME_COPY.openFolder : t("welcome.externalPlanned", "Open a folder · Planned")}
           description={picks ? WELCOME_COPY.openDescription : t("welcome.folderUnavailable", host.folderUnavailableReason?.() ?? "Local folders are unavailable in this app")}
           order={3} disabled={working || !picks} onClick={() => void openOther()} />
         <WelcomeChoice icon="devices" label={joinLabel} description={WELCOME_COPY.joinDescription} order={4}
           disabled={working || vaults === null} onClick={() => { if (host.joining) go("join"); else void openEmpty("server-join"); }} />
         <WelcomeChoice icon="download" label={WELCOME_COPY.importNotes} description={WELCOME_COPY.importDescription} order={5} disabled={working} onClick={() => go("import")} />
-        {!first && <WelcomeChoice icon="spark" label={WELCOME_COPY.snowbox} description={WELCOME_COPY.snowboxDescription} order={6}
+        {returning && <WelcomeChoice icon="spark" label={WELCOME_COPY.snowbox} description={WELCOME_COPY.snowboxDescription} order={6}
           disabled={working || vaults === null} onClick={() => void openSample()} />}
       </div>}
       {asked !== null && <FolderQuestion folder={host.folderName?.(asked) ?? asked} busy={working} onAnswer={(edit) => void open(asked, { edit })} onCancel={() => setAsked(null)} />}
