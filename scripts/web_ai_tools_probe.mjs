@@ -382,7 +382,8 @@ const places = [
       await cards.getByText("10", { exact: true }).waitFor();
       assert.ok(await cards.locator("svg path").count() >= 1);
       await shot(page, "artifact-shown");
-      await cards.getByRole("button", { name: "Save as an artifact" }).click();
+      await cards.getByRole("button", { name: /^More for/ }).click();
+      await page.getByRole("menuitem", { name: "Save as an artifact" }).click();
       await cards.getByText("Saved as an artifact.").waitFor();
       assert.equal(await bytesOf(page, "Artifacts/Snake.artifact.html"), FIXED);
       return "error and layout went back, the second one runs, saved as its own file";

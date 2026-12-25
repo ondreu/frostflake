@@ -147,10 +147,10 @@ try {
           await open();
           const state = await workspace(page);
           assert.doesNotMatch(state.text, /Planned/, `${label}: nothing is labelled Planned`);
-          assert.deepEqual(state.planned, ["Skills", "Connections", "Agent work", "AI settings"].map((text) => ({ text, disabled: false })),
+          assert.deepEqual(state.planned, ["Agents", "Skills", "Connections", "AI settings"].map((text) => ({ text, disabled: false })),
             `${label}: every entry of the bar opens something`);
           await shot(page, "desktop-workspace");
-          return "Skills, Connections, Agent work, AI settings";
+          return "Agents, Skills, Connections, AI settings";
         });
         await attempt(`${label} composer`, async () => {
           const state = await workspace(page);

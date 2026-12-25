@@ -338,7 +338,7 @@ impl AgentService {
             && let Some((card, revision)) = self.inner.card(name)?
             && card.runner == lock(&self.inner.memory).runner
         {
-            self.inner.vault.trash_ai_file(&path, revision)?;
+            self.inner.vault.trash_ai_file(&path, Some(revision))?;
             (self.inner.hooks.wrote)();
         }
         Ok(())

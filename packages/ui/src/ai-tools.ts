@@ -14,6 +14,7 @@ import type { AreaContext, AreaModule, InboxDevice, LastChange } from "./ai-tool
 import { askedGroups, GROUPS, groupOf, MORE_TOOLS, type Area, type GroupName } from "./ai-tool-specs.ts";
 import { json, proposeVaultWrite, runVaultRead, taskFacts, VAULT_READS, VAULT_WRITES } from "./ai-vault-tools.ts";
 import type { DailySettings } from "./host.ts";
+import { MEMORY_TOOLS, proposeMemory } from "./ai-assistants.ts";
 
 export { planReplace, resolvePath, type ChangePreview, type NoteEdit, type ProposedChange } from "./ai-change.ts";
 export { loadedGroups, type GroupName } from "./ai-tool-specs.ts";
@@ -50,6 +51,8 @@ export type ToolContext = {
   /** Files the user attached to this chat. */
   files?: AreaContext["files"];
   pdfText?: AreaContext["pdfText"];
+  /** The agent that answers, when it can keep things in its own memory. */
+  agent?: { id: string; name: string };
   signal?: AbortSignal;
   /** Web research; absent while it is off or not set up. Both ask the user first when the settings say so. */
   web?: { search(query: string): Promise<SearchAnswer | null>; read(url: string): Promise<{ url: string; title: string; text: string }> };
@@ -124,7 +127,7 @@ ${ARTIFACT_RULES}`,
     parameters: { type: "object", properties: { title: { type: "string" }, html: { type: "string" } }, required: ["title", "html"] } },
 ];
 
-const WRITE_NAMES = new Set(WRITE_TOOLS.map((tool) => tool.name));
+const WRITE_NAMES = new Set([...WRITE_TOOLS, ...MEMORY_TOOLS].map((tool) => tool.name));
 
 const OWN_RESULTS = new Set([...WEB_TOOLS, ...SHOW_TOOLS].map((tool) => tool.name).concat("load_tools"));
 
@@ -175,9 +178,14 @@ function allowed(host: NoteHost, mode: AiWriteMode, web: boolean): ToolSpec[] {
   if (mode === "read") return [...reads, ...others];
   const writes = WRITE_TOOLS.filter((tool) => !missing.has(tool.name) &&
     (tool.name !== "create_note" || host.createNote) && (tool.name !== "move_note" || host.moveNote));
-  const said = (tool: ToolSpec) => mode === "auto" ? { ...tool, description: tool.description.replace(/ The user sees (it|the change)[^.]*\./, " It is written at once; the user can undo it.") } : tool;
-  return [...reads, ...others, ...writes.map(said)];
+  return [...reads, ...others, ...writes.map((tool) => saidFor(tool, mode))];
 }
+const saidFor = (tool: ToolSpec, mode: AiWriteMode) => mode === "auto"
+  ? { ...tool, description: tool.description.replace(/ The user sees (it|the change)[^.]*\./, " It is written at once; the user can undo it.") } : tool;
+
+/** The tools for the agent's own memory; none where nothing can be kept. */
+export const memorySpecs = (host: NoteHost, mode: AiWriteMode, remembers: boolean): ToolSpec[] => host.aiFiles && mode !== "read"
+  ? MEMORY_TOOLS.filter((tool) => remembers || tool.name !== "forget").map((tool) => saidFor(tool, mode)) : [];
 
 /**
  * The tools sent with a request: the everyday ones and those of the groups the
@@ -345,11 +353,12 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
   const { host } = context;
   const args = call.args;
   try {
-    const spec = allowed(host, context.mode, !!context.web).find((tool) => tool.name === call.name);
+    const spec = [...allowed(host, context.mode, !!context.web), ...context.agent ? MEMORY_TOOLS : []].find((tool) => tool.name === call.name);
     checkArguments(call, spec);
     if (WRITE_NAMES.has(call.name)) {
       if (context.mode === "read") return WRITES_OFF;
-      const change = await proposeWrite(call, context);
+      const change = context.agent && MEMORY_TOOLS.some((tool) => tool.name === call.name)
+        ? await proposeMemory(call, host, context.agent) : await proposeWrite(call, context);
       if (change.page !== undefined) {
         const test = await tested(change.page, context);
         if (test.repair !== null) return test.repair;
@@ -358,7 +367,8 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
       context.report?.({ kind: "change", label: change.title, change });
       const decision = await context.approve(change);
       if (!decision.applied) return decision.reason === "declined" ? DECLINED : `The user did not apply this change (${decision.reason}).`;
-      for (const path of new Set([decision.path, ...change.also ?? []])) context.changed?.(path);
+      // An agent's memory is no note: nothing on the screen shows it.
+      if (!MEMORY_TOOLS.some((tool) => tool.name === call.name)) for (const path of new Set([decision.path, ...change.also ?? []])) context.changed?.(path);
       if (change.undoes) return TAKEN_BACK;
       const said = change.said?.() ?? (change.creates ? `It is at ${change.preview.path}.` : "");
       return said ? `${APPLIED} ${said}` : APPLIED;

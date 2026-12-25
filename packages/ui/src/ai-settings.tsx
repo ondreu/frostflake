@@ -28,7 +28,7 @@ function SetRow({ title, hint, children }: { title: string; hint?: ReactNode; ch
   );
 }
 
-function Segments<T extends string>({ label, value, options, onChange }: {
+export function Segments<T extends string>({ label, value, options, onChange }: {
   label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void;
 }) {
   return (
@@ -194,11 +194,12 @@ export function AiSettings() {
       {!own && <SetRow title={t("ai.attach", "Send the open note")} hint={t("ai.attach.hint", "Attach the note you are reading to each message. You can remove it per message.")}>
         <Switch label={t("ai.attach", "Send the open note")} on={config.attachOpenNote} onChange={(attachOpenNote) => writeAiConfig({ attachOpenNote })} />
       </SetRow>}
-      <SetRow title={t("ai.workspaceTools", "Workspace")} hint={t("ai.workspace.hint", "What the chat can reach, your saved instructions, and agents such as Claude Code.")}>
+      <SetRow title={t("ai.workspaceTools", "Workspace")} hint={t("ai.workspace.hint", "Your agents and their memory, your saved instructions, what the chat can reach, and outside agents such as Claude Code.")}>
         <div className="ai-page-actions">
           <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "connections" }); }}>{t("ai.connections", "Connections")}</button>
+          <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "agents" }); }}>{t("assistants.title", "Agents")}</button>
           <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "skills" }); }}>{t("ai.skills", "Skills")}</button>
-          <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "chat", addAgent: true }); }}>{t("agents.add", "Add an agent")}</button>
+          <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "chat", addAgent: true }); }}>{t("agents.add", "Connect an outside agent")}</button>
         </div>
       </SetRow>
       </SetCard>
