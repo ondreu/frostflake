@@ -77,6 +77,7 @@ prep() {
   node --test scripts/tests/sw_manifest_headers.test.mjs
   scripts/android_open_intent_test.sh
   scripts/android_capture_test.sh
+  scripts/android_kotlin_test.sh
   scripts/android_secret_store_test.sh
   scripts/tests/run_heavy_floor.sh
   scripts/tests/run_heavy_placement.sh

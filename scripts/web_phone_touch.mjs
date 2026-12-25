@@ -481,17 +481,21 @@ check("the block handle has room for a finger and leaves the text alone", async 
       while (hit(right + 1, y)) right += 1;
       while (hit(box.left + 4, top - 1)) top -= 1;
       while (hit(box.left + 4, bottom + 1)) bottom += 1;
-      return { what: unit.dataset.unit, left, wide: right - left, high: bottom - top, over: right - words, above: y - top, below: bottom - y, line: unit.getBoundingClientRect().height };
+      return { what: unit.dataset.unit, box: !!unit.querySelector(":scope > .u-item > input"), left, wide: right - left, high: bottom - top, over: right - words, above: y - top, below: bottom - y, line: unit.getBoundingClientRect().height, icon: grip.querySelector("svg").getBoundingClientRect().width };
     }));
     const quiet = await room();
     for (const each of quiet) {
-      assert.ok(each.wide >= 22 && each.left <= 1, `from the edge of the screen: ${JSON.stringify(each)}`);
+      assert.ok(each.wide >= (each.box ? 28 : 34) && each.left <= 1, `from the edge of the screen: ${JSON.stringify(each)}`);
+      assert.equal(each.icon, 16, "it looks no larger");
       assert.ok(each.high >= Math.min(40, each.line - 2), `high: ${JSON.stringify(each)}`);
       assert.ok(Math.abs(each.above - each.below) <= 8 || each.high >= 40, `around the handle: ${JSON.stringify(each)}`);
-      assert.ok(each.over <= 9, `only slightly into the line: ${JSON.stringify(each)}`);
+      assert.ok(each.over <= (each.box ? 3 : 9), `only slightly into the line: ${JSON.stringify(each)}`);
     }
     await tapEnd(page, name === "Blocks" ? "alpha" : "plain words");
-    for (const each of await room()) assert.ok(each.over <= 0.5, `not over the text while writing: ${JSON.stringify(each)}`);
+    for (const each of await room()) {
+      assert.ok(each.over <= 0.5, `not over the text while writing: ${JSON.stringify(each)}`);
+      assert.ok(each.wide >= 26, `the whole margin while writing: ${JSON.stringify(each)}`);
+    }
     await done(page);
     await page.waitForTimeout(300);
   }
@@ -503,6 +507,15 @@ check("the block handle has room for a finger and leaves the text alone", async 
   await page.keyboard.type("Z");
   await done(page);
   await becomes(page, "Blocks.md", FILES["Blocks.md"].replace("alpha", "Zalpha"), "the caret is at the start of the line");
+});
+
+check("only notes and Daily have the handles' wide margin", async (page) => {
+  const margins = (view) => page.locator(view).evaluate((scroll) => { const { paddingLeft, paddingRight } = getComputedStyle(scroll); return [paddingLeft, paddingRight]; });
+  await openNote(page, "Blocks");
+  assert.deepEqual(await margins(".phone-doc .doc-scroll"), ["28px", "16px"], "a note");
+  await openScreen(page, "Tasks");
+  const [left, right] = await margins(".phone-tab, .phone-doc .doc-scroll");
+  assert.equal(left, right, "the Tasks screen's margins");
 });
 
 check("the toolbar slides up", async (page) => {
@@ -587,6 +600,155 @@ check("a finger makes an empty line with + and takes the last block lower", asyn
   await shot(page, "last-lower");
   await finger(cdp, "touchEnd");
   await becomes(page, "Blocks.md", spaced.replace("\ncharlie", "\n\ncharlie"), "charlie has an empty line above it");
+});
+
+/** A finger that goes up by `by` pixels in small steps, as a scroll does. */
+async function swipe(cdp, page, x, y, by) {
+  await finger(cdp, "touchStart", x, y);
+  for (let step = 1; step <= 8; step += 1) { await finger(cdp, "touchMove", x, y - by * step / 8); await page.waitForTimeout(16); }
+  await finger(cdp, "touchEnd");
+  await page.waitForTimeout(250);
+}
+
+check("Turn into is scrolled by a finger, and chosen from by a tap", async (page, cdp) => {
+  await openNote(page, "Blocks");
+  const grip = await gripOf(page, "alpha");
+  await page.touchscreen.tap(grip.x, grip.y);
+  const menu = page.locator(".block-menu");
+  await menu.getByRole("menuitem", { name: "Turn into" }).tap();
+  const quote = menu.getByRole("menuitem", { name: "Code block" });
+  await quote.waitFor();
+  await page.waitForTimeout(150);
+  const box = await menu.boundingBox();
+  await swipe(cdp, page, box.x + box.width / 2, box.y + box.height * 0.7, 160);
+  assert.equal(await menu.count(), 1, "the list stays open");
+  assert.ok(await menu.evaluate((node) => node.scrollTop) > 20, "and has scrolled");
+  assert.equal(await read(page, "Blocks.md"), FILES["Blocks.md"], "nothing is chosen");
+  await menu.getByRole("menuitem", { name: "Quote" }).tap();
+  await becomes(page, "Blocks.md", FILES["Blocks.md"].replace("alpha", "> alpha"), "the tap chooses");
+});
+
+check("the slash menu is scrolled by a finger, and chosen from by a tap", async (page, cdp) => {
+  await openNote(page, "Blocks");
+  await tapEnd(page, "charlie");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+  const menu = page.locator(".slash-menu");
+  await menu.waitFor();
+  await page.waitForTimeout(200);
+  const box = await menu.boundingBox();
+  const first = await menu.locator(".slash-item.selected").textContent();
+  await swipe(cdp, page, box.x + box.width / 2, box.y + box.height * 0.7, 140);
+  assert.equal(await menu.getAttribute("data-slash-kind"), "items", "nothing is chosen: the menu is the same");
+  assert.ok(await menu.evaluate((node) => node.scrollTop) > 20, "and it has scrolled");
+  assert.equal(await menu.locator(".slash-item.selected").textContent(), first, "a passing finger marks nothing");
+  await menu.locator('[data-slash-id="bulleted"]').tap();
+  await page.keyboard.type("item");
+  await done(page);
+  await becomes(page, "Blocks.md", `${FILES["Blocks.md"]}\n- item\n`, "the tap chooses");
+  await tapEnd(page, "item");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/quote");
+  await menu.locator('[data-slash-id="quote"]').tap();
+  await page.keyboard.type("said");
+  await done(page);
+  await becomes(page, "Blocks.md", `${FILES["Blocks.md"]}\n- item\n\n> said\n`, "a quote");
+});
+
+for (const [name, words] of [["Blocks", "charlie"], ["Long", "Paragraph 14."]]) check(`the slash menu is whole above the keyboard (${name})`, async (page) => {
+  await openNote(page, name);
+  await text(page, words).waitFor();
+  await tapEnd(page, words);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+  await page.locator(".slash-menu").waitFor();
+  // The keyboard comes, or grows by its row of suggestions, while the menu is open.
+  for (const height of [KEYBOARD, KEYBOARD + 48]) {
+    await page.evaluate((height) => window.showKeyboard(height), height);
+    await page.waitForTimeout(900);
+    const [box, free, caret] = await Promise.all([page.locator(".slash-menu").boundingBox(), page.evaluate(() => ({ top: 0, bottom: document.querySelector(".phone-tools").getBoundingClientRect().top })),
+      page.evaluate(() => { const at = document.querySelector(".ProseMirror:focus").editor.view; const { top, bottom } = at.coordsAtPos(at.state.selection.head); return { top, bottom }; })]);
+    await shot(page, `slash-${name}-${height}`);
+    const place = JSON.stringify({ box, free, caret });
+    assert.ok(box.y >= free.top && box.y + box.height <= free.bottom, `whole: ${place}`);
+    assert.ok(box.height >= 140, `with room for a few rows: ${place}`);
+    assert.ok(box.y >= caret.bottom - 1 || box.y + box.height <= caret.top + 1, `not over the line being written: ${place}`);
+  }
+});
+
+check("All blocks looks and works like the insert sheet", async (page, cdp) => {
+  await openNote(page, "Blocks");
+  const add = async (label) => {
+    await page.locator(".phone-tools").getByRole("button", { name: "Insert", exact: true }).tap();
+    await page.locator('[data-sheet-item="blocks"]').tap();
+    const sheet = page.getByRole("dialog", { name: "All blocks" });
+    await sheet.waitFor();
+    assert.equal(await page.locator(".slash-menu").count(), 0, "no slash menu");
+    if (label) await sheet.getByRole("menuitem", { name: label, exact: true }).tap();
+    return sheet;
+  };
+  await tapEnd(page, "bravo");
+  const sheet = await add("");
+  await page.waitForTimeout(300);
+  await shot(page, "all-blocks");
+  const body = sheet.locator(".note-sheet-body");
+  const box = await body.boundingBox();
+  await swipe(cdp, page, box.x + 120, box.y + box.height * 0.8, 200);
+  assert.ok(await body.evaluate((node) => node.scrollTop) > 40, "it scrolls");
+  assert.equal(await read(page, "Blocks.md"), FILES["Blocks.md"], "a scroll chooses nothing");
+  await page.goBack();
+  await sheet.waitFor({ state: "detached" });
+  assert.equal(await page.locator('.phone-doc .note-header[data-path="Blocks.md"]').count(), 1, "Back closes the sheet only");
+  // Beside text the block goes under it, as from the insert sheet.
+  await tapEnd(page, "bravo");
+  await add("Divider");
+  const ruled = FILES["Blocks.md"].replace("bravo\n", "bravo\n\n---\n");
+  await becomes(page, "Blocks.md", ruled, "a divider under bravo");
+  // The second step is a sheet too.
+  await tapEnd(page, "alpha");
+  await add("Code block");
+  const languages = page.getByRole("dialog", { name: "Code language" });
+  await languages.waitFor();
+  assert.equal(await page.locator(".slash-menu").count(), 0, "no slash menu for the language");
+  await languages.getByRole("menuitem", { name: "rust", exact: true }).tap();
+  await becomes(page, "Blocks.md", ruled.replace("alpha\n", "alpha\n\n```rust\n```\n"), "a code block under alpha");
+});
+
+check("scrolling a note opens no keyboard, wherever the finger starts", async (page, cdp) => {
+  for (const name of ["Blocks", "Lists", "Long"]) {
+    await openNote(page, name);
+    await page.waitForTimeout(400);
+    if (name === "Long") await page.locator(".phone-doc .doc-scroll").evaluate((node) => { node.scrollTop = node.scrollHeight; });
+    const pane = await page.locator(".phone-doc .doc-scroll").boundingBox();
+    const note = await page.locator(".phone-doc .preview").boundingBox();
+    // From the empty space under the last block as well.
+    const under = (Math.min(note.y + note.height, pane.y + pane.height) - 12 - pane.y) / pane.height;
+    for (const [across, down, by] of [[.5, .9, 120], [.5, .6, 120], [.5, .3, -120], [.02, .5, 90], [.97, .85, 60], [.5, .8, 24], [.5, under, 120], [.5, under, 20]]) {
+      await swipe(cdp, page, pane.x + pane.width * across, pane.y + pane.height * down, by);
+      assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".ProseMirror")), false,
+        `${name}: from ${across}, ${down} by ${by} starts no writing`);
+      assert.equal(await page.locator(".phone-tools").count(), 0);
+    }
+  }
+  // A swipe that starts on a handle scrolls like any other.
+  const pane = page.locator(".phone-doc .doc-scroll");
+  await pane.evaluate((node) => { node.scrollTop = 0; });
+  const grip = await gripOf(page, "Paragraph 6.");
+  await swipe(cdp, page, grip.x, grip.y, 150);
+  assert.ok(await pane.evaluate((node) => node.scrollTop) > 60, "the note scrolls from a handle");
+  assert.equal(await page.locator(".block-ghost, .block-menu").count(), 0);
+  assert.equal(await read(page, "Blocks.md"), FILES["Blocks.md"]);
+  // A tap there still does.
+  await openNote(page, "Blocks");
+  const note = await page.locator(".phone-doc .preview").boundingBox();
+  const last = await text(page, "charlie").boundingBox();
+  assert.ok(note.y + note.height > last.y + last.height + 20, "there is room below the last block");
+  await page.touchscreen.tap(note.x + note.width / 2, last.y + last.height + 16);
+  await page.locator(".phone-tools").waitFor();
+  await page.keyboard.type("delta");
+  await done(page);
+  await becomes(page, "Blocks.md", `${FILES["Blocks.md"]}\ndelta\n`, "a tap below the text writes there");
 });
 
 check("Back goes the way it came, then Home, then out", async (page) => {

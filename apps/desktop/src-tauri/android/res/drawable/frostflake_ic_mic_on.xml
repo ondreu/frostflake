@@ -1,0 +1,4 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="@color/frostflake_accent_ink" android:pathData="M12,1a11,11 0,1 0,0 22a11,11 0,1 0,0 -22z" />
+    <path android:strokeColor="@color/frostflake_on_accent" android:strokeWidth="1.75" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,5.5a2.25,2.25 0,0 1,2.25 2.25v3.5a2.25,2.25 0,0 1,-4.5 0v-3.5a2.25,2.25 0,0 1,2.25 -2.25zM7.25,11.5a4.75,4.75 0,0 0,9.5 0M12,16.25v2" />
+</vector>

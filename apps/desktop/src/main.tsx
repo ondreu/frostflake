@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Editor } from "../../../packages/ui/src/editor";
 import { bootDone, bootFailed, bootReady } from "../../../packages/ui/src/boot-ui";
@@ -17,8 +17,10 @@ import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
 import { allowNetwork, startPhoneShell } from "./phone-shell";
 import { tauriSyncSetup } from "./tauri-sync-setup";
 import { setupStart, type SetupStart } from "../../../packages/ui/src/sync-setup";
+import type { WidgetNews } from "../../../packages/ui/src/tasks-widget";
 import { tauriHost } from "./tauri-host";
 import { collectCaptures, startPhoneNative, watchCaptures } from "./capture";
+import { watchTasksWidget } from "./tasks-widget";
 import { listenForFileDrop } from "./drop";
 import { appPlatform, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo } from "./tauri-vaults";
 import { openLinksWith } from "../../../packages/ui/src/external-links.ts";
@@ -121,6 +123,9 @@ function App({ vault, mobile, setup, nativeChrome }: {
 }) {
   const syncChanges = useSyncChanges();
   useEffect(() => mobile ? undefined : askBeforeClosing(), [mobile]);
+  const { id } = vault;
+  const tasksWidget = useMemo(() => mobile && id !== null
+    ? (heard: (news: WidgetNews) => void) => watchTasksWidget(id, mobileVaults, heard) : undefined, [mobile, id]);
   return (
   <Editor host={tauriHost} subtitle={vault.name} vaultKey={vault.id ?? vault.path} vaultLocation={vault.path}
     vaultSwitcher={mobile ? mobileVaults : tauriVaults} onVaultOpened={() => window.location.reload()}
@@ -129,7 +134,7 @@ function App({ vault, mobile, setup, nativeChrome }: {
     searchExtras={(context) => <SearchPanel open={context.openPath} busy={context.busy} />}
     syncChanges={syncChanges} syncedVault={syncChanges !== undefined}
     status={(context) => <SyncStatusPill reread={context.reread} />}
-    onCaptures={mobile ? watchCaptures : undefined}
+    onCaptures={mobile ? watchCaptures : undefined} onTasksWidget={tasksWidget}
     onFileDrop={listenForFileDrop}
     settings={(context) => [{
       id: "vault", name: "Vault", icon: "folder",

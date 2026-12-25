@@ -1,12 +1,17 @@
 # Android sources
 
 Kotlin and resources for the parts of the Android app that run without the
-app's page: quick capture, the share target, the camera and the home screen
-widget, and what adding a device needs from the system (the camera for the QR
+app's page: quick capture with dictation, the share target, the camera and the
+home screen widgets, and what adding a device needs from the system (the camera for the QR
 code, the local-network permission of Android 17, whether a VPN is on).
 `tauri android init` generates the project under `gen/android` (not
 committed); `scripts/android_capture.sh` copies this folder into it and adds
-the manifest entries. The Rust half is `src/captures.rs`.
+the manifest entries. The Rust halves are `src/captures.rs` and
+`src/task_widget.rs`: Kotlin draws and passes on which row was tapped, and every
+read and write of a notebook happens in Rust.
+
+`Dictation.kt` and `TaskRows.kt` need no Android: `scripts/android_kotlin_test.sh`
+tests them.
 
 `ShellBridge.kt` is the exception: it belongs to the main window. It tells the
 page how much of the window the status bar, the gesture bar and the keyboard
