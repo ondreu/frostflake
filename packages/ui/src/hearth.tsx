@@ -512,6 +512,7 @@ export function Hearth(props: Props) {
     const text = action === "toggle-task" ? t("hearth.done.task", "Task updated.")
       : action === "capture-inbox" ? t("hearth.done.capture", "Note captured.")
         : action === "append-daily" ? t("hearth.done.daily", "Line added to today’s note.")
+          : action === "append-note" ? t("hearth.done.note", "Line added to the note.")
           : action === "set-daily-property" || action === "upsert-csv-row" ? t("hearth.done.habit", "Habit saved.")
             : t("hearth.done.other", "Note saved.");
     // One message at a time: an older one must not come back when this one is used.

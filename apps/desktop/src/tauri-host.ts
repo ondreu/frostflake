@@ -265,6 +265,10 @@ export const tauriHost: NoteHost = {
   tagTree: async () => withoutTaskTag(await invoke("tag_tree", { prefix: null }), await tauriHost.taskFilter!().catch(() => GLOBAL_FILTER)),
   search: (query, criteria, cursor, recent) => invoke<SearchPage>("find_notes", { request: searchRequest(query, criteria, cursor, recent) }),
   searchChoices: () => invoke<SearchChoices>("search_choices"),
+  searchIndex: {
+    status: () => invoke("search_index_status"),
+    rebuild: () => invoke("search_index_rebuild"),
+  },
   searchModel: {
     status: () => invoke<SearchModelStatus>("search_model_status"),
     download: () => invoke("search_model_download"),

@@ -8,7 +8,7 @@ use pkm_retrieval::backlink_context::BacklinkContext;
 use pkm_retrieval::file_backlinks::{BrokenLinks, BrokenTarget};
 use pkm_retrieval::metadata::{self, Frontmatter, Link};
 
-use crate::search::visit_notes;
+use crate::note_cache::Need;
 use crate::{Vault, VaultError};
 
 #[derive(Debug, Serialize)]
@@ -75,38 +75,33 @@ impl Vault {
     pub fn backlinks(&self, path: &str, limit: usize) -> Result<Vec<Backlink>, VaultError> {
         // Fail like read_note for a missing or invalid target.
         self.read_note(path)?;
-        let mut sources: Vec<(String, std::sync::Arc<crate::note_cache::ParsedNote>)> = Vec::new();
-        let mut visited: Vec<String> = Vec::new();
-        self.read_ahead("links", |_, _| ());
-        visit_notes(
-            &self.root,
-            "",
-            &self.access,
-            &mut |directory, name, source_path| {
-                if let Some(parsed) = self.cached_note(directory, name.as_ref(), source_path)? {
-                    sources.push((source_path.to_owned(), parsed));
-                }
-                visited.push(source_path.to_owned());
-                Ok(())
-            },
-        )?;
-        self.evict_note_cache(&visited)?;
-        let resolver = LinkResolver::new(sources.iter().map(|(path, _)| path.clone()));
+        let notes = self.scan_notes(Need::Links, |_| true)?;
+        let resolver = LinkResolver::new(notes.paths());
         let mut found = Vec::new();
-        for (source_path, parsed) in &sources {
-            let contexts = pkm_retrieval::backlink_context::Contexts::new(&parsed.source);
-            for link in parsed.links.iter() {
-                if resolver.resolve(source_path, link).as_deref() == Some(path) {
-                    let link_context = contexts.link(link.start_byte, link.end_byte);
-                    found.push(Backlink {
-                        path: source_path.clone(),
-                        revision: parsed.revision.to_string(),
-                        link: link.clone(),
-                        link_context,
-                    });
-                }
+        notes.each(|source_path, parsed| {
+            let here = |link: &&metadata::Link| {
+                resolver.resolve(source_path, link).as_deref() == Some(path)
+            };
+            let mut links = parsed.links.iter().filter(here).peekable();
+            if links.peek().is_none() {
+                return Ok(());
             }
-        }
+            // Changed since a moment ago: the next call finds its links.
+            let Some(source) = self.text_of(source_path, parsed) else {
+                return Ok(());
+            };
+            let contexts = pkm_retrieval::backlink_context::Contexts::new(&source);
+            for link in links {
+                let link_context = contexts.link(link.start_byte, link.end_byte);
+                found.push(Backlink {
+                    path: source_path.to_owned(),
+                    revision: parsed.revision.to_string(),
+                    link: link.clone(),
+                    link_context,
+                });
+            }
+            Ok(())
+        })?;
         found.sort_by(|a, b| {
             a.path
                 .cmp(&b.path)
@@ -129,30 +124,16 @@ impl Vault {
         // Fail like read_attachment for a missing, hidden or out-of-scope file.
         self.file_info(path)?;
         let paths = self.list_files()?;
-        let mut sources: Vec<(String, std::sync::Arc<crate::note_cache::ParsedNote>)> = Vec::new();
-        let mut visited: Vec<String> = Vec::new();
-        self.read_ahead("links", |_, _| ());
-        visit_notes(
-            &self.root,
-            "",
-            &self.access,
-            &mut |directory, name, source_path| {
-                if let Some(parsed) = self.cached_note(directory, name.as_ref(), source_path)? {
-                    sources.push((source_path.to_owned(), parsed));
-                }
-                visited.push(source_path.to_owned());
-                Ok(())
-            },
-        )?;
-        self.evict_note_cache(&visited)?;
-        Ok(pkm_retrieval::file_backlinks::file_backlinks(
-            path,
-            paths,
-            sources
-                .iter()
-                .map(|(source_path, parsed)| (source_path.as_str(), &*parsed.source)),
-            limit,
-        ))
+        let notes = self.scan_notes(Need::Links, |_| true)?;
+        // Links to files of any kind are found in the text itself.
+        let mut found = pkm_retrieval::file_backlinks::FileBacklinks::finder(path, paths);
+        notes.each(|source_path, parsed| {
+            if let Some(source) = self.text_of(source_path, parsed) {
+                found.look(source_path, &source);
+            }
+            Ok(())
+        })?;
+        Ok(found.finish(limit))
     }
 
     /// The whole lines of `path` that overlap `start..end`, plus
@@ -256,9 +237,9 @@ impl Vault {
                 continue;
             };
             let found = if canvas {
-                finder.in_canvas(path, &parsed.source)
+                finder.in_canvas(path, parsed.source())
             } else {
-                finder.in_note(path, &parsed.source)
+                finder.in_note(path, parsed.source())
             };
             total += found.len();
             for link in found {

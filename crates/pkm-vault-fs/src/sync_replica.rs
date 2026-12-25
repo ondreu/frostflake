@@ -84,6 +84,117 @@ impl Stamp {
         }
     }
 
+    /// How many bytes [`Stamp::to_bytes`] gives.
+    #[cfg(feature = "disk-index")]
+    pub(crate) const BYTES: usize = 56;
+
+    /// The stamp as an index on this device keeps it.
+    #[cfg(feature = "disk-index")]
+    pub(crate) fn to_bytes(self) -> [u8; Self::BYTES] {
+        let mut bytes = [0; Self::BYTES];
+        bytes[..8].copy_from_slice(&self.len.to_le_bytes());
+        // A time before 1970 is negative; none is one no clock shows.
+        let modified = self.modified.map_or(i128::MIN, |time| {
+            match time.duration_since(std::time::UNIX_EPOCH) {
+                Ok(since) => since.as_nanos() as i128,
+                Err(before) => -(before.duration().as_nanos() as i128),
+            }
+        });
+        bytes[8..24].copy_from_slice(&modified.to_le_bytes());
+        #[cfg(unix)]
+        {
+            bytes[24..32].copy_from_slice(&self.inode.to_le_bytes());
+            bytes[32..40].copy_from_slice(&self.changed.0.to_le_bytes());
+            bytes[40..48].copy_from_slice(&self.changed.1.to_le_bytes());
+        }
+        #[cfg(windows)]
+        if let Some((file, changed)) = self.identity {
+            bytes[24..32].copy_from_slice(&file.volume.to_le_bytes());
+            bytes[32..48].copy_from_slice(&file.id);
+            bytes[48..].copy_from_slice(&changed.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// The stamp [`Stamp::to_bytes`] was given; None for other bytes.
+    #[cfg(feature = "disk-index")]
+    pub(crate) fn from_bytes(bytes: &[u8; Self::BYTES]) -> Option<Self> {
+        use std::time::{Duration, UNIX_EPOCH};
+        let number = |at: usize| Some(u64::from_le_bytes(bytes[at..at + 8].try_into().ok()?));
+        let nanos = i128::from_le_bytes(bytes[8..24].try_into().ok()?);
+        let time = |nanos: u128| {
+            let seconds = u64::try_from(nanos / 1_000_000_000).ok()?;
+            Some(Duration::new(seconds, (nanos % 1_000_000_000) as u32))
+        };
+        let modified = match nanos {
+            i128::MIN => None,
+            0.. => Some(UNIX_EPOCH.checked_add(time(nanos as u128)?)?),
+            _ => Some(UNIX_EPOCH.checked_sub(time(nanos.unsigned_abs())?)?),
+        };
+        Some(Self {
+            len: number(0)?,
+            modified,
+            #[cfg(unix)]
+            inode: number(24)?,
+            #[cfg(unix)]
+            changed: (number(32)? as i64, number(40)? as i64),
+            #[cfg(windows)]
+            identity: (bytes[24..] != [0; 32]).then_some((
+                crate::windows::FileId {
+                    volume: number(24)?,
+                    id: bytes[32..48].try_into().ok()?,
+                },
+                number(48)? as i64,
+            )),
+        })
+    }
+
+    /// Whether a later change is sure to give the file another stamp: its
+    /// filesystem keeps when a file was changed, and that was long enough
+    /// before `now`, when it was read, for the clock to have moved on. An
+    /// index that outlives the app must not trust the others.
+    #[cfg(feature = "disk-index")]
+    pub(crate) fn is_settled(&self, now: std::time::SystemTime) -> bool {
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+        /// A kernel's clock moves every 10 ms at most.
+        const TICK: Duration = Duration::from_millis(50);
+        /// FAT and exFAT have no time of a change, only the time a program may
+        /// set, in steps of 2 seconds or 10 ms. A copy put back there can look
+        /// the same as what it replaced.
+        const STEP: u32 = 10_000_000;
+        let past = |changed: SystemTime, nanos: u32| {
+            !nanos.is_multiple_of(STEP) && now.duration_since(changed).is_ok_and(|age| age > TICK)
+        };
+        #[cfg(unix)]
+        {
+            let (Ok(seconds), Ok(nanos)) =
+                (u64::try_from(self.changed.0), u32::try_from(self.changed.1))
+            else {
+                return false;
+            };
+            past(UNIX_EPOCH + Duration::new(seconds, nanos), nanos)
+        }
+        #[cfg(windows)]
+        {
+            /// From 1601, where Windows counts from, to 1970.
+            const TO_1970: Duration = Duration::from_secs(11_644_473_600);
+            let Some(since) = self
+                .identity
+                .and_then(|(_, changed)| u64::try_from(changed).ok())
+                .map(|ticks| Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100))
+                .and_then(|since| since.checked_sub(TO_1970))
+            else {
+                return false;
+            };
+            past(UNIX_EPOCH + since, since.subsec_nanos())
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = past;
+            false
+        }
+    }
+
     /// Milliseconds since the Unix epoch of the file's last modification,
     /// when the filesystem reports one.
     pub(crate) fn modified_ms(&self) -> Option<u64> {
@@ -585,4 +696,29 @@ pub(crate) fn load_bytes(directory: &Dir, name: &OsStr) -> Result<(Vec<u8>, File
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     Ok((bytes, file))
+}
+
+#[cfg(all(test, unix, feature = "disk-index"))]
+mod stamp_tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn a_file_without_a_real_time_of_its_change_is_never_settled() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000);
+        let settled = |seconds, nanos| {
+            let changed = (seconds, nanos);
+            Stamp {
+                changed,
+                ..Stamp::NEVER
+            }
+            .is_settled(now)
+        };
+        assert!(settled(900, 123_456_789));
+        assert!(!settled(999, 990_000_001), "the clock may not have moved");
+        assert!(!settled(900, 0), "FAT keeps every other second");
+        assert!(!settled(900, 120_000_000), "exFAT keeps steps of 10 ms");
+        assert!(!settled(2_000, 123_456_789), "the clock was set back");
+        assert!(!settled(-5, 123_456_789));
+    }
 }

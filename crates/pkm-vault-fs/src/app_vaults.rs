@@ -85,9 +85,20 @@ pub fn batch_state_dir(app_data: &Path, vault_id: &str) -> io::Result<PathBuf> {
 /// entry point reach this through the same `switch_to`/`open_vault_at`
 /// path, so every write command works without a state variable or a setting
 /// inside the vault.
+/// Where the search index of one vault is kept (`Vault::keep_index`): in the
+/// app's private data, apart from what cannot be made again.
+pub fn index_root(app_data: &Path, vault_id: &str) -> PathBuf {
+    app_data.join("index").join(folder_of(vault_id))
+}
+
 /// The private snapshot directory of one vault, outside every vault root.
 /// Desktop, MCP and Android derive it here from the same app-state root.
 pub fn snapshot_root(app_data: &Path, vault_id: &str) -> PathBuf {
+    app_data.join("snapshots").join(folder_of(vault_id))
+}
+
+/// A vault's id as the name of a folder.
+fn folder_of(vault_id: &str) -> String {
     let safe: String = vault_id
         .chars()
         .map(|c| {
@@ -98,9 +109,11 @@ pub fn snapshot_root(app_data: &Path, vault_id: &str) -> PathBuf {
             }
         })
         .collect();
-    app_data
-        .join("snapshots")
-        .join(if safe.is_empty() { "vault" } else { &safe })
+    if safe.is_empty() {
+        "vault".to_owned()
+    } else {
+        safe
+    }
 }
 
 pub fn open_app_vault(root: &Path, app_data: &Path, vault_id: &str) -> Result<Vault, VaultError> {
