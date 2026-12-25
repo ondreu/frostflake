@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { focusLater } from "./focus-later";
-import { AgentDock, aiLabel, useAiAnswers, type AgentProps } from "./agent-dock";
+import { AgentDock, aiLabel, Attention, useAiAnswers, type AgentProps } from "./agent-dock";
+import { useAttention } from "./ai-view";
 import { onOpenAiBeside } from "./ai-open";
 import { AppContextMenu } from "./context-menu";
 import { Icon, type IconName } from "./icons";
@@ -125,6 +126,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
   contextPeek = false, contextCustomise, onTabToSide, onOpenAi, agent, settingsSections = [] }: ShellProps) {
   const aiAvailable = useAiAnswers(agent?.host);
+  const aiAttention = useAttention(agent?.host);
   const { open: openSettings, close: closeSettings, leave: leaveSettings, back: backToSettings, shown, held, visit } = useSettings();
   const [layout, setLayout] = useState(loadLayout);
   const [width, setWidth] = useState(window.innerWidth);
@@ -387,7 +389,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
             <AgentDock {...agent!} open onToggle={() => toggleAi(false)} onExpand={() => onOpenAi?.()} />
           </> : <aside className="right-rail panel" aria-label={contextTitle}>
             <div className="context-control"><ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded={false} /></div>
-            {aiAvailable && <ShellButton icon="chat" label={aiLabel} onClick={() => toggleAi(true)} />}
+            {aiAvailable && <span className="ai-rail"><ShellButton icon="chat" label={aiLabel} onClick={() => toggleAi(true)} /><Attention count={aiAttention} /></span>}
             <button type="button" className="rail-space" tabIndex={-1} aria-label={contextAction} onClick={() => toggleContext()} />
           </aside>}
         </div>

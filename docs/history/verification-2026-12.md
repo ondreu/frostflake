@@ -2760,6 +2760,45 @@ iterator for. The pinned first files changed on purpose, compared file by file
 with `main`: 34 instead of 28 with Recipe, Place and Bookmark, and the folder
 plan's 29 with covers, photos, galleries and calendars.
 
+## AI agents, skills and a calmer chat (December 25, 2026, `claude/kind-mccarthy-z41799`)
+
+Synthetic vaults and a fake provider only, in a session container without a
+user service manager, so heavy jobs ran without `run_heavy.sh` but with its
+limits on jobs, test threads and Node memory. Pictures:
+`docs/testing/ai-agents-2026-12-25/`.
+
+- **Browser.** `web_ai_agents_probe.mjs`, desktop and phone, light and dark, on
+  OPFS (18 checks). On the build before the change its checks of the thread, the
+  line and Mermaid fail (the thread jumps back by 114 px). `web_ai_workspace_probe.mjs`,
+  `web_ai_tools_probe.mjs` and `web_ai_surfaces_probe.mjs` changed with the
+  corner menu and the pages; `web_ai_chat_probe.mjs` and
+  `web_ai_requests_probe.mjs` are as they were.
+- **Unit.** `ai-assistants.test.ts`: the shared key and an agent's own never
+  meet, a synced file cannot choose an address, memory is asked about by line
+  and address, Undo keeps what another device wrote, errors repeat nothing.
+- **Found and fixed.** A provider's error could repeat the message or a note in
+  the chat; the thread jumped when raw text became Markdown.
+- **Not verified.** The Linux desktop window and Android by hand; a real model;
+  two devices changing one memory at the same time, only as a refused save.
+
+### After its review (December 25)
+
+- **Fixed.** A line that came to a memory later was sent without asking in
+  "Once a chat"; a chat whose agent's file could not be read went to Frosty with
+  Frosty's key; a new agent's own key was gone after a reload; a provider's
+  error could keep short pieces of what was sent. Found on the way: a chat whose
+  first message failed that way was kept as Frosty's.
+- **Tests.** Each fix was taken out again and its test failed
+  (`ai-assistants.test.ts`, `ai-files.test.ts`); the key after a reload is in
+  `web_ai_agents_probe.mjs`, which fails there on the build before. Rust:
+  `a_file_nobody_can_read_goes_to_the_trash_whole`.
+- **Browser.** `web_ai_agents_probe.mjs` on OPFS (desktop and phone, light and
+  dark) and its agents part on IndexedDB; the other five AI probes and
+  `web_cells_probe.mjs`. The probe found that the web could not move a damaged
+  file to the Trash, because the core gives only text a revision.
+- **Not verified.** The desktop app's side of that delete was compiled in CI
+  only; its core is tested in Rust.
+
 ## Graph as a map (December 25, 2026, `claude/hopeful-ritchie-hrx8b2`)
 
 Synthetic vaults only, in a session container, Chromium with software drawing.

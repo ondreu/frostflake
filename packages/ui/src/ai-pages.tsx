@@ -1,31 +1,33 @@
-// The AI workspace's pages beside the chat: Skills, Connections and Agent work.
+// The AI workspace's pages beside the chat: Agents, Skills and Connections.
 import { useEffect, useState } from "react";
 import { agentTitle, seenText, type AgentChat } from "./ai-agents";
-import { isMessage, type AgentCard, type AgentState } from "./ai-files";
-import { JobStatus, useAgents } from "./agent-lines";
-import { STATE_TEXT } from "./agent-states";
+import type { AgentCard } from "./ai-files";
+import { useAgents } from "./agent-lines";
 import { destinationOf, isLocalServer, noteAiStatus, readAiConfig, readAiKey, readAiStatus } from "./ai-config";
 import { listModels } from "./ai-providers";
 import { SEARCHERS, searchReady } from "./ai-research";
 import { useAiSetup } from "./ai-settings";
+import { DotsMenu } from "./ai-frame";
+import { Agents } from "./ai-agents-page";
 import { saveSkill, trashSkill, type Skill } from "./ai-skills";
 import { modelReady, runSkill, useSkills, useWho } from "./ai-view";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { openAi, type AiPage } from "./ai-open";
-import { SheetMenu } from "./phone-sheet";
 
 export type PageProps = {
   page: Exclude<AiPage, "chat">; host: NoteHost; notePath?: string | null; canWrite: boolean;
   onOpen: (path: string) => void; onChanged?: (path: string) => void; onSetup: () => void; onAddAgent: () => void;
+  /** Opens the form for a new agent at once, and says that it did. */
+  startNew?: boolean; onStarted?: () => void;
 };
-const words = (error: unknown) => (error as Error)?.message ?? String(error);
-const strong = (text: string) => text.split("**").map((part, index) => index % 2 ? <b key={index}>{part}</b> : part);
+export const words = (error: unknown) => (error as Error)?.message ?? String(error);
+export const strong = (text: string) => text.split("**").map((part, index) => index % 2 ? <b key={index}>{part}</b> : part);
 
 export default function AiPages(props: PageProps) {
   if (props.page === "skills") return <Skills {...props} />;
-  if (props.page === "work") return <Work {...props} />;
+  if (props.page === "agents") return <Agents {...props} />;
   return <Connections {...props} />;
 }
 
@@ -33,41 +35,34 @@ function Skills({ host, notePath, canWrite, onChanged }: PageProps) {
   const skills = useSkills(host);
   const who = useWho();
   const [editing, setEditing] = useState<Skill | "new" | null>(null);
-  const [menu, setMenu] = useState<Skill | null>(null);
   const [problem, setProblem] = useState("");
-  const phone = !!document.querySelector(".phone-shell");
   const can = canWrite && !!host.aiFiles;
-  const runnable = modelReady() || !!who.agent;
+  const runnable = modelReady(host) || !!who.agent;
   const isNote = !!notePath && /\.md$/i.test(notePath);
   function run(skill: Pick<Skill, "name" | "instruction">) {
     setProblem("");
     openAi({ page: "chat" });
     void runSkill(host, skill, { notePath, changed: onChanged }).catch((error) => { openAi({ page: "skills" }); setProblem(words(error)); });
   }
-  const trash = (skill: Skill) => { setMenu(null); setEditing(null); void trashSkill(host, skill).catch((error) => setProblem(words(error))); };
+  const trash = (skill: Skill) => { setEditing(null); void trashSkill(host, skill).catch((error) => setProblem(words(error))); };
   const failed = problem && <p className="ai-error" role="alert">{problem}</p>;
   if (editing) return <SkillForm key={editing === "new" ? "new" : editing.path} host={host} skill={editing === "new" ? undefined : editing} canWrite={can}
     tryOn={runnable && isNote ? notePath!.split("/").pop()!.replace(/\.md$/i, "") : null} onTry={run} onTrash={trash} onClose={() => setEditing(null)} problem={failed} />;
   return <div className="ai-page">
     <div className="ai-page-head"><h2>{t("ai.skills", "Skills")}</h2>
       {can && <button type="button" className="primary" onClick={() => setEditing("new")}><Icon name="plus" />{t("skills.new", "New skill")}</button>}</div>
-    <p>{t("skills.intro", "A skill is an instruction you keep and run again, on a note or on selected text. They are kept in this vault and sync to your other devices.")}</p>
+    <p>{t("skills.intro", "A skill is an instruction you keep and run again, on a note or on selected text. Five come ready made, and you can change them. Yours are kept in this vault and sync to your other devices.")}</p>
     {failed}
-    {skills.length > 0 ? <div className="ai-card">{skills.map((skill) => <div className="ai-row skill" key={skill.path}>
+    <div className="ai-card">{skills.map((skill) => <div className="ai-row skill" key={skill.path}>
       <Icon name="spark" />
-      <button type="button" className="ai-row-main" onClick={() => setEditing(skill)}><b>{skill.name}</b><span>{skill.description || skill.instruction.slice(0, 90)}</span></button>
+      <button type="button" className="ai-row-main" onClick={() => setEditing(skill)}><b>/{skill.name}</b><span>{skill.description || skill.instruction.slice(0, 90)}</span></button>
       <button type="button" className="icobtn" disabled={!runnable} aria-label={t("skills.run", "Run {name}", { name: skill.name })} title={t("skills.runShort", "Run")} onClick={() => run(skill)}><Icon name="play" /></button>
-      <div className="ai-plus"><button type="button" className="icobtn" aria-label={t("skills.more", "More for {name}", { name: skill.name })} aria-haspopup="menu" aria-expanded={menu === skill} onClick={() => setMenu(menu === skill ? null : skill)}><Icon name="dots" /></button>
-        {menu === skill && !phone && <div className="ai-menu down" role="menu" onKeyDown={(event) => { if (event.key === "Escape") setMenu(null); }}
-          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setMenu(null); }}>
-          <button type="button" role="menuitem" autoFocus onClick={() => { setMenu(null); setEditing(skill); }}><Icon name="drawing" /><span>{t("common.edit", "Edit")}</span></button>
-          {can && <button type="button" role="menuitem" onClick={() => trash(skill)}><Icon name="trash" /><span>{t("skills.trash", "Move to Trash")}</span></button>}</div>}</div>
+      <DotsMenu label={t("skills.more", "More for {name}", { name: skill.name })} title={skill.name} items={[
+        { id: "edit", label: t("common.edit", "Edit"), icon: "drawing", onSelect: () => setEditing(skill) },
+        ...(can && skill.ready !== "app" ? [skill.ready ? { id: "trash", label: t("skills.original", "Back to the original"), icon: "undo" as const, onSelect: () => trash(skill) }
+          : { id: "trash", label: t("skills.trash", "Move to Trash"), icon: "trash" as const, danger: true, onSelect: () => trash(skill) }] : [])]} />
     </div>)}</div>
-      : <p className="ai-quiet">{t("skills.empty", "No skills yet. Write one for something you ask often, such as making a note shorter.")}</p>}
-    <p className="ai-quiet">{strong(t("skills.outro", "Run one here on the open note, from a note's menu, or by typing **/** in the message box. Whether it writes at once or waits for Apply follows your AI settings."))}</p>
-    {menu && phone && <SheetMenu title={menu.name} onClose={() => setMenu(null)} items={[
-      { id: "edit", label: t("common.edit", "Edit"), icon: "drawing", onSelect: () => { setEditing(menu); setMenu(null); } },
-      ...(can ? [{ id: "trash", label: t("skills.trash", "Move to Trash"), icon: "trash" as const, danger: true, onSelect: () => trash(menu) }] : [])]} />}
+    <p className="ai-quiet">{strong(t("skills.outro", "Run one here on the open note, from a note's menu, or by typing **/** and its name in the message box, with anything you want to add after it. Whether it writes at once or waits for Apply follows your AI settings."))}</p>
   </div>;
 }
 
@@ -87,18 +82,19 @@ function SkillForm({ host, skill, canWrite, tryOn, onTry, onTrash, onClose, prob
   }
   return <form className="ai-page ai-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <div className="ai-page-head"><button type="button" className="icobtn" aria-label={t("skills.back", "Back to skills")} onClick={onClose}><Icon name="chevron" className="ai-back" /></button>
-      <h2>{skill ? skill.name : t("skills.new", "New skill")}</h2></div>
-    <label className="ai-field"><span>{t("skills.name", "Name")}</span><input value={name} maxLength={80} autoFocus={!skill} readOnly={!canWrite} placeholder={t("skills.nameExample", "Make it shorter")} onChange={(event) => setName(event.currentTarget.value)} /></label>
+      <h2>{skill ? `/${skill.name}` : t("skills.new", "New skill")}</h2></div>
+    <label className="ai-field"><span>{t("skills.name", "Name")}</span><input value={name} maxLength={80} autoFocus={!skill} readOnly={!canWrite || !!skill?.ready} placeholder={t("skills.nameExample", "Make it shorter")} onChange={(event) => setName(event.currentTarget.value)} />
+      {skill?.ready && <small>{t("skills.readyName", "Ready made. You can change everything but its name, and go back to the original at any time.")}</small>}</label>
     <label className="ai-field"><span>{t("skills.description", "What it does, in one line")}</span><input value={description} maxLength={200} readOnly={!canWrite} onChange={(event) => setDescription(event.currentTarget.value)} /></label>
     <label className="ai-field"><span>{t("skills.instruction", "Instruction")}</span><textarea rows={8} value={instruction} readOnly={!canWrite} onChange={(event) => setInstruction(event.currentTarget.value)} /></label>
-    {name.trim() && <p className="ai-quiet">{strong(t("skills.kept", "Kept with this vault, in **{path}**.", { path: `.frostflake/skills/${name.trim()}.md` }))}</p>}
+    {name.trim() && skill?.ready !== "app" && <p className="ai-quiet">{strong(t("skills.kept", "Kept with this vault, in **{path}**.", { path: `.frostflake/skills/${name.trim()}.md` }))}</p>}
     {error ? <p className="ai-error" role="alert">{error}</p> : problem}
     <div className="ai-page-actions">
       {canWrite && <button type="submit" className="primary" disabled={busy || !changed || !name.trim() || !instruction.trim()}>{t("common.save", "Save")}</button>}
       {tryOn && <button type="button" className="secondary" disabled={!instruction.trim()} onClick={() => onTry({ name: name.trim() || t("skills.new", "New skill"), instruction })}>{t("skills.try", "Try on {note}", { note: tryOn })}</button>}
       <button type="button" className="secondary" onClick={onClose}>{t("common.cancel", "Cancel")}</button>
       <span className="grow" />
-      {skill && canWrite && <button type="button" className="secondary" onClick={() => onTrash(skill)}>{t("skills.trash", "Move to Trash")}</button>}
+      {skill && canWrite && skill.ready !== "app" && <button type="button" className="secondary" onClick={() => onTrash(skill)}>{skill.ready ? t("skills.original", "Back to the original") : t("skills.trash", "Move to Trash")}</button>}
     </div>
   </form>;
 }
@@ -143,7 +139,7 @@ function Connections({ host, onSetup, onAddAgent, canWrite }: PageProps) {
         {ready ? <button type="button" className="secondary" disabled={checking} onClick={() => void check()}>{checking ? t("ai.check.busy", "Checking…") : t("connections.again", "Check again")}</button>
           : <button type="button" className="secondary" onClick={onSetup}>{t("ai.setup", "Set up AI")}</button>}</div>
       {cards.map((card) => <AgentRow key={card.name} host={host} card={card} chats={chats} canWrite={canWrite} />)}
-      {host.aiFiles && canWrite && <div className="ai-row"><Icon name="plus" /><div><b>{t("agents.add", "Add an agent")}</b><span>{host.localAgents
+      {host.aiFiles && canWrite && <div className="ai-row"><Icon name="plus" /><div><b>{t("agents.add", "Connect an outside agent")}</b><span>{host.localAgents
         ? t("connections.addHint", "A program on this computer such as Claude Code, or an agent on another device.") : t("connections.addThere", "An agent on another device that reads this vault.")}</span></div>
         <button type="button" className="secondary" onClick={onAddAgent}>{t("connections.addButton", "Add…")}</button></div>}
     </div>
@@ -192,32 +188,4 @@ function AgentRow({ host, card, chats, canWrite }: { host: NoteHost; card: Agent
       <div className="ai-page-actions"><button type="button" className="secondary" onClick={() => openAi({ chat: `new:${card.name}` })}>{t("agents.write", "Write to it")}</button>
         {canWrite && <button type="button" className="secondary" onClick={() => void remove()}>{t("agents.remove", "Remove agent")}</button>}</div>
     </div>}</>;
-}
-
-const COLUMNS: { title: string; states: AgentState[] }[] = [
-  { title: STATE_TEXT.needs_you, states: ["needs_you", "failed"] }, { title: STATE_TEXT.working, states: ["working"] },
-  { title: STATE_TEXT.waiting, states: ["waiting"] }, { title: STATE_TEXT.done, states: ["done", "stopped"] },
-];
-
-function Work({ host, onOpen, onAddAgent, canWrite }: PageProps) {
-  const { cards, chats } = useAgents(host);
-  const jobs = chats.map((chat) => ({ chat, note: chat.events.find(isMessage)?.note?.path }));
-  const notes = new Set(jobs.flatMap((job) => job.note ?? [])).size;
-  return <div className="ai-page wide">
-    <div className="ai-page-head"><h2>{t("agents.work", "Agent work")}</h2>
-      <small>{jobs.length ? t("agents.workCount", "{jobs} from {notes}", {
-        jobs: jobs.length === 1 ? t("agents.oneJob", "1 job") : t("agents.jobs", "{count} jobs", { count: String(jobs.length) }),
-        notes: notes === 1 ? t("agents.oneNote", "1 note") : t("agents.notes", "{count} notes", { count: String(notes) }) }) : ""}</small></div>
-    {!jobs.length ? <><p>{cards.length ? strong(t("agents.workEmpty", "Nothing yet. Write **/{name}** and the job on a line of any note, then press Send under it.", { name: cards[0].name }))
-      : t("agents.none", "An agent such as Claude Code can take work straight from a note and answer here.")}</p>
-      {!cards.length && canWrite && <div className="ai-page-actions"><button type="button" className="primary" onClick={onAddAgent}>{t("agents.add", "Add an agent")}</button></div>}</>
-      : <div className="ai-board">{COLUMNS.map((column) => {
-        const here = jobs.filter((job) => column.states.includes(job.chat.state)).slice(0, 50);
-        return <section key={column.title} aria-label={column.title} className={here.length ? undefined : "none"}><h3>{column.title}<small>{here.length}</small></h3>
-          {here.map(({ chat, note }) => <article key={chat.id}><b>{chat.title}</b>
-            {note && <button type="button" className="link" onClick={() => onOpen(note)}><Icon name="file" />{note.split("/").pop()!.replace(/\.md$/i, "")}</button>}
-            <div className="agent-line"><JobStatus host={host} chat={chat} title={cards.find((card) => card.name === chat.agent)?.label || chat.agent} /></div></article>)}
-        </section>;
-      })}</div>}
-  </div>;
 }

@@ -141,6 +141,7 @@ rest3() {
   node scripts/web_ai_surfaces_probe.mjs "$@"
   node scripts/web_ai_chat_probe.mjs "$@"
   node scripts/web_ai_workspace_probe.mjs "$@"
+  node scripts/web_ai_agents_probe.mjs "$@"
   node scripts/web_csv_grid.mjs
   node scripts/web_ai_tools_probe.mjs "$@"
   node scripts/web_ai_requests_probe.mjs "$@"

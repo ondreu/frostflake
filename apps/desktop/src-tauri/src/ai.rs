@@ -78,16 +78,17 @@ pub async fn ai_file_write(
     Ok(written.to_string())
 }
 
-/// Moves one AI file to the vault's trash; returns where it went.
+/// Moves one AI file to the vault's trash; returns where it went. `expected`
+/// null is for a file that cannot be read.
 #[tauri::command]
 pub async fn ai_file_trash(
     session: tauri::State<'_, Session>,
     path: String,
-    expected: String,
+    expected: Option<String>,
 ) -> Result<String, CommandError> {
     let open = session.current()?;
     require_writable(&open)?;
-    let expected = revision(&expected)?;
+    let expected = expected.as_deref().map(revision).transpose()?;
     let vault = Arc::clone(&open.vault);
     let trashed = vault_task(move || vault.trash_ai_file(&path, expected)).await?;
     open.wrote();

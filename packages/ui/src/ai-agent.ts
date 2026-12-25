@@ -5,6 +5,9 @@ import type { ChatTurn, StreamEvent, ToolCall, ToolSpec } from "./ai-providers.t
 
 export type AgentStep = (turns: ChatTurn[], signal?: AbortSignal) => AsyncIterable<StreamEvent>;
 
+/** What the reply is doing. "asking": it waits for the user. */
+export type Phase = { at: "waiting" | "thinking" | "writing" | "asking" } | { at: "tool"; name: string };
+
 export type AgentRun = {
   step: AgentStep;
   turns: ChatTurn[];
@@ -12,6 +15,8 @@ export type AgentRun = {
   /** Text as it arrives; `fresh` is true for the first delta of a new assistant message. */
   onText?: (delta: string, fresh: boolean) => void;
   onTurn?: (turn: ChatTurn) => void;
+  /** What is happening now, each time that changes. */
+  onPhase?: (phase: Phase) => void;
   /** Whether a tool's result carries vault content, which needs the user's consent before it is sent. */
   private?: (call: ToolCall, result: string) => boolean;
   /**
@@ -35,8 +40,12 @@ export async function runAgent(run: AgentRun): Promise<ChatTurn[]> {
     let text = "";
     const calls: ToolCall[] = [];
     let fresh = true;
+    run.onPhase?.({ at: "waiting" });
     for await (const event of run.step(turns, run.signal)) {
-      if (event.type === "text") {
+      if (event.type === "thinking") run.onPhase?.({ at: "thinking" });
+      else if (event.type === "calling") run.onPhase?.({ at: "tool", name: event.name });
+      else if (event.type === "text") {
+        if (fresh) run.onPhase?.({ at: "writing" });
         text += event.delta;
         run.onText?.(event.delta, fresh);
         fresh = false;
@@ -48,6 +57,7 @@ export async function runAgent(run: AgentRun): Promise<ChatTurn[]> {
     const results: { call: ToolCall; result: string }[] = [];
     for (const call of calls) {
       if (run.signal?.aborted) throw new DOMException("Stopped", "AbortError");
+      run.onPhase?.({ at: "tool", name: call.name });
       results.push({ call, result: await run.runTool(call) });
     }
     // Nothing from the vault leaves the device before the user has seen it and said yes.
@@ -65,14 +75,15 @@ export async function runAgent(run: AgentRun): Promise<ChatTurn[]> {
   return added;
 }
 
-export function systemPrompt(mode: AiWriteMode, today: string, tools: ToolSpec[]): string {
+/** The app's rules for the chat; `name` is the agent's, and `own` its instructions and memory. */
+export function systemPrompt(mode: AiWriteMode, today: string, tools: ToolSpec[], name = "the assistant", own = ""): string {
   const has = (name: string) => tools.some((tool) => tool.name === name);
   const writes = mode === "read"
     ? "Writing is turned off: you can read and search, and you describe changes for the user to make."
     : mode === "auto" ? "You change the vault with the write tools. A change is written at once and the user can undo it, so change only what was asked for."
     : "You can propose changes to the vault with the write tools. Nothing is written until the user applies the change; if they decline, accept it and do not retry the same change.";
   return [
-    "You are the assistant inside Frostflake, a local-first Markdown notes app (an Obsidian-compatible vault).",
+    `You are ${name} inside Frostflake, a local-first Markdown notes app (an Obsidian-compatible vault).`,
     "You help the user think with their notes, find things, write, and organise the vault.",
     "Home, also called Hearth, is the app's start page: a dashboard of cards, each a small interactive page like an artifact. An artifact can be put there as a card.",
     "Look things up with the tools instead of guessing. Mention notes as [[Note name]] wikilinks so the user can open them.",
@@ -85,6 +96,7 @@ export function systemPrompt(mode: AiWriteMode, today: string, tools: ToolSpec[]
     "Keep edits small and keep the user's formatting, frontmatter and links intact. Read a note before you edit it, and quote the passage to replace exactly.",
     "Read only what the request needs. Never claim a change you did not make. Answer in the user's language, briefly, in Markdown.",
     `Today is ${today}. Tools available: ${tools.map((tool) => tool.name).join(", ") || "none"}.`,
+    ...(own ? ["", own] : []),
   ].join("\n");
 }
 
