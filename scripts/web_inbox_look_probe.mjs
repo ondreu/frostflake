@@ -154,7 +154,10 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await inbox.locator(".inbox-row", { hasText: "Refresh" }).waitFor();
     if (!phone) {
       // Pressed while the list still comes to rest: that scroll does not close the menu, a later one does.
-      const scroll = (press) => row.evaluate(async (node, press) => {
+      const scroll = (press, glide = false) => row.evaluate(async (node, { press, glide }) => {
+        // As when a capture arrives above: the rows glide to their new place.
+        // Already on their way, so the next frame has them somewhere else.
+        if (glide) node.animate([{ transform: "translateY(-90px)" }, { transform: "none" }], { duration: 180 }).startTime = document.timeline.currentTime - 40;
         const page = node.closest(".doc-scroll");
         node.closest(".inbox-view").style.minHeight = "3000px";
         page.scrollTop += page.scrollTop > 40 ? -20 : 20;
@@ -162,9 +165,12 @@ async function run({ name, width, height, dark = false, objects = false }) {
         if (press) { more.focus({ preventScroll: true }); more.click(); }
         for (let frame = 0; frame < 6; frame += 1) await new Promise(requestAnimationFrame);
         return document.querySelectorAll('[data-menu-item="details"]').length;
-      }, press);
+      }, { press, glide });
       assert.equal(await scroll(true), 1, `${name}: More stays open after a scroll that came before it`); checks += 1;
       assert.equal(await scroll(false), 0, `${name}: and closes when the page moves away under it`); checks += 1;
+      assert.equal(await scroll(true, true), 1, `${name}: More stays open when pressed while the rows glide`); checks += 1;
+      await page.waitForTimeout(250);
+      assert.equal(await scroll(false), 0, `${name}: and still closes when the page moves away`); checks += 1;
       await row.evaluate((node) => { node.closest(".inbox-view").style.minHeight = ""; });
     }
     await row.getByRole("button", { name: "More for Idea for the garden" }).click();
