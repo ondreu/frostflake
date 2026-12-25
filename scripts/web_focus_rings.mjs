@@ -129,7 +129,17 @@ try {
   const { page } = await Rig.open(browser, url, types);
   await page.locator(".object-item button", { hasText: "Books" }).click();
   await page.getByRole("button", { name: "Create the Book list" }).click();
-  await page.locator(".object-add").waitFor();
+  // Missing once in CI (December 25) and not again in 248 tries: it says what the page held.
+  await page.locator(".object-add").waitFor().catch(async (error) => {
+    const held = await page.evaluate(async () => ({
+      files: await window.pkmSpike.store.list(), panel: document.querySelector("[data-objects-panel]")?.innerText,
+      rows: [...document.querySelectorAll(".object-item button")].map((each) => `${each.innerText} ${each.getAttribute("aria-current")}`),
+      base: document.querySelector(".base-view")?.innerText.slice(0, 200), dialogs: [...document.querySelectorAll("dialog[open]")].map((each) => each.innerText.slice(0, 200)),
+      says: [...document.querySelectorAll("[role=status], [role=alert]")].map((each) => each.innerText).filter(Boolean),
+      focus: document.activeElement?.outerHTML.slice(0, 200),
+    }));
+    throw new Error(`the + of the open type is missing: ${JSON.stringify(held)}`, { cause: error });
+  });
   const placed = await page.evaluate(() => {
     const box = (name) => document.querySelector(`.object-item:has(.object-add) ${name}`).getBoundingClientRect();
     const row = document.querySelector(".object-item:has(.object-add)").getBoundingClientRect(), add = box(".object-add"), count = box(".count");

@@ -2743,6 +2743,23 @@ so `run_heavy.sh` ran without its memory scope. Pictures:
   shows one and asks about the other, as for any two new files with one name.
   Read in the code, not tried with two devices.
 
+## Objects, Explorer and Inbox (December 25, 2026, `claude/dreamy-keller-i46rs6`)
+
+In a session container on synthetic vaults: 1,541 UI tests, the web tests and
+`apps/web/tests/real-core`, `cargo test` for the nine crates touched or using
+them, clippy for the same, module sizes (`pkm_web.wasm` 483,870 Brotli bytes),
+the new `web_objects_explorer_probe.mjs` and 35 existing browser checks that
+touch the same screens. Found on the way and fixed: four ready-made types the
+core refused ("year" is reserved, an apostrophe in a name), an error message
+scrolled out of sight, and a first tap lost after a hold and Select.
+CI then found, and each is fixed with a check that fails without it: the Undo
+bar stayed until every note was read again and moved the rows when it went
+(`web_folder_ops_probe.mjs`), "More" in the Inbox closed on a scroll from before
+the press (`web_inbox_look_probe.mjs`), and a loop the desktop type check has no
+iterator for. The pinned first files changed on purpose, compared file by file
+with `main`: 34 instead of 28 with Recipe, Place and Bookmark, and the folder
+plan's 29 with covers, photos, galleries and calendars.
+
 ## Phone: touch in the block menus, dictation, tasks widget (December 25, 2026, `claude/adoring-feynman-4i3rtn`)
 
 Report, table of checks and the list for a real phone: `docs/testing/android-phone-2026-12-25.md`.

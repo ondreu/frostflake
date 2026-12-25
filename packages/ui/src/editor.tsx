@@ -19,6 +19,8 @@ import { usePhoneLayer, type SheetItem } from "./phone-sheet";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
+import { useArrangement } from "./use-arrangement.ts";
+import { renamedRow, typesInOrder } from "./object-look.ts";
 import { chosenFileView, fileKindOfBase, keepFileView } from "./file-bases.ts";
 import { NewNoteDialog, NewObjectButton, NewObjectDialog, entryId } from "./new-object";
 import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
@@ -26,6 +28,7 @@ import { initialNoteFolder, moveTargetPath, retargetTabs } from "./note-actions-
 import { InsertTemplateDialog } from "./templates";
 import { BrokenTypes, useObjectTypes } from "./objects-view";
 import { reopenTab } from "./workspace-navigation";
+import { movedRecent, openedRecent, RECENT } from "./recent-model.ts";
 import { NotebookKindContext, useNotebookKind } from "./notebook-kind";
 import { typeNameOf, typeWord } from "./object-props.ts";
 import { TypeChip } from "./object-chip";
@@ -231,7 +234,6 @@ function FileObjectPreview({ host, path, at, canWrite }: { host: NoteHost; path:
 }
 
 /** How many recently opened notes the sidebar lists. */
-const RECENT = 8;
 
 /** Paths the editor opens as notes; every other file opens as an attachment. */
 const NOTE_LIKE = /\.(md|csv|tsv|base|canvas|excalidraw)$/i;
@@ -507,7 +509,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const notebook = useNotebookKind(host, filesVersion);
   const objectShell = notebook === "objects";
   /** The switcher names an object's type in an object notebook (and leaves templates out). */
-  const known = useKnownObjects(host, objectShell ? objects.types : null, filesVersion);
+  const arranging = useArrangement(host, objectShell, filesVersion, (problem) => setStatus(problem));
+  const known = useKnownObjects(host, objectShell ? objects.types : null, filesVersion, arranging);
   const switcherType = objectShell ? (path: string) => objectTypeLabel(path, objects.types, t) : undefined;
   /** Change type… for the open note (object notebooks). */
   const [changingType, setChangingType] = useState(false);
@@ -619,7 +622,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     onOpen: (task) => void openPath(task.path, task.object ? undefined : { byte: task.start_byte }),
     onMoved: (from, to) => {
       retarget(from, to);
-      setRecent((paths) => [...new Set(paths.map((entry) => (entry === from ? to : entry)))]);
+      setRecent((paths) => movedRecent(paths, from, to));
       if (note?.path === from) void host.readNote(to).then(setNote, () => {});
     } });
   const canPin = canWrite && !!host.pin && !!host.unpin;
@@ -789,7 +792,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** A finished capture has its title as its name, and after an Undo its old one: what is open goes along. */
   function captureMoved(from: string, to: string) {
     retarget(from, to);
-    setRecent((paths) => [...new Set(paths.map((entry) => (entry === from ? to : entry)))]);
+    setRecent((paths) => movedRecent(paths, from, to));
     if (note?.path === from) void host.readNote(to).then(setNote, () => {});
   }
 
@@ -1014,7 +1017,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       retarget(path, moved.path);
       if (note?.path === path) setNote(moved);
       setAttachment((current) => current?.path === path ? { ...current, path: moved.path } : current);
-      setRecent((paths) => [...new Set(paths.map((entry) => entry === path ? moved.path : entry))]);
+      setRecent((paths) => movedRecent(paths, path, moved.path));
       refreshFiles();
       setStatus(t("note.renamedTo", "Renamed to {path}.", { path: moved.path }));
     } catch (reason) {
@@ -1061,7 +1064,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       if (options) recordNoteOpen(vaultKey, current.path);
       setAttachment(null);
       setMissingNote(null);
-      setRecent((paths) => [current.path, ...paths.filter((path) => path !== current.path)].slice(0, RECENT));
+      setRecent((paths) => openedRecent(paths, current.path));
       setDraftConflict(null);
       // A plain open stays quiet: the status line is for saves and trouble,
       // not for announcing that a note opened. It is cleared, though: a
@@ -1201,7 +1204,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       if (id !== request.current) return;
       if (kind.kind === "image" || kind.kind === "pdf") arrange(nextPath, kind, asked ?? { path: nextPath, ...pdfPlace(at), spot: findFile(nextPath)?.state.spot, pictures: findFile(nextPath)?.state.pictures });
       setAttachment({ path: nextPath, kind });
-      if (!isRemoteSource(nextPath)) setRecent((paths) => [nextPath, ...paths.filter((path) => path !== nextPath)].slice(0, RECENT));
+      if (!isRemoteSource(nextPath)) setRecent((paths) => openedRecent(paths, nextPath));
       setStatus("");
       openFileTab(fileTab(nextPath, "file"), index, restoring);
     } catch (error) {
@@ -1268,7 +1271,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     file.set({ path });
     setAttachment((current) => current?.path === from ? { path, kind } : current);
     setWorkspace((current) => replacePlace(current, from, fileTab(path, "file")));
-    setRecent((paths) => [path, ...paths.filter((each) => each !== path)].slice(0, RECENT));
+    setRecent((paths) => openedRecent(paths, path));
   }
   const files = useRef({ showFile, showInstead, goOn, acceptNote });
   files.current = { showFile, showInstead, goOn, acceptNote };
@@ -1722,7 +1725,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   ];
   const creationAvailable = canCreateNote || canCreateObject;
   // An object notebook: New <type> only (last used first, Note by default), then a table, a drawing and a canvas.
-  const objectEntries = () => newMenuEntries(canCreateObject ? objects.types : [], lastObjectType(),
+  const objectEntries = () => newMenuEntries(canCreateObject ? typesInOrder(objects.types, arranging.arrangement.order) : [], lastObjectType(),
     { drawing: !!host.createDrawing, files: !!host.importAttachment, types: !!host.createObjectType }, t);
   /** What a folder notebook can make beside notes. */
   const fileEntries = () => newFileEntries({ drawing: !!host.createDrawing, files: !!host.importAttachment }, t);
@@ -1768,6 +1771,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const old = (objects.types.find((type) => type.name === from) ?? lastType.current)?.base;
     const next = (await host.objectTypes!()).types.find((type) => type.name === to);
     await objects.reload();
+    if (arranging.arrangement.order.includes(`type:${from}`)) arranging.arrange((now) => ({ ...now, order: renamedRow(now.order, from, to) }));
     if (old && next) retarget(old, next.base);
     setTypeOpen((current) => current === null ? null : to);
   }
@@ -1826,7 +1830,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       tab: ({ id, path }) => {
         const type = objectShell && objects.types.some((entry) => entry.template === path);
         const can = canWrite && !busy && movesAsNote(path) && !type && NOTE_LIKE.test(path) && !/\.base$/i.test(path);
-        return { rename: can && host.moveNote ? organise(path, id, "rename") : undefined, remove: can && host.deleteNote && /\.md$/i.test(path) ? organise(path, id, "delete") : undefined };
+        return { rename: can && host.moveNote ? organise(path, id, "rename") : undefined, remove: can && host.deleteNote ? organise(path, id, "delete") : undefined };
       },
       say: setStatus,
     };
@@ -1973,12 +1977,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             canWrite={canWrite} newDrawing={(folder) => void newDrawingIn(folder)}
             objects={objects.available && !objects.error ? objects.types : null} notebook={notebook}
             onNewObject={canCreateObject ? (type) => { rememberObjectType(type); setCreating({ type, ask: true }); } : undefined}
+            onNewFile={objectShell ? newFileOf : undefined}
             onNewType={canCreateObject && host.createObjectType ? () => setAddingType(true) : undefined}
             onMoved={(moved, from) => {
               retarget(from, moved.path);
               if (note?.path === from && "source" in moved) { setNote(moved); setAttachment(null); }
               setAttachment((current) => current?.path === from ? { ...current, path: moved.path } : current);
-              setRecent((paths) => [moved.path, ...paths.filter((path) => path !== from && path !== moved.path)].slice(0, RECENT));
+              setRecent((paths) => movedRecent(paths, from, moved.path));
               refreshFiles();
               setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
             }}
@@ -1990,6 +1995,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               // document-head undo bar stays for deletes started in the editor.
               setStatus(trashPath ? t("trash.moved", "Moved to trash.") : t("trash.deleted", "Deleted."));
               refreshFiles();
+              setRecent((paths) => paths.filter((item) => item !== path));
               if (note?.path === path) setNote(undefined);
               const file = findFile(path);
               // Its marks are nowhere else: the tab stays and says so.
@@ -2246,7 +2252,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 onChanged={({ moved: [{ from, to }], text, undo }) => {
                   setChangingType(false);
                   retarget(from, to);
-                  setRecent((paths) => [to, ...paths.filter((path) => path !== from && path !== to)].slice(0, RECENT));
+                  setRecent((paths) => movedRecent(paths, from, to));
                   refreshFiles();
                   void loadNote(to, { request: ++request.current }).then(() => setSaid({ text, undo: async () => {
                     await undo();
@@ -2263,7 +2269,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                   setMerging(false);
                   // Tabs of the object that went show the one that has its text now.
                   retarget(other, keep);
-                  setRecent((paths) => [keep, ...paths.filter((path) => path !== keep && path !== other)].slice(0, RECENT));
+                  setRecent((paths) => movedRecent(paths, other, keep));
                   refreshFiles();
                   void loadNote(keep, { request: ++request.current }).then(() => setSaid({ text, undo: async () => {
                     await undo!();
@@ -2274,6 +2280,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             </Suspense>
           )}
           {addingType && canWrite && <Suspense fallback={null}><NewType host={host} types={objects.types} onClose={() => setAddingType(false)}
+            onAdded={() => { void objects.reload(); refreshFiles(); }}
             onCreated={(name) => {
               setAddingType(false);
               void host.objectTypes!().then(async ({ types }) => {
@@ -2290,7 +2297,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 setOrganising(null);
                 retarget(from, moved.path);
                 setNote(moved);
-                setRecent((paths) => [moved.path, ...paths.filter((path) => path !== from && path !== moved.path)].slice(0, RECENT));
+                setRecent((paths) => movedRecent(paths, from, moved.path));
                 refreshFiles();
                 setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
               }} />

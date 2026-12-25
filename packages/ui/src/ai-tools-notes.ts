@@ -9,6 +9,7 @@ import { newId } from "./id.ts";
 import { finishCapture, inboxDone } from "./inbox-finish.ts";
 import { DEFAULT_INBOX_SETTINGS } from "./inbox-model.ts";
 import type { InboxDone, NoteHost, Snapshot } from "./host.ts";
+import { taskEnd } from "./task-actions.ts";
 import { carryMode, carryRows, carryTo, changeTypes } from "./type-changes.ts";
 import { sliceBytes, wholeNotePatches } from "./units.ts";
 
@@ -184,7 +185,8 @@ export const propose: AreaModule["propose"] = async (call, context) => {
     case "convert_task_to_note": {
       const { path, note, task } = await taskAt(host, args);
       needs(!task.object, "That task already has a note of its own.");
-      const line = sliceBytes(note.source, task.start_byte, task.end_byte);
+      // With the text under it: that moves into the new note, and Undo has to bring it back.
+      const line = sliceBytes(note.source, task.start_byte, taskEnd(task));
       let made = "";
       return {
         id: changeId(), title: `Make a note of the task “${task.text}”`, reversible: !!host.deleteNote, creates: true,

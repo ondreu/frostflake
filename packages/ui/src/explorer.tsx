@@ -15,8 +15,9 @@ import { knownNoteCount, explorerUndoLabel, failedListing, nextListing, retryBro
   folderConfirmText, folderDropTarget, folderMovePath, folderNoteCount, folderRenamePath,
   folderUndoCall, folderWriteAvailable, undoAfterWrite, type ListingState, type ExplorerUndo,
   type ExplorerRow, type ExplorerSelection, type FolderOp, type FolderPlanView } from "./explorer-model.ts";
+import { foldersOf, groupMessage, groupMoves, groupUndo, groupUndoLabel, NONE, pickedWith, pickRange, togglePick, topMost, type Picked } from "./explorer-pick.ts";
 import { movesAsNote, type ExplorerMenuCaps } from "./context-menu-model.ts";
-import { ExplorerInlineRow, FolderConfirmDialog, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
+import { carryCount, ExplorerInlineRow, FolderConfirmDialog, MoveToDialog, PickedBar, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
 import type { NotebookKind } from "./host";
 import { isArtifactPath, panelModes, resolvePanelMode, type FileKind, type PanelMode } from "./object-shell-model.ts";
 
@@ -87,6 +88,13 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   const [listings, setListings] = useState<Map<string, Listing>>(() => new Map(lastGoodListings.get(host) ?? []));
   const [expanded, setExpanded] = useState<Set<string>>(loadOpen);
   const [selection, setSelection] = useState<ExplorerSelection>(null);
+  /** The rows Ctrl, Shift and Ctrl+A picked; a plain click leaves none. */
+  const [picked, setPicked] = useState<Picked>(NONE);
+  /** Touch: every tap picks a row, until the bar is closed. */
+  const [picking, setPicking] = useState(false);
+  const [moving, setMoving] = useState<{ paths: string[]; folders: string[] } | null>(null);
+  const [groupConfirm, setGroupConfirm] = useState<{ paths: string[]; text: string } | null>(null);
+  const tree = useRef<HTMLElement>(null);
   const [inline, setInline] = useState<{ kind: "folder" | "rename" | "folder-rename"; parent: string; path: string; value: string } | null>(null);
   const [inlineProblem, setInlineProblem] = useState("");
   const [making, setMaking] = useState(false);
@@ -105,17 +113,34 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   const editable = canWrite && !disabled;
   const hasFolderWrite = folderWriteAvailable(editable, host);
 
+  /** What the pointer carries: the row's name, or how many go with it. */
+  function carried(path: string): string {
+    const count = pickedWith(picked, path).length;
+    return count > 1 ? t("explorer.pickedCount", "{count} selected", { count }) : rowLabel(path);
+  }
+
   function rowLabel(path: string): string {
     return [...listings.values()].flatMap((listing) => listing.entries)
       .find((entry) => entry.path === path)?.name ?? path.split("/").pop() ?? path;
   }
+
+  const pickNone = () => { setPicked(NONE); setPicking(false); };
+  /** What is picked and still there: a row that went elsewhere is no part of it. */
+  useEffect(() => {
+    setPicked((now) => {
+      if (!now.paths.length) return now;
+      const known = new Set([...listings.values()].flatMap((listing) => listing.entries).map((entry) => entry.path));
+      const paths = now.paths.filter((path) => known.has(path));
+      return paths.length === now.paths.length ? now : { ...now, paths };
+    });
+  }, [listings]);
 
   // Touch drag reuses the mouse move path below; the gesture itself decides
   // hold, scroll, drag, drop and the long-press menu (never both).
   const touch = useExplorerTouchDrag({
     onHold: (path, x, y) => {
       suppressClickUntil.current = Date.now() + 800;
-      setTouchGhost({ path, label: rowLabel(path), x, y });
+      setTouchGhost({ path, label: carried(path), x, y });
     },
     onStart: (path) => {
       dragCancelled.current = false;
@@ -306,7 +331,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     if (event.dataTransfer?.files?.length || !draggingRef.current || !editable) return;
     // A folder cannot land on itself or inside itself: no highlight, no drop.
     const source = draggingRef.current;
-    if (isFolderPath(source) && folderDropTarget(source, folder) === null) return;
+    if (pickedWith(picked, source).some((path) => isFolderPath(path) && folderDropTarget(path, folder) === null)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     if (dropFolder !== folder) {
@@ -358,6 +383,13 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     }
   }
 
+  async function moveNoteStep(path: string, to: string): Promise<ExplorerUndo> {
+    const moved = await withDrawingSaved(path, async (saved) =>
+      host.moveNote!(path, (saved ?? await host.readNote(path)).revision, to));
+    onMoved?.(moved, path);
+    return { kind: "move", from: path, to: moved.path, revision: moved.revision, path };
+  }
+
   /** One row move: plan the path, then the host's link-aware, revision-
    *  checked write; the Undo toast reverses it at the returned revision. */
   async function moveTo(path: string, folder: string) {
@@ -368,10 +400,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     if ("error" in plan) { onImported?.(plan.error); return; }
     if (movesWhole(path)) { await beginFolderOp("move", path, plan.path); return; }
     try {
-      const moved = await withDrawingSaved(path, async (saved) =>
-        host.moveNote!(path, (saved ?? await host.readNote(path)).revision, plan.path));
-      onUndoChange?.({ kind: "move", from: path, to: moved.path, revision: moved.revision, path });
-      onMoved?.(moved, path);
+      const undo = await moveNoteStep(path, plan.path);
+      onUndoChange?.(undo);
+      const moved = { path: undo.to! };
       setSelection({ kind: "note", path: moved.path });
       if (folder) setExpanded((all) => new Set(all).add(folder));
       void load(parentFolder(path));
@@ -435,24 +466,29 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   /** A file after its move; one that is no text has only its path. */
   const movedFile = (path: string): Promise<MovedFile> => host.readNote(path).catch(() => ({ path }));
 
-  /** One apply for all three folder operations. Tabs and drafts use the same
+  /** One write for all three folder operations. Tabs and drafts use the same
    *  note-move callbacks a single note rename uses; no second tab path. */
-  async function applyFolderPlan(plan: FolderPlan, op: FolderOp, held: Map<string, NoteDraft>) {
-    const apply = op === "delete" ? host.deleteFolder : op === "rename" ? host.renameFolder : host.moveFolder;
-    if (!apply) return;
-    setMaking(true);
+  async function folderStep(plan: FolderPlan, op: FolderOp, held: Map<string, NoteDraft>): Promise<ExplorerUndo> {
+    const apply = (op === "delete" ? host.deleteFolder : op === "rename" ? host.renameFolder : host.moveFolder)!;
     const file = plan.entries.length === 1 && plan.entries[0].revision !== null && plan.entries[0].path === plan.from;
+    const receipt: FolderReceipt = await withFolderSaved(plan.from, op === "delete" ? null : plan.to, () => apply.call(host, plan));
+    const moves = noteMoves(plan);
+    if (op === "delete") {
+      for (const { from } of moves) onDeleted?.(from);
+    } else {
+      for (const { from, to } of moves) onMoved?.(await movedFile(to), from);
+      await moveDrafts(held, moves);
+    }
+    return { kind: `folder-${op}`, file, path: plan.from, from: plan.from, to: plan.to, receiptId: receipt.id, entries: moves };
+  }
+
+  async function applyFolderPlan(plan: FolderPlan, op: FolderOp, held: Map<string, NoteDraft>) {
+    if (!(op === "delete" ? host.deleteFolder : op === "rename" ? host.renameFolder : host.moveFolder)) return;
+    setMaking(true);
     try {
-      const receipt: FolderReceipt = await withFolderSaved(plan.from, op === "delete" ? null : plan.to, () => apply(plan));
-      const moves = noteMoves(plan);
-      if (op === "delete") {
-        for (const { from } of moves) onDeleted?.(from);
-      } else {
-        for (const { from, to } of moves) onMoved?.(await movedFile(to), from);
-        await moveDrafts(held, moves);
-      }
-      onUndoChange?.({ kind: `folder-${op}`, file, path: plan.from, from: plan.from, to: plan.to,
-        receiptId: receipt.id, entries: moves });
+      const undo = await folderStep(plan, op, held);
+      const { file } = undo;
+      onUndoChange?.(undo);
       setInline(null);
       setSelection(op === "delete" ? { kind: "folder", path: parentFolder(plan.from) } : { kind: file ? "note" : "folder", path: plan.to });
       setExpanded((all) => new Set([...all, parentFolder(plan.from), parentFolder(plan.to)]));
@@ -505,6 +541,98 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     await applyFolderPlan(folderConfirm.plan, folderConfirm.op, folderConfirm.held);
   }
 
+  /** Runs one step after the other. What could not be done stays as it was and is named; the rest has one Undo. */
+  async function runGroup(verb: "move" | "delete", paths: string[], step: (path: string) => Promise<ExplorerUndo>, folder = "") {
+    if (making) return;
+    setMaking(true);
+    const steps: ExplorerUndo[] = [];
+    const failed: { path: string; message: string }[] = [];
+    try {
+      for (const path of paths) {
+        try { steps.push(await step(path)); } catch (error) { failed.push({ path, message: errorMessage(error) }); }
+      }
+    } finally {
+      setMaking(false);
+    }
+    // After the steps: each of them told the panel its own Undo.
+    if (steps.length) onUndoChange?.(groupUndo(steps));
+    const moved = verb === "move" ? steps.map((done) => done.to!) : [];
+    setPicked({ paths: moved.length > 1 ? moved : [], anchor: moved[0] ?? null });
+    setPicking(false);
+    setSelection(null);
+    if (folder) setExpanded((all) => new Set(all).add(folder));
+    for (const parent of new Set([folder, ...paths.map(parentFolder)])) void load(parent);
+    onImported?.(groupMessage(verb, steps.length, failed, folder));
+  }
+
+  /** Plans one folder, or a file no note's move reads; refuses what the plan does not allow. */
+  async function planWhole(op: FolderOp, path: string, to?: string): Promise<{ plan: FolderPlan; held: Map<string, NoteDraft> }> {
+    await withFolderSaved(path, path, async () => {}).catch((error) => { if (op !== "delete") throw error; });
+    const plan = await host.planFolder!(folderAction(op, path, to) as FolderAction);
+    const refused = folderApplyDecision(plan, true) === "block" && folderBlockMessage(plan);
+    if (refused) throw new Error(refused);
+    const held = await draftsBefore(noteMoves(plan).map((move) => move.from));
+    if (!held) throw new Error(t("explorer.folderDraftFailed", "The folder was not changed: an unsaved draft could not be kept."));
+    return { plan, held };
+  }
+  const whole = (path: string) => isFolderPath(path) || movesWhole(path);
+
+  async function moveGroup(paths: string[], folder: string) {
+    if (!editable || !host.moveNote || making) return;
+    let taken: string[] = [];
+    try { taken = await host.listPaths(); } catch { /* plan with what we know */ }
+    const planned = groupMoves(paths, folder, taken);
+    if ("error" in planned) { onImported?.(planned.error); return; }
+    const to = new Map(planned.moves.map((move) => [move.from, move.to]));
+    await runGroup("move", [...to.keys()], async (path) => {
+      if (!whole(path)) return moveNoteStep(path, to.get(path)!);
+      const { plan, held } = await planWhole("move", path, to.get(path));
+      return folderStep(plan, "move", held);
+    }, folder);
+  }
+
+  async function deleteGroup(paths: string[], confirmed = false) {
+    if (!editable || !host.deleteNote || making) return;
+    const roots = topMost(paths);
+    if (!confirmed) {
+      // As for one folder: what is in it is not on the screen, so its notes are counted first.
+      let notes = 0;
+      try {
+        for (const path of roots.filter(isFolderPath)) notes += folderNoteCount(await host.planFolder!(folderAction("delete", path) as FolderAction));
+      } catch (error) { onImported?.(errorMessage(error)); return; }
+      if (notes) {
+        setGroupConfirm({ paths: roots, text: t("explorer.groupDeleteConfirm", "Move {count} items to Trash? Notes in the folders among them: {notes}.", { count: roots.length, notes }) });
+        return;
+      }
+    }
+    await runGroup("delete", roots, async (path) => {
+      if (whole(path)) {
+        const { plan, held } = await planWhole("delete", path);
+        return folderStep(plan, "delete", held);
+      }
+      const result = await withDrawingDeleted(path, async () =>
+        host.deleteNote!({ path, expectedRevision: (await host.readNote(path)).revision }));
+      onDeleted?.(path, result.trashPath);
+      return { kind: "delete", path, trashPath: result.trashPath };
+    });
+  }
+
+  async function chooseFolder(paths: string[]) {
+    const known = [...listings.values()].flatMap((listing) => listing.entries).filter((entry) => entry.kind === "folder").map((entry) => entry.path);
+    setMoving({ paths, folders: foldersOf(await host.listPaths().catch(() => []), known) });
+  }
+
+  /** A click on a row: with Ctrl or Shift it picks, and nothing opens. */
+  function pick(event: React.MouseEvent, kind: "folder" | "note", path: string): boolean {
+    if (event.shiftKey) {
+      window.getSelection()?.removeAllRanges();
+      setPicked(pickRange(visibleRows(), picked, path, selection?.path ?? null));
+    } else if (event.ctrlKey || event.metaKey || picking) setPicked(togglePick(picked, path, picking ? null : selection));
+    else { pickNone(); return false; }
+    setSelection({ kind, path });
+    return true;
+  }
+
   function startFolderRename(path: string) {
     if (!hasFolderWrite) return;
     const entry = [...listings.values()].flatMap((listing) => listing.entries).find((item) => item.path === path);
@@ -516,6 +644,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 
   /** A row drag is a note move as before, or a whole-folder move. */
   async function moveRow(path: string, folder: string) {
+    const group = pickedWith(picked, path);
+    if (group.length > 1) { await moveGroup(group, folder); return; }
     if (!isFolderPath(path)) { await moveTo(path, folder); return; }
     if (!hasFolderWrite) return;
     const target = folderDropTarget(path, folder);
@@ -618,7 +748,14 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   const handleCommand = useRef<(command: string, path: string) => void>(() => {});
   handleCommand.current = (command, path) => {
     const target = command.startsWith("new") ? targetFolder(selection, current) : path;
+    const group = pickedWith(picked, path);
     switch (command) {
+      // The finger that held is long up: the next tap is a real one.
+      case "select": suppressClickUntil.current = 0; setPicking(true); setPicked(togglePick(picked, path, null)); break;
+      case "groupMove": void chooseFolder(group); break;
+      case "groupDelete": void deleteGroup(group); break;
+      case "groupCopy": void navigator.clipboard?.writeText(group.join("\n")); break;
+      case "groupClear": pickNone(); break;
       case "open": open(path); break;
       case "openBeside": openBeside?.(path); break;
       case "rename": if (isFolderPath(path) && hasFolderWrite) startFolderRename(path); else startRename(path); break;
@@ -643,6 +780,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     return () => window.removeEventListener("pkm-explorer-command", listener);
   }, []);
 
+  const rowOf = (path: string) => tree.current?.querySelector<HTMLElement>(`[data-explorer-note="${CSS.escape(path)}"], [data-explorer-folder="${CSS.escape(path)}"]`);
+
   function onTreeKey(event: React.KeyboardEvent<HTMLElement>) {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
     // The focused row is the keyboard target; a plain click still opens the
@@ -656,14 +795,31 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     if (key === "Escape") {
       setInline(null);
       setSelection(null);
+      pickNone();
       dragCancelled.current = true;
       return;
     }
     if (key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight") {
-      const next = nextSelection(visibleRows(), target, key);
+      const rows = visibleRows();
+      const next = nextSelection(rows, target, key);
       event.preventDefault();
       if (next.toggle) toggle(next.toggle);
       setSelection(next.selection);
+      if (next.selection && event.shiftKey && (key === "ArrowUp" || key === "ArrowDown")) setPicked(pickRange(rows, picked, next.selection.path, target?.path ?? null));
+      else pickNone();
+      // The next key goes on from there.
+      if (next.selection) rowOf(next.selection.path)?.focus();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && key.toLowerCase() === "a") {
+      event.preventDefault();
+      const rows = visibleRows();
+      setPicked({ paths: rows.map((row) => row.path), anchor: rows[0]?.path ?? null });
+      return;
+    }
+    if (key === " " && (event.ctrlKey || event.metaKey) && target) {
+      event.preventDefault();
+      setPicked(togglePick(picked, target.path, null));
       return;
     }
     if (key === "Enter" && target) {
@@ -680,6 +836,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     }
     if (key === "Delete" && target) {
       event.preventDefault();
+      const group = pickedWith(picked, target.path);
+      if (group.length > 1) { void deleteGroup(group); return; }
       if (target.kind === "folder") { if (hasFolderWrite) void beginFolderOp("delete", target.path); }
       else void deleteFromRow(target.path);
       return;
@@ -689,6 +847,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       void createNoteIn(targetFolder(target, current));
     }
   }
+
+  const isPicking = picking || picked.paths.length > 0;
+  const chosen = (path: string) => picked.paths.includes(path) || undefined;
 
   function render(folder: string, depth: number): ReactNode {
     const listing = listings.get(folder);
@@ -727,14 +888,15 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               onCancel={() => { setInline(null); setInlineProblem(""); }} /></li>;
           }
           if (entry.kind === "folder") {
-            const selected = selection?.path === entry.path;
+            const selected = selection?.path === entry.path && !isPicking;
             return <li key={entry.path}>
-              <button type="button" className={`row tree-row${selected ? " is-selected" : ""}${dropFolder === entry.path ? " is-drop-target" : ""}`}
+              <button type="button" data-picked={chosen(entry.path)} aria-pressed={isPicking ? !!chosen(entry.path) : undefined}
+                className={`row tree-row${selected ? " is-selected" : ""}${dropFolder === entry.path ? " is-drop-target" : ""}`}
                 aria-expanded={expanded.has(entry.path)} title={entry.path} data-explorer-folder={entry.path}
                 data-note-count={knownNoteCount(listings, entry.path) ?? undefined} data-drop-folder={entry.path}
                 draggable={hasFolderWrite}
                 style={{ paddingLeft: rowInset(depth) }}
-                onClick={() => { if (Date.now() < suppressClickUntil.current) return; setSelection({ kind: "folder", path: entry.path }); toggle(entry.path); }}
+                onClick={(event) => { if (Date.now() < suppressClickUntil.current || pick(event, "folder", entry.path)) return; setSelection({ kind: "folder", path: entry.path }); toggle(entry.path); }}
                 onDragStart={(event) => {
                   if (!hasFolderWrite) { event.preventDefault(); return; }
                   dragCancelled.current = false;
@@ -743,6 +905,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
                   event.dataTransfer.effectAllowed = "move";
                   event.dataTransfer.setData("application/x-frostflake-path", entry.path);
                   event.dataTransfer.setData("text/plain", entry.path);
+                  if (pickedWith(picked, entry.path).length > 1) carryCount(event, carried(entry.path));
                 }}
                 onDragEnd={() => clearDrag()}
                 onDragEnter={(event) => { event.stopPropagation(); dragOver(event, entry.path); }}
@@ -755,9 +918,10 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               {expanded.has(entry.path) && render(entry.path, depth + 1)}
             </li>;
           }
-          const selected = selection?.path === entry.path;
+          const selected = selection?.path === entry.path && !isPicking;
           return <li key={entry.path} className="tree-file">
-            <button type="button" className={`row tree-row${selected ? " is-selected" : ""}`}
+            <button type="button" data-picked={chosen(entry.path)} aria-pressed={isPicking ? !!chosen(entry.path) : undefined}
+              className={`row tree-row${selected ? " is-selected" : ""}`}
               aria-current={entry.path === current} title={entry.path}
               data-open-path={entry.path} data-explorer-note={entry.path}
               data-drop-folder={parentFolder(entry.path)} disabled={disabled}
@@ -771,18 +935,19 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
                 event.dataTransfer.effectAllowed = "move";
                 event.dataTransfer.setData("application/x-frostflake-path", entry.path);
                 event.dataTransfer.setData("text/plain", entry.path);
+                if (pickedWith(picked, entry.path).length > 1) carryCount(event, carried(entry.path));
               }}
               onDragEnd={() => clearDrag()}
               onDragOver={(event) => { event.stopPropagation(); dragOver(event, parentFolder(entry.path)); }}
               onDrop={(event) => { event.stopPropagation(); void dropFiles(event, parentFolder(entry.path)); }}
               onKeyDown={(event) => {
-                if (openBeside && event.ctrlKey && event.key === "Enter") { event.preventDefault(); openBeside(entry.path); }
+                // Only beside: the tree's own Enter would open it in the editor as well.
+                if (openBeside && event.ctrlKey && event.key === "Enter") { event.preventDefault(); event.stopPropagation(); openBeside(entry.path); }
               }}
               onClick={(event) => {
-                if (Date.now() < suppressClickUntil.current) return;
+                if (Date.now() < suppressClickUntil.current || pick(event, "note", entry.path)) return;
                 setSelection({ kind: "note", path: entry.path });
-                if (event.ctrlKey && openBeside) openBeside(entry.path);
-                else open(entry.path);
+                open(entry.path);
               }}>
               <FileIcon path={entry.path} name={entry.kind === "base" || entry.kind === "sheet" ? "table"
                 : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing"
@@ -830,7 +995,10 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       {templateFolder !== null && <NewFromTemplateDialog host={host} folder={templateFolder}
         onClose={() => setTemplateFolder(null)}
         onCreated={(receipt, message) => { setTemplateFolder(null); void load(templateFolder); onImported?.(message); open(receipt.path); }} />}
-      <nav aria-label="Files" className={dragging || touchGhost ? "is-dragging" : ""}
+      {(picking || picked.paths.length > 1) && <PickedBar count={topMost(picked.paths).length} busy={making}
+        onMove={editable && host.moveNote ? () => void chooseFolder(topMost(picked.paths)) : undefined}
+        onTrash={editable && host.deleteNote ? () => void deleteGroup(picked.paths) : undefined} onClose={pickNone} />}
+      <nav ref={tree} aria-label="Files" data-picking={isPicking || undefined} className={dragging || touchGhost ? "is-dragging" : ""}
         data-explorer-caps={JSON.stringify(caps)} data-explorer-folder-write={hasFolderWrite ? "true" : "false"}
         data-explorer-undo-label={undoLabel ?? ""}
         {...touch}
@@ -850,6 +1018,10 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       {folderConfirm && <FolderConfirmDialog text={folderConfirmText(folderConfirm.plan, folderConfirm.op)}
         problem={folderConfirm.problem} busy={making}
         onConfirm={() => void confirmFolderOp()} onCancel={() => setFolderConfirm(null)} />}
+      {groupConfirm && <FolderConfirmDialog title={t("explorer.groupDeleteTitle", "Move to the Trash")} text={groupConfirm.text} problem="" busy={making}
+        onConfirm={() => { const { paths } = groupConfirm; setGroupConfirm(null); void deleteGroup(paths, true); }} onCancel={() => setGroupConfirm(null)} />}
+      {moving && <MoveToDialog count={moving.paths.length} folders={moving.folders} onClose={() => setMoving(null)}
+        onChoose={(folder) => { setMoving(null); void moveGroup(moving.paths, folder); }} />}
       {touchGhost && <div className="touch-drag-ghost" data-touch-drag-ghost aria-hidden="true"
         style={{ left: touchGhost.x, top: touchGhost.y }}>
         <Icon name="file" />
@@ -966,7 +1138,7 @@ export function TagExplorer({ host, refresh, open, onTree }: {
 }
 
 /** Explorer modes are kept on this device. */
-export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, notebook, newDrawing, openBeside, tools, files, onFiles, onNewObject, onNewType, onImported, onInlineProblem, onDeleted, onMoved }: {
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, notebook, newDrawing, openBeside, tools, files, onFiles, onNewObject, onNewFile, onNewType, onImported, onInlineProblem, onDeleted, onMoved }: {
   host: NoteHost;
   /** The notebook's kind: an object notebook shows Objects only; null while the host answers. */
   notebook?: NotebookKind | null;
@@ -988,6 +1160,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   onFiles?: (kind: FileKind) => void;
   /** Object notebooks: makes an object of a type, or a new type. */
   onNewObject?: (type: string) => void;
+  onNewFile?: (kind: FileKind) => { label: string; run: () => void } | undefined;
   onNewType?: () => void;
   onImported?: (path: string) => void;
   /** An inline row owns its own error; the shell clears its status line. */
@@ -1006,7 +1179,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   const undoRef = useRef(undo);
   undoRef.current = undo;
   const undoing = useRef(false);
-  const undoLabel = explorerUndoLabel(undo?.kind ?? null, undo?.file);
+  const undoLabel = undo?.steps ? groupUndoLabel(undo.steps) : explorerUndoLabel(undo?.kind ?? null, undo?.file);
   const objectShell = notebook === "objects";
   const modes = panelModes(notebook, !!host.tagTree);
   const mode = resolvePanelMode(stored, modes);
@@ -1021,7 +1194,9 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
     // write must not reverse anything twice or clobber a newer action.
     if (!action || disabled || undoing.current) return;
     undoing.current = true;
-    try {
+    /** Reverses one action and says what came back; null when the host cannot. `written` runs as soon as
+     *  the files are back: an Undo still offered while the notes are read again would undo nothing. */
+    const reverse = async (action: ExplorerUndo, written: () => void, inGroup = false): Promise<string | null> => {
       // Folder writes reverse by receipt. A failure leaves the receipt's
       // action visible: the tree changed, so nothing was retried silently.
       const call = folderUndoCall(action.kind, action.receiptId);
@@ -1029,7 +1204,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
         const undoFolder = () => host.undoFolder!(call.id);
         const receipt = action.kind !== "folder-delete" && action.from && action.to
           ? await withFolderSaved(action.to, action.from, undoFolder) : await undoFolder();
-        setUndo((current) => undoAfterWrite(current, action));
+        written();
         if (action.kind !== "folder-delete" && receipt.from === action.to) {
           for (const entry of action.entries ?? []) {
             if (!entry.to.startsWith(receipt.from)) continue;
@@ -1037,32 +1212,52 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
             onMoved?.(await host.readNote(back).catch((): MovedFile => ({ path: back })), entry.to);
           }
         }
-        onImported?.(t("explorer.folderUndone", "{label}: {path}.",
-          { label: explorerUndoLabel(action.kind, action.file), path: receipt.to }));
-        return;
+        return t("explorer.folderUndone", "{label}: {path}.", { label: explorerUndoLabel(action.kind, action.file), path: receipt.to });
       }
       if (action.kind === "delete" && host.restoreFromTrash && action.trashPath) {
         const restored = await host.restoreFromTrash(action.trashPath);
-        setUndo((current) => undoAfterWrite(current, action));
-        onImported?.(t("trash.restored", "Restored {path}.", { path: restored.path }));
-        return;
+        written();
+        return t("trash.restored", "Restored {path}.", { path: restored.path });
       }
       if (action.kind === "create" && host.deleteNote && action.revision) {
         const deleted = await withDrawingDeleted(action.path, () =>
           host.deleteNote!({ path: action.path, expectedRevision: action.revision! }));
-        setUndo((current) => undoAfterWrite(current, action));
+        written();
         onDeleted?.(action.path, deleted.trashPath);
-        onImported?.(t("explorer.createUndone", "Removed the new note {path} to Trash.", { path: action.path }));
-        return;
+        return t("explorer.createUndone", "Removed the new note {path} to Trash.", { path: action.path });
       }
       if ((action.kind === "move" || action.kind === "rename") && host.moveNote
         && action.from && action.to && action.revision) {
-        const moved = await withDrawingSaved(action.to, (saved) =>
-          host.moveNote!(action.to!, saved?.revision ?? action.revision!, action.from!));
-        setUndo((current) => undoAfterWrite(current, action));
+        const moved = await withDrawingSaved(action.to, async (saved) => {
+          // The moves after this one may have written new links into it.
+          const revision = saved?.revision ?? (inGroup ? (await host.readNote(action.to!)).revision : action.revision!);
+          return host.moveNote!(action.to!, revision, action.from!);
+        });
+        written();
         onMoved?.(moved, action.to);
-        onImported?.(t("explorer.moveUndone", "Move undone: {path}.", { path: moved.path }));
+        return t("explorer.moveUndone", "Move undone: {path}.", { path: moved.path });
       }
+      return null;
+    };
+    try {
+      if (!action.steps) {
+        const said = await reverse(action, () => setUndo((current) => undoAfterWrite(current, action)));
+        if (said !== null) onImported?.(said);
+        return;
+      }
+      // The last step first. What cannot go back stops here: it and the steps before it stay undoable.
+      const left = [...action.steps];
+      try {
+        while (left.length) {
+          const step = left[left.length - 1];
+          await reverse(step, () => { left.pop(); }, true);
+          // The host cannot take this one back: say nothing was forgotten, and stop.
+          if (left[left.length - 1] === step) return;
+        }
+      } finally {
+        if (left.length < action.steps.length) setUndo((current) => (current === action ? groupUndo(left) : current));
+      }
+      onImported?.(t("explorer.groupUndone", "{count} items are back where they were.", { count: action.steps.length }));
     } catch (error) {
       // A stale revision or external edit refuses the undo; keep the action
       // visible so the user can decide, and say what happened.
@@ -1104,7 +1299,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
         {tools && <div className="explorer-head">{tools}</div>}
         <Suspense fallback={<p className="tree-note" role="status">{t("objects.loading", "Loading objects…")}</p>}>
           <ObjectsPanel host={host} types={objects ?? []} current={current} open={open} files={files} onFiles={(kind) => { if (!disabled) onFiles?.(kind); }} refresh={refresh}
-            canWrite={canWrite && !disabled} onImported={onImported} onNew={onNewObject} onNewType={onNewType} />
+            canWrite={canWrite && !disabled} onImported={onImported} onNew={onNewObject} onNewFile={onNewFile} onNewType={onNewType} />
           {host.tagTree && <SideTags host={host} refresh={refresh} open={open} />}
         </Suspense>
       </section>

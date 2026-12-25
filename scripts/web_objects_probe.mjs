@@ -92,7 +92,9 @@ async function walk(browser, view) {
       if (phone) { await toDock(page); await page.locator("nav.phone-dock").getByRole("button", { name: "Objects" }).click(); }
       await nav.locator('[data-object-row="type:Person"]').waitFor();
     };
-    const overview = async (type) => { await objects(); await nav.locator(`[data-object-row="type:${type}"]`).click(); await page.locator(".bv-tile").waitFor(); };
+    const overview = async (type) => { await objects(); await nav.locator(`[data-object-row="type:${type}"]`).click(); await page.locator(".bv-tile").waitFor();
+      // Books open as a gallery; this check is about their table.
+      if (type === "Book") await page.locator('.bv-tabs [role="tab"]', { hasText: "All books" }).click(); };
     const row = (title) => page.locator(`.base-view [data-path="Books/${title}.md"]`).first();
     const property = (key) => page.locator(`.obj-row[data-key="${key}"]`);
     const popover = () => page.locator("dialog.bv-pop[open]").last();
@@ -363,14 +365,14 @@ async function walk(browser, view) {
       return box.bottom <= innerHeight && [box.top + 3, box.bottom - 3].every((y) => node.contains(document.elementFromPoint(box.left + box.width / 2, y)));
     }), `${label}: New type is in view in a long New menu`);
     await newType.click();
-    await page.locator("[data-new-type-name]").fill("Recipe");
+    await page.locator("[data-new-type-name]").fill("Tea");
     await shot("new-type");
     await page.locator("[data-new-type-create]").click();
-    await page.getByText("No recipes yet").waitFor();
+    await page.getByText("No teas yet").waitFor();
     await shot("new-type-empty");
-    await page.getByRole("button", { name: "New recipe", exact: true }).first().click();
-    if (!phone) { await popover().getByLabel("Name", { exact: true }).fill("Soup"); await page.keyboard.press("Enter"); }
-    await until("the recipe", async () => (await page.evaluate(() => window.pkmSpike.store.list())).some((path) => /^Recipes\/.+\.md$/.test(path)));
+    await page.getByRole("button", { name: "New tea", exact: true }).first().click();
+    if (!phone) { await popover().getByLabel("Name", { exact: true }).fill("Sencha"); await page.keyboard.press("Enter"); }
+    await until("the tea", async () => (await page.evaluate(() => window.pkmSpike.store.list())).some((path) => /^Teas\/.+\.md$/.test(path)));
     assert.deepEqual(errors, [], `${label}: no page errors`);
     console.log(`PASS ${label}`);
   } finally {

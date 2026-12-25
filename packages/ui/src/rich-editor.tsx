@@ -78,7 +78,7 @@ import { mathBody, withMathBody } from "./math-source";
 import { MathSpan } from "./math";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
-  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, linkQuery, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
+  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, isMentionable, itemDay, linkQuery, mentionLink, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
 } from "./slash-menu";
 import { createNewBase } from "./new-base";
 import { chatState, subscribeChat } from "./ai-chat-store";
@@ -4442,7 +4442,7 @@ class NoteController {
       if (!this.mentionPaths) {
         this.mentionPaths = [];
         void this.env.host.listPaths().then((paths) => {
-          this.mentionPaths = paths.filter((path) => /\.md$/i.test(path));
+          this.mentionPaths = paths.filter(isMentionable);
           const menu = this.menu;
           if (menu?.kind === "mentions") {
             this.menu = { ...menu, paths: this.mentionPaths, selected: firstMention(mentionRows(this.mentionPaths, menu.query, !!menu.canCreate), menu.query) };
@@ -4590,9 +4590,7 @@ class NoteController {
       this.menu = null;
       if (!row) { this.env.changed(); return true; }
       if (row.path === null) { this.openCard("object", row.name, menu); return true; }
-      const { path } = row;
-      const label = path.replace(/\.md$/i, "");
-      this.noteLink(`[[${label}]]`, menu.from, menu.to);
+      this.noteLink(mentionLink(row.path), menu.from, menu.to);
       return true;
     }
     const item = filterItems(menu.query, !this.env.host.cardOnly)[menu.selected];

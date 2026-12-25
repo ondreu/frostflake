@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type TouchEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type FormEvent, type TouchEvent } from "react";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
@@ -299,7 +299,8 @@ export function useExplorerTouchDrag(handlers: TouchDragHandlers) {
  * own: a non-empty folder going to Trash, or links that will stop working.
  * Its text comes from the plan, so no raw path or browser message is shown.
  */
-export function FolderConfirmDialog({ text, problem, busy, onConfirm, onCancel }: {
+export function FolderConfirmDialog({ title = t("explorer.folderConfirmTitle", "Confirm folder change"), text, problem, busy, onConfirm, onCancel }: {
+  title?: string;
   text: string;
   problem: string;
   busy: boolean;
@@ -313,10 +314,10 @@ export function FolderConfirmDialog({ text, problem, busy, onConfirm, onCancel }
     return () => { if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus(); };
   }, []);
   return <dialog ref={dialog} className="new-object" data-folder-confirm
-    aria-label={t("explorer.folderConfirmTitle", "Confirm folder change")}
+    aria-label={title}
     onClose={onCancel} onCancel={(event) => { if (busy) event.preventDefault(); }}>
     <form className="new-object-box" onSubmit={(event) => { event.preventDefault(); onConfirm(); }}>
-      <h2>{t("explorer.folderConfirmTitle", "Confirm folder change")}</h2>
+      <h2>{title}</h2>
       <p className="instruction" data-folder-confirm-text>{text}</p>
       {problem && <p className="notice" role="alert">{problem}</p>}
       <div className="actions">
@@ -328,4 +329,57 @@ export function FolderConfirmDialog({ text, problem, busy, onConfirm, onCancel }
       </div>
     </form>
   </dialog>;
+}
+/** What can be done with several picked rows. */
+export function PickedBar({ count, busy, onMove, onTrash, onClose }: {
+  count: number; busy: boolean; onMove?: () => void; onTrash?: () => void; onClose: () => void;
+}) {
+  return <div className="picked-bar" role="toolbar" aria-label={t("explorer.pickedActions", "Selected files")}>
+    <span role="status">{t("explorer.pickedCount", "{count} selected", { count })}</span>
+    {onMove && <button type="button" className="ghost" disabled={busy || !count} onClick={onMove}>{t("explorer.moveTo", "Move to…")}</button>}
+    {onTrash && <button type="button" className="icobtn" disabled={busy || !count} aria-label={t("explorer.moveToTrash", "Delete (to Trash)")}
+      title={t("explorer.moveToTrash", "Delete (to Trash)")} onClick={onTrash}><Icon name="trash" /></button>}
+    <button type="button" className="icobtn" aria-label={t("explorer.clearSelection", "Clear the selection")}
+      title={t("explorer.clearSelection", "Clear the selection")} onClick={onClose}><Icon name="x" /></button>
+  </div>;
+}
+
+/** Chooses the folder the picked rows go to. */
+export function MoveToDialog({ count, folders, onChoose, onClose }: {
+  count: number; folders: string[]; onChoose: (folder: string) => void; onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [words, setWords] = useState("");
+  useEffect(() => {
+    const trigger = document.activeElement;
+    dialog.current?.showModal();
+    return () => { if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus(); };
+  }, []);
+  const wanted = words.trim().toLowerCase();
+  const found = folders.filter((folder) => folder.toLowerCase().includes(wanted)).slice(0, 200);
+  const title = count === 1 ? t("explorer.moveOneTo", "Move to a folder") : t("explorer.moveManyTo", "Move {count} items to a folder", { count });
+  return <dialog ref={dialog} className="new-object" aria-label={title} onClose={onClose}>
+    <form className="new-object-box move-to" onSubmit={(event) => { event.preventDefault(); if (wanted && found.length) onChoose(found[0]); }}>
+      <h2>{title}</h2>
+      <input type="search" autoFocus data-autofocus aria-label={t("explorer.findFolder", "Find a folder")} placeholder={t("explorer.findFolder", "Find a folder")}
+        value={words} onChange={(event) => setWords(event.currentTarget.value)} />
+      <div className="move-to-list">
+        {!wanted && <button type="button" className="row" data-folder="" onClick={() => onChoose("")}><Icon name="home" /><span>{t("explorer.topFolderRow", "Top folder")}</span></button>}
+        {found.map((folder) => <button key={folder} type="button" className="row" data-folder={folder} title={folder} onClick={() => onChoose(folder)}>
+          <Icon name="folder" /><span>{folder.replaceAll("/", " / ")}</span></button>)}
+        {wanted && !found.length && <p className="tree-note" role="status">{t("explorer.noFolder", "No folder matches.")}</p>}
+      </div>
+      <div className="actions"><button type="button" className="secondary" onClick={() => dialog.current?.close()}>{t("common.cancel", "Cancel")}</button></div>
+    </form>
+  </dialog>;
+}
+
+/** The pointer carries how many rows go with it. */
+export function carryCount(event: DragEvent, label: string): void {
+  const picture = document.createElement("span");
+  picture.className = "drag-count";
+  picture.textContent = label;
+  document.body.append(picture);
+  event.dataTransfer.setDragImage(picture, 0, 0);
+  setTimeout(() => picture.remove());
 }

@@ -158,3 +158,23 @@ test("a copy goes under the task with the note's line ending", async () => {
   await actions.duplicate(listed(NOTE, "Å.md", "r1")[0]);
   assert.equal(now(), NOTE.replace("- [ ] Žluťoučký #task", "- [ ] Žluťoučký #task\r\n- [ ] Žluťoučký #task"));
 });
+
+test("the text under a task goes with it: deleted, copied, and never written over another one", async () => {
+  const source = "- [ ] A #task\r\n  one\r\n  two\r\n- [ ] B #task\r\n";
+  const { host, actions, outside, now } = vault(source);
+  const own = (raw: string) => ({ ...listed(raw, "Å.md", "r1")[0], detail: "one\ntwo", detail_end: bytes("- [ ] A #task\r\n  one\r\n  two").length });
+  notices.length = 0;
+  assert.equal(await actions.remove(own(source)), "saved");
+  assert.equal(now(), "- [ ] B #task\r\n");
+  assert.equal(await notices[0].undo!(), true);
+  assert.equal(now(), source);
+  outside(source);
+  host.noteTasks = async (raw) => [own(raw), ...listed(raw, "Å.md", "").slice(1)];
+  assert.equal(await actions.duplicate(own(source)), "saved");
+  assert.equal(now(), source.replace("  two\r\n", "  two\r\n- [ ] A #task\r\n  one\r\n  two\r\n"));
+  // It was edited elsewhere after this one was read.
+  outside(source.replace("one", "new"));
+  host.noteTasks = async (raw) => [{ ...own(raw), detail: "new\ntwo" }, ...listed(raw, "Å.md", "").slice(1)];
+  assert.equal(await actions.update(own(source), { detail: "mine" }), "conflict");
+  assert.equal(now(), source.replace("one", "new"));
+});

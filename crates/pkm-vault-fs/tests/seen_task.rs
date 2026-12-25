@@ -83,6 +83,19 @@ fn a_task_that_moved_is_found_by_its_words() {
 }
 
 #[test]
+fn a_task_with_text_under_it_is_found_after_it_moved() {
+    let note = "# Plan\n\n- [ ] Hull #task\n    Use grain 120.\n";
+    let phone = Phone::with(note);
+    let seen = phone.seen("Hull");
+    let changed = note.replace("# Plan\n", "# Plan\n\nNew words above.\n");
+    phone.write(&changed);
+    let receipt = phone.vault.edit_seen_task(&seen, "done", TODAY).unwrap();
+    assert!(receipt.is_some());
+    assert!(phone.note().contains("- [x] Hull"));
+    assert!(phone.note().ends_with("    Use grain 120.\n"));
+}
+
+#[test]
 fn a_task_that_is_not_certain_is_left_alone() {
     // It says something else now.
     let phone = Phone::with(NOTE);

@@ -89,6 +89,27 @@ try {
   await snow.waitFor();
   assert.equal(await snow.getAttribute("aria-pressed"), "false", "snowfall preference survives a restart");
 
+  // Until the notebooks are listed the screen does not guess: a way in that
+  // is taken away again swallows the press that was on its way to it, and one
+  // that moves down for another gets a press that was meant for that other.
+  const fresh = await browser.newContext();
+  await fresh.addInitScript(() => {
+    window.__taken = [];
+    window.__firsts = [];
+    const names = (nodes) => [...nodes].filter((node) => node.nodeType === 1)
+      .flatMap((node) => [node, ...node.querySelectorAll("*")]).filter((node) => node.matches("button.welcome-choice")).map((node) => node.getAttribute("aria-label"));
+    new MutationObserver((changes) => { for (const { removedNodes } of changes) window.__taken.push(...names(removedNodes));
+      const first = document.querySelector("button.welcome-choice")?.getAttribute("aria-label");
+      if (first && window.__firsts.at(-1) !== first) window.__firsts.push(first); })
+      .observe(document, { childList: true, subtree: true });
+  });
+  const start = await fresh.newPage();
+  await start.goto(url);
+  await start.getByRole("button", { name: "New notebook with objects" }).waitFor();
+  assert.deepEqual(await start.evaluate(() => window.__taken), [], "no way in is taken away while the screen loads");
+  assert.deepEqual(await start.evaluate(() => window.__firsts), ["New notebook with objects"], "nor does another stand in its place first");
+  await fresh.close();
+
   // 1b. In Chromium a picked directory handle is read in place, and stays
   // read-only until the user explicitly confirms editing.
   if (canPick) {

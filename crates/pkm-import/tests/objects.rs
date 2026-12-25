@@ -401,7 +401,10 @@ fn tags_links_and_names_combine() {
     let recipe = kind(&found, "Recipe");
     assert_eq!(recipe.sure, ["Pancakes.md"]);
     assert_eq!(recipe.unsure, ["Bread.md"]);
-    assert!(!recipe.recommended, "one recipe is not worth a new type");
+    assert!(
+        recipe.recommended,
+        "a new notebook has the type, so one recipe is enough"
+    );
     let (plan, _) = convert(&source, &found.as_suggested());
     assert_eq!(destination(&plan, "Bob.md"), "Notes/Bob.md");
 }

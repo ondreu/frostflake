@@ -15,9 +15,11 @@ import type { BaseResult, Json, NoteHost } from "./host";
 import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
 import { carryCard } from "./drag-picture.ts";
+import { FileIcon } from "./file-icon";
 import { Icon, iconFor } from "./icons";
 
 const CanvasPicture = lazy(() => import("./canvas-picture").then((module) => ({ default: module.CanvasPicture })));
+const PdfCover = lazy(() => import("./pdf-cover").then((module) => ({ default: module.PdfCover })));
 const DrawingPicture = lazy(() => import("./drawing-embed").then((module) => ({ default: module.DrawingPicture })));
 
 // The seven layouts. They draw rows and say what was clicked; saving,
@@ -316,15 +318,17 @@ function usePreview(host: NoteHost, path: string, wanted: boolean, stamp: unknow
     host.readNote(path).then(({ source }) => {
       const body = source.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "");
       const image = [...body.matchAll(/!\[\[([^\]|#]+)[^\]]*\]\]|!\[[^\]]*\]\(<?([^)>\s]+)/g)]
-        .map((match) => match[1] ?? match[2]).find((name) => isRemoteSource(name) || isImageName(name)) ?? null;
+        .map((match) => (match[1] ?? match[2]).trim()).find((name) => isRemoteSource(name) || isImageName(name) || isPdf(name)) ?? null;
       // The title is already on the card.
-      const text = plainSnippet(source.replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, "").replace(/^#\s+.*$/m, ""), 160);
+      const text = plainSnippet(source.replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, "").replace(/^#\s+.*$/m, ""), 320);
       if (live) setPreview({ text, image });
     }, () => {});
     return () => { live = false; };
   }, [host, path, near, wanted, stamp]);
   return { ref, near, preview };
 }
+
+const isPdf = (name: string) => /\.pdf$/i.test(name);
 
 /** `[[cover.png]]`, `![[cover.png]]`, a path or an address, from a property. */
 function imageName(value: Json | undefined): string | null {
@@ -335,22 +339,27 @@ function imageName(value: Json | undefined): string | null {
 
 function Cover({ host, from, name, fit, loadRemote }: { host: NoteHost; from: string; name: string; fit: string | null; loadRemote: boolean }) {
   const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const pdf = isPdf(name) && !isRemoteSource(name);
   useEffect(() => {
     let live = true;
     let release: (() => void) | undefined;
     setUrl(null);
+    setFailed(false);
     if (isRemoteSource(name)) { if (loadRemote) setUrl(name); return; }
     if (hasScheme(name)) return;
     const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase() ?? "png";
-    const mime = extension === "svg" ? "image/svg+xml" : extension === "jpg" ? "image/jpeg" : `image/${extension}`;
+    const mime = extension === "pdf" ? "application/pdf" : extension === "svg" ? "image/svg+xml" : extension === "jpg" ? "image/jpeg" : `image/${extension}`;
     const load = async () => {
       const linked = await host.resolveLink(from, name).catch(() => null);
       return host.attachmentUrl(linked?.path ?? imageSrcToVaultPath(from, name) ?? name, mime);
     };
-    load().then((next) => { if (live) { release = next.release; setUrl(next.url); } else next.release(); }, () => {});
+    load().then((next) => { if (live) { release = next.release; setUrl(next.url); } else next.release(); }, () => { if (live) setFailed(true); });
     return () => { live = false; release?.(); };
   }, [host, from, name, loadRemote]);
-  return url ? <img className="bv-cover" data-fit={fit === "contain" ? "contain" : undefined} src={url} alt="" /> : <span className="bv-cover bv-nocover"><Icon name="image" /></span>;
+  if (failed || !url) return <span className="bv-cover bv-nocover"><Icon name={pdf ? "file" : "image"} /></span>;
+  if (pdf) return <Suspense fallback={<span className="bv-cover" />}><PdfCover url={url} onError={() => setFailed(true)} /></Suspense>;
+  return <img className="bv-cover" data-fit={fit === "contain" ? "contain" : undefined} src={url} alt="" onError={() => setFailed(true)} />;
 }
 
 function Card({ row, gallery, props, drag, tools }: {
@@ -364,12 +373,13 @@ function Card({ row, gallery, props, drag, tools }: {
   const own = !board && !(cover && imageName(cellOf(result, row, cover)));
   // A canvas, a drawing and a picture show themselves, unless the view has a cover for them.
   const picture = own && /\.(canvas|excalidraw|excalidraw\.md)$/i.test(row.path);
-  const ownImage = own && isImageName(row.path);
+  const ownImage = own && (isImageName(row.path) || isPdf(row.path));
   const covers = !board && !picture && !ownImage && (gallery || !!cover);
   const image = !covers ? null : (cover ? imageName(cellOf(result, row, cover)) : null) ?? (gallery ? preview?.image ?? null : null);
   return <article ref={ref} className="bv-card base-card" data-path={row.path} draggable={!!drag} onDragStart={drag}>
     {covers && (image && near ? <Cover host={props.host} from={row.path} name={image} fit={result.definition.imageFit} loadRemote={props.loadRemote} />
-      : gallery && <span className="bv-cover bv-nocover"><Icon name="image" /></span>)}
+      : gallery && (preview?.text ? <button type="button" className="bv-cover bv-page" tabIndex={-1} aria-hidden="true" onClick={() => props.onOpen(row.path)}>{words(preview.text)}</button>
+        : <span className="bv-cover bv-nocover"><FileIcon path={row.path} /></span>))}
     {picture && <div className="bv-cover bv-picture" onClick={() => props.onOpen(row.path)}>{near && <Suspense fallback={null}>
       {/\.canvas$/i.test(row.path) ? <CanvasPicture host={props.host} path={row.path} /> : <DrawingPicture host={props.host} path={row.path} />}</Suspense>}</div>}
     {ownImage && (near ? <Cover host={props.host} from={row.path} name={row.path.split("/").pop()!} fit="contain" loadRemote={false} /> : <span className="bv-cover" />)}

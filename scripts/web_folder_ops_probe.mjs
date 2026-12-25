@@ -263,7 +263,20 @@ try {
           await folderRow(page, "Projects/Alpha").dragTo(folderRow(page, "Archive"));
           await folderRow(page, "Archive/Alpha").waitFor();
           assert.match(await page.locator("[data-explorer-undo]").textContent(), /Undo move folder/);
+          // The files are back before the open notes are read again: an Undo
+          // still offered in between undoes nothing, and the rows jump under
+          // the pointer when it goes at last.
+          await page.evaluate(() => {
+            const { host } = window.pkmSpike;
+            const read = host.readNote;
+            window.__readAgain = () => { host.readNote = read; };
+            host.readNote = async function (...given) { await new Promise((done) => setTimeout(done, 1500)); return read.apply(this, given); };
+          });
           await undo(page);
+          await waitForBytes(page, "Projects/Alpha/blob.bin", original["Projects/Alpha/blob.bin"], "Undo move")
+            .then(() => page.waitForTimeout(300)).finally(() => page.evaluate(() => { window.__offered = document.querySelectorAll("[data-explorer-undo]").length; window.__readAgain(); }));
+          const offered = await page.evaluate(() => window.__offered);
+          assert.equal(offered, 0, "Undo is not offered again once the files are back");
           await folderRow(page, "Projects/Alpha").waitFor();
         });
 

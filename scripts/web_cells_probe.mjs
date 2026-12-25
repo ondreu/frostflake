@@ -156,6 +156,8 @@ async function walk(browser, view) {
         await target.click();
         await page.locator(".bv-tile").waitFor();
       }
+      // Books open as a gallery; this check is about their table.
+      if (id === "type:Book") await page.locator('.bv-tabs [role="tab"]', { hasText: "All books" }).click();
     };
     const popover = () => page.locator("dialog.bv-pop[open]").last();
     const all = await snapshot();
@@ -171,7 +173,11 @@ async function walk(browser, view) {
     const middle = async (cell) => { const box = await cell.boundingBox(); return [box.x + Math.min(box.width - 12, box.width * 0.7), box.y + box.height / 2]; };
     /** From one cell to another: a drag, or on a phone a long press and a tap. */
     const select = async (from, to) => {
+      // Both in view: a drag that ends at the edge scrolls the table on.
+      await to.scrollIntoViewIfNeeded();
       await from.scrollIntoViewIfNeeded();
+      // A view that was just opened slides in, and its columns settle.
+      for (let before = "", now = "?"; before !== now;) { before = now; await page.waitForTimeout(150); now = JSON.stringify([await from.boundingBox(), await to.boundingBox()]); }
       if (phone) {
         await from.dispatchEvent("contextmenu", { bubbles: true, cancelable: true, clientX: (await middle(from))[0], clientY: (await middle(from))[1] });
         await page.getByRole("menuitem", { name: "Select cells" }).click();
@@ -342,7 +348,7 @@ async function walk(browser, view) {
       assert.equal(await page.locator('.bv-table thead th[data-column$="folder"]').count(), 0);
       await until("the saved list in the panel", async () => (await nav.locator('[data-object-row="canvases"]').getAttribute("aria-current")) === "true");
     }
-    // A type without properties worth a column starts as cards.
+    // A type without properties worth a column starts as cards, one with pictures as a gallery.
     const layouts = await page.evaluate(async () => {
       const { host } = window.pkmSpike;
       const { types } = await host.objectTypes();
@@ -350,8 +356,7 @@ async function walk(browser, view) {
       for (const type of types) out[type.name] = (await host.queryBase(type.base, 0)).views[0].layout;
       return out;
     });
-    assert.deepEqual([layouts.Daily, layouts.File], ["cards", "cards"], JSON.stringify(layouts));
-    assert.equal(layouts.Book, "table", JSON.stringify(layouts));
+    assert.deepEqual([layouts.Daily, layouts.File, layouts.Book], ["cards", "gallery", "gallery"], JSON.stringify(layouts));
 
     // 5. The tables of a note: Markdown, then CSV.
     await page.evaluate(() => window.pkmSpike.openNote?.("Notes/Tables.md"));
