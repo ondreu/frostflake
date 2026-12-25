@@ -39,6 +39,10 @@ build() {
   node scripts/web_attachments_abi.mjs apps/web/public/pkm_attachments.wasm
   node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_import.wasm
   node scripts/web_import_abi.mjs apps/web/public/pkm_import.wasm
+  node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_sheets.wasm
+  node scripts/web_sheets_abi.mjs apps/web/public/pkm_sheets.wasm
+  node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_tables.wasm
+  node scripts/web_tables_abi.mjs apps/web/public/pkm_tables.wasm
   node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_tasks.wasm
   node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
   node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_model.wasm
@@ -149,6 +153,7 @@ rest3() {
   node scripts/web_ai_requests_probe.mjs "$@"
   node scripts/web_grid_parity.mjs "$@"
   node scripts/web_tables_grid_probe.mjs "$@"
+  node scripts/web_sheet_files_probe.mjs "$@"
   node scripts/web_canvas_probe.mjs
   node scripts/web_canvas_live_probe.mjs
   node scripts/web_boards_probe.mjs

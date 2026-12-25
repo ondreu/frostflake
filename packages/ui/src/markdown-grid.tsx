@@ -6,7 +6,7 @@ import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { blockLines, clipboardCells, readGridClipboard, writeGridClipboard } from "./grid-clipboard";
 import { CellBar, closeMenu, csvText, FieldHelp, GridMenu, GridMenuItem, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
 import { GridDialog } from "./grid-dialog";
-import { closeFormula, functionHint, isFormula, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "./grid-formula";
+import { closeFormula, cycleFixed, functionHint, isFormula, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "./grid-formula";
 import { GridRow, type RowLook } from "./grid-row";
 import { followCells } from "./cell-drag";
 import { cellSelection, fillTarget, selectionGrip, selectedCells, selectionRange, selectLine, tilePasted, totalPlan, travelCells, type GridSelection, type TotalPlan } from "./grid-selection";
@@ -17,7 +17,7 @@ import {
   rangeCells, shownRow, splitCellComments, toTsv, unescapeCell, usedBounds,
   type Bounds, type ConditionalFormat, type ConditionalOp, type FilterMode, type GridRange, type Stat,
 } from "./grid-parity";
-import type { TableEdit } from "./host";
+import type { DraggedCells, TableEdit } from "./host";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
@@ -41,7 +41,8 @@ type Props = {
   notePaths?: string[];
   tags?: string[];
   /** Writes a whole pasted block as one undoable edit. */
-  editCells: (cells: CellWrite[]) => void | Promise<void>;
+  /** `moved`: the cells were dragged from there. */
+  editCells: (cells: CellWrite[], moved?: DraggedCells) => void | Promise<void>;
   plan?: (edit: TableEdit) => Promise<void>;
   undo?: () => void;
   redo?: () => void;
@@ -50,6 +51,8 @@ type Props = {
   /** A cell is open or being dragged: new rows from elsewhere wait. */
   onEditing?: (editing: boolean) => void;
   workbookActions?: ReactNode;
+  /** Saves the table as a CSV file, after saying what that leaves out. */
+  onExportCsv?: () => void;
   importAction?: { onClick: () => void; disabled: boolean };
 };
 
@@ -78,7 +81,7 @@ const FIELD = "[data-grid-field]";
 
 /** The Grid: a Markdown table, or a CSV block or file with formulas. It works as a spreadsheet does and edits through the shared planners. */
 export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, handle, render, edit, editCells, plan, undo, redo, onFormula,
-  onEditing, workbookActions, importAction, notePaths, tags }: Props) {
+  onEditing, workbookActions, onExportCsv, importAction, notePaths, tags }: Props) {
   const [selection, setSelection] = useState<GridSelection>(() => cellSelection({ row: 0, column: 0 }));
   const [query, setQuery] = useState("");
   const [columnMenu, setColumnMenu] = useState<{ index: number; trigger: HTMLButtonElement } | null>(null);
@@ -269,10 +272,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     }
     return [...merged.values()];
   }
-  function commitCells(cells: CellWrite[]) {
+  function commitCells(cells: CellWrite[], moved?: DraggedCells) {
     if (!canWrite || !cells.length) return;
     lastEdits.current = cells.map(({ at, value }) => ({ at, value, draft: fromStored(value) }));
-    trackEdit(() => editCells(cells));
+    trackEdit(() => editCells(cells, moved));
   }
   /** Writes a cell value already in Markdown storage form (pipes escaped). */
   function writeStored(at: GridPosition, stored: string, status?: string) {
@@ -288,9 +291,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   function writeAt(at: GridPosition, value: string) {
     writeStored(at, toStored(value));
   }
-  function writeCells(cells: CellWrite[]) {
+  function writeCells(cells: CellWrite[], moved?: DraggedCells) {
     if (!canWrite || !cells.length) return;
-    commitCells(conditionalCells(cells));
+    commitCells(conditionalCells(cells), moved);
   }
 
   // ---------- Typing: one draft, shown in the cell and in the bar ----------
@@ -389,6 +392,14 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
       take();
       if (!draftNow.current) open("bar");
       refresh(field.value, field.selectionStart ?? field.value.length, true);
+      return;
+    }
+    if (csv && event.key === "F4" && draftNow.current) {
+      const next = cycleFixed(field.value, field.selectionStart ?? field.value.length);
+      if (!next) return;
+      take();
+      setPicker(null);
+      setDraft({ ...draftNow.current, ...next, picked: undefined, id: ++draftId.current });
       return;
     }
     if (picker) {
@@ -638,7 +649,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
       const moved = moveCells(rows, source, at, csv);
       if (!moved) return;
       const run = () => {
-        writeCells(moved.cells);
+        writeCells(moved.cells, moved.moved);
         const { bottom, right } = landing(at);
         setSelection({ active: at, extent: { row: bottom, column: right }, kind: "cells", extra: [] });
         focusCell(at);
@@ -1091,7 +1102,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
 
   const exportLabel = t("grid.export", "Export");
   const exportActions = <>
-    <GridMenuItem icon="download" onClick={() => downloadGrid("table.csv", "text/csv", csvText(rows.map((cells) => cells.map(fromStored))))}>
+    <GridMenuItem icon="download" onClick={onExportCsv ?? (() => downloadGrid("table.csv", "text/csv", csvText(rows.map((cells) => cells.map(fromStored)))))}>
       {t("grid.exportCsv", "Export CSV")}
     </GridMenuItem>
     {!csv && <GridMenuItem icon="download" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>

@@ -8,7 +8,7 @@ import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { noteTexts } from "./note-texts.ts";
 import { isTemplatePath } from "../../../packages/ui/src/objects-model.ts";
 import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type Json, type PropertyEdit, type RulePreview, type VaultRules } from "../../../packages/ui/src/host.ts";
-import { loadSheets, localNow, modelRuntime, type Core, type DetectionRequest } from "./core.ts";
+import { loadSheets, loadTables, localNow, modelRuntime, type Core, type DetectionRequest } from "./core.ts";
 import { DEFAULT_RETENTION } from "./snapshots.ts";
 import type { WebSnapshotStore } from "./snapshots.ts";
 import { convertLine, recoverConversion } from "./convert-task.ts";
@@ -64,15 +64,15 @@ function saveWebBackupPrefs(name: string, prefs: WebBackupPrefs): void {
 }
 
 /** Calls one lazily loaded sheet function with JSON in and out. */
-async function callSheets(name: "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", source: string | null, request: unknown) {
-  const sheets = await loadSheets();
+async function callTables(name: "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", source: string | null, request: unknown) {
+  const sheets = await loadTables();
   const encoder = new TextEncoder();
   const inputs = source === null ? [encoder.encode(JSON.stringify(request))]
     : [encoder.encode(source), encoder.encode(JSON.stringify(request))];
   const [status, bytes] = sheets.call(name, inputs);
   const text = new TextDecoder().decode(bytes);
   const output = text ? JSON.parse(text) : null;
-  if (status !== 0 || output?.error) throw { message: output?.error ?? "The CSV table could not be handled." };
+  if (status !== 0 || output?.error) throw failed("invalid_sheet", output?.error ?? "The CSV table could not be handled.");
   return output;
 }
 
@@ -1831,51 +1831,51 @@ export function browserHost(
       return core.properties(source);
     },
     async sheet(source) {
-      const sheets = await loadSheets();
+      const sheets = await loadTables();
       const [status, bytes] = sheets.call("pkm_sheet", [new TextEncoder().encode(source)]);
       const text = new TextDecoder().decode(bytes);
       if (status !== 0) return { error: text || "The sheet is not valid UTF-8." };
       return JSON.parse(text) as SheetGrid;
     },
     async sheetFormulas(source) {
-      const sheets = await loadSheets();
+      const sheets = await loadTables();
       const [status, bytes] = sheets.call("pkm_sheet_formulas", [new TextEncoder().encode(source)]);
       const text = new TextDecoder().decode(bytes);
       if (status !== 0) return { error: text || "The sheet is not valid UTF-8." };
       return JSON.parse(text) as SheetFormulas;
     },
     async checkCell(value) {
-      const [status, bytes] = (await loadSheets()).call("pkm_check_cell", [new TextEncoder().encode(value)]);
+      const [status, bytes] = (await loadTables()).call("pkm_check_cell", [new TextEncoder().encode(value)]);
       return status === 0 ? JSON.parse(new TextDecoder().decode(bytes)) as string | null : null;
     },
     async workbookFormulas(workbook) {
-      const sheets = await loadSheets();
+      const sheets = await loadTables();
       const [status, bytes] = sheets.call("pkm_workbook_formulas", [new TextEncoder().encode(JSON.stringify(workbook))]);
       const text = new TextDecoder().decode(bytes);
       if (status !== 0) throw new Error(text);
       return JSON.parse(text);
     },
     async csvBlock(source, index) {
-      return await callSheets("pkm_csv_block", source, { index }) as CsvBlockData;
+      return await callTables("pkm_csv_block", source, { index }) as CsvBlockData;
     },
-    async planCsvBlockEdit(source, index, edit) {
-      return toPatch(await callSheets("pkm_csv_block_edit", source, { index, edit }));
+    async planCsvBlockEdit(source, index, edit, beside) {
+      const plan = await callTables("pkm_csv_block_edit", source, { index, edit, beside });
+      return plan && { ...toPatch(plan)!, files: plan.files?.map((file: { name: string } & Parameters<typeof toPatch>[0]) => ({ name: file.name, ...toPatch(file)! })) };
     },
     async tableToCsvBlock(source, start, end, info) {
-      return toPatch(await callSheets("pkm_table_to_csv_block", source, { start, end, info }));
+      return toPatch(await callTables("pkm_table_to_csv_block", source, { start, end, info }));
     },
     async csvBlockToTable(source, index) {
-      return toPatch(await callSheets("pkm_csv_block_to_table", source, { index }));
+      return toPatch(await callTables("pkm_csv_block_to_table", source, { index }));
     },
-    async csvToMarkdownTable(csv, delimiter) {
-      return (await callSheets("pkm_csv_to_markdown_table", csv, { delimiter: delimiter ?? null })).markdown as string;
+    async csvToMarkdownTable(csv, delimiter, sheets) {
+      return (await callTables("pkm_csv_to_markdown_table", csv, { delimiter: delimiter ?? null, sheets })).markdown as string;
     },
-    async exportXlsx(name, rows) {
-      const sheets = await loadSheets();
-      const request = new TextEncoder().encode(JSON.stringify({ name, rows }));
-      const [status, bytes] = sheets.call("pkm_xlsx_export", [request]);
-      if (status !== 0) throw { message: new TextDecoder().decode(bytes) };
-      return bytes;
+    async sheetExchange(request) {
+      const [status, bytes] = (await loadTables()).call("pkm_sheet_exchange", [new TextEncoder().encode(JSON.stringify(request))]);
+      const text = new TextDecoder().decode(bytes);
+      if (status !== 0) throw { message: text };
+      return JSON.parse(text);
     },
     async planBaseViewEdit(source, edit) {
       const sheets = await loadSheets();
@@ -1896,7 +1896,7 @@ export function browserHost(
       return output;
     },
     async planCellEdit(source, row, column, value) {
-      const sheets = await loadSheets();
+      const sheets = await loadTables();
       const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify({ row, column, value }))];
       const [status, bytes] = sheets.call("pkm_cell_edit", inputs);
       const output = JSON.parse(new TextDecoder().decode(bytes));

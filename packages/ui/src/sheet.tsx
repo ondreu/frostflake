@@ -48,8 +48,8 @@ export function CsvFenceView({ host, notePath, unitStart, unitHash, canWrite = f
   const follow = (next: Snapshot, blockIndex?: number) => { saves.current += 1; setNote(next); setIndex(blockIndex); };
   if (converted) return <p className="instruction" role="status">Converted to a Markdown table.</p>;
   if (!note || index === undefined) return <p className="instruction">Loading…</p>;
-  const apply = async (patch: Patch | null) => {
-    if (!patch) return;
+  const apply = async (patch: Patch | null): Promise<boolean> => {
+    if (!patch) return false;
     try {
       const next = await host.editNote({ path: note.path, revision: note.revision, patches: [patch] });
       saves.current += 1;
@@ -58,13 +58,15 @@ export function CsvFenceView({ host, notePath, unitStart, unitHash, canWrite = f
       // Only convert-back uses apply(): adopt the saved bytes into the live
       // editor unit, or the note changes while the fence keeps rendering (R8).
       onConverted?.(next);
+      return true;
     } catch (error) {
       onStatus(errorMessage(error));
+      return false;
     }
   };
   const convertBack = () => {
     void host.csvBlockToTable(note.source, index).then(
-      (patch) => { void apply(patch).then(() => setConverted(true)); },
+      (patch) => { void apply(patch).then((saved) => { if (saved) setConverted(true); }); },
       (error) => onStatus(errorMessage(error)),
     );
   };

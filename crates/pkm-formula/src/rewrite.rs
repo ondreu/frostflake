@@ -7,7 +7,8 @@
 //! The rewrite is a byte edit inside the formula text: only the
 //! characters of rewritten references change; every other byte of the
 //! formula (spacing, letter case of untouched parts, string literals,
-//! header references) is kept. A reference to a deleted row or column
+//! header references) is kept. The parser says where each reference
+//! stands. A reference to a deleted row or column
 //! becomes `#REF!`; a range one of whose corners was deleted becomes
 //! `#REF!` as a whole, while a range that merely contains the deleted
 //! line shrinks by one. The parser reads a written `#REF!` back as the
@@ -25,9 +26,8 @@
 //! an edge); a range wholly below shifts up; a single-cell range on
 //! the deleted line becomes `#REF!`.
 
-use crate::ast::{CellRef, Expr, Reference};
-use crate::parser::{column_letters, parse};
-use crate::value::ErrorKind;
+use crate::ast::{CellRef, Corner, Written};
+use crate::parser::{column_letters, references};
 
 /// Which sheet axis an edit acts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,77 +66,140 @@ const REF: &str = "#REF!";
 /// Rewrites `formula` (the text after `=`) for `edit` on `axis`.
 /// A formula that does not parse is returned byte-identical: it
 /// evaluates to `#ERROR!`, and freezing its ref-shaped substrings
-/// would buy nothing (documented).
+/// would buy nothing (documented). `$` stays where it is written: a
+/// deleted or moved line moves a fixed reference too.
 pub fn rewrite_formula(formula: &str, edit: AxisEdit, axis: Axis) -> String {
-    let expr = parse(formula);
-    if matches!(expr, Expr::Error(ErrorKind::Error)) {
-        return formula.to_owned();
+    rewrite(formula, None, edit, axis)
+}
+
+/// [`rewrite_formula`] for a formula of another sheet: only what it reads
+/// of `sheet`, where the edit was made, follows.
+pub fn rewrite_elsewhere(formula: &str, sheet: &str, edit: AxisEdit, axis: Axis) -> String {
+    rewrite(formula, Some(sheet), edit, axis)
+}
+
+/// Cells dragged to another place of their sheet. Rows count from 1 with the
+/// names, columns from 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MovedCells {
+    pub top: u32,
+    pub left: u32,
+    pub bottom: u32,
+    pub right: u32,
+    /// How far they went.
+    pub down: i64,
+    pub across: i64,
+    /// The sheet's last row: a whole column goes along only with all its cells.
+    pub last_row: u32,
+}
+
+impl MovedCells {
+    fn to(&self, cell: CellRef, columns: bool) -> Option<CellRef> {
+        let within = (self.left..=self.right).contains(&cell.column)
+            && if columns {
+                self.top <= 2 && self.bottom >= self.last_row && self.down == 0
+            } else {
+                (self.top..=self.bottom).contains(&cell.row)
+            };
+        let moved = |at: u32, by: i64| u32::try_from(i64::from(at) + by).ok();
+        within.then_some(CellRef {
+            column: moved(cell.column, self.across)?,
+            row: if columns {
+                cell.row
+            } else {
+                moved(cell.row, self.down)?
+            },
+        })
     }
-    let mut spans: Vec<(usize, usize, String)> = Vec::new();
-    let mut ctx = Ctx {
-        formula,
-        spans: &mut spans,
-        edit,
-        axis,
-    };
-    ctx.walk(&expr);
-    if spans.is_empty() {
-        return formula.to_owned();
+
+    fn reference(&self, written: &Written) -> Option<String> {
+        let text = |corner, new| {
+            if written.columns {
+                column_text(corner, new)
+            } else {
+                corner_text(corner, new)
+            }
+        };
+        let first = text(written.first, self.to(written.first.cell, written.columns)?);
+        Some(match written.last {
+            Some(last) => {
+                let new = self.to(last.cell, written.columns)?;
+                format!("{first}:{}", text(last, new))
+            }
+            None => first,
+        })
     }
-    spans.sort_by_key(|span| span.0);
+}
+
+/// A formula that reads `sheet` by name, after cells were dragged there: a
+/// reference follows when all it reads went along.
+pub fn rewrite_dragged(formula: &str, sheet: &str, moved: &MovedCells) -> String {
+    rewrite_with(formula, Some(sheet), |written| moved.reference(written))
+}
+
+fn rewrite(formula: &str, sheet: Option<&str>, edit: AxisEdit, axis: Axis) -> String {
+    let ctx = Ctx { edit, axis };
+    rewrite_with(formula, sheet, |written| ctx.reference(written))
+}
+
+fn rewrite_with(
+    formula: &str,
+    sheet: Option<&str>,
+    reference: impl Fn(&Written) -> Option<String>,
+) -> String {
+    let sheet = sheet.map(str::to_lowercase);
     let mut out = String::with_capacity(formula.len());
     let mut at = 0;
-    for (start, end, replacement) in spans {
-        debug_assert!(start >= at, "overlapping reference spans");
-        out.push_str(&formula[at..start]);
-        out.push_str(&replacement);
-        at = end;
+    for written in references(formula).unwrap_or_default() {
+        if written.sheet.as_ref().map(|name| name.to_lowercase()) != sheet {
+            continue;
+        }
+        let Some(text) = reference(&written) else {
+            continue;
+        };
+        out.push_str(&formula[at..written.start]);
+        out.push_str(&styled_like(&formula[written.start..written.end], &text));
+        at = written.end;
     }
     out.push_str(&formula[at..]);
     out
 }
 
 struct Ctx<'a> {
-    formula: &'a str,
-    spans: &'a mut Vec<(usize, usize, String)>,
     edit: AxisEdit<'a>,
     axis: Axis,
 }
 
 impl Ctx<'_> {
-    fn walk(&mut self, expr: &Expr) {
-        match expr {
-            Expr::Number(_) | Expr::Text(_) | Expr::Bool(_) | Expr::Error(_) => {}
-            Expr::Ref(reference) => self.reference(reference),
-            Expr::Unary(_, inner) => self.walk(inner),
-            Expr::Binary(_, left, right) => {
-                self.walk(left);
-                self.walk(right);
+    /// The reference's text after the edit; None when it stays as written.
+    fn reference(&self, written: &Written) -> Option<String> {
+        let first = written.first;
+        let Some(last) = written.last else {
+            return match self.cell_new(first.cell) {
+                Some(new) if new == first.cell => None,
+                Some(new) => Some(corner_text(first, new)),
+                None => Some(REF.to_owned()),
+            };
+        };
+        let moved = if written.columns {
+            if self.axis == Axis::Row {
+                return None;
             }
-            Expr::Call(_, args) => {
-                for arg in args {
-                    self.walk(arg);
-                }
-            }
-        }
-    }
-
-    fn reference(&mut self, reference: &Reference) {
-        match reference {
-            Reference::Cell(cell) => match self.cell_new(*cell) {
-                Some(new) => self.replace_cell(*cell, new),
-                None => self.replace_cell_ref(*cell),
-            },
-            Reference::Range(first, second) => self.range(*first, *second),
-            Reference::Columns(first, second) => {
-                if self.axis == Axis::Column {
-                    self.columns(*first, *second);
-                }
-            }
-            // Header references follow their header/row by name; a
-            // structural edit never rewrites them.
-            Reference::Header { .. } | Reference::Sheet(..) => {}
-        }
+            self.columns(first.cell, last.cell)
+        } else {
+            self.range(first.cell, last.cell)
+        };
+        let (a, b) = match moved {
+            Moved::Stays => return None,
+            Moved::Gone => return Some(REF.to_owned()),
+            Moved::To(a, b) if (a, b) == (first.cell, last.cell) => return None,
+            Moved::To(a, b) => (a, b),
+        };
+        Some(if written.columns {
+            format!("{}:{}", column_text(first, a), column_text(last, b))
+        } else {
+            format!("{}:{}", corner_text(first, a), corner_text(last, b))
+        })
     }
 
     /// The coordinate of `cell` on the edited axis (body rows are
@@ -176,49 +239,46 @@ impl Ctx<'_> {
         Some(self.with_axis(cell, new))
     }
 
-    fn range(&mut self, first: CellRef, second: CellRef) {
+    fn range(&self, a: CellRef, b: CellRef) -> Moved {
         // Corners as written; the evaluator normalizes. Each corner's
         // axis coordinate is remapped; the lower/upper roles follow
         // the written order's normalized min/max.
-        let (a, b) = (first, second);
-        let a_coord = self.axis_coord(a);
-        let b_coord = self.axis_coord(b);
-        let (lo_coord, hi_coord) = if a_coord <= b_coord {
-            (a_coord, b_coord)
-        } else {
-            (b_coord, a_coord)
-        };
+        let (a_coord, b_coord) = (self.axis_coord(a), self.axis_coord(b));
         // A corner in the header row never moves under a row edit.
         if self.axis == Axis::Row && (a.row == 1 || b.row == 1) {
             let under = if a.row == 1 { b } else { a };
-            if under.row > 1 {
-                let hi = CellRef {
-                    row: self.under_header(under.row - 2),
-                    ..under
-                };
-                let (first2, second2) = if a.row == 1 { (a, hi) } else { (hi, b) };
-                if first2 != a || second2 != b {
-                    self.replace_range(a, b, first2, second2);
-                }
+            if under.row == 1 {
+                return Moved::Stays;
             }
-            return;
+            let hi = CellRef {
+                row: self.under_header(under.row - 2),
+                ..under
+            };
+            return if a.row == 1 {
+                Moved::To(a, hi)
+            } else {
+                Moved::To(hi, b)
+            };
         }
-        match self.range_axis(lo_coord, hi_coord) {
-            RangeOutcome::Unchanged => {}
-            RangeOutcome::Ref => self.replace_range_ref(a, b),
-            RangeOutcome::New(lo2, hi2) => {
-                // Rebuild in written order.
-                let (first2, second2) = if a_coord <= b_coord {
-                    (self.with_axis(a, lo2), self.with_axis(b, hi2))
-                } else {
-                    (self.with_axis(a, hi2), self.with_axis(b, lo2))
-                };
-                // A corner rewrites the whole `X:Y` text when either
-                // corner changed; the other axis keeps its letters.
-                if first2 != a || second2 != b {
-                    self.replace_range(a, b, first2, second2);
-                }
+        match self.range_axis(a_coord.min(b_coord), a_coord.max(b_coord)) {
+            RangeOutcome::Unchanged => Moved::Stays,
+            RangeOutcome::Ref => Moved::Gone,
+            // Rebuilt in the order written.
+            RangeOutcome::New(lo, hi) if a_coord <= b_coord => {
+                Moved::To(self.with_axis(a, lo), self.with_axis(b, hi))
             }
+            RangeOutcome::New(lo, hi) => Moved::To(self.with_axis(a, hi), self.with_axis(b, lo)),
+        }
+    }
+
+    fn columns(&self, a: CellRef, b: CellRef) -> Moved {
+        match self.range_axis(a.column.min(b.column), a.column.max(b.column)) {
+            RangeOutcome::Unchanged => Moved::Stays,
+            RangeOutcome::Ref => Moved::Gone,
+            RangeOutcome::New(lo, hi) if a.column <= b.column => {
+                Moved::To(self.with_axis(a, lo), self.with_axis(b, hi))
+            }
+            RangeOutcome::New(lo, hi) => Moved::To(self.with_axis(a, hi), self.with_axis(b, lo)),
         }
     }
 
@@ -321,93 +381,13 @@ impl Ctx<'_> {
             }
         }
     }
+}
 
-    fn columns(&mut self, first: u32, second: u32) {
-        let (lo, hi) = if first <= second {
-            (first, second)
-        } else {
-            (second, first)
-        };
-        match self.range_axis(lo, hi) {
-            RangeOutcome::Unchanged => {}
-            RangeOutcome::Ref => self.replace_columns_ref(first, second),
-            RangeOutcome::New(lo2, hi2) => {
-                let (a2, b2) = if first <= second {
-                    (lo2, hi2)
-                } else {
-                    (hi2, lo2)
-                };
-                if a2 != first || b2 != second {
-                    self.replace_columns(first, second, a2, b2);
-                }
-            }
-        }
-    }
-
-    // -- span emission -------------------------------------------------
-
-    fn replace_cell(&mut self, old: CellRef, new: CellRef) {
-        let old_text = cell_text(old);
-        if let Some(at) = find_reference(self.formula, &old_text, self.spans) {
-            let text = cell_text(new);
-            let found = &self.formula[at..at + old_text.len()];
-            let rendered = styled_like(found, &text);
-            self.spans.push((at, at + old_text.len(), rendered));
-        }
-    }
-
-    fn replace_cell_ref(&mut self, old: CellRef) {
-        let old_text = cell_text(old);
-        if let Some(at) = find_reference(self.formula, &old_text, self.spans) {
-            self.spans.push((at, at + old_text.len(), REF.to_owned()));
-        }
-    }
-
-    fn replace_range(
-        &mut self,
-        first: CellRef,
-        second: CellRef,
-        first2: CellRef,
-        second2: CellRef,
-    ) {
-        if let Some(at) = find_range_span(self.formula, first, second, self.spans) {
-            let text = format!("{}:{}", cell_text(first2), cell_text(second2));
-            // `find_range_span` may have matched with whitespace
-            // between the corners; the span covers exactly the two
-            // corner tokens and the colon (see its docs).
-            self.spans.push((
-                at,
-                span_end_for_range(self.formula, at, first, second),
-                range_text_styled(self.formula, at, &text),
-            ));
-        }
-    }
-
-    fn replace_range_ref(&mut self, first: CellRef, second: CellRef) {
-        if let Some(at) = find_range_span(self.formula, first, second, self.spans) {
-            self.spans.push((
-                at,
-                span_end_for_range(self.formula, at, first, second),
-                REF.to_owned(),
-            ));
-        }
-    }
-
-    fn replace_columns(&mut self, first: u32, second: u32, first2: u32, second2: u32) {
-        let needle = format!("{}:{}", letters(first), letters(second));
-        if let Some(at) = find_reference(self.formula, &needle, self.spans) {
-            let text = format!("{}:{}", letters(first2), letters(second2));
-            let rendered = styled_like(&needle, &text);
-            self.spans.push((at, at + needle.len(), rendered));
-        }
-    }
-
-    fn replace_columns_ref(&mut self, first: u32, second: u32) {
-        let needle = format!("{}:{}", letters(first), letters(second));
-        if let Some(at) = find_reference(self.formula, &needle, self.spans) {
-            self.spans.push((at, at + needle.len(), REF.to_owned()));
-        }
-    }
+/// Where the corners of a range land.
+enum Moved {
+    Stays,
+    Gone,
+    To(CellRef, CellRef),
 }
 
 enum RangeOutcome {
@@ -447,193 +427,30 @@ fn move_index(index: u32, from: u32, to: u32) -> u32 {
     }
 }
 
-fn letters(column: u32) -> String {
-    column_letters(column)
+fn dollar(fixed: bool) -> &'static str {
+    if fixed { "$" } else { "" }
 }
 
-fn cell_text(cell: CellRef) -> String {
-    format!("{}{}", letters(cell.column), cell.row)
+/// `$B$2` for the corner's new place, with `$` where it was written.
+fn corner_text(corner: Corner, new: CellRef) -> String {
+    let row = dollar(corner.fixed_row);
+    format!("{}{row}{}", column_text(corner, new), new.row)
+}
+
+fn column_text(corner: Corner, new: CellRef) -> String {
+    let fixed = dollar(corner.fixed_column);
+    format!("{fixed}{}", column_letters(new.column))
 }
 
 /// Keeps an all-lowercase reference lower-case; anything else upper.
 fn styled_like(old: &str, new: &str) -> String {
     let has_lower = old.bytes().any(|b| b.is_ascii_lowercase());
     let has_upper = old.bytes().any(|b| b.is_ascii_uppercase());
-    if has_lower && !has_upper {
+    if has_lower && !has_upper && new != REF {
         new.to_lowercase()
     } else {
         new.to_owned()
     }
-}
-
-fn range_text_styled(formula: &str, at: usize, text: &str) -> String {
-    // Style by the first corner's letters.
-    let mut end = at;
-    while end < formula.len() && (formula.as_bytes()[end].is_ascii_alphabetic()) {
-        end += 1;
-    }
-    styled_like(&formula[at..end], text)
-}
-
-/// The end byte of a range span starting at `at` (the second corner,
-/// and its row digits) for the corners as written.
-fn span_end_for_range(formula: &str, at: usize, _first: CellRef, second: CellRef) -> usize {
-    // Walk: letters, digits, blanks, colon, blanks, letters, digits.
-    let bytes = formula.as_bytes();
-    let mut i = at;
-    let skip_blanks = |mut j: usize| {
-        while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
-            j += 1;
-        }
-        j
-    };
-    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
-        i += 1;
-    }
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    i = skip_blanks(i);
-    if bytes.get(i) == Some(&b':') {
-        i += 1;
-    }
-    i = skip_blanks(i);
-    let second_len = cell_text(second).len();
-    // The second corner as written may differ in case only.
-    i + second_len
-}
-
-/// Finds a range (`X:Y`, blanks allowed around the colon) in `formula`,
-/// skipping strings, header brackets, and already-taken spans.
-fn find_range_span(
-    formula: &str,
-    first: CellRef,
-    second: CellRef,
-    taken: &[(usize, usize, String)],
-) -> Option<usize> {
-    let first_text = cell_text(first);
-    let probe = find_reference(formula, &first_text, taken)?;
-    // From the first corner, expect blanks, colon, blanks, second text.
-    let bytes = formula.as_bytes();
-    let mut i = probe + first_text.len();
-    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
-        i += 1;
-    }
-    if bytes.get(i) != Some(&b':') {
-        return None;
-    }
-    i += 1;
-    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
-        i += 1;
-    }
-    let second_text = cell_text(second);
-    if formula[i..].len() >= second_text.len()
-        && formula[i..i + second_text.len()].eq_ignore_ascii_case(&second_text)
-    {
-        Some(probe)
-    } else {
-        None
-    }
-}
-
-/// Finds the next occurrence of `needle` (reference text, any case) in
-/// `formula` that is not inside a string literal, not inside a header
-/// reference `[...]`, not already covered by a taken span, and not the
-/// tail of a longer name/number (token boundaries on both sides).
-fn find_reference(formula: &str, needle: &str, taken: &[(usize, usize, String)]) -> Option<usize> {
-    let bytes = formula.as_bytes();
-    let mut i = 0;
-    let mut quote = None;
-    let mut in_header = false;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(marker) = quote {
-            if b == marker {
-                if bytes.get(i + 1) == Some(&marker) {
-                    i += 2;
-                    continue;
-                }
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        if in_header {
-            if b == b']' {
-                if bytes.get(i + 1) == Some(&b']') {
-                    i += 2;
-                    continue;
-                }
-                in_header = false;
-            }
-            i += 1;
-            continue;
-        }
-        match b {
-            b'"' | b'\'' => {
-                quote = Some(b);
-                i += 1;
-            }
-            b'!' => {
-                i += 1;
-                for corner in 0..2 {
-                    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-                        i += 1;
-                    }
-                    while bytes.get(i).is_some_and(u8::is_ascii_alphanumeric) {
-                        i += 1;
-                    }
-                    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-                        i += 1;
-                    }
-                    if corner == 0 && bytes.get(i) == Some(&b':') {
-                        i += 1;
-                    } else {
-                        break;
-                    }
-                }
-            }
-            b'[' => {
-                in_header = true;
-                i += 1;
-            }
-            _ => {
-                let end = i + needle.len();
-                if formula
-                    .get(i..end)
-                    .is_some_and(|text| text.eq_ignore_ascii_case(needle))
-                    && !formula[end..].trim_start().starts_with('!')
-                    && !covers(taken, i, end)
-                    && is_token_start(formula, i)
-                    && is_token_end(formula, end)
-                {
-                    return Some(i);
-                }
-                i += 1;
-            }
-        }
-    }
-    None
-}
-
-fn covers(taken: &[(usize, usize, String)], start: usize, end: usize) -> bool {
-    taken.iter().any(|(s, e, _)| start < *e && *s < end)
-}
-
-fn is_token_start(formula: &str, at: usize) -> bool {
-    if at == 0 {
-        return true;
-    }
-    let prev = formula.as_bytes()[at - 1];
-    !(prev.is_ascii_alphanumeric() || prev == b'_' || prev == b'.')
-}
-
-fn is_token_end(formula: &str, end: usize) -> bool {
-    if end >= formula.len() {
-        return true;
-    }
-    let next = formula.as_bytes()[end];
-    !(next.is_ascii_alphanumeric() || next == b'_' || next == b'.')
 }
 
 #[cfg(test)]
@@ -710,6 +527,34 @@ mod tests {
             rewrite_formula("[A2]&A2", AxisEdit::Insert(0), Axis::Row),
             "[A2]&A3"
         );
+    }
+
+    #[test]
+    fn dollars_stay_and_still_follow_their_cell() {
+        let row = |edit, text: &str| rewrite_formula(text, edit, Axis::Row);
+        assert_eq!(row(AxisEdit::Insert(0), "$A$2*B$2+$C2"), "$A$3*B$3+$C3");
+        assert_eq!(row(AxisEdit::Insert(1), "SUM(B$2:B$4)"), "SUM(B$2:B$5)");
+        assert_eq!(row(AxisEdit::Delete(0), "$A$2"), "#REF!");
+        assert_eq!(
+            rewrite_formula("SUM($B:$D)+$a1", AxisEdit::Insert(0), Axis::Column),
+            "SUM($C:$E)+$b1"
+        );
+        // The same cell twice, once in a range.
+        assert_eq!(
+            row(AxisEdit::Insert(0), "SUM(A2:A3)+A2+A3"),
+            "SUM(A3:A4)+A3+A4"
+        );
+    }
+
+    #[test]
+    fn another_sheets_formulas_follow_only_that_sheet() {
+        let follow =
+            |text: &str| rewrite_elsewhere(text, "My costs", AxisEdit::Insert(0), Axis::Row);
+        assert_eq!(
+            follow("SUM('My costs'!B2:B$3)+B2+'my costs'!C4"),
+            "SUM('My costs'!B3:B$4)+B2+'my costs'!C5"
+        );
+        assert_eq!(follow("Other!B2+[@Qty]"), "Other!B2+[@Qty]");
     }
 
     #[test]

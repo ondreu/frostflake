@@ -53,10 +53,31 @@ export function numeric(value: string): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/** The marks that the formula engine reads as money (`CURRENCIES` in `pkm-formula`). */
+export const CURRENCIES = ["$", "€", "£", "¥", "₹", "₽", "₺", "₴", "₩", "₪", "Kč", "zł", "Ft", "kr", "CHF", "USD", "EUR", "GBP", "CZK", "PLN",
+  "HUF", "SEK", "NOK", "DKK", "JPY", "CNY", "INR", "AUD", "CAD"];
+const MARK = CURRENCIES.map((mark) => mark.replace("$", "\\$")).join("|");
+const MONEY = new RegExp(`^([-+]?)(?:(?:${MARK})\\s*(\\d[^A-Za-z]*)|(\\d[^A-Za-z]*?)\\s*(?:${MARK}))$`);
+
+/** A number, a percentage or an amount of money, as a formula counts it. */
+export function amount(value: string): number | null {
+  const text = value.trim();
+  const share = /^(.*\d)\s*%$/.exec(text);
+  if (share) {
+    const number = numeric(share[1]);
+    return number === null ? null : number / 100;
+  }
+  const [, sign, after, before] = MONEY.exec(text) ?? [];
+  const digits = after ?? before;
+  // `$1,234` is a thousand; money has no third decimal.
+  if (digits !== undefined) return numeric(sign + digits.trim().replace(/,(?=\d{3}(?!\d))/g, ""));
+  return numeric(/^[-+]?\d{1,3}(?:,\d{3})+\.\d+$/.test(text) ? text.replaceAll(",", "") : text);
+}
+
 /** Stable, numeric-aware comparison. Equal values keep their original order. */
 export function compareCells(a: string, b: string): number {
-  const left = numeric(a);
-  const right = numeric(b);
+  const left = amount(a);
+  const right = amount(b);
   if (left !== null && right !== null) return left === right ? 0 : left < right ? -1 : 1;
   return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
 }
@@ -99,8 +120,8 @@ export function matches(value: string, filter: { mode: FilterMode; query: string
   const cell = value.toLocaleLowerCase();
   if (filter.mode === "contains") return cell.includes(query);
   if (filter.mode === "equals") return cell === query;
-  const left = numeric(value);
-  const right = numeric(query);
+  const left = amount(value);
+  const right = amount(query);
   if (left !== null && right !== null) return filter.mode === "greater" ? left > right : left < right;
   const compared = compareCells(value, query);
   return filter.mode === "greater" ? compared > 0 : compared < 0;
@@ -121,7 +142,7 @@ export function rangeValues(rows: string[][], range: GridRange): string[] {
 /** One-time calculation. A plain display string, never written as a formula. */
 export function calculate(values: string[], stat: Stat): string {
   if (stat === "count") return String(values.length);
-  const numbers = values.map(numeric).filter((value): value is number => value !== null);
+  const numbers = values.map(amount).filter((value): value is number => value !== null);
   if (!numbers.length) return "";
   if (stat === "min") return format(Math.min(...numbers));
   if (stat === "max") return format(Math.max(...numbers));

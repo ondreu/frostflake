@@ -39,6 +39,7 @@ import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { AudioAttachment, ExternalFile, FilePreview, TextView, baseName, type PdfPlace } from "./attachments";
 import { fileChanged } from "./attachment-changes";
+import { ImportWorkbook, isWorkbook } from "./sheet-import";
 import { isRemoteSource } from "./attachment-paths";
 import { FileOpening, hasFilePage, type FileRequest, type FileTools } from "./file-opening";
 import { FilePage, UnsavedMarks } from "./file-tab";
@@ -2417,7 +2418,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {!shownFile && shownAttachment.kind.kind !== "text" && (
             isSound(shownAttachment.kind)
               ? <AudioAttachment host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
-              : <ExternalFile host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
+              : <>
+                {canWrite && isWorkbook(shownAttachment.path) && <ImportWorkbook key={shownAttachment.path} host={host} path={shownAttachment.path}
+                  onMade={(made) => { refreshFiles(); void openPath(made); }} />}
+                <ExternalFile host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
+              </>
           )}
           {mobile && noteSheet && <NoteSheet onClose={() => setNoteSheet(false)}>
             <AttachmentSections host={host} path={shownAttachment.path} kind={shownAttachment.kind} refresh={filesVersion}

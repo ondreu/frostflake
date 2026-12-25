@@ -4516,10 +4516,14 @@ async function sheetAndBases(kind, url) {
     await page.locator('summary[aria-label="Export"]').filter({ visible: true }).click();
     await page.getByRole("button", { name: "Export XLSX", exact: true }).click();
     const download = await pending;
-    assert.equal(download.suggestedFilename(), "sheet.xlsx");
+    assert.equal(download.suggestedFilename(), "Budget.xlsx");
     const xlsx = await readFile(await download.path());
     assert.equal(xlsx.subarray(0, 2).toString(), "PK");
-    assert.ok(xlsx.toString("latin1").includes("<f>A2*B2</f><v>6</v>"));
+    const { Workbook } = createRequire(new URL("../apps/web/package.json", import.meta.url))("exceljs");
+    const workbook = new Workbook();
+    await workbook.xlsx.load(xlsx);
+    const total = workbook.getWorksheet("Budget").getCell("C2");
+    assert.deepEqual([total.formula, total.result], ["A2*B2", 6]);
 
     // Editing a base's view definition patches only that key.
     const basePath = "Definitions.base";

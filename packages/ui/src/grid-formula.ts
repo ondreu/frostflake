@@ -3,6 +3,7 @@
 // block, writes the one under the pointer, and says which function takes
 // what. Rows and columns that move are the core's (pkm-formula's rewrite).
 // No React here, so `node --test` runs it.
+import type { DraggedCells } from "./host.ts";
 import { FORMULA_FUNCTIONS } from "./formula-functions.ts";
 import { columnName, type GridSuggestion } from "./grid.ts";
 import { inRange, normalizeRange, type GridRange, type Position } from "./grid-parity.ts";
@@ -10,7 +11,9 @@ import { inRange, normalizeRange, type GridRange, type Position } from "./grid-p
 const REF_ERROR = "#REF!";
 
 /** A cell, or a whole column (`row` is null), as it stands in a formula. */
-type Corner = { row: number | null; column: number };
+type Corner = { row: number | null; column: number;
+  /** Written with `$`: a copied formula reads the same column or row. */
+  fixedColumn?: boolean; fixedRow?: boolean };
 /** One reference in a formula and where its text is, without a sheet's name before it. */
 export type FormulaReference = { start: number; end: number; from: Corner; to: Corner; otherSheet: boolean };
 
@@ -23,9 +26,15 @@ function columnIndex(letters: string): number {
 }
 
 /** Strings, `[Header]`, 'Sheet'!, then a name with what follows it. Each alternative takes its token whole, so nothing inside one is read as a reference. */
-const TOKEN = /"(?:""|[^"])*"?|\[(?:\]\]|[^\]])*\]?|('(?:''|[^'])*'|[\p{L}][\p{L}\p{N}_.]*)\s*!\s*|[\p{L}][\p{L}\p{N}_.]*|\d+(?:\.\d+)?|[^]/gu;
-const CELL = /^([A-Za-z]{1,3})([1-9]\d*)$/;
-const COLUMN = /^[A-Za-z]{1,3}$/;
+const TOKEN = /"(?:""|[^"])*"?|\[(?:\]\]|[^\]])*\]?|('(?:''|[^'])*'|[\p{L}][\p{L}\p{N}_.]*)\s*!\s*|[\p{L}$][\p{L}\p{N}_.$]*|\d+(?:\.\d+)?|[^]/gu;
+const CELL = /^(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d*)$/;
+const COLUMN = /^(\$?)([A-Za-z]{1,3})$/;
+
+function corner(match: RegExpExecArray): Corner {
+  const [, fixedColumn, letters, fixedRow, row] = match;
+  return { row: row === undefined ? null : Number(row) - 1, column: columnIndex(letters),
+    ...(fixedColumn && { fixedColumn: true }), ...(fixedRow && { fixedRow: true }) };
+}
 
 /** The formula with the brackets that are still open closed at its end, as a spreadsheet enters it. */
 export function closeFormula(value: string): string {
@@ -54,21 +63,39 @@ export function formulaReferences(formula: string): FormulaReference[] {
     const otherSheet = tokens[i - 1]?.sheet ?? false;
     const cell = CELL.exec(token.text);
     if (cell) {
-      const from = { row: Number(cell[2]) - 1, column: columnIndex(cell[1]) };
+      const from = corner(cell);
       const last = other && CELL.exec(other.text);
-      const to = last ? { row: Number(last[2]) - 1, column: columnIndex(last[1]) } : from;
-      found.push({ start: token.start, end: last ? other.end : token.end, from, to, otherSheet });
+      found.push({ start: token.start, end: last ? other.end : token.end, from, to: last ? corner(last) : from, otherSheet });
       if (last) i += 2;
-    } else if (other && COLUMN.test(token.text) && COLUMN.test(other.text)) {
-      found.push({ start: token.start, end: other.end, from: { row: null, column: columnIndex(token.text) },
-        to: { row: null, column: columnIndex(other.text) }, otherSheet });
+      continue;
+    }
+    const [first, last] = [COLUMN.exec(token.text), other && COLUMN.exec(other.text)];
+    if (first && last) {
+      found.push({ start: token.start, end: other!.end, from: corner(first), to: corner(last), otherSheet });
       i += 2;
     }
   }
   return found;
 }
 
-const cornerText = ({ row, column }: Corner) => columnName(column) + (row === null ? "" : row + 1);
+/** The other sheets that the formulas of a CSV table name, each once; row 1 holds names, not formulas. */
+export function sheetNames(rows: string[][]): string[] {
+  const names = new Map<string, string>();
+  for (const cell of rows.slice(1).flat()) {
+    if (!isFormula(cell) || !cell.includes("!")) continue;
+    for (const [, qualifier] of cell.matchAll(TOKEN)) {
+      if (!qualifier) continue;
+      const name = qualifier.startsWith("'") ? qualifier.slice(1, -1).replaceAll("''", "'") : qualifier;
+      if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+    }
+  }
+  return [...names.values()];
+}
+
+const cornerText = ({ row, column, fixedColumn, fixedRow }: Corner) =>
+  (fixedColumn ? "$" : "") + columnName(column) + (row === null ? "" : (fixedRow ? "$" : "") + (row + 1));
+/** The corner that many rows and columns on, whatever its `$`. */
+const moved = (at: Corner, rows: number, columns: number): Corner => ({ ...at, row: at.row === null ? null : at.row + rows, column: at.column + columns });
 
 function referenceText(from: Corner, to: Corner): string {
   const first = cornerText(from);
@@ -89,11 +116,11 @@ function rewrite(formula: string, change: (reference: FormulaReference) => strin
   return next + formula.slice(at);
 }
 
-/** A copied or filled formula: its references move as far as the copy did. */
+/** A copied or filled formula: its references move as far as the copy did, but for what `$` holds. */
 export function shiftFormula(value: string, rows: number, columns: number): string {
   if (!isFormula(value) || (!rows && !columns)) return value;
   return rewrite(value, ({ from, to, start, end }) => {
-    const shifted = [from, to].map((corner) => ({ row: corner.row === null ? null : corner.row + rows, column: corner.column + columns }));
+    const shifted = [from, to].map((at) => moved(at, at.fixedRow ? 0 : rows, at.fixedColumn ? 0 : columns));
     if (shifted.some((corner) => corner.column < 0 || (corner.row !== null && corner.row < 0))) return REF_ERROR;
     // `B2:B2` stays a range.
     const text = value.slice(start, end);
@@ -109,17 +136,17 @@ export function followMove(value: string, source: GridRange, rows: number, colum
       // A whole column goes along only when all its values do.
       const all = source.top <= 1 && source.bottom >= height - 1
         && Math.min(from.column, to.column) >= source.left && Math.max(from.column, to.column) <= source.right;
-      return all && !rows ? referenceText({ row: null, column: from.column + columns }, { row: null, column: to.column + columns }) : null;
+      return all && !rows ? referenceText(moved(from, 0, columns), moved(to, 0, columns)) : null;
     }
     if (!inRange(from as Position, source) || !inRange(to as Position, source)) return null;
-    return referenceText({ row: from.row + rows, column: from.column + columns }, { row: to.row + rows, column: to.column + columns });
+    return referenceText(moved(from, rows, columns), moved(to, rows, columns));
   });
 }
 
 export type CellChange = { at: Position; value: string };
 
 /** What dragging `source` to have its first cell at `target` writes; null when it does not move or leaves the sheet. */
-export function moveCells(rows: string[][], source: GridRange, target: Position, csv: boolean): { cells: CellChange[]; replaced: number } | null {
+export function moveCells(rows: string[][], source: GridRange, target: Position, csv: boolean): { cells: CellChange[]; replaced: number; moved: DraggedCells } | null {
   const down = target.row - source.top;
   const right = target.column - source.left;
   if ((!down && !right) || target.row < 0 || target.column < 0) return null;
@@ -144,7 +171,7 @@ export function moveCells(rows: string[][], source: GridRange, target: Position,
       if (next !== value) cells.push({ at: { row, column }, value: next });
     }));
   }
-  return { cells: cells.filter(({ at, value }) => value !== old(at.row, at.column)), replaced };
+  return { cells: cells.filter(({ at, value }) => value !== old(at.row, at.column)), replaced, moved: { ...source, rows: down, columns: right } };
 }
 
 // ---------- Writing a reference with the pointer ----------
@@ -169,21 +196,40 @@ export function rangeReference(from: Position, to: Position, whole = false): str
   return whole ? `${columnName(left)}:${columnName(right)}` : referenceText({ row: top, column: left }, { row: bottom, column: right });
 }
 
+/**
+ * The reference at the caret with the next of `B2`, `$B$2`, `B$2`, `$B2`, as F4 does in a spreadsheet; null where
+ * there is none.
+ */
+export function cycleFixed(draft: string, caret: number): { value: string; caret: number } | null {
+  const found = formulaReferences(draft).find(({ start, end }) => caret >= start && caret <= end);
+  if (!found) return null;
+  const { start, end, from, to } = found;
+  const [column, row] = [Boolean(from.fixedColumn), Boolean(from.fixedRow)];
+  const next = from.row === null ? { fixedColumn: !column }
+    : { fixedColumn: !column, fixedRow: column === row };
+  const text = draft.slice(start, end).includes(":")
+    ? `${cornerText({ ...from, ...next })}:${cornerText({ ...to, ...next })}` : cornerText({ ...from, ...next });
+  return { value: draft.slice(0, start) + text + draft.slice(end), caret: start + text.length };
+}
+
 /** The cells a formula being typed reads, to mark them in the grid. */
 export function referencedRanges(draft: string, rows: number): GridRange[] {
   return formulaReferences(draft).filter((reference) => !reference.otherSheet).map(({ from, to }) =>
-    normalizeRange({ row: from.row ?? 1, column: from.column }, { row: to.row ?? Math.max(1, rows - 1), column: to.column }));
+    normalizeRange({ row: from.row ?? 0, column: from.column }, { row: to.row ?? Math.max(1, rows - 1), column: to.column }));
 }
 
 // ---------- Functions ----------
+
+/** `SUM`, `LOG10`, `STDEV.S` */
+const FUNCTION = /^[A-Za-z][A-Za-z0-9.]*$/;
 
 /** Functions whose name begins as the word at the caret does. */
 export function suggestFunctions(draft: string, caret: number): GridSuggestion[] {
   if (!isFormula(draft)) return [];
   const last = [...draft.slice(0, caret).matchAll(TOKEN)].at(-1);
-  if (!last || !/^[A-Za-z]+$/.test(last[0]) || /^[\p{L}\p{N}_.(!:]/u.test(draft.slice(caret))) return [];
+  if (!last || !FUNCTION.test(last[0]) || /^[\p{L}\p{N}_.(!:]/u.test(draft.slice(caret))) return [];
   const typed = last[0].toUpperCase();
-  return FORMULA_FUNCTIONS.filter(({ name }) => name.startsWith(typed)).map(({ name, args, about }) => ({
+  return FORMULA_FUNCTIONS.filter(({ name, alias }) => name.startsWith(typed) || alias?.startsWith(typed)).map(({ name, args, about }) => ({
     label: `${name}(${args.join(", ")})`, detail: about, insert: `${name}(`, from: last.index, to: caret,
   }));
 }
@@ -197,7 +243,7 @@ export function functionHint(draft: string, caret: number): { name: string; args
     if (token === "(") open.push({ name, argument: 0 });
     else if (token === ")") open.pop();
     else if (token === "," && open.length) open[open.length - 1].argument += 1;
-    if (token.trim()) name = /^[A-Za-z]+$/.test(token) ? token.toUpperCase() : "";
+    if (token.trim()) name = FUNCTION.test(token) ? token.toUpperCase() : "";
   }
   for (const call of open.reverse()) {
     const known = FORMULA_FUNCTIONS.find((item) => item.name === call.name || item.alias === call.name);

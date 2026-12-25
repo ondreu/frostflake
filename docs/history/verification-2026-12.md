@@ -2862,6 +2862,31 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
   `an_older_file_that_was_left_behind_goes_at_the_next_start` fails without it.
 - **Not verified.** 1,000,000 notes in the real app, Android, a cold disk.
 
+### Formulas and files of CSV tables (December 25, 2026, branch `claude/charming-shannon-bey7nz`)
+
+- **What was asked.** Formulas close to Excel; XLSX and CSV in and out with values,
+  formulas, sheets and basic formats; what is lost said before saving; the source never
+  written over.
+- **Engine.** 150-odd functions against values worked out by Excel's own rules; 20,000 random
+  formulas without a panic; 2,000 rows by 30 columns in 10.5 ms (bound 50 ms).
+- **Files.** `crates/pkm-core/tests/sheet_exchange.rs` and `real-core/sheet-files.test.ts`. An
+  exported file without its stored values was worked out by LibreOffice 24.2: 24 of 25 formulas
+  the same, `XLOOKUP` is missing there.
+- **Used in the browser** on desktop and phone, light and dark (`web_sheet_files_probe.mjs`). Found
+  and fixed that way: the bar under the grid said "Sum: 0" for amounts of money, and columns of
+  money were not aligned as numbers.
+- **After the data-safety review (NO-GO, December 25).** Each point has a test that fails without
+  its fix: a text `=foo` and a rounded time are named on import; sorting and converting read the
+  other tables or are refused; a workbook is counted before ExcelJS opens it (`xlsx-guard.test.ts`,
+  also with ranges hidden behind quotes, comments and character references); when cells of a
+  CSV file move, also by dragging, the formulas of the files beside it follow (core, MCP, app), and
+  Undo and Redo give every file its bytes back. The old and the new engine worked
+  out the same 160 formulas; those with another result are in the pull request.
+- **Sizes.** The one sheets module came to 431,866 Brotli bytes over its cap of 420,000. Split:
+  `pkm_sheets.wasm` 322,327 (cap now 340,000) and `pkm_tables.wasm` about 309,000 (cap 325,000).
+- **Where.** A session container without `run_heavy.sh`'s machine; heavy jobs ran directly.
+- **Not verified.** Excel itself, the Linux window by hand, Android.
+
 ## Arranging Hearth, No thanks and the bigger fire (December 25, 2026, `claude/practical-sagan-lfzb2t`)
 
 On `main` `f444111`, in a session container. `scripts/run_heavy.sh` cannot run

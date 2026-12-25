@@ -5,7 +5,8 @@ import type { CellMark, Position } from "./cell-write";
 import { unsavedText, useCsvSheet } from "./csv-sheet";
 import { EmbedBar } from "./embed-frame";
 import { FullScreen } from "./fullscreen";
-import { inPlaceCellEditable, inferColumnType, selectsCell } from "./grid-tools";
+import { amount } from "./grid-parity";
+import { inPlaceCellEditable, selectsCell } from "./grid-tools";
 import { GRID_MAX_COLUMNS, GRID_MAX_ROWS } from "./grid-growth";
 import type { NoteHost, Snapshot, TableEdit } from "./host";
 import { t } from "./i18n";
@@ -73,7 +74,10 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu:
   const complete = shown === rows.length;
   const formula = (at: Position) => raw(at).startsWith("=");
   const visible = rows.map((row, r) => row.map((text, c) => text.startsWith("=") ? valueAt(r, c) ?? "" : text));
-  const numeric = Array.from({ length: width }, (_, column) => inferColumnType(visible, column) === "number" && visible.slice(1).some((row) => row[column]?.trim()));
+  const numeric = Array.from({ length: width }, (_, column) => {
+    const cells = visible.slice(1).map((row) => row[column] ?? "").filter((cell) => cell.trim());
+    return cells.length > 0 && cells.every((cell) => amount(cell) !== null);
+  });
 
   function move(at: Position, key: string, back: boolean) {
     let index = at.row * width + at.column + (key === "Tab" ? 1 : width) * (back ? -1 : 1);

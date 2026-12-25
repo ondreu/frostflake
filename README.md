@@ -54,7 +54,8 @@ disk. No account, no subscription, no lock-in.
   them all as a list, a board or a matrix.
 - **Daily notes and Inbox.** A page for every day, and one place for quick
   captures that you sort later by your own rules.
-- **Spreadsheets.** Tables with formulas, filters and Excel export.
+- **Spreadsheets.** CSV tables with some 150 of Excel's functions, filters, and
+  Excel files in and out. You are told what a file cannot keep before it is saved.
 - **Canvas and drawings.** Lay notes out on an endless board, or sketch by hand.
 - **Pictures and PDFs.** Draw, highlight, write and blur, in the same file. The
   original is kept in its version history, and a mark in a PDF can be linked

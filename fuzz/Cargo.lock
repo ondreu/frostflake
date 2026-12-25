@@ -1175,7 +1175,6 @@ version = "0.1.0"
 dependencies = [
  "pkm-formula",
  "pkm-syntax",
- "pkm-xlsx",
  "regex-lite",
  "serde",
  "serde_json",
@@ -1364,10 +1363,6 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "pkm-xlsx"
-version = "0.1.0"
 
 [[package]]
 name = "poly1305"

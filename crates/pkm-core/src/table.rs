@@ -1562,8 +1562,21 @@ pub fn table_to_csv(source: &str, range: Range<usize>) -> Result<String, TableEr
 /// CSV text as a Markdown table: every cell is escaped for pipes and the
 /// shown values of formula cells are written, never the formulas. The
 /// caller replaces a table with this text through one revision-checked edit.
-pub fn csv_to_markdown_table(csv: &str, delimiter: Option<char>) -> String {
-    let values = crate::sheet::recalculate_sheet_ex(csv, delimiter).ok();
+/// `others` are the sheets that the formulas read; without one of them the
+/// text would hold an error for good, so that is refused.
+pub fn csv_to_markdown_table(
+    csv: &str,
+    delimiter: Option<char>,
+    others: Vec<crate::sheet::WorkbookSheet>,
+) -> Result<String, crate::csv_block::CsvBlockError> {
+    let rows = crate::sheet::texts(csv, delimiter)?;
+    let others = crate::sheet::sheets_needed(&rows, |name| {
+        let name = name.to_lowercase();
+        let found = others.iter().find(|one| one.name.to_lowercase() == name);
+        found.cloned()
+    })
+    .map_err(crate::csv_block::CsvBlockError::MissingSheet)?;
+    let values = crate::sheet::values_among(csv, delimiter, others).ok();
     let sheet = crate::sheet::parse_ex(csv, delimiter).ok();
     let width = sheet
         .as_ref()
@@ -1577,7 +1590,7 @@ pub fn csv_to_markdown_table(csv: &str, delimiter: Option<char>) -> String {
         })
         .unwrap_or(0);
     if width == 0 {
-        return String::new();
+        return Ok(String::new());
     }
     let text = |row: usize, column: usize| -> String {
         let raw = sheet
@@ -1617,7 +1630,7 @@ pub fn csv_to_markdown_table(csv: &str, delimiter: Option<char>) -> String {
             out.push('\n');
         }
     }
-    out
+    Ok(out)
 }
 
 /// [`plan_table_edit`] as JSON for the apps: `{"start_byte", "end_byte",

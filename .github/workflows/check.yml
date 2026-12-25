@@ -139,10 +139,11 @@ jobs:
         env:
           CARGO_INCREMENTAL: "0"
         run: |
-          cargo build --locked --profile wasm --target wasm32-unknown-unknown -p pkm-web -p pkm-mermaid-web -p pkm-sheets-web -p pkm-hearth-web -p pkm-workflows-web -p pkm-template-web -p pkm-attachments-web -p pkm-tasks-web -p pkm-import-web
+          cargo build --locked --profile wasm --target wasm32-unknown-unknown -p pkm-web -p pkm-mermaid-web -p pkm-sheets-web -p pkm-tables-web -p pkm-hearth-web -p pkm-workflows-web -p pkm-template-web -p pkm-attachments-web -p pkm-tasks-web -p pkm-import-web
           node crates/pkm-syntax/harness/wasm-size.mjs
           node crates/pkm-syntax/harness/wasm-size.mjs target/wasm32-unknown-unknown/wasm/pkm_mermaid_web.wasm
           node crates/pkm-syntax/harness/wasm-size.mjs target/wasm32-unknown-unknown/wasm/pkm_sheets_web.wasm
+          node crates/pkm-syntax/harness/wasm-size.mjs target/wasm32-unknown-unknown/wasm/pkm_tables_web.wasm
           node crates/pkm-syntax/harness/wasm-size.mjs target/wasm32-unknown-unknown/wasm/pkm_hearth_web.wasm
           node crates/pkm-syntax/harness/wasm-size.mjs target/wasm32-unknown-unknown/wasm/pkm_workflows_web.wasm
           node crates/pkm-syntax/harness/wasm-size.mjs target/wasm32-unknown-unknown/wasm/pkm_template_web.wasm
@@ -152,6 +153,7 @@ jobs:
           node scripts/web_core_abi.mjs target/wasm32-unknown-unknown/wasm/pkm_web.wasm
           node scripts/web_mermaid_abi.mjs target/wasm32-unknown-unknown/wasm/pkm_mermaid_web.wasm
           node scripts/web_sheets_abi.mjs target/wasm32-unknown-unknown/wasm/pkm_sheets_web.wasm
+          node scripts/web_tables_abi.mjs target/wasm32-unknown-unknown/wasm/pkm_tables_web.wasm
           node scripts/web_hearth_abi.mjs target/wasm32-unknown-unknown/wasm/pkm_hearth_web.wasm
           node scripts/web_workflows_abi.mjs target/wasm32-unknown-unknown/wasm/pkm_workflows_web.wasm
           node scripts/web_attachments_abi.mjs target/wasm32-unknown-unknown/wasm/pkm_attachments_web.wasm

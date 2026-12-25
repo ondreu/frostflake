@@ -390,35 +390,35 @@ export const tauriHost: NoteHost = {
   sheetFormulas: async (source) => JSON.parse(await invoke<string>("sheet_formulas", { source })) as SheetFormulas,
   async csvBlock(source, index) {
     const output = JSON.parse(await invoke<string>("csv_block", { source, index }));
-    if (output?.error) throw { message: output.error };
+    if (output?.error) throw { kind: "failed", code: "invalid_sheet", message: output.error };
     return output as CsvBlockData;
   },
-  async planCsvBlockEdit(source, index, edit: CsvBlockEdit) {
+  async planCsvBlockEdit(source, index, edit: CsvBlockEdit, beside) {
     const patch = JSON.parse(await invoke<string>("plan_csv_block_edit", {
-      source, request: JSON.stringify({ index, edit }),
+      source, request: JSON.stringify({ index, edit, beside }),
     }));
-    if (patch?.error) throw { message: patch.error };
-    return patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } as Patch : null;
+    if (patch?.error) throw { kind: "failed", code: "invalid_sheet", message: patch.error };
+    type Core = { start_byte: number; end_byte: number; replacement: string };
+    const read = ({ start_byte, end_byte, replacement }: Core): Patch => ({ startByte: start_byte, endByte: end_byte, replacement });
+    return patch ? { ...read(patch), files: patch.files?.map((file: Core & { name: string }) => ({ name: file.name, ...read(file) })) } : null;
   },
   async tableToCsvBlock(source, start, end, info) {
     const patch = JSON.parse(await invoke<string>("table_to_csv_block", { source, start, end, info }));
-    if (patch?.error) throw { message: patch.error };
+    if (patch?.error) throw { kind: "failed", code: "invalid_sheet", message: patch.error };
     return patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } as Patch : null;
   },
   async csvBlockToTable(source, index) {
     const patch = JSON.parse(await invoke<string>("csv_block_to_table", { source, index }));
-    if (patch?.error) throw { message: patch.error };
+    if (patch?.error) throw { kind: "failed", code: "invalid_sheet", message: patch.error };
     return patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } as Patch : null;
   },
-  async csvToMarkdownTable(csv, delimiter) {
-    const output = JSON.parse(await invoke<string>("csv_to_markdown_table", { csv, delimiter: delimiter ?? null }));
-    if (output?.error) throw { message: output.error };
+  async csvToMarkdownTable(csv, delimiter, sheets) {
+    const output = JSON.parse(await invoke<string>("csv_to_markdown_table", { csv, delimiter: delimiter ?? null, sheets }));
+    if (output?.error) throw { kind: "failed", code: "invalid_sheet", message: output.error };
     return output.markdown as string;
   },
-  async exportXlsx(name, rows) {
-    const bytes = await invoke<number[]>("export_xlsx", { request: JSON.stringify({ name, rows }) });
-    return new Uint8Array(bytes);
-  },
+  sheetExchange: async (request) => JSON.parse(await invoke<string>("sheet_exchange", { request: JSON.stringify(request) })),
+  saveFile: (name, bytes) => invoke<boolean>("save_file", { name, bytes: Array.from(bytes) }),
   async templateFromFields(typeName: string, properties: [string, string][]) {
     return invoke<string>("template_from_fields", { typeName, properties });
   },
