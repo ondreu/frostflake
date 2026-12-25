@@ -12,6 +12,7 @@ export const LARGE = 1_000;
 export type GraphColor = "folder" | "tag" | "none";
 export type GraphNames = "auto" | "all" | "hover";
 export type GraphShape = "free" | "flake";
+export type GraphSimilar = "focus" | "always";
 export type GraphLook = {
   shape: GraphShape;
   /** Links to notes that do not exist yet. */
@@ -19,6 +20,8 @@ export type GraphLook = {
   /** The lines of the links between notes. */
   links: boolean;
   similar: boolean;
+  /** Lines to similar notes only from the note pointed at, or all the time. */
+  similarWhen: GraphSimilar;
   /** Of the similar notes only those that do not link each other yet. */
   unlinked: boolean;
   /** Notes without any link. */
@@ -27,6 +30,10 @@ export type GraphLook = {
   arrows: boolean;
   names: GraphNames;
   color: GraphColor;
+  /** The ground of each color group, with its name. */
+  areas: boolean;
+  /** The other notes step back while a note is pointed at. */
+  dim: boolean;
   /** All in percent of the usual value. */
   noteSize: number;
   linkWidth: number;
@@ -38,8 +45,8 @@ export type GraphLook = {
 
 export const DEFAULT_LOOK: GraphLook = {
   shape: "free",
-  ghosts: true, links: true, similar: true, unlinked: false, lonely: true, attachments: true, arrows: false,
-  names: "auto", color: "folder",
+  ghosts: true, links: true, similar: true, similarWhen: "focus", unlinked: false, lonely: true, attachments: true, arrows: false,
+  names: "auto", color: "folder", areas: true, dim: true,
   noteSize: 100, linkWidth: 100, repulsion: 100, linkLength: 100, linkStrength: 100, gravity: 100,
 };
 
@@ -50,7 +57,9 @@ export const LOOK_RANGE = {
 } as const;
 export type LookSlider = keyof typeof LOOK_RANGE;
 
-const BASE_FORCES = { repulsion: 5200, linkDistance: 115, linkStrength: 0.02, gravity: 0.0035 };
+const BASE_FORCES = { repulsion: 2700, linkDistance: 54, linkStrength: 0.05, gravity: 0.0045, collision: 26 };
+/** Thousands of notes need more room and a softer pull. */
+const LARGE_FORCES = { repulsion: 5200, linkDistance: 115, linkStrength: 0.02, gravity: 0.0035, collision: 34 };
 
 /** The saved choices, with anything missing or out of range back to the usual value. */
 export function readLook(text: string | null): GraphLook {
@@ -60,10 +69,11 @@ export function readLook(text: string | null): GraphLook {
     if (value && typeof value === "object") saved = value as Record<string, unknown>;
   } catch { /* Not ours or damaged: the usual look. */ }
   const look = { ...DEFAULT_LOOK };
-  for (const key of ["ghosts", "links", "similar", "unlinked", "lonely", "attachments", "arrows"] as const) {
+  for (const key of ["ghosts", "links", "similar", "unlinked", "lonely", "attachments", "arrows", "areas", "dim"] as const) {
     if (typeof saved[key] === "boolean") look[key] = saved[key];
   }
   if (["auto", "all", "hover"].includes(saved.names as string)) look.names = saved.names as GraphNames;
+  if (["focus", "always"].includes(saved.similarWhen as string)) look.similarWhen = saved.similarWhen as GraphSimilar;
   if (["free", "flake"].includes(saved.shape as string)) look.shape = saved.shape as GraphShape;
   if (["folder", "tag", "none"].includes(saved.color as string)) look.color = saved.color as GraphColor;
   for (const key of Object.keys(LOOK_RANGE) as LookSlider[]) {
@@ -74,12 +84,14 @@ export function readLook(text: string | null): GraphLook {
   return look;
 }
 
-export function forcesOf(look: GraphLook) {
+export function forcesOf(look: GraphLook, large = false) {
+  const usual = large ? LARGE_FORCES : BASE_FORCES;
   return {
-    repulsion: BASE_FORCES.repulsion * look.repulsion / 100,
-    linkDistance: BASE_FORCES.linkDistance * look.linkLength / 100,
-    linkStrength: BASE_FORCES.linkStrength * look.linkStrength / 100,
-    gravity: BASE_FORCES.gravity * look.gravity / 100,
+    collision: usual.collision,
+    repulsion: usual.repulsion * look.repulsion / 100,
+    linkDistance: usual.linkDistance * look.linkLength / 100,
+    linkStrength: usual.linkStrength * look.linkStrength / 100,
+    gravity: usual.gravity * look.gravity / 100,
     flake: look.shape === "flake",
   };
 }
@@ -162,15 +174,15 @@ export function keepPlace(camera: Camera, was: Stage, now: Stage): Camera {
     y: camera.y + camera.size / 2 + (nowY - wasY) * unit - size / 2, size };
 }
 
-/** How large a note is, in the graph's own units. */
-export const noteRadius = (degree: number, look: GraphLook) => (6 + Math.min(16, Math.sqrt(degree) * 3.2)) * look.noteSize / 100;
 /** From here on, links and notes are drawn many at a time. */
 export const MANY = 1_000;
 /** How large a note is drawn, when one unit of the screen is `px`: never too small to see. */
 export function drawnRadius(degree: number, look: GraphLook, px: number, many: boolean): number {
   // Seen from far, thousands of notes at the usual smallest size would cover one another.
-  const least = many ? (1.2 + Math.min(3.2, Math.sqrt(degree) * 0.3)) * look.noteSize / 100 : 3;
-  return Math.max(noteRadius(degree, look), least * px);
+  const least = many ? (1.2 + Math.min(3.2, Math.sqrt(degree) * 0.3)) * look.noteSize / 100 : 2.4 * look.noteSize / 100;
+  // On the screen notes grow slower than the space between them, so zooming in makes room.
+  const usual = (2.7 + Math.min(7.5, Math.sqrt(degree) * 1.75)) * look.noteSize / 100;
+  return Math.max(usual * px ** 0.45, least * px);
 }
 /** How far from its middle a note is still pointed at: a little more than what is drawn, and more for a finger. */
 export function reachOf(degree: number, look: GraphLook, px: number, many: boolean, finger: boolean): number {
@@ -189,9 +201,13 @@ export function noteAt(notes: readonly { x: number; y: number; degree: number }[
   return nearest;
 }
 
-/** How clearly names are shown at a zoom (pixels for one unit): not at all from far, and fully once notes are near their own size. */
-export function namesAt(scale: number): number {
-  return Math.max(0, Math.min(1, (scale - 0.8) / 0.3));
+/**
+ * How clearly a name is shown at a zoom (pixels for one unit): not at all from
+ * far, the best linked notes first. Where the groups have their names, those of notes come later.
+ */
+export function namesAt(scale: number, degree: number, grouped = false): number {
+  const from = 1.2 - Math.min(8, degree) * 0.05 + (grouped ? 0.15 : 0);
+  return Math.max(0, Math.min(1, (scale - from) / 0.3));
 }
 
 /** The pairs without a link between their two notes. */

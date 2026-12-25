@@ -36,8 +36,18 @@ list is removed; the node buttons remain the accessible equivalent.
   colors, the biggest groups first, the rest plain. The legend names them and
   picks one group out. The open note and the note in focus have a ring, not a
   color of their own.
+- Areas (Customize, Look): each note owns the ground nearest to it, up to a
+  limit, tinted with its group's color. The grounds touch, so the graph is one
+  body; its outer edge is trimmed to a smooth outline. A note not created yet
+  stands on the ground of a note that links to it; a note without links has no
+  ground. A weak pull keeps the notes of a group together, weaker than links.
+  Over 1,000 notes the areas appear once the notes stand and are painted once.
+- Pointing: links light up after 110 ms on a note (80 ms from another one) and
+  are let go 220 ms after the pointer left. Every note, link and name has an
+  eased value of its own (`graph-motion.ts`), so no frame changes the whole
+  picture. The fades stay with reduced motion: a jump there would be a flash.
 - Names: Auto shows those that fit without covering one another, the best
-  linked first; also All, and On hover.
+  linked first; also All, and On hover. From far the areas show group names.
 - Customize: one panel beside the graph (below it on a phone), so a change is
   seen while it is made. Look (color, names, note size, link width, arrows),
   Show (similar notes, notes not created yet, notes without links,
@@ -49,7 +59,7 @@ list is removed; the node buttons remain the accessible equivalent.
   equal arms, next to the notes it links to. There is nothing to push or pull,
   so those sliders are hidden. The same graph always gives the same snowflake.
 - Similar notes come from the search model once it has read every note, else
-  from the words notes share.
+  from the words notes share. They are lit for the note in focus, or always.
 - Colours and shape come from tokens; both themes. With reduced motion only the
   finished layout is shown. At rest or behind another tab the graph does no work.
 - 2,000 nodes render in one canvas.
