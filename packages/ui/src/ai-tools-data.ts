@@ -5,7 +5,7 @@ import { allFiles, changedLines, noteNamed, oneFile, type AreaContext, type Area
 import { checkDiagrams } from "./ai-diagram-check.ts";
 import { fileColumn } from "./base-model.ts";
 import { composeBase } from "./base-write.ts";
-import { planCsv, readRows } from "./cell-write.ts";
+import { planCsv, readRows, type FileChange } from "./cell-write.ts";
 import { csvFences } from "./csv-fence.ts";
 import { FORMULA_ERRORS } from "./formula-functions.ts";
 import { columnName } from "./grid.ts";
@@ -159,6 +159,9 @@ async function editTable(host: NoteHost, args: Record<string, unknown>): Promise
   needs(changes.length, "Nothing to change.");
   changes.forEach(checkChange);
   let source = note.source, kind = tables[index].kind;
+  // Formulas in the CSV files beside a CSV file follow its cells, in the same change.
+  const beside = /\.csv$/i.test(path) ? await csvBeside(host, path) : undefined;
+  const others = new Map<string, FileChange>();
   for (const change of changes) {
     const now = { ...note, source };
     const table = (await tablesIn(host, path, source))[index];
@@ -181,16 +184,14 @@ async function editTable(host: NoteHost, args: Record<string, unknown>): Promise
     }
     const csv: CsvBlockEdit | null = edit.op === "sort" ? { op: "sort", column: edit.column, descending: edit.direction === "descending", keep_last: edit.keep_last }
       : edit.op === "insert_column" ? { op: "insert_column", column: edit.column, header: edit.header ?? "", values: edit.values ?? [] } : null;
-    if (csv) {
-      const patch = await core(host.planCsvBlockEdit(source, table.blockIndex, csv, table.blockIndex === undefined ? await csvBeside(host, path) : undefined));
-      if (patch) source = applyPatch(source, 0, patch);
-      continue;
-    }
     const place = { note: now, blockIndex: table.blockIndex };
-    source = await core(planCsv(host, place, edit.op === "set_cell" ? { cells: [{ at: { row: edit.row, column: edit.column }, value: edit.value }] } : { edit }));
+    const plan = await core(planCsv(host, place, csv ? { core: csv }
+      : edit.op === "set_cell" ? { cells: [{ at: { row: edit.row, column: edit.column }, value: edit.value }] } : { edit }, beside));
+    source = plan.source;
+    for (const file of plan.files) others.set(file.path, { ...file, before: others.get(file.path)?.before ?? file.before });
   }
   needs(source !== note.source, "Nothing would change.");
-  const change = rewriteChange(host, [{ path, revision: note.revision, before: note.source, after: source }], `Edit the table in ${path}`,
+  const change = rewriteChange(host, [{ path, revision: note.revision, before: note.source, after: source }, ...others.values()], `Edit the table in ${path}`,
     { path, ...changedLines(note.source, source) });
   const table = (await tablesIn(host, path, source))[index];
   // The values go back with the answer, so there is nothing left to recalculate or to read again.

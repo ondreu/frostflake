@@ -5,8 +5,9 @@
 import { csvFences } from "./csv-fence.ts";
 import { displayedOrder } from "./grid-parity.ts";
 import { shiftFormula } from "./grid-formula.ts";
-import { csvBeside, shownForSort } from "./sheet-book.ts";
-import type { CsvBlockEdit, NoteHost, Snapshot, TableEdit } from "./host.ts";
+import { t } from "./i18n.ts";
+import { csvBeside, shownForSort, type FilesBeside } from "./sheet-book.ts";
+import type { CsvBlockEdit, DraggedCells, NoteHost, Snapshot, TableEdit } from "./host.ts";
 import { applyPatch, wholeNotePatches } from "./units.ts";
 
 export type Position = { row: number; column: number };
@@ -100,24 +101,72 @@ export async function writeCell(host: CellHost, start: CellPlace, at: Position, 
   throw new CellConflict(place);
 }
 
-/** Cells to write, or a change to rows and columns. */
-export type CsvChange = { cells: { at: Position; value: string }[] } | { edit: TableEdit };
+/** Cells to write (`moved`: they were dragged from there), or a change to rows and columns. */
+export type CsvChange = { cells: { at: Position; value: string }[]; moved?: DraggedCells } | { edit: TableEdit } | { core: CsvBlockEdit };
 
-/** The text of `place` after `change`, planned by the core; the same text when nothing changes. */
-export async function planCsv(host: CellHost, { note, blockIndex }: CellPlace, change: CsvChange): Promise<string> {
-  let source = note.source;
-  // Formulas of other files do not follow cells that move in this one.
-  const beside = blockIndex === undefined && "edit" in change && change.edit.op !== "fill_down" ? await csvBeside(host, note.path) : undefined;
-  const run = async (edit: CsvBlockEdit) => {
-    const patch = await host.planCsvBlockEdit(source, blockIndex, edit, beside);
-    if (patch) source = applyPatch(source, 0, patch);
-  };
-  const read = () => readRows(host, { note: { ...note, source }, blockIndex });
+/** A file to write as a whole, while it is at `revision`. */
+export type FileChange = { path: string; revision: string; before: string; after: string };
+
+/** The text of a table after a change, and the CSV files beside it whose formulas follow the cells that moved. */
+export type CsvPlan = { source: string; files: FileChange[];
+  /** What moved, step by step; an Undo moves it back. */
+  moves: CsvBlockEdit[] };
+
+/** Runs edits on a text one after another, and gathers what the files beside it need. */
+function runner(host: CellHost, start: string, blockIndex: number | undefined, beside: FilesBeside | undefined) {
+  const plan: CsvPlan = { source: start, files: [], moves: [] };
+  return { plan, async run(edit: CsvBlockEdit) {
+    const patch = await host.planCsvBlockEdit(plan.source, blockIndex, edit, beside);
+    if (!patch) return;
+    plan.source = applyPatch(plan.source, 0, patch);
+    if (beside && (edit.op !== "set_cells" || edit.moved)) plan.moves.push(edit);
+    for (const { name, ...change } of patch.files ?? []) {
+      const file = beside!.files.find((one) => one.name === name)!;
+      let entry = plan.files.find((one) => one.path === file.path);
+      if (!entry) plan.files.push(entry = { path: file.path, revision: file.revision, before: file.source!, after: file.source! });
+      entry.after = applyPatch(entry.after, 0, change);
+      file.source = entry.after;
+    }
+  } };
+}
+
+/** The edit that puts back what `edit` moved. */
+function inverse(edit: CsvBlockEdit): CsvBlockEdit {
+  switch (edit.op) {
+    case "insert_row": return { op: "delete_row", row: edit.row };
+    case "delete_row": return { op: "insert_row", row: edit.row, values: [""] };
+    case "insert_column": return { op: "delete_column", column: edit.column };
+    case "delete_column": return { op: "insert_column", column: edit.column };
+    case "move_row":
+    case "move_column": return { ...edit, from: edit.to, to: edit.from };
+    case "sort_rows": {
+      const order: number[] = [];
+      edit.order.forEach((old, now) => { order[old] = now; });
+      return { op: "sort_rows", order };
+    }
+    case "set_cells": {
+      const { moved } = edit;
+      return { op: "set_cells", cells: [], moved: moved && { top: moved.top + moved.rows, bottom: moved.bottom + moved.rows,
+        left: moved.left + moved.columns, right: moved.right + moved.columns, rows: -moved.rows, columns: -moved.columns } };
+    }
+  }
+  return edit;
+}
+
+/** `place` after `change`, planned by the core; the same text when nothing changes. `known`: the files beside it as earlier changes left them. */
+export async function planCsv(host: CellHost, { note, blockIndex }: CellPlace, change: CsvChange, known?: FilesBeside): Promise<CsvPlan> {
+  const moves = "cells" in change ? change.moved !== undefined : !("edit" in change) || change.edit.op !== "fill_down";
+  const { plan, run } = runner(host, note.source, blockIndex, blockIndex === undefined && moves ? known ?? await csvBeside(host, note.path) : undefined);
+  if ("core" in change) {
+    await run(change.core);
+    return plan;
+  }
+  const read = () => readRows(host, { note: { ...note, source: plan.source }, blockIndex });
   const set = (cells: { at: Position; value: string }[]) =>
     run({ op: "set_cells", cells: cells.map(({ at, value }) => ({ ...at, value })) });
   if ("cells" in change) {
-    await set(change.cells);
-    return source;
+    await run({ op: "set_cells", cells: change.cells.map(({ at, value }) => ({ ...at, value })), moved: change.moved });
+    return plan;
   }
   const { edit } = change;
   const rows = await read();
@@ -151,26 +200,54 @@ export async function planCsv(host: CellHost, { note, blockIndex }: CellPlace, c
       break;
     }
     case "sort":
-      await run({ op: "sort_rows", order: displayedOrder(await shownForSort(host, { path: note.path, source, blockIndex }, rows, edit.column),
+      await run({ op: "sort_rows", order: displayedOrder(await shownForSort(host, { path: note.path, source: note.source, blockIndex }, rows, edit.column),
         { sort: { column: edit.column, direction: edit.direction ?? "ascending" }, filter: null }) });
       break;
   }
-  return source;
+  return plan;
+}
+
+/**
+ * Writes the table and the files whose formulas follow it: all are checked before any is written, and when one cannot be,
+ * those written before get their text back.
+ */
+async function writeAll(host: CellHost, note: Snapshot, after: string, files: FileChange[]): Promise<{ note: Snapshot; files: FileChange[] }> {
+  const all = [{ path: note.path, revision: note.revision, before: note.source, after }, ...files].filter((file) => file.before !== file.after);
+  if (all.length > 1) for (const file of all) {
+    const { revision } = await host.readNote(file.path);
+    if (revision !== file.revision) throw { kind: "conflict", current_revision: revision };
+  }
+  const written: (FileChange & { now: Snapshot })[] = [];
+  try {
+    for (const file of all) {
+      const now = await host.editNote({ path: file.path, revision: file.revision, patches: wholeNotePatches(file.before, file.after) });
+      written.push({ ...file, now });
+    }
+  } catch (error) {
+    const left: string[] = [];
+    for (const { path, before, now } of written.reverse()) {
+      await host.editNote({ path, revision: now.revision, patches: wholeNotePatches(now.source, before) }).catch(() => left.push(path));
+    }
+    if (!left.length) throw error;
+    throw { kind: "failed", code: "partly_written", message: t("csv.partlyWritten",
+      "Not every file could be changed, and {files} could not be put back. Restore the last version of it from its history.", { files: left.join(", ") }) };
+  }
+  return { note: written.find(({ path }) => path === note.path)?.now ?? note, files };
 }
 
 /**
  * Saves `change` to the table as it stands in `start`. When the file changed meanwhile it is planned again on the
  * new version, but only while every cell it touches is surely the same; otherwise throws `CellConflict`, writing nothing.
  */
-export async function saveCsv(host: CellHost, start: CellPlace, change: CsvChange): Promise<CellPlace & { previous: string }> {
+export async function saveCsv(host: CellHost, start: CellPlace, change: CsvChange): Promise<CellPlace & { previous: string } & Omit<CsvPlan, "source">> {
   const seen = await readRows(host, start);
   let place = start;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const { note, blockIndex } = place;
-    const patches = wholeNotePatches(note.source, await planCsv(host, place, change));
-    if (!patches.length) return { ...place, previous: note.source };
+    const plan = await planCsv(host, place, change);
+    if (plan.source === note.source && !plan.files.length) return { ...place, previous: note.source, files: [], moves: [] };
     try {
-      return { note: await host.editNote({ path: note.path, revision: note.revision, patches }), blockIndex, previous: note.source };
+      return { ...await writeAll(host, note, plan.source, plan.files), blockIndex, previous: note.source, moves: plan.moves };
     } catch (error) {
       if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
     }
@@ -210,30 +287,7 @@ export type CellMark = { steps: { before: CellPlace; after: CellPlace }[]; from:
 
 /** One cell with the rows it was written into, or, for more than one cell, the whole text. */
 type Done = { at: Position; before: string; after: string; rows: Rows; text: { before: string; after: string } }
-  | { before: string; after: string; moved?: { undo: CsvBlockEdit; redo: CsvBlockEdit } };
-
-/** What an Undo of `edit` in a CSV file moves, and a Redo; formulas of other files may read those cells by then. */
-function moves(edit: TableEdit, rows: Rows): { undo: CsvBlockEdit; redo: CsvBlockEdit } | undefined {
-  const row = (at: number): [CsvBlockEdit, CsvBlockEdit] => [{ op: "insert_row", row: at, values: [""] }, { op: "delete_row", row: at }];
-  const column = (at: number): [CsvBlockEdit, CsvBlockEdit] => [{ op: "insert_column", column: at }, { op: "delete_column", column: at }];
-  const pair = ([redo, undo]: [CsvBlockEdit, CsvBlockEdit]) => ({ undo, redo });
-  switch (edit.op) {
-    case "insert_row": return pair(row(edit.row));
-    case "duplicate_row": return pair(row(edit.row + 1));
-    case "insert_column": return pair(column(edit.column));
-    case "duplicate_column": return pair(column(edit.column + 1));
-    case "delete_row": { const [undo, redo] = row(edit.row); return { undo, redo }; }
-    case "delete_column": { const [undo, redo] = column(edit.column); return { undo, redo }; }
-    case "move_row":
-    case "move_column": return { undo: { ...edit, from: edit.to, to: edit.from }, redo: edit };
-    case "sort": {
-      // Every row may stand elsewhere.
-      const all: CsvBlockEdit = { op: "sort_rows", order: rows.map((_, index) => index && rows.length - index) };
-      return { undo: all, redo: all };
-    }
-  }
-  return undefined;
-}
+  | { before: string; after: string; files?: FileChange[]; moves?: CsvBlockEdit[] };
 
 /** What a table in a note shows and saves: one write after another, each checked against the file. */
 export class CellWriter {
@@ -241,8 +295,8 @@ export class CellWriter {
   private place: CellPlace;
   private view: {
     show: (change: (rows: Rows) => Rows) => void;
-    /** The file holds `place`; `written` is false when a write failed and the latest version is only followed. */
-    saved: (place: CellPlace, written: boolean) => void;
+    /** The file holds `place`; `written` is false when a write failed and the latest version is only followed. `followed`: files whose formulas changed with it. */
+    saved: (place: CellPlace, written: boolean, followed?: string[]) => void;
     unsaved: (all: Unsaved[]) => void;
   };
   private queue: Promise<void> = Promise.resolve();
@@ -315,9 +369,9 @@ export class CellWriter {
   }
 
   /** Writes several cells as one change, and says whether it was saved; `rows` is what the table held when they were chosen. */
-  async cells(all: { at: Position; value: string }[], rows: Rows, mark = this.mark()): Promise<boolean> {
+  async cells(all: { at: Position; value: string }[], rows: Rows, mark = this.mark(), moved?: DraggedCells): Promise<boolean> {
     if (!all.length) return false;
-    if (all.length === 1) {
+    if (all.length === 1 && !moved) {
       await this.write(all[0].at, cellOf(rows, all[0].at), all[0].value, mark);
       return !this.problems.has(key(all[0].at));
     }
@@ -334,15 +388,15 @@ export class CellWriter {
         const from = this.place;
         const held = await readRows(this.host, from);
         if (!all.every(({ at }) => cellOf(held, at) === (this.held.get(key(at)) ?? cellOf(rows, at)))) throw new CellConflict(from);
-        const { previous, ...place } = await saveCsv(this.host, from, { cells: all });
+        const { previous, files, moves, ...place } = await saveCsv(this.host, from, { cells: all, moved });
         if (previous !== from.note.source) this.steps.push({ before: from, after: { ...place, note: { ...place.note, source: previous } } });
         this.waiting = this.waiting.filter((wait) => !waits.includes(wait));
         all.forEach(({ at }) => { this.held.delete(key(at)); this.problems.delete(key(at)); });
-        this.record({ before: previous, after: place.note.source });
+        this.record({ before: previous, after: place.note.source, files, moves });
         this.place = place;
         this.known.add(place.note.revision);
         this.view.unsaved([...this.problems.values()]);
-        this.view.saved(place, true);
+        this.view.saved(place, true, files.map(({ path }) => path));
         done = true;
       } catch (error) {
         this.waiting = this.waiting.filter((wait) => !waits.includes(wait));
@@ -364,9 +418,9 @@ export class CellWriter {
       try {
         // What was typed just before is in the file by now, so the rows are those shown.
         if (JSON.stringify(await readRows(this.host, this.place)) !== JSON.stringify(rows)) throw new CellConflict(this.place);
-        const { previous, ...place } = await saveCsv(this.host, this.place, { edit });
-        this.record({ before: previous, after: place.note.source, moved: place.blockIndex === undefined ? moves(edit, rows) : undefined });
-        await this.took(place);
+        const { previous, files, moves, ...place } = await saveCsv(this.host, this.place, { edit });
+        this.record({ before: previous, after: place.note.source, files, moves });
+        await this.took(place, files);
       } catch (error) {
         await this.failed({ at, value: "", error, undo: false, structure: true });
       }
@@ -374,10 +428,10 @@ export class CellWriter {
   }
 
   /** The file now holds `place`, whose rows may stand elsewhere: a cell opened before is looked for across it. */
-  private async took(place: CellPlace) {
+  private async took(place: CellPlace, files: FileChange[] = []) {
     this.follow(place);
     this.known.add(place.note.revision);
-    this.view.saved(place, true);
+    this.view.saved(place, true, files.map(({ path }) => path));
     const rows = await readRows(this.host, place);
     this.view.show(() => this.over(rows));
   }
@@ -399,9 +453,9 @@ export class CellWriter {
         try {
           const { note, blockIndex } = this.place;
           if (note.source !== held) throw new CellConflict(this.place);
-          if ("moved" in last && last.moved) await this.host.planCsvBlockEdit(held, undefined, undo ? last.moved.undo : last.moved.redo, await csvBeside(this.host, note.path));
-          await this.took({ blockIndex, note: await this.host.editNote({ path: note.path, revision: note.revision,
-            patches: wholeNotePatches(held, undo ? text.before : text.after) }) });
+          const files = "at" in last || !last.moves?.length ? [] : await this.others(last.moves, last.files ?? [], held, undo);
+          const { note: now } = await writeAll(this.host, note, undo ? text.before : text.after, files);
+          await this.took({ blockIndex, note: now }, files);
           to.push(last);
           return;
         } catch (error) {
@@ -426,6 +480,23 @@ export class CellWriter {
         await this.failed({ at: last.at, value: next, error, undo: true });
       }
     });
+  }
+
+  /** The files beside this one after an Undo or a Redo: those written then get that text back, others that read it by now follow. */
+  private async others(moves: CsvBlockEdit[], known: FileChange[], held: string, undo: boolean): Promise<FileChange[]> {
+    const beside = await csvBeside(this.host, this.place.note.path);
+    const back = known.map(({ path, before, after }): FileChange => {
+      const [now, next] = undo ? [after, before] : [before, after];
+      const file = beside.files.find((one) => one.path === path);
+      if (file?.source !== now) {
+        throw { kind: "failed", code: "changed", message: t("csv.othersChanged",
+          "The formulas in {file} changed with it, and that file was edited since.", { file: path.slice(path.lastIndexOf("/") + 1) }) };
+      }
+      return { path, revision: file.revision, before: now, after: next };
+    });
+    const { plan, run } = runner(this.host, held, undefined, { ...beside, files: beside.files.filter(({ path }) => !known.some((one) => one.path === path)) });
+    for (const move of undo ? [...moves].reverse().map(inverse) : moves) await run(move);
+    return [...back, ...plan.files];
   }
 
   dismiss() {

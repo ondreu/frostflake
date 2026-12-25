@@ -3,6 +3,7 @@
 // block, writes the one under the pointer, and says which function takes
 // what. Rows and columns that move are the core's (pkm-formula's rewrite).
 // No React here, so `node --test` runs it.
+import type { DraggedCells } from "./host.ts";
 import { FORMULA_FUNCTIONS } from "./formula-functions.ts";
 import { columnName, type GridSuggestion } from "./grid.ts";
 import { inRange, normalizeRange, type GridRange, type Position } from "./grid-parity.ts";
@@ -145,7 +146,7 @@ export function followMove(value: string, source: GridRange, rows: number, colum
 export type CellChange = { at: Position; value: string };
 
 /** What dragging `source` to have its first cell at `target` writes; null when it does not move or leaves the sheet. */
-export function moveCells(rows: string[][], source: GridRange, target: Position, csv: boolean): { cells: CellChange[]; replaced: number } | null {
+export function moveCells(rows: string[][], source: GridRange, target: Position, csv: boolean): { cells: CellChange[]; replaced: number; moved: DraggedCells } | null {
   const down = target.row - source.top;
   const right = target.column - source.left;
   if ((!down && !right) || target.row < 0 || target.column < 0) return null;
@@ -170,7 +171,7 @@ export function moveCells(rows: string[][], source: GridRange, target: Position,
       if (next !== value) cells.push({ at: { row, column }, value: next });
     }));
   }
-  return { cells: cells.filter(({ at, value }) => value !== old(at.row, at.column)), replaced };
+  return { cells: cells.filter(({ at, value }) => value !== old(at.row, at.column)), replaced, moved: { ...source, rows: down, columns: right } };
 }
 
 // ---------- Writing a reference with the pointer ----------

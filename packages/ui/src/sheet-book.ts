@@ -106,25 +106,27 @@ export async function shownForSort(host: Pick<NoteHost, "blocks" | "csvBlock" | 
   return rows.map((row, r) => row.map((raw, c) => computed.values[r]?.[c] ?? raw));
 }
 
-/** The text of a file, null when it cannot be read, undefined when it is no text and so holds no formula. */
-async function textOf(host: Pick<NoteHost, "readNote" | "readAttachment">, path: string): Promise<string | null | undefined> {
-  try {
-    return (await host.readNote(path)).source;
-  } catch {
-    const bytes = await host.readAttachment?.(path).then((file) => file.bytes, () => null);
-    if (!bytes) return null;
-    try {
-      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch {
-      return undefined;
-    }
-  }
-}
+/** The CSV files in the folder of a CSV file, whose formulas may read its cells, with where they are. */
+export type FilesBeside = Omit<CsvBeside, "files"> & { files: { name: string; path: string; revision: string; source: string | null }[] };
 
-/** The CSV files in the folder of a CSV file, whose formulas may read its cells. */
-export async function csvBeside(host: Pick<NoteHost, "listPaths" | "readNote" | "readAttachment">, path: string): Promise<CsvBeside> {
+/** One that is no text holds no formulas and is left out; one that cannot be read has no `source`. */
+export async function csvBeside(host: Pick<NoteHost, "listPaths" | "readNote" | "readAttachment">, path: string): Promise<FilesBeside> {
   const folder = path.slice(0, path.lastIndexOf("/") + 1);
   const inFolder = (other: string) => other !== path && other.startsWith(folder) && !other.slice(folder.length).includes("/") && /\.csv$/i.test(other);
-  const files = await Promise.all((await host.listPaths()).filter(inFolder).map(async (other) => ({ name: other.slice(folder.length), source: await textOf(host, other) })));
-  return { name: path.slice(folder.length), files: files.flatMap(({ name, source }) => source === undefined ? [] : [{ name, source }]) };
+  const files = await Promise.all((await host.listPaths()).filter(inFolder).map(async (other) => {
+    const name = other.slice(folder.length);
+    try {
+      const { source, revision } = await host.readNote(other);
+      return [{ name, path: other, revision, source }];
+    } catch {
+      const bytes = await host.readAttachment?.(other).then((file) => file.bytes, () => null);
+      try {
+        if (bytes) new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        return [];
+      }
+      return [{ name, path: other, revision: "", source: null }];
+    }
+  }));
+  return { name: path.slice(folder.length), files: files.flat() };
 }

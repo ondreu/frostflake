@@ -111,6 +111,7 @@ test("a file with a password or no workbook at all is refused in plain words", a
 
 const { checkXlsx } = await import("../../../../packages/ui/src/xlsx-guard.ts");
 const { CellWriter, planCsv } = await import("../../../../packages/ui/src/cell-write.ts");
+const { moveCells } = await import("../../../../packages/ui/src/grid-formula.ts");
 const { csvBytes } = await import("../../../../packages/ui/src/sheet-losses.ts");
 
 test("an import names a text with =, a time that is rounded, and another font", async () => {
@@ -159,34 +160,89 @@ test("a sort goes by the values that other tables give, and is refused without t
     "Lost/Year.csv": "What,Value\nTea,=Costs!B2\nCup,5\n",
   });
   const sort = { edit: { op: "sort", column: 1, descending: false } } as Parameters<typeof planCsv>[2];
-  assert.match(await planCsv(host, { note: await host.readNote("Shop.md"), blockIndex: 1 }, sort), /Milk,=Costs!B3\nCup,5\nTea,=Costs!B2\n/);
-  assert.match(await planCsv(host, { note: await host.readNote("Year.csv") }, sort), /Milk,=Costs!B3\nCup,5\nTea,=Costs!B2\n/);
+  assert.match((await planCsv(host, { note: await host.readNote("Shop.md"), blockIndex: 1 }, sort)).source, /Milk,=Costs!B3\nCup,5\nTea,=Costs!B2\n/);
+  assert.match((await planCsv(host, { note: await host.readNote("Year.csv") }, sort)).source, /Milk,=Costs!B3\nCup,5\nTea,=Costs!B2\n/);
   for (const place of [{ note: await host.readNote("Gone.md"), blockIndex: 1 }, { note: await host.readNote("Lost/Year.csv") }]) {
     await assert.rejects(planCsv(host, place, sort), { code: "sheet_unreadable" });
   }
   await assert.rejects(host.csvBlockToTable((await host.readNote("Gone.md")).source, 1));
 });
 
-test("a CSV file moves no cells that a formula of another file reads, not by Undo either", async () => {
-  const text = "Item,Price\nTea,9\nMilk,1\n";
-  const { host, store } = await realVault({ "a/Costs.csv": text, "a/Year.csv": "What\n=SUM(Costs!B2:B3)\n", "b/Costs.csv": text, "b/deep/Year.csv": "What\n=Costs!B2\n" });
-  const insert = { edit: { op: "insert_row", row: 1, values: ["Cup", "2"] } } as Parameters<typeof planCsv>[2];
-  await assert.rejects(planCsv(host, { note: await host.readNote("a/Costs.csv") }, insert), (error: { code?: string; message?: string }) => /Year\.csv/.test(error.message ?? ""));
-  assert.equal((await host.readNote("a/Costs.csv")).source, text);
-  assert.match(await planCsv(host, { note: await host.readNote("b/Costs.csv") }, insert), /^Item,Price\nCup,2\nTea/);
+const COSTS = "Item,Price\nTea,9\nMilk,1\n";
+const costRows = (text: string) => text.trimEnd().split("\n").map((line) => line.split(","));
 
-  let note = await host.readNote("b/Costs.csv");
-  const said: unknown[] = [];
-  const writer = new CellWriter(host, { note }, { show: () => undefined, saved: (place) => { note = place.note; }, unsaved: (all) => { said.push(all); } });
-  const rows = [["Item", "Price"], ["Tea", "9"], ["Milk", "1"]];
-  await writer.structure({ op: "delete_row", row: 1 }, rows);
-  const after = (await host.readNote("b/Costs.csv")).source;
-  assert.equal(after, "Item,Price\nMilk,1\n");
-  await store.writeIf("b/Sum.csv", new TextEncoder().encode("What\n=Costs!B2\n"), null);
+async function costs(files: Record<string, string>) {
+  const vault = await realVault({ "a/Costs.csv": COSTS, "b/Year.csv": "What\n=Costs!B2\n", ...files });
+  const seen = { unsaved: [] as unknown[], followed: [] as string[][] };
+  let note = await vault.host.readNote("a/Costs.csv");
+  const writer = new CellWriter(vault.host, { note }, { show: () => undefined, unsaved: (all) => { seen.unsaved = all; },
+    saved: (place, _written, followed = []) => { note = place.note; seen.followed.push(followed); } });
+  return { ...vault, writer, seen, rows: () => costRows(note.source) };
+}
+
+test("formulas in the files beside a CSV file follow its cells, and Undo and Redo take every file along", async () => {
+  const YEAR = "What,All\n=Costs!$B$2,=SUM(Costs!B2:B3)\n";
+  const drag = (rows: string[][]) => moveCells(rows, { top: 1, left: 1, bottom: 1, right: 1 }, { row: 4, column: 3 }, true)!;
+  for (const [name, change, year] of [
+    ["insert", { op: "insert_row", row: 1 }, "What,All\n=Costs!$B$3,=SUM(Costs!B3:B4)\n"],
+    ["delete", { op: "delete_row", row: 1 }, "What,All\n=Costs!#REF!,=SUM(Costs!B2:B2)\n"],
+    ["column", { op: "insert_column", column: 0 }, "What,All\n=Costs!$C$2,=SUM(Costs!C2:C3)\n"],
+    ["duplicate", { op: "duplicate_column", column: 0 }, "What,All\n=Costs!$C$2,=SUM(Costs!C2:C3)\n"],
+    ["sort", { op: "sort", column: 1, direction: "ascending" }, "What,All\n=Costs!$B$3,=SUM(Costs!B2:B3)\n"],
+    ["drag", null, "What,All\n=Costs!$D$5,=SUM(Costs!B2:B3)\n"],
+  ] as const) {
+    const { writer, seen, text, rows } = await costs({ "a/Year.csv": YEAR });
+    if (change) await writer.structure(change as Parameters<typeof writer.structure>[0], rows());
+    else { const { cells, moved } = drag(rows()); await writer.cells(cells, rows(), undefined, moved); }
+    assert.deepEqual(seen.unsaved, [], name);
+    assert.equal(await text("a/Year.csv"), year, name);
+    assert.deepEqual(seen.followed.at(-1), ["a/Year.csv"], name);
+    const after = await text("a/Costs.csv");
+    assert.notEqual(after, COSTS);
+    await writer.undo();
+    assert.deepEqual([await text("a/Costs.csv"), await text("a/Year.csv")], [COSTS, YEAR], `${name}, taken back`);
+    await writer.redo();
+    assert.deepEqual([await text("a/Costs.csv"), await text("a/Year.csv")], [after, year], `${name}, made again`);
+    assert.equal(await text("b/Year.csv"), "What\n=Costs!B2\n", "another folder has its own Costs");
+  }
+});
+
+test("an Undo leaves no formula behind that was written since, and none that was changed", async () => {
+  const { writer, seen, store, text, rows } = await costs({ "a/Year.csv": "What\n=Costs!B3\n" });
+  const encode = (value: string) => new TextEncoder().encode(value);
+  await writer.structure({ op: "insert_row", row: 1 }, rows());
+  // Written after the row was added: it reads Tea, and still does when the row goes.
+  await store.writeIf("a/New.csv", encode("What\n=Costs!B3\n"), null);
   await writer.undo();
-  assert.equal((await host.readNote("b/Costs.csv")).source, after, "the new formula would read Tea");
-  assert.equal(note.source, after);
-  assert.match(JSON.stringify(said.at(-1)), /Sum\.csv/, "it says why");
+  assert.deepEqual([await text("a/Costs.csv"), await text("a/Year.csv"), await text("a/New.csv")], [COSTS, "What\n=Costs!B3\n", "What\n=Costs!B2\n"]);
+  await writer.redo();
+  assert.equal(await text("a/New.csv"), "What\n=Costs!B3\n");
+  const [costsNow, { revision }] = [await text("a/Costs.csv"), await store.read("a/Year.csv")];
+  await store.writeIf("a/Year.csv", encode("What\n=Costs!B4*2\n"), revision);
+  await writer.undo();
+  assert.deepEqual([await text("a/Costs.csv"), await text("a/Year.csv")], [costsNow, "What\n=Costs!B4*2\n"], "nothing is taken back");
+  assert.match(JSON.stringify(seen.unsaved), /Year\.csv/, "it says why");
+});
+
+test("when one file cannot be written, none stays changed", async () => {
+  const YEAR = "What\n=Costs!B2\n";
+  const { host, writer, seen, text, rows } = await costs({ "a/Year.csv": YEAR, "a/Zum.csv": YEAR });
+  const edit = host.editNote.bind(host);
+  host.editNote = async (request) => {
+    if (request.path === "a/Zum.csv") throw { kind: "failed", code: "storage_failed", message: "The disk is full." };
+    return edit(request);
+  };
+  await writer.structure({ op: "delete_row", row: 1 }, rows());
+  assert.deepEqual([await text("a/Costs.csv"), await text("a/Year.csv"), await text("a/Zum.csv")], [COSTS, YEAR, YEAR]);
+  assert.match(JSON.stringify(seen.unsaved), /disk is full/);
+});
+
+test("a dragged cell takes the formulas of the note's other tables along", async () => {
+  const { host } = await realVault({ "Shop.md": SORTED });
+  const rows = [["Item", "Price"], ["Tea", "9"], ["Milk", "1"]];
+  const { cells, moved } = moveCells(rows, { top: 1, left: 1, bottom: 2, right: 1 }, { row: 1, column: 3 }, true)!;
+  const { source } = await planCsv(host, { note: await host.readNote("Shop.md"), blockIndex: 0 }, { cells, moved });
+  assert.match(source, /Tea,=Costs!D2\nMilk,=Costs!D3\nCup,5/);
 });
 
 test("a CSV file made from a workbook has the mark that Excel needs", () => {

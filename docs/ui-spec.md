@@ -160,8 +160,9 @@ event itself (the canvas, tasks).
   before anything is written: Cancel or go on. An exported CSV holds the values
   or the formulas' text, as chosen. The page of an XLSX file has **Import as a
   table**, which makes a CSV file or a note and leaves the file as it is. F4 in
-  a formula holds a reference with `$`. A change to a CSV file that would make a
-  formula in another file read the wrong cell is refused and names that file.
+  a formula holds a reference with `$`. When cells of a CSV file move, the
+  formulas in the folder's other CSV files follow, "Saved." names those files, and
+  one Undo takes all of it back.
   `docs/table-formulas.md`.
 - **Images, files and embeds in a note** (user, December 21) show only their
   content at rest, with one bar and one menu for all of them:

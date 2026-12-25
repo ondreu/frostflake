@@ -4,7 +4,7 @@ import { CsvCell, useCellMarkdown, useCellParts } from "./cell-markdown";
 import { unsavedText, useCsvSheet } from "./csv-sheet";
 import { EditMark } from "./edit-mark";
 import { GridMenuItem, type GridPosition } from "./grid-controls";
-import { type NoteHost, type Snapshot } from "./host";
+import type { DraggedCells, NoteHost, Snapshot } from "./host";
 import { t } from "./i18n";
 import { MarkdownGrid } from "./markdown-grid";
 import type { PartsContext } from "./preview-parts";
@@ -25,9 +25,10 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
 }) {
   const [editing, setEditing] = useState(false);
   const [suggestions, setSuggestions] = useState({ paths: [] as string[], tags: [] as string[] });
-  const saved = (next: Snapshot, index: number | undefined, written: boolean) => {
+  const saved = (next: Snapshot, index: number | undefined, written: boolean, followed: string[] = []) => {
     onNote(next, index);
-    if (written) onStatus?.(t("editor.saved", "Saved."));
+    if (written) onStatus?.(followed.length ? t("csv.savedFollowed", "Saved. Formulas in {files} follow.", { files: followed.map((path) => path.slice(path.lastIndexOf("/") + 1)).join(", ") })
+      : t("editor.saved", "Saved."));
   };
   const { rows, computed, problem, unsaved, writer } = useCsvSheet({ host, note, blockIndex, onNote: saved, open: editing });
   const inline = useCellMarkdown(host, rows);
@@ -59,7 +60,7 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
     const book = blockIndex === undefined ? await fileBook(host, note.path, rows!) : await blockBook(host, note.source, blockIndex);
     await files.exportXlsx(`${name}.xlsx`, book);
   }
-  const write = (cells: { at: GridPosition; value: string }[]) => writer.cells(cells, rows, mark.current ?? undefined).then(() => undefined);
+  const write = (cells: { at: GridPosition; value: string }[], moved?: DraggedCells) => writer.cells(cells, rows, mark.current ?? undefined, moved).then(() => undefined);
   return <div className="csv-grid" data-csv-block={blockIndex}>
     {problem && <p className="notice" role="alert">{problem}</p>}
     {unsaved.length > 0 && <div className="notice csv-unsaved" role="alert">

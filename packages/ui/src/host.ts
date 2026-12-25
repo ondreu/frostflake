@@ -602,6 +602,10 @@ export type SheetExchangeAnswer = { sheets: (FileSheet & { rows: string[][] })[]
 export type WorkbookFormulaSheet = { name: string; rows: string[][]; formulas: boolean };
 export type WorkbookFormulas = { values: (string | null)[][][] };
 export type SheetFormulas = { values: (string | null)[][] } | { error: string };
+/** Cells dragged `rows` down and `columns` to the right; the first row and column are 0. */
+export type DraggedCells = { top: number; left: number; bottom: number; right: number; rows: number; columns: number };
+/** The patch of an edit in a CSV file, and what the files beside it need so that their formulas follow the cells that moved. */
+export type CsvEditPatch = Patch & { files?: (Patch & { name: string })[] };
 /** The CSV files in the folder of the CSV file `name`; `source` is null for one that could not be read. */
 export type CsvBeside = { name: string; files: { name: string; source: string | null }[] };
 /** One edit of a CSV/TSV block in a note, or of a CSV file. References in formulas follow the cells it moves. */
@@ -609,7 +613,8 @@ export type CsvBlockEdit =
   | { op: "set_cell"; row: number; column: number; value: string }
   | { op: "insert_row"; row: number; values: string[] }
   | { op: "delete_row"; row: number }
-  | { op: "set_cells"; cells: { row: number; column: number; value: string }[] }
+  /** `moved`: the cells were dragged from there; formulas of other tables that read them follow. */
+  | { op: "set_cells"; cells: { row: number; column: number; value: string }[]; moved?: DraggedCells }
   | { op: "insert_column"; column: number; header?: string; values?: string[] }
   | { op: "delete_column"; column: number }
   | { op: "move_row"; from: number; to: number }
@@ -1464,9 +1469,9 @@ export interface NoteHost {
   csvBlock(source: string, index: number): Promise<CsvBlockData>;
   /**
    * One byte patch for an edit inside that block; without an index the source is a CSV file itself. With the files `beside` it,
-   * an edit that moves cells which their formulas read is refused, and a sort by a formula that reads them has their values.
+   * the answer has what these need for their formulas to follow the cells that move, and a sort by a formula that reads them has their values.
    */
-  planCsvBlockEdit(source: string, index: number | undefined, edit: CsvBlockEdit, beside?: CsvBeside): Promise<Patch | null>;
+  planCsvBlockEdit(source: string, index: number | undefined, edit: CsvBlockEdit, beside?: CsvBeside): Promise<CsvEditPatch | null>;
   /** Wraps a Markdown table range in a CSV/TSV fence as one byte patch. */
   tableToCsvBlock(source: string, start: number, end: number, info: "csv" | "tsv"): Promise<Patch | null>;
   /** Converts a block back to a Markdown table of shown values; refused when a table that its formulas read is missing. */

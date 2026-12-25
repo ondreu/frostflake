@@ -7,7 +7,7 @@ import { type Position } from "./grid-parity";
 import { appendWorkbookSheets, findWorkbookSheet, followWorkbookSheet, nameImportedSheets, workbookSheetIdentity,
   type WorkbookRows, type WorkbookSheetIdentity } from "./grid-workbook";
 import { EditMark } from "./edit-mark";
-import { errorMessage, type NoteHost, type Patch, type Snapshot, type TableEdit } from "./host";
+import { errorMessage, type DraggedCells, type NoteHost, type Patch, type Snapshot, type TableEdit } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { plainSheet, readSheets, type NoteSheet } from "./sheet-book";
@@ -202,7 +202,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   }
 
   async function csvPatches(source: string, blockIndex: number, change: CsvChange) {
-    return wholeNotePatches(source, await planCsv(host, { note: { ...snapshot.current, source }, blockIndex }, change));
+    return wholeNotePatches(source, (await planCsv(host, { note: { ...snapshot.current, source }, blockIndex }, change)).source);
   }
 
   /** Refuses a write to a cell, or a change of lines, that others changed since the user saw it. */
@@ -215,12 +215,12 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       { cell: gridAddress(at), value: rows[at.row]?.[at.column] ?? "" }));
   }
 
-  function writeCells(cells: { at: Position; value: string }[]) {
+  function writeCells(cells: { at: Position; value: string }[], moved?: DraggedCells) {
     const since = mark.current ?? steps.current.length;
     return write(async ({ source }, { unit, csvIndex, rows }) => {
       unchanged(since, rows, cells);
       if (csvIndex !== undefined) {
-        return csvPatches(source, csvIndex, { cells });
+        return csvPatches(source, csvIndex, { cells, moved });
       }
       if (!host.planTableEdit) throw editableError();
       const patch = await planExpandedTable(source, unit, { rows: unit.cells.length, columns: unit.cells[0]?.length ?? 0 },

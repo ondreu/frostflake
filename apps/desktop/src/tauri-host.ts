@@ -398,7 +398,9 @@ export const tauriHost: NoteHost = {
       source, request: JSON.stringify({ index, edit, beside }),
     }));
     if (patch?.error) throw { message: patch.error };
-    return patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } as Patch : null;
+    type Core = { start_byte: number; end_byte: number; replacement: string };
+    const read = ({ start_byte, end_byte, replacement }: Core): Patch => ({ startByte: start_byte, endByte: end_byte, replacement });
+    return patch ? { ...read(patch), files: patch.files?.map((file: Core & { name: string }) => ({ name: file.name, ...read(file) })) } : null;
   },
   async tableToCsvBlock(source, start, end, info) {
     const patch = JSON.parse(await invoke<string>("table_to_csv_block", { source, start, end, info }));

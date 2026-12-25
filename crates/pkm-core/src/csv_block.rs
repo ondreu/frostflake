@@ -10,7 +10,9 @@ use std::ops::Range;
 
 use serde::Deserialize;
 
-use pkm_formula::rewrite::{Axis, AxisEdit, rewrite_elsewhere, rewrite_formula};
+use pkm_formula::rewrite::{
+    Axis, AxisEdit, MovedCells, rewrite_dragged, rewrite_elsewhere, rewrite_formula,
+};
 use pkm_syntax::unit::{Inline, UnitReader};
 
 use crate::blocks::BlockKind;
@@ -28,8 +30,8 @@ pub enum CsvBlockError {
     /// A formula reads this sheet, which cannot be read, and the change would
     /// keep what the formula shows.
     MissingSheet(String),
-    /// Formulas of this CSV file (none: one this client may not see) point at
-    /// cells that the change would move.
+    /// This CSV file (none: one this client may not see) may read cells that
+    /// the change moves, and its formulas cannot be changed to follow them.
     ReadElsewhere(Option<String>),
 }
 
@@ -49,12 +51,10 @@ impl std::fmt::Display for CsvBlockError {
                 formatter,
                 "A formula reads “{name}”, which cannot be read, so its value is not known. Nothing was changed."
             ),
-            Self::ReadElsewhere(Some(name)) => write!(
+            Self::ReadElsewhere(name) => write!(
                 formatter,
-                "Formulas in {name} read cells that would move, and would then read the wrong ones. Nothing was changed. Change those formulas first."
-            ),
-            Self::ReadElsewhere(None) => formatter.write_str(
-                "Formulas in another CSV file of this folder read cells that would move. Nothing was changed.",
+                "{} may read cells of this file that would move, and its formulas cannot be changed to follow them. Nothing was changed.",
+                name.as_deref().unwrap_or("Another CSV file of this folder")
             ),
         }
     }
@@ -373,47 +373,58 @@ impl Beside {
         .map_err(CsvBlockError::MissingSheet)
     }
 
-    /// Refuses a move of lines that a formula of another file would not follow.
-    /// `last`: the last line goes, which only takes away what reads it alone.
-    fn check(&self, moved: Option<&(Moved, Axis)>, last: bool) -> Result<(), CsvBlockError> {
-        let gone = |formula: &str| formula.matches("#REF!").count();
+    /// The files whose formulas read cells that moved, as patches that let
+    /// them follow. Refused when one of them cannot be told or changed.
+    fn follow(&self, moved: &Moved) -> Result<Vec<FilePatch>, CsvBlockError> {
         let own = formula_name(&self.name);
+        let mut patches = Vec::new();
         for file in &self.files {
-            let safe = file.source.as_deref().is_some_and(|text| {
-                if !text.contains('!') {
-                    return true;
-                }
-                let Ok(sheet) = sheet::parse_ex(text, None) else {
-                    // Its formulas do not work now, and would be wrong once it is mended.
-                    return false;
-                };
-                let mut formulas = sheet.rows.iter().skip(1).flat_map(|row| &row.cells);
-                !formulas.any(|cell| {
-                    let Some(formula) = cell.value.strip_prefix('=') else {
-                        return false;
-                    };
-                    match moved {
-                        Some((moved, axis)) => {
-                            let next = rewrite_elsewhere(formula, own, moved.edit(), *axis);
-                            if last {
-                                gone(&next) > gone(formula)
-                            } else {
-                                next != formula
-                            }
-                        }
-                        None => pkm_formula::parser::sheets(formula)
-                            .iter()
-                            .any(|name| name.to_lowercase() == own.to_lowercase()),
-                    }
+            let refused = || {
+                let name = (!file.hidden).then(|| file.name.clone());
+                CsvBlockError::ReadElsewhere(name)
+            };
+            let text = file.source.as_deref().ok_or_else(refused)?;
+            if !text.contains('!') {
+                continue;
+            }
+            let next = sheet::parse_ex(text, None).and_then(|sheet| {
+                follow_cells(text, sheet.delimiter, None, |formula| {
+                    moved.elsewhere(formula, own)
                 })
             });
-            if !safe {
-                let name = (!file.hidden).then(|| file.name.clone());
-                return Err(CsvBlockError::ReadElsewhere(name));
+            let Ok(next) = next else {
+                // Its formulas do not work now, and would be wrong once it is mended.
+                if text.to_lowercase().contains(&own.to_lowercase()) {
+                    return Err(refused());
+                }
+                continue;
+            };
+            if let Some(patch) = sheet::between(text, &next) {
+                if file.hidden {
+                    return Err(refused());
+                }
+                patches.push(FilePatch {
+                    name: file.name.clone(),
+                    patch,
+                });
             }
         }
-        Ok(())
+        Ok(patches)
     }
+}
+
+/// What another file needs for its formulas to follow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilePatch {
+    pub name: String,
+    pub patch: Patch,
+}
+
+/// An edit of a CSV file with what the files beside it need; all or none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileEdit {
+    pub patch: Option<Patch>,
+    pub files: Vec<FilePatch>,
 }
 
 /// A block as one JSON object for apps: its range, info, delimiter, grid
@@ -456,6 +467,10 @@ pub enum CsvBlockEdit {
     /// Many cells as one edit, such as a paste or a moved selection.
     SetCells {
         cells: Vec<CellValue>,
+        /// These cells were dragged from here: the formulas that read them by
+        /// the table's name follow. Those of the table itself are in `cells`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        moved: Option<Dragged>,
     },
     /// A new column with its name and cells, top to bottom; empty without them.
     InsertColumn {
@@ -499,8 +514,36 @@ pub struct CellValue {
     pub value: String,
 }
 
-/// Which lines an edit moved.
+/// Cells dragged to another place; rows and columns count from 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct Dragged {
+    pub top: usize,
+    pub left: usize,
+    pub bottom: usize,
+    pub right: usize,
+    /// How far they went.
+    pub rows: i32,
+    pub columns: i32,
+}
+
+/// What an edit moved.
 enum Moved {
+    Lines(Lines, Axis),
+    Cells(MovedCells),
+}
+
+impl Moved {
+    /// A formula that reads the edited table by its name, following.
+    fn elsewhere(&self, formula: &str, name: &str) -> String {
+        match self {
+            Self::Lines(lines, axis) => rewrite_elsewhere(formula, name, lines.edit(), *axis),
+            Self::Cells(cells) => rewrite_dragged(formula, name, cells),
+        }
+    }
+}
+
+/// Which lines an edit moved.
+enum Lines {
     Insert(u32),
     Delete(u32),
     Move {
@@ -511,7 +554,7 @@ enum Moved {
     Sort(Vec<u32>),
 }
 
-impl Moved {
+impl Lines {
     fn edit(&self) -> AxisEdit<'_> {
         match self {
             Self::Insert(at) => AxisEdit::Insert(*at),
@@ -617,52 +660,55 @@ pub fn edit_text(
     edit: &CsvBlockEdit,
 ) -> Result<Option<Patch>, CsvBlockError> {
     let others = |rows: &[Vec<String>]| Beside::default().needed(rows);
-    plan(text, delimiter, edit, &others).map(|(patch, _)| patch)
+    plan(text, delimiter, edit, &others, None).map(|(patch, _)| patch)
 }
 
-/// [`edit_text`] for a file among others. An edit that moves cells which a
-/// formula of another file reads is refused: that file would have to change
-/// with this one, and an Undo of this one would not take that back.
+/// [`edit_text`] for a file among others: their formulas follow the cells that
+/// move, as those of one note's tables do.
 pub fn edit_file(
     text: &str,
     edit: &CsvBlockEdit,
     beside: &Beside,
-) -> Result<Option<Patch>, CsvBlockError> {
-    let (patch, moved) = plan(text, None, edit, &|rows| beside.needed(rows))?;
-    if patch.is_none() {
-        return Ok(None);
-    }
-    // Lines added after the last one move nothing that stands in the file.
-    let sheet = sheet::parse_ex(text, None)?;
-    let moves = match edit {
-        CsvBlockEdit::SetCell { .. } | CsvBlockEdit::SetCells { .. } => false,
-        CsvBlockEdit::InsertRow { row, .. } => *row < sheet.rows.len(),
-        CsvBlockEdit::InsertColumn { column, .. } => {
-            sheet.rows.iter().any(|row| *column < row.cells.len())
+) -> Result<FileEdit, CsvBlockError> {
+    let own = formula_name(&beside.name);
+    let (patch, moved) = plan(text, None, edit, &|rows| beside.needed(rows), Some(own))?;
+    let files = match (&moved, edit) {
+        // The names give way to the first row: no formula can follow that.
+        (None, CsvBlockEdit::DeleteRow { row: 0 }) if patch.is_some() => {
+            let reads = |file: &&BesideFile| {
+                let rows = file.source.as_deref().map(|text| sheet::texts(text, None));
+                rows.is_none_or(|rows| {
+                    let names = sheet::sheets_read(&rows.unwrap_or_default());
+                    names.iter().any(|name| name.eq_ignore_ascii_case(own))
+                })
+            };
+            if let Some(file) = beside.files.iter().find(reads) {
+                let name = (!file.hidden).then(|| file.name.clone());
+                return Err(CsvBlockError::ReadElsewhere(name));
+            }
+            Vec::new()
         }
-        _ => true,
-    };
-    let last = match edit {
-        CsvBlockEdit::DeleteRow { row } => *row > 0 && row + 1 == sheet.rows.len(),
-        CsvBlockEdit::DeleteColumn { column } => {
-            sheet.rows.iter().all(|row| column + 1 >= row.cells.len())
+        (None, _) => Vec::new(),
+        // Lines added after the last one move nothing that stands in the file.
+        (Some(_), CsvBlockEdit::InsertRow { row, .. })
+            if *row >= sheet::parse_ex(text, None)?.rows.len() =>
+        {
+            Vec::new()
         }
-        _ => false,
+        (Some(moved), _) => beside.follow(moved)?,
     };
-    if moves {
-        beside.check(moved.as_ref(), last)?;
-    }
-    Ok(patch)
+    Ok(FileEdit { patch, files })
 }
 
-/// The patch of an edit, and the lines it moved, for the formulas of others.
-type Planned = (Option<Patch>, Option<(Moved, Axis)>);
+/// The patch of an edit, and what it moved, for the formulas of others.
+type Planned = (Option<Patch>, Option<Moved>);
 
 fn plan(
     text: &str,
     delimiter: Option<char>,
     edit: &CsvBlockEdit,
     others: &Others,
+    name: Option<&str>,
 ) -> Result<Planned, CsvBlockError> {
     let sheet = sheet::parse_ex(text, delimiter)?;
     let delimiter = sheet.delimiter;
@@ -673,24 +719,48 @@ fn plan(
         next.replace_range(patch.start..patch.end, &patch.replacement);
         next
     };
+    // The table may also name itself: `'Costs'!B2` in Costs.
+    let follow = |formula: &str, lines: &Lines, axis: Axis| {
+        let formula = rewrite_formula(formula, lines.edit(), axis);
+        match name {
+            Some(name) => rewrite_elsewhere(&formula, name, lines.edit(), axis),
+            None => formula,
+        }
+    };
     let (next, change, axis, fresh) = match edit {
         CsvBlockEdit::SetCell { row, column, value } => {
             return Ok((sheet.set(text, *row, *column, value), None));
         }
-        CsvBlockEdit::SetCells { cells } => {
+        CsvBlockEdit::SetCells { cells, moved } => {
             let cells: Vec<(usize, usize, &str)> = cells
                 .iter()
                 .map(|cell| (cell.row, cell.column, cell.value.as_str()))
                 .collect();
-            let next = sheet::set_cells(text, Some(delimiter), &cells)?;
-            return Ok((sheet::between(text, &next), None));
+            let mut next = sheet::set_cells(text, Some(delimiter), &cells)?;
+            let moved = moved.map(|moved| {
+                Moved::Cells(MovedCells {
+                    top: line(moved.top.saturating_add(1)),
+                    left: line(moved.left),
+                    bottom: line(moved.bottom.saturating_add(1)),
+                    right: line(moved.right),
+                    down: moved.rows.into(),
+                    across: moved.columns.into(),
+                    last_row: line(sheet.rows.len()),
+                })
+            });
+            if let (Some(moved), Some(name)) = (&moved, name) {
+                next = follow_cells(&next, delimiter, None, |formula| {
+                    moved.elsewhere(formula, name)
+                })?;
+            }
+            return Ok((sheet::between(text, &next), moved));
         }
         CsvBlockEdit::InsertRow { row, values } => {
             let values: Vec<&str> = values.iter().map(String::as_str).collect();
             let Some(patch) = sheet.insert_row(text, *row, &values) else {
                 return Ok((None, None));
             };
-            let at = Moved::Insert(line(row.saturating_sub(1)));
+            let at = Lines::Insert(line(row.saturating_sub(1)));
             (Some(applied(patch)), at, Axis::Row, Some(*row))
         }
         CsvBlockEdit::DeleteRow { row } => {
@@ -700,7 +770,7 @@ fn plan(
             if *row == 0 {
                 return Ok((Some(patch), None));
             }
-            let at = Moved::Delete(line(row - 1));
+            let at = Lines::Delete(line(row - 1));
             (Some(applied(patch)), at, Axis::Row, None)
         }
         CsvBlockEdit::InsertColumn {
@@ -709,9 +779,9 @@ fn plan(
             values,
         } => {
             let next = sheet.insert_column(text, *column);
-            let at = Moved::Insert(line(*column));
+            let at = Lines::Insert(line(*column));
             let next = follow_cells(&next, delimiter, None, |formula| {
-                rewrite_formula(formula, at.edit(), Axis::Column)
+                follow(formula, &at, Axis::Column)
             })?;
             let cells: Vec<(usize, usize, &str)> = std::iter::once(header)
                 .chain(values)
@@ -720,17 +790,20 @@ fn plan(
                 .map(|(row, value)| (row, *column, value.as_str()))
                 .collect();
             let next = sheet::set_cells(&next, Some(delimiter), &cells)?;
-            return Ok((sheet::between(text, &next), Some((at, Axis::Column))));
+            return Ok((
+                sheet::between(text, &next),
+                Some(Moved::Lines(at, Axis::Column)),
+            ));
         }
         CsvBlockEdit::DeleteColumn { column } => (
             sheet.delete_column(text, *column),
-            Moved::Delete(line(*column)),
+            Lines::Delete(line(*column)),
             Axis::Column,
             None,
         ),
         CsvBlockEdit::MoveColumn { from, to } => (
             sheet.move_column(text, *from, *to),
-            Moved::Move {
+            Lines::Move {
                 from: line(*from),
                 to: line(*to),
             },
@@ -744,7 +817,7 @@ fn plan(
             let mut order: Vec<usize> = (0..sheet.rows.len()).collect();
             let moved = order.remove(*from);
             order.insert(*to, moved);
-            let change = Moved::Move {
+            let change = Lines::Move {
                 from: line(from - 1),
                 to: line(to - 1),
             };
@@ -761,6 +834,7 @@ fn plan(
                 Some(delimiter),
                 &CsvBlockEdit::SortRows { order },
                 others,
+                name,
             );
         }
         CsvBlockEdit::SortRows { order } => {
@@ -771,40 +845,39 @@ fn plan(
             for (new, &old) in order.iter().enumerate().skip(1) {
                 places[old - 1] = line(new - 1);
             }
-            (Some(next), Moved::Sort(places), Axis::Row, None)
+            (Some(next), Lines::Sort(places), Axis::Row, None)
         }
     };
     let Some(next) = next else {
         return Ok((None, None));
     };
     let next = follow_cells(&next, delimiter, fresh, |formula| {
-        rewrite_formula(formula, change.edit(), axis)
+        follow(formula, &change, axis)
     })?;
-    Ok((sheet::between(text, &next), Some((change, axis))))
+    Ok((
+        sheet::between(text, &next),
+        Some(Moved::Lines(change, axis)),
+    ))
 }
 
-/// The formulas of the note's other blocks after lines of the block named
-/// `name` moved, as patches; the text stands as it did before the edit.
-fn elsewhere(source: &str, index: usize, moved: &Moved, axis: Axis) -> Vec<Patch> {
-    let blocks = blocks(source);
-    let named =
-        |block: &&CsvBlock| block.index != index && source[block.body.clone()].contains('!');
-    if !blocks.iter().any(|block| named(&block)) {
-        return Vec::new();
-    }
-    let Some(NoteSheet { name, .. }) = note_sheets(source)
-        .into_iter()
+/// The name of a block among the note's tables, as formulas have it.
+fn block_name(source: &str, index: usize) -> Option<String> {
+    let mut sheets = note_sheets(source).into_iter();
+    sheets
         .find(|sheet| sheet.block == Some(index))
-    else {
-        return Vec::new();
-    };
-    blocks
+        .map(|sheet| sheet.name)
+}
+
+/// The formulas of the note's other blocks after cells of the block named
+/// `name` moved, as patches; the text stands as it did before the edit.
+fn elsewhere(source: &str, index: usize, name: &str, moved: &Moved) -> Vec<Patch> {
+    blocks(source)
         .iter()
-        .filter(named)
+        .filter(|block| block.index != index && source[block.body.clone()].contains('!'))
         .filter_map(|block| {
             let body = &source[block.body.clone()];
             let next = follow_cells(body, block.delimiter, None, |formula| {
-                rewrite_elsewhere(formula, &name, moved.edit(), axis)
+                moved.elsewhere(formula, name)
             })
             .ok()?;
             let patch = sheet::between(body, &next)?;
@@ -829,9 +902,13 @@ pub fn edit(
 ) -> Result<Option<Patch>, CsvBlockError> {
     let block = at(source, index)?;
     let body = &source[block.body.clone()];
-    let (patch, moved) = plan(body, Some(block.delimiter), edit, &|_| {
-        needed_beside(source, &block)
-    })?;
+    // Only a formula with `!` reads a table by its name.
+    let name = source
+        .contains('!')
+        .then(|| block_name(source, index))
+        .flatten();
+    let others = |_: &[Vec<String>]| needed_beside(source, &block);
+    let (patch, moved) = plan(body, Some(block.delimiter), edit, &others, name.as_deref())?;
     let Some(patch) = patch else {
         return Ok(None);
     };
@@ -867,9 +944,10 @@ pub fn edit(
         end: block.body.start + patch.end,
         replacement: patch.replacement,
     };
-    let mut patches = moved.map_or_else(Vec::new, |(moved, axis)| {
-        elsewhere(source, index, &moved, axis)
-    });
+    let mut patches = match (&moved, &name) {
+        (Some(moved), Some(name)) => elsewhere(source, index, name, moved),
+        _ => Vec::new(),
+    };
     if patches.is_empty() {
         return Ok(Some(patch));
     }
@@ -883,7 +961,8 @@ pub fn edit(
 }
 
 /// `edit` as JSON: a byte patch, `null`, or `{"error"}`. Without an index the
-/// source is a CSV file, and `beside` those in its folder.
+/// source is a CSV file, and `beside` those in its folder; what these need is
+/// added as `files`, each a patch with its `name`.
 pub fn edit_json(
     source: &str,
     index: Option<usize>,
@@ -894,24 +973,45 @@ pub fn edit_json(
         Ok(edit) => edit,
         Err(_) => return "{\"error\":\"invalid_request\"}".to_owned(),
     };
-    let planned = match index {
-        Some(index) => edit(source, index, &request_edit),
-        None => match beside {
-            Some(beside) => edit_file(source, &request_edit, beside),
-            None => edit_text(source, None, &request_edit),
-        },
+    let planned = match (index, beside) {
+        (Some(index), _) => edit(source, index, &request_edit).map(only),
+        (None, Some(beside)) => edit_file(source, &request_edit, beside),
+        (None, None) => edit_text(source, None, &request_edit).map(only),
+    };
+    let json = |patch: &Patch| {
+        serde_json::json!({
+            "start_byte": patch.start,
+            "end_byte": patch.end,
+            "replacement": patch.replacement,
+        })
     };
     match planned {
-        Ok(Some(patch)) => {
-            let value = serde_json::json!({
-                "start_byte": patch.start,
-                "end_byte": patch.end,
-                "replacement": patch.replacement,
-            });
+        Ok(FileEdit { patch: None, files }) if files.is_empty() => "null".to_owned(),
+        Ok(FileEdit { patch, files }) => {
+            // Without a change of its own the patch is empty.
+            let mut value = json(&patch.unwrap_or(Patch {
+                start: 0,
+                end: 0,
+                replacement: String::new(),
+            }));
+            if !files.is_empty() {
+                let file = |file: &FilePatch| {
+                    let mut value = json(&file.patch);
+                    value["name"] = file.name.clone().into();
+                    value
+                };
+                value["files"] = files.iter().map(file).collect();
+            }
             value.to_string()
         }
-        Ok(None) => "null".to_owned(),
         Err(error) => serde_json::json!({ "error": error.to_string() }).to_string(),
+    }
+}
+
+fn only(patch: Option<Patch>) -> FileEdit {
+    FileEdit {
+        patch,
+        files: Vec::new(),
     }
 }
 
@@ -1289,7 +1389,7 @@ mod tests {
             keep_last: 0,
         };
         let all = beside(&[("Costs.csv", Some(costs)), ("Rates.csv", Some("Rate\n1\n"))]);
-        let patch = edit_file(year, &sort, &all).unwrap().unwrap();
+        let patch = edit_file(year, &sort, &all).unwrap().patch.unwrap();
         assert!(body(year, &patch).starts_with("What,Value\nOnce,"));
         for files in [
             beside(&[("Rates.csv", Some("Rate\n1\n"))]),
@@ -1328,8 +1428,22 @@ mod tests {
         );
     }
 
+    /// Each file after `change` of Year.csv, `files` in their order.
+    fn all_after(year: &str, change: &CsvBlockEdit, files: &Beside) -> (String, Vec<String>) {
+        let done = edit_file(year, change, files).unwrap();
+        let own = done
+            .patch
+            .map_or(year.to_owned(), |patch| body(year, &patch));
+        let text = |file: &BesideFile| {
+            let source = file.source.as_deref().unwrap();
+            let patch = done.files.iter().find(|patch| patch.name == file.name);
+            patch.map_or(source.to_owned(), |file| body(source, &file.patch))
+        };
+        (own, files.files.iter().map(text).collect())
+    }
+
     #[test]
-    fn a_file_moves_no_cell_that_a_formula_of_another_file_reads() {
+    fn formulas_of_other_files_follow_the_cells_that_move() {
         let year = "A,B\n1,2\n3,4\n";
         let insert = |row| CsvBlockEdit::InsertRow {
             row,
@@ -1340,52 +1454,139 @@ mod tests {
             header: "C".into(),
             values: vec![],
         };
-        let moves = [
-            insert(1),
-            CsvBlockEdit::DeleteRow { row: 1 },
-            CsvBlockEdit::DeleteRow { row: 0 },
-            CsvBlockEdit::MoveRow { from: 1, to: 2 },
-            column(0),
-            CsvBlockEdit::DeleteColumn { column: 1 },
-            CsvBlockEdit::MoveColumn { from: 0, to: 1 },
-            CsvBlockEdit::SortRows {
-                order: vec![0, 2, 1],
-            },
-        ];
-        for reader in ["x\n=Year!B2\n", "x\n\"=SUM('year'!$B$2,1)\"\n"] {
-            let files = beside(&[("Fine.csv", Some("a!\n")), ("Sum.csv", Some(reader))]);
-            for change in &moves {
-                let refused = edit_file(year, change, &files).unwrap_err();
-                assert_eq!(
-                    refused,
-                    CsvBlockError::ReadElsewhere(Some("Sum.csv".into())),
-                    "{change:?}"
-                );
-                assert!(edit_file(year, change, &beside(&[])).unwrap().is_some());
-            }
-            // Nothing that is read moves.
-            for change in [insert(2), insert(3), column(2)] {
-                assert!(
-                    edit_file(year, &change, &files).unwrap().is_some(),
-                    "{change:?}"
-                );
-            }
+        let files = beside(&[
+            ("Fine.csv", Some("a!\n=B2\n")),
+            (
+                "Sum.csv",
+                Some("x,y\n=Year!B2,\"=SUM('year'!$B$2:$B$3,1)\"\n"),
+            ),
+        ]);
+        let drag = CsvBlockEdit::SetCells {
+            cells: vec![
+                CellValue {
+                    row: 4,
+                    column: 2,
+                    value: "2".into(),
+                },
+                CellValue {
+                    row: 1,
+                    column: 1,
+                    value: String::new(),
+                },
+            ],
+            moved: Some(Dragged {
+                top: 1,
+                left: 1,
+                bottom: 1,
+                right: 1,
+                rows: 3,
+                columns: 1,
+            }),
+        };
+        for (change, one, sum) in [
+            (insert(1), "Year!B3", "$B$3:$B$4"),
+            (
+                CsvBlockEdit::DeleteRow { row: 1 },
+                "Year!#REF!",
+                "$B$2:$B$2",
+            ),
+            (
+                CsvBlockEdit::MoveRow { from: 1, to: 2 },
+                "Year!B3",
+                "$B$2:$B$3",
+            ),
+            (column(0), "Year!C2", "$C$2:$C$3"),
+            (
+                CsvBlockEdit::DeleteColumn { column: 0 },
+                "Year!A2",
+                "$A$2:$A$3",
+            ),
+            (
+                CsvBlockEdit::MoveColumn { from: 0, to: 1 },
+                "Year!A2",
+                "$A$2:$A$3",
+            ),
+            (
+                CsvBlockEdit::SortRows {
+                    order: vec![0, 2, 1],
+                },
+                "Year!B3",
+                "$B$2:$B$3",
+            ),
+            (drag, "Year!C5", "$B$2:$B$3"),
+            (insert(3), "Year!B2", "$B$2:$B$3"),
+        ] {
+            let (_, now) = all_after(year, &change, &files);
+            assert_eq!(now[0], "a!\n=B2\n", "{change:?}");
+            let wanted = format!("x,y\n={one},\"=SUM('year'!{sum},1)\"\n");
+            assert_eq!(now[1], wanted, "{change:?}");
         }
-        // A line added at the end stays out of a range that reaches further.
-        let open = beside(&[("Sum.csv", Some("x\n=SUM(Year!B2:B99)\n"))]);
-        assert!(edit_file(year, &insert(3), &open).unwrap().is_some());
-        assert!(edit_file(year, &insert(2), &open).is_err());
-        let delete = |row| CsvBlockEdit::DeleteRow { row };
-        assert!(edit_file(year, &delete(2), &open).unwrap().is_some());
-        assert!(edit_file(year, &delete(1), &open).is_err());
-        let alone = beside(&[("Sum.csv", Some("x\n=Year!B3\n"))]);
-        assert!(edit_file(year, &delete(2), &alone).is_err());
-        // A file that could not be read may hold such a formula.
-        let unread = beside(&[("Sum.csv", None)]);
-        assert!(edit_file(year, &insert(1), &unread).is_err());
-        let mut hidden = open.clone();
+        // A file may name itself.
+        let own = "A,B\n1,=Year!A3\n3,=A2\n";
+        let (now, _) = all_after(own, &insert(1), &beside(&[]));
+        assert_eq!(now, "A,B\n\n1,=Year!A4\n3,=A3\n");
+    }
+
+    #[test]
+    fn a_file_that_cannot_follow_stops_the_change() {
+        let year = "A,B\n1,2\n3,4\n";
+        let insert = CsvBlockEdit::InsertRow {
+            row: 1,
+            values: vec![],
+        };
+        let named = |name: &str| CsvBlockError::ReadElsewhere(Some(name.into()));
+        // It could not be read, or is no CSV now and names this one.
+        for source in [None, Some("x\n\"=Year!B2\n")] {
+            let files = beside(&[("Sum.csv", source)]);
+            assert_eq!(
+                edit_file(year, &insert, &files).unwrap_err(),
+                named("Sum.csv")
+            );
+        }
+        let broken = beside(&[("Sum.csv", Some("x\n\"what!\n"))]);
+        assert!(edit_file(year, &insert, &broken).is_ok());
+        let reads = beside(&[("Sum.csv", Some("x\n=Year!B2\n"))]);
+        let names = CsvBlockEdit::DeleteRow { row: 0 };
+        assert_eq!(
+            edit_file(year, &names, &reads).unwrap_err(),
+            named("Sum.csv")
+        );
+        // One that this client may not see is not named.
+        let mut hidden = reads.clone();
         hidden.files[0].hidden = true;
-        let refused = edit_file(year, &insert(1), &hidden).unwrap_err();
+        let refused = edit_file(year, &insert, &hidden).unwrap_err();
         assert!(!refused.to_string().contains("Sum"), "{refused}");
+    }
+
+    #[test]
+    fn formulas_of_a_notes_other_tables_follow_dragged_cells() {
+        let note = "# Costs\n\n```csv\nItem,Price\nTea,3\n```\n\n# Sum\n\n```csv\nWhat\n=Costs!$B$2\n=SUM(Costs!B:B)\n=B2\n```\n";
+        let drag = CsvBlockEdit::SetCells {
+            cells: vec![
+                CellValue {
+                    row: 1,
+                    column: 1,
+                    value: String::new(),
+                },
+                CellValue {
+                    row: 1,
+                    column: 3,
+                    value: "3".into(),
+                },
+            ],
+            moved: Some(Dragged {
+                top: 1,
+                left: 1,
+                bottom: 1,
+                right: 1,
+                rows: 0,
+                columns: 2,
+            }),
+        };
+        let now = body(note, &edit(note, 0, &drag).unwrap().unwrap());
+        assert!(
+            now.ends_with("What\n=Costs!$D$2\n=SUM(Costs!D:D)\n=B2\n```\n"),
+            "{now}"
+        );
     }
 }

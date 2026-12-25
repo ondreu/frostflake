@@ -39,7 +39,7 @@ test("a moved block takes the references into it along, and its own formulas kee
   assert.equal(followMove("=SUM(B2:B4)", block, 0, 2, 5), "=SUM(B2:B4)", "a range that only partly moves stays");
   assert.equal(followMove("=SUM(B:B)", { ...block, bottom: 4 }, 0, 2, 5), "=SUM(D:D)");
   const rows = [["Item", "Qty", "Sum"], ["Pump", "2", "=B2*10"], ["Fan", "3", "=B3*10"]];
-  assert.deepEqual(moveCells(rows, block, { row: 1, column: 3 }, true), { replaced: 0, cells: [
+  assert.deepEqual(moveCells(rows, block, { row: 1, column: 3 }, true), { replaced: 0, moved: { ...block, rows: 0, columns: 2 }, cells: [
     { at: { row: 1, column: 3 }, value: "2" }, { at: { row: 1, column: 1 }, value: "" },
     { at: { row: 2, column: 3 }, value: "3" }, { at: { row: 2, column: 1 }, value: "" },
     { at: { row: 1, column: 2 }, value: "=D2*10" }, { at: { row: 2, column: 2 }, value: "=D3*10" },

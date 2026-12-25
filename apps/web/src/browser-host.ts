@@ -1859,7 +1859,8 @@ export function browserHost(
       return await callTables("pkm_csv_block", source, { index }) as CsvBlockData;
     },
     async planCsvBlockEdit(source, index, edit, beside) {
-      return toPatch(await callTables("pkm_csv_block_edit", source, { index, edit, beside }));
+      const plan = await callTables("pkm_csv_block_edit", source, { index, edit, beside });
+      return plan && { ...toPatch(plan)!, files: plan.files?.map((file: { name: string } & Parameters<typeof toPatch>[0]) => ({ name: file.name, ...toPatch(file)! })) };
     },
     async tableToCsvBlock(source, start, end, info) {
       return toPatch(await callTables("pkm_table_to_csv_block", source, { start, end, info }));

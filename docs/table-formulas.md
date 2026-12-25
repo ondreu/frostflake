@@ -119,7 +119,7 @@ cells hold no formulas).
 | Change in the grid | References |
 |---|---|
 | Insert, delete or move a row or column, keep a sort | every formula of that sheet and of the note's other CSV blocks follows the cells it read, in one edit; a deleted cell becomes `#REF!` |
-| Drag a selection to another place | formulas that read the moved cells follow them, `$` or not; the moved formulas follow only cells that moved with them |
+| Drag a selection to another place | formulas that read the moved cells follow them, `$` or not, also those of the other CSV blocks; the moved formulas follow only cells that moved with them |
 | Fill handle, Fill down, duplicate, copy and paste, Ctrl+Enter over a range | the copy is shifted by its distance (`=B2*C2` becomes `=B3*C3`); what `$` holds stays (`=B2*$D$1` becomes `=B3*$D$1`) |
 
 **F4** in a formula goes round `B2`, `$B$2`, `B$2`, `$B2` for the reference at the cursor.
@@ -570,10 +570,18 @@ A change that keeps what a formula *shows* must know the tables it reads. Sortin
 "Convert back to Markdown table" read them, in a note and beside a CSV file, and are refused with the
 name of the one that cannot be read (`sheet_unreadable`).
 
-Inserting, deleting, moving or sorting rows and columns of a CSV file is refused when a formula of
-another CSV file in the folder reads a cell that would move (`read_elsewhere`), also as an Undo or Redo.
-Rewriting that file too would need a change of two files that one Undo takes back; there is none yet.
-Adding lines at the end, and changes that no such formula reads, go ahead.
+## Files whose formulas follow
+
+When cells of a CSV file move (rows and columns inserted, deleted, moved or sorted, or a selection
+dragged), the formulas of the other CSV files in the folder that read them change with it, as those of
+one note's tables do. The app says which files changed. All files are checked before any is written,
+and when one cannot be written the others get their text back. One Undo takes every file back; a
+formula written since then follows, and a file whose formulas were edited since stops the Undo.
+
+The change is refused, with the file's name, only when a file beside it cannot be read or changed, or
+when row 1, the names, would be deleted while another file reads the table (`read_elsewhere`). Each
+file is written by itself, so a crash between two of them can leave one behind; its last version is in
+its history.
 
 ## Merges
 
@@ -596,6 +604,6 @@ Against Excel, for people who come from it:
 - In `TEXT`: conditions `[>100]`, colours, and fractions of a second.
 - A formula in row 1; it holds the names of the columns.
 - Cell formatting beyond what the text itself says, conditional formats, validation, charts.
-- A row or column of a CSV *file* that a formula in another file reads cannot be moved: references do
-  not follow from file to file, so the change is refused and names that file. Tables in one note do follow.
+- When rows or columns of a *Markdown* table move, CSV formulas that read it (`'Rates'!B2`) do not follow.
+- Cut and paste moves no references; dragging does.
 - An open table does not notice that a file beside it changed until it is opened or edited.

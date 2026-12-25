@@ -17,7 +17,7 @@ import {
   rangeCells, shownRow, splitCellComments, toTsv, unescapeCell, usedBounds,
   type Bounds, type ConditionalFormat, type ConditionalOp, type FilterMode, type GridRange, type Stat,
 } from "./grid-parity";
-import type { TableEdit } from "./host";
+import type { DraggedCells, TableEdit } from "./host";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
@@ -41,7 +41,8 @@ type Props = {
   notePaths?: string[];
   tags?: string[];
   /** Writes a whole pasted block as one undoable edit. */
-  editCells: (cells: CellWrite[]) => void | Promise<void>;
+  /** `moved`: the cells were dragged from there. */
+  editCells: (cells: CellWrite[], moved?: DraggedCells) => void | Promise<void>;
   plan?: (edit: TableEdit) => Promise<void>;
   undo?: () => void;
   redo?: () => void;
@@ -271,10 +272,10 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     }
     return [...merged.values()];
   }
-  function commitCells(cells: CellWrite[]) {
+  function commitCells(cells: CellWrite[], moved?: DraggedCells) {
     if (!canWrite || !cells.length) return;
     lastEdits.current = cells.map(({ at, value }) => ({ at, value, draft: fromStored(value) }));
-    trackEdit(() => editCells(cells));
+    trackEdit(() => editCells(cells, moved));
   }
   /** Writes a cell value already in Markdown storage form (pipes escaped). */
   function writeStored(at: GridPosition, stored: string, status?: string) {
@@ -290,9 +291,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   function writeAt(at: GridPosition, value: string) {
     writeStored(at, toStored(value));
   }
-  function writeCells(cells: CellWrite[]) {
+  function writeCells(cells: CellWrite[], moved?: DraggedCells) {
     if (!canWrite || !cells.length) return;
-    commitCells(conditionalCells(cells));
+    commitCells(conditionalCells(cells), moved);
   }
 
   // ---------- Typing: one draft, shown in the cell and in the bar ----------
@@ -648,7 +649,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
       const moved = moveCells(rows, source, at, csv);
       if (!moved) return;
       const run = () => {
-        writeCells(moved.cells);
+        writeCells(moved.cells, moved.moved);
         const { bottom, right } = landing(at);
         setSelection({ active: at, extent: { row: bottom, column: right }, kind: "cells", extra: [] });
         focusCell(at);

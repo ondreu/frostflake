@@ -78,8 +78,75 @@ pub fn rewrite_elsewhere(formula: &str, sheet: &str, edit: AxisEdit, axis: Axis)
     rewrite(formula, Some(sheet), edit, axis)
 }
 
+/// Cells dragged to another place of their sheet. Rows count from 1 with the
+/// names, columns from 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MovedCells {
+    pub top: u32,
+    pub left: u32,
+    pub bottom: u32,
+    pub right: u32,
+    /// How far they went.
+    pub down: i64,
+    pub across: i64,
+    /// The sheet's last row: a whole column goes along only with all its cells.
+    pub last_row: u32,
+}
+
+impl MovedCells {
+    fn to(&self, cell: CellRef, columns: bool) -> Option<CellRef> {
+        let within = (self.left..=self.right).contains(&cell.column)
+            && if columns {
+                self.top <= 2 && self.bottom >= self.last_row && self.down == 0
+            } else {
+                (self.top..=self.bottom).contains(&cell.row)
+            };
+        let moved = |at: u32, by: i64| u32::try_from(i64::from(at) + by).ok();
+        within.then_some(CellRef {
+            column: moved(cell.column, self.across)?,
+            row: if columns {
+                cell.row
+            } else {
+                moved(cell.row, self.down)?
+            },
+        })
+    }
+
+    fn reference(&self, written: &Written) -> Option<String> {
+        let text = |corner, new| {
+            if written.columns {
+                column_text(corner, new)
+            } else {
+                corner_text(corner, new)
+            }
+        };
+        let first = text(written.first, self.to(written.first.cell, written.columns)?);
+        Some(match written.last {
+            Some(last) => {
+                let new = self.to(last.cell, written.columns)?;
+                format!("{first}:{}", text(last, new))
+            }
+            None => first,
+        })
+    }
+}
+
+/// A formula that reads `sheet` by name, after cells were dragged there: a
+/// reference follows when all it reads went along.
+pub fn rewrite_dragged(formula: &str, sheet: &str, moved: &MovedCells) -> String {
+    rewrite_with(formula, Some(sheet), |written| moved.reference(written))
+}
+
 fn rewrite(formula: &str, sheet: Option<&str>, edit: AxisEdit, axis: Axis) -> String {
     let ctx = Ctx { edit, axis };
+    rewrite_with(formula, sheet, |written| ctx.reference(written))
+}
+
+fn rewrite_with(
+    formula: &str,
+    sheet: Option<&str>,
+    reference: impl Fn(&Written) -> Option<String>,
+) -> String {
     let sheet = sheet.map(str::to_lowercase);
     let mut out = String::with_capacity(formula.len());
     let mut at = 0;
@@ -87,7 +154,7 @@ fn rewrite(formula: &str, sheet: Option<&str>, edit: AxisEdit, axis: Axis) -> St
         if written.sheet.as_ref().map(|name| name.to_lowercase()) != sheet {
             continue;
         }
-        let Some(text) = ctx.reference(&written) else {
+        let Some(text) = reference(&written) else {
             continue;
         };
         out.push_str(&formula[at..written.start]);

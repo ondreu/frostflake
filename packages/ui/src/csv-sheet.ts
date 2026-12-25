@@ -8,7 +8,7 @@ import { fileValues } from "./sheet-book";
 export function useCsvSheet({ host, note, blockIndex, onNote, open }: {
   host: NoteHost; note: Snapshot; blockIndex?: number;
   /** A newer version of the file, and where this table's block is in it. */
-  onNote: (note: Snapshot, blockIndex: number | undefined, written: boolean) => void;
+  onNote: (note: Snapshot, blockIndex: number | undefined, written: boolean, followed?: string[]) => void;
   /** While a cell is open the table stays as it was opened: what is typed is checked against that version, not written into whatever stands there now. */
   open: boolean;
 }) {
@@ -20,7 +20,7 @@ export function useCsvSheet({ host, note, blockIndex, onNote, open }: {
   adopted.current = onNote;
   const [writer] = useState(() => new CellWriter(host, { note, blockIndex }, {
     show: (change) => setRows((now) => now && change(now)),
-    saved: (place, written) => adopted.current(place.note, place.blockIndex, written),
+    saved: (place, written, followed) => adopted.current(place.note, place.blockIndex, written, followed),
     unsaved: setUnsaved,
   }));
   useEffect(() => {

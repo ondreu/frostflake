@@ -2878,8 +2878,9 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
 - **After the data-safety review (NO-GO, December 25).** Each point has a test that fails without
   its fix: a text `=foo` and a rounded time are named on import; sorting and converting read the
   other tables or are refused; a workbook is counted before ExcelJS opens it (`xlsx-guard.test.ts`,
-  also with ranges hidden behind quotes, comments and character references); a CSV file whose cells
-  another file reads keeps its rows (core, MCP, app, and Undo). The old and the new engine worked
+  also with ranges hidden behind quotes, comments and character references); when cells of a
+  CSV file move, also by dragging, the formulas of the files beside it follow (core, MCP, app), and
+  Undo and Redo give every file its bytes back. The old and the new engine worked
   out the same 160 formulas; those with another result are in the pull request.
 - **Sizes.** The one sheets module came to 431,866 Brotli bytes over its cap of 420,000. Split:
   `pkm_sheets.wasm` 322,327 (cap now 340,000) and `pkm_tables.wasm` about 309,000 (cap 325,000).

@@ -211,7 +211,7 @@ async function journey(device, theme) {
     assert.deepEqual([year.name, ...both.worksheets.map((one) => one.name)], ["Year.xlsx", "Year", "Costs"]);
     await page.keyboard.press("Escape");
 
-    // A row of the file that Year.csv reads: refused, with the reason, and nothing is written.
+    // A row above the one that Year.csv reads: its formulas follow, and one Undo takes both files back.
     await open("Money/Costs.csv");
     const read = page.locator(".csv-grid").filter({ visible: true }).filter({ hasText: "From" }).first();
     const rent = read.locator('[data-grid-cell="B2"]').filter({ hasText: "$900.00" });
@@ -219,10 +219,28 @@ async function journey(device, theme) {
     if (phone) await rent.tap();
     await rent.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Insert row above", exact: true }).click();
-    const refused = read.locator(".csv-unsaved");
-    await refused.filter({ hasText: "Year.csv" }).waitFor();
-    assert.equal(await text("Money/Costs.csv"), COSTS);
-    await shot("4b-read-elsewhere");
+    await waitText("Money/Year.csv", /Rent,='Costs'!B3\*12\nDue,.*'Costs'!C3/);
+    await waitText("Money/Costs.csv", /^Item,Price,From\n,,\nRent,/);
+    await shot("4b-files-follow");
+    await read.getByRole("button", { name: "Undo", exact: true }).click();
+    await waitText("Money/Costs.csv", /^Item,Price,From\nRent,\$900/);
+    await waitText("Money/Year.csv", /'Costs'!B2\*12/);
+    assert.deepEqual([await text("Money/Costs.csv"), await text("Money/Year.csv")], [COSTS, YEAR]);
+    if (!phone) {
+      // The same by dragging the cell itself, by its edge.
+      await rent.click();
+      const [edge, goal] = [await rent.boundingBox(), await read.locator('[data-grid-cell="D5"]').boundingBox()];
+      await page.mouse.move(edge.x + 2, edge.y + edge.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(goal.x + 2, goal.y + goal.height / 2, { steps: 8 });
+      await page.mouse.up();
+      await waitText("Money/Year.csv", /Rent,='Costs'!D5\*12\nDue,.*'Costs'!C2/);
+      await shot("4b-dragged");
+      await read.getByRole("button", { name: "Undo", exact: true }).click();
+      await waitText("Money/Costs.csv", /^Item,Price,From\nRent,\$900/);
+      await waitText("Money/Year.csv", /'Costs'!B2\*12/);
+      assert.deepEqual([await text("Money/Costs.csv"), await text("Money/Year.csv")], [COSTS, YEAR]);
+    }
 
     // A small file that would fill the memory is refused before it is opened.
     await open("Bomb.xlsx");
