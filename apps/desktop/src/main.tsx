@@ -128,7 +128,7 @@ function App({ vault, mobile, setup, nativeChrome }: {
     nativeDesktop={!mobile} titleBar={mobile || nativeChrome ? undefined : <WindowBar />}
     searchExtras={(context) => <SearchPanel open={context.openPath} busy={context.busy} />}
     syncChanges={syncChanges} syncedVault={syncChanges !== undefined}
-    status={(context) => <SyncStatusPill note={context.note} open={context.openPath} />}
+    status={(context) => <SyncStatusPill reread={context.reread} />}
     onCaptures={mobile ? watchCaptures : undefined}
     onFileDrop={listenForFileDrop}
     settings={(context) => [{

@@ -2707,6 +2707,32 @@ fn mesh_devices(session: tauri::State<'_, Session>) -> Option<DeviceMap> {
     })
 }
 
+/// The longest [`mesh_writes`] waits; the page asks again then.
+const WRITES_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// How many files the device group has written into the vault since it
+/// started: answers as soon as that differs from `seen`, so an open note
+/// shows what another device wrote at once. `None` without a device group.
+#[tauri::command]
+async fn mesh_writes(
+    session: tauri::State<'_, Session>,
+    seen: Option<u64>,
+) -> Result<Option<u64>, CommandError> {
+    let Some(run) = session.get().and_then(|open| open.mesh()) else {
+        return Ok(None);
+    };
+    let Some(seen) = seen else {
+        return Ok(Some(run.service.status().writes));
+    };
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || {
+            run.service.wait_for_writes(seen, WRITES_WAIT)
+        })
+        .await
+        .ok(),
+    )
+}
+
 /// Conflict copies in the vault, found by name.
 #[tauri::command]
 async fn sync_conflicts(
@@ -5577,6 +5603,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sync_status,
         sync_confirm_restore,
         mesh_devices,
+        mesh_writes,
         sync_conflicts,
         compare_conflict,
         resolve_conflict,

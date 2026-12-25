@@ -59,3 +59,25 @@ test("a first status that already has applied changes refreshes the list", () =>
   timer.tick();
   assert.equal(refreshes, 1);
 });
+
+test("a note being written elsewhere reloads the lists at once, then every two seconds", () => {
+  let time = 0;
+  const waits: number[] = [];
+  let due: (() => void) | null = null;
+  let refreshes = 0;
+  const tracker = createSyncFileRefresh(() => { refreshes += 1; }, {
+    now: () => time, schedule: (run, ms) => { waits.push(ms); due = run; return 1; }, cancel: () => { due = null; },
+  });
+  const fire = () => { time += waits.at(-1)!; const run = due!; due = null; run(); };
+  tracker.report(1);
+  fire();
+  time += 850;
+  tracker.report(2);
+  tracker.report(3); // does not put the reload off
+  assert.deepEqual(waits, [150, 1150]);
+  fire();
+  assert.equal(refreshes, 2);
+  time += 60_000;
+  tracker.report(4);
+  assert.equal(waits.at(-1), 150, "a change after a quiet time shows at once");
+});

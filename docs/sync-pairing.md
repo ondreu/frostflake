@@ -214,7 +214,7 @@ is proven.
 
 ## Merge algorithm version
 
-`MERGE_ALGORITHM` in `crates/pkm-mesh/src/lib.rs` is 15. A peer on an
+`MERGE_ALGORITHM` in `crates/pkm-mesh/src/lib.rs` is 17. A peer on an
 older version is refused during Hello with the existing `MergeAlgorithm`
 error. Both sides must use the same merge rules before any note moves.
 

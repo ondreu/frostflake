@@ -72,6 +72,9 @@ pub struct MeshStatus {
     pub next_round_at: Option<u64>,
     /// Paths the mesh wrote to the vault folder, newest last, with when.
     pub recent_writes: Vec<(u64, String)>,
+    /// How many files the mesh has written since the service started; see
+    /// [`MeshService::wait_for_writes`].
+    pub writes: u64,
     /// A removal made here is not in the state folder yet: closing the app
     /// now would undo it.
     pub removal_unsaved: bool,
@@ -124,6 +127,10 @@ const SWEEP_EVERY: u64 = 10;
 /// minutes.
 const LAN_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How long after a failed session on the local network the device is tried
+/// once more.
+const RETRY_AFTER: Duration = Duration::from_millis(300);
+
 /// The longest pause between attempts to reach a device over the internet
 /// that is not answering. It dials the others itself when it comes back.
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
@@ -133,6 +140,9 @@ const MAX_BACKOFF: Duration = Duration::from_secs(300);
 struct Dial {
     /// An attempt or its session is running.
     busy: bool,
+    /// A round wanted to reach it meanwhile: what that round took in may
+    /// not be in the running session, so another round follows it.
+    again: bool,
     failures: u32,
     not_before: Option<Instant>,
 }
@@ -168,6 +178,8 @@ pub struct MeshService {
     calls: Mutex<Option<PairingCall>>,
     heard: Mutex<BTreeSet<String>>,
     snapshot: Mutex<MeshStatus>,
+    /// Wakes [`MeshService::wait_for_writes`]; goes with `snapshot`.
+    written: Condvar,
     /// Rounds so far, for [`SWEEP_EVERY`].
     rounds: AtomicU64,
     /// Set by [`MeshService::stop`]; every thread of the service ends.
@@ -236,6 +248,7 @@ impl MeshService {
             last_round: None,
             next_round_at: None,
             recent_writes: Vec::new(),
+            writes: 0,
             removal_unsaved: false,
             pending_conflicts: Vec::new(),
         };
@@ -254,6 +267,7 @@ impl MeshService {
             calls: Mutex::new(None),
             heard: Mutex::new(BTreeSet::new()),
             snapshot: Mutex::new(snapshot),
+            written: Condvar::new(),
             rounds: AtomicU64::new(0),
             stopping: AtomicBool::new(false),
             soon: AtomicBool::new(false),
@@ -274,7 +288,9 @@ impl MeshService {
                 // `running::session`; finished handles are swept here so
                 // `stop` joins only what is live.
                 let service = Arc::clone(&accepting);
-                accepting.track(std::thread::spawn(move || service.session(stream, false)));
+                accepting.track(std::thread::spawn(move || {
+                    service.session(stream, false);
+                }));
             }
         });
         lock(&service.threads).push(accept);
@@ -299,16 +315,24 @@ impl MeshService {
         self.listening
     }
 
-    fn session(&self, stream: TcpStream, initiator: bool) {
+    fn session(&self, stream: TcpStream, initiator: bool) -> Option<MemberKey> {
         match NoiseConn::handshake(stream, initiator) {
             Ok(mut conn) => self.sync_over(&mut conn, initiator, Via::Lan),
-            Err(error) => self.log(&format!("session failed: {error}")),
+            Err(error) => {
+                self.log(&format!("session failed: {error}"));
+                None
+            }
         }
     }
 
-    /// One session over an open connection.
-    fn sync_over(&self, conn: &mut dyn pkm_mesh::session::Conn, initiator: bool, via: Via) {
-        let reports =
+    /// One session over an open connection: with whom, when it completed.
+    fn sync_over(
+        &self,
+        conn: &mut dyn pkm_mesh::session::Conn,
+        initiator: bool,
+        via: Via,
+    ) -> Option<MemberKey> {
+        let (reports, peer) =
             running::session(&self.state, &self.vault, conn, initiator, via, &|message| {
                 self.log(message)
             });
@@ -319,6 +343,7 @@ impl MeshService {
         if let Ok(state) = self.state.try_lock() {
             self.refresh(&state);
         }
+        peer
     }
 
     /// Keeps a thread for [`MeshService::stop`] to join.
@@ -375,10 +400,10 @@ impl MeshService {
         conn.finish();
     }
 
-    /// Dials the members not met since `since` over the internet, each on a
+    /// Dials the members that are not in `met` over the internet, each on a
     /// thread of its own, so one that is off holds up neither the others
     /// nor the round. One that did not answer is tried less and less often.
-    fn dial_internet(self: &Arc<Self>, since: u64) {
+    fn dial_internet(self: &Arc<Self>, met: &BTreeSet<MemberKey>) {
         let Some(internet) = lock(&self.internet).clone() else {
             return;
         };
@@ -392,14 +417,17 @@ impl MeshService {
         }
         let now = Instant::now();
         for device in devices {
-            let met = device.contact.is_some_and(|contact| contact.last >= since);
-            if device.status != DeviceStatus::Member || met {
+            if device.status != DeviceStatus::Member || met.contains(&device.key) {
                 continue;
             }
             {
                 let mut dials = lock(&self.dials);
                 let dial = dials.entry(device.key).or_default();
-                if dial.busy || dial.not_before.is_some_and(|at| at > now) {
+                if dial.busy {
+                    dial.again = true;
+                    continue;
+                }
+                if dial.not_before.is_some_and(|at| at > now) {
                     continue;
                 }
                 dial.busy = true;
@@ -425,8 +453,12 @@ impl MeshService {
                 let mut dials = lock(&service.dials);
                 let dial = dials.entry(device.key).or_default();
                 dial.busy = false;
+                let again = std::mem::take(&mut dial.again);
                 if reached {
                     (dial.failures, dial.not_before) = (0, None);
+                    if again {
+                        service.round_soon();
+                    }
                 } else if counts {
                     dial.failures += 1;
                     dial.not_before =
@@ -440,11 +472,30 @@ impl MeshService {
     fn wrote(&self, reports: &[Report]) {
         let now = contacts::now();
         let mut snapshot = lock(&self.snapshot);
+        let before = snapshot.writes;
         for path in reports.iter().flat_map(|report| &report.written) {
             snapshot.recent_writes.push((now, path.clone()));
+            snapshot.writes += 1;
+        }
+        if snapshot.writes != before {
+            self.written.notify_all();
         }
         let excess = snapshot.recent_writes.len().saturating_sub(RECENT);
         snapshot.recent_writes.drain(..excess);
+    }
+
+    /// Waits until the mesh has written other than `seen` files to the vault
+    /// folder (see [`MeshStatus::writes`]), the service stops, or `most` is
+    /// over; returns the count then. What the app shows follows from this
+    /// at once, not on the next round.
+    pub fn wait_for_writes(&self, seen: u64, most: Duration) -> u64 {
+        let (snapshot, _) = self
+            .written
+            .wait_timeout_while(lock(&self.snapshot), most, |snapshot| {
+                snapshot.writes == seen && !self.stopped()
+            })
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        snapshot.writes
     }
 
     /// Takes a new snapshot of what the state shows (the caller holds it).
@@ -635,7 +686,6 @@ impl MeshService {
     /// One round: announce, reconcile, sync with every known peer on the
     /// local network, then dial the members not met there over the internet.
     pub fn round(self: &Arc<Self>) {
-        let started = contacts::now();
         if let Some((socket, to)) = &self.announce {
             let tag = discovery::tag(&self.vault_id, discovery::hour_now());
             let datagram = discovery::encode(self.instance, &tag, self.listening.port());
@@ -679,12 +729,25 @@ impl MeshService {
             lock(&self.snapshot).last_round = Some(last);
             self.refresh(&state);
         }
+        let mut met = BTreeSet::new();
         for peer in &peers {
             if self.stopped() {
                 break;
             }
             match connect_lan(peer) {
-                Ok(stream) => self.session(stream, true),
+                Ok(stream) => {
+                    // A device that answers and soon drops the session is
+                    // most likely in the middle of another one.
+                    let began = Instant::now();
+                    let reached = self.session(stream, true).or_else(|| {
+                        if self.stopped() || began.elapsed() > LAN_CONNECT_TIMEOUT {
+                            return None;
+                        }
+                        std::thread::sleep(RETRY_AFTER);
+                        self.session(connect_lan(peer).ok()?, true)
+                    });
+                    met.extend(reached);
+                }
                 Err(error) => {
                     self.log(&format!("{peer} unreachable: {error}"));
                     // A device that is still here announces itself again;
@@ -694,7 +757,7 @@ impl MeshService {
             }
         }
         if !self.stopped() {
-            self.dial_internet(started);
+            self.dial_internet(&met);
         }
         // Auto-compaction trigger (mesh stress hunt, MESH-STRESS-03):
         // `flush()` is where a log past its byte budget is rewritten.
@@ -755,6 +818,8 @@ impl MeshService {
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         self.wake.1.notify_all();
+        drop(lock(&self.snapshot));
+        self.written.notify_all();
         if let Some(internet) = lock(&self.internet).take() {
             internet.close();
         }

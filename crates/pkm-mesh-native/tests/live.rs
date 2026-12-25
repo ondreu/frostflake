@@ -4,7 +4,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -19,13 +19,10 @@ struct Side {
     service: Arc<MeshService>,
     vault: Vault,
     folder: PathBuf,
-    log: Arc<Mutex<Vec<String>>>,
-    _dirs: [tempfile::TempDir; 2],
+    dirs: [tempfile::TempDir; 2],
 }
 
 fn start(state: MeshState, dirs: [tempfile::TempDir; 2]) -> Side {
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&log);
     let folder = dirs[1].path().to_owned();
     let settings = LanSettings {
         listen: "127.0.0.1:0".into(),
@@ -38,7 +35,7 @@ fn start(state: MeshState, dirs: [tempfile::TempDir; 2]) -> Side {
         state,
         Vault::open(&folder).unwrap(),
         settings,
-        Box::new(move |line| sink.lock().unwrap().push(line.to_owned())),
+        Box::new(|_| {}),
     )
     .unwrap();
     service.spawn();
@@ -46,8 +43,7 @@ fn start(state: MeshState, dirs: [tempfile::TempDir; 2]) -> Side {
         service,
         vault: Vault::open(&folder).unwrap(),
         folder,
-        log,
-        _dirs: dirs,
+        dirs,
     }
 }
 
@@ -64,11 +60,25 @@ fn pair(note: &str, text: &str) -> (Side, Side) {
     b.flush().unwrap();
     fs::write(da[1].path().join(note), text).unwrap();
     let (a, b) = (start(a, da), start(b, db));
-    a.service.try_at(b.service.listening());
-    b.service.try_at(a.service.listening());
+    meet(&a, &b);
     until("the note is on both", || b.folder.join(note).exists());
     std::thread::sleep(Duration::from_millis(500));
     (a, b)
+}
+
+fn meet(a: &Side, b: &Side) {
+    a.service.try_at(b.service.listening());
+    b.service.try_at(a.service.listening());
+}
+
+/// The device after the app was closed and is opened again.
+fn stop(side: Side) -> [tempfile::TempDir; 2] {
+    side.service.stop();
+    side.dirs
+}
+
+fn again(dirs: [tempfile::TempDir; 2]) -> Side {
+    start(MeshState::open(dirs[0].path()).unwrap(), dirs)
 }
 
 fn until(what: &str, done: impl Fn() -> bool) -> Duration {
@@ -162,14 +172,138 @@ fn writing_in_two_places_at_once_merges_silently() {
     let text = read(&a.folder, NOTE);
     for step in 0..30 {
         for mark in ["One:", "Two:"] {
-            assert_eq!(
-                text.matches(&format!(" {mark}{step}")).count() >= 1,
-                true,
+            assert!(
+                text.contains(&format!(" {mark}{step}")),
                 "{mark}{step}: {text}"
             );
         }
     }
     assert_eq!(conflicts([&a, &b]), 0);
+    a.service.stop();
+    b.service.stop();
+}
+
+/// The app hears of a file the mesh wrote at once, not on its next round.
+#[test]
+fn a_write_from_another_device_wakes_the_app() {
+    let (a, b) = pair(NOTE, "# Plan\n");
+    let seen = b.service.status().writes;
+    assert!(seen > 0, "the note itself came from the other device");
+    // Nothing came: the wait ends by itself.
+    let idle = b.service.wait_for_writes(seen, Duration::from_millis(200));
+    assert_eq!(idle, seen);
+    let started = Instant::now();
+    save(&a, NOTE, |text| format!("{text}More.\n"));
+    let now = b.service.wait_for_writes(seen, Duration::from_secs(20));
+    assert!(now > seen);
+    assert!(read(&b.folder, NOTE).ends_with("More.\n"));
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+    // Its own save is no news to the app that made it.
+    assert_eq!(a.service.status().writes, 0);
+    // Stopping ends a wait.
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| b.service.wait_for_writes(now, Duration::from_secs(60)));
+        std::thread::sleep(Duration::from_millis(100));
+        b.service.stop();
+        assert_eq!(waiting.join().unwrap(), now);
+    });
+    assert!(started.elapsed() < Duration::from_secs(20));
+    a.service.stop();
+}
+
+/// Both devices write while they cannot reach each other, one of them with
+/// the app closed and opened again in between, and once more with the app
+/// closed (another program edits the file).
+#[test]
+fn edits_made_apart_and_across_a_restart_are_all_kept() {
+    let (a, b) = pair(NOTE, "# Plan\n\nOne.\n\nmiddle\n\nTwo.\n");
+    let (da, db) = (stop(a), stop(b));
+    // Started again without meeting: both are offline.
+    let (a, b) = (again(da), again(db));
+    save(&a, NOTE, |text| text.replace("One.", "One. Written on A."));
+    save(&b, NOTE, |text| text.replace("Two.", "Two. Written on B."));
+    std::thread::sleep(Duration::from_millis(300));
+    let db = stop(b);
+    let file = db[1].path().join(NOTE);
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text.replace("B.", "B. Then with the app closed.")).unwrap();
+    let b = again(db);
+    save(&a, NOTE, |text| text.replace("on A.", "on A. And more."));
+    meet(&a, &b);
+    let wanted = "# Plan\n\nOne. Written on A. And more.\n\nmiddle\n\n\
+        Two. Written on B. Then with the app closed.\n";
+    until("both hold everything", || {
+        read(&a.folder, NOTE) == wanted && read(&b.folder, NOTE) == wanted
+    });
+    assert_eq!(conflicts([&a, &b]), 0);
+    a.service.stop();
+    b.service.stop();
+}
+
+/// One device's app closes and opens again while the other goes on writing
+/// and both hold unsent edits.
+#[test]
+fn a_restart_in_the_middle_of_writing_loses_nothing() {
+    let (a, mut b) = pair(NOTE, "# Plan\n\nOne:\n\nmiddle\n\nTwo:\n");
+    let add = |side: &Side, mark: &str, step: usize| {
+        save(side, NOTE, |text| {
+            let at = text.find(mark).unwrap();
+            let end = text[at..].find('\n').map_or(text.len(), |end| at + end);
+            format!("{} {mark}{step};{}", &text[..end], &text[end..])
+        });
+    };
+    for step in 0..24 {
+        add(&a, "One:", step);
+        add(&b, "Two:", step);
+        if step % 8 == 5 {
+            b = again(stop(b));
+            meet(&a, &b);
+        }
+        std::thread::sleep(Duration::from_millis(step as u64 * 31 % 60));
+    }
+    until("both hold the same", || {
+        let text = read(&a.folder, NOTE);
+        text == read(&b.folder, NOTE)
+            && (0..24).all(|step| {
+                ["One:", "Two:"]
+                    .iter()
+                    .all(|mark| text.contains(&format!(" {mark}{step};")))
+            })
+    });
+    assert_eq!(conflicts([&a, &b]), 0);
+    a.service.stop();
+    b.service.stop();
+}
+
+/// The same words changed on both devices: that is a conflict, and both
+/// versions are kept.
+#[test]
+fn the_same_words_changed_on_both_devices_are_a_conflict_that_keeps_both() {
+    let (a, b) = pair(NOTE, "# Plan\n\nMeet on Monday.\n");
+    let (da, db) = (stop(a), stop(b));
+    let (a, b) = (again(da), again(db));
+    save(&a, NOTE, |text| text.replace("Monday", "Tuesday"));
+    save(&b, NOTE, |text| text.replace("Monday", "Friday"));
+    std::thread::sleep(Duration::from_millis(300));
+    meet(&a, &b);
+    until("both show the conflict", || conflicts([&a, &b]) == 2);
+    for side in [&a, &b] {
+        let pending = side.service.pending_conflicts();
+        let all = format!("{pending:?}{}", read(&side.folder, NOTE));
+        let versions = side.service.note_versions(NOTE).unwrap();
+        let kept = |word: &str| {
+            versions.iter().any(|version| {
+                let bytes = side.service.read_note_version(NOTE, &version.revision);
+                String::from_utf8(bytes.unwrap()).unwrap().contains(word)
+            })
+        };
+        assert!(kept("Tuesday") && kept("Friday"), "{all}");
+    }
+    assert_eq!(read(&a.folder, NOTE), read(&b.folder, NOTE));
     a.service.stop();
     b.service.stop();
 }

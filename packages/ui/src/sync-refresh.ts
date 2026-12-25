@@ -12,12 +12,18 @@ export type FileRefreshTracker = {
 
 export type FileRefreshOptions = {
   delayMs?: number;
+  /** The least time between two reloads: a note being written elsewhere changes every second. */
+  everyMs?: number;
+  now?: () => number;
   schedule?: (run: () => void, ms: number) => unknown;
   cancel?: (handle: unknown) => void;
 };
 
 export function createSyncFileRefresh(refresh: () => void, options: FileRefreshOptions = {}): FileRefreshTracker {
   const delayMs = options.delayMs ?? 150;
+  const everyMs = options.everyMs ?? 2000;
+  const now = options.now ?? (() => Date.now());
+  let last = -Infinity;
   const schedule = options.schedule ?? ((run, ms) => setTimeout(run, ms));
   const cancel = options.cancel ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
   // Zero is the baseline: a first status that already reports applied writes
@@ -34,11 +40,12 @@ export function createSyncFileRefresh(refresh: () => void, options: FileRefreshO
     report(marker) {
       if (marker === undefined || marker === seen) return;
       seen = marker;
-      clear();
+      if (pending !== null) return;
       pending = schedule(() => {
         pending = null;
+        last = now();
         refresh();
-      }, delayMs);
+      }, Math.max(delayMs, last + everyMs - now()));
     },
     dispose() {
       clear();

@@ -26,6 +26,8 @@ export type DeviceMap = {
   devices: MapDevice[];
   last_round_at: number | null;
   next_round_at: number | null;
+  /** Files other devices' changes have written here since the app started sync. */
+  writes: number;
 };
 
 export const viaLabel: Record<NonNullable<MapDevice["via"]>, string> = {

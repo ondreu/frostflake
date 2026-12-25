@@ -51,11 +51,11 @@ fn write_together(seed: u64, note: &str, marks: &[&str], steps: usize) -> Result
         let who = chance.below(marks.len());
         if chance.below(3) > 0 && written[who] < steps {
             let text = shown(&devices[who]);
-            let word = format!(" {}{}", &marks[who][..1].to_lowercase(), written[who]);
+            let word = format!(" {}{}", marks[who][..1].to_lowercase(), written[who]);
             // Behind the last word this device wrote, or its mark.
             let after = match written[who] {
                 0 => marks[who].to_owned(),
-                count => format!(" {}{}", &marks[who][..1].to_lowercase(), count - 1),
+                count => format!(" {}{}", marks[who][..1].to_lowercase(), count - 1),
             };
             let at = text
                 .find(&after)
@@ -168,4 +168,94 @@ fn in_the_first_lines_of_an_empty_note() {
 #[test]
 fn in_new_lines_at_the_end_of_the_note() {
     never_conflicts("# Today\n\n- Breakfast\n", &["Anna", "Ben"]);
+}
+
+/// Both go on from the very same place, a few letters at a time.
+#[test]
+fn at_one_and_the_same_place() {
+    const WORD: &str = "pump";
+    let mut failed = Vec::new();
+    for seed in 0..40 {
+        let mut chance = Chance(seed);
+        let [mut a, mut b] = ["a", "b"].map(Replica::new);
+        a.write(NOTE, Some(b"# Plan\n\nWe write here.\n\nEnd.\n".to_vec()));
+        meet(&mut a, &mut b);
+        let whole = |who: usize| -> String {
+            let names = ["a", "b"];
+            (10..30)
+                .map(|step| format!(" {}{step}{WORD}", names[who]))
+                .collect()
+        };
+        let texts = [whole(0), whole(1)];
+        let mut typed = [0, 0];
+        let mut devices = [a, b];
+        while typed[0] < texts[0].len() || typed[1] < texts[1].len() {
+            let who = chance.below(2);
+            if chance.below(3) > 0 && typed[who] < texts[who].len() {
+                let note = shown(&devices[who]);
+                // Behind the last word begun, wherever the merge has put it.
+                let done = &texts[who][..typed[who]];
+                let begun = done.rfind(' ').map_or(" here.", |at| &done[at..]);
+                let Some((at, _)) = note
+                    .match_indices(begun)
+                    .find(|(at, _)| note[at + begun.len()..].starts_with([' ', '\n']))
+                else {
+                    failed.push(format!("seed {seed}: {begun:?} is gone from {note:?}"));
+                    break;
+                };
+                let next = (typed[who] + 1 + chance.below(6)).min(texts[who].len());
+                // A lone space at the end is not written: the editor trims it.
+                let next = if texts[who][..next].ends_with(' ') {
+                    next - 1
+                } else {
+                    next
+                };
+                let at = at + begun.len();
+                let text = format!(
+                    "{}{}{}",
+                    &note[..at],
+                    &texts[who][typed[who]..next],
+                    &note[at..]
+                );
+                devices[who].write(NOTE, Some(text.into_bytes()));
+                typed[who] = next;
+            } else {
+                let [a, b] = &mut devices;
+                meet(a, b);
+                if let Some(record) = a.pending_conflict(NOTE) {
+                    failed.push(format!(
+                        "seed {seed}: base {:?}\nshown {:?}\nother {:?}",
+                        record.base, record.shown, record.other
+                    ));
+                    break;
+                }
+            }
+        }
+        let [a, b] = &mut devices;
+        meet(a, b);
+        let note = shown(a);
+        assert_eq!(note, shown(b), "seed {seed}");
+        if a.pending_conflict(NOTE).is_none() {
+            for word in texts.iter().flat_map(|text| text.split_whitespace()) {
+                if note
+                    .split_whitespace()
+                    .filter(|found| *found == word)
+                    .count()
+                    != 1
+                    && typed
+                        .iter()
+                        .zip(&texts)
+                        .all(|(done, text)| *done == text.len())
+                {
+                    failed.push(format!("seed {seed}: {word} in {note:?}"));
+                }
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} failures: {:#?}",
+        failed.len(),
+        &failed[..failed.len().min(4)]
+    );
 }

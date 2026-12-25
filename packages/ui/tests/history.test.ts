@@ -141,3 +141,53 @@ test("an earlier version comes back with the present date", () => {
   assert.equal(keepUpdated("No properties\n", current), "No properties\n");
   assert.equal(keepUpdated(version, "No properties\n"), version);
 });
+
+test("undo takes back one's own writing after a change made elsewhere above it", () => {
+  const stack = new UndoStack();
+  stack.record("One.\n\nTwo.\n", "One.\n\nTwo. Mine\n", 0, true);
+  const now = "One. Theirs\n\nTwo. Mine\n\nAnd theirs.\n";
+  assert.ok(stack.checkUndo(now).ok);
+  const step = stack.popUndo()!;
+  assert.equal(applyPatches(now, step.inverse), "One. Theirs\n\nTwo.\n\nAnd theirs.\n");
+  stack.pushRedo(step);
+  const later = "One. Theirs, longer\n\nTwo.\n\nAnd theirs.\n";
+  assert.ok(stack.checkRedo(later).ok);
+  assert.equal(applyPatches(later, stack.peekRedo()!.forward), "One. Theirs, longer\n\nTwo. Mine\n\nAnd theirs.\n");
+});
+
+test("undo puts deleted text back where it was, not where its position is now", () => {
+  const stack = new UndoStack();
+  stack.record("One.\n\nTwo and three.\n", "One.\n\nTwo.\n", 0, false);
+  const now = "One. Theirs\n\nTwo.\n";
+  assert.ok(stack.checkUndo(now).ok);
+  assert.equal(applyPatches(now, stack.peekUndo()!.inverse), "One. Theirs\n\nTwo and three.\n");
+});
+
+test("typing that goes on after a change made elsewhere is one step without that change", () => {
+  const stack = new UndoStack();
+  stack.record("One.\n\nTwo.\n", "One.\n\nTwo. My\n", 0, true);
+  stack.record("One. Theirs\n\nTwo. My\n", "One. Theirs\n\nTwo. My words\n", 1000, true);
+  assert.equal(stack.undoDepth, 1);
+  const now = "One. Theirs\n\nTwo. My words\n";
+  assert.ok(stack.checkUndo(now).ok);
+  assert.equal(applyPatches(now, stack.peekUndo()!.inverse), "One. Theirs\n\nTwo.\n");
+});
+
+test("older steps follow too, one after the other", () => {
+  const stack = new UndoStack();
+  stack.record("a\n\nb\n", "a1\n\nb\n", 0, false);
+  stack.record("a1\n\nb\n", "a1\n\nb2\n", 5000, false);
+  let now = "é\n\na1\n\nmiddle\n\nb2\n";
+  for (const wanted of ["é\n\na1\n\nmiddle\n\nb\n", "é\n\na\n\nmiddle\n\nb\n"]) {
+    assert.ok(stack.checkUndo(now).ok);
+    now = applyPatches(now, stack.popUndo()!.inverse);
+    assert.equal(now, wanted);
+  }
+});
+
+test("undo is refused when the change made elsewhere is in one's own words", () => {
+  const stack = new UndoStack();
+  stack.record("One.\n", "One. My words\n", 0, true);
+  assert.equal(stack.checkUndo("One. My other words\n").ok, false);
+  assert.equal(stack.undoDepth, 1, "the step stays");
+});

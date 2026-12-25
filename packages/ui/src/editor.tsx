@@ -115,6 +115,8 @@ export type PanelContext = {
   view: "preview" | "source";
   /** Reloads the file explorer after files were added, moved, or removed. */
   refreshFiles: () => void;
+  /** Shows the open notes as their files are now, in place: for notes sync has written. */
+  reread: () => void;
   /** Opens the vault-level Recently deleted view. */
   openTrash: () => void;
 };
@@ -1452,6 +1454,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
   }
 
+  /** Sync wrote something: the open notes follow their files, with no other sign than the new text. */
+  function reread() {
+    const shown = noteRef.current;
+    for (const path of new Set(openNow.current)) void readLatest(path).then((latest) => {
+      if (path !== shown?.path || latest.revision !== noteRef.current?.revision || beside?.path === path) acceptNote(latest);
+    }, (error) => {
+      // Deleted on another device: say so, as opening it would.
+      if (path === noteRef.current?.path && /NotFoundError|not_found/i.test(errorMessage(error)) && !isUnsaved(path)) void loadNote(path);
+    });
+  }
+
   function acceptNote(saved: Snapshot) {
     saves.current.set(saved.path, (saves.current.get(saved.path) ?? 0) + 1);
     setNote((current) => current?.path === saved.path ? saved : current);
@@ -1544,7 +1557,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   };
   useEffect(() => onOpenAi((target) => openAiPage.current(target)), []);
   const context: PanelContext = {
-    capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
+    capabilities, openPath, reread, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
     refreshFiles, openTrash: () => { settingsBridge.current.leave?.(); selectView(TRASH); },
   };
   const vaultTop = <VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}

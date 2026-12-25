@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts } from "../../../packages/ui/src/conflict-review";
 import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui/src/pending-conflicts";
 import { DeviceMapView, meshSummary, type DeviceMap } from "../../../packages/ui/src/device-map";
-import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
+import { errorMessage } from "../../../packages/ui/src/host";
 import { SyncPill } from "../../../packages/ui/src/shell";
 import { t } from "../../../packages/ui/src/i18n";
 import { OutsideNetwork } from "../../../packages/ui/src/outside-network";
@@ -64,6 +64,11 @@ type SyncView = { status: SyncStatus | null; mesh: DeviceMap | null; error: stri
 /** Conflict copies in the vault, read again after each sync round and each review. */
 export const conflicts = conflictStore(() => tauriHost.listConflicts());
 
+/** Moves with every mesh round, session and written file: each may change which conflicts there are. */
+function meshMoves(mesh: DeviceMap): number {
+  return (mesh.last_round_at ?? 0) + mesh.writes + mesh.devices.reduce((sum, device) => sum + device.sessions, 0);
+}
+
 /** Polls the embedded sync service once for the whole window. */
 const store = (() => {
   let view: SyncView = { status: null, mesh: null, error: "" };
@@ -81,15 +86,32 @@ const store = (() => {
         invoke<SyncStatus | null>("sync_status"), invoke<DeviceMap | null>("mesh_devices"),
       ]);
       // Conflict copies can appear after any round.
-      if ((status && rounds !== status.rounds) || (mesh && meshRound !== mesh.last_round_at)) {
+      if ((status && rounds !== status.rounds) || (mesh && meshRound !== meshMoves(mesh))) {
         rounds = status?.rounds ?? null;
-        meshRound = mesh?.last_round_at ?? null;
+        meshRound = mesh && meshMoves(mesh);
         await conflicts.refresh();
       }
       set({ status, mesh, error: "" });
     } catch (error) {
       set({ error: errorMessage(error) });
     }
+  }
+  /** Asks the mesh to say when it has written a file, so that shows at once and not at the next poll. */
+  let listening = false;
+  async function listen() {
+    if (listening) return;
+    listening = true;
+    let writes: number | null = null;
+    while (listeners.size) {
+      const asked = Date.now();
+      const now: number | null = await invoke<number | null>("mesh_writes", { seen: writes }).catch(() => null);
+      if (now !== null && writes !== null && now !== writes) await poll();
+      writes = now;
+      // Without a device group there is nothing to wait for; one that is stopping answers at once.
+      const pause = now === null ? POLL_MS : asked + 50 - Date.now();
+      if (pause > 0) await new Promise((done) => window.setTimeout(done, pause));
+    }
+    listening = false;
   }
   return {
     /** Reads the status now (after sync was set up, say). */
@@ -98,6 +120,7 @@ const store = (() => {
       listeners.add(listener);
       if (listeners.size === 1) {
         void poll();
+        void listen();
         timer = window.setInterval(() => void poll(), POLL_MS);
       }
       return () => {
@@ -118,37 +141,33 @@ const useSync = () => useSyncExternalStore(store.subscribe, store.get);
  */
 export function useSyncChanges(): number | undefined {
   const { status, mesh } = useSync();
-  if (mesh) return Math.max(0, ...mesh.devices.map((device) => device.last_session_at ?? 0));
+  if (mesh) return mesh.writes + Math.max(0, ...mesh.devices.map((device) => device.last_session_at ?? 0));
   return status ? status.pulled + status.pushed : undefined;
 }
 
 /**
- * Sync at a glance in the top bar. When sync changes the open note, the
- * note reloads by itself (an open edit stays anchored to its text). Renders
- * nothing when the app runs without `--sync`.
+ * Sync at a glance in the top bar. When sync changes an open note, `reread`
+ * shows it in place: the caret, the selection and open edits stay with their
+ * text. Renders nothing when the app runs without `--sync`.
  */
-export function SyncStatusPill({ note, open }: { note: Snapshot | undefined; open: (path: string) => Promise<void> }) {
+export function SyncStatusPill({ reread }: { reread: () => void }) {
   const { status, mesh, error } = useSync();
   const copies = useConflicts(conflicts);
-  const pending = usePendingConflicts(tauriHost, status?.rounds ?? mesh?.last_round_at).records;
+  const pending = usePendingConflicts(tauriHost, status?.rounds ?? (mesh && meshMoves(mesh))).records;
   const reviewCount = copies.length + pending.length;
-  const pulled = useRef<number | null>(null);
-  const noteRef = useRef(note);
-  noteRef.current = note;
+  const seen = useRef<string | null>(null);
+  const latest = useRef(reread);
+  latest.current = reread;
 
   useEffect(() => {
     if (!status && !mesh) return;
-    // A server round that pulled something, or any mesh round, may have
-    // changed the open note.
-    const marker = status ? status.pulled : mesh?.last_round_at ?? 0;
-    const before = pulled.current;
-    pulled.current = marker;
-    const current = noteRef.current;
-    if (before === null || marker <= before || !current) return;
-    void invoke<Snapshot>("read_note", { path: current.path }).then((latest) => {
-      if (latest.revision !== noteRef.current?.revision) void open(current.path);
-    }, () => {});
-  }, [status, mesh, open]);
+    // A server round that pulled something, a file the mesh wrote, or a mesh
+    // round (it notices other programs' edits) may have changed the open note.
+    const marker = status ? `${status.pulled}` : `${mesh?.writes}/${mesh?.last_round_at}`;
+    const before = seen.current;
+    seen.current = marker;
+    if (before !== null && before !== marker) latest.current();
+  }, [status, mesh]);
 
   if (mesh) {
     const summary = meshSummary(mesh);
@@ -198,7 +217,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
       <div className="sync-settings-view">
         {problem}
         <SyncStatusCard glance={meshGlance(mesh)} />
-        {reviews(mesh.last_round_at)}
+        {reviews(meshMoves(mesh))}
         <SetCard title={t("sync.devices", "Devices")}>
           <DeviceMapView map={mesh} onRemove={(fingerprints) => tauriSyncSetup.removeDevices(fingerprints).finally(() => store.refresh())} />
           {!mesh.this_removed && <AddDevice host={tauriSyncSetup} />}

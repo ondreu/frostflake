@@ -19,7 +19,8 @@
 //! `theirs` first, so every device that merges the same pair gets the same
 //! bytes; when one insertion starts with the whole other one (a device that
 //! saw fewer of the same appended lines, as after a server lost recent
-//! versions), only the longer one is kept.
+//! versions), only the longer one is kept. Words both sides added at one
+//! place of a prose line follow the same rule: neither changed the other's.
 //!
 //! Frontmatter merges per top-level key: different keys changed on each side
 //! both apply, a key one side changed and the other removed keeps the change,
@@ -1294,10 +1295,60 @@ fn merge_words(base: &str, ours: &str, theirs: &str) -> Option<String> {
                 }
                 merged.push_str(&text);
             }
-            Chunk::Conflict { .. } => return None,
+            Chunk::Conflict {
+                base, ours, theirs, ..
+            } => {
+                if touches_syntax(&base, &ours) || touches_syntax(&base, &theirs) {
+                    return None;
+                }
+                merged.push_str(&insert_both(&base, &ours, &theirs)?);
+            }
         }
     }
     Some(merged)
+}
+
+/// Both sides only added text around `base` (nothing, when both wrote at one
+/// place): all of it is kept, `theirs` first, as with inserted lines. What
+/// goes on from a word of the base stays with that word. None when a side
+/// changed the base itself, or when words would run together.
+fn insert_both(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let added = |side: &str| {
+        let after = side
+            .strip_prefix(base)
+            .map(|after| (String::new(), after.to_owned()));
+        after.or_else(|| Some((side.strip_suffix(base)?.to_owned(), String::new())))
+    };
+    let ((our_pre, our_post), (their_pre, their_post)) = (added(ours)?, added(theirs)?);
+    let spaced =
+        |a: &str, b: &str| a.ends_with(char::is_whitespace) || b.starts_with(char::is_whitespace);
+    let join = |first: &str, second: &str| {
+        if first.starts_with(second) {
+            Some(first.to_owned())
+        } else if second.starts_with(first) {
+            Some(second.to_owned())
+        } else {
+            spaced(first, second).then(|| format!("{first}{second}"))
+        }
+    };
+    // The side that goes on in the word itself is the one next to it.
+    let in_word = |text: &str, edge: Option<char>| {
+        !base.is_empty()
+            && !base.ends_with(char::is_whitespace)
+            && edge.is_some_and(|c| !c.is_whitespace())
+            && !text.is_empty()
+    };
+    let post = if in_word(&our_post, our_post.chars().next()) {
+        join(&our_post, &their_post)?
+    } else {
+        join(&their_post, &our_post)?
+    };
+    let pre = if in_word(&their_pre, their_pre.chars().next_back()) {
+        join(&our_pre, &their_pre)?
+    } else {
+        join(&their_pre, &our_pre)?
+    };
+    Some(format!("{pre}{base}{post}"))
 }
 
 enum Chunk {
@@ -2029,6 +2080,34 @@ mod tests {
         let more = format!("{fewer}- [ ] Task 8\r\n");
         assert_eq!(clean(BASE, &more, &fewer), more);
         assert_eq!(clean(BASE, &fewer, &more), more);
+    }
+
+    #[test]
+    fn words_written_at_one_place_on_both_sides_are_all_kept() {
+        let base = "# Plan\n\nBen writes here.\n";
+        let with = |words: &str| base.replace("here.", &format!("here.{words}"));
+        let merged = |ours: &str, theirs: &str| clean(base, &with(ours), &with(theirs));
+        assert_eq!(
+            merged(" alpha bravo", " one two"),
+            with(" one two alpha bravo")
+        );
+        assert_eq!(merged(" alpha", " alpha bravo"), with(" alpha bravo"));
+        assert_eq!(merged(" ", " one"), with(" one"));
+        // Going on in a word while the other writes in front of it or behind.
+        let base = "Ben writes here. al\n";
+        for (ours, theirs, both) in [
+            ("alpha bra", "one al", "one alpha bra"),
+            ("alpha bra", "al one", "alpha bra one"),
+        ] {
+            let with = |words: &str| base.replace("al\n", &format!("{words}\n"));
+            assert_eq!(clean(base, &with(ours), &with(theirs)), with(both));
+            assert_eq!(clean(base, &with(theirs), &with(ours)), with(both));
+        }
+        // One word written two ways, and words that would run together.
+        for (ours, theirs) in [("alpha", "algebra"), ("also", "alone more")] {
+            let with = |words: &str| base.replace("al\n", &format!("{words}\n"));
+            assert_eq!(merge3(base, &with(ours), &with(theirs)), Merge::Conflict);
+        }
     }
 
     #[test]

@@ -80,7 +80,7 @@ impl Running {
     }
 }
 
-fn start(state: tempfile::TempDir) -> Running {
+fn start(state: tempfile::TempDir, interval: u64) -> Running {
     let vault = tempfile::tempdir().unwrap();
     let service = MeshService::start(
         MeshState::open(state.path()).unwrap(),
@@ -90,7 +90,7 @@ fn start(state: tempfile::TempDir) -> Running {
             peers: Vec::new(),
             discover: None,
             announce: None,
-            interval: 1,
+            interval,
         },
         Box::new(|_| {}),
     )
@@ -105,6 +105,10 @@ fn start(state: tempfile::TempDir) -> Running {
 
 /// Two paired devices, running.
 fn pair() -> ([Running; 2], [MemberKey; 2]) {
+    pair_every(1)
+}
+
+fn pair_every(interval: u64) -> ([Running; 2], [MemberKey; 2]) {
     let states = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
     let root = RecoveryKit::generate().root_key("pass");
     let mut a = MeshState::create_first(states[0].path(), &root, "Desktop").unwrap();
@@ -116,7 +120,7 @@ fn pair() -> ([Running; 2], [MemberKey; 2]) {
     b.flush().unwrap();
     let keys = [a.device.member_key(), b.device.member_key()];
     drop((a, b));
-    (states.map(start), keys)
+    (states.map(|state| start(state, interval)), keys)
 }
 
 #[test]
@@ -161,6 +165,45 @@ fn devices_apart_sync_through_the_relay_until_it_is_turned_off() {
         "{:?}",
         started.elapsed()
     );
+}
+
+/// Saves close together, as while someone types: each one arrives at once,
+/// also one made while a session runs or in the second of the last one.
+#[test]
+fn what_is_typed_arrives_over_the_internet_without_waiting_for_a_round() {
+    let runtime = Runtime::new().unwrap();
+    let (_server, relay) = relay(&runtime);
+    let ([a, b], _) = pair_every(30);
+    a.write("Plan.md", "start\n");
+    for device in [&a, &b] {
+        device
+            .service
+            .set_internet(Some(&|key| node(key, relay.clone())))
+            .unwrap();
+    }
+    assert!(eventually(|| b.has("Plan.md", "start\n")));
+    let mut slowest = Duration::ZERO;
+    for step in 0..60u64 {
+        let text = format!("word {step}\n");
+        a.write("Plan.md", &text);
+        a.service.round_soon();
+        if step % 5 != 4 {
+            std::thread::sleep(Duration::from_millis(step * 37 % 120));
+            continue;
+        }
+        let started = Instant::now();
+        while !b.has("Plan.md", &text) {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "save {step} waits for the next round"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        slowest = slowest.max(started.elapsed());
+    }
+    println!("slowest: {slowest:?}");
+    a.service.stop();
+    b.service.stop();
 }
 
 /// The membership check stays with every session: the relay's token lets a

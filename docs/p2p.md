@@ -163,6 +163,31 @@ points, adopted unless noted:
   encryption is not the difference; the integration is. The plain-language
   section above is corrected accordingly.
 
+### How quickly text arrives (December 25, 2026)
+
+- The editor saves about a second after the first unsaved letter and again
+  every second while typing goes on; it does not wait for a pause. Each save
+  wakes the mesh, which sends at once. So do writes by MCP and the agents.
+- A save made while a session with that device still runs, or in the same second
+  as the last contact, starts another session right after it. It does not wait
+  for the next 30-second round.
+- The service counts the writes it made to the vault (`MeshStatus.writes`), and
+  the desktop app waits for that count (`mesh_writes`, a long poll of at most 20
+  seconds) instead of looking at the time of the last round. The open notes are
+  read again at once; lists at most every two seconds.
+- The open note takes a change from elsewhere in without being opened again:
+  caret, selection and undo stay, letters not saved yet are put back at their
+  place in the new text, and only the same words changed on both sides show the
+  conflict banner. The text a banner holds is kept until it is answered, also
+  when writing goes on.
+- Undo takes back one's own steps only, moved to where their text is now; a step
+  whose text the other side changed is refused.
+- `scripts/desktop_live_typing.mjs` drives all of this with two real desktop
+  apps, `crates/pkm-mesh-native/tests/live.rs` with two services.
+
+Known: three devices that all add lines at the very end of one note at once can
+still get a conflict (12 of 400 random runs; nothing is lost).
+
 Decisions taken in the first model (`crates/pkm-mesh`, December 6):
 
 - A path is a file's identity; a rename travels as a delete and a create.

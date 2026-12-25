@@ -262,6 +262,18 @@ refuses and becomes the pending-conflict prompt instead of a file.
   device) with updated ones until they are updated too; nothing is lost, their
   edits wait. Sync through a server does not compare versions and goes on, so
   an old client there can still ask about `updated`.
+- December 25 (merge algorithm 17): words both sides added at one and the same
+  place, with nothing there changed, are all kept: `theirs` first, a word
+  someone went on writing stays in one piece, and one addition that continues
+  the other is kept once. It is refused where words would run together or
+  where the line holds inline Markdown at that place. Replacing or deleting
+  the same words still asks. This is `merge3`, so it holds for sync through a
+  server and for the open editor too. In the mesh, versions with several common
+  ancestors (two devices that both write while they sync) are merged over a
+  base merged from those ancestors, as Git's recursive merge does, instead of
+  over one of them; before, text both devices already had was taken for a
+  second change. Devices on algorithm 16 and 17 refuse to sync directly until
+  both are updated; nothing is lost, their edits wait.
 
 The corpus test also pins, for every clean case: swapping the sides gives the
 same bytes, and merging twice gives the same bytes (deterministic).
