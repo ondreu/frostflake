@@ -136,3 +136,28 @@ test("what a page asked for when it was let run is kept with that permission, an
     if (previous) Object.defineProperty(globalThis, "localStorage", previous); else delete (globalThis as any).localStorage;
   }
 });
+
+test("a card that may add lines to one note may add them to no other", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  } });
+  try {
+    const hash = "a".repeat(64), plan = "vault:action:append-note:Garden/Plan.md" as const;
+    grantArtifactPermission("v", "card", "run", hash, undefined, undefined, []);
+    assert.equal(grantArtifactPermission("v", "card", plan, hash), true);
+    assert.equal(hasArtifactPermission("v", "card", plan, hash), true);
+    assert.equal(hasArtifactPermission("v", "card", "vault:action:append-note:Garden/Other.md", hash), false);
+    assert.equal(hasArtifactPermission("v", "other card", plan, hash), false);
+    assert.deepEqual(allowedAsks("v", "card")?.asks, ["action.append-note"]);
+    for (const path of ["", "*", "Plan", ".obsidian/a.md", "a/../b.md", "/a.md", "a\\b.md", "a\n.md"])
+      assert.equal(grantArtifactPermission("v", "card", `vault:action:append-note:${path}`, hash), false, path);
+    assert.equal(revokeArtifactPermission("v", "card", plan), true);
+    assert.equal(hasArtifactPermission("v", "card", plan, hash), false);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});

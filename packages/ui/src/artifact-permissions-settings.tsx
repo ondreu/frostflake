@@ -6,12 +6,13 @@ import { findGrantOptions, hearthCardTitles, type GrantOption } from "./artifact
 import {
   grantArtifactPermission, hasArtifactPermission, hasVaultArtifactPermission,
   isArtifactAskAgainOnChange, listArtifactPermissions, revokeArtifactPermission,
-  setArtifactAskAgainOnChange, subscribeArtifactPermissions, type ArtifactPermissionGrant,
+  APPEND_NOTE, setArtifactAskAgainOnChange, subscribeArtifactPermissions, type ArtifactPermissionGrant,
 } from "./artifact-permissions";
 
 const capabilityName = (capability: string) => {
   if (capability === "run") return t("artifactPermissions.run", "Run artifact code");
   if (capability.startsWith("network:")) return t("artifactPermissions.network", "Connect to {host}", { host: capability.slice(8) });
+  if (capability.startsWith(APPEND_NOTE)) return t("artifactPermissions.appendNote", "Add lines to {note}", { note: capability.slice(APPEND_NOTE.length) });
   if (capability.startsWith("vault:query:")) return t("artifactPermissions.query", "Read {query} data", { query: capability.slice(12) });
   if (capability.startsWith("vault:action:")) return t("artifactPermissions.action", "Perform {action}", { action: capability.slice(13) });
   return capability;
