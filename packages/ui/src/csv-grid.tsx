@@ -3,13 +3,13 @@ import type { CellMark } from "./cell-write";
 import { CsvCell, useCellMarkdown, useCellParts } from "./cell-markdown";
 import { unsavedText, useCsvSheet } from "./csv-sheet";
 import { EditMark } from "./edit-mark";
-import { downloadBytes, GridMenuItem, type GridPosition } from "./grid-controls";
-import { errorMessage, type NoteHost, type Snapshot } from "./host";
+import { GridMenuItem, type GridPosition } from "./grid-controls";
+import type { DraggedCells, NoteHost, Snapshot } from "./host";
 import { t } from "./i18n";
 import { MarkdownGrid } from "./markdown-grid";
 import type { PartsContext } from "./preview-parts";
-
-const EXCEL = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+import { blockBook, fileBook } from "./sheet-book";
+import { useSheetFiles } from "./sheet-files";
 
 /** A CSV file, or a CSV block of a note, in the Grid that Markdown tables open in too. */
 export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockIndex, onConvertBack, openPath }: {
@@ -25,13 +25,15 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
 }) {
   const [editing, setEditing] = useState(false);
   const [suggestions, setSuggestions] = useState({ paths: [] as string[], tags: [] as string[] });
-  const saved = (next: Snapshot, index: number | undefined, written: boolean) => {
+  const saved = (next: Snapshot, index: number | undefined, written: boolean, followed: string[] = []) => {
     onNote(next, index);
-    if (written) onStatus?.(t("editor.saved", "Saved."));
+    if (written) onStatus?.(followed.length ? t("csv.savedFollowed", "Saved. Formulas in {files} follow.", { files: followed.map((path) => path.slice(path.lastIndexOf("/") + 1)).join(", ") })
+      : t("editor.saved", "Saved."));
   };
   const { rows, computed, problem, unsaved, writer } = useCsvSheet({ host, note, blockIndex, onNote: saved, open: editing });
   const inline = useCellMarkdown(host, rows);
   const parts = useCellParts(host, note.path, openPath);
+  const files = useSheetFiles(host, (text) => onStatus?.(text));
   const [mark] = useState(() => new EditMark<CellMark>());
   const onEditing = useCallback((next: boolean) => {
     mark.editing(next, () => writer.mark());
@@ -53,14 +55,12 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
     ? <p className="notice" role="alert">{t("csv.unreadable", "This table cannot be shown: {reason}", { reason: problem })}</p>
     : <p className="att-pending" role="status">{t("csv.loading", "Loading table…")}</p>;
 
-  /** Exports the shown values and the formula text. */
-  function exportXlsx() {
-    const cells = rows!.map((line, row) => line.map((text, column) => ({ text: values![row][column] ?? text,
-      formula: row > 0 && text.startsWith("=") ? text.slice(1) : null })));
-    const name = "sheet.xlsx";
-    host.exportXlsx!(name, cells).then((bytes) => downloadBytes(name, bytes, EXCEL), (error) => onStatus?.(errorMessage(error)));
+  const name = note.path.split("/").at(-1)!.replace(/\.(csv|md)$/i, "");
+  async function exportXlsx() {
+    const book = blockIndex === undefined ? await fileBook(host, note.path, rows!) : await blockBook(host, note.source, blockIndex);
+    await files.exportXlsx(`${name}.xlsx`, book);
   }
-  const write = (cells: { at: GridPosition; value: string }[]) => writer.cells(cells, rows, mark.current ?? undefined).then(() => undefined);
+  const write = (cells: { at: GridPosition; value: string }[], moved?: DraggedCells) => writer.cells(cells, rows, mark.current ?? undefined, moved).then(() => undefined);
   return <div className="csv-grid" data-csv-block={blockIndex}>
     {problem && <p className="notice" role="alert">{problem}</p>}
     {unsaved.length > 0 && <div className="notice csv-unsaved" role="alert">
@@ -69,13 +69,15 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
     </div>}
     <MarkdownGrid csv rows={rows} values={values} markdown="" canWrite={canWrite} render={render} onEditing={onEditing}
       edit={(at, value) => write([{ at, value }])} editCells={write}
-      plan={canWrite ? (edit) => writer.structure(edit, rows, rows.map((row, r) => row.map((raw, c) => values[r][c] ?? raw))) : undefined}
+      plan={canWrite ? (edit) => writer.structure(edit, rows) : undefined}
       undo={writer.canUndo() ? () => void writer.undo() : undefined} redo={writer.canRedo() ? () => void writer.redo() : undefined}
       notePaths={suggestions.paths} tags={suggestions.tags}
+      onExportCsv={() => void files.exportCsv(`${name}.csv`, rows, values)}
       workbookActions={<>
-        {host.exportXlsx && <GridMenuItem icon="download" onClick={exportXlsx}>{t("grid.exportXlsx", "Export XLSX")}</GridMenuItem>}
+        {host.sheetExchange && <GridMenuItem icon="download" onClick={() => void exportXlsx()}>{t("grid.exportXlsx", "Export XLSX")}</GridMenuItem>}
         {onConvertBack && canWrite && <GridMenuItem icon="table" data-convert-back onClick={onConvertBack}>
           {t("csv.toMarkdown", "Convert back to Markdown table")}</GridMenuItem>}
       </>} />
+    {files.dialog}
   </div>;
 }

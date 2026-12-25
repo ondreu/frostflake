@@ -3821,7 +3821,6 @@ version = "0.1.0"
 dependencies = [
  "pkm-formula",
  "pkm-syntax",
- "pkm-xlsx",
  "proptest",
  "regex-lite",
  "schemars",
@@ -4269,6 +4268,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-tables-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-tasks-web"
 version = "0.1.0"
 dependencies = [
@@ -4362,10 +4370,6 @@ dependencies = [
  "serde",
  "serde_json",
 ]
-
-[[package]]
-name = "pkm-xlsx"
-version = "0.1.0"
 
 [[package]]
 name = "plist"

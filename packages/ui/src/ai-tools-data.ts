@@ -5,13 +5,14 @@ import { allFiles, changedLines, noteNamed, oneFile, type AreaContext, type Area
 import { checkDiagrams } from "./ai-diagram-check.ts";
 import { fileColumn } from "./base-model.ts";
 import { composeBase } from "./base-write.ts";
-import { planCsv, readRows } from "./cell-write.ts";
+import { planCsv, readRows, type FileChange } from "./cell-write.ts";
 import { csvFences } from "./csv-fence.ts";
 import { FORMULA_ERRORS } from "./formula-functions.ts";
 import { columnName } from "./grid.ts";
 import { applyPatches } from "./history.ts";
 import type { BaseFilter, BaseResult, BaseViewEdit, Comment, CsvBlockEdit, MermaidOperation, NoteHost, Snapshot, TableEdit } from "./host.ts";
 import { applyPatch, sliceBytes, type Unit } from "./units.ts";
+import { csvBeside, fileValues } from "./sheet-book.ts";
 
 const LIMIT = 40_000;
 const cut = (value: string) => value.length > LIMIT ? `${value.slice(0, LIMIT)}\n[…cut: it is longer]` : value;
@@ -118,28 +119,26 @@ function tableEdit(rows: string[][], change: Record<string, unknown>): TableEdit
 }
 
 /** The present value of each formula cell of a sheet; null where a cell is plain. */
-async function formulaValues(host: NoteHost, source: string, blockIndex: number | undefined): Promise<(string | null)[][]> {
-  const computed = await core(blockIndex === undefined ? host.sheetFormulas(source) : host.csvBlock(source, blockIndex));
+async function formulaValues(host: NoteHost, path: string, source: string, rows: string[][], blockIndex: number | undefined): Promise<(string | null)[][]> {
+  const computed = await core(blockIndex === undefined ? fileValues(host, path, source, rows) : host.csvBlock(source, blockIndex));
   return "values" in computed ? computed.values : [];
 }
 
 const isError = (value: string) => Object.hasOwn(FORMULA_ERRORS, value);
-/** What an error means there; other tables of a note are only read together in the workbook view. */
-const errorSaid = (formula: string, value: string) => formula.includes("!") ? "it reads another table of the note, which only the app's workbook view works out" : FORMULA_ERRORS[value];
 
 /** How many formula cells an answer names; the rest are counted. */
 const VALUES_TOLD = 60;
 
 /** The formulas of a sheet as they work out now, errors first, for the answer to a change. */
-async function valuesNow(host: NoteHost, source: string, blockIndex: number | undefined): Promise<string> {
+async function valuesNow(host: NoteHost, path: string, source: string, blockIndex: number | undefined): Promise<string> {
   const rows = await rowsOf(host, { source } as Snapshot, { kind: "csv", at: 0, blockIndex });
-  const values = await formulaValues(host, source, blockIndex);
+  const values = await formulaValues(host, path, source, rows, blockIndex);
   const cells = values.flatMap((row, r) => row.flatMap((value, c) => value === null ? [] : [{ row: r, name: rows[0]?.[c] || columnName(c), at: `${columnName(c)}${r + 1}`, formula: rows[r]?.[c] ?? "", value }]));
   if (!cells.length) return "";
   const wrong = cells.filter((cell) => isError(cell.value));
   const told = [...wrong, ...cells.filter((cell) => !isError(cell.value))].slice(0, VALUES_TOLD);
   return `${wrong.length ? `${wrong.length} of ${cells.length} formulas show an error; correct them. ` : ""}Formulas now: ${told.map((cell) =>
-    `row ${cell.row} ${cell.name} (${cell.at}) ${cell.formula} is ${cell.value || "empty"}${isError(cell.value) ? ` (${errorSaid(cell.formula, cell.value)})` : ""}`).join("; ")}${
+    `row ${cell.row} ${cell.name} (${cell.at}) ${cell.formula} is ${cell.value || "empty"}${isError(cell.value) ? ` (${FORMULA_ERRORS[cell.value]})` : ""}`).join("; ")}${
     cells.length > told.length ? `; and ${cells.length - told.length} more, see read_table` : ""}.`;
 }
 
@@ -160,6 +159,9 @@ async function editTable(host: NoteHost, args: Record<string, unknown>): Promise
   needs(changes.length, "Nothing to change.");
   changes.forEach(checkChange);
   let source = note.source, kind = tables[index].kind;
+  // Formulas in the CSV files beside a CSV file follow its cells, in the same change.
+  const beside = /\.csv$/i.test(path) ? await csvBeside(host, path) : undefined;
+  const others = new Map<string, FileChange>();
   for (const change of changes) {
     const now = { ...note, source };
     const table = (await tablesIn(host, path, source))[index];
@@ -182,20 +184,18 @@ async function editTable(host: NoteHost, args: Record<string, unknown>): Promise
     }
     const csv: CsvBlockEdit | null = edit.op === "sort" ? { op: "sort", column: edit.column, descending: edit.direction === "descending", keep_last: edit.keep_last }
       : edit.op === "insert_column" ? { op: "insert_column", column: edit.column, header: edit.header ?? "", values: edit.values ?? [] } : null;
-    if (csv) {
-      const patch = await core(host.planCsvBlockEdit(source, table.blockIndex, csv));
-      if (patch) source = applyPatch(source, 0, patch);
-      continue;
-    }
     const place = { note: now, blockIndex: table.blockIndex };
-    source = await core(planCsv(host, place, edit.op === "set_cell" ? { cells: [{ at: { row: edit.row, column: edit.column }, value: edit.value }] } : { edit }));
+    const plan = await core(planCsv(host, place, csv ? { core: csv }
+      : edit.op === "set_cell" ? { cells: [{ at: { row: edit.row, column: edit.column }, value: edit.value }] } : { edit }, beside));
+    source = plan.source;
+    for (const file of plan.files) others.set(file.path, { ...file, before: others.get(file.path)?.before ?? file.before });
   }
   needs(source !== note.source, "Nothing would change.");
-  const change = rewriteChange(host, [{ path, revision: note.revision, before: note.source, after: source }], `Edit the table in ${path}`,
+  const change = rewriteChange(host, [{ path, revision: note.revision, before: note.source, after: source }, ...others.values()], `Edit the table in ${path}`,
     { path, ...changedLines(note.source, source) });
   const table = (await tablesIn(host, path, source))[index];
   // The values go back with the answer, so there is nothing left to recalculate or to read again.
-  const said = table?.kind === "csv" ? await valuesNow(host, source, table.blockIndex) : "";
+  const said = table?.kind === "csv" ? await valuesNow(host, path, source, table.blockIndex) : "";
   if (said) change.said = () => said;
   return changes.some((item) => item.op === "delete_row" || item.op === "delete_column") ? { ...change, ask: true } : change;
 }
@@ -351,13 +351,13 @@ export const read: AreaModule["read"] = async (call, { host, report }: AreaConte
       const { path, note, index, tables } = await tableNamed(host, args);
       const table = tables[index];
       const rows = await rowsOf(host, note, table);
-      const values = table.kind === "csv" ? await formulaValues(host, note.source, table.blockIndex) : [];
+      const values = table.kind === "csv" ? await formulaValues(host, path, note.source, rows, table.blockIndex) : [];
       report?.({ kind: "read", label: "Read a table of", paths: [path] });
       return cut(JSON.stringify({ path, table: index + 1, of: tables.length, kind: table.kind, header: rows[0] ?? [],
         ...(table.kind === "csv" ? { note: "In a formula the header is row 1, so row 1 here is row 2 there." } : {}),
         rows: rows.slice(1).map((cells, at) => ({ row: at + 1, cells: cells.map((cell, c) => {
           const value = values[at + 1]?.[c];
-          return value == null ? cell : { formula: cell, value, ...(isError(value) ? { problem: errorSaid(cell, value) } : {}) };
+          return value == null ? cell : { formula: cell, value, ...(isError(value) ? { problem: FORMULA_ERRORS[value] } : {}) };
         }) })) }));
     }
     case "query_base": {

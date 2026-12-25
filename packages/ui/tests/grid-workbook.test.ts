@@ -24,7 +24,7 @@ test("workbook sheets follow note order, with duplicate nearest headings numbere
   });
   const sheets = workbookSheets(source, units, (index) => `Table ${index}`);
   assert.deepEqual(sheets.map(({ name, csvIndex }) => [name, csvIndex]), [
-    ["Table 1", undefined], ["Table 2", 0], ["Report", 2],
+    ["Table 1", undefined], ["Table 2", 0], ["Table 3", 1], ["Table 4", 2],
   ]);
 });
 

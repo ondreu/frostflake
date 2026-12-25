@@ -66,8 +66,8 @@ fn operators_and_precedence() {
     for (formula, expected) in [
         ("=1+2*3", "7"),
         ("=(1+2)*3", "9"),
-        ("=-2^2", "-4"),
-        ("=2^3^2", "512"),
+        ("=-2^2", "4"),
+        ("=2^3^2", "64"),
         ("=2^-1", "0.5"),
         ("=10/4", "2.5"),
         ("=1/0", "#DIV/0!"),
@@ -76,7 +76,7 @@ fn operators_and_precedence() {
         ("=B4+1", "1"),
         ("=D2+1", "2"),
         ("=A2+1", "#VALUE!"),
-        ("=\"5\"+1", "#VALUE!"),
+        ("=\"5\"+1", "6"),
         ("=A2&\"-\"&B2", "Valve-2"),
         ("=1&2=\"12\"", "TRUE"),
         ("=A2=\"VALVE\"", "TRUE"),
@@ -90,8 +90,8 @@ fn operators_and_precedence() {
         ("=1=\"1\"", "FALSE"),
         ("=B2:B3+1", "#VALUE!"),
         ("=B2:B2+1", "3"),
-        ("=10^400", "#VALUE!"),
-        ("=(-8)^0.5", "#VALUE!"),
+        ("=10^400", "#NUM!"),
+        ("=(-8)^0.5", "#NUM!"),
         ("=+B2", "2"),
         ("=--B2", "2"),
     ] {
@@ -142,6 +142,7 @@ fn functions() {
         ("=LEN(C2)", "4"),
         ("=LOOKUP(\"pump\", A2:A4, C2:C4)", "4"),
         ("=LOOKUP(\"Gear\", A2:A4, C2:C4)", "#N/A"),
+        ("=LOOKUP(2.9, [Qty], [Item])", "Valve"),
         ("=LOOKUP(\"Pump\", A2:A4, C2:C3)", "#VALUE!"),
         ("=LOOKUP(\"Pump\", A2:B4, C2:C4)", "#VALUE!"),
         ("=LOOKUP(3, [Qty], [Item])", "Pump"),
@@ -157,21 +158,23 @@ fn functions() {
 fn references_and_errors() {
     for (formula, expected) in [
         ("=A1", "Item"),
-        ("=Z2", "#REF!"),
-        ("=A9", "#REF!"),
-        ("=SUM(A2:A99)", "#REF!"),
+        ("=Z2", ""),
+        ("=A9", ""),
+        ("=SUM(B2:B99)", "5"),
+        ("=XFE1", "#REF!"),
+        ("=A1048577", "#REF!"),
         ("=[Nope]", "#REF!"),
         ("=[qty]", "#VALUE!"),
         ("=[@Qty]*[@price]", "21"),
-        ("=SUM(B2, Z9)", "#REF!"),
+        ("=SUM(B2, [Nope])", "#REF!"),
         ("=1+", "#ERROR!"),
         ("=SUM(1", "#ERROR!"),
         ("=\"open", "#ERROR!"),
         ("=", "#ERROR!"),
         // The first error in evaluation order wins.
-        ("=Z9+1/0", "#REF!"),
-        ("=1/0+Z9", "#DIV/0!"),
-        ("=SUM(1/0, Z9)", "#DIV/0!"),
+        ("=[Nope]+1/0", "#REF!"),
+        ("=1/0+[Nope]", "#DIV/0!"),
+        ("=SUM(1/0, [Nope])", "#DIV/0!"),
     ] {
         assert_eq!(one(formula), expected, "{formula}");
     }
@@ -314,10 +317,29 @@ fn results_do_not_depend_on_cell_order() {
     }
 }
 
+/// Nothing, empty arguments, and empty ranges are answered by every function.
+#[test]
+fn a_function_with_nothing_to_go_on_does_not_crash() {
+    for function in pkm_formula::functions::FUNCTIONS {
+        for args in [
+            "",
+            ",",
+            ",,",
+            "Z9:Z12",
+            "Z9:Z12,Z9:Z12",
+            "A:A,A:A,A:A",
+            "A2:B4,1,1",
+        ] {
+            let _ = one(&format!("={}({args})", function.name));
+        }
+    }
+    assert_eq!(one("=SUMPRODUCT()"), "0");
+}
+
 proptest! {
     #[test]
     fn the_evaluator_never_panics(
-        formulas in proptest::collection::vec("[A-Ca-c1-4 ()\\[\\]@:,.+*/^&<>=\"-]{0,24}|(SUM|AVG|IF|LOOKUP|ROUND|CONCAT|LEN|AND|NOT|COUNTA|MIN)\\([A-C1-4:, \"]{0,12}\\)", 9),
+        formulas in proptest::collection::vec("[A-Ca-c1-4 ()\\[\\]@:,.+*/^&<>=$%\"-]{0,24}|(SUM|AVG|IF|LOOKUP|VLOOKUP|XLOOKUP|MATCH|INDEX|SUMIF|COUNTIFS|SUMPRODUCT|TEXT|MID|SUBSTITUTE|DATE|EDATE|WORKDAY|RATE|LARGE|ROUND|CONCAT|LEN|AND|NOT|COUNTA|MIN)\\([A-C1-4:, \"]{0,12}\\)", 9),
         plain in proptest::collection::vec(".{0,6}", 3),
     ) {
         let mut cells = formulas.iter().map(|text| Cell::Formula(text.clone()));
@@ -336,7 +358,7 @@ proptest! {
         for row in recalculate(&table) {
             for value in row.into_iter().flatten() {
                 let _ = render(&value, &table.format);
-                if let Value::Number(number) = value {
+                if let Some(number) = value.as_number() {
                     prop_assert!(number.is_finite());
                 }
             }
@@ -353,6 +375,8 @@ fn error_texts() {
         ErrorKind::Value,
         ErrorKind::Div0,
         ErrorKind::NotAvailable,
+        ErrorKind::Num,
+        ErrorKind::Null,
         ErrorKind::Cycle,
     ]
     .iter()
@@ -361,7 +385,8 @@ fn error_texts() {
     assert_eq!(
         texts,
         [
-            "#ERROR!", "#NAME?", "#REF!", "#VALUE!", "#DIV/0!", "#N/A", "#CYCLE!"
+            "#ERROR!", "#NAME?", "#REF!", "#VALUE!", "#DIV/0!", "#N/A", "#NUM!", "#NULL!",
+            "#CYCLE!"
         ]
     );
 }
@@ -439,10 +464,10 @@ fn downstream_cells_show_the_upstream_error() {
     let upstream = [
         ("=1+", "#ERROR!"),
         ("=NOPE()", "#NAME?"),
-        ("=Z9", "#REF!"),
+        ("=[Nope]", "#REF!"),
         ("=\"a\"*2", "#VALUE!"),
         ("=1/0", "#DIV/0!"),
-        ("=LOOKUP(\"none\", D2:D2, D2:D2)", "#N/A"),
+        ("=LOOKUP(\"a\", D2:D2, D2:D2)", "#N/A"),
     ];
     let downstream = [
         "=A2+1",
@@ -486,17 +511,16 @@ fn downstream_cells_show_the_upstream_error() {
         ("=COUNTA(A2, 1)", "2"),
         ("=IF(FALSE, A2, 3)", "3"),
     ] {
-        let rows: &[&[&str]] = &[&["A", "B"], &["=Z9", reader]];
+        let rows: &[&[&str]] = &[&["A", "B"], &["=[Nope]", reader]];
         let value = recalculate(&table(rows, point))[0][1].clone().unwrap();
         assert_eq!(render(&value, &point), expected, "{reader}");
     }
 }
 
-/// LOOKUP is an exact match: it does not need, or assume, a sorted search
-/// column. A classic approximate lookup would return the row of the
-/// largest value not above the one wanted; this one returns `#N/A`.
+/// LOOKUP gives what a spreadsheet gives for a sorted column, and in one out
+/// of order, where a spreadsheet may give any row, it finds an equal cell.
 #[test]
-fn lookup_matches_exactly_in_an_unsorted_column() {
+fn lookup_finds_an_equal_cell_in_an_unsorted_column() {
     let point = NumberFormat::default();
     let rows: &[&[&str]] = &[
         &["Code", "Part", "Out"],
@@ -510,12 +534,87 @@ fn lookup_matches_exactly_in_an_unsorted_column() {
         .iter()
         .map(|row| render(row[2].as_ref().unwrap(), &point))
         .collect();
-    // In order: the first of two exact matches, not the last; a match
-    // below a larger value, since no sorted order is assumed; 15 lies
-    // between 10 and 20, so no exact match (an approximate lookup would
-    // give Valve); 60 is above every value (an approximate lookup would
-    // give the last row); the text "20" is not the number 20.
-    assert_eq!(results, ["Valve", "Hose", "#N/A", "#N/A", "#N/A"]);
+    // The last of two equal ones, as in a sorted column; 60 is above every
+    // value, so the first run up from 30 ends at 50; the text "20" is not the
+    // number 20.
+    assert_eq!(results[0], "Seal");
+    assert_eq!(results[1], "Hose");
+    assert_eq!(results[4], "#N/A");
+    let sorted: &[&[&str]] = &[
+        &["Code", "Part", "Out"],
+        &["10", "Gear", "=LOOKUP(25, A2:A4, B2:B4)"],
+        &["20", "Valve", "=LOOKUP(30, A2:A4, B2:B4)"],
+        &["30", "Pump", "=LOOKUP(5, A2:A4, B2:B4)"],
+    ];
+    assert_eq!(
+        rendered(&table(sorted, point)),
+        ["C2=Valve", "C3=Pump", "C4=#N/A"]
+    );
+}
+
+#[test]
+fn results_take_the_look_of_what_they_come_from() {
+    let point = NumberFormat::default();
+    let rows: &[&[&str]] = &[
+        &["Price", "Rate", "Day", "Start", "Out"],
+        &["$4.50", "12 %", "2026-12-25", "14:30", ""],
+        &["$1.25", "3 %", "2026-12-31", "1:45", ""],
+    ];
+    for (formula, expected) in [
+        ("SUM(A2:A3)", "$5.75"),
+        ("A2*3", "$13.50"),
+        ("A2*B2", "$0.54"),
+        ("A2/A3", "3.6"),
+        ("A2+1", "$5.50"),
+        ("B2+B3", "15 %"),
+        ("B2*2", "0.24"),
+        ("C3-C2", "6"),
+        ("C2+7", "2027-01-01"),
+        ("C2+D2", "2026-12-25 14:30"),
+        ("D2+D3", "16:15"),
+        ("SUM(D2:D3)", "16:15"),
+        ("MAX(C2:C3)", "2026-12-31"),
+        ("AVERAGE(A2:A3)", "$2.88"),
+        ("IF(A2>4, C2, 0)", "2026-12-25"),
+        ("C2&\"!\"", "2026-12-25!"),
+        ("ROUND(A2, 0)", "$5.00"),
+        ("COUNT(A2:D3)", "8"),
+        ("EDATE(C2, 1)", "2027-01-25"),
+        ("SUMPRODUCT(A2:A3, B2:B3)", "$0.58"),
+        ("-A2", "-$4.50"),
+        ("50%", "50%"),
+        ("200*10%", "20"),
+        ("PMT(1%, 12, A2*100)", "-$39.98"),
+    ] {
+        let mut sheet = table(rows, point);
+        sheet.rows[0][4] = Cell::Formula(formula.to_owned());
+        let value = recalculate(&sheet)[0][4].clone().unwrap();
+        assert_eq!(render(&value, &point), expected, "{formula}");
+    }
+}
+
+#[test]
+fn a_sum_that_stretches_waits_for_all_it_reads() {
+    let rows: &[&[&str]] = &[
+        &["Kind", "Value", "Out"],
+        &["a", "1", "=SUMIF(A2:A4, \"a\", B2)"],
+        &["b", "2"],
+        &["a", "=B2+B3"],
+    ];
+    assert_eq!(
+        rendered(&table(rows, NumberFormat::default())),
+        ["C2=4", "B4=3"]
+    );
+}
+
+#[test]
+fn the_clock_is_the_hosts() {
+    pkm_formula::set_now(46_381.75);
+    let rows: &[&[&str]] = &[&["Day", "A", "B"], &["25.12.2026", "=TODAY()-A2", "=NOW()"]];
+    assert_eq!(
+        rendered(&table(rows, NumberFormat::default())),
+        ["B2=0", "C2=25.12.2026 18:00"]
+    );
 }
 
 #[test]

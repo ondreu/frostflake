@@ -40,7 +40,7 @@ test("N4 a multi-cell paste is one undoable write", () => {
   const paste = section(grid, "function pasteSelection", "setStatus(t(\"grid.pasted\"");
   const commit = section(grid, "function commitCells", "function writeStored");
   has(paste, /commitCells\(conditionalCells\(batch\)\)/, "the whole paste goes through one batch edit");
-  has(commit, /editCells\(cells\)/, "the batch uses the undoable edit entry point");
+  has(commit, /editCells\(cells, moved\)/, "the batch uses the undoable edit entry point");
   hasNot(paste, /for \(const at of cells\)/, "paste does not call edit once per cell");
 });
 

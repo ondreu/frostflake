@@ -151,6 +151,7 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
 .embed-more-rows:hover { background: none; filter: none; text-decoration: underline; }
 .csv-unsaved { display: flex; align-items: center; gap: var(--space-3); margin-block-start: var(--space-3); color: var(--color-danger); }
 .csv-unsaved > span > span { display: block; }
+.csv-grid > .csv-unsaved { padding-inline: var(--space-3); }
 .csv-table .embed-more-rows { position: relative; z-index: 4; }
 .table-dock { display: none; }
 

@@ -686,6 +686,19 @@ pub struct Vault {
     recovery: Option<recovery::RecoveryStore>,
 }
 
+/// The local time as formulas count it, for `TODAY` and `NOW`.
+fn local_now() -> f64 {
+    let now = jiff::ZonedDateTime::now();
+    let [year, month, day] = [
+        i64::from(now.year()),
+        i64::from(now.month()),
+        i64::from(now.day()),
+    ];
+    let seconds =
+        f64::from(now.hour()) * 3_600.0 + f64::from(now.minute()) * 60.0 + f64::from(now.second());
+    pkm_core::sheet::day_number(year, month, day) + seconds / 86_400.0
+}
+
 impl Vault {
     /// The vault's folder on this device, for read-only host information
     /// such as encryption-at-rest detection.
@@ -752,6 +765,7 @@ impl Vault {
     /// Opens an existing vault directory without writing to it.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, VaultError> {
         let root = root.as_ref();
+        pkm_core::sheet::set_clock(local_now);
         Ok(Self {
             root: Dir::open_ambient_dir(root, ambient_authority())?,
             root_path: root.to_path_buf(),

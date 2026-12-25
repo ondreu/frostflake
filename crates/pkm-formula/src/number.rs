@@ -1,7 +1,16 @@
 //! Number formats per table: inference, override, parsing, formatting.
 //! See docs/table-formulas.md, "Numbers".
 
+use crate::ast::BinaryOp;
+use crate::value::{ErrorKind, Money, Show, Value};
+
 const NBSP: char = '\u{a0}';
+
+/// The currencies a number may be written with, before or after it.
+pub const CURRENCIES: [&str; 29] = [
+    "$", "€", "£", "¥", "₹", "₽", "₺", "₴", "₩", "₪", "Kč", "zł", "Ft", "kr", "CHF", "USD", "EUR",
+    "GBP", "CZK", "PLN", "HUF", "SEK", "NOK", "DKK", "JPY", "CNY", "INR", "AUD", "CAD",
+];
 
 /// A table's number format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +55,13 @@ pub fn parse_override(comment: &str) -> Option<NumberFormat> {
 pub fn infer<'a>(plain_cells: impl IntoIterator<Item = &'a str>) -> NumberFormat {
     let evidence: Vec<Evidence> = plain_cells
         .into_iter()
-        .filter_map(|text| cell_evidence(text.trim()))
+        .filter_map(|text| {
+            let text = text.trim();
+            match affix(text) {
+                Some((bare, _)) => cell_evidence(&bare),
+                None => cell_evidence(text),
+            }
+        })
         .collect();
     let comma = evidence.iter().filter(|e| e.comma).count();
     let point = evidence.iter().filter(|e| e.point).count();
@@ -60,8 +75,67 @@ pub fn infer<'a>(plain_cells: impl IntoIterator<Item = &'a str>) -> NumberFormat
     NumberFormat { decimal, group }
 }
 
+/// What is written around a number.
+#[derive(Clone, Copy)]
+enum Affix {
+    Percent {
+        spaced: bool,
+    },
+    Money {
+        symbol: u8,
+        before: bool,
+        spaced: bool,
+    },
+}
+
+/// A text with `%` or a currency taken off: the bare number's text and what
+/// stood around it. None when there is neither.
+fn affix(text: &str) -> Option<(String, Affix)> {
+    // The bare text, and whether one space stood between.
+    let unspaced = |text: &str, before: bool| {
+        let bare = if before {
+            text.strip_prefix([' ', NBSP])
+        } else {
+            text.strip_suffix([' ', NBSP])
+        };
+        (bare.unwrap_or(text).to_owned(), bare.is_some())
+    };
+    let (first, last) = (text.chars().next()?, text.chars().next_back()?);
+    if last == '%' {
+        let (bare, spaced) = unspaced(&text[..text.len() - 1], false);
+        return Some((bare, Affix::Percent { spaced }));
+    }
+    let (sign, unsigned) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text),
+    };
+    let after = first.is_ascii_digit() || (first == '-' && !last.is_ascii_digit());
+    if after == last.is_ascii_digit() {
+        return None;
+    }
+    CURRENCIES.iter().enumerate().find_map(|(symbol, name)| {
+        let rest = if after {
+            unsigned.strip_suffix(name)
+        } else {
+            unsigned.strip_prefix(name)
+        }?;
+        let (bare, spaced) = unspaced(rest, !after);
+        let money = Affix::Money {
+            symbol: symbol as u8,
+            before: !after,
+            spaced,
+        };
+        Some((format!("{sign}{bare}"), money))
+    })
+}
+
 /// A plain cell's text as a number in `format`, or None when it is not one.
 pub fn parse(text: &str, format: &NumberFormat) -> Option<f64> {
+    parse_decimals(text, format).map(|(number, _)| number)
+}
+
+/// The number and how many decimals it is written with.
+fn parse_decimals(text: &str, format: &NumberFormat) -> Option<(f64, u8)> {
     let accepted =
         |c: char| c != format.decimal && (c == ' ' || c == NBSP || Some(c) == format.group);
     let scanned = scan(text, accepted, Some(format.decimal))?;
@@ -70,34 +144,194 @@ pub fn parse(text: &str, format: &NumberFormat) -> Option<f64> {
         number.push('-');
     }
     number.push_str(&scanned.int);
+    let mut decimals = 0;
     if let Some((_, digits)) = &scanned.fraction {
         number.push('.');
         number.push_str(digits);
+        decimals = u8::try_from(digits.len()).unwrap_or(u8::MAX);
     }
     let value: f64 = number.parse().ok()?;
     if !value.is_finite() {
         return None;
     }
     // `-0` reads as zero.
-    Some(if value == 0.0 { 0.0 } else { value })
+    Some((if value == 0.0 { 0.0 } else { value }, decimals))
 }
 
-/// A plain cell's text as a value: empty, number, boolean, or text.
-pub fn read_plain(text: &str, format: &NumberFormat) -> crate::Value {
+/// A plain cell's text as a value: empty, number (also a percentage, an
+/// amount of money, a date or a time), boolean, a spreadsheet's error, or text.
+pub fn read_plain(text: &str, format: &NumberFormat) -> Value {
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return crate::Value::Empty;
+        return Value::Empty;
     }
-    if let Some(number) = parse(trimmed, format) {
-        return crate::Value::Number(number);
+    if let Some(value) = read_number(trimmed, format) {
+        return value;
     }
     if trimmed.eq_ignore_ascii_case("TRUE") {
-        crate::Value::Bool(true)
+        Value::Bool(true)
     } else if trimmed.eq_ignore_ascii_case("FALSE") {
-        crate::Value::Bool(false)
+        Value::Bool(false)
+    } else if let Some(error) = ErrorKind::written(trimmed) {
+        Value::Error(error)
     } else {
-        crate::Value::Text(trimmed.to_owned())
+        Value::Text(trimmed.to_owned())
     }
+}
+
+/// A trimmed text as a numeric value, with the look it is written in.
+pub fn read_number(text: &str, format: &NumberFormat) -> Option<Value> {
+    if let Some(number) = parse(text, format) {
+        return Some(Value::Number(number));
+    }
+    let Some((bare, affix)) = affix(text) else {
+        return crate::date::read(text);
+    };
+    let (number, decimals) = parse_decimals(&bare, format)?;
+    Some(match affix {
+        Affix::Percent { spaced } => {
+            Value::Shown(number / 100.0, Show::Percent { decimals, spaced })
+        }
+        Affix::Money {
+            symbol,
+            before,
+            spaced,
+        } => Value::Shown(
+            number,
+            Show::Money(Money {
+                symbol,
+                before,
+                spaced,
+                decimals,
+            }),
+        ),
+    })
+}
+
+/// A number in the look it has, as a cell would hold it: read again it is the
+/// same number, but for the decimals a percentage or an amount leaves out.
+pub fn format_shown(number: f64, show: Show, format: &NumberFormat) -> Option<String> {
+    match show {
+        Show::Percent { decimals, spaced } => {
+            let text = format_decimals(number * 100.0, decimals, decimals.max(2), format)?;
+            Some(format!("{text}{}%", if spaced { " " } else { "" }))
+        }
+        Show::Money(money) => {
+            // Once there are cents, both their digits are written: `$4.50`.
+            let cents = round_digits(number, 2).fract() != 0.0;
+            let least = money.decimals.max(if cents { 2 } else { 0 });
+            let text = format_decimals(number, least, least, format)?;
+            let symbol = CURRENCIES[money.symbol as usize % CURRENCIES.len()];
+            let space = if money.spaced { " " } else { "" };
+            Some(if !money.before {
+                format!("{text}{space}{symbol}")
+            } else if let Some(text) = text.strip_prefix('-') {
+                format!("-{symbol}{space}{text}")
+            } else {
+                format!("{symbol}{space}{text}")
+            })
+        }
+        Show::Date(_) | Show::DateTime(_) | Show::Time => crate::date::write(number, show),
+    }
+}
+
+/// The one look of two that are alike, with the more decimals; None when
+/// they are not alike.
+fn alike(a: Show, b: Show) -> Option<Show> {
+    match (a, b) {
+        (
+            Show::Percent { decimals, spaced },
+            Show::Percent {
+                decimals: other, ..
+            },
+        ) => Some(Show::Percent {
+            decimals: decimals.max(other),
+            spaced,
+        }),
+        (Show::Money(a), Show::Money(b)) if a.symbol == b.symbol => Some(Show::Money(Money {
+            decimals: a.decimals.max(b.decimals),
+            ..a
+        })),
+        (Show::Date(_), Show::Date(_))
+        | (Show::DateTime(_), Show::DateTime(_))
+        | (Show::Time, Show::Time) => Some(a),
+        _ => None,
+    }
+}
+
+/// The look that the numbers of a list share.
+#[derive(Default)]
+pub struct Looks {
+    look: Option<Show>,
+    plain: bool,
+    mixed: bool,
+}
+
+impl Looks {
+    pub fn add(&mut self, show: Option<Show>) {
+        match (self.look, show) {
+            (_, None) => self.plain = true,
+            (None, show) => self.look = show,
+            (Some(look), Some(show)) => match alike(look, show) {
+                Some(both) => self.look = Some(both),
+                None => self.mixed = true,
+            },
+        }
+    }
+
+    /// Plain numbers among amounts of money are money; among percentages or
+    /// dates it is not known what they are.
+    pub fn shared(&self) -> Option<Show> {
+        self.look
+            .filter(|look| !self.mixed && (!self.plain || matches!(look, Show::Money(_))))
+    }
+}
+
+/// The look of a number with its sign turned; a date has none.
+pub fn negated(show: Option<Show>) -> Option<Show> {
+    show.filter(|show| !matches!(show, Show::Date(_) | Show::DateTime(_)))
+}
+
+/// The look of what an operator makes of two numbers.
+pub fn combined(op: BinaryOp, left: Option<Show>, right: Option<Show>) -> Option<Show> {
+    use Show::{Date, DateTime, Money, Percent, Time};
+    match op {
+        BinaryOp::Add | BinaryOp::Sub => match (left, right) {
+            (Some(Date(_) | DateTime(_)), Some(Date(_) | DateTime(_))) => None,
+            (Some(Date(look)), Some(Time)) => Some(DateTime(look)),
+            (Some(Date(_) | DateTime(_)), _) => left,
+            (_, Some(Date(_) | DateTime(_))) if op == BinaryOp::Add => combined(op, right, left),
+            (Some(a), Some(b)) => alike(a, b),
+            (Some(Money(_) | Time), None) => left,
+            (None, Some(Money(_) | Time)) => right,
+            _ => None,
+        },
+        BinaryOp::Mul => match (left, right) {
+            (Some(Money(_)), None | Some(Percent { .. })) => left,
+            (None | Some(Percent { .. }), Some(Money(_))) => right,
+            _ => None,
+        },
+        BinaryOp::Div => match (left, right) {
+            (Some(Money(_)), None | Some(Percent { .. })) | (Some(Percent { .. }), None) => left,
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `number` rounded to `most` decimals and written with `least` at the least.
+pub fn format_decimals(number: f64, least: u8, most: u8, format: &NumberFormat) -> Option<String> {
+    let mut text = self::format(round_digits(number, i32::from(most)), format)?;
+    let decimals = text
+        .rsplit_once(format.decimal)
+        .map_or(0, |(_, digits)| digits.len());
+    if decimals < usize::from(least) {
+        if decimals == 0 {
+            text.push(format.decimal);
+        }
+        text.extend(std::iter::repeat_n('0', usize::from(least) - decimals));
+    }
+    Some(text)
 }
 
 /// `number` rendered in `format`; None when it is not finite (also when it
@@ -335,7 +569,6 @@ fn increment_digits(digits: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Value;
 
     #[cfg(test)]
     use proptest::prelude::*;
@@ -707,9 +940,18 @@ mod tests {
         assert_eq!(read_plain("False", &DOT), Value::Bool(false));
         assert_eq!(read_plain("**5**", &DOT), Value::Text("**5**".to_owned()));
         assert_eq!(read_plain("  hi  ", &DOT), Value::Text("hi".to_owned()));
-        assert_eq!(read_plain("#REF!", &DOT), Value::Text("#REF!".to_owned()));
+        assert_eq!(read_plain("#REF!", &DOT), Value::Error(ErrorKind::Ref));
+        assert_eq!(read_plain("#ref", &DOT), Value::Text("#ref".to_owned()));
         assert_eq!(read_plain("1.5", &CZ), Value::Text("1.5".to_owned()));
-        assert_eq!(read_plain("5 %", &CZ), Value::Text("5 %".to_owned()));
+        assert_eq!(read_plain("5 %", &CZ).as_number(), Some(0.05));
+        assert_eq!(read_plain("1 250,50 Kč", &CZ).as_number(), Some(1250.5));
+        assert_eq!(read_plain("-$4.50", &DOT).as_number(), Some(-4.5));
+        assert_eq!(read_plain("25.12.2026", &CZ).as_number(), Some(46_381.0));
+        // Which of the two is the month is not known.
+        assert_eq!(
+            read_plain("12/25/2026", &DOT),
+            Value::Text("12/25/2026".to_owned())
+        );
     }
 
     #[test]

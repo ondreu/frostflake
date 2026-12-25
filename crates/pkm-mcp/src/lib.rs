@@ -1860,9 +1860,15 @@ fn check_formula(value: &str) -> Result<(), VaultError> {
 const FORMULAS_TOLD: usize = 100;
 
 /// Adds every formula cell of `text` with its present value, so that a client
-/// never has to work one out or ask for a recalculation.
-fn tell_formulas(answer: &mut Value, text: &str, delimiter: Option<char>) {
-    let Ok(mut cells) = pkm_core::sheet::shown_formulas(text, delimiter) else {
+/// never has to work one out or ask for a recalculation. `others` are the
+/// sheets that formulas may name.
+fn tell_formulas(
+    answer: &mut Value,
+    text: &str,
+    delimiter: Option<char>,
+    others: Vec<pkm_core::sheet::WorkbookSheet>,
+) {
+    let Ok(mut cells) = pkm_core::sheet::shown_formulas(text, delimiter, others) else {
         return;
     };
     if cells.is_empty() {
@@ -1879,6 +1885,36 @@ fn tell_formulas(answer: &mut Value, text: &str, delimiter: Option<char>) {
         answer["formula_errors"] = json!(errors);
     }
     answer["formulas"] = json!(cells);
+}
+
+/// The formulas of a CSV file; `'Costs'!B2` reads `Costs.csv` beside it.
+fn tell_file_formulas(answer: &mut Value, vault: &Vault, path: &str, text: &str) {
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let others = pkm_core::sheet::files_read(text, |name| {
+        if name.contains(['/', '\\']) {
+            return None;
+        }
+        let beside = if folder.is_empty() {
+            format!("{name}.csv")
+        } else {
+            format!("{folder}/{name}.csv")
+        };
+        let note = vault.read_note(&beside).ok()?;
+        Some(note.source().to_owned())
+    });
+    tell_formulas(answer, text, None, others);
+}
+
+/// The formulas of a note's block; it may read the note's other tables.
+fn tell_block_formulas(answer: &mut Value, source: &str, index: usize) {
+    if let Ok(block) = pkm_core::csv_block::at(source, index) {
+        tell_formulas(
+            answer,
+            &source[block.body.clone()],
+            Some(block.delimiter),
+            pkm_core::csv_block::sheets_beside(source, &block),
+        );
+    }
 }
 
 impl From<CsvEditOp> for pkm_core::csv_block::CsvBlockEdit {
@@ -1976,6 +2012,153 @@ struct ConvertCsvBlockToTable {
 
 /// Plans and optionally writes one note patch, with the revision checked
 /// under the vault's save lock. `None` means nothing changed.
+/// Another CSV file whose formulas follow an edit.
+struct Follower {
+    path: String,
+    revision: Revision,
+    /// What the patch replaces, to put it back.
+    before: String,
+    patch: pkm_core::sheet::Patch,
+}
+
+fn files_to_follow(
+    path: &str,
+    beside: &pkm_core::csv_block::Beside,
+    files: Vec<pkm_core::csv_block::FilePatch>,
+) -> Result<Vec<Follower>, VaultError> {
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    files
+        .into_iter()
+        .map(|file| {
+            let known = beside.files.iter().find(|known| known.name == file.name);
+            let source = known.and_then(|known| known.source.as_deref());
+            let source = source.ok_or(VaultError::NotText)?;
+            Ok(Follower {
+                path: if folder.is_empty() {
+                    file.name
+                } else {
+                    format!("{folder}/{}", file.name)
+                },
+                revision: Revision::of(source.as_bytes()),
+                before: source[file.patch.start..file.patch.end].to_owned(),
+                patch: file.patch,
+            })
+        })
+        .collect()
+}
+
+/// [`write_csv_patch`] with the files whose formulas follow. All are checked
+/// first; when one cannot be written, those written before get their text back.
+fn write_with_others(
+    vault: &Vault,
+    path: &str,
+    revision: Revision,
+    patch: Option<pkm_core::sheet::Patch>,
+    others: Vec<Follower>,
+    dry_run: bool,
+    reason: Option<&str>,
+) -> Result<Result<serde_json::Value, serde_json::Value>, VaultError> {
+    for other in &others {
+        if !vault.can_write_path(&other.path) {
+            return Err(refused_as(
+                "read_elsewhere",
+                format!(
+                    "Formulas in {} read cells that would move, and this client may not write that file. Nothing was changed.",
+                    other.path
+                ),
+            ));
+        }
+        let current = vault.read_note(&other.path)?.revision();
+        if current != other.revision {
+            return Ok(Err(json!({
+                "error": "conflict", "path": other.path, "current_revision": current.to_string(),
+            })));
+        }
+    }
+    let mut done: Vec<(&Follower, Revision)> = Vec::new();
+    let mut failed = None;
+    let own = write_csv_patch(
+        vault,
+        path,
+        revision,
+        patch,
+        dry_run || !others.is_empty(),
+        reason,
+    )?;
+    if others.is_empty() || own.is_err() {
+        return Ok(own);
+    }
+    let mut also = Vec::new();
+    for other in &others {
+        let range = other.patch.start..other.patch.end;
+        let mut told = json!({ "path": other.path });
+        if !dry_run {
+            let text = &other.patch.replacement;
+            match vault.edit_note_with_reason(&other.path, other.revision, range, text, reason) {
+                Ok(receipt) => {
+                    let revision = receipt.note.revision();
+                    done.push((other, revision));
+                    told["revision"] = json!(revision.to_string());
+                    if let Some(id) = receipt.recovery_id {
+                        told["recovery_id"] = json!(id);
+                    }
+                }
+                Err(error) => {
+                    failed = Some(Err(error));
+                    break;
+                }
+            }
+        }
+        also.push(told);
+    }
+    // The file itself goes last: until then a stop leaves its rows in place.
+    let own = match failed {
+        None if dry_run => Ok(own),
+        None => {
+            let patch = own.as_ref().ok().and_then(|value| {
+                serde_json::from_value::<PlannedPatch>(value["patch"].clone()).ok()
+            });
+            let patch = patch.map(|patch| pkm_core::sheet::Patch {
+                start: patch.start_byte,
+                end: patch.end_byte,
+                replacement: patch.replacement,
+            });
+            write_csv_patch(vault, path, revision, patch, false, reason)
+        }
+        Some(error) => error,
+    };
+    if let Ok(Ok(mut value)) = own {
+        value["also_changed"] = json!(also);
+        return Ok(Ok(value));
+    }
+    let mut left = Vec::new();
+    for (other, revision) in done.into_iter().rev() {
+        let end = other.patch.start + other.patch.replacement.len();
+        let range = other.patch.start..end;
+        let back = vault.edit_note_with_reason(&other.path, revision, range, &other.before, reason);
+        if back.is_err() {
+            left.push(other.path.clone());
+        }
+    }
+    if left.is_empty() {
+        return own;
+    }
+    Err(refused_as(
+        "partly_written",
+        format!(
+            "{path} was not changed, but {} already was and could not be put back: restore its last version.",
+            left.join(", ")
+        ),
+    ))
+}
+
+#[derive(Deserialize)]
+struct PlannedPatch {
+    start_byte: usize,
+    end_byte: usize,
+    replacement: String,
+}
+
 fn write_csv_patch(
     vault: &Vault,
     path: &str,
@@ -7001,10 +7184,7 @@ impl Server {
                 .map(|json| {
                     let mut value: Value = serde_json::from_str(&json).unwrap_or_default();
                     value["revision"] = json!(note.revision().to_string());
-                    if let Ok(block) = pkm_core::csv_block::at(note.source(), input.index) {
-                        let body = &note.source()[block.body.clone()];
-                        tell_formulas(&mut value, body, Some(block.delimiter));
-                    }
+                    tell_block_formulas(&mut value, note.source(), input.index);
                     value
                 })
         })
@@ -7014,7 +7194,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Change a `csv`/`tsv` block of a note (give index), or a .csv file (no index): set_cell, insert_row, delete_row, move_row, insert_column, delete_column, move_column or sort. Rows and columns count from 0 and row 0 is the header, so row 1 here is row 2 in a formula. A value starting with = is a formula: call help with topic formulas before the first one; an unknown function is refused with the closest known ones. References in other formulas follow moved cells. The answer has the present value of every formula cell and any errors, so nothing needs recalculating. dry_run plans without writing.",
+        description = "Change a `csv`/`tsv` block of a note (give index), or a .csv file (no index): set_cell, insert_row, delete_row, move_row, insert_column, delete_column, move_column or sort. Rows and columns count from 0 and row 0 is the header, so row 1 here is row 2 in a formula. A value starting with = is a formula: call help with topic formulas before the first one; an unknown function is refused with the closest known ones. References in other formulas follow moved cells, also in the CSV files beside a .csv file: those written too are in also_changed. The answer has the present value of every formula cell and any errors, so nothing needs recalculating. dry_run plans without writing.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -7047,9 +7227,21 @@ impl Server {
             let note = vault.read_note(&path)?;
             let source = note.source();
             let is_sheet = pkm_vault_fs::is_sheet_path(&path);
+            let mut others = Vec::new();
             let patch = match input.index {
-                None if is_sheet => pkm_core::csv_block::edit_text(source, None, &edit)
-                    .map_err(|error| VaultError::InvalidSheet(error.to_string()))?,
+                None if is_sheet
+                    && matches!(edit, pkm_core::csv_block::CsvBlockEdit::SetCell { .. }) =>
+                {
+                    pkm_core::csv_block::edit_text(source, None, &edit)
+                        .map_err(csv_block_refusal)?
+                }
+                None if is_sheet => {
+                    let beside = vault.sheets_beside(&path)?;
+                    let planned = pkm_core::csv_block::edit_file(source, &edit, &beside)
+                        .map_err(csv_block_refusal)?;
+                    others = files_to_follow(&path, &beside, planned.files)?;
+                    planned.patch
+                }
                 None => {
                     return Err(refused_as(
                         "invalid_request",
@@ -7068,20 +7260,19 @@ impl Server {
                     next
                 },
             );
-            let written =
-                write_csv_patch(&vault, &path, revision, patch, dry_run, reason.as_deref())?;
+            let written = write_with_others(
+                &vault,
+                &path,
+                revision,
+                patch,
+                others,
+                dry_run,
+                reason.as_deref(),
+            )?;
             Ok(written.map(|mut value| {
                 match input.index {
-                    None => tell_formulas(&mut value, &next, None),
-                    Some(index) => {
-                        if let Ok(block) = pkm_core::csv_block::at(&next, index) {
-                            tell_formulas(
-                                &mut value,
-                                &next[block.body.clone()],
-                                Some(block.delimiter),
-                            );
-                        }
-                    }
+                    None => tell_file_formulas(&mut value, &vault, &path, &next),
+                    Some(index) => tell_block_formulas(&mut value, &next, index),
                 }
                 value
             }))
@@ -7298,7 +7489,7 @@ impl Server {
                     let mut value = serde_json::to_value(&page).unwrap_or_default();
                     // Values belong to the page's revision only.
                     if note.revision().to_string() == page.revision {
-                        tell_formulas(&mut value, note.source(), None);
+                        tell_file_formulas(&mut value, &vault, &input.path, note.source());
                     }
                     Ok(value)
                 })
@@ -7350,7 +7541,7 @@ impl Server {
                     if let Ok(note) = vault.read_note(&input.path)
                         && note.revision().to_string() == receipt.revision
                     {
-                        tell_formulas(&mut value, note.source(), None);
+                        tell_file_formulas(&mut value, &vault, &input.path, note.source());
                     }
                     value
                 })
@@ -14920,12 +15111,29 @@ mod tests {
         assert_eq!(read["formulas"][0]["cell"], "D2", "{read}");
         assert_eq!(read["formulas"][0]["value"], "7", "{read}");
 
+        // A formula may read the CSV file beside it, but nothing outside the folder.
+        std::fs::write(path.with_file_name("Costs.csv"), "Rate\n4\n").unwrap();
+        for (value, want) in [("='Costs'!A2*2", "8"), ("='../Costs'!A2", "#REF!")] {
+            let planned = server
+                .edit_csv_block(params(json!({
+                    "path": "Budget.csv", "expected_revision": read["revision"], "dry_run": true,
+                    "edit": { "op": "set_cell", "row": 2, "column": 3, "value": value },
+                })))
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            let cells = planned["formulas"].as_array().unwrap();
+            let cell = cells.iter().find(|cell| cell["cell"] == "D3").unwrap();
+            assert_eq!(cell["value"], want, "{planned}");
+        }
+
         // A function that does not exist writes nothing and names the nearest.
         let revision = read["revision"].as_str().unwrap().to_owned();
         let refused = server
             .edit_csv_block(params(json!({
                 "path": "Budget.csv", "expected_revision": revision,
-                "edit": { "op": "set_cell", "row": 2, "column": 3, "value": "=VLOOKUP(A2,A2:C3,3)" },
+                "edit": { "op": "set_cell", "row": 2, "column": 3, "value": "=VLOOK(A2,A2:C3,3)" },
             })))
             .await
             .unwrap();
@@ -14933,7 +15141,7 @@ mod tests {
         assert_eq!(refused["error"], "invalid_formula", "{refused}");
         let said = refused["message"].as_str().unwrap();
         assert!(
-            said.contains("no function VLOOKUP") && said.contains("LOOKUP(value"),
+            said.contains("no function VLOOK") && said.contains("VLOOKUP(value"),
             "{said}"
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), sheet);
@@ -14978,6 +15186,52 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             "Item,Cost,Double\nMilk,9,=[@Cost]*2\nTea,3,\nAll,=SUM(B2:B3),\n"
         );
+    }
+
+    #[tokio::test]
+    async fn formulas_of_the_files_beside_follow_an_edit_or_nothing_is_written() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("Money");
+        let [costs, year, sum] = ["Costs.csv", "Year.csv", "Zum.csv"].map(|name| folder.join(name));
+        std::fs::create_dir(&folder).unwrap();
+        let text = "Item,Price\nTea,3\nMilk,='Rates'!A2\nJam,5\n";
+        fs_write(&costs, text);
+        fs_write(&folder.join("Rates.csv"), "Rate\n1\n");
+        std::fs::write(folder.join("Bank.csv"), b"P\xf8evod!\n").unwrap();
+        fs_write(&year, "What,Value\nMilk,=Costs!B3\n");
+        fs_write(&sum, "What\n=SUM(Costs!B2:B4)\n");
+        let server = server(root.path(), true);
+        let run = async |edit: Value, dry_run: bool| {
+            let revision = Revision::of(&std::fs::read(&costs).unwrap()).to_string();
+            let input = json!({
+                "path": "Money/Costs.csv", "expected_revision": revision, "edit": edit, "dry_run": dry_run,
+            });
+            let done = server
+                .edit_csv_block(Parameters(serde_json::from_value(input).unwrap()))
+                .await
+                .unwrap();
+            done.structured_content.unwrap()
+        };
+        let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+        let insert = json!({ "op": "insert_row", "row": 1, "values": ["Cup", "9"] });
+        let planned = run(insert.clone(), true).await;
+        assert_eq!(planned["also_changed"].as_array().unwrap().len(), 2);
+        assert_eq!(read(&costs), text);
+        let done = run(insert.clone(), false).await;
+        assert_eq!(done["changed"], true, "{done}");
+        assert_eq!(done["also_changed"][0]["path"], "Money/Year.csv");
+        assert!(read(&costs).starts_with("Item,Price\nCup,9\nTea,3\n"));
+        assert_eq!(read(&year), "What,Value\nMilk,=Costs!B4\n");
+        assert_eq!(read(&sum), "What\n=SUM(Costs!B3:B5)\n");
+
+        // The last file cannot be written: the others get their text back.
+        let before = [read(&costs), read(&year), read(&sum)];
+        let mut mode = std::fs::metadata(&sum).unwrap().permissions();
+        mode.set_readonly(true);
+        std::fs::set_permissions(&sum, mode.clone()).unwrap();
+        let refused = run(json!({ "op": "delete_row", "row": 1 }), false).await;
+        assert!(refused["error"].is_string(), "{refused}");
+        assert_eq!([read(&costs), read(&year), read(&sum)], before);
     }
 
     #[tokio::test]

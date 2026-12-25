@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { CellConflict, CellWriter, type Unsaved } from "./cell-write";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { t } from "./i18n";
+import { fileValues } from "./sheet-book";
 
 /** The rows of a CSV file or block, what its formulas come to, and the writer that saves changes to it. */
 export function useCsvSheet({ host, note, blockIndex, onNote, open }: {
   host: NoteHost; note: Snapshot; blockIndex?: number;
   /** A newer version of the file, and where this table's block is in it. */
-  onNote: (note: Snapshot, blockIndex: number | undefined, written: boolean) => void;
+  onNote: (note: Snapshot, blockIndex: number | undefined, written: boolean, followed?: string[]) => void;
   /** While a cell is open the table stays as it was opened: what is typed is checked against that version, not written into whatever stands there now. */
   open: boolean;
 }) {
@@ -19,7 +20,7 @@ export function useCsvSheet({ host, note, blockIndex, onNote, open }: {
   adopted.current = onNote;
   const [writer] = useState(() => new CellWriter(host, { note, blockIndex }, {
     show: (change) => setRows((now) => now && change(now)),
-    saved: (place, written) => adopted.current(place.note, place.blockIndex, written),
+    saved: (place, written, followed) => adopted.current(place.note, place.blockIndex, written, followed),
     unsaved: setUnsaved,
   }));
   useEffect(() => {
@@ -35,12 +36,11 @@ export function useCsvSheet({ host, note, blockIndex, onNote, open }: {
         setComputed({ rows: next.grid.rows, values: next.values });
       }, failed);
     } else {
-      const formulas = host.sheetFormulas(note.source).catch((error: unknown) => ({ error: errorMessage(error) }));
       host.sheet(note.source).then(async (next) => {
         if (!live) return;
         if ("error" in next) { setProblem(next.error); return; }
         show(next.rows);
-        const values = await formulas;
+        const values = await fileValues(host, note.path, note.source, next.rows).catch((error: unknown) => ({ error: errorMessage(error) }));
         // Without values a formula shows as it is written.
         if (live && !("error" in values)) setComputed({ rows: next.rows, values: values.values });
       }, failed);

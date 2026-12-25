@@ -1,40 +1,28 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { csvFromTableFence, noteEol } from "./csv-fence";
-import { downloadBytes, gridAddress, GridMenuItem } from "./grid-controls";
+import { gridAddress, GridMenuItem } from "./grid-controls";
 import { tableTabIndex } from "./grid";
 import { GRID_MAX_COLUMNS, GRID_MAX_ROWS, planExpandedTable } from "./grid-growth";
-import { splitCellComments, unescapeCell, type Position } from "./grid-parity";
-import { appendWorkbookSheets, findWorkbookSheet, followWorkbookSheet, nameImportedSheets, workbookSheetIdentity, workbookSheets,
+import { type Position } from "./grid-parity";
+import { appendWorkbookSheets, findWorkbookSheet, followWorkbookSheet, nameImportedSheets, workbookSheetIdentity,
   type WorkbookRows, type WorkbookSheetIdentity } from "./grid-workbook";
 import { EditMark } from "./edit-mark";
-import { errorMessage, type NoteHost, type Patch, type Snapshot, type TableEdit } from "./host";
+import { errorMessage, type DraggedCells, type NoteHost, type Patch, type Snapshot, type TableEdit } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { plainSheet, readSheets, type NoteSheet } from "./sheet-book";
+import { useSheetFiles } from "./sheet-files";
 import { MarkdownGrid, type GridHandle } from "./markdown-grid";
 import { CsvCell, useCellMarkdown, useCellParts } from "./cell-markdown";
 import { planCsv, sameCell, type CsvChange } from "./cell-write";
 import { ConvertTableDialog } from "./grid-dialog";
 import { InlineView, type PartsContext } from "./preview-parts";
 import { applyPatch, sliceBytes, wholeNotePatches } from "./units";
+import { tooBig, XLSX_LIMITS } from "./xlsx-guard";
 
 export type WorkbookLocation = { start: number; hash: string };
-type Sheet = Omit<ReturnType<typeof workbookSheets>[number], "name"> & WorkbookRows & { error?: string };
+type Sheet = NoteSheet;
 type History = { before: string; after: string; edited?: number };
-const tableName = (index: number) => t("grid.tableNumber", "Table {number}", { number: index });
-const excelType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-
-async function readSheets(host: NoteHost, source: string): Promise<Sheet[]> {
-  const sheets = workbookSheets(source, await host.blocks(source), tableName);
-  return Promise.all(sheets.map(async (sheet): Promise<Sheet> => {
-    if (sheet.csvIndex === undefined) {
-      return { ...sheet, rows: sheet.unit.cells.map((row) => row.map((cell) => sliceBytes(source, cell.start, cell.end))) };
-    }
-    const block = await host.csvBlock(source, sheet.csvIndex);
-    if ("error" in block.grid) return { ...sheet, rows: [], error: block.grid.error };
-    return { ...sheet, rows: block.grid.rows };
-  }));
-}
-
 const editableError = () => new Error(t("grid.changed", "The table changed. Review the current cells and try again."));
 /** The cell holds something else than when it was opened. */
 class CellChanged extends Error {}
@@ -63,6 +51,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   const [suggestions, setSuggestions] = useState({ paths: [] as string[], tags: [] as string[] });
   const [busy, setBusy] = useState(false);
   const [converting, setConverting] = useState<number | null>(null);
+  const files = useSheetFiles(host, setStatus);
   const undo = useRef<History[]>([]);
   const redo = useRef<History[]>([]);
   /** The sheets as last shown, and which of them is open. */
@@ -108,12 +97,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       showBook(source, sheets, index);
       if (!host.workbookFormulas || !sheets.some((sheet) => sheet.csvIndex !== undefined && !sheet.error)) return;
       try {
-        const { values } = await host.workbookFormulas(sheets.map((sheet) => ({
-          name: sheet.name,
-          formulas: sheet.csvIndex !== undefined,
-          rows: sheet.csvIndex !== undefined ? sheet.rows : sheet.rows.map((row) =>
-            row.map((value) => unescapeCell(splitCellComments(value).display))),
-        })));
+        const { values } = await host.workbookFormulas(sheets.map((sheet) => ({ ...plainSheet(sheet), formulas: sheet.csvIndex !== undefined })));
         if (live) setEvaluated({ source, values });
       } catch (error) {
         if (live) setStatus(errorMessage(error));
@@ -218,7 +202,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   }
 
   async function csvPatches(source: string, blockIndex: number, change: CsvChange) {
-    return wholeNotePatches(source, await planCsv(host, { note: { ...snapshot.current, source }, blockIndex }, change));
+    return wholeNotePatches(source, (await planCsv(host, { note: { ...snapshot.current, source }, blockIndex }, change)).source);
   }
 
   /** Refuses a write to a cell, or a change of lines, that others changed since the user saw it. */
@@ -231,12 +215,12 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       { cell: gridAddress(at), value: rows[at.row]?.[at.column] ?? "" }));
   }
 
-  function writeCells(cells: { at: Position; value: string }[]) {
+  function writeCells(cells: { at: Position; value: string }[], moved?: DraggedCells) {
     const since = mark.current ?? steps.current.length;
     return write(async ({ source }, { unit, csvIndex, rows }) => {
       unchanged(since, rows, cells);
       if (csvIndex !== undefined) {
-        return csvPatches(source, csvIndex, { cells });
+        return csvPatches(source, csvIndex, { cells, moved });
       }
       if (!host.planTableEdit) throw editableError();
       const patch = await planExpandedTable(source, unit, { rows: unit.cells.length, columns: unit.cells[0]?.length ?? 0 },
@@ -248,7 +232,6 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   }
 
   function structure(edit: TableEdit) {
-    const shown = values && sheet && sheet.rows.map((row, r) => row.map((raw, c) => values[r]?.[c] ?? raw));
     const since = steps.current.length;
     return write(async ({ source }, { unit, csvIndex, rows }) => {
       unchanged(since, rows);
@@ -256,8 +239,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
         const patch = await host.planTableEdit?.(source, unit, edit);
         return patch ? [patch] : [];
       }
-      // A sort goes by the values on screen, if they are still those of the note.
-      return csvPatches(source, csvIndex, { edit, shown: JSON.stringify(rows) === JSON.stringify(sheet?.rows) ? shown : undefined });
+      return csvPatches(source, csvIndex, { edit });
     });
   }
 
@@ -320,18 +302,27 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     void (async () => {
       if (!await flush()) return;
       let incoming: WorkbookRows[];
-      const xlsx = /\.xlsx$/i.test(file.name);
+      // Before it is in memory.
+      if (file.size > XLSX_LIMITS.bytes) throw tooBig();
+      const xlsx = /\.xls[xm]$/i.test(file.name);
       if (xlsx) {
-        const excel = await import("./grid-excel");
-        incoming = await excel.importWorkbook(file);
+        const { planImport } = await import("./grid-excel");
+        const { sheets, losses } = await planImport(host, await file.arrayBuffer());
+        if (!await files.confirmImport(file.name, losses)) return;
+        incoming = sheets;
       } else {
-        const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+        let text: string;
+        try {
+          text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+        } catch {
+          throw new Error(t("sheets.notUtf8", "This CSV file is not in UTF-8. Save it as “CSV UTF-8” in your spreadsheet, then import it."));
+        }
         const grid = await host.sheet(text);
         if ("error" in grid) throw new Error(grid.error);
         if (grid.rows.length > GRID_MAX_ROWS || grid.rows.some((row) => row.length > GRID_MAX_COLUMNS)) {
           throw new Error(t("grid.importSize", "The file exceeds the grid limits."));
         }
-        incoming = [{ name: file.name.replace(/\.csv$/i, ""), rows: grid.rows }];
+        incoming = [{ name: file.name.replace(/\.[ct]sv$/i, ""), rows: grid.rows }];
       }
       const current = await readSheets(host, snapshot.current.source);
       await append(nameImportedSheets(incoming, current.map((sheet) => sheet.name), xlsx));
@@ -346,14 +337,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       const source = snapshot.current.source;
       const sheets = await readSheets(host, source);
       if (sheets.some((sheet) => sheet.error)) throw new Error(t("grid.exportInvalid", "Fix the invalid CSV sheets before exporting."));
-      const values = evaluated?.source === source ? evaluated.values : undefined;
-      const { exportWorkbook } = await import("./grid-excel");
-      const bytes = await exportWorkbook(sheets.map((sheet, index) => ({
-        ...sheet,
-        rows: sheet.csvIndex === undefined ? sheet.rows.map((row) => row.map((cell) => unescapeCell(splitCellComments(cell).display))) : sheet.rows,
-        formulas: sheet.csvIndex !== undefined ? values?.[index] ?? [] : undefined,
-      })));
-      downloadBytes(`${note.path.split("/").at(-1)?.replace(/\.md$/i, "") ?? "workbook"}.xlsx`, bytes, excelType);
+      await files.exportXlsx(`${name}.xlsx`, sheets.map(plainSheet));
     })().catch((error) => setStatus(errorMessage(error))).finally(() => setBusy(false));
   }
 
@@ -369,6 +353,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     }));
   }
 
+  const name = note.path.split("/").at(-1)!.replace(/\.md$/i, "");
   const sheets = book?.sheets ?? [];
   const sheet = active === null ? undefined : sheets[active];
   const csv = sheet?.csvIndex !== undefined;
@@ -395,10 +380,12 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       undo={canWrite ? () => history("undo") : undefined}
       redo={canWrite ? () => history("redo") : undefined}
       onFormula={canWrite && !csv ? () => setConverting(active) : undefined}
+      onExportCsv={() => void files.exportCsv(`${sheets.length > 1 ? `${name} ${sheet.name.replace(/[\\/:*?"<>|]/g, " ").trim()}` : name}.csv`, csv ? sheet.rows : plainSheet(sheet).rows, csv ? values ?? [] : undefined)}
       workbookActions={<GridMenuItem icon="download" onClick={exportFile} disabled={busy}>{t("grid.exportWorkbook", "Export workbook as XLSX")}</GridMenuItem>}
       importAction={canWrite ? { onClick: () => fileInput.current?.click(), disabled: busy } : undefined} />
       : <p className="instruction">{sheet?.error ?? (book ? sheets.length ? t("grid.tableMoved", "This table changed or moved. Choose a sheet to continue.")
       : t("grid.noSheets", "This note has no sheets.") : t("grid.loading", "Loading table…"))}</p>}
+    {files.dialog}
     {converting !== null && <ConvertTableDialog onClose={() => setConverting(null)} onBlock={() => convert()}
       onFile={host.importAttachment ? () => convert(true) : undefined} />}
     {book && <div className="grid-sheet-tabs">
@@ -412,7 +399,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       </div>
       {canWrite && <button type="button" className="grid-add-sheet" onClick={addSheet} disabled={busy}>{t("grid.addSheet", "+ Sheet")}</button>}
     </div>}
-    {canWrite && <input ref={fileInput} type="file" accept=".csv,.xlsx" hidden onChange={(event) => {
+    {canWrite && <input ref={fileInput} type="file" accept=".csv,.xlsx,.xlsm" hidden onChange={(event) => {
       const file = event.currentTarget.files?.[0];
       event.currentTarget.value = "";
       if (file) importFile(file);

@@ -19,6 +19,7 @@ function vault(source: string) {
     return { startByte: offset, endByte: offset + text.length, replacement: rows.map((line) => line.join(",")).join("\n") };
   };
   const host = {
+    listPaths: async () => ["Sheets.md"],
     readNote: async () => snapshot(),
     sheet: async (text: string) => parse(text),
     csvBlock: async (text: string, index: number) => {
@@ -32,6 +33,7 @@ function vault(source: string) {
         // A whole file, as the core plans it: enough for these tests.
         const rows = parse(text).rows;
         if (edit.op === "delete_row") rows.splice(edit.row, 1);
+        else if (edit.op === "insert_row") rows.splice(edit.row, 0, [""]);
         else for (const { row, column, value } of edit.cells) {
           while (rows.length <= row) rows.push([]);
           while (rows[row].length <= column) rows[row].push("");

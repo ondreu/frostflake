@@ -109,8 +109,8 @@ const edited = new TextDecoder().decode(propBytes.subarray(0, plan.start_byte)) 
 assert.equal(edited, propNote.replace("count: 3", "count: 4"));
 assert.deepEqual(callRaw("pkm_frontmatter_edit", propNote, JSON.stringify({ set: { "": 1 } })), [5, { code: "invalid_key" }]);
 // Sheets: the grid and a cell edit planned as one patch, quoted as needed.
-// Formula evaluation and XLSX export live in pkm_sheets.wasm, loaded on
-// first use (scripts/web_sheets_abi.mjs checks that module).
+// Formula evaluation and the XLSX exchange live in pkm_tables.wasm, loaded on
+// first use (scripts/web_tables_abi.mjs checks that module).
 // Attachment planning lives in pkm_attachments.wasm, loaded on first use
 // (scripts/web_attachments_abi.mjs checks that module).
 // Base view edits live in pkm_sheets.wasm, loaded on first use.

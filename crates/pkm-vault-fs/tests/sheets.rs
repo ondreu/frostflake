@@ -412,3 +412,18 @@ fn a_list_of_canvas_changes_is_one_revision_checked_write() {
     let refused = vault.change_canvas("Data/Notes.md", note, &failing[..1], None);
     assert_eq!(refused.unwrap_err().code(), "not_a_canvas");
 }
+
+#[test]
+fn a_file_beside_in_another_encoding_is_named_only_when_it_may_read_these_cells() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("Costs.csv"), "Item,Price\nTea,2\n").unwrap();
+    std::fs::write(root.path().join("Bank.csv"), b"N\xe1zev,K\xe8\n").unwrap();
+    std::fs::write(root.path().join("Plan.csv"), b"N\xe1zev\n=Costs!B2\n").unwrap();
+    let vault = pkm_vault_fs::Vault::open(root.path()).unwrap();
+    let files = vault.sheets_beside("Costs.csv").unwrap().files;
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        (files[0].name.as_str(), &files[0].source),
+        ("Plan.csv", &None)
+    );
+}
