@@ -23,6 +23,7 @@ Findings still open after removing dated reports, handovers and briefs (checked 
 - **Mesh rename+edit concurrency keeps a second note.** A file moved and changed at once plus an edit elsewhere is not paired, so the edit stays in a second note at the old place. Source: plan open note December 22, 2026; no later fix found.
 - **Service worker `addAll([])` edge.** `apps/web/public/sw.js` calls `cache.addAll(urls)` without an empty-list guard. Source: Reviewer follow-up December 20, 2026.
 - **Sync panel device-graph slice 1 not finished.** The desktop shows the earlier star device map; the continuous-fade graph, node details panel and quiet sections of the approved design are not built; web has no mesh. Source: `docs/design/sync-mesh-graph.md`, handover 2026-12-19.
+- **Typing on answers a conflict between devices.** In the mesh, a save anywhere in a note with a pending conflict settles it with the shown side; the other side is only in the history, which thins out. The server path keeps the question open. Needs a decision ([sync-auto-merge](sync-auto-merge.md), "Usable meanwhile").
 
 ## Accepted by design (not open work)
 

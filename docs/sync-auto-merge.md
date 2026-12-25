@@ -168,6 +168,12 @@ if the user then edits the pending side's text away, the conflict dissolves
 overwritten silently: writing over a pending note goes through the normal
 revision-checked path, which is exactly how dissolving happens.
 
+That is the server path. In the mesh, a save of a pending note settles it with the
+saved bytes, and the other side stays in the history ([p2p](p2p.md)). With a save
+every second the question is gone soon after somebody types on. Moving the
+conflict there as well needs a shown side that does not change with every save;
+open (December 25).
+
 An unsaved editor draft is never touched (existing rule, unchanged): its save
 is revision-checked against the shown head, and the editor offers the same
 three choices against its draft as `theirs`.

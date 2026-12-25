@@ -1047,6 +1047,57 @@ fn a_disagreement_that_goes_on_is_asked_about_every_time() {
     }
 }
 
+/// The same while both go on writing elsewhere after each answer, for a save or
+/// for twenty, and begin their sentences anew: at whatever depth of the history
+/// the disputed answers lie, no merge settles them.
+#[test]
+fn a_disagreement_is_not_settled_by_writing_on() {
+    use pkm_core::merge::ConflictChoice;
+    for seed in 0..60 {
+        let mut rng = Rng(seed + 1);
+        let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+        let note = "# Plan\n\n[a]\n\nThe colour is grey.\n\n[b]\n\nEnd.\n";
+        write(&mut a, "Plan.md", note);
+        meet(&mut a, &mut b, None).unwrap();
+        // They write together for a while first, their changes crossing.
+        for (rounds, answers) in [(rng.below(20), false), (15, true)] {
+            for round in 0..rounds {
+                for (device, wanted, mark) in [(&mut a, "red", "[a]"), (&mut b, "blue", "[b]")] {
+                    if answers && round > 0 {
+                        let record = device.pending_conflict("Plan.md").unwrap_or_else(|| {
+                            let now = text(&device.view(), "Plan.md");
+                            panic!("seed {seed}, round {round}: {now:?}")
+                        });
+                        let (shown, other) = (&record.shown, &record.other);
+                        let both = [shown, other].map(|side| side.contains(wanted));
+                        assert_ne!(both[0], both[1], "seed {seed}: {record:?}");
+                        let choice = if both[0] {
+                            ConflictChoice::KeepShown
+                        } else {
+                            ConflictChoice::KeepOther
+                        };
+                        assert!(device.resolve_pending("Plan.md", choice));
+                    }
+                    for save in 0..if answers { rng.below(20) } else { 1 } {
+                        let now = text(&device.view(), "Plan.md").unwrap();
+                        let start = now.find(mark).unwrap();
+                        let end = start + now[start..].find('\n').unwrap();
+                        let anew = rng.below(5) == 0;
+                        let from = if anew { start + mark.len() } else { end };
+                        let next = format!("{} {round}.{save}{}", &now[..from], &now[end..]);
+                        write(device, "Plan.md", &next);
+                    }
+                    if answers && round == 0 {
+                        let now = text(&device.view(), "Plan.md").unwrap();
+                        write(device, "Plan.md", &now.replace("grey", wanted));
+                    }
+                }
+                meet(&mut a, &mut b, None).unwrap();
+            }
+        }
+    }
+}
+
 /// The side chosen conflicts with two earlier heads together, while each of
 /// them alone merges with it. What such a head wrote is in the answer, or is
 /// asked about next; it never goes without a word.
