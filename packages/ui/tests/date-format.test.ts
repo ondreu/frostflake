@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import {
-  dateChoices, dateIn, dateTime, localeTag, longDate, monthYear, setDateFormats, setSystemLocale, shortDate, systemLocale, weekday,
+  dateChoices, dateIn, dateTime, lastTime, localeTag, longDate, monthYear, setDateFormats, setSystemLocale, shortDate, systemLocale, weekday,
 } from "../src/date-format.ts";
 import { dayKicker, dayLabel } from "../src/daily-model.ts";
 import { dateLabel, dayWords, monthName } from "../src/tasks-model.ts";
@@ -61,4 +61,15 @@ test("every place that shows a date uses the chosen form", () => {
   assert.match(modifiedTime(Date.UTC(2026, 11, 14, 12)), /^1[45]\. 12\. 2026, /);
   assert.equal(weekday("2026-12-10", "short"), "Thu");
   assert.equal(dateTime(Number.NaN), "");
+});
+
+test("the last time is today with its hour, yesterday, or its day", () => {
+  setSystemLocale("en-US");
+  const now = Date.UTC(2026, 11, 25, 9), at = (day: number, hour: number, year = 2026) => lastTime(Date.UTC(year, 11, day, hour), now, "UTC");
+  assert.match(at(25, 7), /^Today, 7:00\sAM$/);
+  assert.equal(at(24, 23), "Yesterday");
+  assert.equal(at(23, 23), "Dec 23");
+  assert.equal(at(23, 23, 2025), "Dec 23, 2025");
+  // Days of the person's own clock, not of the world's.
+  assert.equal(lastTime(Date.UTC(2026, 11, 24, 23, 30), now, "Europe/Prague").startsWith("Today, "), true);
 });

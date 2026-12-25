@@ -6,6 +6,7 @@ import { phoneNative } from "./phone-native.ts";
 import { AiSettings } from "./ai-settings";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
+import { mayLeave } from "./open-files";
 import { readPhoneHome, writePhoneHome } from "./home-choice";
 import { AboutPage } from "./about-page";
 import { DEFAULT_DAILY_APP_SETTINGS, todayString } from "./daily-model";
@@ -537,7 +538,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     <div className="settings-box" data-phone={phone}>
       {importing ? (
         <div className="settings-import-wrap">
-          <ImportWizard host={getImportHost()} onClose={() => setImporting(false)} />
+          <ImportWizard host={getImportHost()} mayOpen={mayLeave} onClose={() => setImporting(false)} onDone={() => getImportHost()?.startOver?.()} />
         </div>
       ) : <>
         <nav className="set-nav" aria-label={t("settings.sections", "Settings sections")} hidden={phone && !categories}>

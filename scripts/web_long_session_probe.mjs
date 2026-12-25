@@ -4,7 +4,7 @@
 //
 // Playwright Chromium with a persistent profile (OPFS lives on disk), a built
 // apps/web/dist served exactly like scripts/web_ui_slice2.mjs. Creates a
-// browser notebook from the app's own Guide through the welcome UI,
+// browser notebook from the app's own Snowbox through the welcome UI,
 // then runs a realistic 12-minute loop: open notes, type into the editor
 // (autosave), switch Files/Objects/Hearth/Tasks/Views, create a note, rename
 // one, move one by drag, and idle 60 s now and then.
@@ -334,9 +334,9 @@ try {
   });
 
   await page.goto(url, { waitUntil: "domcontentloaded" });
-  // The Guide has notes to open; a new notebook has none.
-  await page.locator('.welcome-choice', { hasText: "Guide" }).waitFor({ timeout: 30000 });
-  await page.locator('.welcome-choice', { hasText: "Guide" }).click();
+  // Snowbox has notes to open; a new notebook has none.
+  await page.locator('.welcome-choice', { hasText: "Snowbox" }).waitFor({ timeout: 30000 });
+  await page.locator('.welcome-choice', { hasText: "Snowbox" }).click();
   await page.waitForFunction(() => Boolean(window.pkmSpike?.store), null, { timeout: 30000 });
   const seed = await page.evaluate(() => ({
     kind: window.pkmSpike.store.kind,

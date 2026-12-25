@@ -108,6 +108,18 @@ try {
     const question = page.getByRole("dialog", { name: "How do you want to open external-fixture?" });
     await question.waitFor();
     if (options.screenshots) await page.screenshot({ path: join(root, "test-results", "folder-question.png"), animations: "disabled" });
+    // Two answers of one size, one under the other, with their words inside.
+    for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
+      await page.setViewportSize(viewport);
+      const [box, edit, read] = await question.evaluate((dialog) => [dialog, ...dialog.querySelectorAll(".welcome-choice")].map((part) => {
+        const { left, right, top, bottom } = part.getBoundingClientRect();
+        return { left, right, top, bottom, cut: part.scrollWidth > part.clientWidth || part.scrollHeight > part.clientHeight };
+      }));
+      assert.ok(box.left >= 0 && box.right <= viewport.width && edit.left > box.left && edit.right < box.right, "the answers stand inside the question");
+      assert.ok(edit.left === read.left && edit.right === read.right && read.top >= edit.bottom, "one answer under the other");
+      assert.ok(!box.cut && !edit.cut && !read.cut, "nothing is cut");
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.keyboard.press("Escape");
     await question.waitFor({ state: "detached" });
     assert.equal(new URL(page.url()).searchParams.has("dir"), false, "cancelled: nothing is opened");
@@ -254,11 +266,16 @@ try {
   assert.deepEqual(await storeNames(), [
     `notes-${first}`, `notes-${first}-snapshots`, `notes-${second}`, `notes-${second}-snapshots`,
   ].sort());
-  await recent.getByRole("button", { name: "Delete Field notes" }).click();
+  const askToDelete = async () => {
+    await recent.getByRole("button", { name: "More for Field notes" }).click();
+    await page.getByRole("menuitem", { name: "Delete…" }).click();
+  };
+  await askToDelete();
   const confirm = page.getByRole("group", { name: "Delete Field notes" });
   await confirm.getByRole("button", { name: "Keep" }).click();
   assert.equal((await vaultList()).length, 2);
-  await recent.getByRole("button", { name: "Delete Field notes" }).click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "More for Field notes");
+  await askToDelete();
   await confirm.getByRole("button", { name: "Delete" }).click();
   await confirm.waitFor({ state: "detached" });
   assert.deepEqual((await vaultList()).map((vault) => vault.name), ["Garden"]);
@@ -355,6 +372,31 @@ try {
   await page.waitForFunction(() => window.pkmSpike?.store);
   assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), [], "nothing is written for the person");
 
+  // Snowbox was called Guide before: one that is there opens, and no second one is made.
+  await page.goto(welcome);
+  await create("Guide");
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  const earlier = openedId();
+  await page.goto(welcome);
+  await page.getByRole("button", { name: "Snowbox", exact: true }).click();
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  assert.equal(openedId(), earlier, "the sample notebook of before opens");
+  assert.equal((await vaultList()).some((vault) => vault.name === "Snowbox"), false);
+
+  // The arrow keys walk the screen, Enter opens, and Escape leaves the form where it was entered.
+  await page.goto(welcome);
+  await recent.getByRole("listitem").first().waitFor();
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focused(), "Guide", "the notebook opened last comes first");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowUp");
+  while (await focused() !== "New notebook") await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await page.locator("form.welcome-card").waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "New notebook");
+
   // Import surface on web: the wizard opens, states that a local source
   // On the web the wizard offers both pickers, keeps the source read-only and
   // says nothing about a desktop app: the browser host writes into a new vault.
@@ -391,7 +433,7 @@ try {
       await page.locator("form.welcome-card").waitFor();
       assert.deepEqual(await place(".welcome-mark"), mark, `${width}: the mark stays for ${step}`);
       assert.deepEqual(await place("form.welcome-card"), column, `${width}: ${step} takes the place of the choices`);
-      assert.equal(await page.getByRole("button", { name: "Snowfall" }).isVisible(), true, "the snow stays under the same switch");
+      assert.equal(await page.getByRole("button", { name: "Snowfall" }).isVisible(), width > 820, "the snow stays under the same switch; a phone has it in Settings");
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}: nothing scrolls sideways`);
       await page.getByRole("button", { name: "Back" }).click();
       await page.getByRole("button", { name: "New notebook" }).waitFor();
@@ -481,8 +523,8 @@ try {
           await create.goto(welcome);
           const primary = create.locator('button.welcome-choice[data-primary="true"]');
           await primary.waitFor();
-          assert.equal(await primary.getAttribute("aria-label"), "New notebook", `${name}: primary action`);
-          assert.match(await primary.textContent(), /Start fresh, with objects or your own folders\./, `${name}: plain explanation`);
+          assert.equal(await primary.getAttribute("aria-label"), "New notebook with objects", `${name}: primary action`);
+          assert.match(await primary.textContent(), /People, projects, books, each with its own list\./, `${name}: plain explanation`);
           assert.equal(await create.getByRole("button", { name: "Open a folder", exact: true }).count(), 1, `${name}: secondary action`);
           assert.equal(await create.locator(".welcome-profile, .welcome-slider").count(), 0, `${name}: no presets or sliders`);
           // The mark is set in the frame after the screen is drawn.
@@ -590,7 +632,7 @@ try {
             localStorage.setItem("pkm-settings", JSON.stringify({ mode: theme, density }));
           }, { theme, density });
           await app.goto(welcome);
-          const createButton = app.getByRole("button", { name: "New notebook", exact: true });
+          const createButton = app.getByRole("button", { name: "New notebook with objects", exact: true });
           await createButton.waitFor();
           const v9 = await sample.newPage();
           await v9.goto(`${url}v9.html?page=welcome&surface=app&theme=${theme}&density=${density}`);
