@@ -72,7 +72,7 @@ function rememberWorking(host: NoteHost, vaultKey: string | undefined, note: Sna
 }
 import { AgentWorkspace, type AgentProps } from "./agent-dock";
 import { onOpenAi, openAi, openAiBeside } from "./ai-open";
-import { loadSkills } from "./ai-skills";
+import { loadSkills, withReady } from "./ai-skills";
 import { runSkill, useAiVault, useAiVisible } from "./ai-view";
 import { sendToHearth } from "./hearth-pending";
 import { DeepSearch } from "./deep-search";
@@ -687,7 +687,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
     { id: "ai", label: AI.label, icon: "chat", run: () => openAi({ page: "chat" }) },
     ...(aiVisible && host.aiFiles ? [{ id: "ai-skills", label: t("skills.open", "AI skills"), icon: "spark" as const, run: () => openAi({ page: "skills" }) },
-      { id: "ai-work", label: t("agents.work", "Agent work"), icon: "board" as const, run: () => openAi({ page: "work" }) }] : []),
+      { id: "ai-agents", label: t("assistants.open", "AI agents"), icon: "chat" as const, run: () => openAi({ page: "agents" }) }] : []),
     ...(aiVisible ? [{ id: "ai-connections", label: t("connections.open", "AI connections"), icon: "link" as const, run: () => openAi({ page: "connections" }) }] : []),
   );
   if (canWrite && host.createDrawing) switcherCommands.push(
@@ -1551,7 +1551,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   openAiPage.current = (target) => {
     if (!target.skill) { if (!mobile) selectView(AI); return; }
     void loadSkills(host).then((skills) => {
-      const skill = skills.find((item) => item.name === target.skill);
+      const skill = withReady(skills).find((item) => item.name === target.skill);
       if (!skill) return;
       openAiBeside();
       return runSkill(host, skill, { notePath: note?.path, selection: target.selection, changed: agentProps.onChanged });

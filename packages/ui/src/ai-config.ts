@@ -190,6 +190,51 @@ export function readAiConfig(store: Storage | null = storage()): AiConfig {
   return cached.config;
 }
 
+// An agent of the app's own chat uses the settings above, with a model of its
+// own if the user chose one, or a provider, address and key of its own. That
+// choice is kept on this device, for this vault, under the agent's ID: the
+// agent's file in the vault never says where notes are sent.
+
+/** How one agent reaches a model. `own` false: the provider in Settings; `model` "" is then the model in Settings. */
+export type AgentLink = Pick<AiConfig, "baseUrl" | "model" | "shareMode" | "shareAddress"> & {
+  own: boolean; provider: "openai" | "anthropic";
+};
+const LINK_KEY = "pkm-ai-agent";
+const linkKey = (id: string) => `${LINK_KEY}:${vault}:${id}`;
+
+export function readAgentLink(id: string, store: Storage | null = storage()): AgentLink {
+  let saved: Partial<AgentLink> = {};
+  try { saved = JSON.parse(store?.getItem(linkKey(id)) ?? "null") ?? {}; } catch { saved = {}; }
+  const { provider, baseUrl, model, shareMode, shareAddress } = normalise(saved);
+  return { own: saved.own === true, provider: provider === "anthropic" ? provider : "openai", baseUrl, model, shareMode, shareAddress };
+}
+
+export function writeAgentLink(id: string, next: Partial<AgentLink>, store: Storage | null = storage()) {
+  try { store?.setItem(linkKey(id), JSON.stringify({ ...readAgentLink(id, store), ...next })); } catch { /* storage full or blocked */ }
+  changed();
+}
+
+/** Forgets an agent's own connection and key on this device. */
+export async function forgetAgentLink(id: string, store: Storage | null = storage()) {
+  await writeAiKey("", true, `agent:${id}`);
+  try { store?.removeItem(linkKey(id)); } catch { /* blocked */ }
+  changed();
+}
+
+/** The settings this agent talks to its model with. What it may write and search stays as in Settings. */
+export function agentConfig(id: string, store: Storage | null = storage()): AiConfig {
+  const shared = readAiConfig(store);
+  const link = readAgentLink(id, store);
+  if (link.own) return { ...shared, provider: link.provider, lastProvider: link.provider, baseUrl: link.baseUrl, model: link.model,
+    shareMode: link.shareMode, shareAddress: link.shareAddress };
+  // A model was chosen from one provider's list; another provider has none by that name.
+  return link.model && link.baseUrl === addressOf(shared.baseUrl) ? { ...shared, model: link.model } : shared;
+}
+
+/** The key that goes with `agentConfig`: never the shared key to an address of the agent's own. */
+export const agentKey = (id: string): AiKeyName => readAgentLink(id).own ? `agent:${id}` : "provider";
+export const agentReady = (id: string): boolean => aiReady(agentConfig(id), hasAiKey(agentKey(id)));
+
 /** Tells every view that another vault's settings are in use now. */
 export function announceAiVault() {
   changed();
@@ -223,8 +268,8 @@ export type SecretRecords = {
   delete(id: string): Promise<void>;
 };
 
-/** The model provider's key, and the web search service's. */
-export type AiKeyName = "provider" | "search";
+/** The model provider's key, the web search service's, and the one of an agent with a provider of its own. */
+export type AiKeyName = "provider" | "search" | `agent:${string}`;
 
 /**
  * The key encrypted with AES-GCM under a key generated as non-extractable:
@@ -279,7 +324,7 @@ async function indexedRecords(): Promise<SecretRecords | null> {
 
 type KeyState = { vault: KeyVault | null; key: string; remembered: boolean };
 /** A key by its name, and by its vault where the vault has its own. */
-const slot = (name: AiKeyName) => { const own = scope(); return own ? `${name}@${own}` : name; };
+const slot = (name: AiKeyName) => { const own = name.startsWith("agent:") ? vault : scope(); return own ? `${name}@${own}` : name; };
 let vaultSource: ((slot: string) => Promise<KeyVault | null>) = async (name) => {
   const records = await indexedRecords();
   return records ? encryptedVault(records, undefined, name) : null;
@@ -296,8 +341,8 @@ export function keepAiKeyInMemory() {
 }
 
 /** For tests: where keys are remembered (null: nowhere), and a fresh start. */
-export function setKeyVault(keys: KeyVault | null) {
-  vaultSource = async (name) => name === "provider" ? keys : null;
+export function setKeyVault(keys: KeyVault | null, others: (slot: string) => KeyVault | null = () => null) {
+  vaultSource = async (name) => name === "provider" ? keys : others(name);
   keyStates = {};
   loading = {};
 }
@@ -360,13 +405,21 @@ const statusId = (config: AiConfig) => `${config.provider} ${addressOf(config.ba
 
 export function readAiStatus(config: AiConfig = readAiConfig()): AiStatus {
   try {
-    const saved = JSON.parse(storage()?.getItem(STATUS_KEY) ?? "null");
-    return saved?.id === statusId(config) ? saved.status ?? {} : {};
+    return statuses().find((item) => item.id === statusId(config))?.status ?? {};
   } catch { return {}; }
+}
+/** One record for each model in use, the latest first; earlier versions kept a single one. */
+function statuses(): { id: string; status: AiStatus }[] {
+  const saved = JSON.parse(storage()?.getItem(STATUS_KEY) ?? "null");
+  return (Array.isArray(saved) ? saved : [saved]).filter((item) => typeof item?.id === "string" && item.status);
 }
 
 export function noteAiStatus(patch: Partial<AiStatus>, config: AiConfig = readAiConfig()) {
-  try { storage()?.setItem(STATUS_KEY, JSON.stringify({ id: statusId(config), status: { ...readAiStatus(config), ...patch } })); } catch { /* only a hint */ }
+  const id = statusId(config);
+  const status = { ...readAiStatus(config), ...patch };
+  let others: ReturnType<typeof statuses> = [];
+  try { others = statuses().filter((item) => item.id !== id); } catch { /* unreadable: start again */ }
+  try { storage()?.setItem(STATUS_KEY, JSON.stringify([{ id, status }, ...others].slice(0, 12))); } catch { /* only a hint */ }
   changed();
 }
 
@@ -379,7 +432,7 @@ export function aiReady(config: AiConfig, hasKey: boolean): boolean {
 /** Subscribes to config and key changes in this tab and others. */
 export function subscribeAiConfig(listener: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === CONFIG_KEY || event.key.startsWith(`${CONFIG_KEY}:`)) listener();
+    if (event.key === null || event.key === CONFIG_KEY || event.key.startsWith(`${CONFIG_KEY}:`) || event.key.startsWith(`${LINK_KEY}:`)) listener();
   };
   globalThis.addEventListener?.(EVENT, listener);
   globalThis.addEventListener?.("storage", onStorage);
@@ -391,6 +444,5 @@ export function subscribeAiConfig(listener: () => void): () => void {
 
 /** Removes the key from any text before it is shown or kept. */
 export function redactKey(text: string, key: string): string {
-  if (!key || key.length < 4) return text;
-  return text.split(key).join("•••");
+  return key ? text.split(key).join("•••") : text;
 }

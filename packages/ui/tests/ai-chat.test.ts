@@ -114,7 +114,7 @@ test("OpenAI-compatible stream: text and a tool call split over deltas", async (
   assert.equal(sent.url, "http://h/v1/chat/completions");
   assert.equal((sent.init.headers as Record<string, string>).authorization, undefined, "no key, no header");
   assert.deepEqual(events, [
-    { type: "text", delta: "Hel" }, { type: "text", delta: "lo" },
+    { type: "text", delta: "Hel" }, { type: "text", delta: "lo" }, { type: "calling", name: "read_" },
     { type: "tool", call: { id: "c1", name: "read_note", args: { path: "Hub" } } },
     { type: "done", reason: "tool_calls" },
   ]);
@@ -148,6 +148,7 @@ test("Anthropic stream: tool input JSON arrives in parts", async () => {
   assert.deepEqual(payload.messages.map((message: any) => message.role), ["user", "assistant", "user"], "tool results ride in a user turn");
   assert.equal(payload.messages[2].content[0].type, "tool_result");
   assert.deepEqual(out.filter((event) => event.type !== "text"), [
+    { type: "calling", name: "search_notes" },
     { type: "tool", call: { id: "t1", name: "search_notes", args: { query: "ice" } } }, { type: "done", reason: "tool_use" },
   ]);
 });

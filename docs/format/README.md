@@ -410,13 +410,20 @@ and `docs/verification.md` (December 14 entry).
 
 ## Skills, agents and their conversations
 
-Three folders under `.frostflake/` hold what the AI workspace shares between
+Five folders under `.frostflake/` hold what the AI workspace shares between
 devices. They sync like notes. Names are checked: no subfolders beyond those
 below, no leading dot, no Windows device names.
 
 - `.frostflake/skills/<name>.md`: one saved instruction. Optional frontmatter
   `description` (one line); the body is the instruction. Other frontmatter is
   kept.
+- `.frostflake/assistants/<id>.md`: one agent of the app's own chat. Frontmatter
+  `name`; the body is its instructions. Other frontmatter is kept. `<id>` is
+  lower-case letters, digits and `-`; `frosty` is the one that is always there,
+  also without a file. Its provider, address, model and key are never here:
+  each device keeps its own, so a synced file cannot choose where notes go.
+- `.frostflake/memory/<id>.md`: what that agent remembers, plain Markdown with
+  one thing on a line. At most 20,000 characters.
 - `.frostflake/agents/<agent>.json`: `{"v":1,"label","place","seen"}`, how an
   agent is shown and when it was last there. `<agent>` is lower-case letters,
   digits and `-`. It never says what program runs.
@@ -436,7 +443,7 @@ below, no leading dot, no Windows device names.
 `crates/pkm-vault-fs/src/ai_files.rs`, `packages/ui/src/ai-files.ts`, MCP
 `list_chats`/`read_chat`/`append_chat_reply`; tests
 `crates/pkm-vault-fs/tests/ai_files.rs` and
-`packages/ui/tests/ai-workspace.test.ts`.
+`packages/ui/tests/ai-workspace.test.ts`, `ai-assistants.test.ts`.
 
 ## What Frostflake never writes
 

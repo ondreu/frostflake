@@ -52,10 +52,10 @@ function aiVault(start: Record<string, string> = {}) {
   return { host: { aiFiles } as NoteHost, files, trash };
 }
 
-test("the page reaches only its three folders, like the core", () => {
-  for (const good of [".frostflake/skills/Make it shorter.md", ".frostflake/skills/Zkrátit.md", ".frostflake/agents/claude.json", ".frostflake/chats/abc-1/0001766400000-aa.json"]) assert.equal(isAiPath(good), true, good);
+test("the page reaches only its own folders, like the core", () => {
+  for (const good of [".frostflake/skills/Make it shorter.md", ".frostflake/skills/Zkrátit.md", ".frostflake/agents/claude.json", ".frostflake/assistants/frosty.md", ".frostflake/memory/frosty.md", ".frostflake/chats/abc-1/0001766400000-aa.json"]) assert.equal(isAiPath(good), true, good);
   for (const bad of [".frostflake/sync.json", ".frostflake/types.json", ".frostflake/skills/../sync.md", ".frostflake/skills/a/b.md", ".frostflake/skills/.hidden.md", ".frostflake/skills/CON.md",
-    ".frostflake/skills/com1.md", ".frostflake/skills/a.txt", ".frostflake/skills/.md", ".frostflake/skills/a .md", ".frostflake/agents/Claude.json", ".frostflake/agents/-x.json", ".frostflake/chats/a.json",
+    ".frostflake/skills/com1.md", ".frostflake/skills/a.txt", ".frostflake/skills/.md", ".frostflake/skills/a .md", ".frostflake/agents/Claude.json", ".frostflake/agents/-x.json", ".frostflake/assistants/Frosty.md", ".frostflake/assistants/frosty.json", ".frostflake/memory/a/b.md", ".frostflake/memory/../sync.md", ".frostflake/chats/a.json",
     ".frostflake/chats/a/b/c.json", ".frostflake/chats/../agents/a.json", "Notes/a.md"]) assert.equal(isAiPath(bad), false, bad);
 });
 
