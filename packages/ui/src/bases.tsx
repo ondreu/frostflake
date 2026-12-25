@@ -312,7 +312,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   }
 
   if (!fresh || !found || !drawn) return <section className={error ? "base-view" : "base-view-loading"} aria-label={t("bases.base", "Base")}>
-    {!embedded && documentTitle}
+    {/* Where it stays once the rows are there: a name being typed goes on. */}
+    {!embedded && documentTitle && <header className="bv-top">{documentTitle}</header>}
     {error ? <p className="notice" role="alert">{error}</p> : <p className="instruction" role="status">{t("common.loading", "Loading…")}</p>}
   </section>;
 
