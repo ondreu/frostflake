@@ -241,6 +241,7 @@ try {
   await option("Edit layout").click();
   assert.ok(await select("Move Tasks").isVisible());
   await select("Resize Daily note").press("ArrowDown");
+  await select("Resize Daily note").press("Enter");
   await page.waitForFunction(async () => (await window.pkmSpike.host.hearthRead()).layout.cards.find((card) => card.title === "Daily note").grid.wide.h === 5);
   await select("Undo").click();
   await page.waitForFunction(async () => (await window.pkmSpike.host.hearthRead()).layout.cards.find((card) => card.title === "Daily note").grid.wide.h === 4);

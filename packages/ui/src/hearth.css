@@ -117,6 +117,53 @@
   opacity: calc(var(--ember-opacity, .45) * var(--ember-opacity-scale, 1));
   animation: none;
 }
+/* On a desktop there is a fire: light close around the flame that breathes, a
+   wide warm air, and a bed of embers under the lower edge. The phone keeps the
+   quiet light above. Only opacity and transform move, on a layer of its own. */
+.hearth:not([data-phone="true"]) .hearth-light {
+  --fire-x: 40px; --fire-y: 48px; --fire-air: 30%; --fire-bed: 26%;
+  background:
+    radial-gradient(ellipse 80% 30% at 50% 106%, color-mix(in srgb, var(--hearth-fire) var(--fire-bed), transparent), transparent),
+    radial-gradient(ellipse 100% 82% at var(--fire-x) var(--fire-y), color-mix(in srgb, var(--hearth-fire) var(--fire-air), transparent), transparent);
+}
+.hearth { --hearth-fire: var(--hearth-ember); }
+.hearth[data-glacier="true"] { --hearth-fire: #f08a3c; }
+.hearth[data-glacier="true"]:not([data-dark="true"], [data-phone="true"]) .hearth-light { --fire-air: 38%; --fire-bed: 26%; }
+/* The middle of the big mark, which stands higher while the page offers cards. */
+.hearth[data-empty="true"]:not([data-phone="true"]) .hearth-light { --fire-x: 50%; --fire-y: calc(50% - 47px); }
+.hearth[data-empty="true"]:not([data-phone="true"]):has(.hearth-start) .hearth-light { --fire-y: calc(50% - 135px); }
+.hearth:not([data-phone="true"]) .hearth-light::before {
+  content: "";
+  position: absolute;
+  left: var(--fire-x);
+  top: var(--fire-y);
+  width: 360px;
+  height: 360px;
+  margin: -180px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--hearth-fire) 62%, transparent), color-mix(in srgb, var(--hearth-fire) 20%, transparent) 45%, transparent);
+  opacity: .8;
+  will-change: transform, opacity;
+  animation: hearth-breath 6.5s ease-in-out infinite;
+}
+.hearth[data-empty="true"]:not([data-phone="true"]) .hearth-light::before { width: 620px; height: 620px; margin: -310px; }
+@keyframes hearth-breath {
+  0%, 100% { transform: scale(1); opacity: .8; }
+  22% { transform: scale(1.05); opacity: .95; }
+  38% { transform: scale(1.01); opacity: .78; }
+  64% { transform: scale(1.08); opacity: 1; }
+  82% { transform: scale(1.02); opacity: .84; }
+}
+/* Nobody is there: the embers burn down and nothing is drawn any more. The light stays. */
+.hearth-embers { position: absolute; inset: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduce"]) .hearth:not([data-phone="true"]) .hearth-embers { transition: opacity 1.2s linear, visibility 0s; }
+  :root:not([data-motion="reduce"]) .hearth[data-resting]:not([data-phone="true"]) .hearth-embers { opacity: 0; visibility: hidden; transition: opacity 1.2s linear, visibility 0s 1.2s; }
+  .hearth[data-resting]:not([data-phone="true"]) .hearth-light :is(i, .hearth-embers) { animation-play-state: paused; }
+  .hearth[data-resting]:not([data-phone="true"]) .hearth-light::before { animation-play-state: paused; }
+}
+@media (prefers-reduced-motion: reduce) { .hearth:not([data-phone="true"]) .hearth-light::before { animation: none; } }
+:root[data-motion="reduce"] .hearth:not([data-phone="true"]) .hearth-light::before { animation: none; }
 .hearth-header {
   display: grid;
   grid-template-columns: auto minmax(0, 480px) 1fr;
@@ -311,6 +358,22 @@
 .hearth-grip { position: absolute; touch-action: none; z-index: 1; background: var(--hearth-surface); }
 .hearth-grip.move { top: 7px; right: 38px; cursor: grab; }
 .hearth-grip.resize { bottom: 3px; right: 3px; cursor: nwse-resize; }
+/* The card in the hand, and the place where it lands when it is let go. */
+.hearth-grid { position: relative; }
+.hearth-scroll[data-editing="true"] .hearth-card { user-select: none; }
+.hearth:not([data-phone="true"]) .hearth-scroll[data-editing="true"] .hearth-card { cursor: grab; }
+.hearth-scroll[data-editing="true"] .hearth-card[data-held] { z-index: 2; border-style: solid; box-shadow: var(--shadow-float, 0 12px 32px #0003); }
+.hearth-scroll[data-editing="true"] .hearth-card:is([data-held="move"], [data-held="size"]) { opacity: .93; cursor: grabbing; }
+.hearth-scroll[data-editing="true"] .hearth-card[data-held="size"] { cursor: nwse-resize; }
+.hearth-card[data-held] .hearth-grip { cursor: inherit; }
+.hearth-scroll[data-editing="true"] .hearth-card[data-lifted] { z-index: 2; border-style: solid; box-shadow: 0 0 0 2px var(--hearth-ember), var(--shadow-float, 0 12px 32px #0003); }
+.hearth-drop { box-sizing: border-box; border: 2px solid var(--hearth-ember); border-radius: 16px; background: color-mix(in srgb, var(--hearth-ember) 20%, transparent); pointer-events: none; }
+.hearth[data-phone="true"] .hearth-drop { border-radius: 20px; }
+.hearth-grip[aria-disabled="true"] { cursor: progress; }
+.hearth-phone-order .hearth-grip.move { position: static; }
+.hearth[data-phone="true"] .hearth-scroll[data-editing="true"] .hearth-card-head h2 { max-width: calc(100% - 144px); }
+/* Short cards while they are put in order: the next ones are in sight. */
+.hearth[data-phone="true"] .hearth-scroll[data-editing="true"] .hearth-card-body { max-height: 96px; overflow: hidden; }
 .hearth-phone-order { display: flex; position: absolute; right: 44px; top: 2px; }
 .hearth-phone-order button:disabled { opacity: .5; }
 .hearth-down { transform: rotate(180deg); }
@@ -346,6 +409,8 @@
 .hearth-start > div { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3); }
 .hearth-start button { height: 40px; padding: 0 var(--space-5); font-size: 13px; font-weight: 650; }
 .hearth-start .primary { border: 0; }
+.hearth-start .hearth-decline { background: none; color: var(--hearth-muted); }
+.hearth-start .hearth-decline:hover { color: var(--hearth-ink); text-decoration: underline; }
 .hearth-quiet { background: none; box-shadow: inset 0 0 0 1px var(--hearth-boundary); }
 
 /* ---------- arranging ---------- */
@@ -357,6 +422,8 @@
 /* ---------- what just happened, with Undo ---------- */
 .hearth-toast { position: absolute; z-index: 5; left: 50%; bottom: 24px; display: flex; align-items: center; gap: var(--space-3); width: max-content; max-width: min(520px, calc(100% - 32px)); min-height: 44px; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-5); border-radius: 14px;
   background: var(--hearth-ink); color: var(--hearth-surface); font-size: var(--type-ui); box-shadow: var(--shadow-float, 0 12px 32px #0003); translate: -50% 0; }
+.hearth:has(.hearth-card[data-held]) .hearth-toast { display: none; }
+.hearth-toast[data-keys] { padding-inline-end: var(--space-5); }
 .hearth-toast:not([data-shown]) { visibility: hidden; opacity: 0; pointer-events: none; }
 .hearth:has(:is(.hearth-settings, .hearth-card-actions)[open]) .hearth-toast { display: none; }
 .hearth-toast[data-shown] { animation: hearth-toast-in var(--motion-normal) var(--ease-ui); }

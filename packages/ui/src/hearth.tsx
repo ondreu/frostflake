@@ -1,5 +1,5 @@
 import { newId } from "./id.ts";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import type { HomeParts } from "./phone-home";
 import { usePhoneLayer } from "./phone-sheet";
@@ -16,14 +16,16 @@ import { hasArtifactPermission, subscribeArtifactPermissions } from "./artifact-
 import { HearthCardContent } from "./hearth-card";
 import { HEARTH_TEMPLATES as hearthTemplates } from "./hearth-templates";
 import { HearthCardActions, HearthLibrary, saveArtifactToLibrary, type HearthAddItem, type HearthAddMeta } from "./hearth-library";
-import { addCardGeometry, editRect, EMPTY_HEARTH, HEARTH_ROW, movePhoneCard, phoneCards, projectCards } from "./hearth-grid";
+import { useArranging } from "./hearth-arrange";
+import { useHearthRest } from "./hearth-rest";
+import { addCardGeometry, EMPTY_HEARTH, HEARTH_ROW, movePhoneCard, phoneCards, projectCards } from "./hearth-grid";
 import { placeAddedCard, removeCardFromLayout } from "./hearth-layout-flow";
 import type { KnownVault, VaultHost } from "./welcome";
 import type { ArtifactRecord } from "./artifact-types";
 import { habitCardSource, NoteChooser } from "./hearth-setup";
 import { habitCsvHeader } from "./hearth-habit-template";
 import type { ArtifactAction } from "./artifact-permissions";
-import type { HearthCard, HearthGridRect, HearthLayout, HearthSnapshot } from "./hearth-types";
+import type { HearthCard, HearthLayout, HearthSnapshot } from "./hearth-types";
 import { artifactMarkdown } from "./artifact-markdown";
 import { onHearthCard, takeHearthCard } from "./hearth-pending";
 import "./hearth.css";
@@ -47,6 +49,16 @@ const EMBERS: CSSProperties[] = Array.from({ length: 10 }, (_, index) => ({
   "--ember-opacity": 0.3 + (index % 7) * 0.035,
   "--ember-size": `${3 + (index * 7) % 3}px`,
   "--ember-static-y": `${10 + ((index * 17) % 80)}%`,
+} as CSSProperties));
+/** On a desktop the fire is bigger: more of them, from tiny sparks to a few large ones, thicker near the flame. */
+const MORE_EMBERS: CSSProperties[] = Array.from({ length: 26 }, (_, index) => ({
+  left: `${index % 3 ? (index * 61.8 + 17) % 100 : (index * 7.3) % 34}%`,
+  "--ember-delay": `-${(((index * 29) % 100) / 100) * (8 + (index * 5) % 9)}s`,
+  "--ember-duration": `${8 + (index * 5) % 9}s`,
+  "--ember-drift": `${(index % 2 ? 1 : -1) * (14 + (index * 11) % 40)}px`,
+  "--ember-opacity": 0.42 + (index % 6) * 0.07,
+  "--ember-size": `${2 + (index * 5) % 4 + (index % 9 ? 0 : 2)}px`,
+  "--ember-static-y": `${6 + ((index * 23) % 88)}%`,
 } as CSSProperties));
 const label = {
   add: t("hearth.add", "Add a card"), settings: t("hearth.settings", "Hearth settings"),
@@ -103,6 +115,16 @@ function rememberCandidates(vaultKey: string, ids: string[]) {
 function removeCandidate(vaultKey: string, id: string) {
   try { localStorage.setItem(`frostflake.hearth.templates.${vaultKey}`, JSON.stringify(trustedCandidates(vaultKey).filter((entry) => entry !== id))); }
   catch { /* The in-memory eligibility has already been consumed. */ }
+}
+
+const DECLINED = "frostflake.hearth.declined.";
+/** Said on this device, for a vault Hearth may not write to. */
+function refuseStartersHere(vaultKey: string, refused = true) {
+  try { if (refused) localStorage.setItem(DECLINED + vaultKey, "1"); else localStorage.removeItem(DECLINED + vaultKey); } catch { /* Then for this session. */ }
+}
+function startersOffered(layout: HearthLayout, vaultKey: string): boolean {
+  if (layout.starterOffer === false) return false;
+  try { return localStorage.getItem(DECLINED + vaultKey) === null; } catch { return true; }
 }
 
 function validNotePath(path: string): boolean {
@@ -177,9 +199,9 @@ export function Hearth(props: Props) {
   }));
   const [box, setBox] = useState({ width: 900, height: 440 });
   const [retry, setRetry] = useState(0);
-  const [drag, setDrag] = useState<{ id: string; rect?: HearthGridRect } | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
-  const glide = useGlideList(".hearth-card");
+  const glide = useGlideList(".hearth-card, .hearth-drop", true);
+  const rest = useHearthRest(!phone && settings.hearthAmbient);
   const settingsMenu = useRef<HTMLDetailsElement>(null);
   const [options, setOptions] = useState(false);
   usePhoneLayer(phone && options, () => { if (settingsMenu.current) settingsMenu.current.open = false; });
@@ -194,8 +216,8 @@ export function Hearth(props: Props) {
   const persistent = Boolean(canWrite && host.hearthRead && host.hearthWrite && host.hearthCardWrite);
   const medium = box.width < 720;
   const columns = medium ? 8 : 12;
-  const positions = projectCards(layout.cards, medium);
-  const requiredRows = Math.max(0, ...[...positions.values()].map(({y,h}) => y + h));
+  const saved = projectCards(layout.cards, medium);
+  const requiredRows = Math.max(0, ...[...saved.values()].map(({y,h}) => y + h));
   const availableRows = Math.floor((box.height + 8) / (HEARTH_ROW + 8));
   const fixedOverflow = !phone && !layout.scrollable && requiredRows > availableRows;
   const rowLimit = !phone && !layout.scrollable ? Math.max(requiredRows, availableRows) : undefined;
@@ -214,7 +236,7 @@ export function Hearth(props: Props) {
     void read.then((stored) => {
       if (!live || pending.current) return;
       if (!persistent && session.layout) setSnapshot({ layout: session.layout, revision: null });
-      else if (stored) setSnapshot(stored);
+      else if (stored) setSnapshot((previous) => previous?.revision && previous.revision === stored.revision ? previous : stored);
       else if (!persistent && props.defaultSession) {
         const initial = defaults();
         session.layout = initial.layout;
@@ -333,13 +355,8 @@ export function Hearth(props: Props) {
     }
   }
 
-  function updateLayout(next: HearthLayout | null) {
-    if (next === layout) return;
-    if (!next) {
-      setError(t("hearth.noRoom", "There is no room there. Rearrange the cards or enable Scrollable dashboard."));
-      return;
-    }
-    void save(next).catch(() => {});
+  function updateLayout(next: HearthLayout) {
+    if (next !== layout) void save(next).catch(() => {});
   }
 
   async function add(definition: HearthAddItem, meta: HearthAddMeta) {
@@ -408,48 +425,17 @@ export function Hearth(props: Props) {
     action();
   }
 
-  function rectChange(event: KeyboardEvent<HTMLButtonElement>, card: HearthCard, rect: HearthGridRect, resize: boolean) {
-    const offset: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-    const delta = offset[event.key];
-    if (!delta) return;
-    event.preventDefault();
-    updateLayout(editRect(layout, card.id, medium, rect, ...delta, resize, rowLimit));
-  }
+  const { shown, press, keyDown, blur, said: keysSaid } = useArranging({
+    layout, medium, phone, editing, busy, rowLimit, viewport, save,
+    onNoRoom: () => { setCardUndo(null); setUndo(null); setStatus(t("hearth.noRoom", "There is no more room on this page. Turn on Scrollable dashboard to go further down.")); },
+  });
 
-  function grip(card: HearthCard, rect: HearthGridRect, resize: boolean) {
+  function grip(card: HearthCard, resize: boolean) {
     const moveLabel = resize ? t("hearth.resize", "Resize {title}", { title: card.title }) : t("hearth.move", "Move {title}", { title: card.title });
-    const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
-      if (!event.isPrimary || event.button !== 0 || busy) return;
-      const target = event.currentTarget;
-      target.setPointerCapture(event.pointerId);
-      const { clientX, clientY } = event;
-      let next: HearthLayout | null = layout;
-      const pointerId = event.pointerId;
-      const release = () => {
-        target.removeEventListener("pointermove", move);
-        target.removeEventListener("pointerup", done);
-        target.removeEventListener("lostpointercapture", cancel);
-        window.removeEventListener("keydown", escape);
-        if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
-        setDrag(null);
-      };
-      const move = (pointer: globalThis.PointerEvent) => {
-        const x = Math.round((pointer.clientX - clientX) / ((box.width + 8) / columns));
-        const y = Math.round((pointer.clientY - clientY) / (HEARTH_ROW + 8));
-        next = editRect(layout, card.id, medium, rect, x, y, resize, rowLimit);
-        const cardNext = next?.cards.find((item) => item.id === card.id);
-        setDrag({ id: card.id, rect: cardNext && (medium ? cardNext.grid.medium : cardNext.grid.wide) });
-      };
-      const done = () => { release(); updateLayout(next); };
-      const cancel = () => release();
-      const escape = (key: globalThis.KeyboardEvent) => { if (key.key === "Escape") { key.stopPropagation(); release(); } };
-      target.addEventListener("pointermove", move);
-      target.addEventListener("pointerup", done);
-      target.addEventListener("lostpointercapture", cancel);
-      window.addEventListener("keydown", escape);
-    };
-    return <button type="button" className={`hearth-grip ${resize ? "resize" : "move"}`} aria-label={moveLabel} title={moveLabel}
-      aria-description={t("hearth.arrowHelp", "Use the arrow keys to adjust the card.")} disabled={busy} onPointerDown={onPointerDown} onKeyDown={(event) => rectChange(event, card, rect, resize)}>
+    return <button type="button" className={`hearth-grip ${resize ? "resize" : "move"}`} aria-label={moveLabel} title={moveLabel} aria-disabled={busy}
+      tabIndex={phone ? -1 : undefined} aria-hidden={phone || undefined}
+      aria-description={t("hearth.arrowHelp", "Arrow keys adjust the card, Enter keeps the change, Escape takes it back.")}
+      onPointerDown={(event) => { event.stopPropagation(); press(event, card, resize); }} onKeyDown={phone ? undefined : (event) => keyDown(event, card, resize)} onBlur={blur}>
       {resize ? <span className="hearth-corner" aria-hidden="true" /> : <Icon name="grip" />}
     </button>;
   }
@@ -495,6 +481,13 @@ export function Hearth(props: Props) {
         if (persistent) removeCandidate(vaultKey, id);
       }
     });
+  }
+
+  /** The offer of starter cards goes for good, on every device of the vault; Undo brings it back. */
+  function declineStarters() {
+    if (!snapshot || busy) return;
+    if (!persistent) refuseStartersHere(vaultKey);
+    void save({ ...layout, starterOffer: false }).then(() => setStatus(t("hearth.declined", "All right. Add cards any time from Hearth settings.")), () => {});
   }
 
   /** From an empty Hearth nothing is replaced, so there is nothing to preview. */
@@ -666,10 +659,13 @@ export function Hearth(props: Props) {
     else if (event === "restart") { wd.restart(id); setCardStates((previous) => new Map(previous).set(id, "running")); setCardStopReasons((previous) => { const next = new Map(previous); next.delete(id); return next; }); }
   }, []);
   const cards = phone ? phoneCards(layout.cards) : layout.cards;
+  const places = shown?.places ?? saved, dropAt = shown?.by === "pointer" ? shown.places?.get(shown.id) : undefined;
+  const inOrder = (id: string) => shown?.order ? { order: shown.order.indexOf(id) } : undefined;
   return <section className="hearth" data-dark={dark} data-glacier={!themeFor(settings, dark)}
     data-phone={phone} data-loading={!loaded || undefined} data-empty={loaded && !layout.cards.length} data-ambient={settings.hearthAmbient}
-    aria-label={hearthLabel}>
-    <div className="hearth-light" aria-hidden="true">{EMBERS.map((style, index) => <i key={index} style={style} />)}</div>
+    aria-label={hearthLabel} ref={rest}>
+    <div className="hearth-light" aria-hidden="true"><div className="hearth-embers">{EMBERS.map((style, index) => <i key={index} style={style} />)}
+      {!phone && MORE_EMBERS.map((style, index) => <i key={`more-${index}`} style={style} />)}</div></div>
     <header className="hearth-header">
       <div className="hearth-brand"><img src={mark} alt="" /><h1>{hearthLabel}</h1></div>
       {!phone && <QuickSwitcher anchored host={host} recent={recent} commands={commands} onOpen={props.openNote} refresh={refresh}
@@ -701,11 +697,12 @@ export function Hearth(props: Props) {
         </details>
         {props.phoneParts?.menu}
       </div>
-      {loaded && !layout.cards.length && <div className="hearth-start">
+      {loaded && !layout.cards.length && startersOffered(layout, vaultKey) && <div className="hearth-start">
         <p>{t("hearth.emptyText", "A calm page for what you open every day.")}</p>
         <div><button type="button" className="primary" disabled={busy || !snapshot} onClick={useStarters}>{t("hearth.useStarters", "Start with four cards")}</button>
           <button type="button" className="hearth-quiet" onClick={() => setLibrary(true)}>{t("hearth.chooseCards", "Choose cards")}</button></div>
         <small>{t("hearth.starterList", "Tasks, Notes, Quick capture and Daily note")}</small>
+        <button type="button" className="hearth-decline" disabled={busy || !snapshot} onClick={declineStarters}>{t("hearth.noThanks", "No thanks")}</button>
       </div>}
     </header>
     <div className="hearth-notices">
@@ -721,9 +718,10 @@ export function Hearth(props: Props) {
       <div className="hearth-grid" ref={glide} style={{ "--hearth-columns": phone ? 1 : columns,
         "--hearth-row": `${HEARTH_ROW}px` } as CSSProperties}>
         {cards.map((card, index) => {
-          const rect = drag?.id === card.id && drag.rect ? drag.rect : positions.get(card.id)!;
+          // The held card stays in its old cell and follows the hand; the drop place shows where it goes.
+          const rect = dropAt && shown!.id === card.id ? saved.get(card.id)! : places.get(card.id)!;
           return <HearthItem key={card.id} card={card} host={host} session={session}
-            style={phone ? undefined : { gridColumn: `${rect.x + 1} / span ${rect.w}`, gridRow: `${rect.y + 1} / span ${rect.h}` }}
+            style={phone ? inOrder(card.id) : { gridColumn: `${rect.x + 1} / span ${rect.w}`, gridRow: `${rect.y + 1} / span ${rect.h}` }}
             props={props} persistent={persistent} onError={setError} templateCandidate={candidates.current.has(card.id)} onTemplateAutorun={() => {
               candidates.current.delete(card.id);
               if (persistent) removeCandidate(vaultKey, card.id);
@@ -737,19 +735,23 @@ export function Hearth(props: Props) {
             onCopy={(source) => setCopy({ path: "", title: card.title, source, profile: typeof card.profile === "string" ? card.profile : undefined })} editing={editing}
             lifecycle={cardStates.get(card.id) ?? "running"} stopReason={cardStopReasons.get(card.id)}
             onLifecycle={onLifecycle} onUndo={offerCardUndo} refreshKey={`${refresh}:${pulse}`}
-            controls={!editing ? null : phone ? <div className="hearth-phone-order">
+            lifted={shown?.by === "keys" && shown.id === card.id}
+            onPress={editing && !phone ? (event) => { if (event.pointerType === "mouse" && !(event.target as Element).closest("button, summary, details, dialog, a, input")) press(event, card, false); } : undefined}
+            controls={!editing ? null : phone ? <div className="hearth-phone-order">{grip(card, false)}
               <button type="button" disabled={!index || busy} aria-label={t("hearth.earlier", "Move {title} earlier", { title: card.title })}
                 onClick={() => updateLayout(movePhoneCard(layout, card.id, -1))}><Icon name="arrowUp" /></button>
               <button type="button" disabled={index === cards.length - 1 || busy} aria-label={t("hearth.later", "Move {title} later", { title: card.title })}
                 onClick={() => updateLayout(movePhoneCard(layout, card.id, 1))}><Icon className="hearth-down" name="arrowUp" /></button>
-            </div> : <>{grip(card, rect, false)}{grip(card, rect, true)}</>} />;
+            </div> : <>{grip(card, false)}{grip(card, true)}</>} />;
         })}
+        {shown?.by === "pointer" && <div className="hearth-drop" aria-hidden="true" style={dropAt
+          ? { gridColumn: `${dropAt.x + 1} / span ${dropAt.w}`, gridRow: `${dropAt.y + 1} / span ${dropAt.h}` } : { ...inOrder(shown.id), height: shown.height }} />}
       </div>
       {editing && <button type="button" className="hearth-add" onClick={() => setLibrary(true)}><Icon name="plus" />{label.add}</button>}
     </div>
-    <div className="hearth-toast" role="status" data-shown={said || undefined} onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}
+    <div className="hearth-toast" role="status" data-shown={said || Boolean(keysSaid) || undefined} data-keys={Boolean(keysSaid) || undefined} onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}
       onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
-      {said && <><span>{cardUndo?.text || status || t("hearth.updated", "Hearth updated.")}</span>
+      {keysSaid ? <span>{keysSaid}</span> : said && <><span>{cardUndo?.text || status || t("hearth.updated", "Hearth updated.")}</span>
         {(cardUndo || undo) && <button type="button" disabled={busy} onClick={() => {
           if (cardUndo) {
             const { run } = cardUndo;
@@ -759,7 +761,10 @@ export function Hearth(props: Props) {
           } else if (undo && snapshot?.revision !== undo.appliedRevision) {
             setError(t("hearth.undoStale", "Hearth changed elsewhere. This layout change can no longer be undone safely."));
             setUndo(null);
-          } else if (undo) void save(undo.previous.layout, undefined, true).catch(() => {});
+          } else if (undo) {
+            refuseStartersHere(vaultKey, false);
+            void save(undo.previous.layout, undefined, true).catch(() => {});
+          }
         }}>{t("common.undo", "Undo")}</button>}
         <button type="button" className="hearth-toast__close" aria-label={t("common.dismiss", "Dismiss")} onClick={dismiss}><Icon name="x" /></button></>}
     </div>
@@ -827,7 +832,7 @@ export function Hearth(props: Props) {
   </section>;
 }
 
-function HearthItem({ card, host, session, props, style, persistent, onPermissions, onRemove, onCopy, onError, editing, controls, templateCandidate, onConfigure, onCopyToVault, onTemplateAutorun, lifecycle, stopReason, onLifecycle, onUndo, refreshKey, onFollow, onUnfollow }: {
+function HearthItem({ card, host, session, props, style, persistent, onPermissions, onRemove, onCopy, onError, editing, controls, templateCandidate, onConfigure, onCopyToVault, onTemplateAutorun, lifecycle, stopReason, onLifecycle, onUndo, refreshKey, onFollow, onUnfollow, lifted, onPress }: {
   card: HearthCard; host: NoteHost; session: HearthSession; props: Props; style?: CSSProperties; persistent: boolean;
   onPermissions(): void; onRemove(source?: string): void | Promise<void>; onCopy(source: string): void; onError(reason: string): void;
   editing: boolean; controls: ReactNode; templateCandidate: boolean; onTemplateAutorun(): void; onConfigure?: () => void; onCopyToVault?: () => void | Promise<void>;
@@ -835,6 +840,7 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
   onUndo(run: () => Promise<unknown>, action: ArtifactAction): void; refreshKey: string;
   onLifecycle(id: string, event: CardEvent): void;
   onFollow?: () => void; onUnfollow?: () => void;
+  lifted: boolean; onPress?: (event: PointerEvent<HTMLElement>) => void;
 }) {
   const article = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState(false);
@@ -882,7 +888,7 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
   function useLatest(action: (current: string) => void) {
     void latestSource().then(action, (failure) => onError(errorMessage(failure) || uiError()));
   }
-  return <article ref={article} className="hearth-card" data-card={card.template} data-card-id={card.id} style={style} aria-label={card.title}>
+  return <article ref={article} className="hearth-card" data-card={card.template} data-card-id={card.id} data-lifted={lifted || undefined} style={style} aria-label={card.title} onPointerDown={onPress}>
     <header className="hearth-card-head"><h2>{card.title}</h2>
       {availableSource !== undefined && <HearthCardActions vaultKey={props.vaultKey} artifactId={card.id} title={card.title} source={availableSource}
         profile={card.profile === "preact-htm" ? card.profile : undefined} revision={source?.revision} getSource={latestSource}

@@ -51,23 +51,125 @@ export function projectCards(cards: HearthCard[], medium: boolean): Map<string, 
   return positions;
 }
 
-export function editRect(layout: HearthLayout, id: string, medium: boolean, original: HearthGridRect,
-  x: number, y: number, resize: boolean, rowLimit?: number): HearthLayout | null {
-  const columns = medium ? MEDIUM : WIDE;
-  const mode = medium ? "medium" : "wide";
-  const rect = resize ? {
-    ...original, w: Math.min(columns - original.x, Math.max(3, original.w + x)),
-    h: Math.max(3, Math.min(20, original.h + y)),
-  } : {
-    ...original, x: Math.min(columns - original.w, Math.max(0, original.x + x)),
-    y: Math.min(10_000 - original.h, Math.max(0, original.y + y)),
-  };
-  if (rect.x === original.x && rect.y === original.y && rect.w === original.w && rect.h === original.h) return layout;
-  const neighbors = projectCards(layout.cards.filter((card) => card.id !== id), medium);
-  if ([...neighbors.values()].some((other) => overlaps(other, rect)) || (rowLimit !== undefined && rect.y + rect.h > rowLimit)) return null;
-  const timestamp = Date.now();
-  return { ...layout, cards: layout.cards.map((card) => card.id === id
-    ? { ...card, grid: { ...card.grid, [mode]: rect }, gridUpdatedAt: { ...(card.gridUpdatedAt as object), [mode]: timestamp } } : card) };
+/** The place of every card, by card id. */
+export type Places = Map<string, HearthGridRect>;
+
+const same = (a: HearthGridRect, b: HearthGridRect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+const bottomOf = (places: Iterable<HearthGridRect>) => Math.max(0, ...Array.from(places, (rect) => rect.y + rect.h));
+/** A column is about half as wide again as a row is high. */
+const far = (a: HearthGridRect, b: HearthGridRect) => Math.hypot((a.x + a.w - b.x - b.w) * 1.5, a.y + a.h - b.y - b.h);
+/** What a row the dashboard has to grow by is worth, measured in rows of the way to a better place. */
+const GROWTH = 1.5;
+
+/** The others make room downwards, or upwards into the space the card left. */
+function push(others: [string, HearthGridRect][], id: string, rect: HearthGridRect, up: boolean): Places | null {
+  const placed: Places = new Map([[id, rect]]);
+  const order = [...others].sort(([one, a], [two, b]) => (up ? b.y + b.h - a.y - a.h : a.y - b.y) || a.x - b.x || one.localeCompare(two));
+  for (const [other, from] of order) {
+    let next = from;
+    for (let hit; (hit = [...placed.values()].find((item) => overlaps(item, next)));) {
+      next = { ...next, y: up ? hit.y - next.h : hit.y + hit.h };
+      if (next.y < 0) return null;
+    }
+    placed.set(other, next);
+  }
+  return placed;
+}
+
+/** Only the cards in the way move, each to the nearest free space: two cards change places. */
+function swap(others: [string, HearthGridRect][], id: string, rect: HearthGridRect, columns: number, rows: number): Places | null {
+  const placed: Places = new Map([[id, rect]]);
+  const inWay = others.filter(([, other]) => overlaps(other, rect));
+  for (const [other, from] of others) if (!overlaps(from, rect)) placed.set(other, from);
+  for (const [other, from] of inWay.sort(([, a], [, b]) => b.w * b.h - a.w * a.h || a.y - b.y || a.x - b.x)) {
+    let best: HearthGridRect | null = null;
+    for (let y = 0; y + from.h <= rows; y++) for (let x = 0; x + from.w <= columns; x++) {
+      const next = { ...from, x, y };
+      if ((!best || far(next, from) < far(best, from)) && ![...placed.values()].some((item) => overlaps(item, next))) best = next;
+    }
+    if (!best) return null;
+    placed.set(other, best);
+  }
+  return placed;
+}
+
+type Arranged = { places: Places; growth: number };
+
+/** Puts one card at `rect` and lets the others move aside; null when they do not fit above `rowLimit`. */
+function arrange(base: Places, id: string, rect: HearthGridRect, columns: number, rowLimit = 10_000): Arranged | null {
+  if (rect.y + rect.h > rowLimit) return null;
+  const others = [...base].filter(([other]) => other !== id);
+  const enough = Math.max(bottomOf(base.values()), rect.y + rect.h);
+  let best: (Arranged & { moved: number }) | null = null;
+  // In the order of preference when two ways are equally good.
+  for (const places of [push(others, id, rect, false), push(others, id, rect, true), swap(others, id, rect, columns, Math.min(rowLimit, enough))]) {
+    if (!places) continue;
+    const bottom = bottomOf(places.values());
+    if (bottom > rowLimit) continue;
+    const growth = Math.max(0, bottom - enough);
+    const moved = others.reduce((sum, [other, from]) => sum + far(places.get(other)!, from), 0);
+    if (!best || growth < best.growth || (growth === best.growth && moved < best.moved)) best = { places, growth, moved };
+  }
+  return best;
+}
+
+function sizes(base: Places, id: string, medium: boolean, rowLimit?: number) {
+  const from = base.get(id)!, columns = medium ? MEDIUM : WIDE;
+  const below = bottomOf([...base].filter(([other]) => other !== id).map(([, rect]) => rect));
+  return { from, columns,
+    // Nothing is gained by a card far below all others.
+    maxY: rowLimit === undefined ? Math.min(10_000 - from.h, Math.max(below, from.y)) : Math.max(from.y, rowLimit - from.h),
+    minW: Math.min(3, from.w), maxW: columns - from.x, minH: Math.min(3, from.h), maxH: Math.max(20, from.h) };
+}
+
+const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
+
+/**
+ * Where a card lands when it is held over `wanted`, with the others moved
+ * aside. There is always an answer: the nearest place that works, at worst
+ * the one it came from.
+ */
+export function placeCard(base: Places, id: string, medium: boolean, wanted: HearthGridRect, resize: boolean, rowLimit?: number): Places {
+  const { from, columns, maxY, minW, maxW, minH, maxH } = sizes(base, id, medium, rowLimit);
+  const goal = resize ? { ...from, w: clamp(wanted.w, minW, maxW), h: clamp(wanted.h, minH, maxH) }
+    : { ...from, x: clamp(wanted.x, 0, columns - from.w), y: clamp(wanted.y, 0, maxY) };
+  const options: HearthGridRect[] = [];
+  if (resize) for (let w = minW; w <= maxW; w++) for (let h = minH; h <= maxH; h++) options.push({ ...from, w, h });
+  else for (let x = 0; x + from.w <= columns; x++) for (let y = 0; y <= maxY; y++) options.push({ ...from, x, y });
+  let best = base, cost = Infinity;
+  for (const rect of options.sort((a, b) => far(a, goal) - far(b, goal) || far(b, from) - far(a, from))) {
+    const way = far(rect, goal);
+    if (way >= cost) break;
+    const found = same(rect, from) ? { places: base, growth: 0 } : arrange(base, id, rect, columns, rowLimit);
+    // A size is what the person asks for; a place half over two cards is only on the way to a better one.
+    const total = found ? way + (resize ? 0 : found.growth * GROWTH) : Infinity;
+    if (found && total < cost) { best = found.places; cost = total; }
+  }
+  return best;
+}
+
+/** One press of an arrow key: the next place or size in that direction that works. Null: there is none. */
+export function stepCard(base: Places, id: string, medium: boolean, current: HearthGridRect, x: number, y: number, resize: boolean, rowLimit?: number): Places | null {
+  const { from, columns, maxY, minW, maxW, minH, maxH } = sizes(base, id, medium, rowLimit);
+  let possible: Places | null = null;
+  for (let step = 1; ; step++) {
+    const rect = resize ? { ...current, w: current.w + x * step, h: current.h + y * step } : { ...current, x: current.x + x * step, y: current.y + y * step };
+    if (resize ? rect.w < minW || rect.w > maxW || rect.h < minH || rect.h > maxH : rect.x < 0 || rect.x + rect.w > columns || rect.y < 0 || rect.y > maxY) return possible;
+    const found = same(rect, from) ? { places: base, growth: 0 } : arrange(base, id, rect, columns, rowLimit);
+    if (found && (resize || !found.growth)) return found.places;
+    possible ??= found?.places ?? null;
+  }
+}
+
+/** Saves places as they were shown. Cards that stay where they are saved keep their entry as it is. */
+export function layoutWithPlaces(layout: HearthLayout, base: Places, places: Places, medium: boolean): HearthLayout {
+  if ([...places].every(([id, rect]) => same(rect, base.get(id)!))) return layout;
+  const mode = medium ? "medium" : "wide", timestamp = Date.now();
+  return { ...layout, cards: layout.cards.map((card) => {
+    const { x, y, w, h } = places.get(card.id)!, saved = position(card, medium);
+    return same(places.get(card.id)!, saved) ? card
+      : { ...card, grid: { ...card.grid, [mode]: { ...saved, x, y, w, h } }, gridUpdatedAt: { ...(card.gridUpdatedAt as object), [mode]: timestamp } };
+  }) };
 }
 
 export function addCardGeometry(layout: HearthLayout, card: Pick<HearthCard, "id" | "title" | "template">): HearthCard {
