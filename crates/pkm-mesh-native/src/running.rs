@@ -50,7 +50,8 @@ fn wait_briefly(state: &Mutex<MeshState>) -> Option<MutexGuard<'_, MeshState>> {
 
 /// One session over an open connection, reconciling before and after;
 /// failures are printed and the device carries on (peers come and go).
-/// Returns what the reconciles did, for a running device's status.
+/// Returns what the reconciles did, for a running device's status, and the
+/// device it was with when it completed.
 ///
 /// The session itself runs on a snapshot clone WITHOUT holding the state
 /// lock (bug B1): holding it across a long transfer — reconcile, network,
@@ -68,7 +69,7 @@ pub fn session(
     initiator: bool,
     via: Via,
     log: Log,
-) -> Vec<Report> {
+) -> (Vec<Report>, Option<pkm_mesh::MemberKey>) {
     // No admission gate: with `Arc`-shared contents a snapshot clone is
     // index-sized, and every admission scheme tried here (global quota,
     // per-peer slots) starved mutual dials in testing — each side's
@@ -123,6 +124,7 @@ pub fn session(
                 .receive(&ops)
                 .map_err(|error| format!("merge back roster: {error:?}"))?;
             state.device.refresh_cutoffs();
+            state.device.replica.take_answers(&snapshot.replica);
             state
                 .flush()
                 .map_err(|error| format!("merge back save: {error}"))?;
@@ -142,16 +144,22 @@ pub fn session(
         };
         Ok::<_, String>(outcome)
     })();
-    match result {
-        Ok(outcome) => log(&format!(
-            "synced with {}: {} received, {} sent",
-            outcome.peer.hex(),
-            outcome.received,
-            outcome.sent
-        )),
-        Err(message) => log(&format!("session failed: {message}")),
-    }
-    reports
+    let peer = match result {
+        Ok(outcome) => {
+            log(&format!(
+                "synced with {}: {} received, {} sent",
+                outcome.peer.hex(),
+                outcome.received,
+                outcome.sent
+            ));
+            Some(outcome.peer)
+        }
+        Err(message) => {
+            log(&format!("session failed: {message}"));
+            None
+        }
+    };
+    (reports, peer)
 }
 
 /// The state lock, blocking: used only when this session holds nothing the

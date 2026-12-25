@@ -3,8 +3,9 @@
 // IndexedDB here. The core still decides revisions; this module only keeps
 // the exact bytes a host write replaced.
 
-import type { NoteStore, StoredNote } from "./storage.ts";
+import type { EditRequest, NoteStore, StoredNote } from "./storage.ts";
 import { isBrowserSwapFile } from "./note-open.ts";
+import { hunksOf } from "../../../packages/ui/src/text-hunks.ts";
 
 export type SnapshotRow = {
   id: string;
@@ -20,6 +21,8 @@ export type SnapshotRow = {
   next?: string;
   /** The hash of the original these bytes were made from, or their own: found by it also when the rows between were pruned. */
   origin?: string;
+  /** What the saves since this version deleted that no version has: the hash of the bytes the last counted save replaced, how much the saves before it deleted, and how much it did. */
+  lost?: { bytes: string; before: number; now: number };
 };
 
 export type DeletedRow = Omit<SnapshotRow, "path" | "kind"> & { path: string; source: string };
@@ -39,6 +42,35 @@ export const DEFAULT_RETENTION: Retention = {
 };
 
 const DAY_MS = 86_400_000;
+
+/** While a file is written on, its versions are at least this far apart: the app saves every second, and the ones between are the same text with a few words fewer. As in pkm-vault-fs. */
+const SESSION_MS = 120_000;
+
+/** Less text than this, written and deleted again between two versions, is corrections and no loss. */
+const SHORT_REMOVAL = 16;
+
+const isSave = (kind: SnapshotRow["kind"]) => kind === "edit" || kind === "sync";
+
+/** What the ends of a change share with the older text is chance below this many bytes: a letter typed last is often the one the older text ends in. */
+const CHANCE = 16;
+
+/** `start..end` of `now` with the rest of its line on either side, where that is short. */
+function widened(now: Uint8Array, start: number, end: number) {
+  const line = start === 0 ? 0 : now.lastIndexOf(10, start - 1) + 1;
+  const next = now.indexOf(10, end);
+  const rest = end > 0 && now[end - 1] === 10 ? 0 : (next < 0 ? now.length : next) - end;
+  return { start: start - line < CHANCE ? line : start, end: rest < CHANCE ? end + rest : end };
+}
+
+/** How many bytes of `now` are in neither the text `kept` before it nor the one `next` after it. As in pkm_core::versions. */
+export function lostBetween(kept: Uint8Array, now: Uint8Array, next: Uint8Array): number {
+  const gone = hunksOf(now, next).filter(({ start, end }) => end > start);
+  const fresh = gone.length ? hunksOf(now, kept).filter(({ start, end }) => end > start).map(({ start, end }) => widened(now, start, end)) : [];
+  let lost = 0;
+  // Two widened places of one line may overlap; that only counts more.
+  for (const a of gone) for (const b of fresh) lost += Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
+  return lost;
+}
 
 /** The durable primitives a host storage supplies. */
 export interface SnapshotBackend {
@@ -286,6 +318,38 @@ export class WebSnapshotStore {
     return this.locked(() => this.recordUnlocked(path, bytes, kind, at, time, deleted));
   }
 
+  /**
+   * Records the bytes a save is about to replace with `next`, unless the newest
+   * record stands in for them: another save of the last SESSION_MS. It does while
+   * the text written since and deleted again, which is in no version, comes to
+   * less than SHORT_REMOVAL over all the saves since. So one hour of writing
+   * leaves some thirty versions, and at most one more for every SHORT_REMOVAL
+   * bytes deleted.
+   */
+  async recordSave(path: string, bytes: Uint8Array, next: Uint8Array, kind: SnapshotRow["kind"], at: number, time: string): Promise<SnapshotRow | null> {
+    return this.locked(async () => {
+      const [last] = await this.listUnlocked(path);
+      // A file with a NUL is no text, and nobody types in it.
+      if (last && !bytes.includes(0) && isSave(kind) && isSave(last.kind) && !last.deleted && at >= last.at && at - last.at < SESSION_MS) {
+        const kept = await this.bytesUnlocked(last).catch(() => null);
+        if (kept && await this.lose(path, last, bytes, lostBetween(kept, bytes, next))) return null;
+      }
+      return this.recordUnlocked(path, bytes, kind, at, time, false);
+    });
+  }
+
+  /** Adds `now` to what the saves since the version `last` deleted for good, and says whether the sum is still short. It is stored with the version: the next save may come from another tab, the sync worker, or after a reload. */
+  private async lose(path: string, last: SnapshotRow, replaced: Uint8Array, now: number): Promise<boolean> {
+    const bytes = await sha256Hex(replaced);
+    // The same save again is one that did not go through.
+    const before = !last.lost ? 0 : last.lost.bytes === bytes ? last.lost.before : last.lost.before + last.lost.now;
+    if (before + now >= SHORT_REMOVAL) return false;
+    if (now === 0) return true;
+    const lines = (await this.backend.readIndex(path)).filter((line) => parse(line));
+    await this.backend.writeIndex(path, lines.map((line) => parse(line)!.id === last.id ? JSON.stringify({ ...last, lost: { bytes, before, now } }) : line));
+    return true;
+  }
+
   private async recordUnlocked(
     path: string,
     bytes: Uint8Array,
@@ -483,8 +547,27 @@ export class WebSnapshotStore {
   }
 }
 
+/** The bytes with sorted patches in them; only what they take out matters here, the core checks and writes them. */
+function withPatches(bytes: Uint8Array, patches: EditRequest["patches"]): Uint8Array {
+  const encoder = new TextEncoder();
+  const parts: Uint8Array[] = [];
+  let at = 0;
+  for (const { startByte, endByte, replacement } of [...patches].sort((a, b) => a.startByte - b.startByte)) {
+    parts.push(bytes.subarray(at, startByte), encoder.encode(replacement));
+    at = endByte;
+  }
+  parts.push(bytes.subarray(at));
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let to = 0;
+  for (const part of parts) { out.set(part, to); to += part.length; }
+  return out;
+}
+
 /** Wraps a web note store so every mutating host write first snapshots the
- * exact bytes it will replace. Identical writes dedupe in the store. */
+ * exact bytes it will replace. Identical writes dedupe in the store. Of the
+ * saves of someone typing, here (`typing`) or on another device (a `writer`
+ * that syncs), it keeps those `recordSave` says; of every other write, a
+ * restore or an agent's edit above all, each one. */
 export function withSnapshots(
   store: NoteStore,
   snapshots: WebSnapshotStore,
@@ -492,6 +575,7 @@ export function withSnapshots(
     at: Date.now(),
     time: new Date().toISOString(),
   }),
+  writer: "app" | "sync" = "app",
 ): NoteStore {
   const snapshot = (path: string, bytes: Uint8Array | null, kind: SnapshotRow["kind"], deleted: boolean) => {
     if (!bytes) return Promise.resolve();
@@ -499,6 +583,14 @@ export function withSnapshots(
     return snapshots.record(path, bytes, kind, at, time, deleted).then(() => undefined);
   };
   const before = async (path: string) => store.readBytes(path);
+  const save = async (path: string, typing: boolean, next: (bytes: Uint8Array) => Uint8Array) => {
+    const bytes = await before(path);
+    if (!bytes) return;
+    const { at, time } = clock();
+    const kind = writer === "sync" ? "sync" : "edit";
+    if (typing || writer === "sync") await snapshots.recordSave(path, bytes, next(bytes), kind, at, time);
+    else await snapshots.record(path, bytes, kind, at, time, false);
+  };
   // Capture every original method once: if a caller later patches one, the
   // hook must never call the patched function from inside its own override.
   const original: Pick<NoteStore, "put" | "writeIf" | "remove" | "removeIf" | "renameIf" | "edit"> = {
@@ -514,11 +606,11 @@ export function withSnapshots(
   // methods bound to it and replaces only the mutating entry points.
   const overrides: Partial<NoteStore> = {
     put: async (path, bytes) => {
-      await snapshot(path, await before(path), "edit", false);
+      await save(path, false, () => bytes);
       return original.put(path, bytes);
     },
     writeIf: async (path, bytes, expected, kept) => {
-      if (!kept) await snapshot(path, await before(path), "edit", false);
+      if (!kept) await save(path, false, () => bytes);
       return original.writeIf(path, bytes, expected);
     },
     remove: async (path) => {
@@ -534,7 +626,7 @@ export function withSnapshots(
       return original.renameIf(from, to, expected);
     },
     edit: async (request) => {
-      await snapshot(request.path, await before(request.path), "edit", false);
+      await save(request.path, request.typing === true, (bytes) => withPatches(bytes, request.patches));
       return original.edit(request);
     },
   };

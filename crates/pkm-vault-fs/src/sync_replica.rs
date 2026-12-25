@@ -22,7 +22,7 @@ use crate::{
     staging::StagedFile,
 };
 
-const REASON: Option<&str> = Some("sync");
+pub(crate) const REASON: Option<&str> = Some("sync");
 
 /// What identifies a file's bytes without reading them: its size and
 /// modification time, and on Unix its inode and change time, on Windows its
@@ -416,7 +416,7 @@ impl Vault {
         // second hook in `edit_note_as_given` dedupes, so this row keeps
         // its `sync` kind.
         if let Ok(old) = self.sync_read(path) {
-            self.snapshot_before_write(path, &old, "sync", false);
+            self.snapshot_before_save(path, &old, bytes, "sync");
         }
         let is_note = Path::new(path)
             .extension()
@@ -431,7 +431,14 @@ impl Vault {
                         .into());
                     }
                     return self
-                        .edit_note_as_given(path, expected, 0..current.source().len(), text, REASON)
+                        .edit_note_as_given(
+                            path,
+                            expected,
+                            0..current.source().len(),
+                            text,
+                            REASON,
+                            crate::Replaced::Typing,
+                        )
                         .map(|_| ());
                 }
                 // In a hidden folder it is no note to the app, but it syncs:
@@ -478,7 +485,7 @@ impl Vault {
                 };
                 let original = check(&directory)?;
                 let (old, _) = load_bytes(&directory, name)?;
-                self.snapshot_before_write(path, &old, "sync", false);
+                self.snapshot_before_save(path, &old, bytes, "sync");
                 let mut staged = StagedFile::new(&directory)?;
                 staged.write_all(bytes)?;
                 staged

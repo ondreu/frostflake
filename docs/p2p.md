@@ -163,6 +163,33 @@ points, adopted unless noted:
   encryption is not the difference; the integration is. The plain-language
   section above is corrected accordingly.
 
+### How quickly text arrives (December 25, 2026)
+
+- The editor saves about a second after the first unsaved letter and again
+  every second while typing goes on; it does not wait for a pause. Each save
+  wakes the mesh, which sends at once. So do writes by MCP and the agents.
+- A save made while a session with that device still runs, or in the same second
+  as the last contact, starts another session right after it. It does not wait
+  for the next 30-second round.
+- The service counts the writes it made to the vault (`MeshStatus.writes`), and
+  the desktop app waits for that count (`mesh_writes`, a long poll of at most 20
+  seconds) instead of looking at the time of the last round. The open notes are
+  read again at once; lists at most every two seconds.
+- The open note takes a change from elsewhere in without being opened again:
+  caret, selection and undo stay, letters not saved yet are put back at their
+  place in the new text, and only the same words changed on both sides show the
+  conflict banner. The text a banner holds is kept until it is answered, also
+  when writing goes on.
+- "Keep mine" replaces only what the banner showed. What the note got since is
+  merged in; if that changed the same words again, the banner asks once more.
+- Undo takes back one's own steps only, moved to where their text is now; a step
+  whose text the other side changed is refused.
+- `scripts/desktop_live_typing.mjs` drives all of this with two real desktop
+  apps, `crates/pkm-mesh-native/tests/live.rs` with two services.
+
+Known: three devices that all add lines at the very end of one note at once can
+still get a conflict (12 of 400 random runs; nothing is lost).
+
 Decisions taken in the first model (`crates/pkm-mesh`, December 6):
 
 - A path is a file's identity; a rename travels as a delete and a create.
@@ -805,6 +832,44 @@ waiting state, never a key. Errors say whether the code was wrong, the member
 declined, the address could not be reached, or the folder already has a
 device. Full member keys are public identities and may appear in the
 service's session log, but never in pairing status or errors.
+
+### What a device keeps while people type (December 25)
+
+An open note saves every second, and every save is a version. What stays is
+bounded so (`crates/pkm-mesh/src/keep.rs`):
+
+- **Bytes of the note.** Kept for the heads and what merging them reads, for the
+  newest version of each author in their history (a later merge can only start
+  from one of these or from a version the other device keeps by the same rule),
+  the same for the bases of those bases down to twelve levels, and for the thinned
+  history. Everything else keeps its entry and gives up its bytes at the next
+  clean-up, which runs when the log passes 32 MiB or twice its size after the
+  last one.
+- **The history the user sees.** The last 16 steps, then four each time the
+  history doubles. What is listed can always be read.
+- **Missing bytes.** A device asks each peer for what it dropped or never got.
+  Until they come, the file on disk stays as it is and edits there go on from what
+  it held. Only when every member was asked and none has them does the note
+  pend as a conflict. A dropped base cannot be fetched when nobody kept it,
+  which is why the rule above keeps it on one side.
+- **Not bounded: the entries.** Path, parents, digest and signature, about 300
+  bytes per save, stay for good. Each log is a hash chain, and a peer checks it
+  from the first entry; taking entries out needs a signed floor that all members
+  agree on, or live text that travels outside the log. Both change the protocol.
+  Accepted for now (user, December 25).
+- **A base that is itself in dispute.** When two devices settled one conflict
+  differently, the versions a merge would start from disagree, from whichever
+  depth (eight, ten or twelve levels) the merge begins. There is then no
+  base for the disputed text: the note pends as a conflict that shows both
+  sides, and may ask about more than the disputed words. Until December 25 one
+  answer stood in for the base, and the other one disappeared from the merge.
+- **A version no member has.** A head whose bytes every member was asked for and
+  nobody has does not hold the note up: the newest older version that can be
+  read stands in for it, and the note pends as a conflict. When nothing of
+  the note can be read, its file stays as it is.
+
+`crates/pkm-mesh-native/tests/live_hour.rs` types a simulated hour on two devices
+in a 50 KB note and holds these bounds.
 
 ### Convergence after aborted sessions (December 11, bug B1)
 

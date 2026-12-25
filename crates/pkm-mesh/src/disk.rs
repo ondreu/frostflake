@@ -227,7 +227,10 @@ pub fn reconcile<D: Disk>(
     if !bytes.is_empty() {
         save(&bytes).map_err(ReconcileError::Save)?;
     }
-    // 3. The view is written to disk.
+    // 3. The view is written to disk. A path whose bytes are not all here is
+    // left as it is, and what it held stays the base of the next edit there:
+    // the view would show one side only, or nothing.
+    let waiting = device.replica.waiting();
     let view = device.replica.view();
     let mut folders: BTreeMap<String, String> = BTreeMap::new();
     for (path, _) in current.values() {
@@ -240,8 +243,15 @@ pub fn reconcile<D: Disk>(
     let wanted: BTreeMap<String, (&String, &Vec<u8>)> = view
         .iter()
         .map(|(path, bytes)| (path_key(path), (path, bytes)))
+        .filter(|(key, _)| !waiting.contains(key))
         .collect();
     let mut next = Applied::default();
+    for key in &waiting {
+        current.remove(key);
+        if let Some(known) = applied.0.get(key) {
+            next.0.insert(key.clone(), known.clone());
+        }
+    }
     for (key, (path, bytes)) in &wanted {
         let revision = disk.revision(bytes);
         let shows = device.replica.shows(path);

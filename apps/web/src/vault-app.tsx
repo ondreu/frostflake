@@ -112,9 +112,10 @@ function syncSummary(status: SyncStatus): string {
 }
 
 /** The top-bar pill: synced or not, and the error when there is one. */
-function WebSyncPill({ host, note, open, conflicts }: {
+function WebSyncPill({ host, reread, conflicts }: {
   host: NoteHost;
-  note: { path: string } | undefined; open: (path: string) => Promise<void>;
+  /** Shows the open notes again after sync changed them. */
+  reread: () => void;
   conflicts: ConflictStore;
 }) {
   const status = useWebSync();
@@ -122,8 +123,8 @@ function WebSyncPill({ host, note, open, conflicts }: {
   const pending = usePendingConflicts(host, status?.rounds).records;
   const reviewCount = copies.length + pending.length;
   const seen = useRef<{ pulled: number; sequence: number } | null>(null);
-  const noteRef = useRef(note);
-  noteRef.current = note;
+  const latest = useRef(reread);
+  latest.current = reread;
   useEffect(() => {
     if (!status) return;
     const before = seen.current;
@@ -131,8 +132,8 @@ function WebSyncPill({ host, note, open, conflicts }: {
     // The file list reloads from the applied-write marker in SyncedEditor;
     // this only refreshes conflict copies, which can appear on any round.
     if (!before || before.sequence !== status.server_sequence) void conflicts.refresh();
-    if (before && status.pulled > before.pulled && noteRef.current) void open(noteRef.current.path);
-  }, [status, open, conflicts]);
+    if (before && status.pulled > before.pulled) latest.current();
+  }, [status, conflicts]);
   if (!status) return null;
   const trouble = status.state === "retrying" || status.state === "stopped" || Boolean(status.last_error);
   const tone = trouble || reviewCount ? "trouble"
@@ -413,7 +414,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
   const storageDetail = `Storage: ${name}${fallbackReason ? ` (fallback: ${fallbackReason})` : ""}. ` +
     (persisted ? "The browser keeps this storage persistently." : "The browser may clear this storage under pressure.");
   const vaultName = vault?.name ?? "Browser vault";
-  const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync } =
+  const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync; reread?: () => void } =
     { core, store, fallbackReason, persisted };
   const host = browserHost(core, store, () => syncStore.sync()?.notifyWrite(), {}, () => syncStore.sync(),
     directory?.id ?? vault?.id ?? store.name, !!directory && !canWriteDirectory, snapshots);
@@ -446,7 +447,8 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
       externalVault={!!directory} vaultLocation={directory ? directory.name : vault?.location}
       vaultSwitcher={vault || directory ? webVaultHost(vaults, undefined, core, vault ?? undefined) : undefined}
       status={(context) => (
-        <WebSyncPill host={host} note={context.note} open={context.openPath} conflicts={conflicts} />
+        spike.reread = context.reread,
+        <WebSyncPill host={host} reread={context.reread} conflicts={conflicts} />
       )}
       settings={(context) => [
         { id: "vault", name: "Vault", icon: "folder" as const, render: () => <VaultSettings vault={vault} detail={storageDetail}

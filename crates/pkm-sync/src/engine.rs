@@ -182,6 +182,14 @@ pub trait StateStore {
     /// The plaintext of a synced revision, kept as a merge base.
     async fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError>;
     async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError>;
+    /// The revisions whose plaintext is stored.
+    async fn list_bases(&self) -> Result<Vec<String>, SyncError>;
+    async fn remove_base(&self, revision: &str) -> Result<(), SyncError>;
+    /// The part `shard` (two hex digits) of the list of revisions this device
+    /// had once and gave up the text of, empty when there is none.
+    async fn load_seen(&self, shard: &str) -> Result<Vec<u8>, SyncError>;
+    /// Replaces that part durably before returning.
+    async fn save_seen(&self, shard: &str, bytes: &[u8]) -> Result<(), SyncError>;
     /// Sealed blobs of the unfinished push, so a retry sends the same ids.
     async fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError>;
     async fn load_outgoing(&self, blob: BlobId) -> Result<Vec<u8>, SyncError>;
@@ -409,6 +417,11 @@ pub struct SyncState {
     /// resolution would re-pend as a fresh conflict.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resolved: BTreeMap<FileId, String>,
+    /// Both sides of the conflicts settled here, newest last, at most
+    /// [`SETTLED_SIDES`] per file. A listing of a note's versions always shows
+    /// them: the side that was not chosen is where its text still is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settled: BTreeMap<FileId, Vec<String>>,
     /// Decisions to re-baseline after a server restore, with both sequence
     /// numbers. Written only after the user confirms; never note bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -419,6 +432,52 @@ pub struct SyncState {
 }
 
 impl SyncState {
+    /// Ends a file's pending conflict and remembers its two sides.
+    fn settle(&mut self, file: &FileId) {
+        let Some(record) = self.conflicts.remove(file) else {
+            return;
+        };
+        self.remember(file, record.shown_revision);
+        self.remember(file, record.other_revision);
+    }
+
+    /// Keeps the text of `revision` findable in the history of `file`.
+    fn remember(&mut self, file: &FileId, revision: String) {
+        let sides = self.settled.entry(*file).or_default();
+        sides.retain(|known| *known != revision);
+        sides.push(revision);
+        let old = sides.len().saturating_sub(SETTLED_SIDES);
+        sides.drain(..old);
+    }
+
+    /// Records a pending conflict. The sides of an unanswered one it takes the
+    /// place of are remembered.
+    fn pend(&mut self, file: FileId, record: PendingRecord) {
+        self.settle(&file);
+        self.conflicts.insert(file, record);
+    }
+
+    /// Every revision this state still needs the text of: what each file was
+    /// last synced as, the push on its way, the open conflicts with their
+    /// bases, answers not pushed yet, and the sides of settled conflicts.
+    fn needed_bases(&self) -> BTreeSet<String> {
+        let files = self.files.values().filter(|file| !file.deleted);
+        let pending = self.pending.iter().flat_map(|pending| &pending.records);
+        let conflicts = self.conflicts.values().flat_map(|record| {
+            [&record.shown_revision, &record.other_revision]
+                .into_iter()
+                .chain(&record.base_revision)
+        });
+        files
+            .map(|file| &file.revision)
+            .chain(pending.map(|(_, revision)| revision))
+            .chain(conflicts)
+            .chain(self.resolved.values())
+            .chain(self.settled.values().flatten())
+            .cloned()
+            .collect()
+    }
+
     fn advance(&mut self, seq: u64, version: VersionId) {
         if self.checkpoint.is_none_or(|(known, _)| seq > known) {
             self.checkpoint = Some((seq, version));
@@ -574,6 +633,20 @@ pub fn revision_of(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// How much of a revision (a SHA-256) is kept to recognise it by.
+const SEEN_BYTES: usize = 16;
+
+/// Where a revision this device had is noted, and as what. `None` for a name
+/// that is no revision.
+fn seen_as(revision: &str) -> Option<(String, [u8; SEEN_BYTES])> {
+    let digits = revision.get(..SEEN_BYTES * 2)?;
+    let mut short = [0; SEEN_BYTES];
+    for (at, byte) in short.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(digits.get(at * 2..at * 2 + 2)?, 16).ok()?;
+    }
+    Some((digits[..2].to_owned(), short))
+}
+
 impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// The rule for this vault, read from `.frostflake/sync.json`. A missing
     /// or invalid file means the defaults, on every device alike.
@@ -590,16 +663,80 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// checks every served listing before applying any of it and signs a
     /// checkpoint after each accepted push (CMR-03).
     pub async fn sync_with(&self, guard: &dyn HistoryGuard) -> Result<Report, SyncError> {
+        let stored = self.store.list_bases().await.unwrap_or_default();
         let mut state = self.store.load().await?.unwrap_or_default();
+        let report = self.rounds(&mut state, guard).await?;
+        // The sync itself is done; what could not be tidied is next time.
+        let _ = self.drop_bases(&state, stored).await;
+        Ok(report)
+    }
+
+    /// Gives up the text of every synced version nothing refers to any more.
+    /// While someone types there is a new one every second; the server has
+    /// them all. Only what was `stored` before this sync goes, and only if
+    /// the saved state does not need it either: another handle on the state
+    /// (a conflict being answered) may have stored a text just now.
+    ///
+    /// That this device had the version is remembered without its text:
+    /// [`Self::rewind`] tells an older state of a note from news by it.
+    async fn drop_bases(&self, state: &SyncState, stored: Vec<String>) -> Result<(), SyncError> {
+        let mut needed = state.needed_bases();
+        if stored.iter().all(|revision| needed.contains(revision)) {
+            return Ok(());
+        }
+        needed.extend(self.store.load().await?.unwrap_or_default().needed_bases());
+        let mut shards: BTreeMap<String, Vec<(String, [u8; SEEN_BYTES])>> = BTreeMap::new();
+        for revision in stored {
+            if let Some((shard, short)) = seen_as(&revision)
+                && !needed.contains(&revision)
+            {
+                shards.entry(shard).or_default().push((revision, short));
+            }
+        }
+        for (shard, gone) in shards {
+            let mut seen = self.store.load_seen(&shard).await?;
+            let before = seen.len();
+            for (_, short) in &gone {
+                if !seen.chunks(SEEN_BYTES).any(|known| known == short) {
+                    seen.extend(short);
+                }
+            }
+            if seen.len() > before {
+                self.store.save_seen(&shard, &seen).await?;
+            }
+            for (revision, _) in gone {
+                self.store.remove_base(&revision).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether this device had the text of `revision` once.
+    async fn had(&self, revision: &str) -> Result<bool, SyncError> {
+        if self.store.load_base(revision).await?.is_some() {
+            return Ok(true);
+        }
+        let Some((shard, short)) = seen_as(revision) else {
+            return Ok(false);
+        };
+        let seen = self.store.load_seen(&shard).await?;
+        Ok(seen.chunks(SEEN_BYTES).any(|known| known == short))
+    }
+
+    async fn rounds(
+        &self,
+        state: &mut SyncState,
+        guard: &dyn HistoryGuard,
+    ) -> Result<Report, SyncError> {
         let mut report = Report::default();
         let rules = self.rules().await;
         for _ in 0..MAX_ROUNDS {
             if let Some(pending) = state.pending.clone() {
-                self.send(&mut state, pending, &mut report, guard).await?;
+                self.send(state, pending, &mut report, guard).await?;
             }
-            self.pull(&mut state, &mut report, &rules, guard).await?;
-            self.publish_shared(&state).await;
-            let changes = self.scan(&state, &mut report, &rules).await?;
+            self.pull(state, &mut report, &rules, guard).await?;
+            self.publish_shared(state).await;
+            let changes = self.scan(state, &mut report, &rules).await?;
             if changes.is_empty() {
                 report.converged = true;
                 return Ok(report);
@@ -629,13 +766,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             for batch in batches {
                 let pending = self.prepare_batch(batch).await?;
                 state.pending = Some(pending.clone());
-                self.store.save(&state).await?;
-                if !self.send(&mut state, pending, &mut report, guard).await? {
+                self.store.save(state).await?;
+                if !self.send(state, pending, &mut report, guard).await? {
                     // Lost a compare-and-swap: pull and merge first.
                     break;
                 }
             }
-            self.publish_shared(&state).await;
+            self.publish_shared(state).await;
         }
         Ok(report)
     }
@@ -698,7 +835,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         if let Some(record) = state.conflicts.get(&version.file_id).cloned() {
                             let _ = record;
                         }
-                        state.conflicts.remove(&version.file_id);
+                        state.settle(&version.file_id);
                     }
                     // A lazy rename has no bytes of its own: keep its
                     // unmaterialized state and content reference, otherwise
@@ -966,11 +1103,16 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             // state of the note: the server lost what came after, so the
             // local bytes go back as an edit of it. Anything else is news
             // from another device and is applied like any remote version.
-            let seen = version.content != Content::Tombstone
-                && self.store.load_base(&metadata.revision).await?.is_some();
+            let seen =
+                version.content != Content::Tombstone && self.had(&metadata.revision).await?;
             if !seen {
                 remote.push(head);
                 continue;
+            }
+            // It is the base of the next merge again.
+            if file.materialized && self.store.load_base(&metadata.revision).await?.is_none() {
+                let bytes = self.content(head, &metadata).await?;
+                self.store.save_base(&metadata.revision, &bytes).await?;
             }
             // Keep the local path when the local bytes differ (the edit then
             // carries the path); take the server's path when they match, so
@@ -1017,7 +1159,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 let shown_revision = open_metadata(self.keys, self.vault, &head.version)
                     .map(|metadata| metadata.revision)
                     .unwrap_or_default();
-                state.conflicts.insert(
+                state.pend(
                     head.version.file_id,
                     PendingRecord {
                         path: file.path.clone(),
@@ -1378,6 +1520,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             && revision_of(&bytes) == *current
                         {
                             let _ = self.store.save_base(current, &bytes).await;
+                            state.remember(&version.file_id, current.clone());
                         }
                         let aside = free_numbered(path, &local.taken());
                         self.replica.rename(path, &aside, current).await?;
@@ -1403,6 +1546,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     && revision_of(&bytes) == *current
                 {
                     let _ = self.store.save_base(current, &bytes).await;
+                    state.remember(&version.file_id, current.clone());
                 }
             }
             Some(file) => {
@@ -1919,7 +2063,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         let changed = state.conflicts.get(&file_id).is_none_or(|record| {
             record.shown_revision != shown_revision || record.other_revision != other_revision
         });
-        state.conflicts.insert(
+        state.pend(
             file_id,
             PendingRecord {
                 path: path.to_owned(),
@@ -1982,7 +2126,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     .await?;
                 local.wrote(path, text.as_bytes());
                 report.merged.push(path.to_owned());
-                state.conflicts.remove(&file_id);
+                state.settle(&file_id);
                 state.resolved.remove(&file_id);
             }
             Merge::Conflict => {
@@ -2135,7 +2279,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     self.retain_in_history(winner_file, &winner.path, &current, &bytes)
                         .await?;
                     let binary = pkm_core::is_binary_content(&winner.path, &bytes);
-                    state.conflicts.insert(
+                    state.pend(
                         winner_file,
                         PendingRecord {
                             path: winner.path.clone(),
@@ -2302,7 +2446,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             pkm_core::merge::ConflictKind::Structure => "structure",
             pkm_core::merge::ConflictKind::NoBase => "no_base",
         };
-        state.conflicts.insert(
+        state.pend(
             file_id,
             PendingRecord {
                 path: shown_path.to_owned(),
@@ -2380,7 +2524,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             .map(|(id, _)| *id)
             .collect();
         for id in stale {
-            state.conflicts.remove(&id);
+            state.settle(&id);
             changed = true;
         }
         let _ = shared_files;
@@ -2398,7 +2542,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             .map(|(id, _)| *id)
             .collect();
         for id in &stale_now {
-            state.conflicts.remove(id);
+            state.settle(id);
         }
         if !stale_now.is_empty() {
             changed = true;
@@ -2487,7 +2631,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             {
                 let _ = self.store.save_base(base_rev, &bytes).await;
             }
-            state.conflicts.insert(
+            state.pend(
                 publish.record.file,
                 PendingRecord {
                     path: if publish.record.path.is_empty() {
@@ -2579,7 +2723,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 if !retained {
                     continue;
                 }
-                state.conflicts.insert(
+                state.pend(
                     publish.record.file,
                     PendingRecord {
                         path: if publish.record.path.is_empty() {
@@ -2658,7 +2802,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         match choice {
             ConflictChoice::KeepShown => {
                 if current_revision == record.shown_revision {
-                    state.conflicts.remove(&file_id);
+                    state.settle(&file_id);
                     if let Some(p) = shared_pending {
                         let _ = self.transport.resolve_conflict(file_id, p).await;
                     }
@@ -2668,7 +2812,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // The user edited the shown side to the other side's
                     // bytes: the sides agree again and the record dissolves
                     // without touching the file.
-                    state.conflicts.remove(&file_id);
+                    state.settle(&file_id);
                     if let Some(p) = shared_pending {
                         let _ = self.transport.resolve_conflict(file_id, p).await;
                     }
@@ -2682,7 +2826,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     self.store
                         .save_base(&current_revision, &current_bytes)
                         .await?;
-                    state.conflicts.remove(&file_id);
+                    state.settle(&file_id);
                     if let Some(p) = shared_pending {
                         let _ = self.transport.resolve_conflict(file_id, p).await;
                     }
@@ -2699,7 +2843,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 self.replica
                     .write(path, &bytes, Some(&current_revision))
                     .await?;
-                state.conflicts.remove(&file_id);
+                state.settle(&file_id);
                 if let Some(p) = shared_pending {
                     let _ = self.transport.resolve_conflict(file_id, p).await;
                 }
@@ -2711,7 +2855,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // The other side is already the file (a large local file
                     // kept as-is): remember it until the next round so a
                     // pull does not re-pend the answer.
-                    state.conflicts.remove(&file_id);
+                    state.settle(&file_id);
                     if let Some(p) = shared_pending {
                         let _ = self.transport.resolve_conflict(file_id, p).await;
                     }
@@ -2733,7 +2877,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 self.replica
                     .write(path, &bytes, Some(&current_revision))
                     .await?;
-                state.conflicts.remove(&file_id);
+                state.settle(&file_id);
                 if let Some(p) = shared_pending {
                     let _ = self.transport.resolve_conflict(file_id, p).await;
                 }
@@ -2764,7 +2908,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     self.replica
                         .write(path, &bytes, Some(&current_revision))
                         .await?;
-                    state.conflicts.remove(&file_id);
+                    state.settle(&file_id);
                     if let Some(p) = shared_pending {
                         let _ = self.transport.resolve_conflict(file_id, p).await;
                     }
@@ -2815,7 +2959,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 );
                 let sibling = free_numbered(path, &taken);
                 self.replica.write(&sibling, &sibling_bytes, None).await?;
-                state.conflicts.remove(&file_id);
+                state.settle(&file_id);
                 if let Some(p) = shared_pending {
                     let _ = self.transport.resolve_conflict(file_id, p).await;
                 }
@@ -2836,14 +2980,35 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// is the version's plaintext hash (the one `read_note` reports);
     /// `time` is the writing device's display clock, never ordering.
     /// A path this device never synced has no history.
+    ///
+    /// While someone writes there is a version every second. Of those a
+    /// device wrote within [`SESSION_MS`] only the last is listed, and any
+    /// that a rename or a clearly shorter version replaced; the server keeps the others, and
+    /// [`Self::read_note_version`] still reads them.
     pub async fn list_note_versions(
         &self,
         path: &str,
     ) -> Result<Vec<pkm_core::versions::NoteVersion>, SyncError> {
         let sequenced = self.file_history(path).await?;
-        let mut out = Vec::with_capacity(sequenced.len());
+        let state = self.store.load().await?.unwrap_or_default();
+        let in_question: BTreeSet<&str> = state
+            .conflicts
+            .values()
+            .flat_map(|record| {
+                let sides = [&record.other_revision, &record.shown_revision];
+                sides.into_iter().chain(record.base_revision.as_ref())
+            })
+            .chain(state.settled.values().flatten())
+            .map(String::as_str)
+            .collect();
+        let mut out = Vec::new();
+        let mut thinned = Thinned::default();
         for item in sequenced.iter().rev() {
             let metadata = open_metadata(self.keys, self.vault, &item.version)?;
+            let asked = in_question.contains(metadata.revision.as_str());
+            if !thinned.lists(&metadata) && !asked {
+                continue;
+            }
             out.push(pkm_core::versions::NoteVersion {
                 revision: metadata.revision,
                 time: display_time(metadata.display_time_ms),
@@ -3184,6 +3349,46 @@ impl Change {
     }
 }
 
+/// Versions of one device closer together than this are one writing session.
+const SESSION_MS: u64 = 120_000;
+
+/// A version longer than the one after it by less than this lost no more than
+/// a correction.
+const SHORT_REMOVAL: u64 = 16;
+
+/// The sides of settled conflicts remembered per file.
+const SETTLED_SIDES: usize = 32;
+
+/// Which versions of a note a listing shows, asked newest first.
+#[derive(Default)]
+struct Thinned {
+    /// Per device, when the last one shown was written.
+    shown: BTreeMap<String, u64>,
+    /// The path and the size of the version after the one asked about.
+    newer: Option<(String, u64)>,
+}
+
+impl Thinned {
+    fn lists(&mut self, version: &Metadata) -> bool {
+        let (time, size) = (version.display_time_ms, version.size);
+        // Without a clock nothing says which ones belong together.
+        let same_session = time > 0
+            && self
+                .shown
+                .get(&version.device)
+                .is_some_and(|newer| newer.abs_diff(time) < SESSION_MS);
+        let replaced = self
+            .newer
+            .replace((version.path.clone(), size))
+            .is_some_and(|(path, newer)| path != version.path || size >= newer + SHORT_REMOVAL);
+        if same_session && !replaced {
+            return false;
+        }
+        self.shown.insert(version.device.clone(), time);
+        true
+    }
+}
+
 pub fn display_time(ms: u64) -> String {
     let minutes = ms / 60_000;
     let (days, minute_of_day) = (minutes / 1440, minutes % 1440);
@@ -3298,6 +3503,7 @@ mod tests {
     struct MemoryState {
         state: RefCell<Option<SyncState>>,
         bases: RefCell<BTreeMap<String, Vec<u8>>>,
+        seen: RefCell<BTreeMap<String, Vec<u8>>>,
         outgoing: RefCell<BTreeMap<BlobId, Vec<u8>>>,
     }
 
@@ -3313,6 +3519,20 @@ mod tests {
             self.bases
                 .borrow_mut()
                 .insert(revision.into(), bytes.to_vec());
+            Ok(())
+        }
+        async fn list_bases(&self) -> Result<Vec<String>, SyncError> {
+            Ok(self.bases.borrow().keys().cloned().collect())
+        }
+        async fn remove_base(&self, revision: &str) -> Result<(), SyncError> {
+            self.bases.borrow_mut().remove(revision);
+            Ok(())
+        }
+        async fn load_seen(&self, shard: &str) -> Result<Vec<u8>, SyncError> {
+            Ok(self.seen.borrow().get(shard).cloned().unwrap_or_default())
+        }
+        async fn save_seen(&self, shard: &str, bytes: &[u8]) -> Result<(), SyncError> {
+            self.seen.borrow_mut().insert(shard.into(), bytes.to_vec());
             Ok(())
         }
         async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
@@ -3488,7 +3708,7 @@ mod tests {
                 revive: false,
             },
         );
-        state.conflicts.insert(
+        state.pend(
             file,
             PendingRecord {
                 path: "Plan.md".into(),
@@ -3578,7 +3798,7 @@ mod tests {
                 revive: false,
             },
         );
-        state.conflicts.insert(
+        state.pend(
             file,
             PendingRecord {
                 path: "Plan.md".into(),
@@ -3721,7 +3941,7 @@ mod tests {
                 revive: false,
             },
         );
-        state.conflicts.insert(
+        state.pend(
             file,
             PendingRecord {
                 path: "Plan.md".into(),
@@ -3787,12 +4007,16 @@ mod tests {
         );
     }
 
-    /// T17: one file's two synced versions list newest first (revision =
-    /// plaintext SHA-256, device and display time from sealed metadata),
-    /// and an older version's bytes read back through its blobs. A path
-    /// this device never synced has no history.
-    #[test]
-    fn a_files_versions_list_newest_first_and_read_back() {
+    /// An engine whose server has two versions of `Plan.md`, `gap_ms` apart.
+    fn with_two_versions(
+        gap_ms: u64,
+        check: impl FnOnce(
+            FileId,
+            &Engine<'_, FakeTransport, CountingReplica, MemoryState>,
+            &[u8],
+            &[u8],
+        ),
+    ) {
         let key = KeyRing::single(VaultKey::generate().unwrap());
         let vault = VaultId::random().unwrap();
         let file = FileId::random().unwrap();
@@ -3803,7 +4027,7 @@ mod tests {
         let mut parent = None;
         for (seq, bytes, time) in [
             (1u64, &first, 1_700_000_000_000u64),
-            (2, &second, 1_700_000_060_000),
+            (2, &second, 1_700_000_000_000 + gap_ms),
         ] {
             let version_id = VersionId::random().unwrap();
             let sealed =
@@ -3874,19 +4098,96 @@ mod tests {
             store: &store,
             lazy: None,
         };
-        let listed = futures_executor::block_on(engine.list_note_versions("Plan.md")).unwrap();
-        assert_eq!(listed.len(), 2);
-        assert_eq!(listed[0].revision, revision_of(&second));
-        assert_eq!(listed[0].device, "Phone");
-        assert_eq!(listed[0].size, second.len() as u64);
-        assert_eq!(listed[1].revision, revision_of(&first));
-        assert!(listed[0].time > listed[1].time);
-        let bytes =
-            futures_executor::block_on(engine.read_note_version("Plan.md", &revision_of(&first)))
+        check(file, &engine, &first, &second);
+    }
+
+    /// T17: one file's two synced versions list newest first (revision =
+    /// plaintext SHA-256, device and display time from sealed metadata),
+    /// and an older version's bytes read back through its blobs. A path
+    /// this device never synced has no history.
+    #[test]
+    fn a_files_versions_list_newest_first_and_read_back() {
+        with_two_versions(300_000, |_, engine, first, second| {
+            let listed = futures_executor::block_on(engine.list_note_versions("Plan.md")).unwrap();
+            assert_eq!(listed.len(), 2);
+            assert_eq!(listed[0].revision, revision_of(second));
+            assert_eq!(listed[0].device, "Phone");
+            assert_eq!(listed[0].size, second.len() as u64);
+            assert_eq!(listed[1].revision, revision_of(first));
+            assert!(listed[0].time > listed[1].time);
+            let bytes = futures_executor::block_on(
+                engine.read_note_version("Plan.md", &revision_of(first)),
+            )
+            .unwrap();
+            assert_eq!(bytes, first);
+            // A path this device has never synced has no history to read.
+            assert!(futures_executor::block_on(engine.list_note_versions("Other.md")).is_err());
+        });
+    }
+
+    /// The side a conflict was not settled for is a version like the autosaves
+    /// around it, and yet the only place its text still is.
+    #[test]
+    fn both_sides_of_a_settled_conflict_stay_listed() {
+        with_two_versions(1000, |file, engine, first, second| {
+            let revisions = || {
+                futures_executor::block_on(engine.list_note_versions("Plan.md"))
+                    .unwrap()
+                    .into_iter()
+                    .map(|version| version.revision)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(revisions(), [revision_of(second)], "one writing session");
+            let other = b"# Plan\nthird\n";
+            let mut state = futures_executor::block_on(engine.store.load())
+                .unwrap()
                 .unwrap();
-        assert_eq!(bytes, first);
-        // A path this device has never synced has no history to read.
-        assert!(futures_executor::block_on(engine.list_note_versions("Other.md")).is_err());
+            state.pend(
+                file,
+                PendingRecord {
+                    path: "Plan.md".into(),
+                    base_revision: None,
+                    shown_revision: revision_of(first),
+                    other_revision: revision_of(other),
+                    kind: "same_words".into(),
+                    ranges: Vec::new(),
+                    heads: Vec::new(),
+                    binary: false,
+                },
+            );
+            futures_executor::block_on(engine.store.save(&state)).unwrap();
+            futures_executor::block_on(engine.store.save_base(&revision_of(other), other)).unwrap();
+            let files = &engine.replica.files;
+            files.borrow_mut().insert("Plan.md".into(), first.to_vec());
+            let done = engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepOther);
+            assert!(futures_executor::block_on(done).unwrap());
+            assert_eq!(revisions(), [revision_of(second), revision_of(first)]);
+        });
+    }
+
+    #[test]
+    fn an_hour_of_saves_lists_few_versions_and_the_ones_that_lost_text() {
+        let mut thinned = super::Thinned::default();
+        // Newest first: a save a second on each of two devices, one of them
+        // with its clock wrong, and once a paragraph is taken out.
+        let mut shown = Vec::new();
+        for second in (0..3600u64).rev() {
+            for (device, skew) in [("Phone", 600_000), ("Laptop", 0)] {
+                let size = 50_000 + second + if second < 1800 { 500 } else { 0 };
+                if thinned.lists(&Metadata {
+                    path: "Plan.md".into(),
+                    revision: String::new(),
+                    size,
+                    device: device.into(),
+                    display_time_ms: 1_700_000_000_000 + second * 1000 + skew,
+                }) {
+                    shown.push((device, second));
+                }
+            }
+        }
+        assert!(shown.len() <= 2 * 31 + 1, "{} listed", shown.len());
+        assert_eq!(shown[0], ("Phone", 3599), "the newest is always there");
+        assert!(shown.contains(&("Laptop", 1799)), "the text before the cut");
     }
 
     // CMR-04 follow-up. A server restored from an older backup is a typed

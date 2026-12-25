@@ -67,7 +67,8 @@ export function useTasks(host: NoteHost, refresh: number): TasksState {
       const next = await host.listTasks({ globalFilter: tag || null });
       if (run !== latest.current) return;
       setVaultStatuses(settings?.statuses ?? []);
-      setTasks(next);
+      // The same tasks stay the same object: every link in the open note looks here for its task.
+      setTasks((before) => before && JSON.stringify(before) === JSON.stringify(next) ? before : next);
       setFilter(tag);
       setToday(localDate(new Date()));
       setError("");

@@ -4421,8 +4421,9 @@ impl Server {
         let Some(sync) = &self.sync else {
             return result;
         };
-        if let Replica::Server(sync) = sync {
-            sync.notify_write();
+        match sync {
+            Replica::Server(sync) => sync.notify_write(),
+            Replica::Mesh(mesh) => mesh.round_soon(),
         }
         let mut result = result?;
         if result.is_error != Some(true)
@@ -4431,7 +4432,7 @@ impl Server {
             if let Some(object) = value.as_object_mut() {
                 let field = match sync {
                     Replica::Server(sync) => write_sync(&sync.status()),
-                    // The mesh takes the write in on its next round.
+                    // The mesh takes the write in on the round just asked for.
                     Replica::Mesh(mesh) => {
                         mesh::write(&mesh.status(), pkm_mesh_native::contacts::now())
                     }
@@ -10498,10 +10499,10 @@ pub async fn run(
                 Arc::new(own),
                 file,
                 pkm_agents::Hooks {
-                    wrote: Box::new(move || {
-                        if let Some(Replica::Server(sync)) = &replica {
-                            sync.notify_write();
-                        }
+                    wrote: Box::new(move || match &replica {
+                        Some(Replica::Server(sync)) => sync.notify_write(),
+                        Some(Replica::Mesh(mesh)) => mesh.round_soon(),
+                        None => {}
                     }),
                     ..Default::default()
                 },

@@ -1163,12 +1163,12 @@ export function browserHost(
    * session also writes the object's `updated`, in the same write. `at` says
    * where a byte of the text as planned is in the saved note.
    */
-  const saveEdit = async (path: string, revision: string, patches: Parameters<NoteStore["edit"]>[0]["patches"]) => {
+  const saveEdit = async (path: string, revision: string, patches: Parameters<NoteStore["edit"]>[0]["patches"], typing?: boolean) => {
     const current = await store.readBytes(path).catch(() => null);
     const edit = current !== null && core.revision(current) === revision
       ? await sessions.stamp(path, text(current), patches)
       : { patches, time: null, at: (byte: number) => byte };
-    const result = await store.edit({ path, expectedRevision: revision, patches: edit.patches });
+    const result = await store.edit({ path, expectedRevision: revision, patches: edit.patches, typing });
     if (result.ok && result.revision !== revision) sessions.saved(path, edit.time);
     return { result, at: edit.at };
   };
@@ -1334,10 +1334,10 @@ export function browserHost(
         throw failed(shaped.code ?? "invalid_request", shaped.message ?? "The conventions could not be detected.");
       }
     },
-    async editNote({ path, revision, patches }) {
+    async editNote({ path, revision, patches, typing }) {
       let result;
       try {
-        ({ result } = await saveEdit(path, revision, patches));
+        ({ result } = await saveEdit(path, revision, patches, typing));
       } catch (error) {
         // An external folder that has not been approved for editing refuses
         // with a clear code; do not bury it under a generic storage failure.

@@ -30,7 +30,7 @@ test("a failed sync says when it tries again, that changes are safe, and why", (
 test("device-to-device sync names the state of the other devices", () => {
   const device = (change: Partial<MapDevice>): MapDevice => ({ name: "Laptop", fingerprint: "a", status: "member", added_by: "Desk", added: [],
     last_session_at: 940, sessions: 1, via: "lan", active: true, ...change });
-  const map = (devices: MapDevice[], state: DeviceMap["state"] = "running"): DeviceMap => ({ as_of: 1000, state, this_removed: false, removal_unsaved: false, devices, last_round_at: 990, next_round_at: null });
+  const map = (devices: MapDevice[], state: DeviceMap["state"] = "running"): DeviceMap => ({ as_of: 1000, state, this_removed: false, removal_unsaved: false, devices, last_round_at: 990, next_round_at: null, writes: 0 });
   const me = device({ name: "Desk", status: "this", last_session_at: null, via: null, active: false });
   assert.equal(meshGlance(map([me])).title, "Only this device so far");
   assert.deepEqual([meshGlance(map([me, device({})])).tone, meshGlance(map([me, device({})])).lines[0]], ["ok", "Last synced 1 min ago · directly between your devices"]);

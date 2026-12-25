@@ -74,7 +74,7 @@ const host = {
 const notes = { listPaths: async () => [], readText: async () => { throw new Error("none"); }, writeConfig: async () => {} };
 const base = { state: "idle", pending: false, last_success_seconds_ago: 120, last_error: null, retry_in_seconds: null, rewound: false };
 const now = 1000000, key = (c) => c.repeat(16);
-const map = { as_of: now, state: "running", this_removed: false, removal_unsaved: false, last_round_at: now, next_round_at: null, devices: [
+const map = { as_of: now, state: "running", this_removed: false, removal_unsaved: false, last_round_at: now, next_round_at: null, writes: 0, devices: [
   { name: "Desktop", fingerprint: key("a"), status: "this", added_by: null, added: [], last_session_at: null, sessions: 0, via: null, active: false },
   { name: "Laptop", fingerprint: key("b"), status: "member", added_by: "Desktop", added: [key("c")], last_session_at: now - 40, sessions: 4, via: "lan", active: true },
   { name: "Phone", fingerprint: key("c"), status: "member", added_by: "Laptop", added: [], last_session_at: null, sessions: 0, via: null, active: false },

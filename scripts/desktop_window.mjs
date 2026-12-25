@@ -263,6 +263,15 @@ async function save(window) {
   `);
 }
 
+/** Waits until the note in the vault folder has exactly these characters. */
+async function fileHolds(text) {
+  const wanted = encode(text);
+  for (let attempt = 0; attempt < 100 && !(await readFile(join(vault, DAILY))).equals(wanted); attempt += 1) {
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  assert.deepEqual(await readFile(join(vault, DAILY)), wanted);
+}
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-window-"));
 const vault = join(workspace, "vault");
 const state = join(workspace, "recovery");
@@ -344,19 +353,22 @@ try {
 
   // Safety net: two writes through the core leave local snapshots outside
   // the vault. The bytes return to the original, so the byte snapshot below
-  // still holds; the history is additive and survives the round trip.
+  // still holds; the history is additive and survives the round trip. The
+  // second one follows at once, and is a version because it takes out a
+  // sentence that no version holds yet.
+  const sentence = "A sentence that goes again.\n";
   const dailySnap = await window.invoke("read_note", { path: DAILY });
   assert.equal(dailySnap.error, undefined, JSON.stringify(dailySnap.error));
   const source = dailySnap.ok.source;
   const end = Buffer.byteLength(source, "utf8");
   const added = await window.invoke("edit_note", {
     path: DAILY, revision: dailySnap.ok.revision,
-    patches: [{ startByte: end, endByte: end, replacement: "\n" }],
+    patches: [{ startByte: end, endByte: end, replacement: sentence }],
   });
   assert.equal(added.error, undefined, JSON.stringify(added.error));
   const removed = await window.invoke("edit_note", {
     path: DAILY, revision: added.ok.revision,
-    patches: [{ startByte: end, endByte: end + 1, replacement: "" }],
+    patches: [{ startByte: end, endByte: end + sentence.length, replacement: "" }],
   });
   assert.equal(removed.error, undefined, JSON.stringify(removed.error));
   assert.deepEqual(await files(vault), original, "safety-net history writes leave the bytes intact");
@@ -752,7 +764,11 @@ try {
   await window.type(unitField, ESCAPE);
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.' && [...document.querySelectorAll('.preview .unit p')].some((el) => el.textContent.endsWith(' Then lunch.'))");
-  assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
+  // The status can still be that of an autosave during the typing above; the
+  // file is what counts, and it stays so: no deleted letter comes back.
+  await fileHolds(daily);
+  await new Promise((done) => setTimeout(done, 2500));
+  await fileHolds(daily);
 
   await sourceView(window);
   await window.type(await select(window, "plan the review"), "outline the weekly review with Zoë");
@@ -764,8 +780,7 @@ try {
   assert.ok(await window.run("return [...document.querySelectorAll('a')].some((a) => a.textContent === 'Review recovery record')"));
 
   // MCP reads the desktop revision, then edits the place an unsaved Source
-  // edit also changed: the overlap cannot merge, so the banner holds both
-  // versions and the file keeps the agent's bytes until the user chooses.
+  // edit also added to: both additions are in the file, and nobody is asked.
   const mcp = await new Mcp(vault, state).init();
   const read = await mcp.tool("read_note", { path: DAILY });
   assert.equal(read.revision, sha256(encode(daily)));
@@ -777,6 +792,20 @@ try {
   });
   daily = daily.replace("- [x]", "- [ ] Agent task [due:: 2026-12-07]\r\n- [x]");
   assert.equal(agent.revision, sha256(encode(daily)));
+  await save(window);
+  await fileHolds(daily.replace("- [x] Draft", "Mine - [x] Draft"));
+  assert.equal(await window.run("return document.querySelector('.draft-conflict')"), null, "two additions are no conflict");
+  await window.type(await select(window, "Mine - [x]"), "- [x]");
+  await save(window);
+  await fileHolds(daily);
+  // The same word changed two ways cannot merge: the banner holds both
+  // versions and the file keeps the agent's bytes until the user chooses.
+  await window.type(await select(window, "Agent"), "My");
+  const word = encode(daily).indexOf(encode("Agent task"));
+  await mcp.tool("edit_note", {
+    path: DAILY, expected_revision: sha256(encode(daily)), start_byte: word, end_byte: word + 5, replacement: "Robot",
+  });
+  daily = daily.replace("Agent task", "Robot task");
   await save(window);
   await window.until("return document.querySelector('.draft-conflict') !== null");
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));

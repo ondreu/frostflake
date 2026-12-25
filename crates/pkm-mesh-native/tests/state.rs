@@ -255,6 +255,7 @@ fn the_map_names_who_added_each_device_and_which_are_active() {
         }),
         next_round_at: Some(now + 25),
         recent_writes: Vec::new(),
+        writes: 0,
         removal_unsaved: false,
         pending_conflicts: Vec::new(),
     };

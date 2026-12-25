@@ -6,7 +6,7 @@ const device = (name: string, status: MapDevice["status"], extra: Partial<MapDev
   name, fingerprint: "0123456789abcdef", status, added_by: null, added: [], last_session_at: null, sessions: 0, via: null, active: false, ...extra,
 });
 const map = (devices: MapDevice[], state: DeviceMap["state"] = "running"): DeviceMap => ({
-  as_of: 10_000, state, this_removed: false, removal_unsaved: false, devices, last_round_at: 9_990, next_round_at: 10_020,
+  as_of: 10_000, state, this_removed: false, removal_unsaved: false, devices, last_round_at: 9_990, next_round_at: 10_020, writes: 0,
 });
 
 test("the device map says how each device is reached and who added it", () => {

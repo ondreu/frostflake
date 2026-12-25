@@ -7,7 +7,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 
 use pkm_core::paths::path_key;
 use pkm_mesh::{
-    Device, RecoveryKit, connect,
+    ContentCell, Device, RecoveryKit, connect,
     disk::{Applied, Disk, Report, reconcile},
 };
 use sha2::{Digest, Sha256};
@@ -541,4 +541,221 @@ fn two_synced_edits_list_as_two_mesh_versions() {
     assert_eq!(listed[1].size, 6);
     let first = replica.read_note_version("Plan.md", &listed[1].revision);
     assert_eq!(first.as_deref(), Some(b"first\n".as_slice()));
+}
+
+fn lines(count: usize) -> Vec<String> {
+    (0..count)
+        .map(|n| format!("Line {n} as it was.\n"))
+        .collect()
+}
+
+/// Both devices drop the bytes of everything old while they are together,
+/// then write without each other, clean up again, and meet: what the merge
+/// reads is still there on one of them.
+#[test]
+fn offline_edits_merge_after_both_devices_dropped_old_versions() {
+    let mut nodes = nodes(&[false, false]);
+    let mut text = lines(9);
+    nodes[0].folder.put("Plan.md", &text.concat());
+    settle(&mut nodes);
+    for n in 0..60 {
+        text[4] = format!("Written together {n}.\n");
+        nodes[n % 2].folder.put("Plan.md", &text.concat());
+        nodes[n % 2].reconcile();
+        meet(&mut nodes, 0, 1);
+        nodes[1 - n % 2].reconcile();
+    }
+    for node in &mut nodes {
+        node.device.compact(0).unwrap();
+    }
+    for (index, line) in [(0, 1), (1, 7)] {
+        let mut mine = text.clone();
+        for n in 0..60 {
+            mine[line] = format!("Offline on {index}, {n}.\n");
+            nodes[index].folder.put("Plan.md", &mine.concat());
+            nodes[index].reconcile();
+        }
+        nodes[index].device.compact(0).unwrap();
+    }
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    text[1] = "Offline on 0, 59.\n".into();
+    text[7] = "Offline on 1, 59.\n".into();
+    assert_eq!(nodes[0].folder.text("Plan.md"), Some(text.concat()));
+    assert!(nodes[0].device.replica.pending_conflicts().is_empty());
+}
+
+/// A session that ends between the versions and the bytes a merge needs: the
+/// note on disk stays as it is, also what is written there meanwhile, and the
+/// next session merges all of it.
+#[test]
+fn a_note_whose_merge_lacks_bytes_stays_as_it_is_until_they_come() {
+    let mut nodes = nodes(&[false, false, false]);
+    let mut text = lines(9);
+    nodes[0].folder.put("Plan.md", &text.concat());
+    settle(&mut nodes);
+    text[4] = "The version the third device leaves with.\n".into();
+    nodes[0].folder.put("Plan.md", &text.concat());
+    settle(&mut nodes);
+    let mut offline = text.clone();
+    offline[7] = "Written offline.\n".into();
+    nodes[2].folder.put("Plan.md", &offline.concat());
+    nodes[2].reconcile();
+    for n in 0..100 {
+        text[1] = format!("Meanwhile {n}.\n");
+        nodes[0].folder.put("Plan.md", &text.concat());
+        nodes[0].reconcile();
+    }
+    meet(&mut nodes, 0, 1);
+    nodes[1].reconcile();
+    for node in &mut nodes[..2] {
+        node.device.compact(0).unwrap();
+    }
+
+    let (left, right) = nodes.split_at_mut(2);
+    pkm_mesh::meet(
+        &mut left[1].device.replica,
+        &mut right[0].device.replica,
+        None,
+    )
+    .unwrap();
+    assert!(nodes[1].device.replica.is_waiting("Plan.md"));
+    nodes[1].reconcile();
+    assert_eq!(nodes[1].folder.text("Plan.md"), Some(text.concat()));
+    text[8] = "Written while waiting.\n".into();
+    nodes[1].folder.put("Plan.md", &text.concat());
+    nodes[1].reconcile();
+    assert_eq!(nodes[1].folder.text("Plan.md"), Some(text.concat()));
+
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    text[7] = "Written offline.\n".into();
+    assert_eq!(nodes[1].folder.text("Plan.md"), Some(text.concat()));
+    assert!(nodes[1].device.replica.pending_conflicts().is_empty());
+}
+
+/// Versions given up are not listed, and are gone when asked for, not empty.
+#[test]
+fn listed_versions_can_be_read_and_dropped_ones_are_not_empty() {
+    let mut nodes = nodes(&[false, false]);
+    let mut revisions = Vec::new();
+    for n in 0..200 {
+        nodes[0].folder.put("Plan.md", &format!("Version {n}.\n"));
+        nodes[0].reconcile();
+        let newest = nodes[0].device.replica.note_versions("Plan.md").remove(0);
+        revisions.push((newest.revision, format!("Version {n}.\n")));
+    }
+    nodes[0].device.compact(0).unwrap();
+    let replica = &nodes[0].device.replica;
+    let listed = replica.note_versions("Plan.md");
+    assert!((16..=40).contains(&listed.len()), "{} listed", listed.len());
+    for (revision, text) in &revisions {
+        let is_listed = listed.iter().any(|version| version.revision == *revision);
+        match replica.read_note_version("Plan.md", revision) {
+            Some(bytes) => assert_eq!(bytes, text.as_bytes()),
+            None => assert!(!is_listed, "{text} is listed and gone"),
+        }
+    }
+    assert!(
+        revisions
+            .iter()
+            .any(|(revision, _)| replica.read_note_version("Plan.md", revision).is_none()),
+        "nothing was given up"
+    );
+}
+
+/// `to` hears of everything `from` wrote, but not of the bytes of `lost`.
+fn hears_without(from: &Device, to: &mut Device, lost: &str) {
+    let mut entries = from.replica.missing_for(&to.replica.frontier());
+    for entry in &mut entries {
+        let bytes = entry.version.content_bytes();
+        if bytes.is_some_and(|bytes| &*bytes == lost.as_bytes()) {
+            let digest = entry.version.content.content_digest();
+            entry.version.content = ContentCell::dropped_with_digest(true, digest);
+        }
+    }
+    to.replica.receive_snapshot(&entries).unwrap();
+}
+
+/// The only device with a version is gone for good. While it may still come
+/// back the note stays as it is; then the others are asked instead of waiting
+/// for ever, and no file is deleted or written over with an older text.
+#[test]
+fn a_version_no_device_has_any_more_is_a_conflict_and_no_endless_wait() {
+    use pkm_core::merge::ConflictChoice;
+    for others_wrote in [true, false] {
+        let mut nodes = nodes(&[false, false, false]);
+        nodes[0].folder.put("Plan.md", "The text all have.\n");
+        settle(&mut nodes);
+        nodes[1].folder.put("Plan.md", "Lost with its device.\n");
+        nodes[1].reconcile();
+        let here = if others_wrote {
+            nodes[0].folder.put("Plan.md", "Written here.\n");
+            nodes[0].reconcile();
+            "Written here.\n"
+        } else {
+            "The text all have.\n"
+        };
+        let (left, right) = nodes.split_at_mut(1);
+        hears_without(
+            &right[0].device,
+            &mut left[0].device,
+            "Lost with its device.\n",
+        );
+        meet(&mut nodes, 0, 2);
+        for n in [0, 2] {
+            nodes[n].reconcile();
+            assert!(nodes[n].device.replica.is_waiting("Plan.md"));
+            assert!(nodes[n].device.replica.pending_conflicts().is_empty());
+        }
+        assert_eq!(nodes[0].folder.text("Plan.md").as_deref(), Some(here));
+
+        let gone = nodes[1].device.member_key();
+        nodes[0].device.remove(gone).unwrap();
+        for _ in 0..2 {
+            meet(&mut nodes, 0, 2);
+            nodes[0].reconcile();
+            nodes[2].reconcile();
+        }
+        for n in [0, 2] {
+            let replica = &nodes[n].device.replica;
+            assert!(!replica.is_waiting("Plan.md"), "device {n} waits for ever");
+            assert_eq!(replica.pending_conflicts().len(), 1, "device {n}");
+            assert_eq!(nodes[n].folder.text("Plan.md").as_deref(), Some(here));
+        }
+        let replica = &mut nodes[0].device.replica;
+        // There is nothing to keep of the other one.
+        assert!(!replica.resolve_pending("Plan.md", ConflictChoice::KeepOther));
+        assert!(replica.resolve_pending("Plan.md", ConflictChoice::KeepShown));
+        nodes[0].reconcile();
+        meet(&mut nodes, 0, 2);
+        nodes[2].reconcile();
+        for n in [0, 2] {
+            let replica = &nodes[n].device.replica;
+            assert!(replica.pending_conflicts().is_empty());
+            assert_eq!(nodes[n].folder.text("Plan.md").as_deref(), Some(here));
+        }
+    }
+}
+
+/// Of a note that came without its bytes nothing can be shown. That is not a
+/// deletion: a file of that name stays.
+#[test]
+fn a_note_nobody_can_read_deletes_no_file() {
+    let mut nodes = nodes(&[false, false]);
+    nodes[1].folder.put("Plan.md", "Lost.\n");
+    nodes[1].reconcile();
+    let (left, right) = nodes.split_at_mut(1);
+    hears_without(&right[0].device, &mut left[0].device, "Lost.\n");
+    let gone = nodes[1].device.member_key();
+    nodes[0].device.remove(gone).unwrap();
+    nodes[0].device.refresh_cutoffs();
+    nodes[0].reconcile();
+    assert_eq!(nodes[0].folder.text("Plan.md"), None);
+    nodes[0].folder.put("Plan.md", "Written here.\n");
+    for _ in 0..3 {
+        nodes[0].reconcile();
+        let text = nodes[0].folder.text("Plan.md");
+        assert_eq!(text.as_deref(), Some("Written here.\n"));
+    }
 }

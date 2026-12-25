@@ -175,6 +175,21 @@ async function typeAtEndOf(page, unitText, typed) {
   await page.keyboard.type(typed);
 }
 
+/** Types over one word of a block, so two writers can change the same word. */
+async function typeOverWord(page, unitText, word, typed) {
+  const unit = page.locator(".preview .unit", { hasText: unitText }).first();
+  await unit.click();
+  await unit.evaluate((element, word) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.data.indexOf(word);
+      if (at >= 0) { window.getSelection().setBaseAndExtent(node, at, node, at + word.length); return; }
+    }
+    throw new Error(`${word} is not in the block`);
+  }, word);
+  await page.keyboard.type(typed);
+}
+
 // (1) WEX-02: type, then reload without Escape. The autosave (about 1 s
 // idle) and the persistent draft store must both carry the text: after the
 // reload the stored bytes hold it and the editor shows it.
@@ -189,9 +204,11 @@ async function reloadWithoutEscape(page) {
   // persistent store is the point - a crash before it would lose the
   // keystrokes, exactly as any debounce does), then reload.
   assert.equal(await pollDraft(page, () => page.evaluate(async () => {
-    const host = window.pkmSpike?.host;
-    const draft = host?.getDraft ? await host.getDraft("Data/Drafts reload.md") : null;
-    return draft?.text?.includes("UNSAVED_MARKER_XYZ") === true;
+    // On a slow machine the save may be first: it puts the text in the file and clears the draft.
+    const { host } = window.pkmSpike;
+    const path = "Data/Drafts reload.md";
+    const held = [(await host.getDraft(path))?.text, (await host.readNote(path)).source];
+    return held.some((text) => text?.includes("UNSAVED_MARKER_XYZ"));
   })), true, "the draft with the typed marker landed");
   // The put for the final keystroke must land too: wait until the stored
   // draft holds the complete marker, stable across a beat (the queue
@@ -199,9 +216,10 @@ async function reloadWithoutEscape(page) {
   // the draft-store contract is "landed writes survive", and this wait
   // is what "landed" means here).
   assert.equal(await pollDraft(page, () => page.evaluate(async () => {
-    const host = window.pkmSpike?.host;
-    const draft = host?.getDraft ? await host.getDraft("Data/Drafts reload.md") : null;
-    return draft?.text === "Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n";
+    const { host } = window.pkmSpike;
+    const path = "Data/Drafts reload.md";
+    const held = [(await host.getDraft(path))?.text, (await host.readNote(path)).source];
+    return held.includes("Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n");
   })), true, "the complete draft landed");
   await page.waitForTimeout(400);
   await page.reload();
@@ -294,11 +312,11 @@ async function twoTabsConflict(page, other) {
   await openNote(page, path);
   await openNote(other, path);
   // Tab 1 changes the shared words to its version and saves.
-  await typeAtEndOf(page, "Shared sentence here.", " TABONE");
+  await typeOverWord(page, "Shared sentence here.", "here", "TABONE");
   await page.keyboard.press("Escape");
-  await waitForBytes(page, path, encode("Shared sentence here. TABONE\n"), "tab one saved");
+  await waitForBytes(page, path, encode("Shared sentence TABONE.\n"), "tab one saved");
   // Tab 2 changes the same words differently; its save cannot merge.
-  await typeAtEndOf(other, "Shared sentence here.", " TABTWO");
+  await typeOverWord(other, "Shared sentence here.", "here", "TABTWO");
   await other.keyboard.press("Escape");
   await other.getByRole("button", { name: "Keep mine" }).waitFor({ timeout: 10_000 });
   const banner = other.locator(".banner.draft-conflict").first();
@@ -319,7 +337,7 @@ async function twoTabsConflict(page, other) {
   assert.ok((await other.locator(".banner.draft-conflict").first().textContent())?.includes("TABTWO"),
     "the conflict banner survives a reload");
   await other.getByRole("button", { name: "Keep mine" }).click();
-  await waitForBytes(page, path, encode("Shared sentence here. TABTWO\n"), "Keep mine writes my version");
+  await waitForBytes(page, path, encode("Shared sentence TABTWO.\n"), "Keep mine writes my version");
   await other.getByRole("button", { name: "Keep mine" }).waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
   assert.equal(await other.locator(".banner").count(), 0, "Keep mine clears the banner");
 
@@ -334,17 +352,17 @@ async function twoTabsConflict(page, other) {
   await other.waitForFunction(() => window.pkmSpike);
   await openNote(page, path);
   await openNote(other, path);
-  await typeAtEndOf(page, "Shared sentence here.", " TABONE");
+  await typeOverWord(page, "Shared sentence here.", "here", "TABONE");
   await page.keyboard.press("Escape");
-  await waitForBytes(page, path, encode("Shared sentence here. TABONE\n"), "tab one saved again");
-  await typeAtEndOf(other, "Shared sentence here.", " TABTWO");
+  await waitForBytes(page, path, encode("Shared sentence TABONE.\n"), "tab one saved again");
+  await typeOverWord(other, "Shared sentence here.", "here", "TABTWO");
   await other.keyboard.press("Escape");
   await other.getByRole("button", { name: "Keep theirs" }).waitFor({ timeout: 10_000 });
   await other.getByRole("button", { name: "Keep theirs" }).click();
-  await waitForBytes(page, path, encode("Shared sentence here. TABONE\n"), "Keep theirs keeps their version");
+  await waitForBytes(page, path, encode("Shared sentence TABONE.\n"), "Keep theirs keeps their version");
   assert.equal(await other.locator(".banner").count(), 0, "Keep theirs clears the banner");
-  report.checks.push({ case: "two-tabs-overlapping-keep-mine", stored: "Shared sentence here. TABTWO\n" });
-  report.checks.push({ case: "two-tabs-overlapping-keep-theirs", stored: "Shared sentence here. TABONE\n" });
+  report.checks.push({ case: "two-tabs-overlapping-keep-mine", stored: "Shared sentence TABTWO.\n" });
+  report.checks.push({ case: "two-tabs-overlapping-keep-theirs", stored: "Shared sentence TABONE.\n" });
   void mine;
 }
 
@@ -588,14 +606,14 @@ async function typedBeforeDecided(page, { where, elsewhere }) {
   await page.evaluate(async ([path, elsewhere]) => {
     const { host } = window.pkmSpike;
     const note = await host.readNote(path);
-    await host.putDraft({ path, baseRevision: note.revision, baseText: note.source, text: "First. DRAFT\n\nSecond.\n", time: Date.now() });
+    await host.putDraft({ path, baseRevision: note.revision, baseText: note.source, text: elsewhere ? "DRAFT.\n\nSecond.\n" : "First. DRAFT\n\nSecond.\n", time: Date.now() });
     const { getDraft, editNote } = host;
     const typed = new Promise((done) => { window.typed = done; });
     host.getDraft = async (asked) => { if (asked === path) await typed; return getDraft.call(host, asked); };
     let edits = 0;
     host.editNote = async (request) => {
       if (elsewhere && request.path === path && ++edits === 1) {
-        await editNote.call(host, { path, revision: request.revision, patches: [{ startByte: 0, endByte: 6, replacement: "First. ELSEWHERE" }] });
+        await editNote.call(host, { path, revision: request.revision, patches: [{ startByte: 0, endByte: 6, replacement: "ELSEWHERE." }] });
       }
       return editNote.call(host, request);
     };
@@ -615,30 +633,99 @@ async function typedBeforeDecided(page, { where, elsewhere }) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   if (elsewhere) {
-    // Every text that overlaps is asked about, one after the other, also in a new session.
+    // Only the word changed two ways is asked about, also in a new session; what was typed beside it has merged.
     const banner = page.locator(".draft-conflict");
-    const asked = [];
-    for (const expected of where === "First." ? ["TYPED", "DRAFT"] : ["DRAFT"]) {
-      await openNote(page, path);
-      await banner.filter({ hasText: expected }).waitFor();
-      const [mine, latest] = await banner.locator("pre").allTextContents();
-      asked.push(mine);
-      assert.match(mine, new RegExp(expected), "the banner holds the draft");
-      assert.equal(latest, (await bytesOf(page, path)).toString("utf8"), "and exactly what the file holds");
-      const before = latest;
-      await banner.getByRole("button", { name: expected === "DRAFT" ? "Keep mine" : "Keep theirs" }).click();
-      await page.waitForTimeout(500);
-      if (expected === "DRAFT") await waitForBytes(page, path, encode(mine), "the version that was kept");
-      else assert.equal((await bytesOf(page, path)).toString("utf8"), before);
-      await page.reload();
-      await page.waitForFunction(() => window.pkmSpike);
-    }
+    await openNote(page, path);
+    await banner.filter({ hasText: "DRAFT" }).waitFor();
+    const latest = await banner.locator("pre").last().textContent();
+    assert.equal(latest, (await bytesOf(page, path)).toString("utf8"), "the banner shows exactly what the file holds");
+    assert.match(latest, /ELSEWHERE\.[^]* TYPED/, "typing merged with the change made elsewhere");
+    await banner.getByRole("button", { name: "Keep mine" }).click();
+    // The answer is about the line the word is in; every other line stays as it is now.
+    await waitForBytes(page, path, encode(where === "First." ? "DRAFT.\n\nSecond.\n" : "DRAFT.\n\nSecond. TYPED\n"), "my line, and what was typed in others since");
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
     await openNote(page, path);
     await page.waitForTimeout(700);
     assert.equal(await banner.count(), 0, "an answered draft does not come back");
   }
   report.checks.push({ case: `typed-before-decided ${where} ${elsewhere}` });
 }
+// (11) The draft store is behind the keys, as on a slow or busy device: what it still holds was typed, saved
+// and deleted again since, and is not put back into the note.
+async function slowStore(page) {
+  const path = "Data/Slow drafts.md";
+  await putExternal(page, path, encode("Lunch.\n"));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.evaluate(() => {
+    const { host } = window.pkmSpike;
+    const { putDraft } = host;
+    host.putDraft = async (draft) => { await new Promise((done) => setTimeout(done, 150)); return putDraft.call(host, draft); };
+  });
+  await openNote(page, path);
+  await typeAtEndOf(page, "Lunch.", " qxxxxxxxx");
+  for (let i = 0; i < 8; i += 1) await page.keyboard.press("Backspace");
+  await waitForBytes(page, path, encode("Lunch. q\n"), "what is left of the typing");
+  await page.waitForTimeout(3500);
+  assert.equal((await bytesOf(page, path)).toString("utf8"), "Lunch. q\n", "deleted text came back from the draft store");
+  assert.doesNotMatch(await page.locator("p.status").textContent(), /Merged/, "a merge with nobody");
+  await settleDrafts(page, path);
+  report.checks.push({ case: "slow-draft-store" });
+}
+
+// (12) Text behind the conflict banner that no store has taken yet: writing and saving go on, the page asks
+// before it is left while the text is only in it, and a copy made at once survives a page that just ends.
+async function unansweredNotStored(page, copies) {
+  const path = `Data/Unanswered ${copies ? "copied" : "only here"}.md`;
+  await putExternal(page, path, encode("First.\n\nSecond.\n"));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.evaluate((copies) => {
+    const { host } = window.pkmSpike;
+    const { putDraft, editNote } = host;
+    host.putDraft = (draft) => draft.path.endsWith("\u0000unanswered") ? new Promise(() => undefined) : putDraft.call(host, draft);
+    let edits = 0;
+    host.editNote = async (request) => {
+      if (++edits === 1) await editNote.call(host, { path: request.path, revision: request.revision, patches: [{ startByte: 0, endByte: 6, replacement: "ELSEWHERE." }] });
+      return editNote.call(host, request);
+    };
+    const write = Storage.prototype.setItem;
+    if (!copies) Storage.prototype.setItem = function (key, value) {
+      if (key.endsWith("\u0000unanswered")) throw new Error("full");
+      write.call(this, key, value);
+    };
+  }, copies);
+  await openNote(page, path);
+  await typeOverWord(page, "First.", "First.", "MINE.");
+  await page.locator(".draft-conflict").filter({ hasText: "MINE." }).waitFor();
+  await typeAtEndOf(page, "Second.", " More.");
+  await waitForBytes(page, path, encode("ELSEWHERE.\n\nSecond. More.\n"), "writing goes on beside the banner");
+  await settleDrafts(page, path);
+  const asks = await page.evaluate(() => {
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    return leaving.defaultPrevented;
+  });
+  assert.equal(asks, !copies, copies ? "nothing would be lost" : "the page lets go of text that is nowhere else");
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  if (copies) {
+    await openNote(page, path);
+    const banner = page.locator(".draft-conflict").filter({ hasText: "MINE." });
+    await banner.waitFor();
+    await banner.getByRole("button", { name: "Keep theirs" }).click();
+    await banner.waitFor({ state: "detached" });
+    await settleDrafts(page, path);
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, path);
+    await page.waitForTimeout(700);
+    assert.equal(await banner.count(), 0, "an answered draft does not come back");
+  }
+  report.checks.push({ case: `unanswered-${copies ? "copied" : "only-here"}` });
+}
+const waitingDrafts = [slowStore, (page) => unansweredNotStored(page, false), (page) => unansweredNotStored(page, true)];
 const typedAfterClose = (page) => typedWhileRestored(page, true);
 const early = [["Second.", false], ["First.", false], ["Second.", true], ["First.", true]]
   .map(([where, elsewhere]) => (page) => typedBeforeDecided(page, { where, elsewhere }));
@@ -657,7 +744,7 @@ try {
     await shortEnterLines(page);
   } else if (options["twice-only"]) {
     const failed = [];
-    for (const check of [openedTwice, openedTwiceAndChanged, typedWhileRestored, typedAfterClose, ...early]) await check(page).catch((error) => failed.push(error));
+    for (const check of [openedTwice, openedTwiceAndChanged, typedWhileRestored, typedAfterClose, ...waitingDrafts, ...early]) await check(page).catch((error) => failed.push(error));
     if (failed.length) throw new AggregateError(failed, failed.map(String).join("\n"));
   } else if (options["burst-only"]) {
     await typingBurst(page);
@@ -672,7 +759,7 @@ try {
     await openedTwiceAndChanged(page);
     await typedWhileRestored(page);
     await typedAfterClose(page);
-    for (const check of early) await check(page);
+    for (const check of [...waitingDrafts, ...early]) await check(page);
   }
   const describe = (errors) => errors.map(String).join("; ");
   assert.deepEqual(page.errors, [], `page one errors: ${describe(page.errors)}`);

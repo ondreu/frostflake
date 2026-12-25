@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { highlightMarkdownSource } from "./markdown-source-highlight";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { applyPatch, lineEnding, sessionPatch, visible } from "./units";
 import { DraftQueue, nextDraftStamp } from "./draft-store";
 import { t } from "./i18n";
 import { hasLoneSurrogate, rebaseSourceEdit } from "./source-edit-model";
+import { hunksOf, movedBy } from "./text-hunks";
+import { flushSync } from "react-dom";
 
 // The Source view (lazy chunk). User decision, December 20, 2026: Source is
 // directly editable, as easy as the normal view (the separate Replacement
@@ -14,12 +16,14 @@ import { hasLoneSurrogate, rebaseSourceEdit } from "./source-edit-model";
 // Writes: the edited text is diffed against the note's visible text and
 // mapped back onto the raw bytes with `sessionPatch`, so CRLF line endings,
 // the BOM and every byte outside the changed range stay as they were. A save
-// runs shortly after typing stops, and on blur, view switch and close, at the
+// runs shortly after the first unsaved change, and on blur, view switch and close, at the
 // note's revision; a change made elsewhere meanwhile is a conflict, shown with
 // both versions by the caller. Unsaved text is kept in the host draft store
 // under the note's own key, so the normal open-time restore finds it.
 
 const SAVE_AFTER_MS = 800;
+/** How often what is typed is merged anew because more was typed during the merge. */
+const MOST_MERGES = 8;
 
 // The BOM is not shown in the field (an invisible character a Backspace at
 // the very start would silently delete); every save writes it back.
@@ -45,7 +49,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
   canWrite: boolean;
   onSaved: (note: Snapshot) => void;
   /** The save met a change made elsewhere: both full texts (raw). */
-  onConflict: (mine: string, theirs: string) => void;
+  onConflict: (mine: string, theirs: string, base: string) => void;
   onStatus: (text: string) => void;
   onRecovery: (id: string) => void;
 }) {
@@ -68,13 +72,46 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
     if (dirty.current) return;
     base.current = note;
     const next = shown(note.source);
-    current.current = next;
-    setText(next);
+    show(next);
   }, [note.path, note.revision, note.source]);
+
+  // A field given another text puts its caret at the end: it goes back to its own words.
+  const field = useRef<HTMLTextAreaElement>(null);
+  const caret = useRef<{ before: string; start: number; end: number; way: "forward" | "backward" | "none" } | null>(null);
+  function show(next: string) {
+    const at = field.current;
+    if (at && current.current !== next) {
+      caret.current ??= { before: current.current, start: at.selectionStart, end: at.selectionEnd, way: at.selectionDirection };
+    }
+    current.current = next;
+    // Drawn before the next key can come: typed into the older text, it would take the change made elsewhere back.
+    queueMicrotask(() => flushSync(() => setText(current.current)));
+  }
+  useLayoutEffect(() => {
+    const kept = caret.current;
+    caret.current = null;
+    if (!kept || !field.current) return;
+    const encoder = new TextEncoder();
+    const hunks = hunksOf(encoder.encode(kept.before), encoder.encode(text));
+    const [start, end] = [kept.start, kept.end].map((offset) =>
+      new TextDecoder().decode(encoder.encode(text).subarray(0, movedBy(hunks, encoder.encode(kept.before.slice(0, offset)).length))).length);
+    field.current.setSelectionRange(start, end, kept.way);
+  }, [text]);
+
+  /** What is typed, on top of `latest`: by lines, else by words as the core merges. Null when the same words changed. */
+  async function merge(from: Snapshot, typed: string, latest: Snapshot): Promise<string | null> {
+    const byLines = rebaseSourceEdit(shown(from.source), typed, shown(latest.source));
+    const patch = patchFor(from.source, typed);
+    if (byLines !== null || !patch || !host.mergeNotes) return byLines;
+    const merged = await host.mergeNotes(from.source, applyPatch(from.source, 0, patch), latest.source);
+    return merged.clean ? shown(merged.text) : null;
+  }
 
   async function flush(): Promise<void> {
     window.clearTimeout(timer.current);
-    if (running.current) await running.current;
+    timer.current = undefined;
+    // One save at a time: several may wait here, and two at once would be in conflict with each other.
+    while (running.current) await running.current;
     if (!dirty.current || !canWrite) return;
     const from = base.current;
     const value = current.current;
@@ -106,7 +143,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
         onStatus(t("editor.saved", "Saved."));
       };
       try {
-        done(await host.editNote({ path: from.path, revision: from.revision, patches: [patch] }), value);
+        done(await host.editNote({ path: from.path, revision: from.revision, patches: [patch], typing: true }), value);
       } catch (error) {
         const result = error as { kind?: string; recovery_id?: string } | null;
         if (result?.kind === "conflict") {
@@ -115,12 +152,18 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
             // A change elsewhere that does not touch this edit merges: the
             // edit is replayed on the latest bytes, at the latest revision.
             // Text typed while the save ran rebases with it.
-            const typed = current.current;
-            const merged = rebaseSourceEdit(shown(from.source), typed, shown(latest.source));
+            let typed = current.current;
+            let merged = await merge(from, typed, latest);
+            for (let attempt = 0; current.current !== typed; attempt += 1) {
+              if (attempt === MOST_MERGES) { setPhase("dirty"); schedule(); return; }
+              typed = current.current;
+              merged = await merge(from, typed, latest);
+            }
             const again = merged === null ? null : patchFor(latest.source, merged);
             if (merged !== null) {
-              current.current = merged;
-              setText(merged);
+              show(merged);
+              // From here on the open edit is one on the latest text, whether this write lands or not.
+              base.current = latest;
               if (!again) {
                 dirty.current = false;
                 base.current = latest;
@@ -128,20 +171,21 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
                 onSaved(latest);
                 return;
               }
-              done(await host.editNote({ path: latest.path, revision: latest.revision, patches: [again] }), merged);
+              done(await host.editNote({ path: latest.path, revision: latest.revision, patches: [again], typing: true }), merged);
               return;
             }
             const minePatch = patchFor(from.source, typed);
             const mine = minePatch ? applyPatch(from.source, 0, minePatch) : from.source;
             dirty.current = false;
             base.current = latest;
-            current.current = shown(latest.source);
-            setText(current.current);
+            show(shown(latest.source));
             setPhase("clean");
             onSaved(latest);
-            onConflict(mine, latest.source);
+            onConflict(mine, latest.source, from.source);
           } catch (problem) {
             setPhase("error");
+            // Changed elsewhere once more in between: the next save takes it in.
+            if ((problem as { kind?: string } | null)?.kind === "conflict") schedule();
             onStatus(errorMessage(problem));
           }
         } else if (result?.kind === "recovery_required" && result.recovery_id) {
@@ -160,9 +204,9 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
     if (dirty.current && current.current !== value) schedule();
   }
 
+  /** Saves this long after the first change not saved yet, also while typing goes on. */
   function schedule() {
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => void flushRef.current(), SAVE_AFTER_MS);
+    timer.current ??= window.setTimeout(() => void flushRef.current(), SAVE_AFTER_MS);
   }
 
   function change(value: string) {
@@ -199,7 +243,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
   return <label className="source-field">
     <span className="sr-only">Markdown</span>
     <SourceHighlight source={text} />
-    <textarea value={text} className="source-input" readOnly={!canWrite} spellCheck={false} data-state={phase} data-markdown-source=""
+    <textarea ref={field} value={text} className="source-input" readOnly={!canWrite} spellCheck={false} data-state={phase} data-markdown-source=""
       onChange={(event) => change(event.currentTarget.value)}
       onBlur={() => void flush()}
       onKeyDown={(event) => {

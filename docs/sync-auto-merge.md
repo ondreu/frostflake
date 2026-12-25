@@ -81,14 +81,11 @@ pending-conflict record, which is deliberately enough to answer safely.
   accents, and every byte neither side changed survive exactly. The block
   merge keeps it by concatenating block texts taken verbatim from the three
   inputs; the tests below pin it.
-- **Symmetric where it matters.** `merge3(base, a, b)` keeps every non-
-  overlapping change of both sides. Swapping `a` and `b` of a clean merge
-  that took both sides' disjoint changes gives the same bytes. The one kept
-  asymmetry, already in the line merge and pinned by existing tests: when
-  both sides only inserted whole lines/blocks at the same place, both are
-  kept with `theirs` first, so every device that merges the same pair gets
-  the same bytes. Deterministic, and documented as such; it is not a clock
-  and not a coin flip.
+- **Symmetric.** `merge3(base, a, b)` keeps every non-overlapping change of
+  both sides, and swapping `a` and `b` gives the same bytes. When both sides
+  only inserted at the same place, both are kept in the order of the two
+  texts, not of who asks: the editor, a peer and the server each call their
+  own side `ours`. It is not a clock and not a coin flip.
 
 ## The merge, after step 1
 
@@ -110,7 +107,7 @@ so both callers compile unchanged:
    side; the same cell changed differently refuses); anything else goes
    through the line/word merge, which is where task checkboxes and prose
    sentences already merge. Insertions neither side pairs with base are kept
-   from both sides, theirs first. A block one side deleted and the other
+   from both sides, in the order of the two texts. A block one side deleted and the other
    edited keeps the edit.
 4. `Conflict` only for a true overlap: the same words changed differently,
    the same table cell, the same frontmatter key, or a word change touching
@@ -171,6 +168,12 @@ if the user then edits the pending side's text away, the conflict dissolves
 overwritten silently: writing over a pending note goes through the normal
 revision-checked path, which is exactly how dissolving happens.
 
+That is the server path. In the mesh, a save of a pending note settles it with the
+saved bytes, and the other side stays in the history ([p2p](p2p.md)). With a save
+every second the question is gone soon after somebody types on. Moving the
+conflict there as well needs a shown side that does not change with every save;
+open (December 25).
+
 An unsaved editor draft is never touched (existing rule, unchanged): its save
 is revision-checked against the shown head, and the editor offers the same
 three choices against its draft as `theirs`.
@@ -198,7 +201,7 @@ when they ask — while the shown side stays at the path. `keep_mine` and
 | Different cells of one table row; different rows | Clean, per cell | Normal sync | n/a |
 | Same table cell, differently | Pending conflict | Prompt: mine / theirs / both; note shows one side | History (the other head) |
 | Reorder vs edit of a moved block | Clean, order + edit kept | Normal sync | n/a |
-| Both insert at one place | Clean, both kept (theirs first) | Normal sync | n/a |
+| Both insert at one place | Clean, both kept (in the order of the two texts) | Normal sync | n/a |
 | Frontmatter: different keys | Clean, per key | Normal sync | n/a |
 | Frontmatter: same key differently | Pending conflict (`SameWords`) | Prompt; note usable | History |
 | Frontmatter: `updated`, two times | Clean, the later moment | Normal sync | n/a |
@@ -262,6 +265,24 @@ refuses and becomes the pending-conflict prompt instead of a file.
   device) with updated ones until they are updated too; nothing is lost, their
   edits wait. Sync through a server does not compare versions and goes on, so
   an old client there can still ask about `updated`.
+- December 25 (merge algorithm 17): words both sides added at one and the same
+  place, with nothing there changed, are all kept: a word someone went on
+  writing stays in one piece, and one addition that continues the other is
+  kept once. The order is that of the two texts, whichever of them a device
+  calls its own; until now the editor and the server could put them the other
+  way round. Words begun behind one space get a space between them, and two
+  changes next to each other are both kept when each is in a word of its own
+  ("charl thr" became "charlie thr" here and "charl three" there). It is
+  refused where words would run together, where both additions
+  begin or end with the same word (" the cat" and " the dog" are two versions
+  of one phrase), or where the line holds inline Markdown at that place. Replacing or deleting
+  the same words still asks. This is `merge3`, so it holds for sync through a
+  server and for the open editor too. In the mesh, versions with several common
+  ancestors (two devices that both write while they sync) are merged over a
+  base merged from those ancestors, as Git's recursive merge does, instead of
+  over one of them; before, text both devices already had was taken for a
+  second change. Devices on algorithm 16 and 17 refuse to sync directly until
+  both are updated; nothing is lost, their edits wait.
 
 The corpus test also pins, for every clean case: swapping the sides gives the
 same bytes, and merging twice gives the same bytes (deterministic).

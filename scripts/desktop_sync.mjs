@@ -171,7 +171,7 @@ async function openNote(window, path) {
   await window.until("return document.querySelector('.editor textarea.source-input:not([readonly])') !== null");
 }
 
-async function replace(window, text, replacement) {
+async function replace(window, folder, text, replacement) {
   // Watch the status line and the host calls from before the edit: the
   // Source field saves shortly after typing stops, possibly before blur.
   await window.run(`
@@ -182,7 +182,6 @@ async function replace(window, text, replacement) {
       new MutationObserver(() => window.__pkmStatusSeen.push(el.textContent))
         .observe(el, { childList: true, characterData: true, subtree: true });
     }
-    el.textContent = '';
   `);
   await window.run(`
     window.__pkmCalls = [];
@@ -209,8 +208,15 @@ async function replace(window, text, replacement) {
   await window.type(field, replacement);
   await window.run("document.querySelector('.editor textarea.source-input').blur(); return true");
   try {
+    // The file is the save. The status alone cannot tell: it says "Saved."
+    // from the save before, and a second one changes nothing on the page.
+    const file = join(folder, DAILY);
+    for (let attempt = 0; attempt < 100 && !(await readFile(file, "utf8")).includes(replacement); attempt += 1) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.ok((await readFile(file, "utf8")).includes(replacement), `${replacement} is not in the file`);
     await window.until(`return document.querySelector('.editor textarea.source-input')?.dataset.state === 'clean'
-      && (window.__pkmStatusSeen ?? []).includes('Saved.')`);
+      && document.querySelector('p.status')?.textContent === 'Saved.'`);
   } catch (error) {
     // The save never reported: record the editor state that explains why.
     const state = await window.run(`return JSON.stringify({
@@ -345,7 +351,7 @@ try {
 
   // 2. A window edit reaches the other device.
   await openNote(window, DAILY);
-  await replace(window, "plan the review", "plan the review with Ana");
+  await replace(window, desktop, "plan the review", "plan the review with Ana");
   let daily = fixture[DAILY].replace("plan the review", "plan the review with Ana");
   await laptopHas(daily);
 
@@ -379,7 +385,7 @@ try {
 
   // 4. Server down: the edit is saved and the top-bar pill says offline.
   server.kill("SIGKILL");
-  await replace(window, "Draft the outline first", "Draft the outline today");
+  await replace(window, desktop, "Draft the outline first", "Draft the outline today");
   await window.until("return document.querySelector('.sync-state')?.textContent.startsWith('Offline, retrying')");
   assert.equal(await window.run("return document.querySelector('.sync-state').dataset.tone"), "trouble");
   assert.match(await window.syncState(), /changes are saved on this device/);
@@ -437,7 +443,7 @@ try {
   // the race: the record then pends on the laptop and never appears here
   // (scripts/desktop_sync_pending_race.py old mode: 0/12 desktop records).
   server.kill("SIGKILL");
-  await replace(window, "Draft the outline today", "Draft the outline tonight");
+  await replace(window, desktop, "Draft the outline today", "Draft the outline tonight");
   await window.until("return document.querySelector('.sync-state')?.textContent.startsWith('Offline, retrying')");
   await window.until("return /retrying in ([3-9]|\\d\\d) s/.test(document.querySelector('.sync-state').textContent)");
   const desktopBoth = encode(bothBase.replace("Draft the outline today", "Draft the outline tonight"));

@@ -10,8 +10,10 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { Rig, browserType, root, serve } from "./block_editor_rig.mjs";
-import { cases } from "./web_note_editor_cases.mjs";
+import { cases as editing } from "./web_note_editor_cases.mjs";
+import { cases as live } from "./web_live_typing_cases.mjs";
 
+const cases = [...editing, ...live];
 const evidence = process.env.PROBE_EVIDENCE ?? join(root, "test-results/note-editor");
 await mkdir(evidence, { recursive: true });
 const wanted = cases.filter(({ name }) => (process.env.PROBE_CASE ?? "").split(",").some((part) => name.includes(part)));

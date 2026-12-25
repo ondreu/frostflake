@@ -27,6 +27,15 @@ use pkm_core::versions::NoteVersion;
 
 const DAY_MS: i64 = 86_400_000;
 
+/// While a file is written on, its versions are at least this far apart: the
+/// app saves every second, and the ones between are the same text with a few
+/// words fewer.
+const SESSION_MS: i64 = 120_000;
+
+/// Less text than this, written and deleted again between two versions, is
+/// corrections and no loss.
+const SHORT_REMOVAL: usize = 16;
+
 /// Retention of this private cache: all records for `recent_days`, then the
 /// first record of each UTC day for `daily_days`, then a byte cap. A deleted
 /// file's last copy is kept for `deleted_days` regardless of the cap.
@@ -94,6 +103,18 @@ pub struct DeletedFile {
 pub struct SnapshotPruneReport {
     pub records_removed: usize,
     pub bytes_removed: u64,
+}
+
+/// How much text the saves since one version deleted that no version has.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Lost {
+    /// The version.
+    id: String,
+    /// The hash of the bytes the last counted save replaced, what the saves
+    /// before it deleted, and what it did.
+    bytes: String,
+    before: usize,
+    now: usize,
 }
 
 pub struct SnapshotStore {
@@ -166,6 +187,86 @@ impl SnapshotStore {
         };
         self.append(path, &snapshot)?;
         Ok(Some(snapshot))
+    }
+
+    /// Records the bytes a save is about to replace with `next`, unless the
+    /// newest record stands in for them: another save of the last
+    /// [`SESSION_MS`]. It does while the text written since and deleted again,
+    /// which is in no version, comes to less than [`SHORT_REMOVAL`] over all
+    /// the saves since. So one hour of writing leaves some thirty versions,
+    /// and at most one more for every [`SHORT_REMOVAL`] bytes deleted.
+    pub fn record_save(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        next: &[u8],
+        kind: &str,
+        at: i64,
+        time: &str,
+    ) -> io::Result<Option<Snapshot>> {
+        validate_path(path)?;
+        // A file with a NUL is no text, and nobody types in it.
+        if matches!(kind, "edit" | "sync")
+            && !bytes.contains(&0)
+            && let Some(last) = self.list(path)?.first()
+            && matches!(last.kind.as_str(), "edit" | "sync")
+            && !last.deleted
+            && (0..SESSION_MS).contains(&(at - last.at))
+            && let Ok(kept) = self.bytes(last)
+        {
+            let lost = pkm_core::versions::lost_between(&kept, bytes, next);
+            if self.lose(path, &last.id, bytes, lost) {
+                return Ok(None);
+            }
+        }
+        self.record(path, bytes, kind, at, time, false)
+    }
+
+    /// Adds `lost` to what the saves since the version `id` deleted for good,
+    /// and says whether the sum is still short. It is on disk because the
+    /// next save may come from another process, or after a restart. Where it
+    /// cannot be read or stored, the answer is no: better a version too many.
+    fn lose(&self, path: &str, id: &str, bytes: &[u8], lost: usize) -> bool {
+        let file = self.lost_file(&self.index_path(path));
+        let mut sum = Lost {
+            id: id.to_owned(),
+            bytes: hash_hex(bytes),
+            before: 0,
+            now: lost,
+        };
+        match fs::read(&file) {
+            Ok(text) => match serde_json::from_slice::<Lost>(&text) {
+                // The same save again, or one that did not go through.
+                Ok(old) if old.id == id && old.bytes == sum.bytes => sum.before = old.before,
+                Ok(old) if old.id == id => sum.before = old.before + old.now,
+                Ok(_) => {}
+                Err(_) => {
+                    let _ = fs::remove_file(&file);
+                    return false;
+                }
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+        if sum.before + sum.now >= SHORT_REMOVAL {
+            return false;
+        }
+        if lost == 0 {
+            return true;
+        }
+        let store = || -> io::Result<()> {
+            fs::create_dir_all(self.root.join("lost"))?;
+            let fresh = file.with_extension(format!("tmp-{}", std::process::id()));
+            fs::write(&fresh, serde_json::to_vec(&sum)?)?;
+            fs::rename(&fresh, &file)
+        };
+        store().is_ok()
+    }
+
+    /// The [`Lost`] of the file with this index.
+    fn lost_file(&self, index: &Path) -> PathBuf {
+        let name = index.file_name().unwrap_or_default();
+        self.root.join("lost").join(name)
     }
 
     fn write_blob(&self, hash: &str, bytes: &[u8]) -> io::Result<()> {
@@ -444,6 +545,9 @@ impl SnapshotStore {
         }
         for index in all_indexes {
             let rows = by_index.remove(&index).unwrap_or_default();
+            if rows.is_empty() {
+                let _ = fs::remove_file(self.lost_file(&index));
+            }
             rewrite_index(&index, &rows)?;
         }
 
@@ -600,6 +704,23 @@ impl Vault {
 
     fn snapshot_store(&self) -> Option<&Arc<SnapshotStore>> {
         self.snapshots.as_ref()
+    }
+
+    /// Records the bytes a save replaces with `next`, as
+    /// [`SnapshotStore::record_save`] says. Like
+    /// [`Self::snapshot_before_write`], never a write gate.
+    pub(crate) fn snapshot_before_save(&self, path: &str, bytes: &[u8], next: &[u8], kind: &str) {
+        if let Some(store) = self.snapshot_store() {
+            let now = jiff::Timestamp::now();
+            let _ = store.record_save(
+                path,
+                bytes,
+                next,
+                kind,
+                now.as_millisecond(),
+                &now.to_string(),
+            );
+        }
     }
 
     /// Records exact bytes before a core write, or a tombstone for a

@@ -154,11 +154,12 @@ fn three_core_edits_restore_the_first_version_byte_for_byte() {
     for next in [V2, b"third bytes\n" as &[u8], b"fourth bytes\n" as &[u8]] {
         let current = vault.read_note("Plan.md").unwrap();
         vault
-            .edit_note(
+            .edit_note_with_reason(
                 "Plan.md",
                 current.revision(),
                 0..current.source().len(),
                 std::str::from_utf8(next).unwrap(),
+                Some("a write of its own, not a second of typing"),
             )
             .unwrap();
     }
@@ -287,4 +288,205 @@ fn versions_of_one_millisecond_keep_their_order_and_pruning_keeps_the_last() {
     let left = store.list("a.md").unwrap();
     assert_eq!(left.len(), 1);
     assert!(left[0].deleted, "the last copy of a deleted file stays");
+}
+
+/// Every save of an hour of writing in a 50 KB note, one a second. A save that
+/// only goes on writing is no version of its own; text that goes away is.
+#[test]
+fn an_hour_of_writing_leaves_few_versions_and_no_deleted_text_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SnapshotStore::open(dir.path().join("state")).unwrap();
+    let filler = "Some words that nobody touches.\n\n".repeat(1500);
+    let mut text = format!("{filler}Here: ");
+    let mut second = 0;
+    let mut removed = 0;
+    let mut save = |text: &mut String, next: String| {
+        second += 1;
+        let same = text.bytes().zip(next.bytes()).take_while(|(a, b)| a == b);
+        removed += text.len() - same.count();
+        let at = second * 1000;
+        store
+            .record_save("Long.md", text.as_bytes(), next.as_bytes(), "edit", at, "t")
+            .unwrap();
+        *text = next;
+    };
+    let mut deleted = Vec::new();
+    for word in 0..3600 / 5 {
+        // Four seconds of writing, with a slip corrected.
+        let before = text.clone();
+        save(&mut text, format!("{before}word{word:04} teh"));
+        save(&mut text, format!("{before}word{word:04} the "));
+        save(&mut text, format!("{before}word{word:04} the cat "));
+        if word % 144 == 100 {
+            // A paragraph written since the last version, deleted at once.
+            let paragraph = format!("A paragraph about {word}, thought better of.");
+            save(&mut text, format!("{before}{paragraph}"));
+            save(&mut text, format!("{before}word{word:04} the cat sat. "));
+            deleted.push(paragraph);
+        } else {
+            save(&mut text, format!("{before}word{word:04} the cat sat"));
+            save(&mut text, format!("{before}word{word:04} the cat sat. "));
+        }
+    }
+    let rows = store.list("Long.md").unwrap();
+    println!("{} versions of {second} saves", rows.len());
+    assert!(
+        rows.len() <= 31 + removed / 16,
+        "{} versions, {removed} bytes deleted",
+        rows.len()
+    );
+    assert!(rows.len() >= 30, "at least one for every two minutes");
+    let kept: Vec<String> = rows
+        .iter()
+        .map(|row| String::from_utf8(store.bytes(row).unwrap()).unwrap())
+        .collect();
+    for paragraph in deleted {
+        assert!(
+            kept.iter().any(|text| text.contains(&paragraph)),
+            "{paragraph} is in no version"
+        );
+    }
+    // A picture is no writing: each one that is replaced is kept.
+    for n in 0..3u8 {
+        let row = store.record_save("a.png", &[0, n], &[0, n + 1], "edit", 5 + i64::from(n), "t");
+        assert!(row.unwrap().is_some());
+    }
+    // A delete and a change made outside are always versions.
+    for (kind, deleted) in [("external", false), ("delete", true)] {
+        let bytes = format!("{text}{kind}");
+        let row = store.record(
+            "Long.md",
+            bytes.as_bytes(),
+            kind,
+            second * 1000 + 1,
+            "t",
+            deleted,
+        );
+        assert!(row.unwrap().is_some());
+    }
+}
+
+#[test]
+fn a_vault_keeps_what_a_save_deletes_but_not_every_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("Note.md"), "Start.\n").unwrap();
+    let mut vault = Vault::open(&root).unwrap();
+    vault
+        .set_snapshot_root(dir.path().join("private/snapshots"))
+        .unwrap();
+    let edit = |next: &str, typing: bool| {
+        let now = vault.read_note("Note.md").unwrap();
+        let whole = [pkm_core::transaction::Patch {
+            start_byte: 0,
+            end_byte: now.source().len(),
+            replacement: next.to_owned(),
+        }];
+        if typing {
+            vault.save_typing("Note.md", now.revision(), &whole)
+        } else {
+            vault.edit_note_patches("Note.md", now.revision(), &whole, None)
+        }
+        .unwrap();
+    };
+    for words in 1..=20 {
+        edit(
+            &format!("Start.{}\n", " A few more words.".repeat(words)),
+            true,
+        );
+    }
+    let texts = || -> Vec<String> {
+        vault
+            .note_snapshots("Note.md")
+            .iter()
+            .map(|row| String::from_utf8(vault.read_note_snapshot(row).unwrap()).unwrap())
+            .collect()
+    };
+    assert_eq!(texts(), ["Start.\n"], "twenty saves within a moment");
+    let long = fs::read_to_string(root.join("Note.md")).unwrap();
+    edit("Start.\n", true);
+    assert_eq!(texts(), [long.as_str(), "Start.\n"], "deleted text is kept");
+    edit("Start. And on.\n", true);
+    // A restore or an agent's change is not the user's typing, also when
+    // nobody gave a reason for it: what it found is a version.
+    edit("Start. And on. Agent.\n", false);
+    assert_eq!(texts()[0], "Start. And on.\n");
+}
+
+/// Saves `texts` one after the other, a second apart and each through a store
+/// of its own (another process, or a restart), and says what is kept.
+fn kept_of(texts: &[String]) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || SnapshotStore::open(dir.path().join("state")).unwrap();
+    for (second, pair) in texts.windows(2).enumerate() {
+        let (now, next) = (pair[0].as_bytes(), pair[1].as_bytes());
+        // Hooked twice, as a write from another device is: it counts once.
+        for _ in 0..2 {
+            open()
+                .record_save("Note.md", now, next, "edit", second as i64 * 1000, "t")
+                .unwrap();
+        }
+    }
+    let store = open();
+    let rows = store.list("Note.md").unwrap();
+    let text = |row| String::from_utf8(store.bytes(row).unwrap()).unwrap();
+    rows.iter().map(text).collect()
+}
+
+#[test]
+fn several_short_deletions_in_one_save_are_a_version() {
+    let note = |a: &str, b: &str, c: &str| format!("One{a}.\nTwo.\nSix{b}.\nTen.\nEnd{c}.\n");
+    let full = note(" red pump", " big valve", " old seal");
+    let kept = kept_of(&[
+        note("", "", ""),
+        full.clone(),
+        format!("{full}More.\n"),
+        format!("{}More.\n", note("", "", "")),
+    ]);
+    assert!(kept.iter().any(|text| text.contains(&full)), "{kept:?}");
+}
+
+#[test]
+fn text_deleted_slowly_is_in_a_version_but_for_a_few_letters() {
+    let sentence = "The valve in the cellar must be closed before the frost comes.";
+    for step in [1, 3, 7, 15] {
+        let mut texts = vec!["Start. ".to_owned(), format!("Start. {sentence}")];
+        let mut left = sentence.len();
+        while left > 0 {
+            left = left.saturating_sub(step);
+            texts.push(format!("Start. {}", &sentence[..left]));
+        }
+        let kept = kept_of(&texts);
+        let most = kept.iter().map(String::len).max().unwrap() - "Start. ".len();
+        assert!(
+            sentence.len() - most < 16,
+            "{step} a save: {most} of {} bytes are kept",
+            sentence.len()
+        );
+        assert!(kept.len() <= 3, "{step} a save: {} versions", kept.len());
+    }
+}
+
+/// What was counted cannot be read: the next save is a version.
+#[test]
+fn a_damaged_count_costs_a_version_and_no_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SnapshotStore::open(dir.path().join("state")).unwrap();
+    let mut second = 0;
+    let mut save = |now: &str, next: &str| {
+        second += 1000;
+        let (now, next) = (now.as_bytes(), next.as_bytes());
+        store
+            .record_save("Note.md", now, next, "edit", second, "t")
+            .unwrap()
+            .is_some()
+    };
+    assert!(save("Start.\n", "Start. On.\n"));
+    assert!(!save("Start. On.\n", "Start. O.\n"));
+    let lost = dir.path().join("state/lost");
+    let file = fs::read_dir(&lost).unwrap().next().unwrap().unwrap().path();
+    fs::write(&file, b"{\"id\":").unwrap();
+    assert!(save("Start. O.\n", "Start. One.\n"));
+    assert!(!save("Start. One.\n", "Start. One. Two.\n"));
 }

@@ -46,7 +46,11 @@ export function useObjectTypes(host: NoteHost, refresh: number): ObjectTypesStat
           } catch { /* template missing: the settings list says so */ }
         }));
       }
-      if (alive.current) setData({ types: set.types, file, error: "", loaded: true });
+      // The same types stay the same object: every link in the open note looks here for its icon.
+      if (alive.current) setData((before) => {
+        const types = JSON.stringify(before.types) === JSON.stringify(set.types) ? before.types : set.types;
+        return { types, file, error: "", loaded: true };
+      });
     } catch (error) {
       if (alive.current) setData({ types: [], file: null, error: objectErrorMessage(error), loaded: true });
     }

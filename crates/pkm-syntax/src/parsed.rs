@@ -85,17 +85,25 @@ pub fn revision(source: &str) -> u64 {
 
 /// A bounded cache of parsed notes keyed by revision. Clearing when full is
 /// enough for an index build; a note revisited later in the same build is
-/// parsed again rather than keeping unbounded trees in memory.
+/// parsed again rather than keeping unbounded trees in memory. It is full at
+/// `capacity` notes or [`MAX_SOURCE_BYTES`], whichever comes first: while
+/// someone types in a long note, every save is a new revision of all of it.
 pub struct SyntaxCache {
     entries: HashMap<u64, Arc<Parsed>>,
     capacity: usize,
+    source_bytes: usize,
 }
+
+/// The text the cached notes may have together. A tree takes about fifteen
+/// times the memory of its text, so this is some 30 MB for each thread.
+const MAX_SOURCE_BYTES: usize = 2 << 20;
 
 impl SyntaxCache {
     pub fn new(capacity: usize) -> Self {
         Self {
             entries: HashMap::new(),
             capacity: capacity.max(1),
+            source_bytes: 0,
         }
     }
 
@@ -105,9 +113,13 @@ impl SyntaxCache {
             return Arc::clone(parsed);
         }
         let parsed = Arc::new(Parsed::new(source));
-        if self.entries.len() >= self.capacity {
+        if self.entries.len() >= self.capacity
+            || self.source_bytes + source.len() > MAX_SOURCE_BYTES
+        {
             self.entries.clear();
+            self.source_bytes = 0;
         }
+        self.source_bytes += source.len();
         self.entries.insert(revision, Arc::clone(&parsed));
         parsed
     }
@@ -150,6 +162,19 @@ mod tests {
         cache.get(2, "b\n");
         cache.get(3, "c\n");
         assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn many_revisions_of_a_long_note_do_not_pile_up() {
+        let mut cache = SyntaxCache::default();
+        let note = "Some words.\n\n".repeat(4000);
+        for saved in 0..200 {
+            let text = format!("{note}{saved}\n");
+            cache.get(revision(&text), &text);
+        }
+        let held: usize = cache.entries.values().map(|note| note.source.len()).sum();
+        assert!(held <= MAX_SOURCE_BYTES, "{held} bytes of text");
+        assert_eq!(held, cache.source_bytes);
     }
 
     #[test]

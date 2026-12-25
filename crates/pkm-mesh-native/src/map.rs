@@ -53,6 +53,9 @@ pub struct DeviceMap {
     pub devices: Vec<MapDevice>,
     pub last_round_at: Option<u64>,
     pub next_round_at: Option<u64>,
+    /// Files the mesh has written here since it started: moves exactly when
+    /// what the app shows may be out of date.
+    pub writes: u64,
 }
 
 /// The shortest window that counts as active, for short intervals.
@@ -162,5 +165,6 @@ pub fn device_map(status: &MeshStatus, now: u64, interval: u64) -> DeviceMap {
         devices,
         last_round_at: status.last_round.as_ref().map(|round| round.at),
         next_round_at: status.next_round_at,
+        writes: status.writes,
     }
 }

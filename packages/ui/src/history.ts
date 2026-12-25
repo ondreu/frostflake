@@ -3,10 +3,11 @@
 // parsed here: an undo step is the byte patches of one saved edit plus their
 // inverse, both computed from the note bytes the editor already holds.
 //
-// The rule for an outside change: undo and redo REFUSE when the bytes they
-// would replace no longer hold what the step wrote (or removed). An outside
-// change after every patch leaves the positions valid and is kept; anything
-// else is refused with a message, never silently overwritten.
+// The rule for an outside change: a step follows its own bytes through it and
+// takes back only what it wrote. Undo and redo REFUSE when the change touched
+// those bytes: refused with a message, never silently overwritten.
+
+import { hunksOf, type Hunk } from "./text-hunks.ts";
 
 /** One byte patch, as `editNote` applies it: replace `startByte..endByte` with `replacement`. */
 export type BytePatch = { startByte: number; endByte: number; replacement: string };
@@ -133,18 +134,31 @@ function insertPoint(forward: BytePatch[]): number {
   return patch.startByte === patch.endByte ? patch.startByte : -1;
 }
 
-/**
- * Whether applying `patches` to `current` still replaces the bytes those
- * patches were planned against. `expected` is the text each patch replaces in
- * its own source. When every patch still matches, an outside change can only
- * sit after them (or between untouched bytes), so the positions hold.
- */
-function matchesCurrent(current: string, patches: BytePatch[], expected: string[]): boolean {
-  const bytes = encoder.encode(current);
-  return patches.every((patch, i) => {
-    if (patch.endByte > bytes.length) return false;
-    return decodeRange(bytes, patch.startByte, patch.endByte) === expected[i];
-  });
+/** `patches`, planned on the older version, on the newer one; null when a change between them touches what they replace. */
+function carried(patches: BytePatch[], hunks: Hunk[]): BytePatch[] | null {
+  const out: BytePatch[] = [];
+  for (const patch of patches) {
+    const { startByte: start, endByte: end } = patch;
+    if (hunks.some((hunk) => start < hunk.end && end > hunk.start)) return null;
+    const before = hunks.filter((hunk) => hunk.end <= start).pop();
+    const by = before ? before.newEnd - before.end : 0;
+    out.push({ ...patch, startByte: start + by, endByte: end + by });
+  }
+  return out;
+}
+
+/** The step as it stands in `current`, a later version of the text it left (or, to redo it, of the text it was made in). */
+function follows(entry: HistoryEntry, current: string, redo: boolean): HistoryEntry | null {
+  const known = redo ? entry.beforeSource : entry.afterSource;
+  if (known === current) return entry;
+  const now = encoder.encode(current);
+  const moved = carried(redo ? entry.forward : entry.inverse, hunksOf(encoder.encode(known), now));
+  if (!moved) return null;
+  const back = invertPatches(now, moved);
+  const other = applyPatches(current, moved);
+  const [forward, inverse] = redo ? [moved, back] : [back, moved];
+  return { ...entry, beforeSource: redo ? current : other, afterSource: redo ? other : current, forward, inverse,
+    insertAt: entry.insertAt < 0 ? -1 : insertPoint(forward) };
 }
 
 /** The undo/redo stacks of one open note. */
@@ -194,9 +208,11 @@ export class UndoStack {
       insertAt: groupable ? insertPoint(forward) : -1,
       at,
     };
+    // The last step on the text this one was typed in: a change made elsewhere in between belongs to neither.
+    if (groupable && at - (this.undoStack[this.undoStack.length - 1]?.at ?? 0) <= GROUP_MS) this.checkUndo(beforeSource);
     const last = this.undoStack[this.undoStack.length - 1];
     if (
-      groupable && last?.groupable && last.insertAt >= 0 && entry.insertAt >= 0
+      groupable && last?.groupable && last.afterSource === beforeSource && last.insertAt >= 0 && entry.insertAt >= 0
       && Math.abs(entry.insertAt - last.insertAt) <= insertedLength(last) + 1
       && at - last.at <= GROUP_MS
     ) {
@@ -240,20 +256,21 @@ export class UndoStack {
     this.redoStack.push(entry);
   }
 
-  /** Whether the top undo step still applies to `current` (its inverse bytes are intact). */
+  /** Whether the top undo step still applies to `current`; it is moved there when a change made elsewhere moved its text. */
   checkUndo(current: string): { ok: boolean } {
-    const entry = this.peekUndo();
-    if (!entry) return { ok: false };
-    const expected = entry.forward.map((patch) => patch.replacement);
-    return { ok: matchesCurrent(current, entry.inverse, expected) };
+    return { ok: this.carry(this.undoStack, current, false) };
   }
 
-  /** Whether the top redo step still applies to `current` (its forward bytes are intact). */
+  /** The same for the top redo step. */
   checkRedo(current: string): { ok: boolean } {
-    const entry = this.peekRedo();
-    if (!entry) return { ok: false };
-    const expected = entry.inverse.map((patch) => patch.replacement);
-    return { ok: matchesCurrent(current, entry.forward, expected) };
+    return { ok: this.carry(this.redoStack, current, true) };
+  }
+
+  private carry(stack: HistoryEntry[], current: string, redo: boolean): boolean {
+    const entry = stack[stack.length - 1];
+    const now = entry && follows(entry, current, redo);
+    if (now) stack[stack.length - 1] = now;
+    return !!now;
   }
 }
 

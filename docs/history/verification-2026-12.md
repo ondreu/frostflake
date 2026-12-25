@@ -2862,6 +2862,106 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
   `an_older_file_that_was_left_behind_goes_at_the_next_start` fails without it.
 - **Not verified.** 1,000,000 notes in the real app, Android, a cold disk.
 
+## Live typing over direct sync (December 25, 2026, `claude/focused-thompson-1rnlyl`)
+
+- **Reported.** Text typed in a note open on two devices arrived about 20 s
+  later, and conflicts appeared all the time, also with one writer.
+- **Reproduced** with `scripts/desktop_live_typing.mjs`: two real desktop apps,
+  each with its mesh service, one note open in both. On `c13050e`: 24.8, 28.2 and
+  28.0 s from the last key to the other screen, conflict banners when one person
+  changed devices, a selection that was lost. The network was not the cause:
+  the file was on the other disk 16–33 ms after the save.
+- **After.** Two runs: 323, 420, 159 ms and 331, 432, 141 ms; half of a sentence
+  typed without a pause shows about 3 s before its last key. Over a relay on
+  one machine a save reached the other service in 728 ms at the slowest.
+- **Text that must not be lost.** Offline edits on both sides, a restart in the
+  middle of writing, typing while a change arrives in the same paragraph (start,
+  end and the very same place), a composed word, a conflict left unanswered
+  while writing goes on. The live browser cases fail on the editor from before,
+  the merge tests on the merge from before.
+- **Found and fixed on the way.** Typing on after a conflict banner removed the
+  held text. "Keep mine" wrote the whole old note over later writing. Undo could
+  put text back in the wrong place after a change from elsewhere. Each save
+  drew every link of the open note again (2,500 in the long-note check).
+  Source view started two saves at once when one took longer than 0.8 s, which
+  was a conflict with itself, and merged whole lines only.
+- **Ran.** Rust tests and clippy of the core, mesh and sync crates, `pkm-mcp`,
+  all frontend unit tests, 35 browser checks for the editor, drafts, sync,
+  tasks, objects, Hearth and phone; the rest runs in CI.
+- **Not verified.** An Android phone; two devices behind different routers.
+- **Known.** Three devices that all add lines at the very end of one note at once
+  still conflicted in 12 of 400 random runs; nothing was lost.
+
+### After the data-safety review (December 25, 2026, same branch)
+
+- **An hour of typing.** `live_hour.rs`: two devices write in one 50 KB note every
+  second for 3,600 seconds, and every save crosses the other's. 7,301 versions;
+  log at most 33.5 MB and note text in memory at most 32.3 MB (both cleaned up at
+  32 MiB); after a clean-up 61 copies of the note, 3.1 MB; 48 versions in the
+  history; 312 bytes per version stay for good. Before, every merge kept its text.
+- **Local history.** 3,600 saves leave 36 versions, and each of five longer
+  paragraphs that were written and deleted again is in one (`snapshots.rs`, the
+  same in `snapshots.test.ts`).
+- **The parse cache** held 3.8 GB after that hour: it counted notes, not bytes.
+- **CI, `desktop-window`, one byte too many.** A real bug: when the draft store was
+  slower than the typing, reopening the note merged an old draft back in and
+  a deleted letter returned. Three new cases in `web_drafts.mjs` fail on the build
+  from before.
+- **CI, `desktop-rest2`, never "Saved.".** The text was saved. The check blanked the
+  status line itself and waited for it to change from "Saved." to "Saved.". It now
+  waits for the file.
+- **CI, `web-spike`, no banner.** By design: both sides only add at one place. The
+  check now looks for both additions, and for the banner when one word changed
+  two ways.
+- **Found by the new tests.** With three versions in conflict, "Keep theirs"
+  dropped the unrelated line of the third device. In a note without a final line
+  break an added line could land in the wrong place.
+- **Writing at one place at once.** The sorted order from the review put the other's
+  words behind the caret, and on a slow machine the editor then dropped letters
+  into the banner after eight merges in a row; two real apps also met needless
+  conflicts between neighbouring words. A slow-save case in
+  `web_live_typing_cases.mjs` and `words_written_at_one_place_at_once_are_all_kept`
+  (`simulation.rs`) fail without the fix. The simulation run for about 12,000
+  random sessions left nine conflicts, each in one word that both had changed,
+  and lost no letter.
+- **CI, `web-rest1`.** Thinning the server's list hid the side of a settled
+  conflict that was not chosen. Both sides are now always listed on the device
+  that settled it (`both_sides_of_a_settled_conflict_stay_listed`).
+- **A property form** half filled in closed when frontmatter arrived from outside
+  (`web_spike.mjs`).
+
+### After the second data-safety review (December 25, 2026, same branch)
+
+Each test named here fails without its fix.
+
+- **Words lost in a merge.** Two devices that settle one conflict differently keep
+  both answers: `one_conflict_settled_in_two_ways_keeps_both_answers`,
+  `a_disagreement_that_goes_on_is_asked_about_every_time` (`simulation.rs`).
+  `live_hour.rs` then met a needless conflict, at the second when both began their
+  sentence anew: a merge that conflicts is now tried from a greater depth first.
+- **A version nobody has** no longer makes the note wait for ever:
+  `a_version_no_device_has_any_more_is_a_conflict_and_no_endless_wait` (`disk.rs`).
+- **Answering a conflict** kept only one of several earlier versions that fitted:
+  `keeping_the_other_side_keeps_what_the_choice_was_not_about`, 4,000 random rounds.
+- **Text deleted in small pieces.** What saves delete and no version holds is
+  summed over a save's pieces and over the saves since the last version, also
+  through a restart. From 16 bytes it is a version (`snapshots.rs`,
+  `snapshots.test.ts`). The price: an hour with a slip corrected every five
+  seconds leaves 96 versions instead of 36.
+- **Restores and agents' edits** always leave a version, on the web and on the
+  desktop, where the history panel and the in-app assistant had the same gap.
+  Only the editors' own saves are marked as typing.
+- **Merge bases of server sync** go once nothing needs them:
+  `typing_leaves_no_trail_of_merge_bases`,
+  `the_sides_of_a_conflict_stay_while_other_notes_are_written` (`engine.rs`) and
+  `bases.rs` on a real disk. A server restored from an old backup was recognised by
+  those texts; 16 bytes of each stay for that
+  (`an_old_backup_is_told_from_news_without_its_text`,
+  `the_text_of_an_old_backup_is_a_merge_base_again`).
+- **Found on the way.** A second conflict in a note replaced an unanswered one
+  without remembering its sides
+  (`a_conflict_that_takes_the_place_of_another_keeps_its_text`).
+
 ### Formulas and files of CSV tables (December 25, 2026, branch `claude/charming-shannon-bey7nz`)
 
 - **What was asked.** Formulas close to Excel; XLSX and CSV in and out with values,

@@ -122,6 +122,21 @@ async function typeAtEndOf(page, unitText, typed) {
   await page.keyboard.type(typed);
 }
 
+/** Types over one word of a block, so two writers can change the same word. */
+async function typeOverWord(page, unitText, word, typed) {
+  const unit = page.locator(".preview .unit", { hasText: unitText }).first();
+  await unit.click();
+  await unit.evaluate((element, word) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.data.indexOf(word);
+      if (at >= 0) { window.getSelection().setBaseAndExtent(node, at, node, at + word.length); return; }
+    }
+    throw new Error(`${word} is not in the block`);
+  }, word);
+  await page.keyboard.type(typed);
+}
+
 /** Makes the async draft put a promise that cannot settle before the unload. */
 async function stallAsyncDraft(page) {
   await page.evaluate(() => {
@@ -188,16 +203,16 @@ async function externalEditSurvives(context, url, page) {
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, conflict);
   await stallAsyncDraft(page);
-  await typeAtEndOf(page, "Shared words here.", " MINE");
-  await putExternal(page, conflict, encode("Shared words here. THEIRS\n"));
+  await typeOverWord(page, "Shared words here.", "here", "MINE");
+  await putExternal(page, conflict, encode("Shared words THEIRS.\n"));
   page = await closeAndReopen(context, url, page);
   await openNote(page, conflict);
   await page.getByRole("button", { name: "Keep mine" }).waitFor({ timeout: 15_000 });
   const banner = await page.locator(".banner.draft-conflict").first().textContent();
   assert.ok(banner?.includes("MINE") && banner?.includes("THEIRS"), "conflict banner still shows both versions");
   await page.getByRole("button", { name: "Keep mine" }).click();
-  await waitForBytes(page, conflict, encode("Shared words here. MINE\n"), "Keep mine unchanged");
-  report.checks.push({ case: "external-edit-conflict-path", stored: "Shared words here. MINE\n" });
+  await waitForBytes(page, conflict, encode("Shared words MINE.\n"), "Keep mine unchanged");
+  report.checks.push({ case: "external-edit-conflict-path", stored: "Shared words MINE.\n" });
   return page;
 }
 

@@ -75,6 +75,8 @@ try {
   assert.ok(await page.locator(".ProseMirror p").first().innerText().then((text) => text.includes(LETTERS)), "the letters are in the note");
   await page.waitForFunction(async (letters) => new TextDecoder().decode((await window.pkmSpike.store.read("Long.md")).bytes).includes(`]].${letters}`), LETTERS);
   const saved = await drawn();
+  // What a save sets off (the lists, the tasks) falls between the next letters.
+  for (let i = 0; i < 12; i += 1) { await page.waitForTimeout(250); saved.links = Math.max(saved.links, (await drawn()).links); }
   const links = Math.max(saved.links, ...letters.map((each) => each.links));
   // A save in between gives every later block its new place, so the quietest letter counts.
   const grips = Math.min(...letters.map((each) => each.grips));

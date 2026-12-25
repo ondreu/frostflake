@@ -66,6 +66,7 @@ import { keyboardHeight, onKeyboard } from "./phone-insets";
 import { softEnter } from "./soft-enter";
 import { useDailySettings } from "./ai-daily";
 import { UndoStack, applyPatches } from "./history";
+import { hunksOf, keptMine, movedBy, type Hunk } from "./text-hunks";
 import { planExpandedTable } from "./grid-growth";
 import { textMenus } from "./menu-targets";
 import { contentNodes, inlineShortcut, markSpec, plainText, setMark, textAndMarks, toMark, toggleMark, wears } from "./inline-edit";
@@ -165,6 +166,13 @@ type Env = {
 };
 
 const SAVE_AFTER_MS = 1000;
+/** How soon a save that was due during an IME composition is tried again. */
+const COMPOSED_AFTER_MS = 100;
+/** How often a write that met yet another change made elsewhere starts over. */
+const MOST_ATTEMPTS = 8;
+/** On a slow device keys fall into every merge: after the first few they are waited for, this often, this long. */
+const MOST_MERGES = 100;
+const BETWEEN_MERGES_MS = 100;
 const TEXT_KINDS = new Set(["heading", "paragraph", "list_paragraph", "list_item", "quote"]);
 const BLOCK_KINDS = new Set([
   "fence", "indented_code", "html", "reference", "rule", "footnote_definition", "math_block",
@@ -181,6 +189,7 @@ const CONFLICT_TASK = "The note changed elsewhere. The latest version is shown; 
 const CONFLICT_CELL = "The note changed elsewhere. The latest version is shown; change the cell again if it still applies.";
 const CONFLICT_STRUCTURE = "The note changed elsewhere. The latest version is shown; try the table change again if it still applies.";
 const CONFLICT_SAVE = "This part of the note changed elsewhere, so your edit was not saved. The latest version is shown; your text is below.";
+const ASK_AGAIN = "The same words changed again. Look at both versions once more.";
 const MERGED_ELSEWHERE = "Merged with changes made elsewhere.";
 const highlightKey = new PluginKey<DecorationSet>("frostflakeHighlight");
 /** Words between hidden HTML tags, dressed as the tags say. */
@@ -239,18 +248,6 @@ function byteAt(map: CharMap, offset: number): number | undefined {
   const at = Math.min(offset, map.text.length);
   const byte = Number.isNaN(map.right[at]) ? map.left[at] : map.right[at];
   return Number.isNaN(byte) ? undefined : byte;
-}
-
-/** Where a byte of `before` is in `after`; inside what changed, the end of the change. */
-function movedByte(before: Uint8Array, after: Uint8Array, byte: number | undefined): number | undefined {
-  if (byte === undefined) return undefined;
-  const limit = Math.min(before.length, after.length);
-  let head = 0;
-  while (head < limit && before[head] === after[head]) head += 1;
-  if (byte <= head) return byte;
-  let tail = 0;
-  while (tail < limit - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
-  return byte >= before.length - tail ? byte + after.length - before.length : after.length - tail;
 }
 
 /** Whether some of a block's text comes from the bytes of `unit`. */
@@ -588,6 +585,8 @@ const ViewContext = createContext<ViewState | null>(null);
  */
 type InlineState = { parts: PartsContext; canWrite: boolean; view: () => ViewState };
 const InlineContext = createContext<InlineState | null>(null);
+/** Changes when files changed. Only an embedded note reads it: a link has nothing to read again, and every save changes files. */
+const InlineRefreshContext = createContext<number | undefined>(undefined);
 
 /** A block that is not text or code: a table, a diagram, raw HTML, and the rest. Read-only. */
 function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
@@ -654,6 +653,13 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   );
 }
 
+/** An embedded note, whose task lists are read again when files changed. */
+function EmbeddedInline({ inline, ctx }: { inline: Inline; ctx: PartsContext }) {
+  const taskRefresh = useContext(InlineRefreshContext);
+  const fresh = useMemo(() => ({ ...ctx, taskRefresh }), [ctx, taskRefresh]);
+  return <InlineAtomView node={inline} ctx={fresh} />;
+}
+
 /** Read-only inline atom: a wikilink, embed, image, tag, field, or break, or text that could not be aligned. */
 function InlineAtomNode({ node, getPos }: ReactNodeViewProps) {
   const state = useContext(InlineContext);
@@ -670,7 +676,7 @@ function InlineAtomNode({ node, getPos }: ReactNodeViewProps) {
   }, [embed, canWrite, getPos, inline]);
   const sole = useCallback((draw: (alone: boolean) => ReactNode) => <SoleLink getPos={getPos} draw={draw} />, [getPos]);
   const content: ReactNode = inline.t === "text" ? inline.text : inline.t === "code" ? <code>{inline.text}</code>
-    : state ? <InlineAtomView node={inline} ctx={state.parts} /> : null;
+    : !state ? null : inline.t === "embed" ? <EmbeddedInline inline={inline} ctx={state.parts} /> : <InlineAtomView node={inline} ctx={state.parts} />;
   return <NodeViewWrapper as="span"><SoleLinkContext.Provider value={sole}>
     <EmbedActionsContext.Provider value={actions}>{content}</EmbedActionsContext.Provider></SoleLinkContext.Provider></NodeViewWrapper>;
 }
@@ -797,6 +803,8 @@ class NoteController {
   readonly history = new UndoStack();
   /** True while an IME composition is open; no save runs until it ends. */
   composing = false;
+  /** A newer note that changed the very block an IME composition is open in: followed once it ends. */
+  private behind: Snapshot | null = null;
   /**
    * The persistent draft of the open note (WEX-01/WEX-02), what the last
    * draft write held and what openDraft found when the note opened. While
@@ -820,6 +828,10 @@ class NoteController {
   private decided: string | null = null;
   /** The draft in the banner that also waits under `unansweredDraftKey`. */
   private unanswered: NoteDraft | null = null;
+  /** Whether that text is kept outside this page, however it ends. */
+  private unansweredStored = false;
+  /** The other version as the conflict banner shows it; the note may have changed since. */
+  private asked: string | null = null;
 
   constructor(env: Env) {
     this.env = env;
@@ -837,6 +849,7 @@ class NoteController {
           compositionend: () => {
             this.composing = false;
             this.scheduleSave();
+            if (this.behind) window.setTimeout(() => { if (this.behind && !this.editor.isDestroyed) void this.follow(this.behind); }, COMPOSED_AFTER_MS);
             return false;
           },
           click: (_view, event) => {
@@ -2173,6 +2186,12 @@ class NoteController {
     const shown = units.filter(isShown);
     const was = old ? old.units.filter(isShown) : [];
     const matched = matchUnits(was, shown);
+    let hunks: Hunk[] | undefined;
+    const moved = (index: number, offset: number): number | undefined => {
+      const map = this.entries[index]?.map;
+      const byte = old && map ? byteAt(map, offset) : undefined;
+      return byte === undefined ? undefined : movedBy(hunks ??= hunksOf(old!.bytes, bytes), byte);
+    };
     const mine = new Set(this.entries.map((entry) => entry.unit));
     // Blocks deleted here and not yet in the note stay deleted.
     const gone = new Set(was.filter((unit) => !mine.has(unit)).map((unit) => matched.get(unit)));
@@ -2193,15 +2212,16 @@ class NoteController {
     const loose = new Map<Unit | null, Item[]>();
     /** The place to type at the end of the note stays there, whatever moves. */
     const end: Item[] = [];
-    let caret = restoreByte;
     const { selection } = this.editor.state;
     const caretIndex = selection.$from.depth === 1 ? selection.$from.index(0) : -1;
+    // Read before the maps below move: the ends of the selection as bytes of the newer note.
+    const [anchor, head] = [selection.$anchor, selection.$head].map((end) => restoreByte
+      ?? (end.depth === 1 ? moved(end.index(0), end.parentOffset) : undefined));
     let above: Unit | null = null;
     this.entries.forEach((entry, i) => {
       if (!captured) return;
       const { clean, text } = captured.blocks[i];
       const to = entry.unit ? matched.get(entry.unit) : undefined;
-      if (i === caretIndex && caret === undefined && entry.map && old) caret = movedByte(old.bytes, bytes, byteAt(entry.map, selection.$from.parentOffset));
       // Every old unit its text comes from, and how far each of them moved.
       const from = clean ? [] : entry.map ? was.filter((unit) => holds(entry.map!, unit)) : [];
       const moves = new Set(from.map((unit) => { const next = matched.get(unit); return next ? next.start - unit.start : NaN; }));
@@ -2248,7 +2268,7 @@ class NoteController {
     if (this.env.canWrite && (fresh || !items.length)) {
       items.push(this.emptyLine());
     }
-    this.show(items, caret, restoreByte !== undefined, fresh);
+    this.show(items, anchor, restoreByte !== undefined, fresh, head);
     if (fresh) this.readyCaret();
     this.settleTasks();
     return lost;
@@ -2265,7 +2285,7 @@ class NoteController {
   }
 
   /** Draws `items`, touching only the nodes that differ; the caret or the selected blocks stay where they are. */
-  private show(items: Item[], byte?: number, forced = false, fresh = false): void {
+  private show(items: Item[], byte?: number, forced = false, fresh = false, headByte = byte): void {
     const { state, view } = this.editor;
     const { selection } = state;
     const old = this.entries;
@@ -2306,7 +2326,8 @@ class NoteController {
     };
     if (tr.docChanged || forced || fresh) {
       const target = byte !== undefined ? positionAt(tr.doc, this.entries, byte, this.base!.bytes) : null;
-      const [anchor, head] = [place(selection.$anchor), place(selection.$head)];
+      const [anchor, head] = [place(selection.$anchor) ?? target,
+        place(selection.$head) ?? (headByte !== undefined ? positionAt(tr.doc, this.entries, headByte, this.base!.bytes) : null)];
       if (fresh) tr.setSelection(Selection.atEnd(tr.doc));
       else if (forced && target !== null) tr.setSelection(TextSelection.create(tr.doc, target));
       else if (selection instanceof BlockSelection) {
@@ -2504,18 +2525,26 @@ class NoteController {
     this.editor.commands.blur();
   }
 
-  /** Revisions this editor wrote, and when: the shell hands them back a moment later. */
-  private readonly own = new Map<string, number>();
-
-  /** Applies a newer note from outside: an edit that is open follows its block, or its text is kept below. */
+  /** Applies a newer note from outside: an edit that is open follows its block, is merged into it, or is kept in the conflict banner. */
   follow(snapshot: Snapshot): Promise<void> {
     return this.enqueue(async () => {
       const { base } = this;
-      const written = this.own.get(snapshot.revision);
-      if (base?.path === snapshot.path && (base.revision === snapshot.revision || (written && Date.now() - written < 5000))) return;
-      if (base && snapshot.path !== base.path) { this.history.clear(); this.own.clear(); }
-      const units = await this.unitsOf(snapshot);
-      const lost = this.rebase(snapshot, units);
+      this.behind = null;
+      if (base?.path === snapshot.path) {
+        if (base.revision === snapshot.revision) return;
+        // The shell hands notes over a moment later, one this editor wrote included: the file says what is newest.
+        const latest = await this.env.host.readNote(snapshot.path).catch(() => snapshot);
+        if (this.editor.isDestroyed) return;
+        if ((this.composing || this.editor.view.composing) && this.touchesCaret(await this.unitsOf(latest))) {
+          this.behind = latest;
+          return;
+        }
+        await this.takeIn(latest);
+        if (latest.revision !== snapshot.revision && this.base?.revision === latest.revision) this.env.onNote(latest);
+        return;
+      }
+      if (base) { this.history.clear(); this.unanswered = null; }
+      const lost = this.rebase(snapshot, await this.unitsOf(snapshot));
       if (lost.length > 0) {
         this.env.lost(lost.join("\n\n"));
         this.env.onStatus(CHANGED_ELSEWHERE);
@@ -2527,10 +2556,194 @@ class NoteController {
     });
   }
 
+  /** Whether `units`, a newer version of the note, changed the block the caret is in. */
+  private touchesCaret(units: Unit[]): boolean {
+    const unit = this.entries[this.editor.state.selection.$from.index(0)]?.unit;
+    return !!unit && !matchUnits(this.base!.units.filter(isShown), units.filter(isShown)).has(unit);
+  }
+
+  /** The entries edited here in a block that `units`, a newer version of the note, changed as well. */
+  private clashes(units: Unit[]): number[] {
+    const base = this.base!;
+    const matched = matchUnits(base.units.filter(isShown), units.filter(isShown));
+    return this.capture().blocks.flatMap((block, i) => {
+      const { unit, map } = this.entries[i];
+      return !block.clean && block.text.trim() && (unit && !matched.has(unit)
+        || map && base.units.some((each) => isShown(each) && holds(map, each) && !matched.has(each))) ? [i] : [];
+    });
+  }
+
+  /**
+   * Moves the document onto a newer version that changed other places of the
+   * blocks `edited` here: each open edit is made again at its place in the
+   * new text, and stays open. All in one go, so no key falls in between.
+   * False, with nothing done, when an edit is more than one stretch of its
+   * block or touches what the newer version changed. `merged`: the newer
+   * version is what was held here merged with another one, so letters typed since
+   * go on in that text, also where the other's words now follow at the caret.
+   */
+  private carry(latest: Snapshot, units: Unit[], edited: number[], merged = false): boolean {
+    const base = this.base!;
+    const { state } = this.editor;
+    const bytes = encoder.encode(latest.source);
+    const hunks = hunksOf(base.bytes, bytes);
+    const edits: { index: number; from: number; to: number; start: number; oldEnd: number; newEnd: number; map: CharMap; content: Fragment }[] = [];
+    for (const index of edited) {
+      const { unit, lead } = this.entries[index];
+      const node = state.doc.child(index);
+      const old = unit && lead === null ? this.build(unit, base.bytes, true) : null;
+      const map = old?.entry.map;
+      if (!old || !map || old.node.type !== node.type
+        || ["kind", "level", "checked", "mark", "ordered", "info"].some((key) => old.node.attrs[key] !== node.attrs[key])) return false;
+      const start = old.node.content.findDiffStart(node.content);
+      const end = old.node.content.findDiffEnd(node.content);
+      if (start === null || !end) return false;
+      const over = Math.max(0, start - Math.min(end.a, end.b));
+      const [oldEnd, newEnd] = [end.a + over, end.b + over];
+      const [first, last] = [byteAt(map, start), byteAt(map, oldEnd)];
+      if (first === undefined || last === undefined) return false;
+      const goesOn = (hunk: Hunk) => merged && first === last && first === hunk.start && hunk.start === hunk.end && /\s/.test(String.fromCharCode(bytes[hunk.newStart]));
+      if (hunks.some((hunk) => first <= hunk.end && last >= hunk.start && !goesOn(hunk))) return false;
+      const [from, to] = [movedBy(hunks, first), movedBy(hunks, last)];
+      const now = units.find((each) => isShown(each) && each.content_start <= from && to <= each.content_end);
+      if (!now || this.build(now, bytes)?.node.type !== node.type) return false;
+      edits.push({ index, from, to, start, oldEnd, newEnd, map, content: node.content.cut(start, newEnd) });
+    }
+    const blockSelected = state.selection instanceof BlockSelection;
+    // Each end of the selection inside an edited block, as a byte of the newer note or a place in the edit.
+    const ends = [state.selection.$anchor, state.selection.$head].map((end) => {
+      const edit = end.depth === 1 ? edits.find(({ index }) => index === end.index(0)) : undefined;
+      if (!edit) return null;
+      const at = end.parentOffset;
+      if (at > edit.start && at <= edit.newEnd) return { edit, into: at - edit.start };
+      const byte = byteAt(edit.map, at <= edit.start ? at : at - edit.newEnd + edit.oldEnd);
+      return byte === undefined ? null : { byte: movedBy(hunks, byte), side: at <= edit.start ? -1 : 1 };
+    });
+    const lost = this.rebase(latest, units);
+    const { doc, tr } = this.editor.state;
+    const spots = edits.flatMap((edit) => {
+      const [from, to] = [edit.from, edit.to].map((byte) => positionAt(doc, this.entries, byte, bytes));
+      return from == null || to == null ? [] : [{ edit, from, to }];
+    });
+    // Every edit was found above, before anything changed. Should one still have no place, or more than
+    // these be left out, all of it is shown to the user instead of dropped.
+    if (spots.length < edits.length || lost.length > edits.length) {
+      this.env.lost(lost.join("\n\n"));
+      this.env.onStatus(CHANGED_ELSEWHERE);
+    }
+    const placed = ends.map((end) => {
+      if (!end) return null;
+      const at = end.edit ? spots.find(({ edit }) => edit === end.edit)?.from : positionAt(doc, this.entries, end.byte, bytes);
+      return at == null ? null : end.edit ? { at, side: -1, into: end.into } : { at, side: end.side, into: 0 };
+    });
+    for (const { edit, from, to } of [...spots].sort((x, y) => y.from - x.from)) tr.replaceWith(from, to, edit.content);
+    if (!blockSelected && placed.some((end) => end)) {
+      const [anchor, head] = [tr.selection.anchor, tr.selection.head].map((at, i) => {
+        const end = placed[i];
+        return end ? tr.mapping.map(end.at, end.side) + end.into : at;
+      });
+      tr.setSelection(TextSelection.create(tr.doc, anchor, head));
+    }
+    tr.setStoredMarks(state.storedMarks);
+    this.editor.view.dispatch(tr.setMeta("frostflake", "local").setMeta("addToHistory", false));
+    this.scheduleSave();
+    this.writeDraftSoon();
+    this.env.changed();
+    return true;
+  }
+
+  /**
+   * Moves the document onto a newer version of the note. Open edits follow
+   * their blocks, also into one that version changed elsewhere; where both are
+   * next to each other the core merges them and the merged note is written at
+   * once. What was typed during all that stays an open edit. Only the same
+   * words changed on both sides are a conflict: the whole text held here then
+   * waits behind the banner.
+   * Returns whether nothing was left out of the document.
+   */
+  private async takeIn(newer: Snapshot, options: SaveOptions = {}): Promise<boolean> {
+    const { host } = this.env;
+    let latest = newer;
+    let settled = false;
+    for (let attempt = 0; ; attempt += 1) {
+      const units = await this.unitsOf(latest);
+      const base = this.base!;
+      const edited = this.dirty() ? this.clashes(units) : [];
+      if (edited.length && this.carry(latest, units, edited, settled)) return true;
+      if (!edited.length) {
+        const lost = this.rebase(latest, units);
+        // The merge cleared the draft; what was typed during it has none yet.
+        if (attempt > 0 && this.dirty()) this.writeDraftSoon();
+        if (lost.length === 0) return true;
+        this.env.lost(lost.join("\n\n"));
+        this.env.onStatus(CHANGED_ELSEWHERE);
+        return false;
+      }
+      if (attempt >= MOST_ATTEMPTS) await new Promise((done) => window.setTimeout(done, BETWEEN_MERGES_MS));
+      const merged = attempt < MOST_MERGES ? await this.mergedInto(base, latest) : null;
+      if (!merged) {
+        const held = this.heldText();
+        const lost = this.rebase(latest, units);
+        if (lost.length === 0) return true;
+        this.env.onStatus(CONFLICT_SAVE);
+        if (!this.keepHeldDraftText(base, latest, held)) this.env.lost(lost.join("\n\n"));
+        return false;
+      }
+      if ("moved" in merged) { latest = merged.moved; continue; }
+      if (merged.saved.source !== latest.source) {
+        this.history.record(latest.source, merged.saved.source, Date.now(), options.group === true, merged.patches);
+      }
+      latest = merged.saved;
+      settled = true;
+      this.env.onNote(latest);
+      if (latest.recovery_id) this.env.onRecovery(latest.recovery_id);
+      this.clearDraft();
+      if (!this.unanswered) this.env.clearConflict();
+      this.env.onStatus(MERGED_ELSEWHERE);
+    }
+  }
+
+  /**
+   * Writes what this editor holds, merged with `latest`, over `latest`. The
+   * document then counts as read from the text it held, so that only what was
+   * typed since is open. Null when they do not merge; `moved` is the note
+   * when it changed once more before the write.
+   */
+  private async mergedInto(base: Base, latest: Snapshot): Promise<{ saved: Snapshot; patches: Patch[] } | { moved: Snapshot } | null> {
+    const { host } = this.env;
+    if (!host.mergeNotes) return null;
+    const captured = this.capture();
+    const log: Change[] = [];
+    try {
+      const plan = planDocument(base.bytes, base.units, captured.blocks, true);
+      const held = applyPatches(base.source, plan.patches);
+      this.log = log;
+      const units = await this.unitsOf({ path: base.path, source: held, revision: base.revision });
+      const merged = await host.mergeNotes(base.source, held, latest.source);
+      if (!merged.clean) return null;
+      const patches = wholeNotePatches(latest.source, merged.text);
+      let saved = latest;
+      if (patches.length) {
+        try {
+          saved = await host.editNote({ path: latest.path, revision: latest.revision, patches, typing: true });
+        } catch (error) {
+          if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
+          return { moved: await host.readNote(latest.path) };
+        }
+      }
+      if (this.log === log) this.settle(captured, plan.placed, { path: base.path, source: held, revision: base.revision }, units, log);
+      return { saved, patches };
+    } catch (error) {
+      this.env.onStatus(errorMessage(error));
+      return null;
+    } finally {
+      this.log = null;
+    }
+  }
+
   /** Applies a note this editor just wrote (or re-read) and tells the parent. */
   private async adopt(snapshot: Snapshot, options: { restoreByte?: number } = {}): Promise<void> {
     const units = await this.unitsOf(snapshot);
-    this.own.set(snapshot.revision, Date.now());
     const lost = this.rebase(snapshot, units, options.restoreByte);
     this.env.onNote(snapshot);
     if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
@@ -2569,6 +2782,7 @@ class NoteController {
       return Promise.resolve(undefined);
     }
     window.clearTimeout(this.timer);
+    this.timer = undefined;
     // A save that has not read the document yet covers this one too.
     if (this.waiting) return this.waiting;
     const run = this.enqueue(() => {
@@ -2579,15 +2793,15 @@ class NoteController {
     return run;
   }
 
-  private scheduleSave(): void {
-    window.clearTimeout(this.timer);
+  /** Saves this long after the first change not saved yet: going on typing does not put it off, so the text gets to the other devices as it is written. */
+  private scheduleSave(after = SAVE_AFTER_MS): void {
+    if (this.timer !== undefined) return;
     this.timer = window.setTimeout(() => {
-      if (this.composing || this.editor.view.composing || this.awaitingTask) {
-        this.scheduleSave();
-        return;
-      }
-      void this.flush({ group: true });
-    }, SAVE_AFTER_MS);
+      this.timer = undefined;
+      if (this.composing || this.editor.view.composing) this.scheduleSave(COMPOSED_AFTER_MS);
+      else if (this.awaitingTask) this.scheduleSave();
+      else void this.flush({ group: true });
+    }, after);
   }
 
   /**
@@ -2692,9 +2906,9 @@ class NoteController {
     });
   }
 
-  /** Whether an unsaved draft is held right now (for the `beforeunload` guard). */
+  /** Whether text is held that is not in the note: an open edit, or one waiting for an answer that no store has yet (for the `beforeunload` guard). */
   hasUnsavedDraft(): boolean {
-    return this.draft !== null;
+    return this.draft !== null || (this.unanswered !== null && !this.unansweredStored);
   }
 
   /**
@@ -2707,7 +2921,7 @@ class NoteController {
    * stored for this text).
    */
   hasStoredDraft(): boolean {
-    return this.draftStored;
+    return (this.draft === null || this.draftStored) && (this.unanswered === null || this.unansweredStored);
   }
 
   /**
@@ -2724,8 +2938,11 @@ class NoteController {
       if (this.base?.path !== path) return;
       // What this editor holds itself (typed here, moved by follow(), or shown in the banner) has its own way
       // to be saved, merged or answered; the store has nothing newer.
-      if (this.decided === path && (this.draft || this.dirty())) return;
+      if (this.decided === path && (this.unanswered || this.draft || this.dirty())) return;
       this.decided = null;
+      // On a slow device the store is behind the keys: the draft it holds may be one this editor has
+      // saved, changed or deleted since. Merged into the note now, it would bring deleted text back.
+      await this.draftQueue.drain();
       await this.restoreDraft(path);
     });
   }
@@ -2743,14 +2960,43 @@ class NoteController {
     // already saved then; restoring or merging it resurrects old text.
     const tombstone = draft && await host.draftTombstone?.(path).catch(() => null);
     if (draft && !(tombstone && draft.time < tombstone.clearedAt)) return draft;
-    const waiting = await host.getDraft?.(unansweredDraftKey(path)).catch(() => null);
+    const key = unansweredDraftKey(path);
+    const waiting = readCloseDraft(key, this.env.vaultKey) ?? await host.getDraft?.(key).catch(() => null);
     return waiting ? { ...waiting, path } : null;
+  }
+
+  /**
+   * Keeps a draft that waits for an answer in a place of its own: typing and
+   * saving go on, and neither may take it away. The synchronous copy is there
+   * before anything else runs; it goes once the store has the text. False
+   * when neither took it.
+   */
+  private async storeUnanswered(draft: NoteDraft): Promise<boolean> {
+    const { host, vaultKey } = this.env;
+    const waiting = { ...draft, path: unansweredDraftKey(draft.path) };
+    let stored = putCloseDraft(waiting, vaultKey);
+    const landed = () => {
+      if (this.unanswered === draft) this.unansweredStored = stored;
+      if (stored && this.draft === draft) this.draftStored = true;
+    };
+    landed();
+    if (!host.putDraft) return stored;
+    try {
+      await host.putDraft(waiting);
+      stored = true;
+      if (readCloseDraft(waiting.path, vaultKey)?.time === draft.time) clearCloseDraft(waiting.path, vaultKey);
+    } catch {
+      // The synchronous copy stays, if there is one.
+    }
+    landed();
+    return stored;
   }
 
   /** Drops the draft that waited for an answer, unless another one waits there by now. */
   private async forgetUnanswered(draft: NoteDraft): Promise<void> {
     const { host } = this.env;
     const key = unansweredDraftKey(draft.path);
+    if (readCloseDraft(key, this.env.vaultKey)?.text === draft.text) clearCloseDraft(key, this.env.vaultKey);
     const waiting = await host.getDraft?.(key).catch(() => null);
     if (waiting?.text === draft.text) await host.clearDraft?.(key).catch(() => undefined);
   }
@@ -2768,6 +3014,7 @@ class NoteController {
     let current: { revision: string; source: string } | null = this.base?.path === path ? this.base : null;
     let kept = false;
     let merged = false;
+    let waits = false;
     try {
       for (let attempt = 0; draft && current; attempt += 1) {
         const outcome = await decideDraftAsync(draft, current, merge);
@@ -2800,7 +3047,11 @@ class NoteController {
         clearCloseDraft(path, this.env.vaultKey);
         if (this.dirty()) this.writeDraftSoon();
         if (draft) await this.forgetUnanswered(draft);
-      } else if (draft && !await host.getDraft?.(unansweredDraftKey(path))) await host.putDraft?.({ ...draft, path: unansweredDraftKey(path) });
+      } else if (draft) {
+        // Another one may wait there already: that one is asked about the next time.
+        const waiting = await host.getDraft?.(unansweredDraftKey(path));
+        waits = waiting ? waiting.text === draft.text : await this.storeUnanswered(draft);
+      }
       if (this.base?.path !== path) return;
       if (current && current.revision !== this.base.revision) await this.reload({});
       // The reload may have saved what was typed meanwhile: the banner shows what the file holds after it.
@@ -2819,8 +3070,9 @@ class NoteController {
         // The draft came from the store, so leaving the page loses nothing while the banner is up.
         this.draft = draft;
         this.unanswered = draft;
+        this.unansweredStored = waits;
         this.draftStored = true;
-        if (current && current.source !== draft.text) this.env.conflict(draft.text, current.source);
+        if (current && current.source !== draft.text) this.ask(draft.text, current.source);
         return;
       }
     }
@@ -2878,7 +3130,14 @@ class NoteController {
       }
       try {
         const latest = await this.env.host.readNote(base.path);
-        const patches = wholeNotePatches(latest.source, draft.text);
+        const { host } = this.env;
+        const kept = await keptMine(draft.baseText, draft.text, this.asked ?? latest.source, latest.source, host.mergeNotes?.bind(host));
+        if (kept === null) {
+          this.ask(draft.text, latest.source);
+          this.env.onStatus(ASK_AGAIN);
+          return;
+        }
+        const patches = wholeNotePatches(latest.source, kept);
         if (patches.length > 0) await this.env.host.editNote({ path: base.path, revision: latest.revision, patches });
         await answered();
         this.env.onStatus("Saved your version.");
@@ -2888,7 +3147,7 @@ class NoteController {
           // The note moved again: keep the draft, re-banner against it.
           try {
             const latest = await this.env.host.readNote(base.path);
-            this.env.conflict(draft.text, latest.source);
+            this.ask(draft.text, latest.source);
           } catch {
             // The in-memory draft still holds the text.
           }
@@ -2922,12 +3181,12 @@ class NoteController {
     this.log = log;
     let snapshot: Snapshot;
     try {
-      snapshot = await host.editNote({ path: base.path, revision: base.revision, patches: plan.patches });
+      snapshot = await host.editNote({ path: base.path, revision: base.revision, patches: plan.patches, typing: true });
     } catch (error) {
       this.log = null;
       const result = error as { kind?: string; recovery_id?: string } | null;
-      if (result?.kind === "conflict" && attempt === 0) {
-        await this.reload(options);
+      if (result?.kind === "conflict" && attempt < MOST_ATTEMPTS) {
+        await this.reload(options, attempt);
         return;
       }
       if (result?.kind === "recovery_required" && result.recovery_id) {
@@ -2937,7 +3196,6 @@ class NoteController {
       this.env.lost(this.unsavedText().join("\n\n"));
       return;
     }
-    this.own.set(snapshot.revision, Date.now());
     let lost: string[] = [];
     try {
       const next = await this.unitsOf(snapshot);
@@ -2958,90 +3216,44 @@ class NoteController {
     if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
     this.env.onStatus("Saved.");
     // The saved text is the vault's now: the persistent draft goes, unless more was typed since.
-    // One that waits for an answer stays, and openDraft shows it again.
-    this.unanswered = null;
+    // One that waits for an answer stays, and so does its banner.
     this.clearDraft();
     if (this.dirty()) this.writeDraftSoon();
-    this.env.clearConflict();
+    if (!this.unanswered) this.env.clearConflict();
     if (lost.length > 0) {
       this.env.lost(lost.join("\n\n"));
       this.env.onStatus(CONFLICT_SAVE);
     }
   }
 
-  /** Re-reads the note after a conflict, moves the open edits onto it, and saves once more when they all followed. */
-  private async reload(options: SaveOptions): Promise<void> {
-    const base = this.base;
-    if (!base) return;
-    const latest = await this.env.host.readNote(base.path);
-    const next = await this.unitsOf(latest);
-    const heldBefore = this.heldText();
-    const lost = this.rebase(latest, next);
-    this.env.onNote(latest);
-    if (lost.length > 0) {
-      // WEX-01: the open edits overlapped a change made elsewhere. Try
-      // the core three-way merge first (base = the text the edits were
-      // typed against, mine = the held text, theirs = the latest file);
-      // a clean merge saves both, an overlap keeps the whole held draft
-      // in the persistent store behind the banner. The banner holds the
-      // whole held text, so the fragment `lost` banner would only
-      // duplicate it: show it only when no held draft could be kept.
-      if (heldBefore !== null && await this.mergeHeldText(base, latest, heldBefore)) return;
-      this.env.onStatus(CONFLICT_SAVE);
-      if (!this.keepHeldDraftText(base, latest, heldBefore)) this.env.lost(lost.join("\n\n"));
-      return;
-    }
-    await this.save(options, 1);
-  }
-
-  /**
-   * Tries the core three-way merge for held edits a refused save could
-   * not place (WEX-01): base is the text the edits were typed against,
-   * mine the held text, theirs the latest file. A clean merge is saved
-   * as one revision-checked whole-note edit and announced; an overlap
-   * (or a host without the merge) returns false and the caller banners.
-   */
-  private async mergeHeldText(base: Base, latest: Snapshot, held: string): Promise<boolean> {
-    const host = this.env.host;
-    if (!host.mergeNotes || held === base.source) return false;
-    let merged: { clean: true; text: string } | { clean: false };
-    try {
-      merged = await host.mergeNotes(base.source, held, latest.source);
-    } catch {
-      return false;
-    }
-    if (!merged.clean) return false;
-    const patches = wholeNotePatches(latest.source, merged.text);
-    if (patches.length === 0) {
-      this.clearDraft();
-      return true;
-    }
-    try {
-      const saved = await host.editNote({ path: latest.path, revision: latest.revision, patches });
-      await this.adopt(saved);
-      this.clearDraft();
-      if (this.dirty()) this.writeDraftSoon();
-      this.env.clearConflict();
-      this.env.onStatus(MERGED_ELSEWHERE);
-      return true;
-    } catch {
-      return false;
-    }
+  /** Re-reads the note after a conflict, moves the open edits onto it, and saves again when they all followed. */
+  private async reload(options: SaveOptions, attempt = 0): Promise<void> {
+    if (!this.base) return;
+    const latest = await this.env.host.readNote(this.base.path);
+    const whole = await this.takeIn(latest, options);
+    if (this.base?.revision === latest.revision) this.env.onNote(latest);
+    if (whole) await this.save(options, attempt + 1);
   }
 
   /** Keeps the held text as the note's persistent draft behind the conflict banner. */
   private keepHeldDraftText(base: Base, latest: Snapshot, held: string | null): boolean {
-    if (held === null || held === base.source) return false;
-    this.draft = {
+    // One conflict at a time: a second text goes to the other banner, never over the first.
+    if (held === null || held === base.source || this.unanswered) return false;
+    const draft: NoteDraft = {
       path: base.path, baseRevision: base.revision, baseText: base.source, text: held, time: Date.now(),
     };
+    this.draft = draft;
     this.draftStored = false;
-    this.unanswered = null;
-    this.env.conflict(held, latest.source);
-    void this.syncDraftStore().then(() => {
-      if (this.draft?.text === held) this.draftStored = true;
-    });
+    this.unanswered = draft;
+    this.ask(held, latest.source);
+    void this.storeUnanswered(draft);
     return true;
+  }
+
+  /** Shows the conflict banner with both versions. */
+  private ask(mine: string, theirs: string): void {
+    this.asked = theirs;
+    this.env.conflict(mine, theirs);
   }
 
   /** Writes planned patches (already core-planned) through the shared tail. */
@@ -3591,8 +3803,7 @@ class NoteController {
     void this.holding(this.enqueue(async () => {
       await this.save();
       const base = this.base;
-      const entry = back ? this.history.peekUndo() : this.history.peekRedo();
-      if (!base || !entry) {
+      if (!base || !(back ? this.history.canUndo() : this.history.canRedo())) {
         this.env.onStatus(back ? "Nothing to undo yet." : "Nothing to redo yet.");
         return;
       }
@@ -3600,6 +3811,8 @@ class NoteController {
         this.env.onStatus(refused);
         return;
       }
+      // Read after the check, which moves the step to where its text is now.
+      const entry = (back ? this.history.peekUndo() : this.history.peekRedo())!;
       try {
         const patches = back ? entry.inverse : entry.forward;
         const saved = await this.env.host.editNote({ path: base.path, revision: base.revision, patches });
@@ -5361,13 +5574,14 @@ export default function RichEditor(props: PreviewProps) {
   const inlineState = useMemo<InlineState>(() => ({
     canWrite,
     parts: {
-      host, notePath: note.path, canWrite, openPath, taskRefresh,
+      host, notePath: note.path, canWrite,
+      openPath: (path, anchor) => latestView.current.parts.openPath(path, anchor),
       settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
       follow: (target) => latestView.current.parts.follow(target),
       editBaseProperty: canWrite ? (path, edit) => latestView.current.parts.editBaseProperty!(path, edit) : undefined,
     },
     view: () => latestView.current,
-  }), [canWrite, host, note.path, openPath, taskRefresh, settings.relativeDates, settings.loadRemote]);
+  }), [canWrite, host, note.path, settings.relativeDates, settings.loadRemote]);
 
   useEffect(() => {
     if (!mermaidVisual?.pending) return;
@@ -5376,8 +5590,9 @@ export default function RichEditor(props: PreviewProps) {
 
   const hasFrontmatter = base?.units.some((unit) => unit.kind === "frontmatter") ?? false;
   // The properties card stays outside the document, keyed the same whether or not the note has frontmatter.
+  // Frontmatter written elsewhere is in the properties before it is in the document: the card stays, with what is typed in it.
   // A canvas's text card is no note: it has none.
-  const showCard = base !== null && !host.cardOnly && (hasFrontmatter || (properties !== null && !properties.present && canWrite));
+  const showCard = base !== null && !host.cardOnly && (hasFrontmatter || (properties !== null && canWrite));
   // An object's page: its type's properties, in place, and what links to it.
   const objectType = props.objects && typeof noteTypeValue === "string" ? props.objects.types.find((type) => type.name === noteTypeValue) : undefined;
   const objectPage = objectType && !host.cardOnly && properties ? <ObjectProperties host={host} type={objectType} types={props.objects!.types} properties={properties}
@@ -5738,7 +5953,7 @@ export default function RichEditor(props: PreviewProps) {
         : (phone && !objectPage) || !propertyCard || titleBlock ? null : objectPage ? propertyCard : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}
       {!titleBlock && phoneChips}
       {!titleBlock && taskBar}
-      <ViewContext.Provider value={view}><InlineContext.Provider value={inlineState}>
+      <ViewContext.Provider value={view}><InlineContext.Provider value={inlineState}><InlineRefreshContext.Provider value={taskRefresh}>
         <EditorContent editor={controller.editor} />
         <SmoothCaret editor={controller.editor} root={root} />
         {!host.cardOnly && aiHere && base && <Suspense fallback={null}>
@@ -5747,7 +5962,7 @@ export default function RichEditor(props: PreviewProps) {
             onChanged={(path) => { void host.readNote(path).then((saved) => { if (saved.path === note.path) onNote(saved); }, () => {}); }} />
         </Suspense>}
         {objectType && !host.cardOnly && <ObjectLinks host={host} path={note.path} type={objectType} types={props.objects!.types} refresh={taskRefresh} canWrite={canWrite} onOpen={(path) => openPath(path)} onStatus={onStatus} />}
-      </InlineContext.Provider></ViewContext.Provider>
+      </InlineRefreshContext.Provider></InlineContext.Provider></ViewContext.Provider>
       {/* The note's title (the heading it starts with) stays above the properties. */}
       {titleBlock && propertyCard && !propertiesInSide && (!phone || objectPage) && createPortal(
         <div className="block-controls props-after-title" contentEditable={false}>

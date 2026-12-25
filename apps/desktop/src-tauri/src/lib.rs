@@ -2741,6 +2741,32 @@ fn mesh_devices(session: tauri::State<'_, Session>) -> Option<DeviceMap> {
     })
 }
 
+/// The longest [`mesh_writes`] waits; the page asks again then.
+const WRITES_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// How many files the device group has written into the vault since it
+/// started: answers as soon as that differs from `seen`, so an open note
+/// shows what another device wrote at once. `None` without a device group.
+#[tauri::command]
+async fn mesh_writes(
+    session: tauri::State<'_, Session>,
+    seen: Option<u64>,
+) -> Result<Option<u64>, CommandError> {
+    let Some(run) = session.get().and_then(|open| open.mesh()) else {
+        return Ok(None);
+    };
+    let Some(seen) = seen else {
+        return Ok(Some(run.service.status().writes));
+    };
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || {
+            run.service.wait_for_writes(seen, WRITES_WAIT)
+        })
+        .await
+        .ok(),
+    )
+}
+
 /// Conflict copies in the vault, found by name.
 #[tauri::command]
 async fn sync_conflicts(
@@ -3599,7 +3625,7 @@ mod transaction_tests {
         let patches = plan_transaction(source.clone(), steps)
             .unwrap_or_else(|_| panic!("the transaction was refused"));
         assert_eq!(patches, expected_patches);
-        let written = edit_note_in_vault(&vault, path.clone(), revision, &patches)
+        let written = edit_note_in_vault(&vault, path.clone(), revision, &patches, false)
             .unwrap_or_else(|_| panic!("the transaction failed to write"));
 
         let bytes = std::fs::read(dir.path().join(&path)).unwrap();
@@ -3619,8 +3645,8 @@ mod transaction_tests {
             .unwrap_or_else(|_| panic!("the transaction was refused"));
 
         let stale = Revision::of(b"changed elsewhere");
-        let result =
-            edit_note_in_vault(&vault, path.clone(), stale, &patches).map_err(CommandError::from);
+        let result = edit_note_in_vault(&vault, path.clone(), stale, &patches, false)
+            .map_err(CommandError::from);
         assert!(matches!(result, Err(CommandError::Conflict { .. })));
         assert_eq!(
             std::fs::read(dir.path().join(&path)).unwrap(),
@@ -5055,14 +5081,20 @@ async fn artifact_state_write(
 }
 
 /// Writes the patches to the note at `revision`: every patch applies or
-/// none does, through the vault's revision-checked edit.
+/// none does, through the vault's revision-checked edit. `typing` is an
+/// editor's own save while someone writes ([`Vault::save_typing`]).
 fn edit_note_in_vault(
     vault: &Vault,
     path: String,
     revision: Revision,
     patches: &[pkm_core::transaction::Patch],
+    typing: bool,
 ) -> Result<Snapshot, VaultError> {
-    let receipt = vault.edit_note_patches(&path, revision, patches, None)?;
+    let receipt = if typing {
+        vault.save_typing(&path, revision, patches)?
+    } else {
+        vault.edit_note_patches(&path, revision, patches, None)?
+    };
     let mut snapshot = Snapshot::new(path, receipt.note);
     snapshot.recovery_id = receipt.recovery_id;
     Ok(snapshot)
@@ -5074,9 +5106,11 @@ async fn edit_note(
     path: String,
     revision: String,
     patches: Vec<pkm_core::transaction::Patch>,
+    typing: Option<bool>,
 ) -> Result<Snapshot, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
+    let typing = typing == Some(true);
     let revision = revision
         .parse::<Revision>()
         .map_err(|error| CommandError::Failed {
@@ -5084,7 +5118,8 @@ async fn edit_note(
             message: error.to_string(),
         })?;
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || edit_note_in_vault(&vault, path, revision, &patches)).await;
+    let result =
+        vault_task(move || edit_note_in_vault(&vault, path, revision, &patches, typing)).await;
     session.wrote();
     result
 }
@@ -5590,6 +5625,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sync_status,
         sync_confirm_restore,
         mesh_devices,
+        mesh_writes,
         sync_conflicts,
         compare_conflict,
         resolve_conflict,

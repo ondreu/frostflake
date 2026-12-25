@@ -110,6 +110,11 @@ function checkName(name: string) {
   return name;
 }
 
+function checkShard(name: string) {
+  if (!/^[0-9a-f]{2}$/.test(name)) throw new Error("That part of the list of versions is not valid.");
+  return name;
+}
+
 /** The engine's view of this browser: the vault, the state folder, and fetch. */
 export function syncHost(
   vault: NoteStore, state: SyncState, maxFileBytes: number | null, secrets: string | null = null,
@@ -184,6 +189,10 @@ export function syncHost(
     },
     saveBase: (revision, bytes) => state.write("bases", checkName(revision), bytes),
     loadBase: (revision) => state.read("bases", checkName(revision)),
+    listBases: async () => (await state.list("bases")).filter((name) => /^[0-9a-f]{64}$/.test(name)),
+    removeBase: (revision) => state.remove("bases", checkName(revision)),
+    loadSeen: (shard) => state.read("seen", checkShard(shard)),
+    saveSeen: (shard, bytes) => state.write("seen", checkShard(shard), bytes),
     saveOutgoing: (blob, bytes) => state.write("outgoing", checkName(blob), bytes),
     async loadOutgoing(blob) {
       const bytes = await state.read("outgoing", checkName(blob));

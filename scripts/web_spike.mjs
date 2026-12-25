@@ -1371,8 +1371,8 @@ async function scenario(kind, url, workspace) {
   assert.equal(await markdown(page).inputValue(), daily.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"));
 
   // Web edit -> MCP read, then an MCP edit at the same place as an unsaved
-  // Source edit: the overlap cannot merge, so the banner holds both
-  // versions and the note keeps the agent's bytes until the user chooses.
+  // Source edit. Both only add there, so both additions are in the note and
+  // nobody is asked.
   await writeFile(join(vault, DAILY), afterTabs);
   assert.equal((await mcp.tool("read_note", { path: DAILY })).structuredContent.revision, sha256(afterTabs));
   // The agent edits the vault copy first; its bytes reach the browser store
@@ -1388,11 +1388,28 @@ async function scenario(kind, url, workspace) {
   await typeOver(page, "Mine ");
   await putExternal(page, DAILY, agentBytes);
   await save(page);
+  await waitForBytes(page, DAILY, encode(agentBytes.toString("utf8").replace("- [x] Draft", "Mine - [x] Draft")));
+  assert.equal(await page.locator(".draft-conflict").count(), 0, "two additions are no conflict");
+  await selectText(page, "Mine - [x]");
+  await typeOver(page, "- [x]");
+  await save(page);
+  await waitForBytes(page, DAILY, agentBytes);
+  // The same word changed two ways cannot merge: the banner holds both
+  // versions, and the note keeps the other one until the user chooses.
+  const otherWord = encode(agentBytes.toString("utf8").replace("Agent task", "Robot task"));
+  await selectText(page, "Agent");
+  await typeOver(page, "My");
+  await putExternal(page, DAILY, otherWord);
+  await save(page);
   await page.locator(".draft-conflict").waitFor();
-  assert.deepEqual((await exportStore(page))[DAILY], agentBytes);
+  assert.deepEqual((await exportStore(page))[DAILY], otherWord);
   await page.getByRole("button", { name: "Keep theirs" }).click();
   await page.locator(".draft-conflict").waitFor({ state: "detached" });
-  assert.deepEqual((await exportStore(page))[DAILY], agentBytes);
+  assert.deepEqual((await exportStore(page))[DAILY], otherWord);
+  await selectText(page, "Robot");
+  await typeOver(page, "Agent");
+  await save(page);
+  await waitForBytes(page, DAILY, agentBytes);
   await mcp.close();
 
   // The live preview writes byte patches: typing keeps the BOM, CRLF, and
@@ -1420,12 +1437,23 @@ async function scenario(kind, url, workspace) {
   current = current.replace("Then lunch.", "Then dinner.");
   await putExternal(otherTab, DAILY, encode(current));
   await previewEdit(page, "Then lunch", " And tea.");
-  // WEX-01: the overlapping edit cannot merge, so the persistent banner
-  // (both versions, Keep mine / Keep theirs) holds it - and the latest
+  // Another word of the same line changed: both changes are in the note.
+  current = current.replace("Then dinner.", "Then dinner. And tea.");
+  await waitForBytes(page, DAILY, encode(current));
+  // WEX-01: the same word changed two ways cannot merge, so the persistent
+  // banner (both versions, Keep mine / Keep theirs) holds it - and the latest
   // version on disk is untouched.
+  current = current.replace("And tea.", "And coffee.");
+  await putExternal(otherTab, DAILY, encode(current));
+  const lunch = page.locator(".preview .unit", { hasText: "Then dinner" }).first();
+  await lunch.click();
+  await caretToEnd(lunch);
+  for (let letter = 0; letter < "tea.".length; letter += 1) await page.keyboard.press("Backspace");
+  await page.keyboard.type("cake.");
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Keep theirs" }).waitFor();
   assert.deepEqual((await exportStore(page))[DAILY], encode(current));
-  await page.locator(".preview .unit", { hasText: "Then dinner." }).waitFor();
+  await page.locator(".preview .unit", { hasText: "And coffee." }).waitFor();
   await page.getByRole("button", { name: "Keep theirs" }).click();
   await page.waitForFunction(() => document.querySelector(".banner.draft-conflict") === null);
   await clickBelowLastBlock(page);

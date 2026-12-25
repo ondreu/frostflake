@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OpfsSyncState } from "../src/sync-state.ts";
+import { MemorySyncState } from "../src/memory-store.ts";
 
 // A minimal OPFS stand-in. A File is a snapshot: if the file is replaced
 // (createWritable close) before its bytes are read, Chromium rejects it with
@@ -144,4 +145,22 @@ test("a state read cannot see state.json swapped underneath it", async () => {
   assert.equal(results[0].status, "fulfilled", `read failed: ${JSON.stringify(results[0])}`);
   assert.ok(["first", "second"].includes(decode(results[0].status === "fulfilled" ? results[0].value : null)));
   assert.equal(results[1].status, "fulfilled");
+});
+
+test("the names in a folder are listed, and one can be removed", async () => {
+  installFakeBrowser();
+  for (const state of [await OpfsSyncState.open("bases-device"), new MemorySyncState()]) {
+    assert.deepEqual(await state.list("bases"), []);
+    await state.write(null, "state.json", encode("state"));
+    await state.write("seen", "a1", encode("seen"));
+    await state.write("bases", "one", encode("One."));
+    await state.write("bases", "two", encode("Two."));
+    assert.deepEqual((await state.list("bases")).sort(), ["one", "two"]);
+    await state.remove("bases", "one");
+    await state.remove("bases", "one");
+    assert.deepEqual(await state.list("bases"), ["two"]);
+    assert.equal(decode(await state.read("bases", "two")), "Two.");
+    assert.equal(decode(await state.read("seen", "a1")), "seen");
+    assert.equal(decode(await state.read(null, "state.json")), "state");
+  }
 });

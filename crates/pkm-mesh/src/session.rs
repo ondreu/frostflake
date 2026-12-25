@@ -557,6 +557,7 @@ pub fn run_gated(
         let wants = device.replica.missing_content_wants();
         conn.send(&wants_message(&wants))?;
         recv_entries(device, save, conn, &mut received)?;
+        device.replica.was_answered_by(peer);
         let wants = parse_wants(&conn.recv()?).ok_or(SessionError::Protocol)?;
         let reply = device.replica.entries_for_versions(&wants);
         send_entries(conn, &reply)?;
@@ -633,6 +634,7 @@ pub fn run_gated(
         let own = device.replica.missing_content_wants();
         conn.send(&wants_message(&own))?;
         recv_entries(device, save, conn, &mut received)?;
+        device.replica.was_answered_by(peer);
     }
     Ok(Outcome {
         peer,

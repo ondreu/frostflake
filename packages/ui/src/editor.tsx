@@ -6,6 +6,7 @@ import { movesAsNote } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type Capabilities, type FileKind, type NoteHost, type ObjectType, type PinnedEntry, type Snapshot } from "./host";
+import { keptMine } from "./text-hunks.ts";
 import { visibleSource } from "./selection";
 import { type DraftItem } from "./batch-item";
 import { BaseView, type BaseTarget } from "./bases";
@@ -122,6 +123,8 @@ export type PanelContext = {
   view: "preview" | "source";
   /** Reloads the file explorer after files were added, moved, or removed. */
   refreshFiles: () => void;
+  /** Shows the open notes as their files are now, in place: for notes sync has written. */
+  reread: () => void;
   /** Opens the vault-level Recently deleted view. */
   openTrash: () => void;
 };
@@ -451,7 +454,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** How often each note was saved in this window. */
   const saves = useRef(new Map<string, number>());
   /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
-  const [draftConflict, setDraftConflict] = useState<{ mine: string; theirs: string } | null>(null);
+  const [draftConflict, setDraftConflict] = useState<{ mine: string; theirs: string; base: string } | null>(null);
   const [status, setStatus] = useState("");
   // A failed open keeps its safe diagnostic beside the plain sentence, so it
   // can be inspected and copied without putting browser text into status.
@@ -1098,7 +1101,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           if (editing && outcome.action !== "conflict") return;
           if (outcome.action === "saved") return clearStored();
           if (outcome.action === "conflict") {
-            setDraftConflict({ mine: stored.text, theirs: current.source });
+            setDraftConflict({ mine: stored.text, theirs: current.source, base: stored.baseText });
             return;
           }
           const text = outcome.action === "merged" ? outcome.text : stored.text;
@@ -1461,6 +1464,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
   }
 
+  /** Sync wrote something: the open notes follow their files, with no other sign than the new text. */
+  function reread() {
+    const shown = noteRef.current;
+    for (const path of new Set(openNow.current)) void readLatest(path).then((latest) => {
+      if (path !== shown?.path || latest.revision !== noteRef.current?.revision || beside?.path === path) acceptNote(latest);
+    }, (error) => {
+      // Deleted on another device: say so, as opening it would.
+      if (path === noteRef.current?.path && /NotFoundError|not_found/i.test(errorMessage(error)) && !isUnsaved(path)) void loadNote(path);
+    });
+  }
+
   function acceptNote(saved: Snapshot) {
     saves.current.set(saved.path, (saves.current.get(saved.path) ?? 0) + 1);
     setNote((current) => current?.path === saved.path ? saved : current);
@@ -1579,7 +1593,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   };
   useEffect(() => onOpenAi((target) => openAiPage.current(target)), []);
   const context: PanelContext = {
-    capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
+    capabilities, openPath, reread, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
     refreshFiles, openTrash: () => { settingsBridge.current.leave?.(); selectView(TRASH); },
   };
   const vaultTop = <VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
@@ -2495,7 +2509,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                   <button type="button" onClick={() => void (async () => {
                     if (!note) return;
                     const latest = await host.readNote(note.path);
-                    const patches = wholeNotePatches(latest.source, draftConflict.mine);
+                    const kept = await keptMine(draftConflict.base, draftConflict.mine, draftConflict.theirs, latest.source, host.mergeNotes?.bind(host));
+                    if (kept === null) {
+                      setDraftConflict({ ...draftConflict, theirs: latest.source });
+                      setStatus("The same words changed again. Look at both versions once more.");
+                      return;
+                    }
+                    const patches = wholeNotePatches(latest.source, kept);
                     if (patches.length > 0) {
                       const saved = await host.editNote({ path: note.path, revision: latest.revision, patches });
                       acceptNote(saved);
@@ -2525,7 +2545,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               <textarea value={source} className="source-input" readOnly spellCheck={false} /></label>}>
               <SourceEditor key={note.path} host={host} note={note} canWrite={canWriteSource && !draftConflict}
                 onSaved={(saved) => { acceptNote(saved); rememberWorking(host, vaultKey, saved); }}
-                onConflict={(mine, theirs) => setDraftConflict({ mine, theirs })}
+                onConflict={(mine, theirs, base) => setDraftConflict({ mine, theirs, base })}
                 onStatus={setStatus} onRecovery={setRecoveryId} />
             </Suspense>
           </div>}

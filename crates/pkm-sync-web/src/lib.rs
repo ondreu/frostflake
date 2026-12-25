@@ -48,6 +48,11 @@ export interface SyncHost {
   saveState(json: string): Promise<void>;
   saveBase(revision: string, bytes: Uint8Array): Promise<void>;
   loadBase(revision: string): Promise<Uint8Array | null>;
+  listBases(): Promise<string[]>;
+  removeBase(revision: string): Promise<void>;
+  /** One part of the list of revisions whose text was given up. */
+  loadSeen(shard: string): Promise<Uint8Array | null>;
+  saveSeen(shard: string, bytes: Uint8Array): Promise<void>;
   saveOutgoing(blob: string, bytes: Uint8Array): Promise<void>;
   loadOutgoing(blob: string): Promise<Uint8Array>;
   clearOutgoing(): Promise<void>;
@@ -101,6 +106,15 @@ extern "C" {
     ) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = loadBase)]
     async fn load_base(this: &SyncHost, revision: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = listBases)]
+    async fn list_bases(this: &SyncHost) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = removeBase)]
+    async fn remove_base(this: &SyncHost, revision: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = loadSeen)]
+    async fn load_seen(this: &SyncHost, shard: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = saveSeen)]
+    async fn save_seen(this: &SyncHost, shard: &str, bytes: Uint8Array)
+    -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = saveOutgoing)]
     async fn save_outgoing(
         this: &SyncHost,
@@ -1452,6 +1466,33 @@ impl StateStore for HostState<'_> {
         bytes(value)
             .map(Some)
             .ok_or_else(|| SyncError::State("loadBase() must return a Uint8Array or null".into()))
+    }
+
+    async fn list_bases(&self) -> Result<Vec<String>, SyncError> {
+        let value = self.0.list_bases().await.map_err(state_error)?;
+        let names = value
+            .dyn_into::<Array>()
+            .map_err(|_| SyncError::State("listBases() must return an array".into()))?;
+        Ok(names.iter().filter_map(|name| name.as_string()).collect())
+    }
+
+    async fn remove_base(&self, revision: &str) -> Result<(), SyncError> {
+        let removed = self.0.remove_base(revision).await;
+        removed.map(|_| ()).map_err(state_error)
+    }
+
+    async fn load_seen(&self, shard: &str) -> Result<Vec<u8>, SyncError> {
+        let value = self.0.load_seen(shard).await.map_err(state_error)?;
+        if value.is_null() || value.is_undefined() {
+            return Ok(Vec::new());
+        }
+        bytes(value)
+            .ok_or_else(|| SyncError::State("loadSeen() must return a Uint8Array or null".into()))
+    }
+
+    async fn save_seen(&self, shard: &str, data: &[u8]) -> Result<(), SyncError> {
+        let saved = self.0.save_seen(shard, Uint8Array::from(data)).await;
+        saved.map(|_| ()).map_err(state_error)
     }
 
     async fn save_outgoing(&self, blob: BlobId, data: &[u8]) -> Result<(), SyncError> {

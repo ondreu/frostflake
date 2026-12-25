@@ -256,7 +256,7 @@ function open(location: SyncLocation): Promise<SyncRunner> {
     // Sync applies remote bytes through this store; wrapping it snapshots
     // the replaced bytes before every apply, exactly like an app write.
     const snapshots = await openWebSnapshots(location.vault, location.kind);
-    const history = snapshots ? withSnapshots(vault, snapshots) : vault;
+    const history = snapshots ? withSnapshots(vault, snapshots, undefined, "sync") : vault;
     return localRunner(syncHost(history, state, location.maxFileBytes, location.secrets));
   })();
   return runner;

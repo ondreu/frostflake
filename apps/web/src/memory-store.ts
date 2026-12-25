@@ -175,7 +175,7 @@ export class MemoryStore implements NoteStore {
   }
 }
 
-/** The sync engine's state (`state.json`, `bases/`, `outgoing/`) in memory. */
+/** The sync engine's state (`state.json`, `bases/`, `seen/`, `outgoing/`) in memory. */
 export class MemorySyncState implements SyncState {
   private entries = new Map<string, Uint8Array>();
 
@@ -191,6 +191,17 @@ export class MemorySyncState implements SyncState {
     const key = this.key(folder, name);
     this.entries.get(key)?.fill(0);
     this.entries.set(key, bytes.slice());
+  }
+
+  async list(folder: string) {
+    const start = `${folder}/`;
+    return [...this.entries.keys()].filter((key) => key.startsWith(start)).map((key) => key.slice(start.length));
+  }
+
+  async remove(folder: string, name: string) {
+    const key = this.key(folder, name);
+    this.entries.get(key)?.fill(0);
+    this.entries.delete(key);
   }
 
   async clear(folder: string) {
