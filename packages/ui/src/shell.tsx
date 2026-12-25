@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { focusLater } from "./focus-later";
 import { AgentDock, aiLabel, useAiAnswers, type AgentProps } from "./agent-dock";
 import { onOpenAiBeside } from "./ai-open";
 import { AppContextMenu } from "./context-menu";
@@ -223,14 +224,14 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
   function toggleContext() {
     if (narrowContext) setNarrowOpen(showContext ? (layout.aiOpen ? "ai" : null) : "ctx");
     else setLayout((current) => ({ ...current, context: !current.context }));
-    requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".ctx:not([hidden]) .context-control button, .ai-alone-head button, .right-rail .context-control button")?.focus({ preventScroll: true }));
+    focusLater(() => right.current?.querySelector<HTMLElement>(".ctx:not([hidden]) .context-control button, .ai-alone-head button, .right-rail .context-control button"), { preventScroll: true });
   }
   /** Opens or closes the AI dock; the inspector keeps its own state. */
   function toggleAi(open = !layout.aiOpen) {
     setLayout((current) => ({ ...current, aiOpen: open }));
     if (narrowContext && !showContext) setNarrowOpen(open ? "ai" : null);
-    if (open && !showContext) requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".agent-toggle")?.focus({ preventScroll: true }));
-    if (!open && !showContext) requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".right-rail .context-control button")?.focus({ preventScroll: true }));
+    if (open && !showContext) focusLater(() => right.current?.querySelector<HTMLElement>(".agent-toggle"), { preventScroll: true });
+    if (!open && !showContext) focusLater(() => right.current?.querySelector<HTMLElement>(".right-rail .context-control button"), { preventScroll: true });
   }
 
   const showAi = useRef(() => {});
