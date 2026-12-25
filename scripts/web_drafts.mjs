@@ -204,9 +204,11 @@ async function reloadWithoutEscape(page) {
   // persistent store is the point - a crash before it would lose the
   // keystrokes, exactly as any debounce does), then reload.
   assert.equal(await pollDraft(page, () => page.evaluate(async () => {
-    const host = window.pkmSpike?.host;
-    const draft = host?.getDraft ? await host.getDraft("Data/Drafts reload.md") : null;
-    return draft?.text?.includes("UNSAVED_MARKER_XYZ") === true;
+    // On a slow machine the save may be first: it puts the text in the file and clears the draft.
+    const { host } = window.pkmSpike;
+    const path = "Data/Drafts reload.md";
+    const held = [(await host.getDraft(path))?.text, (await host.readNote(path)).source];
+    return held.some((text) => text?.includes("UNSAVED_MARKER_XYZ"));
   })), true, "the draft with the typed marker landed");
   // The put for the final keystroke must land too: wait until the stored
   // draft holds the complete marker, stable across a beat (the queue
@@ -214,9 +216,10 @@ async function reloadWithoutEscape(page) {
   // the draft-store contract is "landed writes survive", and this wait
   // is what "landed" means here).
   assert.equal(await pollDraft(page, () => page.evaluate(async () => {
-    const host = window.pkmSpike?.host;
-    const draft = host?.getDraft ? await host.getDraft("Data/Drafts reload.md") : null;
-    return draft?.text === "Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n";
+    const { host } = window.pkmSpike;
+    const path = "Data/Drafts reload.md";
+    const held = [(await host.getDraft(path))?.text, (await host.readNote(path)).source];
+    return held.includes("Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n");
   })), true, "the complete draft landed");
   await page.waitForTimeout(400);
   await page.reload();
