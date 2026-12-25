@@ -2752,9 +2752,35 @@ the new `web_objects_explorer_probe.mjs` and 35 existing browser checks that
 touch the same screens. Found on the way and fixed: four ready-made types the
 core refused ("year" is reserved, an apostrophe in a name), an error message
 scrolled out of sight, and a first tap lost after a hold and Select.
-`web_shell_fixes_probe.mjs` step 5 (title of a base) failed at random in 2 of 4
-runs on this branch and in 2 of 4 on `c13050e` without it, with other checks
-beside it.
+CI then found, and each is fixed with a check that fails without it: the Undo
+bar stayed until every note was read again and moved the rows when it went
+(`web_folder_ops_probe.mjs`), "More" in the Inbox closed on a scroll from before
+the press (`web_inbox_look_probe.mjs`), and a loop the desktop type check has no
+iterator for. The pinned first files changed on purpose, compared file by file
+with `main`: 34 instead of 28 with Recipe, Place and Bookmark, and the folder
+plan's 29 with covers, photos, galleries and calendars.
+
+## Graph as a map (December 25, 2026, `claude/hopeful-ritchie-hrx8b2`)
+
+Synthetic vaults only, in a session container, Chromium with software drawing.
+Pictures: `docs/testing/graph-map-2026-12-25/`.
+
+- **Flicker.** `web_graph_look_probe.mjs` moves the pointer over 14 notes and
+  rests on 5, and compares the picture frame by frame. The largest mean change
+  between two frames (of 255): 14.5 on the build before the change, 0.4–1.2
+  after it. The checks for this fail on the build before the change.
+- **Browser.** Also `web_graph_panel_probe.mjs`, the graph parts of
+  `web_boards_probe.mjs`, `web_motion_probe.mjs` (also reduced motion),
+  `web_spacing_probe.mjs`, `web_mobile.mjs`, `web_capture_names_probe.mjs` and
+  `WEB_SPIKE_ONLY=graph-workspace web_spike.mjs`. Desktop and phone, light and dark.
+- **Changed checks.** Lighting up is looked for after 400 ms instead of 120 and
+  150, zoom and Fit after they have glided there, and from far the names of
+  groups are allowed, those of notes are not.
+- **Large graphs.** 10,000 notes: at rest after 6.8 s (6.7 before); zooming the
+  middle frame takes 33 ms (17 before) and the longest 183 ms (83 before),
+  because of the areas and the glide. 3,000 notes on a phone: 17 ms and 117 ms.
+- **Not verified.** The Linux desktop window and Android by hand; a real
+  graphics card.
 
 ## Search index on disk (December 24, 2026)
 
