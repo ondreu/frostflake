@@ -1329,6 +1329,7 @@ fn said(task: &QueryTask) -> QueryTask {
         line: 0,
         start_byte: 0,
         end_byte: 0,
+        detail_end: 0,
         indent: 0,
         twin: false,
         invalid_dates: Vec::new(),
