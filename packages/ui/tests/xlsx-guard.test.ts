@@ -70,6 +70,10 @@ test("cells are counted over all sheets, also those that a range or a name makes
   const long = ` ${"<x/>".repeat(16_383)}<mergeCell ref="A1:Z9"/>`;
   await assert.rejects(checkXlsx(zip([sheet(long)]), small), tooLarge);
   await assert.rejects(checkXlsx(zip([sheet(`<col min="1" max="99999999"/>`)]), small), notRead);
+  // A described column makes all before it: once in a sheet, and again in the next one.
+  const wide = `<cols><col min="1" max="3"/><col min="4" max="60"/></cols>`;
+  await checkXlsx(zip([sheet(wide)]), small);
+  await assert.rejects(checkXlsx(zip([sheet(wide), sheet(wide, "xl/worksheets/sheet2.xml")]), small), tooLarge);
 });
 
 test("a name that the reader would take for another is refused", async () => {

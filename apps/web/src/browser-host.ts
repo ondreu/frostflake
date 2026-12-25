@@ -72,7 +72,7 @@ async function callTables(name: "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_ta
   const [status, bytes] = sheets.call(name, inputs);
   const text = new TextDecoder().decode(bytes);
   const output = text ? JSON.parse(text) : null;
-  if (status !== 0 || output?.error) throw { message: output?.error ?? "The CSV table could not be handled." };
+  if (status !== 0 || output?.error) throw failed("invalid_sheet", output?.error ?? "The CSV table could not be handled.");
   return output;
 }
 

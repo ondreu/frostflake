@@ -125,8 +125,8 @@ export async function checkXlsx(bytes: Uint8Array, limits: XlsxLimits = XLSX_LIM
     throw new Error(t("sheets.noUnpack", "This browser is too old to check a workbook before opening it. Update it, or import a CSV file."));
   }
   const facts: XlsxFacts = { font: null, rules: false };
-  // `made`: rows, merged cells and named ones, each an object as well.
-  let [unpacked, cells, made] = [0, 0, 0];
+  // `made`: rows, columns, merged cells and named ones, each an object as well.
+  let [unpacked, cells, made, columns] = [0, 0, 0, 0];
   const make = (count: number) => { made += count; if (!(made <= limits.cells)) throw tooBig(); };
 
   /** What ExcelJS makes for one tag of a sheet. */
@@ -139,7 +139,10 @@ export async function checkXlsx(bytes: Uint8Array, limits: XlsxLimits = XLSX_LIM
       make(1);
     } else if (tag.startsWith("<mergeCell")) make(area(attribute(tag, "ref")));
     else if (tag.startsWith("<col")) {
-      if (Number(attribute(tag, "max")) > EXCEL.columns) throw unreadable();
+      const last = Number(attribute(tag, "max"));
+      if (last > EXCEL.columns) throw unreadable();
+      // One described column makes all the columns before it, once in each sheet.
+      if (last > columns) { make(last - columns); columns = last; }
     } else facts.rules = true;
   };
 
@@ -149,6 +152,7 @@ export async function checkXlsx(bytes: Uint8Array, limits: XlsxLimits = XLSX_LIM
     const styles = /(^|\/)xl\/styles\.xml$/i.test(entry.name);
     const decoder = new TextDecoder();
     let rest = "";
+    columns = 0;
     for await (const part of unpack(entry)) {
       unpacked += part.length;
       if (unpacked > limits.unpacked) throw tooBig();

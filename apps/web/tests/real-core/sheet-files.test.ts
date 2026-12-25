@@ -224,6 +224,19 @@ test("an Undo leaves no formula behind that was written since, and none that was
   assert.match(JSON.stringify(seen.unsaved), /Year\.csv/, "it says why");
 });
 
+test("a file beside it in another encoding stops the change only when it may read these cells", async () => {
+  const latin = (value: string) => Uint8Array.from(value, (letter) => letter.charCodeAt(0));
+  const { writer, seen, store, text, rows } = await costs({});
+  await store.writeIf("a/Bank.csv", latin("N\u00e1zev,K\u010d".replace("\u010d", "\u00e8")), null);
+  await writer.structure({ op: "insert_row", row: 1 }, rows());
+  assert.deepEqual(seen.unsaved, [], "a bank's export is not in the way");
+  await writer.undo();
+  await store.writeIf("a/Plan.csv", latin("N\u00e1zev\n=Costs!B2\n"), null);
+  await writer.structure({ op: "insert_row", row: 1 }, rows());
+  assert.equal(await text("a/Costs.csv"), COSTS);
+  assert.match(JSON.stringify(seen.unsaved), /Plan\.csv/, "it is named");
+});
+
 test("when one file cannot be written, none stays changed", async () => {
   const YEAR = "What\n=Costs!B2\n";
   const { host, writer, seen, text, rows } = await costs({ "a/Year.csv": YEAR, "a/Zum.csv": YEAR });

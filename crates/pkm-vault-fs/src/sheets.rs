@@ -71,7 +71,8 @@ impl Vault {
     /// The CSV files in the folder of the one at `path`: what its formulas may
     /// read, and whose formulas may read it. One outside this client's scope is
     /// among them, marked hidden, so that an edit here does not break it unseen.
-    /// A file that is not text holds no formulas and is left out.
+    /// A file in another encoding is left out, unless it may hold a formula
+    /// that reads another file: that one could not follow, so it has no source.
     pub fn sheets_beside(&self, path: &str) -> Result<pkm_core::csv_block::Beside, VaultError> {
         use pkm_core::csv_block::{Beside, BesideFile};
         require_sheet(path)?;
@@ -90,15 +91,18 @@ impl Vault {
             }
             let source = match crate::load_note(&directory, other.as_ref()) {
                 Ok((note, _)) => Some(note.source().to_owned()),
-                Err(VaultError::Io(error))
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
-                    ) =>
-                {
+                Err(VaultError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                     continue;
                 }
-                Err(VaultError::NotText) => continue,
+                Err(error)
+                    if matches!(error, VaultError::NotText)
+                        || matches!(&error, VaultError::Io(io) if io.kind() == std::io::ErrorKind::InvalidData) =>
+                {
+                    match directory.read(&other) {
+                        Ok(bytes) if !(bytes.contains(&b'=') && bytes.contains(&b'!')) => continue,
+                        _ => None,
+                    }
+                }
                 Err(_) => None,
             };
             let at = folder.map_or_else(|| other.clone(), |folder| format!("{folder}/{other}"));

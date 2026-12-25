@@ -109,7 +109,10 @@ export async function shownForSort(host: Pick<NoteHost, "blocks" | "csvBlock" | 
 /** The CSV files in the folder of a CSV file, whose formulas may read its cells, with where they are. */
 export type FilesBeside = Omit<CsvBeside, "files"> & { files: { name: string; path: string; revision: string; source: string | null }[] };
 
-/** One that is no text holds no formulas and is left out; one that cannot be read has no `source`. */
+/**
+ * One that cannot be read has no `source`. One that is no text here (another encoding) is left out,
+ * unless it may hold a formula that reads another file: that one could not follow.
+ */
 export async function csvBeside(host: Pick<NoteHost, "listPaths" | "readNote" | "readAttachment">, path: string): Promise<FilesBeside> {
   const folder = path.slice(0, path.lastIndexOf("/") + 1);
   const inFolder = (other: string) => other !== path && other.startsWith(folder) && !other.slice(folder.length).includes("/") && /\.csv$/i.test(other);
@@ -123,7 +126,7 @@ export async function csvBeside(host: Pick<NoteHost, "listPaths" | "readNote" | 
       try {
         if (bytes) new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       } catch {
-        return [];
+        if (!bytes!.includes(0x3d) || !bytes!.includes(0x21)) return [];
       }
       return [{ name, path: other, revision: "", source: null }];
     }
