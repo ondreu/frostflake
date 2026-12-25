@@ -58,12 +58,8 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.ed25519-dalek]
 opt-level = 3
-# Every sync round merges and parses whole notes: an hour of typing in a long
-# note (pkm-mesh-native's live_hour test) takes two minutes instead of ten.
-[profile.dev.package.comrak]
-opt-level = 2
-[profile.dev.package.pkm-syntax]
-opt-level = 2
+# Every sync round merges whole notes: pkm-mesh-native's live_hour test.
+# Not the parser: large_vault_scans.rs compares its work with pkm-vault-fs's.
 [profile.dev.package.pkm-core]
 opt-level = 2
 [profile.dev.package.pkm-mesh]
