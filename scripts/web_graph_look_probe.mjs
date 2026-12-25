@@ -117,14 +117,46 @@ async function run({ name, width, height, dark = false, still = false }) {
       const target = (await places()).find(({ id }) => id === "Home.md");
       await page.mouse.move(target.x, target.y);
       await page.mouse.wheel(0, -240);
-      await page.waitForTimeout(150);
+      await page.waitForTimeout(700);
       const after = (await places()).find(({ id }) => id === "Home.md");
       ok(Math.hypot(after.x - target.x, after.y - target.y) < 6, `${name}: the note under the pointer stays (${JSON.stringify([target, after])})`);
       await shot("hover");
       await graph.getByRole("button", { name: "Fit graph" }).click();
       await page.mouse.move(stage.x + 4, stage.y + 4);
-      await page.waitForTimeout(150);
+      await page.waitForTimeout(900);
       ok(inside(await places(), stage), `${name}: Fit shows every note again`);
+    }
+
+    // The picture never flashes: neither when the pointer crosses the graph nor when it rests on a note.
+    if (!phone) {
+      await page.waitForTimeout(600);
+      await page.evaluate(() => {
+        const small = Object.assign(document.createElement("canvas"), { width: 96, height: 60 });
+        const ctx = small.getContext("2d", { willReadFrequently: true });
+        let last = null;
+        window.changes = [];
+        const look = () => {
+          ctx.clearRect(0, 0, 96, 60);
+          ctx.drawImage(document.querySelector(".graph-canvas"), 0, 0, 96, 60);
+          const { data } = ctx.getImageData(0, 0, 96, 60);
+          if (last) { let sum = 0; for (let at = 3; at < data.length; at += 4) sum += Math.abs(data[at] - last[at]); window.changes.push(sum / 5760); }
+          last = data;
+          window.looking = requestAnimationFrame(look);
+        };
+        look();
+      });
+      const all = await places();
+      for (const { x, y } of all.slice(0, 14)) await page.mouse.move(x, y, { steps: 3 });
+      ok(await page.locator(".graph-node.dim").count() === 0, `${name}: a pointer on its way lights nothing`);
+      for (const { x, y } of all.slice(0, 5)) { await page.mouse.move(x, y); await page.waitForTimeout(260); }
+      ok(await page.locator(".graph-node.dim").count() > 0, `${name}: a note lights up once the pointer rests on it`);
+      await shot("rest");
+      await page.mouse.move(stage.x + 4, stage.y + 4);
+      await page.waitForTimeout(700);
+      const most = await page.evaluate(() => { cancelAnimationFrame(window.looking); return Math.max(...window.changes); });
+      console.log(`${name}: the largest change between two frames is ${most.toFixed(2)}`);
+      // Before the change this was 14.5; it is about 1 now, and a slow machine gets some room.
+      ok(most < 3, `${name}: the picture changes little by little (${most})`);
     }
 
     // The panel stands beside the graph (under it on a phone), and the graph stays in view.
@@ -154,6 +186,15 @@ async function run({ name, width, height, dark = false, still = false }) {
     await panel.getByRole("checkbox", { name: "Arrows on links" }).check();
     await page.waitForTimeout(still ? 1200 : 3000);
     await shot("tags");
+    if (!phone) {
+      const words = await page.evaluate(() => new Promise((done) => {
+        const seen = []; const { fillText } = CanvasRenderingContext2D.prototype;
+        CanvasRenderingContext2D.prototype.fillText = function (text, ...args) { if (this.canvas.className === "graph-canvas" && this.globalAlpha > 0.05) seen.push(text); return fillText.call(this, text, ...args); };
+        document.querySelector(".graph-stage").dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true, cancelable: true, clientX: 600, clientY: 500 }));
+        setTimeout(() => { CanvasRenderingContext2D.prototype.fillText = fillText; done(seen); }, 700);
+      }));
+      ok(words.includes("active") && !words.includes("Garden"), `${name}: the areas have the names of the new groups (${[...new Set(words)]})`);
+    }
     ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name}: nothing scrolls sideways`);
 
     // As a snowflake: every note is in view, on one of six arms.

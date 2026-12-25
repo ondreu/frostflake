@@ -15,6 +15,8 @@ export type ForceOptions = {
   gravity?: number;
   collision?: number;
   damping?: number;
+  /** The number of each note's group, -1 for none; the notes of a group stay near one another. */
+  groups?: number[] | null;
   /** Lay the notes out as a snowflake. */
   flake?: boolean;
   /** Where notes were before, so a filter does not scatter the picture. */
@@ -44,10 +46,12 @@ export type Simulation = {
 
 const DEFAULTS = {
   seed: 1, repulsion: 5200, linkDistance: 115, linkStrength: 0.02, gravity: 0.0035,
-  collision: 34, damping: 0.82, flake: false,
+  collision: 34, damping: 0.82, flake: false, groups: null as number[] | null,
 };
 const THETA = 0.85;
 const MAX_STEP = 13;
+/** How much a note is drawn to the middle of its group. Links stay stronger, so the groups remain one graph. */
+const COHESION = 0.007;
 /** The part of the way to its place in the snowflake a note goes in one step. */
 const GLIDE = 0.09;
 /** Above this many notes the groups are laid out first. */
@@ -244,12 +248,18 @@ export function createSimulation(
   // Mostly known places are kept; else a large graph starts from its groups.
   const known = specs.filter((spec) => options.start?.has(spec.id)).length;
   const planned = large && known < specs.length / 2 ? startPlaces(specs.length, links) : null;
+  // The groups of a small graph start side by side; from one cloud they would not untangle.
+  const starts = !large && settings.groups ? settings.groups : null;
+  const kinds = starts ? Math.max(1, ...starts.map((group) => group + 1)) : 1;
   const nodes: ForceNode[] = specs.map((spec, index) => {
+    const group = starts?.[index] ?? -1;
     const angle = index * 2.399963229728653 + random() * 0.05;
-    const radius = Math.sqrt(random()) * spread;
+    const radius = Math.sqrt(random()) * (group >= 0 && kinds > 1 ? spread / Math.sqrt(kinds) : spread);
+    const turn = group / kinds * Math.PI * 2;
+    const away = group >= 0 && kinds > 1 ? spread * 0.6 : 0;
     const before = planned?.[index] ?? options.start?.get(spec.id);
     return {
-      id: spec.id, x: before?.x ?? Math.cos(angle) * radius, y: before?.y ?? Math.sin(angle) * radius,
+      id: spec.id, x: before?.x ?? Math.cos(turn) * away + Math.cos(angle) * radius, y: before?.y ?? Math.sin(turn) * away + Math.sin(angle) * radius,
       vx: 0, vy: 0, pinned: false, degree: spec.degree ?? 0,
     };
   });
@@ -257,7 +267,8 @@ export function createSimulation(
   // a hub, and the middle pulls less, or everything would fall into one ball.
   const ends = new Float64Array(specs.length);
   for (const { source, target } of links) { ends[source] += 1; ends[target] += 1; }
-  const grip = links.map(({ source, target }) => large ? Math.min(12, 24 / Math.min(ends[source], ends[target])) : 1);
+  const grip = links.map(({ source, target }) => large ? Math.min(12, 24 / Math.min(ends[source], ends[target]))
+    : Math.min(1, 3 / Math.min(ends[source], ends[target])));
   const calm = large ? USUAL / specs.length / 4 : 1;
   let flake: { x: number; y: number }[] | null = null;
   const tree = new Quadtree();
@@ -295,6 +306,22 @@ export function createSimulation(
           const pull = (distance - settings.linkDistance) * settings.linkStrength * grip[at] * alpha / distance;
           forceX[source] += dx * pull; forceY[source] += dy * pull;
           forceX[target] -= dx * pull; forceY[target] -= dy * pull;
+        }
+        const { groups } = settings;
+        if (groups) {
+          const middles = new Map<number, { x: number; y: number; count: number }>();
+          for (let index = 0; index < nodes.length; index += 1) {
+            if (!(groups[index] >= 0)) continue;
+            let middle = middles.get(groups[index]);
+            if (!middle) { middle = { x: 0, y: 0, count: 0 }; middles.set(groups[index], middle); }
+            middle.x += x[index]; middle.y += y[index]; middle.count += 1;
+          }
+          for (let index = 0; index < nodes.length; index += 1) {
+            const middle = middles.get(groups[index]);
+            if (!middle) continue;
+            forceX[index] += (middle.x / middle.count - x[index]) * COHESION * calm * alpha;
+            forceY[index] += (middle.y / middle.count - y[index]) * COHESION * calm * alpha;
+          }
         }
         for (let index = 0; index < nodes.length; index += 1) {
           const node = nodes[index];
