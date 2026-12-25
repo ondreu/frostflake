@@ -27,6 +27,27 @@ async function page(script: string) {
   };
 }
 
+test("typing lets a page save its own data, but do nothing else", () => {
+  const pass = createClickPass(() => 0, () => {});
+  pass.begin("typed", true);
+  assert.deepEqual(pass.take("action.toggle-task", "typed"), { gesture: false, refusal: { why: "none" } });
+  assert.deepEqual(pass.take("network.get", "typed"), { gesture: false, refusal: { why: "none" } });
+  assert.deepEqual(pass.take("state.replace", "typed"), { gesture: true });
+  assert.equal(pass.take("state.replace", "typed").gesture, false);
+});
+
+test("one press on a tick box is a click and a change, with one action between them", () => {
+  const over: (() => void)[] = [];
+  const pass = createClickPass(() => 0, (run) => over.push(run));
+  const click = pass.begin("click"), change = pass.begin("change");
+  assert.equal(change, click);
+  assert.deepEqual(pass.take("action.toggle-task", click), { gesture: true });
+  assert.deepEqual(pass.take("action.toggle-task", change), { gesture: false, refusal: { why: "used", by: "action.toggle-task" } });
+  over.forEach((run) => run());
+  assert.equal(pass.begin("next"), "next");
+  assert.deepEqual(pass.take("action.toggle-task", "next"), { gesture: true });
+});
+
 test("no click: a call on load, or after an event nobody made, is refused", async () => {
   const it = await page(`frostflake.action.openNote({ token: "a" });
     document.getElementById("app").onclick = () => frostflake.action.openNote({ token: "b" });`);

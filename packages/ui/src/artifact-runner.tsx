@@ -207,14 +207,13 @@ export function ArtifactRunner({
     vm.current?.dispatch({ type: "refresh", targetId: "root", gesture: false, eventId: "" });
   }, [refreshKey]);
 
-  const send = (event: ArtifactDomEvent) => {
+  const send = ({ typed, ...event }: ArtifactDomEvent) => {
     if (!vm.current) return;
     if (event.type === "input" && draftKey && event.value !== undefined) {
       const field = artifactFields(snapshot).find((entry) => entry.nodeId === event.targetId);
       if (field) keepDraft(draftKey, field.name, event.value);
     }
-    const id = newId();
-    click.current.begin(id);
+    const id = click.current.begin(newId(), typed);
     setTrouble("");
     // data-open-note: the host opens the note itself, with this click's one action.
     const token = event.type === "click" ? noteToOpen(snapshot, event.targetId) : null;

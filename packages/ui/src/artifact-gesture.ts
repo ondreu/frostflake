@@ -17,15 +17,28 @@ export function callName(method: string): string {
   return `frostflake.${method.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())}()`;
 }
 
-export function createClickPass(now: () => number = () => performance.now()) {
-  let pass: { id: string; expires: number; by?: string } | null = null;
+export function createClickPass(now: () => number = () => performance.now(), afterPress: (run: () => void) => void = (run) => { setTimeout(run, 0); }) {
+  let pass: { id: string; expires: number; typed: boolean; by?: string } | null = null;
+  let pressed = false;
   return {
-    begin(id: string) { pass = { id, expires: now() + CLICK_LIFETIME_MS }; },
+    /**
+     * A press by the user, and the id its event goes by. One press on a tick box
+     * is a click and a change: they share one pass. Text being `typed` lets the
+     * page save its own data and nothing else.
+     */
+    begin(id: string, typed = false): string {
+      if (!typed && pressed && pass) return pass.id;
+      pass = { id, expires: now() + CLICK_LIFETIME_MS, typed };
+      pressed = !typed;
+      if (pressed) afterPress(() => { pressed = false; });
+      return id;
+    },
     clear() { pass = null; },
     /** Whether this call has the user's click, using it up if the call is one that does. */
     take(method: string, eventId: string | null): { gesture: true } | { gesture: false; refusal: ClickRefusal } {
       if (!eventId || !pass) return { gesture: false, refusal: { why: "none" } };
       if (pass.id !== eventId) return { gesture: false, refusal: { why: "late" } };
+      if (pass.typed && usesClick(method) && !method.startsWith("state.")) return { gesture: false, refusal: { why: "none" } };
       if (pass.by) return { gesture: false, refusal: { why: "used", by: pass.by } };
       if (now() > pass.expires) return { gesture: false, refusal: { why: "late" } };
       if (usesClick(method)) pass.by = method;
