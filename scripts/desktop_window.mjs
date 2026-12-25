@@ -77,6 +77,27 @@ async function webdriver(method, path, body) {
   return value;
 }
 
+/** Keeps the last changes of focus and the menus and fields taken off the page, to be told when a step fails. */
+const TRACE = `if (!window.__trace) {
+  const log = window.__trace = [];
+  const name = (node) => !node?.tagName ? '-' : node.tagName.toLowerCase() + '.' + String(node.getAttribute('class') ?? '').slice(0, 40)
+    + (node.getAttribute('aria-label') ? '[' + node.getAttribute('aria-label').slice(0, 30) + ']' : '');
+  const note = (text) => { log.push(Math.round(performance.now()) + ' ' + text); if (log.length > 40) log.shift(); };
+  const focus = HTMLElement.prototype.focus;
+  HTMLElement.prototype.focus = function (...options) {
+    note('focus() ' + name(this) + ' by ' + String(new Error().stack ?? '').split('\\n').slice(1, 5).map((line) => line.replace(/@.*\\//, '@')).join(' < '));
+    return focus.apply(this, options);
+  };
+  document.addEventListener('focusout', (event) => note('focus left ' + name(event.target) + ' for ' + name(event.relatedTarget)), true);
+  window.addEventListener('blur', () => note('window blur'));
+  window.addEventListener('focus', (event) => { if (event.target === window) note('window focus'); });
+  const parts = '.editor-options, .grid-cell-input, [role=grid], dialog';
+  new MutationObserver((changes) => { for (const change of changes) {
+    for (const node of change.removedNodes) if (node.matches?.(parts) || node.querySelector?.(parts)) note('removed ' + name(node));
+    if (change.type === 'attributes') note((change.target.open ? 'opened ' : 'closed ') + name(change.target));
+  } }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
+}`;
+
 class Window {
   constructor(id) {
     this.id = id;
@@ -98,6 +119,11 @@ class Window {
   run(script, ...args) {
     return this.call("POST", "/execute/sync", { script, args });
   }
+  /** The error of a failed step, with what happened in the window before it. */
+  async told(error) {
+    const trace = await this.run("return (window.__trace ?? []).slice(-25).concat('focus is on ' + document.activeElement?.outerHTML.slice(0, 160))").catch(() => []);
+    return new Error(`${error.message}\n  before it:\n    ${trace.join("\n    ")}`);
+  }
   /** Calls a Tauri command the way the app does: `{ok}` or `{error}`. */
   invoke(command, args = {}) {
     return this.call("POST", "/execute/async", {
@@ -114,10 +140,10 @@ class Window {
       script: `${ARRIVE} arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });`,
       args: [{ [ELEMENT]: element }],
     });
-    await this.call("POST", `/element/${element}/click`, {});
+    try { await this.call("POST", `/element/${element}/click`, {}); } catch (error) { throw await this.told(error); }
   }
   async type(element, text) {
-    await this.call("POST", `/element/${element}/value`, { text });
+    try { await this.call("POST", `/element/${element}/value`, { text }); } catch (error) { throw await this.told(error); }
   }
   async clear(element) {
     await this.call("POST", `/element/${element}/clear`, {});
@@ -128,6 +154,7 @@ class Window {
     // first paint; the button can exist before that. Retry until the dialog
     // is really open instead of dispatching once into a not-yet-ready page.
     await openSwitcher(this);
+    await this.run(TRACE);
     await this.type(await this.css("dialog.switcher input[aria-label='Find a note']"), `${path}\uE007`);
     // Enter opens what the search answers; until then the dialog stays.
     await this.until("return !document.querySelector('dialog.switcher[open]')");
@@ -142,7 +169,7 @@ class Window {
       if (value) return value;
       await new Promise((done) => setTimeout(done, 100));
     }
-    throw new Error(`Timed out waiting for ${script}`);
+    throw await this.told(new Error(`Timed out waiting for ${script}`));
   }
   status() {
     return this.run("return document.querySelector('p.status').textContent");
