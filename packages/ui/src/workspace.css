@@ -9,7 +9,6 @@
   overflow: hidden;
 }
 .native-titlebar ~ .app { --titlebar-height: 30px; height: calc(100dvh - var(--titlebar-height)); }
-.native-titlebar ~ .welcome { min-height: calc(100dvh - 30px); }
 .native-titlebar {
   display: flex;
   align-items: center;
@@ -527,112 +526,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .tag-rename-preview ul { margin: var(--space-2) 0; padding-inline-start: var(--space-4); }
 .tag-readonly { margin: var(--space-2) var(--space-3); color: var(--color-text-muted); font-size: var(--type-meta); }
 
-/* Quiet Crystal welcome. The official mark is embedded from the brand asset. */
-.quiet-welcome {
-  position: relative;
-  display: grid;
-  /* Everything hangs from the same top edge, so no step moves the mark. */
-  align-content: start;
-  justify-items: center;
-  padding: clamp(var(--space-7), 13dvh, 150px) var(--space-4) calc(var(--space-8) + var(--space-10));
-  min-height: 100dvh;
-  overflow: clip;
-  background: var(--color-canvas);
-}
-.quiet-welcome-content { z-index: 1; width: min(100%, 440px); display: grid; gap: var(--space-6); }
-#root:has(> .native-titlebar + .quiet-welcome) { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
-.native-titlebar + .quiet-welcome { min-height: 0; overflow-y: auto; }
-.quiet-welcome .welcome-head { display: grid; justify-items: center; gap: var(--space-3); }
-.quiet-welcome .welcome-head h1 { font-size: clamp(32px, 6vw, 46px); }
-.quiet-welcome .welcome-head p { margin: 0; font-size: var(--type-subheading); color: var(--color-text-secondary); }
-.welcome-mark svg { display: block; width: clamp(64px, 12dvh, 88px); height: auto; }
-.welcome-mark svg > g path { animation: welcome-facet 350ms backwards; animation-delay: calc(var(--facet, 0ms) + var(--blade, 0ms)); }
-.welcome-mark svg > g:nth-of-type(2) { --blade: 85ms; }
-.welcome-mark svg > g:nth-of-type(3) { --blade: 170ms; }
-.welcome-mark svg > g:nth-of-type(4) { --blade: 255ms; }
-.welcome-mark svg > g:nth-of-type(5) { --blade: 340ms; }
-.welcome-mark svg > g:nth-of-type(6) { --blade: 425ms; }
-.welcome-mark svg > g path:nth-of-type(2) { --facet: 100ms; }
-.welcome-mark svg > g path:nth-of-type(3) { --facet: 200ms; }
-@keyframes welcome-facet { from { opacity: 0; } }
-.welcome-snow { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.welcome-snow i {
-  position: absolute;
-  width: 3px;
-  height: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--color-snow);
-  animation: welcome-drift linear infinite;
-}
-.welcome-snow i:nth-child(3n) { width: 5px; height: 5px; }
-.quiet-welcome[data-snow="false"] .welcome-snow { display: none; }
-@keyframes welcome-drift {
-  from { transform: translate(-12px, -100dvh); }
-  to { transform: translate(20px, 100dvh); }
-}
-.quiet-welcome .welcome-motion { position: absolute; z-index: 1; inset: auto var(--space-3) var(--space-3) auto; font-size: var(--type-meta); }
-.quiet-welcome .welcome-motion[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
-.welcome-choices { display: grid; gap: var(--space-3); }
-:is(.welcome-choices, .folder-question) .welcome-choice {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-4);
-  height: auto;
-  min-height: 58px;
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-card);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: var(--type-ui);
-  text-align: start;
-}
-.welcome-choice:hover:not(:disabled) { background: var(--color-surface-2); filter: none; }
-.welcome-choice span { display: grid; gap: var(--space-1); }
-.welcome-choice small, .quiet-welcome footer { color: var(--color-text-muted); font-weight: 400; }
-.welcome-choice > .icon:first-child { color: var(--color-accent-ink); width: var(--icon-action); height: var(--icon-action); }
-.welcome-choice > .icon:last-child { color: var(--color-text-muted); }
-.quiet-recent h2 { font-size: var(--type-subheading); margin: 0 0 var(--space-3); }
-.quiet-recent .welcome-vault {
-  min-width: 0;
-  min-height: 64px;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-card);
-  background: var(--color-surface);
-}
-.quiet-recent .welcome-vault:hover:not(:disabled) { background: var(--color-surface-2); filter: none; }
-/* The one opened last is most often the one wanted. */
-.quiet-recent li:first-child .welcome-vault { border-color: var(--color-accent-ink); background: var(--color-accent-soft); }
-.quiet-recent li:first-child .vault-mark { background: var(--color-surface); }
-.welcome-vault-text, .welcome-vault-text > [id$="-more"] { display: grid; gap: var(--space-1); min-width: 0; }
-.welcome-vault-place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.quiet-recent .welcome-vault-name { font-size: var(--type-subheading); }
-.quiet-recent .welcome-vault-name { min-width: 0; overflow-wrap: anywhere; }
-.quiet-welcome footer { text-align: center; padding-bottom: var(--space-3); }
-/* A step takes the place of the choices: the same column, under the same mark. */
-.welcome-home { display: grid; gap: var(--space-4); }
-.welcome-home, .quiet-welcome .welcome-card { animation: welcome-step var(--motion-slow) var(--ease-ui); }
-@keyframes welcome-step { from { opacity: 0; } }
-.quiet-welcome .welcome-card {
-  min-width: 0;
-  width: 100%;
-  padding: var(--pad-card);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-card);
-  background: var(--color-surface);
-  box-shadow: none;
-  overflow-wrap: anywhere;
-}
-.quiet-welcome .welcome-card :is(h1, h2) { margin: 0; font-size: var(--type-subheading); line-height: 1.25; }
-.welcome-back { justify-self: start; padding-inline-start: 0; }
-.welcome-back .icon { transform: rotate(180deg); }
-@media (prefers-reduced-motion: reduce) { .welcome-snow { display: none; } .welcome-home, .quiet-welcome .welcome-card { animation: none; } }
-:root[data-motion="reduce"] .welcome-snow { display: none; }
 .vault-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .at-rest-settings { margin-block: var(--space-4); }
 .at-rest-state { display: flex; flex-wrap: wrap; gap: var(--space-2); overflow-wrap: anywhere; }
@@ -651,10 +544,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
   box-shadow: var(--elevation-dialog);
 }
 .vault-permission h3 { margin: 0; }
-.folder-question[open] { display: grid; gap: var(--space-4); }
-.folder-question h3 { overflow-wrap: anywhere; }
-.folder-question .welcome-choice { grid-template-columns: auto minmax(0, 1fr); }
-.folder-question .vault-settings-actions { justify-content: end; }
 .new-object-split .new-obj:only-child { border-radius: var(--radius-pill); }
 .quick-actions .new-obj, .quick-actions .new-obj-arrow { background: var(--color-accent); color: var(--color-on-accent); }
 .new-object-menu { max-height: min(320px, 55dvh); overflow: auto; }

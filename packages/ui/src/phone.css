@@ -271,8 +271,6 @@
    above it, search and tables end at it, and everything else makes room. */
 :root[data-keyboard] .app.phone-shell:not(:has(.phone-tools, .phone-search, .grid-view, .workbook-view)) { height: calc(100dvh - var(--keyboard-inset)); }
 :root[data-keyboard] dialog:modal { max-height: calc(100dvh - var(--keyboard-inset) - var(--safe-top)) !important; margin-bottom: var(--keyboard-inset) !important; }
-:root[data-keyboard] .welcome { padding-bottom: calc(var(--space-10) + var(--keyboard-inset)); }
-.welcome { padding-top: calc(var(--space-10) + var(--safe-top)); }
 
 @keyframes phone-sheet-in { from { transform: translateY(100%); } }
 @keyframes phone-fade { from { opacity: 0; } }

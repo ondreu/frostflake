@@ -136,7 +136,7 @@ pub fn object_notebook_files(types: &[crate::ObjectType]) -> Vec<SeedFile> {
 }
 
 /// What a new object notebook holds: its marker, types, views and task
-/// setting, and no page. The Guide notebook adds pages that show how the app
+/// setting, and no page. Snowbox, the sample notebook, adds pages that show how the app
 /// works, with made-up objects and files of every kind.
 pub fn object_seed_plan(today: &str, guide: bool) -> Vec<SeedFile> {
     let mut files = object_notebook_files(crate::object_notebook_types().types());
@@ -155,7 +155,7 @@ pub fn object_seed_plan(today: &str, guide: bool) -> Vec<SeedFile> {
 
 const TASK_SETTING: &[u8] = b"{\"filter\":\"#task\"}\n";
 
-/// The Guide notebook's own files. Everybody and everything in them is made
+/// The files of Snowbox, the sample notebook. Everybody and everything in them is made
 /// up. `{{TODAY}}` stands for the day the notebook is made.
 const GUIDE: &[(&str, &str)] = &[
     // The left panel shows where to start, whatever page the app opens on.

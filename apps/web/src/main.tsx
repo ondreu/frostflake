@@ -108,7 +108,7 @@ async function reopenFolder(folder: LastFolder): Promise<boolean> {
   }
   root.render(<main className="reopen-folder"><h1>{folder.name}</h1>
     <p>{t("app.boot.folder", "Your browser asks again before Frostflake can read this folder.")}</p>
-    <p><button type="button" autoFocus onClick={() => void handle.requestPermission?.({ mode })
+    <p><button type="button" className="primary" autoFocus onClick={() => void handle.requestPermission?.({ mode })
       .then(async (answer) => {
         // Editing refused, reading still allowed: the folder opens to read.
         if (answer === "granted") await show(mode === "readwrite");

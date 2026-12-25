@@ -115,7 +115,7 @@ async function create(window, { name, fromWelcome = false }) {
     await window.click(await window.button("Switch vault…"));
   }
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="New notebook"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label^="New notebook"]'));
   const input = await window.css("form.welcome-card input:not([type])");
   await window.clear(input);
   await window.type(input, name);

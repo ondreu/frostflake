@@ -4,6 +4,8 @@
 // app's own (English) for the fixed ones. A file name is not a date shown to
 // anyone: the core builds those, and they never pass through here.
 
+import { t } from "./i18n.ts";
+
 export type DateStyle = "short" | "long";
 export type DateFormats = { shortDate: string; longDate: string };
 
@@ -132,4 +134,15 @@ export function dateTime(at: number, zone?: string): string {
   if (Number.isNaN(date.getTime())) return "";
   const local = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", ...(zone ? { timeZone: zone } : {}) }).format(date);
   return `${shortDate(local)}, ${clockTime(date, zone)}`;
+}
+
+/** When something was last done, in the shortest words: "Today, 9:30 AM", "Yesterday", "Dec 22". */
+export function lastTime(at: number, now = Date.now(), zone?: string): string {
+  const day = (time: number) => new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", ...(zone ? { timeZone: zone } : {}) }).format(time);
+  if (!Number.isFinite(at)) return "";
+  const then = day(at), today = day(now);
+  if (then === today) return t("date.todayAt", "Today, {time}", { time: clockTime(at, zone) });
+  // Noon keeps clear of a day that is an hour shorter or longer.
+  if (then === new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10)) return t("date.yesterday", "Yesterday");
+  return shortDate(then, then.slice(0, 4) !== today.slice(0, 4));
 }

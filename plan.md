@@ -25,6 +25,7 @@ Frostflake is a local-first, Obsidian-compatible Markdown notes app: notes, grap
 - Markdown tables near Obsidian "Markdown spreadsheets" parity without live formulas; filter/sort view-only, sort may be kept; one-time calculations may write values (December 15, 2026) — [docs/table-parity.md](docs/table-parity.md), [grid parity](docs/design/grid-parity.md).
 - Knap template language in Rust with conformance fixtures, lazy on web (December 14, 2026) — [docs/design/knap.md](docs/design/knap.md).
 - Object views are `.base` files; template frontmatter is the object definition; property types use `.obsidian/types.json` (December 13–14, 2026) — [docs/objects.md](docs/objects.md).
+- Welcome screen: the snowy page; notebooks first, other ways in beside them, My own way smaller; the sample notebook is Snowbox, and an earlier Guide still opens (December 25, 2026) — [UI spec](docs/ui-spec.md#welcome).
 - Hearth home grid in `.frostflake/`, one artifact per card; click applies with Undo; session-only in unconfirmed external vault; default start screen (December 12, 2026) — [docs/design/hearth.md](docs/design/hearth.md).
 - Artifacts interact with the vault; habit tracker data in daily-note frontmatter or CSV attachment, chosen at setup (December 14, 2026) — [artifact vault API](docs/design/artifact-vault-api.md).
 - Plainva inspiration only, no copied code; Obsidian portability is a hard constraint (December 14, 2026) — [Plainva comparison](docs/design/plainva-comparison.md).

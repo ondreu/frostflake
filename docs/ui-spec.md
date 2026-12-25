@@ -717,7 +717,27 @@ is new and has **Run the new version**. A card that stopped always says why,
 with the line for an error in its code, and has **Run again** (December 24;
 [Hearth](design/hearth.md#cards-that-follow-an-artifact-december-24-2026)).
 
-### Welcome: a new notebook and import
+### Welcome
+
+- **Two surfaces.** The notebooks stand on a page of snow, the other ways in on
+  a winter morning beside it; on a phone the morning is a strip above and the
+  ways in are a panel below. The kit is `welcome-art.tsx` and `welcome.css`.
+- **Notebooks first.** The one opened last is large, with its cover, when it was
+  opened, and Open. The next ones are rows; Show all opens the rest. "…", a
+  right click or a long press gives Open and Delete… or Remove from this list;
+  deleting asks in the same place.
+- **Other ways in**: New notebook, Open a folder, Join a synced notebook,
+  Import notes…, Snowbox. With no notebook yet, the screen offers a notebook of
+  objects, Snowbox and, smaller, My own way.
+- **Snowbox** is the sample notebook. It is made once and opened after that;
+  one made under its earlier name, Guide, opens too.
+- **A folder** opened for the first time asks once how: read and edit, or only
+  read. The answer belongs to the folder.
+- **Keyboard**: the arrow keys go to what stands next, Escape goes back a step,
+  and the focus returns to where the step was entered. Movement is short and is
+  gone when the system or Settings asks for less motion.
+
+### A new notebook and import
 
 - **New notebook** asks what kind it is with two cards: Objects (recommended,
   larger) and My own way (an empty folder notebook). The recommended card is
@@ -732,6 +752,9 @@ with the line for an error in its code, and has **Run again** (December 24;
   *Ready to import*: how many of each, then folded lists of every change and
   everything left out. A file that could not be read is never folded away.
 - Back keeps every answer. Nothing is written before Import.
+- An import begun in Settings ends the same way as one from the welcome screen:
+  Open the notebook goes to the imported one, Stay here goes on with the open
+  one. The notes are always in a new notebook.
 
 ### Settings
 
