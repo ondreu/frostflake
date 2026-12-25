@@ -21,9 +21,15 @@ fn ask(query: &str) -> FindRequest {
 }
 
 fn paths(vault: &Vault, query: &str) -> Vec<String> {
+    vault.walk_again_for_tests();
     let found = vault.find_notes(&ask(query), SOON).unwrap();
     assert_eq!(found.reading, None);
     found.page.hits.into_iter().map(|hit| hit.path).collect()
+}
+
+fn count(vault: &Vault, query: &str) -> usize {
+    vault.walk_again_for_tests();
+    vault.find_notes(&ask(query), SOON).unwrap().page.total
 }
 
 /// A vault without an index on the disk, opened just now.
@@ -39,6 +45,7 @@ fn kept(root: &Path, index: &Path) -> Vault {
 
 /// Everything the app and its agents ask of the index, as text.
 fn answers(vault: &Vault) -> Vec<(String, String)> {
+    vault.walk_again_for_tests();
     let mut all = Vec::new();
     let mut say = |name: &str, answer: serde_json::Value| {
         all.push((
@@ -562,7 +569,7 @@ fn words_one_window_swept_out_are_read_again_by_the_other() {
     let two = kept(&root, &index);
     paths(&one, "alpha");
     one.save_index();
-    let count = |vault: &Vault| vault.find_notes(&ask("alpha"), SOON).unwrap().page.total;
+    let count = |vault: &Vault| count(vault, "alpha");
     let all = count(&two);
     let (inside, outside) = (root.join("F5"), home.path().join("F5"));
     fs::rename(&inside, &outside).unwrap();
@@ -620,17 +627,11 @@ fn many_edits_leave_no_old_words_and_little_waste() {
                 format!("round{round} {more}\n"),
             );
         }
-        assert_eq!(vault.find_notes(&ask("alpha"), SOON).unwrap().page.total, 0);
+        assert_eq!(count(&vault, "alpha"), 0);
         vault.save_index();
     }
-    assert_eq!(
-        vault.find_notes(&ask("round119"), SOON).unwrap().page.total,
-        100
-    );
-    assert_eq!(
-        vault.find_notes(&ask("round118"), SOON).unwrap().page.total,
-        0
-    );
+    assert_eq!(count(&vault, "round119"), 100);
+    assert_eq!(count(&vault, "round118"), 0);
     same(&vault, &plain(&root));
     let after = index_size(&index).unwrap();
     assert!(after < 8 * before + 4_000_000, "{before} {after}");

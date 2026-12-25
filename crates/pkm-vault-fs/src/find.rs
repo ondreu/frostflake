@@ -1304,6 +1304,14 @@ mod on_disk {
             self.finder.lock().texts
         }
 
+        /// The next question looks at the files again, test builds only: after
+        /// a slow walk one is answered by the names of before for a while.
+        #[cfg(feature = "fill-counters")]
+        #[doc(hidden)]
+        pub fn walk_again_for_tests(&self) {
+            self.finder.lock().walked = None;
+        }
+
         /// Reads what changed, if the index is on the disk; else false.
         pub(crate) fn finish_reading(&self) -> Result<bool, VaultError> {
             {
