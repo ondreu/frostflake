@@ -24,7 +24,7 @@ Per-device and per-vault: open tabs and active tab, sidebar/context widths and c
 
 ## Welcome and vault flow
 
-See BRAND. Three equal choices: Create a vault (default ready-to-use Frostflake vault), Open a folder (external Markdown/Obsidian vault), Join a synced vault. Actual creation, read-only consent, convention detection, templates and join flow follow UI review and spec. Welcome branding is separate from the day-to-day shell. Use short clear labels; no technical setup for a default vault. Initial sample notes demonstrate basics by example, not mandatory tutorial. External editing requires explicit confirmation, no implicit writes. Keep controls accessible immediately, irrespective of animation.
+See BRAND and the UI spec. Notebooks first, the last one large; then New notebook, Open a folder (external Markdown/Obsidian vault), Join a synced notebook, Import notes…, Snowbox. Actual creation, read-only consent, convention detection, templates and join flow follow UI review and spec. Welcome branding is separate from the day-to-day shell. Use short clear labels; no technical setup for a default vault. Initial sample notes demonstrate basics by example, not mandatory tutorial. External editing requires explicit confirmation, no implicit writes. Keep controls accessible immediately, irrespective of animation.
 
 ## Final review refinements
 

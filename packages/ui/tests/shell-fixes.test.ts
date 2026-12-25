@@ -49,9 +49,9 @@ test("the editable title commits on Enter or blur and cancels on Escape", () => 
   assert.match(editor, /withDrawingSaved\(path,[\s\S]*?host\.moveNote!\(path, [^\n]*\.revision, target\)/);
 });
 
-test("welcome presents four choices without button hints: a new notebook, a synced one, a folder and the Guide", () => {
+test("welcome presents five other ways in without button hints: a new notebook, a folder, a synced one, an import and Snowbox", () => {
   const view = source("welcome.tsx");
-  assert.equal((view.match(/<WelcomeChoice\b/g) ?? []).length, 4);
+  assert.equal((view.match(/<WelcomeChoice\b/g) ?? []).length, 5);
   assert.doesNotMatch(view, /welcome-hint|welcome.slogan|WELCOME_COPY.footer/);
 });
 

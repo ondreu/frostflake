@@ -142,13 +142,14 @@ try {
         }
       }
       try {
-        await check("6 Welcome shows four choices with one short line each", async () => {
+        await check("6 Welcome shows three ways to begin and three others, with one short line each", async () => {
           await page.goto(origin);
-          const choices = page.locator(".welcome-choices .welcome-choice");
+          const choices = page.locator(".welcome-choice");
           await choices.last().waitFor();
-          assert.equal(await choices.count(), 4);
+          assert.equal(await choices.count(), 6);
           assert.deepEqual(await choices.locator("small").allTextContents(),
-            ["Start fresh, with objects or your own folders.", "Your notes are on another device already. Bring them here.", "Open an existing Markdown folder.", "A notebook that shows how the app works, to try things in."]);
+            ["People, projects, books, each with its own list.", "A notebook that shows how the app works, to try things in.", "Your own folders, with nothing set up for you.",
+              "Open an existing Markdown folder.", "Your notes are on another device already. Bring them here.", "See a preview before anything is copied."]);
           assert.equal(await page.locator(".welcome-head p, .quiet-welcome footer, .welcome-hint").count(), 0);
         });
 

@@ -215,8 +215,12 @@ function Summary({ preview }: { preview: Preview }) {
   );
 }
 
-export function ImportWizard({ host, onClose, onDone }: {
-  host: ImportHost | null; onClose: () => void; onDone?: () => void;
+export function ImportWizard({ host, onClose, onDone, mayOpen }: {
+  host: ImportHost | null; onClose: () => void;
+  /** The imported notebook is open: the page goes on with it. */
+  onDone: () => void;
+  /** Asked before the notebook at hand is left for the imported one. The import then also ends without opening it. */
+  mayOpen?: () => Promise<boolean>;
 }) {
   const [step, setStep] = useState<Step>("source");
   const [source, setSource] = useState("");
@@ -328,6 +332,11 @@ export function ImportWizard({ host, onClose, onDone }: {
     running: t("import.runningTitle", "Importing…"),
     done: t("import.doneTitle", "Your notes are in"),
   };
+  async function openNotebook(from: string) {
+    if (mayOpen && !await mayOpen()) return;
+    await host!.open!(from);
+    onDone();
+  }
   const failed = run?.skipped.filter((skip) => skip.reason.startsWith("write failed")) ?? [];
   const stopped = preview?.plan?.resume ? stoppedImport() : null;
 
@@ -395,10 +404,10 @@ export function ImportWizard({ host, onClose, onDone }: {
         </>}
         {step === "preview" && !stopped && <button type="submit" className="primary" disabled={!preview?.plan}>
           {t("import.run", "Import")}</button>}
-        {step === "done" && run && (host?.open && onDone
-          ? <button type="button" className="primary" onClick={() => void host.open!(run.destination).then(onDone, (error) => setMessage(errorMessage(error)))}>
-            {t("import.openNotebook", "Open the notebook")}</button>
-          : <button type="button" className="primary" onClick={onClose}>{t("common.done", "Done")}</button>)}
+        {step === "done" && run && host?.open && <button type="button" className="primary" onClick={() => void work("", () => openNotebook(run.destination))}>
+          {t("import.openNotebook", "Open the notebook")}</button>}
+        {step === "done" && run && (mayOpen || !host?.open) && <button type="button" className={host?.open ? "secondary" : "primary"} onClick={onClose}>
+          {host?.open ? t("import.stay", "Stay here") : t("common.done", "Done")}</button>}
       </div>
     </form>
   );

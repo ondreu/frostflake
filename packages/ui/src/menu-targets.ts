@@ -11,6 +11,9 @@ export const linkShapes = new WeakMap<Element, () => Exclude<PopItem, "-">[]>();
 /** An embed (an image, a file, a table) and everything its own bar offers. */
 export const embedMenus = new WeakMap<Element, () => PopItem[]>();
 
+/** Any other thing with a menu of its own: what it is called and what can be done with it. */
+export const thingMenus = new WeakMap<Element, () => { title: string; items: PopItem[] }>();
+
 /** A note's text: only what can be done at this moment is there. */
 export type TextMenu = {
   canWrite: boolean;

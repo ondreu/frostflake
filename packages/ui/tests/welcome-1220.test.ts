@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { WELCOME_COPY } from "../src/welcome-copy.ts";
+import { sampleNotebook, WELCOME_COPY } from "../src/welcome-copy.ts";
+import { nearest } from "../src/welcome-keys.ts";
 
 /**
  * Slice 2 of docs/design/object-notebook.md: two clear ways in, no presets,
@@ -23,7 +24,8 @@ test("New notebook is the primary way in and says what it is in plain words", ()
   assert.match(WELCOME_COPY.newNotebookDescription, /objects or your own folders/i);
   const welcome = source("welcome.tsx");
   assert.match(welcome, /WELCOME_COPY\.newNotebook/, "the primary choice uses the new copy");
-  assert.match(welcome, /primary/, "the primary choice is marked for the renderer");
+  assert.match(welcome, /<FirstChoice cover=\{OBJECTS_COVER\}[\s\S]*?primary/, "a notebook of objects is the primary way to the first one");
+  assert.match(welcome, /<FirstChoice cover=\{OWN_WAY_COVER\}[\s\S]*?quiet/, "the person's own way is there, drawn smaller");
 });
 
 test("Open a folder opens existing Markdown files", () => {
@@ -68,7 +70,7 @@ test("A new notebook asks how notes are kept: objects first, or the person's own
   const styles = body(welcome, "const NOTEBOOK_STYLES", "];");
   assert.match(styles, /value: "objects"[\s\S]*recommended: true[\s\S]*value: "folders"/, "objects come first, recommended");
   assert.doesNotMatch(body(styles, 'value: "folders"', "}"), /recommended/);
-  assert.match(welcome, /useState<NotebookStyle>\("objects"\)/, "objects are chosen to begin with");
+  assert.match(welcome, /start = "objects"[\s\S]*useState<NotebookStyle>\(start\)/, "objects are chosen to begin with");
   const web = readFileSync(new URL("../../../apps/web/src/vault-host.ts", import.meta.url), "utf8");
   assert.match(web, /folders \? \[\] : await core\.seedPlan/, "the person's own way writes no files");
 });
@@ -83,14 +85,39 @@ test("No preset choice and no sliders remain on Welcome", () => {
 test("The recent notebooks list stays", () => {
   const welcome = source("welcome.tsx");
   assert.match(welcome, /welcome\.yourNotebooks/, "recent notebooks remain on the welcome screen");
-  assert.match(welcome, /className="welcome-vault"/, "each recent notebook opens from the list");
+  assert.match(welcome, /className: "welcome-vault"/, "each recent notebook opens from the list");
 });
 
-test("The example files are in the Guide only, which is made once and opened after that", () => {
-  assert.equal(WELCOME_COPY.guide, "Guide");
+test("The example files are in Snowbox only, which is made once and opened after that", () => {
+  assert.equal(WELCOME_COPY.snowbox, "Snowbox");
   const welcome = source("welcome.tsx");
-  const guide = body(welcome, "async function openGuide()", "async function openOther()");
-  assert.match(guide, /vaults\?\.find\([\s\S]*await open\(there\.location\)[\s\S]*guide: true/, "one that is there opens; else it is made");
+  const sample = body(welcome, "async function openSample()", "async function openOther()");
+  assert.match(sample, /sampleNotebook\(vaults \?\? \[\]\)[\s\S]*await open\(there\.location\)[\s\S]*guide: true/, "one that is there opens; else it is made");
   const web = readFileSync(new URL("../../../apps/web/src/vault-host.ts", import.meta.url), "utf8");
-  assert.match(web, /core\.seedPlan\(today, true, [^)]*guide/, "only the Guide asks the core for its files");
+  assert.match(web, /core\.seedPlan\(today, true, [^)]*guide/, "only Snowbox asks the core for its files");
+});
+
+test("A sample notebook made under its earlier name, Guide, still opens", () => {
+  const vault = (name: string, more = {}) => ({ name, kind: "app", writable: true, ...more });
+  assert.equal(sampleNotebook([vault("Notes")]), undefined);
+  assert.equal(sampleNotebook([vault("Notes"), vault("Guide")])?.name, "Guide");
+  assert.equal(sampleNotebook([vault("Guide"), vault("Snowbox")])?.name, "Snowbox", "the one of today comes first");
+  assert.equal(sampleNotebook([vault("Guide", { kind: "external" }), vault("Snowbox", { writable: false })]), undefined, "a folder of the person's own is not the sample");
+});
+
+test("The arrow keys go to what stands next, straight ahead first", () => {
+  const at = (left: number, top: number, width = 100, height = 40) => ({ left, top, right: left + width, bottom: top + height });
+  // A notebook, its menu, the next notebook, and a way in beside them.
+  const places = [at(0, 0), at(110, 0, 40), at(0, 50), at(300, 60)];
+  assert.equal(nearest("ArrowDown", places[0], places), 2);
+  assert.equal(nearest("ArrowRight", places[0], places), 1);
+  assert.equal(nearest("ArrowRight", places[2], places), 3);
+  assert.equal(nearest("ArrowUp", places[2], places), 0);
+  assert.equal(nearest("ArrowLeft", places[0], places), -1);
+});
+
+test("An import ends in the imported notebook also when it began in Settings", () => {
+  const settings = body(source("settings.tsx"), "<ImportWizard", "/>");
+  assert.match(settings, /onDone=/, "Settings goes on with the notebook the import opened");
+  assert.match(settings, /mayOpen=\{mayLeave\}/, "after asking about what is not saved in the one at hand");
 });

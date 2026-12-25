@@ -10,11 +10,11 @@ Master SVG: `../../assets/brand/frostflake.svg` (viewBox 0 0 128 128). Use that 
 
 No routine app name or prominent logo in the editor/shell; vault name and content take priority. Logo/name on welcome, About, launcher, public website and documentation. No decorative snow in the working editor. In Glacier only, a subtle Hexafold without the product name and optional calm snow may appear in Quick access; the graph may also use very faint snowfall. Both must honor reduced motion and be non-interactive. Optional quiet illustrations in empty lists, not blank notes.
 
-## Quiet Crystal welcome — approved direction
+## Snowy page welcome — approved direction (December 25, 2026)
 
-Centered composition, master Hexafold, Frostflake title, two-line slogan (one line where space permits), three visually equal vertically stacked choices (Create a vault, Open a folder, Join a synced vault), short functional descriptions if useful, no dominant action. Footer “Markdown · Private · Open source”. Light icy canvas / dark deep blue canvas, matching Glacier family. Use the same theme semantic text colors for contrast; branded master stays unchanged. A very subtle large Hexafold backdrop is optional, not part of the selected B composition; default to no backdrop. Mobile stacks naturally, scroll if needed. No card enclosing the entire welcome; three choices are quiet rounded surfaces. The actual actions follow the vault rules in the UI review.
+Two flat surfaces: a page of snow with the notebooks, and a winter morning (ice-blue sky, a moon, mountains, a few trees) with the Hexafold, the name and the other ways in. Notebooks have a cover, a spine and a bookmark, after a notebook on a shelf. A dark theme has the same view before dawn. Calm and tidy: no gradients, no glow, no technical words, nothing in front of the text. My own way is offered smaller than a notebook of objects. This replaces the Quiet Crystal composition of three equal choices.
 
-Every step (new notebook, join, import) takes the place of the choices: the same column, under the same mark and snow. The page hangs from its top edge, so nothing moves sideways or up when a step or the recent vaults appear.
+Every step (new notebook, join, import) takes the place of the notebooks; the morning beside it stays as it is, so nothing jumps.
 
 Facet formation (C): the final master is stationary; individual facets fade into place, no scale or rotation. Fade 350ms, stagger 85ms per sixfold blade and 100ms per facet, total ~975ms. Play once on welcome/long initial startup, not every note. Reduced motion shows final logo immediately. Controls available at once.
 

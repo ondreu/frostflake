@@ -156,7 +156,7 @@ const probeScript = `(() => {
   } catch {}
   const targets = {
     shell: '[data-boot-shell]',
-    welcome: 'button[aria-label="New notebook"]',
+    welcome: 'button[aria-label^="New notebook"]',
     form: '#create-heading',
     progress: '[data-create-stage="creating"], [data-create-stage="starters"], [data-create-stage="ready"]',
     // Load fixtures have root notes. A new object notebook's starter notes
