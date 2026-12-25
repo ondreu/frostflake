@@ -10,8 +10,16 @@ const MAX_BYTES = 1024 * 1024;
 
 const refused = (code: string, message: string): CommandError => ({ kind: "failed", code, message });
 
-export function aiFiles({ store, revision, writable, onWrite }: {
-  store: NoteStore; revision: (bytes: Uint8Array) => string; writable: () => boolean; onWrite: () => void;
+/** What a file says; null when it is too large or not text. */
+function textOf(bytes: Uint8Array): string | null {
+  if (bytes.length > MAX_BYTES) return null;
+  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); } catch { return null; }
+}
+
+export function aiFiles({ store, revision, hash, writable, onWrite }: {
+  store: NoteStore; revision: (bytes: Uint8Array) => string;
+  /** The same as `revision`, for bytes that are not text too: the core refuses those. */
+  hash: (bytes: Uint8Array) => Promise<string>; writable: () => boolean; onWrite: () => void;
 }): AiFiles {
   const check = (path: string) => { if (!isAiPath(path)) throw refused("invalid_path", "That is not one of the AI workspace's files."); };
   const change = (path: string) => {
@@ -31,8 +39,8 @@ export function aiFiles({ store, revision, writable, onWrite }: {
     read: async (paths) => { paths.forEach(check); return Promise.all(paths.map(async (path) => {
       try {
         const bytes = await store.readBytes(path);
-        if (bytes === null || bytes.length > MAX_BYTES) return null;
-        return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), revision: revision(bytes) };
+        const text = bytes && textOf(bytes);
+        return bytes === null || text === null ? null : { text, revision: revision(bytes) };
       } catch { return null; }
     })); },
     async write(path, text, expected) {
@@ -50,9 +58,13 @@ export function aiFiles({ store, revision, writable, onWrite }: {
     async trash(path, expected) {
       change(path);
       const target = trashPathFor(path, await store.list());
-      const current = await now(path);
-      if (current !== expected) throw { kind: "conflict", current_revision: current ?? revision(new Uint8Array()) } satisfies CommandError;
-      await store.renameIf(path, target, expected);
+      const bytes = await store.readBytes(path);
+      const current = bytes === null ? null : await hash(bytes);
+      // Without a revision only what nobody could read is removed: a text has to be seen first.
+      if (current === null || (expected === null ? textOf(bytes!) !== null : current !== expected)) {
+        throw { kind: "conflict", current_revision: current ?? revision(new Uint8Array()) } satisfies CommandError;
+      }
+      await store.renameIf(path, target, current);
       const meta = trashMetaPath(target);
       try { if (meta) await store.put(meta, new TextEncoder().encode(trashMetaText({ original_path: path, deleted_at_ms: Date.now() }))); }
       catch { /* it can still be put back by its name */ }

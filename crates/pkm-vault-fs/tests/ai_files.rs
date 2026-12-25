@@ -29,7 +29,7 @@ fn nothing_outside_the_ai_folders_is_reachable() -> Result<()> {
         );
         assert_eq!(
             vault
-                .trash_ai_file(path, Revision::of(b"mine"))
+                .trash_ai_file(path, Some(Revision::of(b"mine")))
                 .unwrap_err()
                 .code(),
             "invalid_config_path"
@@ -64,7 +64,10 @@ fn a_skill_changed_elsewhere_is_not_overwritten() -> Result<()> {
         "conflict"
     );
     assert_eq!(
-        vault.trash_ai_file(SKILL, revision).unwrap_err().code(),
+        vault
+            .trash_ai_file(SKILL, Some(revision))
+            .unwrap_err()
+            .code(),
         "conflict"
     );
     assert_eq!(fs::read_to_string(fixture.path().join(SKILL))?, "theirs");
@@ -88,7 +91,7 @@ fn an_agents_memory_is_guarded_and_restorable() -> Result<()> {
             .code(),
         "conflict"
     );
-    let trashed = vault.trash_ai_file(MEMORY, second)?;
+    let trashed = vault.trash_ai_file(MEMORY, Some(second))?;
     assert!(vault.read_ai_file(MEMORY)?.is_none());
     assert_eq!(vault.restore_from_trash(&trashed)?.path, MEMORY);
     assert_eq!(vault.read_ai_file(MEMORY)?.unwrap().0, "- Žije v Praze\n");
@@ -100,7 +103,7 @@ fn a_removed_skill_can_be_restored() -> Result<()> {
     let fixture = tempfile::tempdir()?;
     let vault = Vault::open(fixture.path())?;
     let revision = vault.write_ai_file(SKILL, "text", None)?;
-    let trashed = vault.trash_ai_file(SKILL, revision)?;
+    let trashed = vault.trash_ai_file(SKILL, Some(revision))?;
     assert!(vault.read_ai_file(SKILL)?.is_none());
     assert_eq!(fs::read_to_string(fixture.path().join(&trashed))?, "text");
     let receipt = vault.restore_from_trash(&trashed)?;
@@ -158,5 +161,30 @@ fn one_broken_or_oversized_file_does_not_hide_the_others() -> Result<()> {
     assert_eq!(vault.agent_chats()?.len(), 1);
     // A path outside the folders is still refused, not skipped.
     assert!(vault.read_ai_files(&["Note.md".into()]).is_err());
+    Ok(())
+}
+
+/// A memory that arrived damaged or too large can be cleared away without
+/// having been read, and comes back from the Trash as it was.
+#[test]
+fn a_file_nobody_can_read_goes_to_the_trash_whole() -> Result<()> {
+    const MEMORY: &str = ".frostflake/memory/frosty.md";
+    let fixture = tempfile::tempdir()?;
+    let vault = Vault::open(fixture.path())?;
+    let revision = vault.write_ai_file(MEMORY, "- Readable\n", None)?;
+    assert_eq!(
+        vault.trash_ai_file(MEMORY, None).unwrap_err().code(),
+        "conflict",
+        "a text somebody could read is not removed unseen"
+    );
+    vault.trash_ai_file(MEMORY, Some(revision))?;
+    assert!(vault.trash_ai_file(MEMORY, None).is_err(), "nothing there");
+    for bytes in [vec![0xff, 0xfe, b'x'], vec![b'x'; (1 << 20) + 1]] {
+        fs::write(fixture.path().join(MEMORY), &bytes)?;
+        assert_eq!(vault.read_ai_files(&[MEMORY.into()])?, [None]);
+        let trashed = vault.trash_ai_file(MEMORY, None)?;
+        assert!(!fixture.path().join(MEMORY).exists());
+        assert!(fs::read(fixture.path().join(&trashed))? == bytes);
+    }
     Ok(())
 }

@@ -202,11 +202,15 @@ the "Agent work" board is gone, but a job that needs the user stays noticeable.
 - **Memory.** `remember` and `forget` are change cards: Apply, Undo, and
   forgetting is asked about in every mode. The memory is vault content, so the
   consent card lists "What Frosty remembers" before it is first sent in a chat,
-  again for a new line and for a new address. Instructions are not asked about;
+  again for a new line and for a new address, and shows the new lines. A yes for
+  the whole chat ("Once a chat") does not cover lines that came later; "Never
+  ask" does. Instructions are not asked about;
   the form says that they go with every message.
 - **A chat keeps its agent.** Picking another one starts a new chat. Chats from
   before have no agent and go on with Frosty, as do those of a deleted one. If
-  an agent's file cannot be read, nothing is sent.
+  an agent's file cannot be read (too large, not text), nothing is sent: only a
+  file that is really gone means Frosty. Such an agent or memory can still be
+  moved to the Trash, unread and whole.
 - **Ready-made skills** are `/shorten`, `/translate <language>`,
   `/meeting notes`, `/summarize` and `/sources`. They are in the app; editing one
   writes a file of that name, and removing the file brings the original back.
@@ -216,8 +220,9 @@ the "Agent work" board is gone, but a job that needs the user stays noticeable.
 - **Needs you.** Outside agents that wait are on top of the list, and the number
   is on the AI button, the dock and the phone's AI tile. A card that waits for
   the user in the chat counts too.
-- **Errors** drop a provider's own words when they repeat what was sent (the
-  message, notes, instructions or memory); the key is always removed.
+- **Errors** never hold a provider's own words, which may quote what was sent.
+  They give the status and, where the failure is a known one, its name in the
+  app's words.
 
 | Module | Role |
 | --- | --- |

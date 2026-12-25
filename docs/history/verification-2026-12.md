@@ -2764,6 +2764,18 @@ limits on jobs, test threads and Node memory. Pictures:
 - **Not verified.** The Linux desktop window and Android by hand; a real model;
   two devices changing one memory at the same time, only as a refused save.
 
+### After its review (December 25)
+
+- **Fixed.** A line that came to a memory later was sent without asking in
+  "Once a chat"; a chat whose agent's file could not be read went to Frosty with
+  Frosty's key; a new agent's own key was gone after a reload; a provider's
+  error could keep short pieces of what was sent. Found on the way: a chat whose
+  first message failed that way was kept as Frosty's.
+- **Tests.** Each fix was taken out again and its test failed
+  (`ai-assistants.test.ts`, `ai-files.test.ts`); the key after a reload is in
+  `web_ai_agents_probe.mjs`, which fails there on the build before. Rust:
+  `a_file_nobody_can_read_goes_to_the_trash_whole`.
+
 ## Search index on disk (December 24, 2026)
 
 Branch `claude/happy-volta-sprl50`, synthetic vaults only.

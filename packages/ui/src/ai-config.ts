@@ -444,6 +444,5 @@ export function subscribeAiConfig(listener: () => void): () => void {
 
 /** Removes the key from any text before it is shown or kept. */
 export function redactKey(text: string, key: string): string {
-  if (!key || key.length < 4) return text;
-  return text.split(key).join("•••");
+  return key ? text.split(key).join("•••") : text;
 }

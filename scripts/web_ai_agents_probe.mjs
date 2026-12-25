@@ -306,6 +306,12 @@ const places = [
       return "saved; its address and key stay on this device";
     });
     await attempt("desktop an agent answers with its own model, key and instructions", async () => {
+      // The key is remembered encrypted, so it is still there after a reload.
+      await page.reload();
+      await page.waitForFunction(() => !!window.pkmSpike, null, { timeout: 30000 });
+      await page.locator('[data-open-path="Winter trip.md"]').first().waitFor({ timeout: 20000 });
+      await workspace(page);
+      await ws.locator(".ai-history-foot").getByRole("button", { name: "Agents", exact: true }).click();
       await ws.getByRole("button", { name: "New chat with Editor" }).click();
       await ws.getByText("What can Editor do for you?").waitFor();
       await send(ws, "Hello");
@@ -353,6 +359,7 @@ const places = [
       await send(ws, "Hello");
       const card = ws.locator(".ai-share.pending");
       await card.getByText("What Editor remembers").waitFor();
+      assert.deepEqual(await card.locator(".ai-share-lines li").allInnerTexts(), ["- Never eats meat", "- Lives in Brno"], "the card shows the lines");
       await shot(page, "memory-consent");
       await card.getByRole("button", { name: "Send", exact: true }).click();
       await lastAnswer(ws, "Here you are.");
@@ -364,6 +371,40 @@ const places = [
       assert.deepEqual(await filesIn(page, ".frostflake/memory/"), {});
       assert.equal(Object.keys(await filesIn(page, ".trash/")).length, 1, "it can be put back");
       return "read, edited, asked about before it is sent, deleted into the Trash";
+    });
+    await attempt("desktop a damaged memory can be deleted, and a damaged agent sends nothing", async () => {
+      const damage = (path) => page.evaluate((path) => window.pkmSpike.store.put(path, new Uint8Array([0xff, 0xfe, 0x41])), path);
+      const [agentPath] = Object.keys(await filesIn(page, ".frostflake/assistants/"));
+      const good = await bytesOf(page, agentPath);
+      await damage(agentPath.replace("assistants", "memory"));
+      const open = async () => {
+        await ws.locator(".ai-history-foot").getByRole("button", { name: "Skills", exact: true }).click();
+        await ws.locator(".ai-history-foot").getByRole("button", { name: "Agents", exact: true }).click();
+      };
+      await open();
+      await agentRow("Editor").locator(".ai-row-main").click();
+      await ws.getByText("cannot be read", { exact: false }).waitFor();
+      await shot(page, "memory-damaged");
+      await ws.getByRole("button", { name: "Delete memory" }).click();
+      await ws.getByText("The memory is in the Trash.", { exact: false }).waitFor();
+      assert.deepEqual(await filesIn(page, ".frostflake/memory/"), {});
+      await ws.getByRole("button", { name: "New chat", exact: true }).last().click();
+      const before = log.length;
+      await damage(agentPath);
+      await send(ws, "Hello");
+      await ws.locator(".ai-messages .ai-error").filter({ hasText: "nothing was sent" }).waitFor();
+      assert.equal(log.length, before, "no address was asked");
+      await shot(page, "agent-damaged");
+      await open();
+      const row = ws.locator(".ai-row").filter({ hasText: "Its file cannot be read" });
+      await row.waitFor();
+      await row.locator(".ai-row-main").click();
+      await ws.getByRole("button", { name: "Move to Trash" }).waitFor();
+      await shot(page, "agent-damaged-page");
+      await put(page, { [agentPath]: good });
+      await open();
+      await agentRow("Editor").locator(".ai-row-main").click();
+      return "deleted into the Trash; nothing sent; repaired";
     });
     await attempt("desktop an error repeats neither the message, the instructions nor the key", async () => {
       await ws.getByRole("button", { name: "New chat", exact: true }).last().click();
@@ -455,6 +496,14 @@ const places = [
       await ws.getByText("Planner", { exact: true }).click();
       await ws.getByRole("textbox", { name: "What Planner remembers" }).scrollIntoViewIfNeeded();
       await shot(page, "phone-memory");
+      await ws.getByRole("button", { name: "New chat", exact: true }).last().click();
+      await send(ws, "Hello");
+      const card = ws.locator(".ai-share.pending");
+      await card.locator(".ai-share-lines li").filter({ hasText: "Never eats meat" }).waitFor();
+      await shot(page, "phone-memory-consent");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the card fits");
+      await card.getByRole("button", { name: "Send", exact: true }).click();
+      await lastAnswer(ws, "Here you are.");
       await go("Skills");
       await shot(page, "phone-skills");
       return "made, asked, remembered";

@@ -4,6 +4,7 @@
 // the device (`ai-config.ts`), never in these files.
 import { ASSISTANTS_FOLDER, MEMORY_FOLDER, isAgentName } from "./ai-files.ts";
 import { bytes, changeId, needs, str, type ProposedChange } from "./ai-change.ts";
+import type { AiShareMode, AiWriteMode } from "./ai-config.ts";
 import type { ToolCall, ToolSpec } from "./ai-providers.ts";
 import type { NoteHost } from "./host.ts";
 import { t } from "./i18n.ts";
@@ -16,7 +17,9 @@ const PROMPT_LIMIT = 20_000;
 
 export type Assistant = { id: string; name: string; prompt: string;
   /** The file as it was read; null for Frosty as it came. */
-  file: { text: string; revision: string } | null };
+  file: { text: string; revision: string } | null;
+  /** Its file is there but too large or not text: nobody knows what it says, so it cannot answer. */
+  unreadable?: true };
 /** What an agent remembers; `revision` null while it has no file. */
 export type Memory = { text: string; revision: string | null };
 
@@ -55,12 +58,23 @@ function stateOf(host: NoteHost) {
 /** Frosty first, then the others by name. */
 export const assistantsOf = (host: NoteHost): Assistant[] => lists.get(host)?.list ?? ONLY;
 
+/** After a file could not be read: its text now, "unreadable" while it is still there, or null when it is really gone. */
+async function readAgain(host: NoteHost, folder: string, path: string) {
+  if (!(await host.aiFiles!.list(folder)).includes(path)) return null;
+  return (await host.aiFiles!.read([path]))[0] ?? "unreadable" as const;
+}
+
 export async function loadAssistants(host: NoteHost): Promise<Assistant[]> {
   if (!host.aiFiles) return ONLY;
   const paths = await host.aiFiles.list(ASSISTANTS_FOLDER);
   const files = await host.aiFiles.read(paths);
-  const found = paths.flatMap((path, index) => files[index]
-    ? [parseAssistant(path.slice(ASSISTANTS_FOLDER.length + 1, -3), files[index]!.text, files[index]!.revision)] : []);
+  const found: Assistant[] = [];
+  for (const [index, path] of paths.entries()) {
+    const id = path.slice(ASSISTANTS_FOLDER.length + 1, -3);
+    const file = files[index] ?? await readAgain(host, ASSISTANTS_FOLDER, path);
+    if (file === "unreadable") found.push({ id, name: id === FROSTY ? "Frosty" : id, prompt: "", file: null, unreadable: true });
+    else if (file) found.push(parseAssistant(id, file.text, file.revision));
+  }
   const next = [found.find((item) => item.id === FROSTY) ?? ONLY[0], ...found.filter((item) => item.id !== FROSTY).sort((a, b) => a.name.localeCompare(b.name))];
   const state = stateOf(host);
   if (JSON.stringify(next) !== JSON.stringify(state.list)) {
@@ -103,15 +117,25 @@ export async function saveAssistant(host: NoteHost, input: { id: string; name: s
 /** Moves an agent and what it remembers to the Trash. For Frosty this only brings back how it came; its memory stays. */
 export async function trashAssistant(host: NoteHost, assistant: Assistant): Promise<void> {
   if (assistant.id !== FROSTY) {
-    const memory = await readMemory(host, assistant.id);
-    if (memory.revision !== null) await host.aiFiles!.trash(memoryPath(assistant.id), memory.revision);
+    const memory = await readMemory(host, assistant.id).catch((error) => { if (error instanceof UnreadableMemory) return null; throw error; });
+    if (!memory) await trashUnreadableMemory(host, assistant.id);
+    else if (memory.revision !== null) await host.aiFiles!.trash(memoryPath(assistant.id), memory.revision);
   }
-  if (assistant.file) await host.aiFiles!.trash(pathOf(assistant.id), assistant.file.revision);
+  if (assistant.unreadable) await host.aiFiles!.trash(pathOf(assistant.id), null);
+  else if (assistant.file) await host.aiFiles!.trash(pathOf(assistant.id), assistant.file.revision);
   await loadAssistants(host);
 }
 
+/** The memory is there, but too large or not text. It can only be moved to the Trash. */
+export class UnreadableMemory extends Error {
+  constructor() { super(t("assistants.memoryBroken", "The agent’s memory is too large or damaged, so it cannot be read. You can delete it under Agents.")); }
+}
+export const trashUnreadableMemory = (host: NoteHost, id: string) => host.aiFiles!.trash(memoryPath(id), null);
+
 export async function readMemory(host: NoteHost, id: string): Promise<Memory> {
-  const [file] = await host.aiFiles?.read([memoryPath(id)]) ?? [];
+  const path = memoryPath(id);
+  const file = host.aiFiles ? (await host.aiFiles.read([path]))[0] ?? await readAgain(host, MEMORY_FOLDER, path) : null;
+  if (file === "unreadable") throw new UnreadableMemory();
   return file ? { text: file.text, revision: file.revision } : { text: "", revision: null };
 }
 
@@ -129,6 +153,18 @@ export async function saveMemory(host: NoteHost, id: string, text: string, expec
 /** The lines of a memory that say something. */
 export const memoryLines = (text: string): string[] => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 
+/** What the page says about a memory: when it grows and when it is sent, as the settings are now. */
+export function memoryHint(name: string, writes: AiWriteMode, sends: AiShareMode): string {
+  return [
+    t("assistants.memoryHint", "What {name} keeps between chats.", { name }),
+    writes === "read" ? t("assistants.memoryRead", "It adds nothing while the AI may only read.")
+      : writes === "auto" ? t("assistants.memoryAuto", "It adds to this when you ask it to remember something. Each addition is saved at once, and the chat shows it with Undo.")
+      : t("assistants.memoryConfirm", "It adds to this when you ask it to remember something, and you see each addition first."),
+    sends === "never" ? t("assistants.memorySent", "It goes to the model without asking, as you chose.")
+      : t("assistants.memoryAsks", "The chat asks before it sends it to the model."),
+  ].join(" ");
+}
+
 /** What the model gets of the agent itself, before the app's own rules. */
 export function assistantPrompt(assistant: Pick<Assistant, "name" | "prompt">, memory: string, canRemember: boolean): string {
   return [
@@ -139,7 +175,7 @@ export function assistantPrompt(assistant: Pick<Assistant, "name" | "prompt">, m
 }
 
 export const MEMORY_TOOLS: ToolSpec[] = [
-  { name: "remember", description: "Keep one short sentence in your own memory for later chats. The user sees it before it is written.",
+  { name: "remember", description: "Keep one short sentence in your own memory for later chats. The chat shows it to the user.",
     parameters: { type: "object", properties: { text: { type: "string", description: "One sentence that makes sense on its own" } }, required: ["text"] } },
   { name: "forget", description: "Remove one line from your own memory. The user is always asked first.",
     parameters: { type: "object", properties: { text: { type: "string", description: "The line as your memory has it" } }, required: ["text"] } },

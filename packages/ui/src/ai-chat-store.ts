@@ -15,6 +15,7 @@ import type { InboxDevice, LastChange } from "./ai-tool-kit.ts";
 import { loadedGroups, memorySpecs, resultCarriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
 import { announceWriting, cancelWriting } from "./ai-writing.ts";
 import type { DailySettings, NoteHost } from "./host.ts";
+import { t } from "./i18n.ts";
 
 export type ChangeStatus = "pending" | "applying" | "applied" | "declined" | "undone" | "failed";
 
@@ -83,7 +84,7 @@ function settled(conversation: Conversation): Conversation {
       ? { ...entry, status: "declined" as const, note: "Not applied: the app was closed first.", canUndo: false }
       : entry.kind === "change" ? { ...entry, canUndo: false }
       // Content waiting for consent when the app closed was never sent.
-      : entry.kind === "share" && entry.status === "pending" ? { ...entry, status: "withheld" as const }
+      : entry.kind === "share" && entry.status === "pending" ? { ...entry, status: "withheld" as const, items: withoutLines(entry.items) }
       : entry.kind === "search" && entry.status === "pending" ? { ...entry, status: "declined" as const }
       : entry.kind === "assistant" ? { ...entry, streaming: false } : entry),
   };
@@ -341,13 +342,17 @@ export function changeOf(entryId: string): ProposedChange | null {
   return live.get(entryId)?.change ?? null;
 }
 
+const withoutLines = (items: ShareItem[]): ShareItem[] => items.map(({ lines: _lines, more: _more, ...item }) => item);
+
 /** The user's answer on sending vault content to the model. `always` stops asking for this one address. */
 export function decideShare(entryId: string, send: boolean, always = false) {
   const resolve = shares.get(entryId);
   const conversation = withEntry(entryId);
   if (!resolve || !conversation) return;
   shares.delete(entryId);
-  patchEntry(conversation.id, entryId, { status: send ? "sent" : "withheld" });
+  const entry = conversation.entries.find((item) => item.id === entryId);
+  // The lines of a memory were there to be read on the card; the chat does not keep them.
+  patchEntry(conversation.id, entryId, { status: send ? "sent" : "withheld", ...(entry?.kind === "share" ? { items: withoutLines(entry.items) } : {}) });
   const about = sending.get(entryId);
   sending.delete(entryId);
   // Only for the address on the card: the one in the settings may have changed since.
@@ -387,14 +392,16 @@ function setPhase(conversationId: string, phase: Phase) {
 /**
  * Lists what would be sent and waits for the user, unless the settings say
  * not to ask for this address; it is listed either way. Stopping the reply
- * answers no. A yes records what the turns now hold.
+ * answers no. A yes records what the turns now hold. Lines of a memory that
+ * are new to this chat are asked about even after a yes for the whole chat:
+ * they may have come from another device since.
  */
 async function askShare(conversationId: string, agent: string, address: string, items: ShareItem[], signal: AbortSignal, previous?: string): Promise<boolean> {
   const entryId = newId("s");
   const mode = shareModeNow({ ...agentConfig(agent), baseUrl: address });
   const conversation = () => conversationOf(conversationId);
-  const auto = !signal.aborted && (mode === "never" || (mode === "chat" && conversation()?.consent === address));
-  addEntry(conversationId, { kind: "share", id: entryId, destination: destinationOf(address), items, status: auto ? "sent" : "pending",
+  const auto = !signal.aborted && (mode === "never" || (mode === "chat" && conversation()?.consent === address && !items.some((item) => item.lines?.length)));
+  addEntry(conversationId, { kind: "share", id: entryId, destination: destinationOf(address), items: auto ? withoutLines(items) : items, status: auto ? "sent" : "pending",
     ...(auto ? { auto } : {}), ...(previous ? { previous } : {}) });
   if (!auto) setPhase(conversationId, { at: "asking" });
   const send = auto || await new Promise<boolean>((resolve) => {
@@ -406,7 +413,7 @@ async function askShare(conversationId: string, agent: string, address: string, 
   setPhase(conversationId, { at: "waiting" });
   if (send && !auto) update(conversationId, (current) => ({ ...current, consent: address }));
   if (send && !previous) update(conversationId, (current) => ({ ...current,
-    shared: [...sharedIn({ ...current, entries: current.entries.filter((entry) => entry.id !== entryId) }), ...items] }));
+    shared: [...sharedIn({ ...current, entries: current.entries.filter((entry) => entry.id !== entryId) }), ...withoutLines(items)] }));
   return send;
 }
 
@@ -495,8 +502,11 @@ export async function sendMessage(options: SendOptions) {
     loadAiKey(), loadAiKey(`agent:${wanted}`),
   ]);
   if (list) {
-    // A chat whose agent was deleted goes on with Frosty.
+    // A chat whose agent was deleted goes on with Frosty; one whose file is there but cannot be read does not.
     assistant = list.find((item) => item.id === wanted) ?? list.find((item) => item.id === FROSTY) ?? assistant;
+    if (assistant.unreadable) unread = t("assistants.unread", "Its file is too large or damaged. Look under Agents.");
+  }
+  if (!unread) {
     await loadAiKey(agentKey(assistant.id));
     memory = await readMemory(options.host, assistant.id).then((file) => file.text, (error) => { unread = (error as Error)?.message || "its memory could not be read"; return ""; });
   }
@@ -505,7 +515,7 @@ export async function sendMessage(options: SendOptions) {
   const config = agentConfig(assistant.id);
   const key = readAiKey(agentKey(assistant.id));
   if (!conversation) {
-    conversation = { id: newId("chat"), agent: assistant.id, title: titleFrom(skill ? [skill.name, typed].filter(Boolean).join(": ") : typed), updated: Date.now(), entries: [], turns: [] };
+    conversation = { id: newId("chat"), agent: unread ? wanted : assistant.id, title: titleFrom(skill ? [skill.name, typed].filter(Boolean).join(": ") : typed), updated: Date.now(), entries: [], turns: [] };
     set({ ...chatState(vault), conversations: [conversation, ...chatState(vault).conversations], currentId: conversation.id }, true, vault);
   }
   const id = conversation.id;
@@ -553,8 +563,9 @@ export async function sendMessage(options: SendOptions) {
   // What the agent remembers is the user's too: a line goes to an address only after a yes for that line.
   const agreed = conversationOf(id)?.memory ?? [];
   const lines = memoryLines(memory);
-  const unasked = lines.some((line) => !agreed.includes(line));
-  const memoryItem: ShareItem[] = unasked ? [{ label: `What ${assistant.name} remembers`, paths: [], size: memory.trim().length, memory: true }] : [];
+  const fresh = lines.filter((line) => !agreed.includes(line));
+  const unasked = fresh.length > 0;
+  const memoryItem: ShareItem[] = unasked ? [{ label: `What ${assistant.name} remembers`, paths: [], size: memory.trim().length, memory: true, lines: fresh, ...(fresh.length < lines.length ? { more: true } : {}) }] : [];
   if (memoryItem.length || prepared.items.length) {
     if (await askShare(id, assistant.id, address, [...memoryItem, ...prepared.items], signal)) {
       if (unasked) update(id, (current) => ({ ...current, memory: lines }));
@@ -689,7 +700,7 @@ export async function sendMessage(options: SendOptions) {
       // The image must not make every later message fail too.
       update(id, (current) => ({ ...current, turns: current.turns.map((turn) => turn === userTurn
         ? { ...userTurn, images: undefined, text: `${userTurn.text}\n\n[The image could not be sent.]` } : turn) }));
-      if (error instanceof ProviderError && /image|vision|multimodal|modalit/i.test(error.message)) {
+      if (error instanceof ProviderError && error.kind === "images") {
         noteAiStatus({ images: "no" }, config);
         addEntry(id, { kind: "error", id: newId("e"), text: `${config.model} cannot read images. Choose another model, or describe the picture in words.` });
       } else addEntry(id, { kind: "error", id: newId("e"), text: `The message had an image. If ${config.model} cannot read images, send it again without one.` });

@@ -1,11 +1,12 @@
 // The agents of the app's own chat: a list, a form for one, and what it remembers.
 import { useEffect, useState } from "react";
 import {
-  FROSTY, FROSTY_PROMPT, freshId, memoryLines, MEMORY_LIMIT, readMemory, saveAssistant, saveMemory, trashAssistant, type Assistant, type Memory,
+  FROSTY, FROSTY_PROMPT, freshId, memoryHint, memoryLines, MEMORY_LIMIT, readMemory, saveAssistant, saveMemory, trashAssistant, trashUnreadableMemory, UnreadableMemory,
+  type Assistant, type Memory,
 } from "./ai-assistants";
 import {
-  addressOf, agentConfig, agentKey, aiKeyStorage, destinationOf, forgetAgentLink, hasAiKey, loadAiKey, PROVIDER_URLS, readAgentLink, readAiConfig, readAiKey,
-  writeAgentLink, writeAiKey, type AgentLink,
+  addressOf, agentConfig, agentKey, destinationOf, forgetAgentLink, hasAiKey, loadAiKey, PROVIDER_URLS, readAgentLink, readAiConfig, readAiKey,
+  shareModeNow, writeAgentLink, writeAiKey, type AgentLink,
 } from "./ai-config";
 import { DotsMenu } from "./ai-frame";
 import { openAi } from "./ai-open";
@@ -35,6 +36,14 @@ export function Agents({ host, canWrite, startNew, onStarted, onSetup }: PagePro
   }
   const current = list.find((item) => item.id === editing);
   const failed = problem && <p className="ai-error" role="alert">{problem}</p>;
+  if (current?.unreadable) return <div className="ai-page">
+    <div className="ai-page-head"><button type="button" className="icobtn" aria-label={t("assistants.back", "Back to agents")} onClick={() => { setProblem(""); setEditing(null); }}><Icon name="chevron" className="ai-back" /></button><h2>{current.name}</h2></div>
+    <p className="ai-error" role="alert">{current.id === FROSTY
+      ? t("assistants.brokenFrosty", "Frosty’s file is too large or damaged, so it cannot answer. Move the file to the Trash to go back to the original Frosty. Its memory stays.")
+      : t("assistants.broken", "This agent’s file is too large or damaged, so it cannot answer. Repair the file, or move the agent to the Trash.")}</p>
+    {failed}
+    {can && <div className="ai-page-actions"><button type="button" className="secondary" onClick={() => void remove(current)}>{t("skills.trash", "Move to Trash")}</button></div>}
+  </div>;
   if (editing === "new" || current) return <AgentForm key={editing} host={host} agent={current} canWrite={can} onSetup={onSetup} onWrite={write}
     onRemove={(agent) => void remove(agent)} onClose={() => { setProblem(""); setEditing(null); }} problem={failed} />;
   return <div className="ai-page">
@@ -52,12 +61,12 @@ function AgentRow({ agent, can, onEdit, onWrite, onRemove }: { agent: Assistant;
   const { running } = useChat();
   return <div className="ai-row skill">
     <Icon name="chat" />
-    <button type="button" className="ai-row-main" onClick={onEdit}><b>{agent.name}</b><span>{ready
+    <button type="button" className="ai-row-main" onClick={onEdit}><b>{agent.name}</b><span>{agent.unreadable ? t("assistants.brokenRow", "Its file cannot be read") : ready
       ? t("assistants.answers", "{model} at {host}", { model: config.model, host: destinationOf(config.baseUrl) }) : t("assistants.notReady", "No model on this device yet")}</span></button>
-    <button type="button" className="icobtn" disabled={running} aria-label={t("assistants.write", "New chat with {name}", { name: agent.name })} title={t("ai.newChat", "New chat")} onClick={onWrite}><Icon name="plus" /></button>
+    <button type="button" className="icobtn" disabled={running || agent.unreadable} aria-label={t("assistants.write", "New chat with {name}", { name: agent.name })} title={t("ai.newChat", "New chat")} onClick={onWrite}><Icon name="plus" /></button>
     <DotsMenu label={t("skills.more", "More for {name}", { name: agent.name })} title={agent.name} items={[
       { id: "edit", label: t("common.edit", "Edit"), icon: "drawing", onSelect: onEdit },
-      ...(can && agent.id !== FROSTY ? [{ id: "remove", label: t("skills.trash", "Move to Trash"), icon: "trash" as const, danger: true, onSelect: onRemove }] : [])]} />
+      ...(can && (agent.id !== FROSTY || agent.unreadable) ? [{ id: "remove", label: t("skills.trash", "Move to Trash"), icon: "trash" as const, danger: true, onSelect: onRemove }] : [])]} />
   </div>;
 }
 
@@ -100,7 +109,7 @@ function AgentForm({ host, agent, canWrite, problem, onSetup, onWrite, onRemove,
       if (!agent || name !== agent.name || prompt !== agent.prompt) await saveAssistant(host, { id: target, name, prompt }, agent);
       const address = addressOf(link.own ? link.baseUrl : readAiConfig().baseUrl);
       const agentLink = `agent:${target}` as const;
-      if (link.own && key.trim()) await writeAiKey(key.trim(), aiKeyStorage(agentLink) === "encrypted", agentLink);
+      if (link.own && key.trim()) await writeAiKey(key.trim(), true, agentLink);
       else if (!link.own || moved) await writeAiKey("", true, agentLink);
       // A new address starts again with asking.
       writeAgentLink(target, { ...link, baseUrl: address, model: link.model.trim(),
@@ -176,14 +185,19 @@ function AgentForm({ host, agent, canWrite, problem, onSetup, onWrite, onRemove,
   </div>;
 }
 
+const gone = () => t("assistants.memoryGone", "The memory is in the Trash. You can put it back from there.");
+
 /** What an agent remembers, as it stands in its file: the user reads, edits and deletes it here. */
 function MemoryEditor({ host, agent, canWrite }: { host: NoteHost; agent: Assistant; canWrite: boolean }) {
   const [memory, setMemory] = useState<Memory | null>(null);
   const [text, setText] = useState("");
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [broken, setBroken] = useState(false);
+  const { config } = useAgentSetup(agent.id);
   const show = (next: Memory) => { setMemory(next); setText(next.text); };
-  const load = () => readMemory(host, agent.id).then(show, (error) => setNote({ text: words(error), bad: true }));
+  const load = () => readMemory(host, agent.id).then((next) => { setBroken(false); show(next); },
+    (error) => { setBroken(error instanceof UnreadableMemory); setNote({ text: words(error), bad: true }); });
   useEffect(() => { void load(); }, [host, agent.id]);
   async function save(next: string, said: string) {
     setBusy(true); setNote(null);
@@ -193,11 +207,22 @@ function MemoryEditor({ host, agent, canWrite }: { host: NoteHost; agent: Assist
         ? t("assistants.memoryConflict", "The memory changed on another device or in a chat, so nothing was saved. Copy what you wrote, then load it again.") : words(error) });
     } finally { setBusy(false); }
   }
-  if (!memory) return note ? <p className="ai-error" role="alert">{note.text}</p> : null;
+  async function clear() {
+    setBusy(true);
+    try { await trashUnreadableMemory(host, agent.id); await load(); setNote({ text: gone() }); }
+    // It may have been repaired since: then it is shown. Why it was not deleted is said either way.
+    catch (error) { await load(); setNote({ text: words(error), bad: true }); }
+    finally { setBusy(false); }
+  }
+  if (!memory) return note ? <section className="ai-memory" aria-label={t("assistants.memory", "Memory")}>
+    <h3>{t("assistants.memory", "Memory")}</h3>
+    <p className="ai-error" role="alert">{note.text}</p>
+    {broken && canWrite && <div className="ai-page-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void clear()}>{t("assistants.memoryDelete", "Delete memory")}</button></div>}
+  </section> : null;
   const count = memoryLines(memory.text).length;
   return <section className="ai-memory" aria-label={t("assistants.memory", "Memory")}>
     <h3>{t("assistants.memory", "Memory")}</h3>
-    <p>{t("assistants.memoryHint", "What {name} keeps between chats. It adds to this when you ask it to remember something, and you see each addition first. The chat asks before it sends it to the model.", { name: agent.name })}</p>
+    <p>{memoryHint(agent.name, config.writeMode, shareModeNow(config))}</p>
     <label className="ai-field"><span>{count === 0 ? t("assistants.memoryNone", "Nothing yet. You can also write here yourself, one thing on a line.")
       : count === 1 ? t("assistants.memoryOne", "1 thing") : t("assistants.memoryCount", "{count} things, one on a line", { count: String(count) })}</span>
       <textarea rows={Math.min(14, Math.max(4, count + 1))} value={text} maxLength={MEMORY_LIMIT} readOnly={!canWrite} aria-label={t("assistants.memoryOf", "What {name} remembers", { name: agent.name })}
@@ -207,7 +232,7 @@ function MemoryEditor({ host, agent, canWrite }: { host: NoteHost; agent: Assist
       <button type="button" className="primary" disabled={busy || text === memory.text} onClick={() => void save(text, t("assistants.saved", "Saved."))}>{t("assistants.memorySave", "Save memory")}</button>
       {note?.bad && <button type="button" className="secondary" onClick={() => { setNote(null); void load(); }}>{t("assistants.memoryLoad", "Load it again")}</button>}
       <span className="grow" />
-      {memory.revision !== null && <button type="button" className="secondary" disabled={busy} onClick={() => void save("", t("assistants.memoryGone", "The memory is in the Trash. You can put it back from there."))}>{t("assistants.memoryDelete", "Delete memory")}</button>}
+      {memory.revision !== null && <button type="button" className="secondary" disabled={busy} onClick={() => void save("", gone())}>{t("assistants.memoryDelete", "Delete memory")}</button>}
     </div>}
   </section>;
 }

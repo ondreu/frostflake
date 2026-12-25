@@ -94,12 +94,14 @@ function ShareCard({ entry, onOpen }: { entry: Extract<Entry, { kind: "share" }>
         {item.paths.slice(0, 6).map((path) => <button key={path} type="button" className="link" data-note-path={path} onClick={() => onOpen(path)}>{noteName(path)}</button>)}
         {item.paths.length > 6 && <small>+{item.paths.length - 6}</small>}
         <small className="ai-share-size">{item.image ? kilobytes(item.image) : characters(item.size)}</small>
+        {!!item.lines?.length && <div className="ai-share-lines"><span>{item.more ? t("ai.share.newLines", "New since your last yes:") : t("ai.share.lines", "This is what it says:")}</span>
+          <ul tabIndex={0} aria-label={item.label}>{item.lines.map((line, at) => <li key={at}>{line}</li>)}</ul></div>}
         {!!item.missing?.length && <details className="ai-share-missing"><summary>{item.missing.length === 1
           ? t("ai.share.missingOne", "1 note does not fit and is not sent") : t("ai.share.missing", "{count} notes do not fit and are not sent", { count: String(item.missing.length) })}</summary>
           <span>{item.missing.slice(0, 100).map(noteName).join(", ")}{item.missing.length > 100 ? "…" : ""}</span></details>}
       </li>)}</ul>
       {about?.once && !entry.previous && <p className="ai-share-note">{t("ai.share.onceOnly",
-        "After Send, this chat goes on without asking again.")}</p>}
+        "After Send, this chat asks again only when the agent’s memory has something new.")}</p>}
       {isLocalServer(about?.address ?? "") && <label className="ai-check"><input type="checkbox" checked={always} onChange={(event) => setAlways(event.currentTarget.checked)} />
         <span>{t("ai.share.always", "Always send to this server. It runs on this device.")}</span></label>}
       <footer>

@@ -2,7 +2,6 @@
 // `/chat/completions` (local servers, gateways) and the Anthropic Messages
 // API. Both turn into one event stream: text deltas, tool calls, the end.
 import type { AiConfig } from "./ai-config.ts";
-import { redactKey } from "./ai-config.ts";
 
 export type ToolCall = { id: string; name: string; args: Record<string, unknown> };
 
@@ -35,10 +34,11 @@ export type ChatRequest = {
   fetch?: typeof fetch;
 };
 
-/** A failure with a sentence for the user; the key never appears in it. */
+/** A failure with a sentence of the app's own for the user; nothing the provider wrote is in it. */
 export class ProviderError extends Error {
   readonly status?: number;
-  constructor(message: string, status?: number) { super(message); this.name = "ProviderError"; this.status = status; }
+  readonly kind?: ProblemKind;
+  constructor(message: string, status?: number, kind?: ProblemKind) { super(message); this.name = "ProviderError"; this.status = status; this.kind = kind; }
 }
 
 /** Splits a server-sent-events body into its `data:` payloads. */
@@ -79,47 +79,62 @@ function parseArgs(text: string): Record<string, unknown> {
   }
 }
 
-const flat = (text: string) => text.replace(/\\[nrt]/g, " ").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
-/** How much of what was sent an error may repeat by chance, in letters and digits. */
-const ECHO = 24;
+/** What went wrong, as far as the app can tell. */
+export type ProblemKind = "key" | "allowed" | "missing" | "model" | "busy" | "credit" | "overloaded" | "long" | "images" | "request";
+
+const SAID: Record<ProblemKind, string> = {
+  key: "The provider refused the key.",
+  allowed: "The provider does not allow this with your key.",
+  missing: "The address or model was not found.",
+  model: "The provider does not have this model.",
+  busy: "The provider is rate limiting; try again shortly.",
+  credit: "The account at the provider has no credit left.",
+  overloaded: "The provider is overloaded; try again shortly.",
+  long: "The conversation is too long for this model. Start a new chat, or attach less.",
+  images: "The model does not take images.",
+  request: "The provider did not accept the request.",
+};
+/** The names providers give their errors. Anything else is not repeated. */
+const NAMED: Record<string, ProblemKind> = {
+  invalid_api_key: "key", authentication_error: "key", permission_error: "allowed", permission_denied: "allowed",
+  model_not_found: "model", not_found_error: "missing", rate_limit_error: "busy", rate_limit_exceeded: "busy",
+  insufficient_quota: "credit", billing_error: "credit", billing_hard_limit_reached: "credit",
+  overloaded_error: "overloaded", server_overloaded: "overloaded", context_length_exceeded: "long", request_too_large: "long",
+  exceed_context_size_error: "long", invalid_request_error: "request",
+};
+/** What a server without such names says, in a sentence and not a quoted request. Only which one matched is used, never the words. */
+const WORDED: [RegExp, ProblemKind][] = [
+  [/context (length|window|size)|maximum context|too many tokens|prompt is too long/i, "long"],
+  [/\b(images?|vision|multimodal|modalit\w*)\b/i, "images"],
+  [/\bmodel\b.{0,80}\b(not found|does not exist|not exist)\b/i, "model"],
+];
+const STATUS: Record<number, ProblemKind> = { 401: "key", 402: "credit", 403: "key", 404: "missing", 413: "long", 429: "busy", 503: "overloaded", 529: "overloaded" };
 
 /**
- * What a provider says about a failure, without the key and only when it does
- * not repeat what was sent: some servers quote the request, and an error is
- * shown, kept with the chat and listed under Connections.
+ * A provider's failure in the app's own words, with the status. Some servers
+ * quote the request or the key in what they say, and an error is shown, kept
+ * with the chat and listed under Connections: so nothing they write is passed on.
  */
-export function safeDetail(detail: string, key: string, sent: readonly string[] = []): string {
-  const shown = redactKey(detail.replace(/\s+/g, " ").trim(), key).slice(0, 300);
-  const words = flat(shown);
-  for (const text of sent) {
-    const part = flat(text);
-    if (part.length < 6) continue;
-    if (part.length <= ECHO) { if (words.includes(part)) return ""; continue; }
-    for (let at = 0; at + ECHO <= words.length; at++) if (part.includes(words.slice(at, at + ECHO))) return "";
-  }
-  return shown;
+export function providerProblem(status: number | undefined, body: unknown, images = false): ProviderError {
+  const record = (value: unknown) => value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const whole = record(body), error = record(whole.error);
+  const named = [error.code, error.type, whole.code].flatMap((name) => typeof name === "string" && Object.hasOwn(NAMED, name) ? [NAMED[name]] : []);
+  const words = [error.message, whole.message, whole.error, body].find((text) => typeof text === "string") as string | undefined ?? "";
+  const worded = words.length > 400 ? undefined : WORDED.find(([pattern, kind]) => (kind !== "images" || images) && pattern.test(words))?.[1];
+  const byStatus = status === undefined ? undefined : STATUS[status];
+  const kind = named.find((name) => name !== "request" && name !== "missing") ?? (byStatus && byStatus !== "missing" ? byStatus : undefined) ?? worded ?? byStatus ?? named[0];
+  const answered = status === undefined ? "" : `The provider answered ${status}.`;
+  return new ProviderError(kind ? [SAID[kind], status === undefined ? "" : `(${status})`].filter(Boolean).join(" ") : answered || "The provider reported an error.", status, kind);
 }
-/** Everything of the user's in a request. */
-const sentIn = (request: ChatRequest) => [request.system, ...request.turns.flatMap((turn) => turn.role === "tool" ? [turn.result]
-  : turn.role === "assistant" ? [turn.text, ...(turn.toolCalls ?? []).map((call) => JSON.stringify(call.args))] : [turn.text])];
 
-async function failure(response: Response, key: string, sent: readonly string[] = []): Promise<ProviderError> {
-  let detail = "";
-  try {
-    const text = await response.text();
-    try {
-      const body = JSON.parse(text);
-      detail = body?.error?.message ?? body?.message ?? (typeof body?.error === "string" ? body.error : "");
-    } catch { detail = text.slice(0, 200); }
-  } catch { /* no body */ }
-  const reason = response.status === 401 || response.status === 403
-    ? "The provider refused the key."
-    : response.status === 404 ? "The address or model was not found."
-    : response.status === 429 ? "The provider is rate limiting; try again shortly."
-    : `The provider answered ${response.status}.`;
-  const said = safeDetail(String(detail ?? ""), key, sent);
-  return new ProviderError(said ? `${reason} ${said}` : reason, response.status);
+async function failure(response: Response, images = false): Promise<ProviderError> {
+  const text = await response.text().catch(() => "");
+  let body: unknown = text;
+  try { body = JSON.parse(text); } catch { /* not JSON: its words are only looked at */ }
+  return providerProblem(response.status, body, images);
 }
+
+const hasImages = (request: ChatRequest) => request.turns.some((turn) => turn.role === "user" && turn.images?.some((image) => image.data));
 
 async function send(request: ChatRequest, url: string, headers: Record<string, string>, body: unknown): Promise<Response> {
   const run = request.fetch ?? globalThis.fetch.bind(globalThis);
@@ -130,7 +145,7 @@ async function send(request: ChatRequest, url: string, headers: Record<string, s
     if ((error as Error)?.name === "AbortError") throw error;
     throw new ProviderError("Could not reach the provider. Check the address, that it is running, and that it allows requests from this app (CORS).");
   }
-  if (!response.ok) throw await failure(response, request.key, sentIn(request));
+  if (!response.ok) throw await failure(response, hasImages(request));
   if (!response.body) throw new ProviderError("The provider sent no answer.");
   return response;
 }
@@ -156,8 +171,11 @@ function openaiMessages(system: string, turns: ChatTurn[]) {
   return out;
 }
 
-const streamError = (detail: unknown, request: ChatRequest) =>
-  new ProviderError((typeof detail === "string" && safeDetail(detail, request.key, sentIn(request))) || "The provider reported an error.");
+/** An error in the middle of an answer; some gateways put the status in its code. */
+function streamError(error: unknown, request: ChatRequest): ProviderError {
+  const code = (error as { code?: unknown } | null)?.code;
+  return providerProblem(typeof code === "number" && code >= 400 && code < 600 ? code : undefined, { error }, hasImages(request));
+}
 
 async function* openaiStream(request: ChatRequest): AsyncGenerator<StreamEvent> {
   const { config, key } = request;
@@ -173,7 +191,7 @@ async function* openaiStream(request: ChatRequest): AsyncGenerator<StreamEvent> 
     if (data === "[DONE]") break;
     let chunk: any;
     try { chunk = JSON.parse(data); } catch { continue; }
-    if (chunk?.error) throw streamError(chunk.error.message ?? chunk.error, request);
+    if (chunk?.error) throw streamError(chunk.error, request);
     const choice = chunk?.choices?.[0];
     if (!choice) continue;
     const delta = choice.delta ?? {};
@@ -263,7 +281,7 @@ async function* anthropicStream(request: ChatRequest): AsyncGenerator<StreamEven
         if (event.delta?.stop_reason) reason = event.delta.stop_reason;
         break;
       case "error":
-        throw streamError(event.error?.message, request);
+        throw streamError(event.error, request);
     }
   }
   yield { type: "done", reason };
@@ -284,7 +302,7 @@ export async function listModels(config: AiConfig, key: string, run: typeof fetc
   try { response = await run(url, { headers }); } catch {
     throw new ProviderError("Could not reach the provider. Check the address, that it is running, and that it allows requests from this app (CORS).");
   }
-  if (!response.ok) throw await failure(response, key);
+  if (!response.ok) throw await failure(response);
   const body = await response.json().catch(() => null);
   const list: unknown[] = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
   return list.map((item: any) => String(item?.id ?? item?.name ?? "")).filter(Boolean).sort();

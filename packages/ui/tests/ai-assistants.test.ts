@@ -3,12 +3,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  agentConfig, agentKey, agentReady, DEFAULT_AI_CONFIG, forgetAgentLink, loadAiKey, readAgentLink, readAiConfig, readAiKey, setAiVault, setKeyVault, writeAgentLink, writeAiKey,
+  agentConfig, agentKey, agentReady, DEFAULT_AI_CONFIG, forgetAgentLink, loadAiKey, readAgentLink, readAiConfig, readAiKey, redactKey, setAiVault, setKeyVault, writeAgentLink, writeAiKey,
   type AiConfig, type KeyVault,
 } from "../src/ai-config.ts";
-import { assistantText, freshId, FROSTY, FROSTY_PROMPT, loadAssistants, parseAssistant, readMemory, saveAssistant, saveMemory, trashAssistant } from "../src/ai-assistants.ts";
+import { assistantText, freshId, FROSTY, FROSTY_PROMPT, loadAssistants, MEMORY_TOOLS, memoryHint, parseAssistant, readMemory, saveAssistant, saveMemory, trashAssistant, trashUnreadableMemory, UnreadableMemory } from "../src/ai-assistants.ts";
 import { isAgentName, isAiPath } from "../src/ai-files.ts";
-import { ProviderError, safeDetail, streamChat } from "../src/ai-providers.ts";
+import { providerProblem, streamChat } from "../src/ai-providers.ts";
 import { chatState, decideChange, decideShare, newChat, reloadChatStore, resetChatStore, sendMessage, subscribeChat, undoChange, type Entry } from "../src/ai-chat-store.ts";
 import { slashSkill, saveSkill, loadSkills, trashSkill, withReady } from "../src/ai-skills.ts";
 import type { AiFiles, NoteHost } from "../src/host.ts";
@@ -18,19 +18,21 @@ const MAIN = "https://main.test/v1", OWN = "https://own.test/v1";
 function vault(start: Record<string, string> = {}) {
   const files = new Map(Object.entries(start));
   const trash: string[] = [];
+  /** Files that are there but cannot be read. */
+  const damaged = new Set<string>();
   const revision = (text: string) => `r:${text}`;
   const aiFiles: AiFiles = {
     list: async (folder) => [...files.keys()].filter((path) => path.startsWith(`${folder}/`)).sort(),
-    read: async (paths) => paths.map((path) => files.has(path) ? { text: files.get(path)!, revision: revision(files.get(path)!) } : null) as never,
+    read: async (paths) => paths.map((path) => files.has(path) && !damaged.has(path) ? { text: files.get(path)!, revision: revision(files.get(path)!) } : null) as never,
     write: async (path, text, expected) => {
       assert.ok(isAiPath(path), path);
       if ((files.has(path) ? revision(files.get(path)!) : null) !== expected) throw { kind: "conflict", current_revision: "x" };
       files.set(path, text);
       return revision(text);
     },
-    trash: async (path, expected) => { assert.equal(revision(files.get(path)!), expected); files.delete(path); trash.push(path); return `.trash/${path}`; },
+    trash: async (path, expected) => { assert.equal(damaged.has(path) ? null : revision(files.get(path)!), expected); files.delete(path); trash.push(path); return `.trash/${path}`; },
   } as AiFiles;
-  return { host: { aiFiles, readNote: async (path: string) => ({ path, source: "", revision: "r" }), listPaths: async () => [] } as unknown as NoteHost, files, trash };
+  return { host: { aiFiles, readNote: async (path: string) => ({ path, source: "", revision: "r" }), listPaths: async () => [] } as unknown as NoteHost, files, trash, damaged };
 }
 
 const stream = (chunks: unknown[]) => new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n", { status: 200 });
@@ -198,6 +200,54 @@ test("what an agent remembers is asked about before it is sent, once in a chat, 
   assert.doesNotMatch(JSON.stringify(sent[3].body), /Brno/, "nothing of it goes to the new address");
 });
 
+test("a new line of a memory asks and is shown, also when the chat was asked once", async () => {
+  const path = ".frostflake/memory/frosty.md";
+  const { map, sent, run } = setup([say("1"), say("2"), say("3"), say("4"), say("5"), say("6")], { shareMode: "chat", shareAddress: MAIN });
+  const { host, files } = vault({ [path]: "- Lives in Brno\n" });
+  const note = { path: "A.md", source: "text" };
+  const answer = async (text: string, yes: boolean) => {
+    const done = sendMessage({ host, text, note, fetch: run });
+    await until(() => pending("share"));
+    const card = of("share").at(-1)!.items.find((item) => item.memory);
+    decideShare(pending("share")!, yes);
+    await done;
+    return card && [card.lines, card.more];
+  };
+  assert.deepEqual(await answer("a", true), [["- Lives in Brno"], undefined]);
+  await sendMessage({ host, text: "b", note, fetch: run });
+  assert.equal(of("share").at(-1)!.auto, true, "a note goes without asking after the yes for the chat");
+  // Another device added a line.
+  files.set(path, "- Lives in Brno\n- Salary 100\n");
+  assert.deepEqual(await answer("c", false), [["- Salary 100"], true], "only what is new is shown as new");
+  assert.doesNotMatch(JSON.stringify(sent[2].body), /Salary/);
+  assert.doesNotMatch(map.get("pkm-ai-chats")!, /Salary/, "the chat does not keep what was not sent");
+  assert.deepEqual(await answer("d", true), [["- Salary 100"], true], "a no is no yes for later");
+  assert.match(JSON.stringify(sent[3].body), /Salary 100/);
+  files.set(path, "- Lives in Brno\n- Salary 200\n");
+  assert.deepEqual(await answer("e", true), [["- Salary 200"], true], "a changed line is a new one");
+  files.set(path, "- Lives in Brno\n");
+  await sendMessage({ host, text: "f", fetch: run });
+  assert.equal(pending("share"), undefined, "a line less is nothing new");
+  assert.equal(sent.length, 6);
+});
+
+test("Never ask covers new lines of a memory too, as the user chose", async () => {
+  const { sent, run } = setup([say("1")], { shareMode: "never", shareAddress: MAIN });
+  const { host } = vault({ ".frostflake/memory/frosty.md": "- Lives in Brno\n" });
+  await sendMessage({ host, text: "a", fetch: run });
+  assert.match(JSON.stringify(sent[0].body), /Lives in Brno/);
+  assert.equal(of("share")[0].items[0].lines, undefined);
+});
+
+test("what the page says about a memory follows the settings", () => {
+  assert.match(memoryHint("Ed", "confirm", "each"), /you see each addition first.*asks before it sends/);
+  const auto = memoryHint("Ed", "auto", "chat");
+  assert.doesNotMatch(auto, /first/);
+  assert.match(auto, /saved at once.*Undo/);
+  assert.match(memoryHint("Ed", "read", "never"), /adds nothing.*without asking/);
+  assert.doesNotMatch(MEMORY_TOOLS[0].description, /before it is written/, "the agent is not told so either");
+});
+
 test("remembering waits for Apply, keeps what another device wrote, and has Undo", async () => {
   const path = ".frostflake/memory/frosty.md";
   const { sent, run } = setup([tool("remember", { text: "- The user is vegetarian." }), say("Noted."), say("ok")]);
@@ -279,6 +329,60 @@ test("an agent whose file cannot be read sends nothing, rather than going out as
   assert.equal(chatState().running, false);
 });
 
+test("an agent whose file is damaged sends nothing, not to Frosty's address either, until the file is gone", async () => {
+  const path = ".frostflake/assistants/ed-1.md";
+  const { sent, run } = setup([say("1"), say("2")]);
+  const { host, files, damaged } = vault({ [path]: "---\nname: Ed\n---\n\nHi.\n" });
+  await writeAiKey("shared-key-1");
+  writeAgentLink("ed-1", { own: true, baseUrl: OWN, model: "own-model" });
+  damaged.add(path);
+  // The first message of a chat and the next one: it stays Ed's chat.
+  for (const text of ["hi", "again"]) {
+    await sendMessage({ host, text, agent: "ed-1", fetch: run });
+    assert.equal(sent.length, 0, text);
+    assert.match(of("error").at(-1)!.text, /nothing was sent.*too large or damaged/);
+    assert.equal(chatState().conversations[0].agent, "ed-1");
+  }
+  assert.deepEqual((await loadAssistants(host)).map((item) => [item.id, !!item.unreadable]), [[FROSTY, false], ["ed-1", true]], "it is still in the list");
+  damaged.delete(path);
+  await sendMessage({ host, text: "repaired", fetch: run });
+  assert.deepEqual([sent[0].url, sent[0].auth], [`${OWN}/chat/completions`, null]);
+  files.delete(path);
+  await sendMessage({ host, text: "gone", fetch: run });
+  assert.equal(sent[1].url, `${MAIN}/chat/completions`);
+});
+
+test("a chat that could not read the vault at first stays with its agent", async () => {
+  const { sent, run } = setup([say("1")]);
+  const { host } = vault({ ".frostflake/assistants/ed-1.md": "---\nname: Ed\n---\n\nHi.\n" });
+  writeAgentLink("ed-1", { own: true, baseUrl: OWN, model: "own-model" });
+  const list = host.aiFiles!.list;
+  host.aiFiles!.list = async () => { throw new Error("The disk is gone."); };
+  await sendMessage({ host, text: "hi", agent: "ed-1", fetch: run });
+  host.aiFiles!.list = list;
+  await sendMessage({ host, text: "again", fetch: run });
+  assert.equal(sent[0].url, `${OWN}/chat/completions`);
+});
+
+test("a damaged agent or memory can be moved to the Trash", async () => {
+  const agent = ".frostflake/assistants/ed-1.md", memory = ".frostflake/memory/ed-1.md", own = ".frostflake/assistants/frosty.md", known = ".frostflake/memory/frosty.md";
+  const { sent, run } = setup([say("1")]);
+  const { host, trash, damaged } = vault({ [agent]: "x", [memory]: "y", [own]: "z", [known]: "w" });
+  for (const path of [agent, memory, own, known]) damaged.add(path);
+  await assert.rejects(readMemory(host, FROSTY), UnreadableMemory);
+  const [frosty, ed] = await loadAssistants(host);
+  await trashAssistant(host, ed);
+  assert.deepEqual(trash, [memory, agent]);
+  await trashAssistant(host, frosty);
+  assert.deepEqual(trash, [memory, agent, own], "Frosty comes back; its memory stays");
+  await sendMessage({ host, text: "hi", fetch: run });
+  assert.match(of("error")[0].text, /nothing was sent.*memory is too large or damaged/);
+  await trashUnreadableMemory(host, FROSTY);
+  assert.deepEqual(await readMemory(host, FROSTY), { text: "", revision: null });
+  await sendMessage({ host, text: "hi", fetch: run });
+  assert.equal(sent.length, 1);
+});
+
 test("two agents share no answer about a model that works", async () => {
   const { noteAiStatus, readAiStatus } = await import("../src/ai-config.ts");
   setup([]);
@@ -333,14 +437,35 @@ test("an error never repeats the message, a note, the instructions, the memory o
   }
 });
 
-test("a useful reason still reaches the user", async () => {
-  assert.equal(safeDetail("The model `llama9` does not exist", "k-123456", ["Tell me about larches in the forest near Brno"]), "The model `llama9` does not exist");
-  assert.equal(safeDetail("bad key k-123456", "k-123456"), "bad key •••");
-  assert.equal(safeDetail(`x ${"long ".repeat(200)}`, "").length, 300);
-  assert.equal(safeDetail("cannot parse 'my pin 1234'", "", ["My PIN 1234"]), "", "a short message counts too");
-  const run = (async () => new Response(JSON.stringify({ error: { message: "context length exceeded" } }), { status: 400 })) as unknown as typeof fetch;
-  await assert.rejects(async () => { for await (const _ of streamChat({ config: { ...DEFAULT_AI_CONFIG, baseUrl: MAIN, model: "m" }, key: "", system: "Be nice.", turns: [{ role: "user", text: "hello there" }], tools: [], fetch: run })); },
-    (error: unknown) => error instanceof ProviderError && /context length exceeded/.test(error.message));
+test("nothing a provider writes is shown or kept, however short", async () => {
+  for (const streamed of [false, true]) for (const said of ["cannot parse 'pin 1234'", "Unknown word: Jana", "zq"]) {
+    const error = { message: said, type: said, code: said, param: said };
+    const { map, run } = setup([streamed ? stream([{ error }]) : new Response(JSON.stringify({ error }), { status: 400 })], { shareMode: "never", shareAddress: MAIN });
+    const { host } = vault();
+    await sendMessage({ host, text: "hello", fetch: run });
+    assert.equal(of("error")[0].text, streamed ? "The provider reported an error." : "The provider answered 400.");
+    assert.ok(![...map.values()].some((value) => value.includes(said)), said);
+  }
+  for (const body of ["pin 1234", { message: "pin 1234" }, { error: "pin 1234" }, null]) assert.equal(providerProblem(500, body).message, "The provider answered 500.");
+});
+
+test("the usual failures are named in the app's own words, with the status", () => {
+  const kind = (status: number | undefined, error: object | string, images = false) => { const { kind, message } = providerProblem(status, { error }, images); return [kind, message]; };
+  assert.deepEqual(kind(401, { message: "bad key k-1" }), ["key", "The provider refused the key. (401)"]);
+  assert.equal(kind(400, { code: "context_length_exceeded", type: "invalid_request_error" })[0], "long");
+  assert.equal(kind(400, { type: "invalid_request_error", message: "prompt is too long: 210000 tokens" })[0], "long");
+  assert.equal(kind(404, { message: "The model `llama9` does not exist" })[0], "model");
+  assert.equal(kind(429, { type: "insufficient_quota" })[0], "credit");
+  assert.deepEqual(kind(undefined, { type: "overloaded_error" }), ["overloaded", "The provider is overloaded; try again shortly."]);
+  assert.equal(kind(400, "this model does not support images", true)[0], "images");
+  assert.equal(kind(400, "this model does not support images")[0], undefined, "no image was sent");
+  assert.equal(kind(400, `Bad request: ${"context length ".repeat(40)}`)[0], undefined, "a quoted request says nothing about the cause");
+  assert.equal(kind(400, { type: "constructor" })[0], undefined);
+});
+
+test("a key of any length is taken out of a text", () => {
+  assert.equal(redactKey("bad key abc given", "abc"), "bad key ••• given");
+  assert.equal(redactKey("nothing to hide", ""), "nothing to hide");
 });
 
 // ----- ready-made skills -----

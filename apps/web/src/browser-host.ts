@@ -1317,7 +1317,7 @@ export function browserHost(
       const updated = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.bytes);
       return { ...core.artifactSnapshot(updated, { kind: "file" }), fileRevision: result.revision };
     },
-    aiFiles: aiFiles({ store, revision: (bytes) => core.revision(bytes), writable: () => !readOnly, onWrite }),
+    aiFiles: aiFiles({ store, revision: (bytes) => core.revision(bytes), hash: sha256, writable: () => !readOnly, onWrite }),
     ...(store.kind === "memory" ? {} : {
       async noteTimes() {
         return (await store.files()).flatMap(({ path, modified }) => modified && /\.md$/i.test(path) && !path.startsWith(".") ? [{ path, modified }] : []);
