@@ -7,8 +7,9 @@ import type { Simulation } from "./graph-force";
 import type { FarSimulation } from "./graph-far";
 import {
   DEFAULT_LOOK, LARGE, LOOK_RANGE, RESTED, colorSlots, slotToken, typeSlots, fitCamera, forcesOf, groupOf, keepPlace, noteAt, reachOf, readLook, withoutLinks, zoomAt,
-  type Camera, type GraphColor, type GraphLook, type GraphNames, type GraphShape, type LookSlider,
+  type Camera, type GraphColor, type GraphLook, type GraphNames, type GraphShape, type GraphSimilar, type LookSlider,
 } from "./graph-look";
+import { answerAfter, createMotion, type Motion } from "./graph-motion";
 import { Icon } from "./icons";
 import { stillness } from "./motion";
 import { useDarkMode, useSettings } from "./settings";
@@ -28,6 +29,8 @@ const savedLook = () => {
 const edgeOpacity = (score: number) => score <= 0.3 ? 0 : Math.min(0.7, score - 0.3);
 /** In a large graph only the best linked notes are stops for the keyboard; the pointer finds every one. */
 const STOPS = 200;
+/** How fast the picture glides to where it is sent, in milliseconds. */
+const GLIDE = 90;
 type Point = { x: number; y: number };
 
 export function GraphView({ host, current: open, beside = null, refresh, onOpen, onSummary }: {
@@ -53,6 +56,11 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
   const [picked, setPicked] = useState<string | null>(null);
   const [customizing, setCustomizing] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
+  /** The note right under the pointer; its links light up once the pointer rests there. */
+  const overRef = useRef<number | null>(null);
+  const answerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const hoverRef = useRef<number | null>(null);
+  hoverRef.current = hover;
   /** The layout module failed to load (a dropped connection, or a deploy replaced it); a retry loads it again. */
   const [engineFailed, setEngineFailed] = useState(false);
   const [engineTry, setEngineTry] = useState(0);
@@ -99,13 +107,13 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
   const colorsRef = useRef<{ by: GraphColor; known: Map<string, number> }>({ by: look.color, known: new Map() });
   const dragRef = useRef<{ pointer: number; index: number; x: number; y: number; moved: boolean } | null>(null);
   const draggedRef = useRef(false);
-  const panRef = useRef<{ pointer: number; x: number; y: number; camera: Camera } | null>(null);
+  const panRef = useRef<{ pointer: number; x: number; y: number; camera: Camera; last: Point & { at: number }; speed: Point } | null>(null);
   /** Whether the last press was a finger's. */
   const touchRef = useRef(false);
   /** The note the last tap showed. */
   const tappedRef = useRef<number | null>(null);
   /** Where the last press on the empty stage began, to tell a tap from a pan. */
-  const pannedRef = useRef<Point | null>(null);
+  const pannedRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const pointersRef = useRef(new Map<number, Point>());
   const pinchRef = useRef<{ distance: number; at: Point; camera: Camera } | null>(null);
   const centre = scope === "local" ? current : null;
@@ -180,7 +188,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
       const target = byName.get(pair.b);
       const value = edgeOpacity(pair.score);
       return source === undefined || target === undefined || value === 0 ? []
-        : [{ source, target, opacity: value }];
+        : [{ source, target, opacity: value, score: pair.score }];
     });
     // Best first, so these are the closest.
     return look.unlinked ? withoutLinks(found, graph.edges).slice(0, 150) : found;
@@ -192,22 +200,36 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
     if (colorsRef.current.by !== look.color) colorsRef.current = { by: look.color, known: new Map() };
     return colorSlots(groups, colorsRef.current.known, look.color === "folder" ? typeSlots(types) : undefined);
   }, [groups, look.color, types]);
+  /** Which notes stand together: those of one color group. */
+  const together = useMemo(() => {
+    if (!look.areas || look.color === "none") return null;
+    const order = new Map([...slots.keys()].map((name, index) => [name, index]));
+    return groups.map((group) => group === null ? -1 : order.get(group) ?? -1);
+  }, [groups, slots, look.areas, look.color]);
   const shownGroup = picked !== null && slots.has(picked) ? picked : null;
 
-  const neighbours = useMemo(() => {
-    const near = new Set<number>();
-    if (hover === null || !graph) return near;
+  const near = (note: number) => {
+    const found = new Set<number>();
     for (const { source, target } of [...links, ...similar]) {
-      if (source === hover) near.add(target);
-      if (target === hover) near.add(source);
+      if (source === note) found.add(target);
+      if (target === note) found.add(source);
     }
-    return near;
-  }, [graph, links, similar, hover]);
+    return found;
+  };
+  const neighbours = useMemo(() => hover === null || !graph ? new Set<number>() : near(hover), [graph, links, similar, hover]);
+  /** What is lit: the note pointed at with its neighbours, else the picked group, else the links of the note in the side panel. */
+  const lights = useMemo(() => {
+    if (!graph) return { lit: null, one: null, dims: false };
+    if (hover !== null) return { lit: new Set([hover, ...neighbours]), one: hover, dims: look.dim };
+    if (shownGroup !== null) return { lit: new Set(groups.flatMap((group, index) => group === shownGroup ? [index] : [])), one: null, dims: true };
+    const shown = beside === null ? -1 : graph.nodes.findIndex((node) => node.id === beside);
+    return shown < 0 ? { lit: null, one: null, dims: false } : { lit: new Set([shown, ...near(shown)]), one: shown, dims: false };
+  }, [graph, links, similar, hover, neighbours, shownGroup, groups, beside, look.dim]);
 
   // What the animation reads; a new value is drawn on the next frame.
-  const viewRef = useRef({ look, hover, neighbours, links, similar, groups, slots, shownGroup, beside });
-  viewRef.current = { look, hover, neighbours, links, similar, groups, slots, shownGroup, beside };
-  useEffect(() => { dirtyRef.current = true; }, [look, hover, links, similar, slots, shownGroup, beside, settings, dark]);
+  const viewRef = useRef({ look, links, similar, groups, slots, beside, lights, together });
+  viewRef.current = { look, links, similar, groups, slots, beside, lights, together };
+  useEffect(() => { dirtyRef.current = true; }, [look, lights, links, similar, slots, beside, settings, dark]);
 
   useEffect(() => {
     if (graph) onSummary?.({ notes: graph.nodes.length, links: links.length, similar: similar.length });
@@ -215,9 +237,11 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
 
   const { shape, repulsion, linkLength, linkStrength, gravity } = look;
   useEffect(() => {
-    simRef.current?.setOptions(forcesOf(viewRef.current.look));
-    simRef.current?.reheat(0.8);
-  }, [shape, repulsion, linkLength, linkStrength, gravity]);
+    const sim = simRef.current;
+    if (!sim) return;
+    sim.setOptions({ ...forcesOf(viewRef.current.look, sim.nodes.length > LARGE), groups: viewRef.current.together });
+    sim.reheat(0.8);
+  }, [together, shape, repulsion, linkLength, linkStrength, gravity]);
 
   // The engine is rebuilt only when the visible notes or the centre change.
   // Sliders use setOptions; dragging uses pin/release.
@@ -234,13 +258,18 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
     let far: FarSimulation | null = null;
     let ready = !large;
     setArranging(large);
-    Promise.all([large ? import("./graph-far") : import("./graph-force"), import("./graph-draw")]).then(([engine, { drawGraph }]) => {
+    Promise.all([large ? import("./graph-far") : import("./graph-force"), import("./graph-draw"), import("./graph-areas")])
+      .then(([engine, { drawGraph }, { areaKeeper }]) => {
       if (cancelled) return;
       const places = placesRef.current;
       const kept = graph.nodes.filter((node) => places.has(node.id)).length;
       const specs = graph.nodes.map((node) => ({ id: node.id, degree: node.degree }));
       const links = graph.edges.map((edge) => ({ source: edge.source, target: edge.target }));
-      const options = { seed: 42, start: places, ...forcesOf(viewRef.current.look) };
+      const options = { seed: 42, start: places, ...forcesOf(viewRef.current.look, large), groups: viewRef.current.together };
+      const areasOf = areaKeeper(links, graph.nodes.map((node) => node.ghost));
+      let motion: Motion | null = null;
+      let moved: { links: unknown; similar: unknown } = { links: null, similar: null };
+      let steppedAt = 0;
       let sim: Simulation;
       if ("farSimulation" in engine) {
         sim = far = engine.farSimulation(specs, links, options, () => {
@@ -281,27 +310,40 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
         if (goalRef.current || (followRef.current && (moving || resized || settling || dirtyRef.current))) {
           const goal = goalRef.current ?? fitCamera(sim.nodes, rect.width, rect.height, legendRef.current?.offsetHeight);
           const from = cameraRef.current;
-          const step = still || !drawnAt ? 1 : 1 - Math.exp(-Math.min(64, now - drawnAt) / 90);
+          const step = still || !drawnAt ? 1 : 1 - Math.exp(-Math.min(64, now - drawnAt) / GLIDE);
           const near = Math.max(Math.abs(goal.x - from.x), Math.abs(goal.y - from.y), Math.abs(goal.size - from.size)) < goal.size / 4000;
           cameraRef.current = near ? goal : { x: from.x + (goal.x - from.x) * step, y: from.y + (goal.y - from.y) * step,
             size: from.size + (goal.size - from.size) * step };
           settling = !near && step < 1;
           if (near || step === 1) goalRef.current = null;
         } else settling = false;
+        const view = viewRef.current;
+        if (!motion || moved.links !== view.links || moved.similar !== view.similar) {
+          const before = motion;
+          motion = createMotion(graph.nodes.length, view.links, view.similar);
+          if (before) { motion.focus = before.focus; motion.lit.set(before.lit); motion.over.set(before.over); motion.names.set(before.names); motion.wanted.set(before.wanted); }
+          moved = { links: view.links, similar: view.similar };
+        }
+        // Lighting up and stepping back is a slow fade, with reduced motion as well: nothing flashes.
+        const passed = Math.min(50, now - steppedAt);
+        steppedAt = now;
+        const lighting = motion.busy || dirtyRef.current || moving || settling || resized ? motion.step(passed, { ...view.lights, over: overRef.current }) : false;
         // At rest nothing is drawn: a large graph costs a phone its battery.
         // A new theme fades in, so it is followed for a moment.
         const fading = now < fadesUntil.current && now - drawnAt > 100;
-        if (!moving && !resized && !settling && !dirtyRef.current && !fading && ratio === devicePixelRatio) return;
+        if (!moving && !resized && !settling && !lighting && !dirtyRef.current && !fading && ratio === devicePixelRatio) return;
         ratio = devicePixelRatio;
         dirtyRef.current = false;
         drawnAt = now;
         const camera = cameraRef.current;
-        const view = viewRef.current;
+        const found = view.together && view.look.shape === "free" ? areasOf(sim.nodes, view.groups, view.slots, moving) : null;
+        const areas = found === "unfinished" ? null : found;
+        if (found === "unfinished" || areas?.gliding) dirtyRef.current = true;
         drawGraph(canvas, {
           graph: { nodes: graph.nodes, edges: view.links }, at: sim.nodes, similar: view.similar, look: view.look, camera, current, beside: view.beside,
           slots: view.groups.map((group) => group === null ? -1 : view.slots.get(group) ?? -1),
-          active: view.hover, near: view.neighbours,
-          faint: (index) => view.shownGroup !== null && view.groups[index] !== view.shownGroup,
+          lit: view.lights.lit, active: view.lights.one, over: overRef.current, motion,
+          areas,
           width: rect.width, height: rect.height,
         });
         svg.setAttribute("viewBox", `${camera.x} ${camera.y} ${camera.size} ${camera.size}`);
@@ -341,10 +383,21 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
     if (!rect || !simRef.current) return null;
     return noteAt(simRef.current.nodes, toWorld(event), look, cameraRef.current.size / Math.min(rect.width, rect.height), finger);
   }
+  /** The note under the pointer has its ring at once; its links wait until the pointer rests, so crossing the graph changes nothing. */
+  function point(index: number | null) {
+    if (index === overRef.current) return;
+    overRef.current = index;
+    dirtyRef.current = true;
+    if (stageRef.current) stageRef.current.style.cursor = index === null ? "" : "pointer";
+    clearTimeout(answerRef.current);
+    answerRef.current = setTimeout(() => setHover(index), answerAfter(index, hoverRef.current));
+  }
+  useEffect(() => () => clearTimeout(answerRef.current), []);
   /** A click or a tap on a note. A finger cannot hover: its first tap shows the note and its links, the next one opens it. */
   function press(index: number) {
     const first = touchRef.current && tappedRef.current !== index;
     tappedRef.current = index;
+    clearTimeout(answerRef.current);
     setHover(index);
     if (!first && graph && !graph.nodes[index].ghost) onOpen(graph.nodes[index].id);
   }
@@ -393,7 +446,10 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
       const pixels = event.deltaY * (event.deltaMode === 1 ? 32 : 1);
-      moveCamera(zoomAt(cameraRef.current, Math.exp(Math.max(-120, Math.min(120, pixels)) * (event.ctrlKey ? 0.01 : 0.0018)), toWorld(event)));
+      // The picture glides to where the wheel sends it; turns add up on the way.
+      followRef.current = false;
+      goalRef.current = zoomAt(goalRef.current ?? cameraRef.current, Math.exp(Math.max(-120, Math.min(120, pixels)) * (event.ctrlKey ? 0.01 : 0.0022)), toWorld(event));
+      dirtyRef.current = true;
     };
     stage.addEventListener("wheel", wheel, { passive: false });
     return () => stage.removeEventListener("wheel", wheel);
@@ -405,7 +461,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
       aria-valuetext={`${look[key]} %`} onChange={(event) => change({ [key]: Number(event.currentTarget.value) })} />
     <output>{look[key]} %</output>
   </label>;
-  const check = (key: "ghosts" | "links" | "similar" | "unlinked" | "lonely" | "attachments" | "arrows", label: string, disabled = false) =>
+  const check = (key: "areas" | "dim" | "ghosts" | "links" | "similar" | "unlinked" | "lonely" | "attachments" | "arrows", label: string, disabled = false) =>
     <label className="check"><input type="checkbox" checked={look[key] && !disabled && (key !== "unlinked" || look.similar)} disabled={disabled}
       onChange={(event) => { const on = event.currentTarget.checked;
         change({ [key]: on, ...(key === "unlinked" && on ? { similar: true } : {}) }); setHover(null); tappedRef.current = null; }} />{label}</label>;
@@ -475,8 +531,11 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             if (event.target instanceof Element && event.target.closest(".graph-node, .graph-legend")) return;
-            pannedRef.current = { x: event.clientX, y: event.clientY };
-            panRef.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, camera: cameraRef.current };
+            pannedRef.current = { x: event.clientX, y: event.clientY, moved: false };
+            // A press stops the picture where it is.
+            if (goalRef.current) moveCamera(cameraRef.current);
+            panRef.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, camera: cameraRef.current,
+              last: { x: event.clientX, y: event.clientY, at: event.timeStamp }, speed: { x: 0, y: 0 } };
             pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
             event.currentTarget.setPointerCapture(event.pointerId);
           }}
@@ -500,6 +559,9 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
             if (pan?.pointer === event.pointerId) {
               const scale = Math.min(rect.width, rect.height) / pan.camera.size;
               if (followRef.current && Math.hypot(event.clientX - pan.x, event.clientY - pan.y) < 4) return;
+              const time = Math.max(1, event.timeStamp - pan.last.at);
+              pan.speed = { x: pan.speed.x * 0.6 + (event.clientX - pan.last.x) / time * 0.4, y: pan.speed.y * 0.6 + (event.clientY - pan.last.y) / time * 0.4 };
+              pan.last = { x: event.clientX, y: event.clientY, at: event.timeStamp };
               moveCamera({ ...pan.camera,
                 x: pan.camera.x - (event.clientX - pan.x) / scale,
                 y: pan.camera.y - (event.clientY - pan.y) / scale });
@@ -508,21 +570,30 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
             if (dragRef.current?.pointer === event.pointerId) return;
             if (event.pointerType === "touch") return;
             const under = event.target instanceof Element && event.target.closest(".graph-legend") ? null : noteUnder(event, false);
-            if (under !== hover) setHover(under);
+            point(under);
           }}
           onPointerUp={(event) => {
             pointersRef.current.delete(event.pointerId);
+            const pan = panRef.current;
+            const pressed = pannedRef.current;
+            if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) >= 4) pressed.moved = true;
+            // Let go while moving, the picture runs out softly.
+            if (pan?.pointer === event.pointerId && !pinchRef.current && !stillness() && event.timeStamp - pan.last.at < 60 && Math.hypot(pan.speed.x, pan.speed.y) > 0.1) {
+              const unit = cameraRef.current.size / Math.min(event.currentTarget.clientWidth, event.currentTarget.clientHeight);
+              goalRef.current = { ...cameraRef.current, x: cameraRef.current.x - pan.speed.x * GLIDE * unit, y: cameraRef.current.y - pan.speed.y * GLIDE * unit };
+            }
             pinchRef.current = null;
             panRef.current = null;
           }}
           onPointerCancel={(event) => { pointersRef.current.delete(event.pointerId); pinchRef.current = null; panRef.current = null; }}
-          onPointerLeave={(event) => { if (!dragRef.current && event.pointerType !== "touch") setHover(null); }}
+          onPointerLeave={(event) => { if (!dragRef.current && event.pointerType !== "touch") point(null); }}
           onClick={(event) => {
             // In a large graph a note may have no element of its own to press.
             if (event.target !== svgRef.current && event.target !== event.currentTarget) return;
             const pan = pannedRef.current;
-            if (pan && Math.hypot(event.clientX - pan.x, event.clientY - pan.y) >= 4) return;
-            const index = noteUnder(event);
+            if (pan?.moved) return;
+            // The browser moves the click of a finger to something near it, so where the finger was counts.
+            const index = noteUnder(pan ? { clientX: pan.x, clientY: pan.y } : event);
             if (index !== null) press(index);
             else { tappedRef.current = null; setHover(null); }
           }}>
@@ -607,12 +678,16 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
             ["all", t("graph.namesAll", "All")], ["hover", t("graph.namesHover", "On hover")]], (names) => change({ names }))}
           {slider("noteSize", t("graph.noteSize", "Note size"))}
           {slider("linkWidth", t("graph.linkWidth", "Link width"))}
+          {check("areas", t("graph.areas", "Areas of color groups"), look.color === "none")}
+          {check("dim", t("graph.dim", "Dim other notes when pointing"))}
           {check("arrows", t("graph.arrows", "Arrows on links"))}
         </fieldset>
         <fieldset><legend>{t("graph.show", "Show")}</legend>
           {check("links", t("graph.links", "Links between notes"))}
           {check("similar", host.similarPairs ? t("graph.similar", "Similar notes")
             : t("graph.similarUnavailable", "Similar notes unavailable on this host"), !host.similarPairs)}
+          {host.similarPairs && look.similar && !look.unlinked && choice(t("graph.similarWhen", "Lines to similar notes"), look.similarWhen,
+            [["focus", t("graph.similarFocus", "When pointing")], ["always", t("graph.similarAlways", "Always")]] as [GraphSimilar, string][], (similarWhen) => change({ similarWhen }))}
           {check("unlinked", t("graph.unlinked", "Only similar but not linked"), !host.similarPairs)}
           {check("ghosts", t("graph.ghosts", "Notes not created yet"))}
           {check("lonely", t("graph.lonely", "Notes without links"))}

@@ -487,14 +487,15 @@ async function graphDesktop(dark) {
       assert.equal(await lit(page), 0, "nothing lights up beside a note");
       const target = notes.find((note) => note.id === "Many/Note 010.md");
       await page.mouse.move(target.x, target.y);
-      await page.waitForTimeout(150);
+      await page.waitForTimeout(400);
       assert.ok(await lit(page) > 1, "a note and its links light up on it");
       await shot(page, "graph-hover");
       await page.mouse.move(5, 5);
     });
     await check("names appear once the graph is zoomed in", async () => {
-      await page.waitForTimeout(150);
-      assert.deepEqual(await page.evaluate(() => window.names), [], "from far");
+      await page.waitForTimeout(1200);
+      const groups = await page.locator(".graph-legend button").allTextContents();
+      assert.deepEqual((await page.evaluate(() => window.names)).filter((name) => !groups.includes(name)), [], "from far only the groups have names");
       for (let step = 0; step < 7; step += 1) await page.getByRole("button", { name: "Zoom in", exact: true }).click();
       await page.waitForTimeout(800);
       assert.ok((await page.evaluate(() => window.names)).length > 3, "from near");
