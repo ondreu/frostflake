@@ -31,7 +31,7 @@
 //! - Deletions are versions and are never collected on a timer; logs are
 //!   kept whole until compaction is designed with membership.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub mod disk;
 pub mod handshake;
@@ -51,7 +51,7 @@ use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
 /// peers with different values must not sync.
-pub const MERGE_ALGORITHM: u16 = 16;
+pub const MERGE_ALGORITHM: u16 = 17;
 
 /// A SHA-256 digest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1110,6 +1110,18 @@ impl Replica {
         seen
     }
 
+    /// Every version in `ids` or before one of them.
+    fn history_of(&self, ids: &[VersionId]) -> HashSet<VersionId> {
+        let mut seen = HashSet::new();
+        let mut stack = ids.to_vec();
+        while let Some(next) = stack.pop() {
+            if seen.insert(next) {
+                stack.extend(self.versions[&next].parents.iter().copied());
+            }
+        }
+        seen
+    }
+
     /// The nearest common ancestors of all `heads`, in version-id order.
     /// Criss-cross histories have *two* (neither is an ancestor of the
     /// other — each branch merged the other). [`Replica::merge`] builds
@@ -1117,27 +1129,96 @@ impl Replica {
     /// (spelling, keep set, wants, pending record) use the candidates
     /// directly. Empty when the heads share no ancestor.
     fn merge_bases(&self, heads: &[VersionId]) -> Vec<VersionId> {
-        let mut common: Option<BTreeSet<VersionId>> = None;
+        let mut common: Option<HashSet<VersionId>> = None;
         for head in heads {
-            let ancestors = self.ancestors(*head);
+            let history = self.history_of(&[*head]);
             common = Some(match common {
-                None => ancestors,
-                Some(set) => set.intersection(&ancestors).copied().collect(),
+                None => history,
+                Some(set) => set.intersection(&history).copied().collect(),
             });
         }
-        let Some(common) = common else {
-            return Vec::new();
-        };
-        // Nearest: common ancestors that are not an ancestor of another one.
-        common
+        self.nearest(&common.unwrap_or_default())
+    }
+
+    /// The versions of `common` that no other one descends from, in
+    /// version-id order. `common` holds the whole history of each of its
+    /// versions, so it is enough to look at direct parents: linear in the
+    /// history, which for a note written in for hours is thousands of
+    /// versions.
+    fn nearest(&self, common: &HashSet<VersionId>) -> Vec<VersionId> {
+        let older: HashSet<VersionId> = common
             .iter()
-            .copied()
-            .filter(|candidate| {
-                !common
-                    .iter()
-                    .any(|other| other != candidate && self.ancestors(*other).contains(candidate))
+            .flat_map(|id| self.versions[id].parents.iter().copied())
+            .collect();
+        let mut nearest: Vec<VersionId> = common.difference(&older).copied().collect();
+        nearest.sort_unstable();
+        nearest
+    }
+
+    /// For merging `ids` one after the other: what each one after the first
+    /// shares with everything before it, as nearest common ancestors.
+    fn fold_bases(&self, ids: &[VersionId]) -> Vec<Vec<VersionId>> {
+        (1..ids.len())
+            .map(|next| {
+                let before = self.history_of(&ids[..next]);
+                let history = self.history_of(&ids[next..=next]);
+                self.nearest(&before.intersection(&history).copied().collect())
             })
             .collect()
+    }
+
+    /// The text both sides of a merge started from, given its nearest common
+    /// ancestors in version-id order. Two devices that go on writing while
+    /// their changes cross leave several, whose own bases may be several
+    /// again, back to where the devices last agreed. Each level is merged
+    /// over the one below it, as git's recursive merge does: over any single
+    /// older version, text one device took from the other would look like its
+    /// own change to the same words.
+    ///
+    /// Candidates that conflict with each other keep the first. `None` when
+    /// bytes are missing. A pure function of the versions.
+    fn base_text(&self, path: &str, bases: &[VersionId]) -> Option<String> {
+        let text = |id: &VersionId| -> Option<String> {
+            let bytes = self.versions[id].content_bytes()?;
+            std::str::from_utf8(&bytes).ok().map(str::to_owned)
+        };
+        match bases {
+            [] => return None,
+            [one] => return text(one),
+            _ => {}
+        }
+        // A list of work rather than recursion: hours of crossing changes
+        // are thousands of levels.
+        let mut known: HashMap<Vec<VersionId>, String> = HashMap::new();
+        let mut work = vec![bases.to_vec()];
+        while let Some(ids) = work.last().cloned() {
+            let below = self.fold_bases(&ids);
+            let missing: Vec<Vec<VersionId>> = below
+                .iter()
+                .filter(|set| set.len() > 1 && !known.contains_key(*set))
+                .cloned()
+                .collect();
+            if !missing.is_empty() {
+                work.extend(missing);
+                continue;
+            }
+            let mut merged = text(ids.first()?)?;
+            for (id, below) in ids[1..].iter().zip(&below) {
+                let base = match below.as_slice() {
+                    [] => continue,
+                    [one] => text(one)?,
+                    many => known[many].clone(),
+                };
+                if let pkm_core::merge::Merge::Clean(both) =
+                    pkm_core::hearth::merge3_for_path(path, &base, &merged, &text(id)?)
+                {
+                    merged = both;
+                }
+            }
+            known.insert(ids, merged);
+            work.pop();
+        }
+        known.remove(bases)
     }
 
     /// The single nearest common ancestor of all `heads`, if there is
@@ -1260,64 +1341,19 @@ impl Replica {
         let mut ordered: Vec<VersionId> = live.to_vec();
         ordered.sort();
         ordered.dedup();
-        let bases = self.merge_bases(&ordered);
-        // Virtual base (criss-cross, mesh stress hunt seed 7): with
-        // several nearest bases, merge them pairwise first — each
-        // against their own nearest common ancestor — in version-id
-        // order, so every device holding the same log builds the same
-        // virtual base without communication. A candidate whose bytes
-        // are dropped makes the whole merge `None` (the fallback side
-        // shows identically everywhere until fetch-on-demand refills
-        // it); a candidate that conflicts against its own base keeps
-        // the first candidate (deterministic, identical everywhere).
-        let base_bytes: Vec<u8> = match bases.as_slice() {
-            [] => return None,
-            [one] => self.versions[one].content_bytes()?.to_vec(),
-            many => {
-                let mut text: Option<String> = None;
-                for (index, candidate) in many.iter().enumerate() {
-                    let candidate_bytes = self.versions[candidate].content_bytes()?;
-                    let candidate_text = std::str::from_utf8(&candidate_bytes).ok()?.to_owned();
-                    text = Some(match text {
-                        None => candidate_text,
-                        Some(current) => {
-                            if index == 1 {
-                                // Fold the first two candidates against
-                                // their shared base (the criss-cross
-                                // diamond's root).
-                                let pair_bases = self.merge_bases(&[many[0], *candidate]);
-                                let pair_base = pair_bases
-                                    .first()
-                                    .and_then(|id| self.versions[id].content_bytes())
-                                    .and_then(|b| std::str::from_utf8(&b).ok().map(str::to_owned));
-                                match pair_base {
-                                    Some(ref base) => match pkm_core::hearth::merge3_for_path(
-                                        path,
-                                        base,
-                                        &current,
-                                        &candidate_text,
-                                    ) {
-                                        pkm_core::merge::Merge::Clean(merged) => merged,
-                                        pkm_core::merge::Merge::Conflict => current,
-                                    },
-                                    None => current,
-                                }
-                            } else {
-                                current
-                            }
-                        }
-                    });
-                }
-                text?.into_bytes()
-            }
-        };
-        let base = std::str::from_utf8(&base_bytes).ok()?;
         let first_bytes = self.versions[&ordered[0]].content_bytes()?;
         let mut merged = std::str::from_utf8(&first_bytes).ok()?.to_owned();
-        for head in &ordered[1..] {
+        // Each head over what it shares with the ones merged before it: over
+        // one base for all of them, what two of three devices already had
+        // from each other would look like changes to the same words.
+        for (head, bases) in ordered[1..].iter().zip(self.fold_bases(&ordered)) {
+            if bases.is_empty() {
+                return None;
+            }
+            let base = self.base_text(path, &bases)?;
             let theirs_bytes = self.versions[head].content_bytes()?;
             let theirs = std::str::from_utf8(&theirs_bytes).ok()?;
-            match pkm_core::hearth::merge3_for_path(path, base, &merged, theirs) {
+            match pkm_core::hearth::merge3_for_path(path, &base, &merged, theirs) {
                 pkm_core::merge::Merge::Clean(text) => merged = text,
                 pkm_core::merge::Merge::Conflict => return None,
             }
@@ -1672,9 +1708,8 @@ impl Replica {
                 .unwrap_or_default()
         };
         let base_id = self.merge_base(&live);
-        let base_text = base_id
-            .and_then(|id| self.versions[&id].content_bytes())
-            .and_then(|b| std::str::from_utf8(&b).ok().map(str::to_owned));
+        // The base the merge itself used, so the ranges are what it refused.
+        let base_text = self.base_text(&shown_path, &self.merge_bases(&live[..2]));
         let (shown, other) = (content(&first), content(&live[1]));
         let heads: Vec<String> = live.iter().map(|id| id.hex()).collect();
         // Binary follows the vault's file classification, not UTF-8
