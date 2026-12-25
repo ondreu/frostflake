@@ -105,12 +105,15 @@
   .sheet-menu .sheet-detail { display: block; max-width: none; margin: 0; white-space: normal; font-weight: 400; }
 
   /* ---------- note ---------- */
-  .phone-line { flex: none; display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: max(var(--space-1), var(--safe-top)) var(--space-3) 0 var(--space-5); }
+  .phone-shell { --note-gutter: var(--space-5); }
+  /* The margin left of a note's text is a finger's room for the block handles. */
+  .phone-shell :is(.phone-doc:has(.note-header), .phone-tab[data-tab="daily"]) { --note-gutter: calc(var(--space-7) + var(--space-2)); }
+  .phone-line { flex: none; display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: max(var(--space-1), var(--safe-top)) var(--space-3) 0 var(--note-gutter); }
   .phone-line .phone-title { padding: 0; font-size: .875rem; opacity: 0; transition: opacity var(--motion-normal); }
   .phone-line[data-title] .phone-title { opacity: 1; }
   .phone-shell .phone-line .phone-status { flex: 0 1 auto; min-width: 0; max-width: 60%; margin: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: var(--type-meta); text-align: end; }
   .phone-line .pill-status { flex: none; padding: 0 var(--space-3); font-size: var(--type-meta); }
-  .phone-shell .phone-doc .doc-scroll { position: relative; min-height: 0; padding: 0 var(--space-5) calc(var(--toolbar-h, 0px) + var(--space-8) + var(--keyboard-inset, 0px)); }
+  .phone-shell .phone-doc .doc-scroll { position: relative; min-height: 0; padding: 0 var(--space-5) calc(var(--toolbar-h, 0px) + var(--space-8) + var(--keyboard-inset, 0px)) var(--note-gutter); }
   .phone-shell .phone-doc .doc-scroll > .doc-inner { position: static; }
   .phone-shell .phone-doc :is(.canvas-view, .drawing-editor) { inset: 0; }
   /* A table has the whole width as well; its name stands in the bar above it. */
@@ -144,7 +147,7 @@
   /* Daily and the other lists are written in as well: room to scroll the last line above the toolbar and the keyboard. */
   .phone-shell:has(.phone-tools) .phone-tab { padding-bottom: calc(var(--toolbar-h, 0px) + var(--space-8) + var(--keyboard-inset, 0px)); }
   /* The margin of a note, so that the handles in it are whole. */
-  .phone-shell .phone-tab[data-tab="daily"] { padding-inline: var(--space-5); }
+  .phone-shell .phone-tab[data-tab="daily"] { padding-inline: var(--note-gutter) var(--space-5); }
   /* A link in the text is no 44px button: it made its line taller than the bullet, number or box beside it. */
   .phone-shell .unit .wikilink { min-height: 0; }
   .phone-shell .u-item { align-items: baseline; }
@@ -192,6 +195,7 @@
     justify-content: flex-start; gap: var(--space-5); width: 100%; height: auto; min-height: 52px; padding: var(--space-2) var(--space-4); border-radius: var(--radius-card);
     background: none; color: var(--color-text); font-size: .9375rem; font-weight: 450; text-align: start;
   }
+  .sheet-menu .sheet-group { padding: var(--space-4) var(--space-4) var(--space-2); color: var(--color-text-muted); font-size: .8125rem; font-weight: 600; }
   /* A long list of types scrolls under New type. */
   .phone-sheet .sheet-menu > [data-sheet-item="newType"] { position: sticky; z-index: 1; bottom: 0; background: var(--color-surface); }
   .phone-sheet .sheet-menu > button:active { background: var(--color-surface-2); filter: none; }

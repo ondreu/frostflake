@@ -2760,6 +2760,15 @@ iterator for. The pinned first files changed on purpose, compared file by file
 with `main`: 34 instead of 28 with Recipe, Place and Bookmark, and the folder
 plan's 29 with covers, photos, galleries and calendars.
 
+## Phone: touch in the block menus, dictation, tasks widget (December 25, 2026, `claude/adoring-feynman-4i3rtn`)
+
+Report, table of checks and the list for a real phone: `docs/testing/android-phone-2026-12-25.md`.
+
+- **Browser.** `web_phone_touch.mjs`, light and dark; every new check fails on the build before the change.
+- **Widget.** `task_widget_tests.rs` and `seen_task.rs`: exact bytes after a tick, and no write when the task is not certain.
+- **Native.** `android_kotlin_test.sh`, `android_capture_test.sh`; the Kotlin was compiled against Android 37 and the resources linked with `aapt2`, once, by hand.
+- **Not verified.** No emulator, no phone, no APK.
+
 ## AI agents, skills and a calmer chat (December 25, 2026, `claude/kind-mccarthy-z41799`)
 
 Synthetic vaults and a fake provider only, in a session container without a

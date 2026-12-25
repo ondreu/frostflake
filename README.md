@@ -77,6 +77,7 @@ disk. No account, no subscription, no lock-in.
 | Sync from device to device | ✓ | ✓ | ✓ | – |
 | AI with your own model | ✓ | ✓ | ✓ | ✓ |
 | Agents on your computer | ✓ | ✓ | – | – |
+| Quick capture and today's tasks on the home screen | – | – | ✓ | – |
 
 [Nightly builds](https://github.com/ondreu/frostflake/releases/tag/nightly) are
 ready to download; see [how to install them](docs/nightly.md).

@@ -4,9 +4,12 @@ import { shortDate, weekday } from "./date-format.ts";
 import { FileIcon } from "./file-icon";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
-import { anchorFloating } from "./menu-anchor";
+import { placeCard } from "./menu-anchor";
+import { keyboardHeight } from "./phone-insets.ts";
 import { SLASH_GROUPS, filterItems, filterLanguages, itemDay, mentionRows, type BaseChoice, type SlashItem } from "./slash-menu";
 import { shownName } from "./note-names.ts";
+import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
+import { Tap } from "./tap.ts";
 
 /** What the editor tells the card to draw. Positions are viewport pixels. */
 export type SlashMenuState = {
@@ -19,6 +22,8 @@ export type SlashMenuState = {
   y: number;
   /** Where the line with the caret starts, for a card that opens above it. */
   lineTop?: number;
+  /** Opened from the phone's insert sheet: a sheet like that one, not a card. */
+  sheet?: boolean;
   /** Template choices for the templates picker (path + display name). */
   templates?: { path: string; name: string }[];
   /** Base choices when kind is "bases" ("New base" first). */
@@ -33,19 +38,19 @@ type Props = {
   state: SlashMenuState;
   onHover: (index: number) => void;
   onPick: (index: number) => void;
+  /** Closes the menu without a choice. */
+  onClose: () => void;
 };
 
 const WIDTH = 292;
 const HEIGHT = 340;
 
-/** Keeps the card on screen. Without room below, its lower edge stands on the caret's line, however few rows it has. */
+/** Keeps the card on screen, clear of the status bar, the phone's toolbar and the keyboard. */
 function place(x: number, y: number, lineTop: number) {
-  const { left, top, placement } = anchorFloating(
-    { left: x, top: lineTop, right: x, bottom: y, width: 0, height: y - lineTop },
-    { width: WIDTH, height: HEIGHT },
-    { width: window.innerWidth, height: window.innerHeight },
-  );
-  return placement === "above" && lineTop - HEIGHT > 12 ? { left, top: lineTop - 4, transform: "translateY(-100%)" } : { left, top };
+  const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--safe-top")) || 0;
+  const tools = document.querySelector<HTMLElement>(".phone-tools")?.offsetHeight ?? 0;
+  return placeCard({ x, top: lineTop, bottom: y }, { width: WIDTH, height: HEIGHT },
+    { width: window.innerWidth, top, bottom: window.innerHeight - keyboardHeight() - tools });
 }
 
 /** Drops the click that ends the press going on now; the next press is a new one. */
@@ -62,53 +67,86 @@ function swallowClick() {
   window.addEventListener("keydown", stop, true);
 }
 
+const dayHint = (id: string) => {
+  const day = itemDay(id, new Date());
+  if (day === null) return undefined;
+  const iso = new Date(day).toISOString().slice(0, 10);
+  return id === "today" || id === "tomorrow" ? `${weekday(iso, "short")}, ${shortDate(iso, false)}` : shortDate(iso, false);
+};
+
+/** "All blocks" of the phone's insert sheet, and what some of them ask next: the same rows, in a sheet of the same kind. */
+function BlockSheet({ state, onPick, onClose }: Omit<Props, "onHover">) {
+  // The editor closes the menu, or goes on to the next list; the sheet does not.
+  const picked = useRef(false);
+  const row = (index: number, item: Omit<SheetItem, "onSelect">): SheetItem =>
+    ({ ...item, onSelect: () => { picked.current = true; onPick(index); } });
+  const close = () => { if (picked.current) picked.current = false; else onClose(); };
+  const items = filterItems("", !state.cardOnly);
+  const [title, rows, none] = state.kind === "languages"
+    ? [t("insert.language", "Code language"), filterLanguages("").map((language, index) => row(index, { id: language, label: language, icon: "code" })), ""] as const
+    : state.kind === "templates"
+      ? [t("insert.template", "Insert template"), (state.templates ?? []).map(({ path, name }, index) => row(index, { id: path, label: name, icon: "file" })), t("insert.noTemplates", "No templates yet.")] as const
+      : state.kind === "bases"
+        ? [t("insert.base", "Embed base"), (state.bases ?? []).map(({ path, name }, index) => row(index, { id: path ?? "new-base", label: name, icon: path ? "table" : "plus" })), ""] as const
+        : [t("insert.allBlocks", "All blocks"), SLASH_GROUPS.flatMap((group) => items.filter((item) => item.group === group)
+          .map((item) => row(items.indexOf(item), { id: item.id, label: item.label, icon: iconFor(item.icon), group, hint: dayHint(item.id) }))), ""] as const;
+  if (!rows.length) return <PhoneSheet title={title} onClose={onClose}><p className="instruction">{none}</p></PhoneSheet>;
+  return <SheetMenu title={title} items={rows} onClose={close} />;
+}
+
 /** The floating card: grouped items or the code language picker. */
-export default function SlashMenuView({ state, onHover, onPick }: Props) {
+export default function SlashMenuView({ state, onHover, onPick, onClose }: Props) {
+  if (state.sheet) return <BlockSheet key={state.kind} state={state} onPick={onPick} onClose={onClose} />;
+  return <SlashCard state={state} onHover={onHover} onPick={onPick} />;
+}
+
+function SlashCard({ state, onHover, onPick }: Omit<Props, "onClose">) {
   const at = place(state.x, state.y, state.lineTop ?? state.y);
   const items = state.kind === "items" ? filterItems(state.query, !state.cardOnly) : [];
   const languages = state.kind === "languages" ? filterLanguages(state.query) : [];
   const mentions = state.kind === "mentions" ? mentionRows(state.paths ?? [], state.query, !!state.canCreate) : [];
   const card = useRef<HTMLDivElement>(null);
   const pointer = useRef<string | null>(null);
+  const tap = useRef(new Tap());
   // The arrow keys may choose a row outside the card's window: bring it in.
   useLayoutEffect(() => {
     if (state.selected === 0) card.current?.scrollTo({ top: 0 });
     else card.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [state.kind, state.query, state.selected]);
+  // Not on the click, which mobile Chromium may never deliver after the
+  // outside-click handler. The press still ends in a click on whatever lies
+  // there by then (the task window, a language of the next picker), so that
+  // one click goes nowhere.
+  const pick = (index: number) => { swallowClick(); onPick(index); };
   const row = (index: number, icon: string | ReactNode, label: string, description: string, id: string, hint?: string) => (
     <button key={id} type="button" role="option" aria-selected={index === state.selected}
       className={`slash-item${index === state.selected ? " selected" : ""}`} data-slash-id={id}
       title={description} aria-label={`${label} — ${description}`}
       onPointerMove={(event) => {
+        if (event.pointerType !== "mouse") { tap.current.move(event); return; }
         // Rows that scroll under a resting pointer are not chosen by it.
         const at = `${event.clientX}:${event.clientY}`;
         if (pointer.current !== null && pointer.current !== at) onHover(index);
         pointer.current = at;
       }}
       onPointerDown={(event) => {
-        // Pick on pointerdown for every pointer type: a touch tap must not
-        // wait for a synthesized click, which mobile Chromium may never
-        // deliver after the outside-click handler. The press still ends in a
-        // click on whatever lies there by then (the task window, a language
-        // of the next picker), so that one click goes nowhere.
+        // The caret stays in the note, and with it the keyboard.
         event.preventDefault();
-        swallowClick();
-        onPick(index);
+        // A finger may be about to scroll the list: it chooses when it goes up.
+        if (event.pointerType !== "mouse") { tap.current.down(event); return; }
+        pick(index);
       }}
+      onPointerUp={(event) => { if (event.pointerType !== "mouse" && tap.current.up(event)) pick(index); }}
+      onPointerCancel={() => tap.current.cancel()}
       onClick={(event) => {
-        if ((event.nativeEvent as PointerEvent).pointerType !== "mouse") onPick(index);
+        // Only a screen reader's click comes here on its own; a press has chosen by now, or was no choice.
+        if (!(event.nativeEvent as PointerEvent).pointerType) onPick(index);
       }}>
       <span className="slash-icon">{typeof icon === "string" ? <Icon name={iconFor(icon)} /> : icon}</span>
       <span className="slash-text"><strong>{label}</strong></span>
       {hint && <span className="slash-hint">{hint}</span>}
     </button>
   );
-  const dayHint = (id: string) => {
-    const day = itemDay(id, new Date());
-    if (day === null) return undefined;
-    const iso = new Date(day).toISOString().slice(0, 10);
-    return id === "today" || id === "tomorrow" ? `${weekday(iso, "short")}, ${shortDate(iso, false)}` : shortDate(iso, false);
-  };
   const picker = state.kind === "languages";
   const templatePicker = state.kind === "templates";
   const mentionPicker = state.kind === "mentions";
