@@ -743,13 +743,15 @@ impl<'a> Working<'a> {
                     self.find_edge(from.as_deref(), to.as_deref(), *index)?;
                 let indent = self.indent_at(line_index);
                 let kept = self.without_edge(line_index, &segment);
-                match kept.split_first() {
-                    None => self.delete_line(line_index),
-                    Some((first, more)) => {
-                        self.lines[line_index] = format!("{indent}{first}");
-                        for (offset, part) in more.iter().enumerate() {
-                            self.insert_line(line_index + 1 + offset, format!("{indent}{part}"));
-                        }
+                if kept.is_empty() {
+                    self.delete_line(line_index);
+                }
+                for (offset, part) in kept.into_iter().enumerate() {
+                    let line = [&*indent, &*part].concat();
+                    if offset == 0 {
+                        self.replace_line(line_index, line);
+                    } else {
+                        self.insert_line(line_index + offset, line);
                     }
                 }
                 Ok(())
@@ -2570,28 +2572,31 @@ impl<'a> Working<'a> {
         let FlowLine::Edge(nodes, links) = flow::parse_flow_line(text) else {
             return Vec::new();
         };
-        let named_elsewhere = |id: &str| {
-            let lines = self.lines.iter().enumerate();
-            lines.filter(|(at, _)| *at != line_index).any(|(_, line)| {
-                match flow::parse_flow_line(line) {
+        let mut kept = Vec::new();
+        for (first, last) in [(0, edge.from), (edge.to, nodes.len() - 1)] {
+            let node = &nodes[first];
+            let written = &text[node.span.0..nodes[last].span.1];
+            let bare = written == &text[node.id_span.0..node.id_span.1];
+            let linked = links
+                .iter()
+                .any(|link| first <= link.from && link.to <= last);
+            if linked || !bare || !self.names(&node.id, line_index) {
+                kept.push(written.to_owned());
+            }
+        }
+        kept
+    }
+
+    /// Whether a line other than `but` names the box `id`.
+    fn names(&self, id: &str, but: usize) -> bool {
+        self.lines.iter().enumerate().any(|(at, line)| {
+            at != but
+                && match flow::parse_flow_line(line) {
                     FlowLine::Node(node) => node.id == id,
                     FlowLine::Edge(nodes, _) => nodes.iter().any(|node| node.id == id),
                     _ => false,
                 }
-            })
-        };
-        let part = |first: usize, last: usize| {
-            let written = text[nodes[first].span.0..nodes[last].span.1].to_owned();
-            let linked = links
-                .iter()
-                .any(|link| first <= link.from && link.to <= last);
-            let bare = written == text[nodes[first].id_span.0..nodes[first].id_span.1];
-            (linked || !bare || !named_elsewhere(&nodes[first].id)).then_some(written)
-        };
-        [part(0, edge.from), part(edge.to, nodes.len() - 1)]
-            .into_iter()
-            .flatten()
-            .collect()
+        })
     }
 
     fn find_edge(

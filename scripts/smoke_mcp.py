@@ -203,7 +203,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "list_inbox", "vault_rules", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment", "list_trash", "restore_from_trash",
             "list_versions", "read_version", "recently_deleted",
             "preview_schema_change", "preview_type_change", "preview_bulk_change",
-            "move_note", "edit_base", "find_broken_links", "move_done_tasks", "search_by_date"}, tools
+            "move_note", "edit_base", "find_broken_links", "move_done_tasks", "search_by_date", "help"}, tools
         # rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
