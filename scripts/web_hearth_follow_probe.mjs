@@ -32,7 +32,7 @@ const url = `http://127.0.0.1:${server.address().port}/?store=opfs`;
 const PATH = "Pages/Trips.artifact.html";
 /** Lists tasks; the title is what an edit changes. */
 const PAGE = `<!doctype html><title>Trips</title><style>body{font:14px system-ui;padding:12px}li{padding:6px}</style>
-<h1>First version</h1><ul id="list"></ul><button id="late">Open later</button><button id="loop">Count forever</button><p id="said"></p>
+<h1>First version</h1><ul id="list"></ul><button id="late">Open later</button><button id="loop">Count forever</button><button id="pack">Pack a coat</button><p id="said"></p>
 <script>
 const list = document.getElementById("list"), said = document.getElementById("said");
 async function load() {
@@ -43,11 +43,12 @@ document.getElementById("late").addEventListener("click", async () => {
   const [task] = await frostflake.query.tasks({ query: "not done" });
   setTimeout(() => frostflake.action.openNote({ token: task.note.token }).catch((error) => { said.textContent = error.message; }), 50);
 });
+document.getElementById("pack").addEventListener("click", () => frostflake.action.appendNote({ note: "Packing", line: "- [ ] Coat" }).catch((error) => { said.textContent = error.message; }));
 document.getElementById("loop").addEventListener("click", () => { while (true) {} });
 load().catch((error) => { said.textContent = error.message; });
 </script>
 `;
-const FILES = { "Trips/Rome.md": "# Rome\n\n- [ ] Book the train #task\n", [PATH]: PAGE };
+const FILES = { "Trips/Rome.md": "# Rome\n\n- [ ] Book the train #task\n", "Trips/Packing.md": "# Packing\n\n- [ ] Boots\n", [PATH]: PAGE };
 const browser = await chromium.launch();
 
 async function journey(name, viewport, phone, colorScheme) {
@@ -117,6 +118,26 @@ async function journey(name, viewport, phone, colorScheme) {
     await card.getByText(/openNote\(\) was refused: it needs the user's click/).waitFor();
     assert.equal(await dialog.count(), 0, "nothing was asked");
     await shot("3-refused");
+  });
+  await step("a line goes into the note the card names, after one question for that note, with Undo", async () => {
+    const packing = FILES["Trips/Packing.md"], has = async (text) => {
+      const end = Date.now() + 5000;
+      while (await read("Trips/Packing.md") !== text) { assert.ok(Date.now() < end, `the note says ${await read("Trips/Packing.md")}`); await page.waitForTimeout(50); }
+    };
+    const pack = card.getByRole("button", { name: "Pack a coat" });
+    await pack.click();
+    await dialog.getByText(/add lines to the note “Trips\/Packing”.*the task “Coat”/).waitFor();
+    assert.equal(await read("Trips/Packing.md"), packing, "nothing is written before the answer");
+    await shot("3b-asks-for-note");
+    await allow();
+    await has(`${packing}- [ ] Coat\n`);
+    await hearth.getByText("Line added to the note.").waitFor();
+    await shot("3c-added");
+    await hearth.getByRole("button", { name: "Undo", exact: true }).first().click();
+    await has(packing);
+    await pack.click();
+    await has(`${packing}- [ ] Coat\n`);
+    assert.equal(await dialog.count(), 0, "a note is asked about once");
   });
   await step("a changed page that asks for no more runs at once", async () => {
     await edit("First version", "Second version");

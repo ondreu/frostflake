@@ -4,11 +4,13 @@ export type ArtifactQuery =
   | "tasks" | "search" | "recent-notes" | "frequent-notes" | "pinned-notes" | "selected-note"
   | "daily-note" | "daily-notes" | "note-preview" | "resurface-note" | "frontmatter" | "base" | "daily-properties" | "csv-rows";
 export type ArtifactAction =
-  | "append-daily" | "toggle-task" | "create-from-template" | "open-note" | "open-daily"
+  | "append-daily" | "append-note" | "toggle-task" | "create-from-template" | "open-note" | "open-daily"
   | "create-daily" | "capture-inbox" | "open-tasks" | "set-daily-property" | "upsert-csv-row";
 export type VaultCapability = "vault:query:daily-properties" | "vault:action:set-daily-property"
   | "vault:query:csv-rows" | "vault:action:upsert-csv-row";
 export type ArtifactCapability = "run" | `network:${string}` | `vault:query:${ArtifactQuery}` | `vault:action:${ArtifactAction}`
+  /** One note each: `append-note` alone allows nothing. */
+  | `vault:action:append-note:${string}`
   | VaultCapability;
 
 export type ArtifactPermissionGrant = {
@@ -29,6 +31,8 @@ type PermissionData = { version: 1; askAgainOnChange: boolean; grants: ArtifactP
 const PREFIX = "frostflake-artifact-permissions:v1:";
 const EMPTY: PermissionData = { version: 1, askAgainOnChange: false, grants: [] };
 const MAX_ASKS = 200;
+/** Before the path of the one note it is for. */
+export const APPEND_NOTE = "vault:action:append-note:";
 const listeners = new Set<() => void>();
 
 function storageKey(vaultKey: string): string { return PREFIX + encodeURIComponent(vaultKey); }
@@ -65,6 +69,10 @@ function validCapability(capability: string): capability is ArtifactCapability {
       const parsed = new URL(`https://${host}`);
       return !parsed.username && !parsed.password && parsed.host === host && parsed.pathname === "/" && !parsed.search && !parsed.hash;
     } catch { return false; }
+  }
+  if (capability.startsWith(APPEND_NOTE)) {
+    const path = capability.slice(APPEND_NOTE.length);
+    return path.length <= 1_000 && /\.md$/i.test(path) && !/[\p{Cc}\\]/u.test(path) && path.split("/").every((part) => part !== "" && !part.startsWith("."));
   }
   return /^vault:query:(tasks|search|recent-notes|frequent-notes|pinned-notes|selected-note|daily-note|daily-notes|note-preview|resurface-note|frontmatter|base|daily-properties|csv-rows)$/.test(capability) ||
     /^vault:action:(append-daily|toggle-task|create-from-template|open-note|open-daily|create-daily|capture-inbox|open-tasks|set-daily-property|upsert-csv-row)$/.test(capability);
@@ -109,7 +117,7 @@ export function grantArtifactPermission(vaultKey: string, artifactId: string, ca
 export function allowedAsks(vaultKey: string, artifactId: string): { asks: string[]; contentHash: string; known: boolean } | null {
   const grants = getArtifactPermissions(vaultKey, artifactId), run = grants.find((grant) => grant.capability === "run");
   if (!run) return null;
-  const granted = grants.flatMap(({ capability }) => capability === "run" ? [] : [capability.replace(/^vault:(query|action):/, "$1.")]);
+  const granted = grants.flatMap(({ capability }) => capability === "run" ? [] : [capability.startsWith(APPEND_NOTE) ? "action.append-note" : capability.replace(/^vault:(query|action):/, "$1.")]);
   return { asks: [...(run.asks ?? []), ...granted], contentHash: run.contentHash, known: run.asks !== undefined };
 }
 

@@ -294,6 +294,10 @@
 /* Controls of cards that bring no named parts of their own. */
 .hearth-card-body .artefact-frame :is(button,select,input,textarea):not([data-ui]) { min-height: 0; }
 .hearth-card-body .artefact-frame button:not([data-ui]) { height: 28px; padding: var(--space-1) var(--space-3); font-size: 11.5px; }
+/* Buttons a page just puts one after another: as wide as their words, and apart. */
+.hearth-card-body .artifact-runner > button.secondary, .hearth-card-body :is(.artefact-frame, .artefact-frame > main:not([style])) > button:not([data-ui]) { align-self: flex-start; }
+.hearth-card-body :is(.artefact-frame, .artefact-frame > main:not([style])) > button:not([data-ui]) { margin: 0 var(--space-2) var(--space-2) 0; }
+.hearth-card-status > button + button { margin-inline-start: var(--space-2); }
 .hearth-card-body .artefact-frame select:not([data-ui]) { height: 30px; padding: var(--space-1) var(--space-2); }
 .hearth-card-body .artefact-frame textarea { height: 60px; min-height: 60px; }
 .hearth-card-body .artefact-frame :is(label,p):not([data-ui]) { font-size: 11.5px; line-height: 1.3; }
