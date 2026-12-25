@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runCard, type GuestNode } from "./fixtures/guest-dom.ts";
-import { lookBack, pinnedNotes, selectedNote, thisWeek } from "../src/hearth-card-sources.ts";
+import { focusTimer, list, lookBack, month, pinnedNotes, selectedNote, thisWeek, worldClock } from "../src/hearth-card-sources.ts";
 import { habitSource } from "../src/hearth-habit-template.ts";
 
 const seed = (name: string) => readFileSync(new URL(`../../../crates/pkm-core/src/hearth_templates/${name}.html`, import.meta.url), "utf8");
@@ -130,4 +130,129 @@ test("Look back walks to the next note", async () => {
   await card.get("another").fire();
   assert.equal(card.get("title").textContent, "Note 1");
   assert.equal(card.get("reason").textContent, "From your notes");
+});
+
+/** The card's own records, as the host keeps them. */
+function records() {
+  let kept: { id: string; v: any }[] = [], refuse = false;
+  return { refuse: (yes: boolean) => { refuse = yes; }, value: () => kept[0]?.v, state: {
+    get: async () => kept,
+    replace: async (values: any[]) => { if (refuse) throw new Error("state_conflict"); kept = JSON.parse(JSON.stringify(values)).map((value: any) => value.id ? value : { id: "r1", v: value }); return { records: kept }; },
+  } };
+}
+
+test("Month shows whole months from Monday, marks days and lists the chosen one", async () => {
+  const asked: any[] = [], queries: string[] = [];
+  const card = await runCard(month, { query: {
+    dailyNotes: async (range: unknown) => { asked.push(range); return [{ day: "2026-12-21", token: "d" }]; },
+    dueDays: async () => [{ day: "2026-12-21", count: 1 }, { day: "2026-12-24", count: 60 }],
+    tasks: async ({ query }: { query: string }) => { queries.push(query); return query.endsWith("2026-12-21") ? [task("Late", "2026-12-21")] : []; },
+  } });
+  const days = () => card.get("days").part("day");
+  assert.equal(days().length, 31);
+  assert.equal(days()[0].attrs.style, "grid-column-start: 2", "December 1, 2026 is a Tuesday");
+  assert.equal(days()[21].attrs["aria-current"], "date");
+  assert.equal(days()[23].attrs["aria-label"], "Thursday, December 24, 60 tasks");
+  assert.equal(card.get("status").textContent, "Nothing on today.");
+  await days()[20].fire();
+  assert.match(card.get("rows").textContent, /^Daily noteLate/);
+  await card.get("after").fire();
+  assert.equal(card.get("range").textContent, "January 2027");
+  await card.get("after").fire();
+  assert.equal(days().length, 28);
+  await card.get("before").fire(); await card.get("before").fire();
+  assert.equal(queries.at(-1), "not done\ndue on 2026-12-22", "back in this month it is today again");
+  assert.deepEqual({ ...asked.at(-1) }, { from: "2026-12-01", to: "2026-12-31" });
+});
+
+test("List shows what is open, ticks and adds only on a press, and keeps the words when adding fails", async () => {
+  const calls: unknown[] = [];
+  let items = [{ token: "m", text: "Milk", done: false }, { token: "b", text: "Bread", done: true }], fail = true, chosen = true;
+  const card = await runCard(list, {
+    query: { checkboxes: async () => chosen ? { token: "n", title: "Shopping", open: items.filter((item) => !item.done).length, done: items.filter((item) => item.done).length, items } : null },
+    action: { toggleTask: async ({ token }: { token: string }) => { calls.push(token); items = items.map((item) => item.token === token ? { ...item, done: !item.done } : item); },
+      appendNote: async (args: { token: string; line: string }) => { if (fail) throw new Error("The note changed."); calls.push({ ...args }); } },
+  });
+  assert.equal(card.get("rows").textContent, "Milk");
+  await card.get("ticked").fire();
+  assert.equal(card.get("rows").textContent, "MilkBread");
+  await card.refresh();
+  assert.deepEqual(calls, []);
+  await button(card.get("rows"), "Tick Milk").fire();
+  assert.deepEqual(calls, ["m"]);
+  assert.equal(card.get("status").textContent, "All ticked.");
+  card.get("line").value = " Eggs ";
+  await card.get("line").fire("submit");
+  assert.equal(card.get("line").value, " Eggs ");
+  fail = false;
+  await card.get("add").fire();
+  assert.deepEqual(calls.at(-1), { token: "n", line: "- [ ] Eggs" });
+  assert.equal(card.get("line").value, "");
+  chosen = false;
+  await card.refresh();
+  assert.match(card.get("status").textContent, /Choose note/);
+  assert.ok(card.get("entry").hidden && card.get("actions").hidden);
+});
+
+test("Focus timer keeps the time it ends, so nothing is lost while it is closed", async () => {
+  let now = "2026-12-22T09:00:00";
+  const kept = records(), open = () => runCard(focusTimer, { state: kept.state }, () => now);
+  let card = await open();
+  assert.equal(card.get("left").textContent, "25:00");
+  assert.equal(card.waiting(), 0, "nothing ticks before Start");
+  await card.get("go").fire();
+  assert.equal(card.get("go").textContent, "Pause");
+  now = "2026-12-22T09:00:01";
+  assert.equal(await card.tick(), 1000);
+  assert.equal(card.get("left").textContent, "24:59");
+  now = "2026-12-22T09:10:00";
+  await card.get("go").fire();
+  assert.equal(card.get("left").textContent, "15:00");
+  assert.equal(card.waiting(), 0, "nothing ticks while paused");
+  now = "2026-12-22T10:00:00";
+  await card.get("go").fire();
+  now = "2026-12-22T10:20:00";
+  card = await open();
+  assert.equal(card.get("phase").textContent, "Well done. Time for a break.");
+  assert.equal(card.get("left").textContent, "05:00");
+  assert.equal(card.get("count").textContent, "1 session finished today");
+  await card.get("go").fire();
+  assert.equal(card.get("phase").textContent, "Break");
+  assert.equal(card.get("count").textContent, "1 session finished today");
+  now = "2026-12-22T10:26:00";
+  await card.tick();
+  assert.equal(card.get("phase").textContent, "The break is over.");
+  now = "2026-12-23T08:00:00";
+  await card.refresh();
+  assert.equal(card.get("phase").textContent, "Focus");
+  assert.equal(card.get("count").textContent, "");
+  assert.ok(card.get("stop").hidden);
+  kept.refuse(true);
+  await card.get("go").fire();
+  assert.match(card.get("status").textContent, /another window/);
+  assert.equal(card.get("go").textContent, "Start", "what was not saved does not run");
+});
+
+test("Clock tells the time, the week and other cities, and asks nobody but the device", async () => {
+  const kept = records();
+  const here = -new Date("2026-12-22T09:00:00").getTimezoneOffset();
+  const card = await runCard(worldClock, { state: kept.state, host: { canWrite: async () => true,
+    clock: async ({ zones }: { zones: string[] }) => ({ hour12: false, offsets: Object.fromEntries(zones.map((zone) => [zone, zone === "Gone/Zone" ? null : here + 930])) }),
+    cities: async ({ text }: { text: string }) => text === "tok" ? [{ name: "Tokyo", zone: "Asia/Tokyo" }] : [],
+  } });
+  assert.equal(card.get("time").textContent, "09:00");
+  assert.equal(card.get("day").textContent, "Tuesday, December 22");
+  assert.equal(card.get("week").textContent, "Week 52");
+  await card.get("edit").fire();
+  card.get("city").value = "tok";
+  await card.get("city").fire("input");
+  await button(card.get("found"), "Tokyo").fire();
+  assert.deepEqual(kept.value(), { cities: [{ name: "Tokyo", zone: "Asia/Tokyo" }] });
+  assert.match(card.get("rows").textContent, /^Tokyo15 h 30 min ahead, tomorrow00:30/);
+  assert.ok((await card.tick()) <= 60_020, "it looks again at the next minute");
+  await button(card.get("rows"), "Remove Tokyo").fire();
+  assert.deepEqual(kept.value(), { cities: [] });
+  for (const [now, week] of [["2027-01-01T12:00:00", 53], ["2027-01-04T12:00:00", 1], ["2024-12-30T12:00:00", 1], ["2026-06-15T12:00:00", 25]] as const) {
+    assert.equal((await runCard(worldClock, { state: kept.state, host: { clock: async () => ({ hour12: true, offsets: {} }) } }, now)).get("week").textContent, `Week ${week}`, now);
+  }
 });

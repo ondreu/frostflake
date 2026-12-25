@@ -20,18 +20,28 @@ Use the supplied [Flamefold master](../../assets/brand/flamefold.svg) and [symbo
 | On ember | `#211810` | `#FFFAF2` |
 | Ambient tint reference | `#D3753638` | `#E3A15C17` |
 
-Use shared semantic fallbacks for other themes and for focus, interaction and status roles. Check composed contrast after applying light and hover layers. Clip the warm radial light to Hearth and anchor it at the mark. Use sparse, slow embers rising upward with a much less luminous light mode. Reduced motion stops the decoration: motes stay visible as a static warm glow at fixed, spread positions, with no animation. Turning ambient effects off removes the particles and glow. Keep effects behind all controls and pause off-screen work.
+Use shared semantic fallbacks for other themes and for focus, interaction and status roles. Check composed contrast after applying light and hover layers. Clip the warm radial light to Hearth and anchor it at the mark. Use sparse, slow embers rising upward with a much less luminous light mode. Reduced motion stops the decoration: motes stay visible as a static warm glow at fixed, spread positions, with no animation. Turning ambient effects off removes the particles and glow. Keep effects behind all controls and pause off-screen work. On a desktop the fire is bigger (user, December 25, 2026): a light around the flame that breathes, a wide warm air, a glow along the lower edge and 36 embers; the phone keeps its ten and its quiet light. While the page is hidden, its window is not the active one, or nothing was touched for a minute, the embers burn down and every animation stops; the light stays (`hearth-rest.ts`).
 
 ## Layout and interactions
 
 - With cards, keep the mark, Hearth title, compact search and trailing settings control in a fixed header. Use 32 px top, 24 px horizontal and 28 px bottom padding on desktop. The search caps at 320 px and uses 32 px compact or 36 px comfortable height. Phone puts title, settings and More on one row and the tiles (Inbox, AI, Graph) above the cards; its search is the "Find a note" field above the dock, and the settings open as a bottom sheet. The canvas, light and embers run to the bottom edge; the search field and the dock float on them without a band of their own, and cards fade out just above the field (user, December 22, 2026). 16 px horizontal padding and 44–48 px targets.
-- At zero cards, center the large mark, title and search, preserving the top-right settings anchor. "Start with four cards" and "Choose cards" sit below the search (December 22, 2026); Settings offers the same later. Preserve focus when the first card is added or the last is removed.
+- At zero cards, center the large mark, title and search, preserving the top-right settings anchor. "Start with four cards" and "Choose cards" sit below the search (December 22, 2026); Settings offers the same later. "No thanks" takes this offer away for good, with Undo (user, December 25, 2026): the layout keeps `starterOffer: false`, so it holds on every device of the vault; for a vault Hearth may not write to, the device remembers it. Preserve focus when the first card is added or the last is removed.
 - Use Quick access search, recents and commands, including the actual configured shortcut and the existing Deep search destination. Anchor bounded results to the field without changing dashboard geometry; the window is up to 720 by 640 px, as a passage needs room (user, December 23, 2026). Handle empty, loading, no matches and failure, plus pointer, keyboard, touch and IME behavior.
 - Project the saved layout into a 12-column wide or 8-column medium grid using the workspace's actual width. Phone is one independently ordered scrolling column. Cards use 8 px gaps, 16 px radius (20 px on the phone) and 16 px padding. Default desktop geometry is a two-by-two grid.
 - Fixed is the desktop default. When insufficient space would hide a card, allow temporary vertical scrolling without persisting projected geometry. Explicit Scrollable mode permits vertical growth and keeps the header fixed. Preserve cards when switching modes and offer rearrangement when the fixed layout overflows.
-- Settings contains Add a card, Edit layout, Scrollable dashboard, Ambient effects and Restore default layout. Show handles only while editing. Commit completed moves and resizes, support keyboard equivalents, cancel an active gesture on Escape and offer Undo. Phone reorders without resize. New cards append to phone order. Removing a card leaves its referenced note and any saved library definition intact. Preview and confirm a default restore that affects custom cards and preserve their recoverable source and state.
+- Settings contains Add a card, Edit layout, Scrollable dashboard, Ambient effects and Restore default layout. Show handles only while editing; a mouse can also take the card itself. See [Arranging](#arranging-december-25-2026). Phone reorders without resize. New cards append to phone order. Removing a card leaves its referenced note and any saved library definition intact. Preview and confirm a default restore that affects custom cards and preserve their recoverable source and state.
 - Card menus expose applicable source edit, configure, export, copy to note, copy to another vault, permissions, Save to My cards and Remove. Use the existing permission and preview paths. Display public sharing as Planned. On the phone the menu is a bottom sheet that Back closes; on the desktop it opens towards the side with room.
 - Messages (added, removed, restored, a card's own Undo) share one bar at the bottom that leaves after ten seconds unless it is hovered or focused. A failed restore keeps its dialog and shows the reason.
+
+### Arranging (December 25, 2026)
+
+- **The others move aside** while a card is held, before it is let go. The way with the least growth of the dashboard wins, then the shortest: cards close up or make room in a column, or two cards change places. Everything is worked out from where the cards stood at the start, so going back undoes it on the way.
+- **The drop place** is a filled frame, in sight as long as a card is held. It is where the card lands: the nearest place that works, also when the pointer is between two. On a fixed dashboard without room below, a message names Scrollable dashboard.
+- **Leaving changes nothing.** Escape, a cancelled touch, another window, a change of Hearth from elsewhere, and letting go well outside Hearth bring every card back; nothing is written before the drop. One drop is one write of the layout, with Undo.
+- **Resizing** follows the hand and shows the size it will have; 3 columns by 3 rows is the least.
+- **Keyboard:** the arrows on a handle go to the next place or size that works, Enter or going on to something else keeps it, Escape takes it back. The message bar says where the card is.
+- **Phone:** the handle drags a card up or down the column, which scrolls at its ends; the arrows stay. Cards are cut short while they are put in order.
+- `hearth-grid.ts` holds the rules (`placeCard`, `stepCard`, `layoutWithPlaces`), `hearth-arrange.tsx` the pointer and the keys. The saved format is the same, and opening an older layout writes nothing.
 
 ## Default cards and library
 
@@ -46,7 +56,7 @@ Seed a new Frostflake vault once. An intentionally empty dashboard stays empty. 
 
 ### Built-in cards (December 22, 2026)
 
-Nine tiles under Add a card. Each does one thing, loads by itself and keeps its size when it reloads.
+Thirteen tiles under Add a card; Month, List, Focus timer and Clock came on December 25, 2026 (user). Each does one thing, loads by itself and keeps its size when it reloads.
 
 | Card (template id) | Shows | A press can |
 | --- | --- | --- |
@@ -59,6 +69,12 @@ Nine tiles under Add a card. Each does one thing, loads by itself and keeps its 
 | Pinned notes (`pinned-notes`) | Pinned notes in their order | open a note |
 | Note (`selected-note`) | The first lines of one note, picked from a searchable list | open the note |
 | Look back (`resurface`) | The daily note from a year, month or week ago, then older notes in an order that changes daily | open the note, show another |
+| Month (`month`) | One month from Monday, marks for daily notes and due tasks, and the chosen day's list | move between months, complete a task, open a note |
+| List (`list`) | The open checkboxes of one chosen note, the ticked ones on request | tick, add an entry at the note's end, open the note |
+| Focus timer (`timer`) | 25 minutes of work, 5 of break, sessions finished today | start, pause, resume, stop |
+| Clock (`clock`) | Time, date, ISO week, up to three other cities | add or remove a city |
+
+List shows every checkbox of its note. One without the task tag only gets its mark and never shows up in Tasks; one with it is completed like everywhere else. Adding writes to the chosen note alone, also when another note is open, and a new entry carries no tag. Focus timer keeps the moment it ends, so closing Hearth, scrolling away or a restart does not disturb it; it makes no sound and cannot call while Hearth is closed. Focus timer and Clock save their own data in the card's file, only on a press. Cities come from the device's time zones and a short list of other names; nothing is looked up on the network.
 
 This week replaces Upcoming dates, which read dates only from the twelve notes opened last and so missed most of a vault. Habits asks for the names first and says what a tick writes: a property at the top of that day's note, or a row in a new `Attachments/habits.csv`. Its query covers 90 days.
 
@@ -194,7 +210,7 @@ one behaviour from the contract; Missing means not implemented.
 | This week (replaced Upcoming dates) | Done | Seven days of daily notes and due tasks from the whole vault. |
 | Resurface a note template | Done | Random recent note with Show another. |
 | Add artifact dialog/sheet with search | Done | Native dialog on desktop, sheet layout on phone; search filters both tabs. |
-| Templates tab: four starters + five curated templates | Done | All nine templates listed with not-executed source previews. |
+| Templates tab: four starters + five curated templates | Done | All templates listed with not-executed source previews. |
 | My artifacts: reusable definitions, re-add clean, snapshot explicit | Done | Device-local vault-scoped catalog; grants never stored; snapshot opt-in only. |
 | Import HTML: validate + preview before creating | Done | Size/type/external-code checks; metadata, hosts and bridge calls previewed; starts inert. |
 | Library previews never execute guest code | Done | Source shown as text only. |

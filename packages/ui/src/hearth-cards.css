@@ -62,7 +62,8 @@
 /* today, the week and the habit days */
 .artifact-runner [data-ui="date"] { gap: var(--space-4); padding-bottom: var(--space-3); }
 .artifact-runner [data-ui="date"] > [data-ui="stack"] { flex: 0 1 auto; gap: 0; }
-.artifact-runner [data-ui="big"] { color: var(--color-accent); font-size: 36px; font-weight: 650; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.artifact-runner [data-ui="big"] { color: var(--color-accent); font-size: 36px; font-weight: 650; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.artifact-runner .artefact-frame p[data-ui="big"] { margin: var(--space-2) 0 var(--space-4); }
 .artifact-runner [data-ui="nav"] > button[data-ui="chip"] { width: 28px; padding: 0; font-size: 18px; line-height: 1; }
 .artifact-runner [data-ui="nav"] > button[data-ui="link"] { margin: 0; }
 .artifact-runner [data-ui="week"] { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-1); }
@@ -72,6 +73,10 @@
 .artifact-runner button[data-ui="day"][aria-pressed="true"] { background: color-mix(in srgb, var(--color-accent) 16%, transparent); }
 .artifact-runner button[data-ui="day"] [data-ui="title"] { font-size: var(--type-subheading); font-variant-numeric: tabular-nums; }
 .artifact-runner button[data-ui="day"][aria-current="date"] [data-ui="title"] { color: var(--color-accent); font-weight: 750; }
+.artifact-runner [data-ui="month"] { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px var(--space-1); padding: var(--space-2) 0 var(--space-3); }
+.artifact-runner [data-ui="month"] > [data-ui="meta"] { justify-content: center; }
+.artifact-runner [data-ui="month"] > button[data-ui="day"] { padding: var(--space-2) 0; }
+.artifact-runner [data-ui="month"] > button[data-ui="day"] [data-ui="title"] { font-size: var(--ui-text); line-height: 1.25; }
 .artifact-runner [data-ui="dot"] { display: flex; justify-content: center; gap: var(--space-2); height: 5px; }
 .artifact-runner [data-ui="dot"] > span { width: 5px; height: 5px; border-radius: 50%; background: var(--color-text-muted); }
 .artifact-runner [data-ui="dot"] > [data-tone="due"] { background: var(--color-accent); }
@@ -112,6 +117,7 @@
   /* 16px keeps the phone's browser from zooming in on focus. */
   .artifact-runner [data-ui="field"] { min-height: 44px; font-size: 16px; }
   .artifact-runner button[data-ui="day"] { min-height: 60px; }
+  .artifact-runner [data-ui="month"] > button[data-ui="day"] { min-height: 44px; justify-content: center; }
   .artifact-runner [data-ui="habit"] > [data-ui="week"] { flex: 1 1 100%; grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .artifact-runner button[data-ui="tick"] { width: min(100%, 44px); height: auto; aspect-ratio: 1; font-size: 12px; justify-self: center; }
 }
