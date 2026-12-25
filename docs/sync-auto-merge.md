@@ -264,7 +264,10 @@ refuses and becomes the pending-conflict prompt instead of a file.
   writing stays in one piece, and one addition that continues the other is
   kept once. The order is that of the two texts, whichever of them a device
   calls its own; until now the editor and the server could put them the other
-  way round. It is refused where words would run together, where both additions
+  way round. Words begun behind one space get a space between them, and two
+  changes next to each other are both kept when each is in a word of its own
+  ("charl thr" became "charlie thr" here and "charl three" there). It is
+  refused where words would run together, where both additions
   begin or end with the same word (" the cat" and " the dog" are two versions
   of one phrase), or where the line holds inline Markdown at that place. Replacing or deleting
   the same words still asks. This is `merge3`, so it holds for sync through a

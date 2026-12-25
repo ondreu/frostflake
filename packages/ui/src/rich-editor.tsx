@@ -170,6 +170,9 @@ const SAVE_AFTER_MS = 1000;
 const COMPOSED_AFTER_MS = 100;
 /** How often a write that met yet another change made elsewhere starts over. */
 const MOST_ATTEMPTS = 8;
+/** On a slow device keys fall into every merge: after the first few they are waited for, this often, this long. */
+const MOST_MERGES = 100;
+const BETWEEN_MERGES_MS = 100;
 const TEXT_KINDS = new Set(["heading", "paragraph", "list_paragraph", "list_item", "quote"]);
 const BLOCK_KINDS = new Set([
   "fence", "indented_code", "html", "reference", "rule", "footnote_definition", "math_block",
@@ -2676,7 +2679,8 @@ class NoteController {
         this.env.onStatus(CHANGED_ELSEWHERE);
         return false;
       }
-      const merged = attempt < MOST_ATTEMPTS ? await this.mergedInto(base, latest) : null;
+      if (attempt >= MOST_ATTEMPTS) await new Promise((done) => window.setTimeout(done, BETWEEN_MERGES_MS));
+      const merged = attempt < MOST_MERGES ? await this.mergedInto(base, latest) : null;
       if (!merged) {
         const held = this.heldText();
         const lost = this.rebase(latest, units);

@@ -1352,7 +1352,9 @@ fn merge_words(base: &str, ours: &str, theirs: &str) -> Option<String> {
                     return None;
                 }
                 let fresh = merged.ends_with(char::is_whitespace);
-                merged.push_str(&insert_both(&base, &ours, &theirs, fresh)?);
+                let both = insert_both(&base, &ours, &theirs, fresh)
+                    .or_else(|| change_both(&base, &ours, &theirs))?;
+                merged.push_str(&both);
             }
         }
     }
@@ -1376,34 +1378,15 @@ fn insert_both(base: &str, ours: &str, theirs: &str, fresh: bool) -> Option<Stri
         after.or_else(|| Some((side.strip_suffix(base)?.to_owned(), String::new())))
     };
     let ((our_pre, our_post), (their_pre, their_post)) = (added(ours)?, added(theirs)?);
-    let spaced =
-        |a: &str, b: &str| a.ends_with(char::is_whitespace) || b.starts_with(char::is_whitespace);
-    let goes_on = |long: &str, short: &str| {
-        long.strip_prefix(short)
-            .is_some_and(|rest| short.is_empty() || rest.is_empty() || spaced(short, rest))
-    };
-    let join = |first: &str, second: &str| {
-        if goes_on(first, second) {
-            Some(first.to_owned())
-        } else if goes_on(second, first) {
-            Some(second.to_owned())
-        } else {
-            let words = |text: &str| {
-                let mut words = text.split_whitespace().map(str::to_owned);
-                let first = words.next();
-                (first.clone(), words.next_back().or(first))
-            };
-            let ((a_first, a_last), (b_first, b_last)) = (words(first), words(second));
-            let versions = a_first == b_first || a_last == b_last;
-            if versions {
-                None
-            } else if spaced(first, second) {
-                Some(format!("{first}{second}"))
-            } else {
-                (fresh && base.is_empty()).then(|| format!("{first} {second}"))
-            }
-        }
-    };
+    // Both finished the word of the base in the same way: it is the base.
+    let rest = |post: &str| post.find(char::is_whitespace).unwrap_or(post.len());
+    let word = &our_post[..rest(&our_post)];
+    if !word.is_empty()
+        && base.ends_with(|c: char| !c.is_whitespace())
+        && word == &their_post[..rest(&their_post)]
+    {
+        return insert_both(&format!("{base}{word}"), ours, theirs, fresh);
+    }
     // The side that goes on in the word itself is the one next to it.
     let in_word = |text: &str, edge: Option<char>| {
         !base.is_empty()
@@ -1411,17 +1394,100 @@ fn insert_both(base: &str, ours: &str, theirs: &str, fresh: bool) -> Option<Stri
             && edge.is_some_and(|c| !c.is_whitespace())
             && !text.is_empty()
     };
-    let post = if in_word(&our_post, our_post.chars().next()) {
-        join(&our_post, &their_post)?
+    let behind = if base.is_empty() {
+        fresh
     } else {
-        join(&their_post, &our_post)?
+        base.ends_with(char::is_whitespace)
     };
-    let pre = if in_word(&their_pre, their_pre.chars().next_back()) {
-        join(&our_pre, &their_pre)?
+    let post = if in_word(&our_post, our_post.chars().next()) {
+        one_after_other(&our_post, &their_post, behind)?
     } else {
-        join(&their_pre, &our_pre)?
+        one_after_other(&their_post, &our_post, behind)?
+    };
+    let before = fresh && base.starts_with(char::is_whitespace);
+    let pre = if in_word(&their_pre, their_pre.chars().next_back()) {
+        one_after_other(&our_pre, &their_pre, before)?
+    } else {
+        one_after_other(&their_pre, &our_pre, before)?
     };
     Some(format!("{pre}{base}{post}"))
+}
+
+/// Two additions at one place, one after the other. `free`: no word is in
+/// front, so either may be the first.
+fn one_after_other(first: &str, second: &str, free: bool) -> Option<String> {
+    let spaced =
+        |a: &str, b: &str| a.ends_with(char::is_whitespace) || b.starts_with(char::is_whitespace);
+    let blank = |text: &str| text.chars().all(char::is_whitespace);
+    let goes_on = |long: &str, short: &str| {
+        long.strip_prefix(short).is_some_and(|rest| {
+            short.is_empty() || rest.is_empty() || !blank(short) && spaced(short, rest)
+        })
+    };
+    if goes_on(first, second) {
+        return Some(first.to_owned());
+    }
+    if goes_on(second, first) {
+        return Some(second.to_owned());
+    }
+    let words = |text: &str| {
+        let mut words = text.split_whitespace().map(str::to_owned);
+        let first = words.next();
+        (first.clone(), words.next_back().or(first))
+    };
+    let ((a_first, a_last), (b_first, b_last)) = (words(first), words(second));
+    if !blank(first) && !blank(second) && (a_first == b_first || a_last == b_last) {
+        None
+    } else if spaced(first, second) {
+        Some(format!("{first}{second}"))
+    } else if free && spaced(second, first) {
+        Some(format!("{second}{first}"))
+    } else {
+        free.then(|| format!("{first} {second}"))
+    }
+}
+
+/// Two changes next to each other, each in a word of its own: "charl thr" that
+/// became "charlie  thr" here and "charl three" there. None when they overlap or
+/// both changed the same word.
+fn change_both(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    // The one stretch of the base a side replaced, and with what.
+    let change = |side: &str| {
+        let same = |a: &mut dyn Iterator<Item = (char, char)>| -> usize {
+            a.take_while(|(x, y)| x == y)
+                .map(|(x, _)| x.len_utf8())
+                .sum()
+        };
+        let start = same(&mut base.chars().zip(side.chars()));
+        let (old, new) = (&base[start..], &side[start..]);
+        let kept = same(&mut old.chars().rev().zip(new.chars().rev()));
+        let new = new[..new.len() - kept].to_owned();
+        (start, base.len() - kept, new)
+    };
+    let (mut first, mut second) = (change(ours), change(theirs));
+    if first.0 > second.0 {
+        std::mem::swap(&mut first, &mut second);
+    }
+    let between = base.get(first.1..second.0)?;
+    let added = [&first, &second].iter().all(|side| side.0 == side.1);
+    if added && between.is_empty() {
+        // Between two spaces, say, which is not where the base begins or ends.
+        let free = base[..first.0].ends_with(char::is_whitespace);
+        let (mut one, mut other) = in_order(&first.2, &second.2);
+        if !free && one.starts_with(char::is_whitespace) {
+            // Behind a word, the side that goes on in it comes first.
+            std::mem::swap(&mut one, &mut other);
+        }
+        let both = one_after_other(one, other, free)?;
+        return Some(format!("{}{both}{}", &base[..first.0], &base[first.0..]));
+    }
+    // Whole words put in front of what the other went on in, or behind it.
+    let in_front = added && first.2.ends_with(char::is_whitespace);
+    let behind = added && second.2.starts_with(char::is_whitespace);
+    (between.contains(char::is_whitespace) || in_front || behind).then(|| {
+        let (before, after) = (&base[..first.0], &base[second.1..]);
+        format!("{before}{}{between}{}{after}", first.2, second.2)
+    })
 }
 
 enum Chunk {
@@ -2165,7 +2231,7 @@ mod tests {
             with(" alpha bravo one two")
         );
         assert_eq!(merged(" alpha", " alpha bravo"), with(" alpha bravo"));
-        assert_eq!(merged(" ", " one"), with(" one"));
+        assert_eq!(merged(" ", " one"), with("  one"));
         // Saved in the middle of a word that begins like the other's, and
         // right behind the space that both go on from.
         assert_eq!(merged(" t", " two three"), with(" t two three"));
@@ -2174,6 +2240,24 @@ mod tests {
             clean(&with(" one "), &with(" one alpha"), &with(" one two three")),
             with(" one alpha two three")
         );
+        // Each in a word of its own, with a space more between them.
+        for (at, ours, theirs, both) in [
+            (
+                " charl thr",
+                " charl three fou",
+                " charlie  thr",
+                " charlie  three fou",
+            ),
+            (
+                " charl",
+                " charlie delta",
+                " charlie six",
+                " charlie delta six",
+            ),
+        ] {
+            assert_eq!(clean(&with(at), &with(ours), &with(theirs)), with(both));
+            assert_eq!(clean(&with(at), &with(theirs), &with(ours)), with(both));
+        }
         // Going on in a word while the other writes in front of it or behind.
         let base = "Ben writes here. al\n";
         for (ours, theirs, both) in [

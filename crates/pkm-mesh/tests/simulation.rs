@@ -988,3 +988,125 @@ fn a_conflict_between_three_heads_names_only_what_did_not_merge() {
         assert!(settled.contains("Four of c"), "{settled}");
     }
 }
+
+/// An editor on one device: letters go in behind the last ones written there,
+/// saves come in the middle of words, and what arrived meanwhile is merged.
+struct Writer {
+    words: Vec<char>,
+    typed: usize,
+    first: char,
+    base: String,
+    held: String,
+}
+
+impl Writer {
+    fn new(note: &str, words: &str) -> Self {
+        Self {
+            words: words.chars().collect(),
+            typed: 0,
+            first: words.trim().chars().next().unwrap(),
+            base: note.to_owned(),
+            held: note.to_owned(),
+        }
+    }
+
+    /// Writes the next `letters`. Its words are in capitals or not, so the
+    /// place behind the last of them is known in any text.
+    fn write(&mut self, letters: usize) {
+        // A space alone has no place of its own to be known by.
+        let letters = if self.typed == 0 {
+            letters + 1
+        } else {
+            letters
+        };
+        for _ in 0..letters {
+            let Some(letter) = self.words.get(self.typed) else {
+                return;
+            };
+            let mine = |c: char| c.is_alphabetic() && c.is_uppercase() == self.first.is_uppercase();
+            let line = self.held.rfind('|').unwrap() + 1;
+            let mut at = self.held[line..].rfind(mine).map_or_else(
+                || line + self.held[line..].trim_end().len(),
+                |at| line + at + 1,
+            );
+            if self.typed > 0
+                && self.words[self.typed - 1] == ' '
+                && self.held[at..].starts_with(' ')
+            {
+                at += 1;
+            }
+            self.held.insert(at, *letter);
+            self.typed += 1;
+        }
+    }
+
+    fn save(&mut self, device: &mut Replica, trace: &str) {
+        let latest = text(&device.view(), "Plan.md").unwrap();
+        if latest != self.base && self.held != self.base {
+            match pkm_core::merge::merge3(&self.base, &self.held, &latest) {
+                pkm_core::merge::Merge::Clean(both) => self.held = both,
+                pkm_core::merge::Merge::Conflict => {
+                    panic!("{trace}: {:?} {:?} {latest:?}", self.base, self.held)
+                }
+            }
+        } else if self.held == self.base {
+            self.held = latest.clone();
+        }
+        if self.held != latest {
+            write(device, "Plan.md", &self.held);
+        }
+        self.base = self.held.clone();
+    }
+}
+
+/// Two people write on at the very same place, letter by letter, while their
+/// saves cross: every word of both is there in one piece, and nobody is asked.
+#[test]
+fn words_written_at_one_place_at_once_are_all_kept() {
+    for round in 0..400 {
+        let mut rng = Rng(round + 1);
+        let note = if round % 2 == 0 {
+            "# Plan\n\n|\n"
+        } else {
+            "# Plan\n\n| \n"
+        };
+        let (mut a, mut b) = (
+            Replica::new(&format!("a{round}")),
+            Replica::new(&format!("b{round}")),
+        );
+        write(&mut a, "Plan.md", note);
+        meet(&mut a, &mut b, None).unwrap();
+        let (mine, theirs) = (
+            " alpha bravo charlie delta echo",
+            " ONE TWO THREE FOUR FIVE SIX",
+        );
+        let mut writers = [Writer::new(note, mine), Writer::new(note, theirs)];
+        for step in 0..400 {
+            let trace = format!("round {round} step {step}");
+            let who = rng.below(2);
+            match rng.below(5) {
+                0 | 1 => writers[who].write(1 + rng.below(4)),
+                2 | 3 => writers[who].save([&mut a, &mut b][who], &trace),
+                _ => meet(&mut a, &mut b, None).unwrap(),
+            }
+            if let Some(record) = a.pending_conflict("Plan.md") {
+                panic!("{trace}: {record:?}");
+            }
+        }
+        for _ in 0..3 {
+            writers[0].save(&mut a, "end");
+            writers[1].save(&mut b, "end");
+            meet(&mut a, &mut b, None).unwrap();
+        }
+        let now = text(&a.view(), "Plan.md").unwrap();
+        for word in format!("{mine}{theirs}").split_whitespace() {
+            // Someone who writes right in front of the other's word writes up
+            // to it, as they would alone, so only letters of one case count.
+            let upper = word.starts_with(char::is_uppercase);
+            let found = now
+                .split(|c: char| !c.is_alphabetic() || c.is_uppercase() != upper)
+                .filter(|one| *one == word);
+            assert_eq!(found.count(), 1, "round {round}: {word} in {now:?}");
+        }
+    }
+}

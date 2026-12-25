@@ -2899,3 +2899,16 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
 - **Found by the new tests.** With three versions in conflict, "Keep theirs"
   dropped the unrelated line of the third device. In a note without a final line
   break an added line could land in the wrong place.
+- **Writing at one place at once.** The sorted order from the review put the other's
+  words behind the caret, and on a slow machine the editor then dropped letters
+  into the banner after eight merges in a row; two real apps also met needless
+  conflicts between neighbouring words. A slow-save case in
+  `web_live_typing_cases.mjs` and `words_written_at_one_place_at_once_are_all_kept`
+  (`simulation.rs`) fail without the fix. The simulation run for about 12,000
+  random sessions left nine conflicts, each in one word that both had changed,
+  and lost no letter.
+- **CI, `web-rest1`.** Thinning the server's list hid the side of a settled
+  conflict that was not chosen. Both sides are now always listed on the device
+  that settled it (`both_sides_of_a_settled_conflict_stay_listed`).
+- **A property form** half filled in closed when frontmatter arrived from outside
+  (`web_spike.mjs`).
