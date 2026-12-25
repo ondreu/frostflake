@@ -989,6 +989,121 @@ fn a_conflict_between_three_heads_names_only_what_did_not_merge() {
     }
 }
 
+/// Two devices settle one conflict at the same time, each its own way. Both
+/// answers are still there afterwards: the next look asks again, instead of
+/// taking one of the two sides for what everyone started from.
+#[test]
+fn one_conflict_settled_in_two_ways_keeps_both_answers() {
+    use pkm_core::merge::ConflictChoice;
+    for round in 0..40 {
+        let name = |device: &str| Replica::new(&format!("{device}{round}"));
+        let (mut a, mut b) = (name("a"), name("b"));
+        write(&mut a, "Plan.md", "# Plan\n\nThe colour is grey.\n\nEnd.\n");
+        meet(&mut a, &mut b, None).unwrap();
+        write(&mut a, "Plan.md", "# Plan\n\nThe colour is red.\n\nEnd.\n");
+        write(&mut b, "Plan.md", "# Plan\n\nThe colour is blue.\n\nEnd.\n");
+        meet(&mut a, &mut b, None).unwrap();
+        assert!(a.pending_conflict("Plan.md").is_some());
+        assert!(a.resolve_pending("Plan.md", ConflictChoice::KeepShown));
+        assert!(b.resolve_pending("Plan.md", ConflictChoice::KeepOther));
+        meet(&mut a, &mut b, None).unwrap();
+
+        let record = a.pending_conflict("Plan.md").expect("two answers");
+        assert_eq!(b.pending_conflict("Plan.md").as_ref(), Some(&record));
+        let sides = format!("{}{}", record.shown, record.other);
+        assert!(sides.contains("red") && sides.contains("blue"), "{sides}");
+        assert!(a.resolve_pending("Plan.md", ConflictChoice::KeepShown));
+        meet(&mut a, &mut b, None).unwrap();
+        assert_converged(&[a, b]);
+    }
+}
+
+/// The same, over and over: however long the two go on disagreeing, neither
+/// answer ever wins without a word.
+#[test]
+fn a_disagreement_that_goes_on_is_asked_about_every_time() {
+    use pkm_core::merge::ConflictChoice;
+    let note = |word: &str| format!("# Plan\n\nThe colour is {word}.\n\nEnd.\n");
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    write(&mut a, "Plan.md", &note("grey"));
+    meet(&mut a, &mut b, None).unwrap();
+    write(&mut a, "Plan.md", &note("red"));
+    write(&mut b, "Plan.md", &note("blue"));
+    for round in 0..30 {
+        meet(&mut a, &mut b, None).unwrap();
+        for (device, wanted) in [(&mut a, "red"), (&mut b, "blue")] {
+            let record = device
+                .pending_conflict("Plan.md")
+                .unwrap_or_else(|| panic!("round {round}: {:?}", text(&device.view(), "Plan.md")));
+            let sides = format!("{}{}", record.shown, record.other);
+            assert!(sides.contains("red") && sides.contains("blue"), "{sides}");
+            let choice = if record.shown.contains(wanted) {
+                ConflictChoice::KeepShown
+            } else {
+                ConflictChoice::KeepOther
+            };
+            assert!(device.resolve_pending("Plan.md", choice));
+        }
+    }
+}
+
+/// The side chosen conflicts with two earlier heads together, while each of
+/// them alone merges with it. What such a head wrote is in the answer, or is
+/// asked about next; it never goes without a word.
+#[test]
+fn keeping_the_other_side_keeps_what_the_choice_was_not_about() {
+    use pkm_core::merge::{ConflictChoice, merge3};
+    let base = "one two three four five six\n";
+    let mut met = 0;
+    for round in 0..4000 {
+        let mut rng = Rng(round + 1);
+        // Each device writes one word of its own, and may take out others.
+        let mut edits = Vec::new();
+        for own in ["Anna", "Ben", "Cyril"] {
+            let mut words: Vec<&str> = base.split_whitespace().collect();
+            let at = rng.below(words.len());
+            words.splice(at..(at + rng.below(3)).min(words.len()), [own]);
+            edits.push(format!("{}\n", words.join(" ")));
+        }
+        let mut devices: Vec<Replica> = (0..3)
+            .map(|n| Replica::new(&format!("{n}-{round}")))
+            .collect();
+        write(&mut devices[0], "Plan.md", base);
+        settle(&mut devices);
+        for (device, edit) in devices.iter_mut().zip(&edits) {
+            write(device, "Plan.md", edit);
+        }
+        settle(&mut devices);
+        let Some(record) = devices[0].pending_conflict("Plan.md") else {
+            continue;
+        };
+        let fits = |edit: &&String| {
+            **edit != record.other
+                && matches!(
+                    merge3(base, edit, &record.other),
+                    pkm_core::merge::Merge::Clean(_)
+                )
+        };
+        let fitting: Vec<&String> = edits.iter().filter(fits).collect();
+        met += usize::from(fitting.len() == 2);
+        assert!(devices[0].resolve_pending("Plan.md", ConflictChoice::KeepOther));
+        settle(&mut devices);
+        let mut now = text(&devices[1].view(), "Plan.md").unwrap();
+        if let Some(next) = devices[1].pending_conflict("Plan.md") {
+            now = format!("{}{}", next.shown, next.other);
+        }
+        for own in ["Anna", "Ben", "Cyril"] {
+            if fitting.iter().any(|edit| edit.contains(own)) {
+                assert!(
+                    now.contains(own),
+                    "round {round}: {own} is gone\n{edits:?}\n{record:?}\n{now}"
+                );
+            }
+        }
+    }
+    assert!(met > 0, "the case never came up");
+}
+
 /// An editor on one device: letters go in behind the last ones written there,
 /// saves come in the middle of words, and what arrived meanwhile is merged.
 struct Writer {

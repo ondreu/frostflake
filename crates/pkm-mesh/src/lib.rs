@@ -1161,31 +1161,7 @@ impl Replica {
     /// conflict pends in [`Replica::pending_conflict`].
     fn resolve(&self, path: &str) -> Option<Resolved> {
         let heads = self.heads(path);
-        // An edit concurrent with a deletion wins.
-        let mut live: Vec<VersionId> = heads
-            .into_iter()
-            .filter(|id| self.versions[id].has_content())
-            .collect();
-        // Heads with the same bytes (the same change made on two devices,
-        // with different histories) are one file, not a conflict.
-        let mut seen = BTreeSet::new();
-        live.retain(|id| {
-            let key = match self.versions[id].content.content_digest() {
-                Some(digest) => digest.to_vec(),
-                None => self.versions[id]
-                    .content_bytes()
-                    .map(|bytes| bytes.to_vec())
-                    .unwrap_or_default(),
-            };
-            seen.insert(key)
-        });
-        // Deterministic head order (mesh stress hunt): `heads` is in
-        // by_path arrival order, which a compaction reopen reorders.
-        // The shown side (`first`), the spelling tie-break and the
-        // merge fold must not depend on it, or identical logs show
-        // different files after a restart.
-        live.sort_unstable();
-        live.dedup();
+        let live = self.distinct_live(&heads);
         let first = *live.first()?;
         let shown = self.spelling(&live);
         let content = |id: &VersionId| -> Option<Vec<u8>> {
@@ -1203,6 +1179,40 @@ impl Replica {
             Some(fold) => Some((shown, fold.text.into_bytes())),
             None => content(&first).map(|bytes| (shown, bytes)),
         }
+    }
+
+    /// The heads with content that what a path shows is made of. An edit
+    /// concurrent with a deletion wins. Heads with the same bytes (the same
+    /// change made on two devices, with different histories) are one file, not
+    /// a conflict.
+    ///
+    /// Deterministic order (mesh stress hunt): `heads` is in by_path arrival
+    /// order, which a compaction reopen reorders. The shown side, the spelling
+    /// tie-break, the merge and the pending record's sides must not depend on
+    /// it, or identical logs show different files after a restart.
+    ///
+    /// When no device has the bytes of any head, the newest version that can
+    /// still be read comes first, so that the note can be shown and answered.
+    pub(crate) fn distinct_live(&self, heads: &[VersionId]) -> Vec<VersionId> {
+        let mut live = self.live(heads);
+        let mut seen = BTreeSet::new();
+        live.retain(|id| {
+            let key = match self.versions[id].content.content_digest() {
+                Some(digest) => digest.to_vec(),
+                None => self.versions[id]
+                    .content_bytes()
+                    .map(|bytes| bytes.to_vec())
+                    .unwrap_or_default(),
+            };
+            seen.insert(key)
+        });
+        if live
+            .iter()
+            .all(|id| !self.versions[id].content_loaded() && self.nobody_has(id))
+        {
+            live.splice(0..0, self.readable_before(&live));
+        }
+        live
     }
 
     /// The spelling a path is shown under when its live heads disagree: a
@@ -1241,7 +1251,7 @@ impl Replica {
             return None;
         }
         let mut ordered: Vec<VersionId> = live.to_vec();
-        ordered.sort_unstable();
+        self.sort_heads(&mut ordered);
         ordered.dedup();
         let text = |id: &VersionId| -> Option<String> {
             let bytes = self.versions[id].content_bytes()?;
@@ -1704,27 +1714,7 @@ impl Replica {
     /// The live, distinct-bytes heads at `path` when they cannot merge
     /// cleanly: `(shown spelling, heads sorted)`.
     fn conflict_live(&self, path: &str) -> Option<(String, Vec<VersionId>)> {
-        let mut live: Vec<VersionId> = self
-            .heads(path)
-            .into_iter()
-            .filter(|id| self.versions[id].has_content())
-            .collect();
-        let mut seen = BTreeSet::new();
-        live.retain(|id| {
-            let key = match self.versions[id].content.content_digest() {
-                Some(digest) => digest.to_vec(),
-                None => self.versions[id]
-                    .content_bytes()
-                    .map(|bytes| bytes.to_vec())
-                    .unwrap_or_default(),
-            };
-            seen.insert(key)
-        });
-        // Same deterministic order as `resolve` (mesh stress hunt):
-        // the pending record's shown/other sides must not depend on
-        // by_path arrival order after a compaction reopen.
-        live.sort_unstable();
-        live.dedup();
+        let live = self.distinct_live(&self.heads(path));
         if live.len() < 2 {
             return None;
         }
@@ -1750,25 +1740,25 @@ impl Replica {
         let Some((shown, live)) = self.conflict_live(path) else {
             return false;
         };
-        // Both sides' bytes must be resident (step 3 + B2): if either
-        // was dropped by compaction, refuse cleanly and append nothing
-        // — a session re-fetches dropped heads on demand
-        // (`missing_content_wants`), after which the resolve succeeds.
-        // Never append an empty version in their place.
         let Some((shown_bytes, index, _)) = self.sides(&shown, &live) else {
             return false;
         };
-        let Some(other) = self.versions[&live[index]].content_bytes() else {
-            return false;
-        };
-        // A head after these two was not asked about: it stays one.
+        // A head after these two was not asked about: it stays one. What
+        // stands in for a head nobody can read is none itself.
+        let heads = self.heads(path);
         let mut parents = live[..=index].to_vec();
+        parents.retain(|id| heads.contains(id));
         parents.sort();
-        parents.dedup();
         if choice == ConflictChoice::KeepShown {
             self.append(Version::new(shown, parents, Some(shown_bytes)));
             return true;
         }
+        // The other side's bytes may be on no device any more
+        // ([`Replica::is_waiting`]). Then it cannot be kept, and never is an
+        // empty version appended in its place: refuse and append nothing.
+        let Some(other) = self.versions[&live[index]].content_bytes() else {
+            return false;
+        };
         if choice == ConflictChoice::KeepBoth
             && self
                 .pending_conflict(path)
@@ -1791,21 +1781,26 @@ impl Replica {
             self.append(Version::new(sibling, parents, Some(other.to_vec())));
             return true;
         }
-        // The shown side can hold the changes of a head that merges with the
-        // other side just as well. The choice was not about that one: it stays
-        // a head, and is merged into the answer.
+        // The shown side can hold the changes of heads that merge with the
+        // other side just as well. The choice was not about those: they are
+        // merged into the answer. One that merges with the other side alone,
+        // but not together with those before it, stays a head, and the next
+        // look asks about it.
         let chosen = live[index];
-        let against: Vec<VersionId> = live[..index]
-            .iter()
-            .copied()
-            .filter(|id| self.merge(&shown, &[*id, chosen]).is_none())
-            .collect();
-        if !against.is_empty() {
-            parents = against;
-            parents.push(chosen);
-            parents.sort();
+        let mut answer = other.to_vec();
+        let mut with = vec![chosen];
+        for id in &live[..index] {
+            with.push(*id);
+            if let Some(merged) = self.merge(&shown, &with) {
+                answer = merged;
+                continue;
+            }
+            with.pop();
+            if self.merge(&shown, &[*id, chosen]).is_some() {
+                parents.retain(|parent| parent != id);
+            }
         }
-        self.append(Version::new(shown, parents, Some(other.to_vec())));
+        self.append(Version::new(shown, parents, Some(answer)));
         true
     }
 

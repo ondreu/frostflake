@@ -29,8 +29,8 @@ use sha2::{Digest, Sha256};
 use crate::{Hash, MemberKey, Replica, VersionId};
 
 /// How many times the bases of a merge are themselves merged over older ones.
-/// Below that the first of them stands in: what differs there is in both sides
-/// by then, and the merges above settle it. A merge rule, so changing it needs
+/// Below that the first of them stands in, unless it conflicts with another. A
+/// merge rule, so changing it needs
 /// a new `MERGE_ALGORITHM`.
 const LEVELS: usize = 8;
 
@@ -171,8 +171,10 @@ impl Replica {
     /// merge does: over any single older version, text one device took from
     /// the other would look like its own change to the same words.
     ///
-    /// Candidates that conflict with each other keep the first. `None` when
-    /// bytes are missing. A pure function of the versions.
+    /// `None` when bytes are missing, and when candidates conflict with each
+    /// other or share nothing: any one of them in place of both would make the
+    /// text of the other look like something only one side ever had, and the
+    /// merge above would drop it without asking. A pure function of the versions.
     pub(crate) fn base_text(&self, path: &str, bases: &[VersionId]) -> Option<String> {
         self.text_below(path, bases, LEVELS, &mut HashMap::new())
     }
@@ -189,7 +191,30 @@ impl Replica {
             std::str::from_utf8(&bytes).ok().map(str::to_owned)
         };
         let first = text(ids.first()?)?;
-        if ids.len() == 1 || levels == 0 {
+        if ids.len() == 1 {
+            return Some(first);
+        }
+        if levels == 0 {
+            // Deep enough: the first stands for all, unless another one says
+            // otherwise at the same words. Where the versions below are the
+            // same texts again, two people keep answering against each other,
+            // and either one as the base would let the other win.
+            let texts = |ids: &[VersionId]| -> BTreeSet<Option<[u8; 32]>> {
+                ids.iter()
+                    .map(|id| self.versions[id].content.content_digest())
+                    .collect()
+            };
+            for (id, below) in ids[1..].iter().zip(self.fold_bases(ids)) {
+                let (theirs, base) = (text(id)?, text(below.first()?)?);
+                if theirs == first {
+                    continue;
+                }
+                if texts(&below) == texts(ids)
+                    || matches!(merge3(path, &base, &first, &theirs), Merge::Conflict)
+                {
+                    return None;
+                }
+            }
             return Some(first);
         }
         let key = (ids.to_vec(), levels);
@@ -198,12 +223,14 @@ impl Replica {
         }
         let mut merged = first;
         for (id, below) in ids[1..].iter().zip(self.fold_bases(ids)) {
-            if below.is_empty() {
+            let theirs = text(id)?;
+            if theirs == merged {
                 continue;
             }
             let base = self.text_below(path, &below, levels - 1, known)?;
-            if let Merge::Clean(both) = merge3(path, &base, &merged, &text(id)?) {
-                merged = both;
+            match merge3(path, &base, &merged, &theirs) {
+                Merge::Clean(both) => merged = both,
+                Merge::Conflict => return None,
             }
         }
         known.insert(key, merged.clone());
@@ -224,11 +251,12 @@ impl Replica {
         for left in (0..=LEVELS).rev() {
             let mut below = BTreeSet::new();
             for ids in level {
+                reads.extend(ids.iter().copied());
                 if left == 0 {
-                    reads.extend(ids.first());
+                    let below = self.fold_bases(&ids);
+                    reads.extend(below.iter().filter_map(|ids| ids.first()));
                     continue;
                 }
-                reads.extend(ids.iter().copied());
                 if ids.len() > 1 {
                     below.extend(self.fold_bases(&ids));
                 }
@@ -338,14 +366,50 @@ impl Replica {
         keep
     }
 
-    fn live(&self, heads: &[VersionId]) -> Vec<VersionId> {
+    pub(crate) fn live(&self, heads: &[VersionId]) -> Vec<VersionId> {
         let mut live: Vec<VersionId> = heads
             .iter()
             .copied()
             .filter(|id| self.versions[id].has_content())
             .collect();
-        live.sort_unstable();
+        self.sort_heads(&mut live);
         live
+    }
+
+    /// The one order in which heads are merged and shown: by version id, and
+    /// those whose bytes are missing last. They are never the side shown.
+    pub(crate) fn sort_heads(&self, heads: &mut [VersionId]) {
+        heads.sort_unstable_by_key(|id| (!self.versions[id].content_loaded(), *id));
+    }
+
+    /// The newest versions behind `lost` whose bytes are here, for a note none
+    /// of whose heads can be read by anyone any more.
+    pub(crate) fn readable_before(&self, lost: &[VersionId]) -> Vec<VersionId> {
+        let mut found = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut queue: BinaryHeap<(u32, VersionId)> = BinaryHeap::new();
+        let mut from = lost.to_vec();
+        loop {
+            for id in from.drain(..) {
+                for parent in self.versions.get(&id).into_iter().flat_map(|v| &v.parents) {
+                    if seen.insert(*parent) {
+                        queue.push((self.generation(parent), *parent));
+                    }
+                }
+            }
+            let Some((_, id)) = queue.pop() else {
+                return found;
+            };
+            let here = self
+                .versions
+                .get(&id)
+                .is_some_and(|version| version.has_content() && version.content_loaded());
+            if here {
+                found.push(id);
+                return found;
+            }
+            from.push(id);
+        }
     }
 
     /// Versions whose bytes what is shown needs and this replica does not
@@ -379,12 +443,16 @@ impl Replica {
     /// are missing here. The file on disk stays as it is meanwhile, and what is
     /// written there goes on from what it held. It ends when a peer sends the
     /// bytes. When every member was asked and none has them, the versions are
-    /// shown as a conflict instead; a head without bytes is never shown.
+    /// shown as a conflict instead, a head without bytes as the other side.
     pub fn is_waiting(&self, path: &str) -> bool {
-        let heads = self.heads(path);
         self.missing_at(path)
             .iter()
-            .any(|id| heads.contains(id) || !self.nobody_has(id))
+            .any(|id| !self.nobody_has(id))
+            // Nothing to show at all is not a deletion: the file stays.
+            || self
+                .distinct_live(&self.heads(path))
+                .first()
+                .is_some_and(|id| !self.versions[id].content_loaded())
     }
 
     /// The path identities [`Replica::is_waiting`] is true for.
@@ -396,7 +464,7 @@ impl Replica {
             .collect()
     }
 
-    fn nobody_has(&self, id: &VersionId) -> bool {
+    pub(crate) fn nobody_has(&self, id: &VersionId) -> bool {
         let asked = self.asked.get(id);
         self.peers
             .iter()
