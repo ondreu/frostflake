@@ -2569,9 +2569,11 @@ class NoteController {
    * blocks `edited` here: each open edit is made again at its place in the
    * new text, and stays open. All in one go, so no key falls in between.
    * False, with nothing done, when an edit is more than one stretch of its
-   * block or touches what the newer version changed.
+   * block or touches what the newer version changed. `merged`: the newer
+   * version is what was held here merged with another one, so letters typed since
+   * go on in that text, also where the other's words now follow at the caret.
    */
-  private carry(latest: Snapshot, units: Unit[], edited: number[]): boolean {
+  private carry(latest: Snapshot, units: Unit[], edited: number[], merged = false): boolean {
     const base = this.base!;
     const { state } = this.editor;
     const bytes = encoder.encode(latest.source);
@@ -2590,7 +2592,9 @@ class NoteController {
       const over = Math.max(0, start - Math.min(end.a, end.b));
       const [oldEnd, newEnd] = [end.a + over, end.b + over];
       const [first, last] = [byteAt(map, start), byteAt(map, oldEnd)];
-      if (first === undefined || last === undefined || hunks.some((hunk) => first <= hunk.end && last >= hunk.start)) return false;
+      if (first === undefined || last === undefined) return false;
+      const goesOn = (hunk: Hunk) => merged && first === last && first === hunk.start && hunk.start === hunk.end && /\s/.test(String.fromCharCode(bytes[hunk.newStart]));
+      if (hunks.some((hunk) => first <= hunk.end && last >= hunk.start && !goesOn(hunk))) return false;
       const [from, to] = [movedBy(hunks, first), movedBy(hunks, last)];
       const now = units.find((each) => isShown(each) && each.content_start <= from && to <= each.content_end);
       if (!now || this.build(now, bytes)?.node.type !== node.type) return false;
@@ -2651,11 +2655,12 @@ class NoteController {
   private async takeIn(newer: Snapshot, options: SaveOptions = {}): Promise<boolean> {
     const { host } = this.env;
     let latest = newer;
+    let settled = false;
     for (let attempt = 0; ; attempt += 1) {
       const units = await this.unitsOf(latest);
       const base = this.base!;
       const edited = this.dirty() ? this.clashes(units) : [];
-      if (edited.length && this.carry(latest, units, edited)) return true;
+      if (edited.length && this.carry(latest, units, edited, settled)) return true;
       if (!edited.length) {
         const lost = this.rebase(latest, units);
         // The merge cleared the draft; what was typed during it has none yet.
@@ -2679,6 +2684,7 @@ class NoteController {
         this.history.record(latest.source, merged.saved.source, Date.now(), options.group === true, merged.patches);
       }
       latest = merged.saved;
+      settled = true;
       this.env.onNote(latest);
       if (latest.recovery_id) this.env.onRecovery(latest.recovery_id);
       this.clearDraft();
@@ -5552,8 +5558,9 @@ export default function RichEditor(props: PreviewProps) {
 
   const hasFrontmatter = base?.units.some((unit) => unit.kind === "frontmatter") ?? false;
   // The properties card stays outside the document, keyed the same whether or not the note has frontmatter.
+  // Frontmatter written elsewhere is in the properties before it is in the document: the card stays, with what is typed in it.
   // A canvas's text card is no note: it has none.
-  const showCard = base !== null && !host.cardOnly && (hasFrontmatter || (properties !== null && !properties.present && canWrite));
+  const showCard = base !== null && !host.cardOnly && (hasFrontmatter || (properties !== null && canWrite));
   // An object's page: its type's properties, in place, and what links to it.
   const objectType = props.objects && typeof noteTypeValue === "string" ? props.objects.types.find((type) => type.name === noteTypeValue) : undefined;
   const objectPage = objectType && !host.cardOnly && properties ? <ObjectProperties host={host} type={objectType} types={props.objects!.types} properties={properties}

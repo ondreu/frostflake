@@ -347,19 +347,22 @@ try {
 
   // Safety net: two writes through the core leave local snapshots outside
   // the vault. The bytes return to the original, so the byte snapshot below
-  // still holds; the history is additive and survives the round trip.
+  // still holds; the history is additive and survives the round trip. The
+  // second one follows at once, and is a version because it takes out a
+  // sentence that no version holds yet.
+  const sentence = "A sentence that goes again.\n";
   const dailySnap = await window.invoke("read_note", { path: DAILY });
   assert.equal(dailySnap.error, undefined, JSON.stringify(dailySnap.error));
   const source = dailySnap.ok.source;
   const end = Buffer.byteLength(source, "utf8");
   const added = await window.invoke("edit_note", {
     path: DAILY, revision: dailySnap.ok.revision,
-    patches: [{ startByte: end, endByte: end, replacement: "\n" }],
+    patches: [{ startByte: end, endByte: end, replacement: sentence }],
   });
   assert.equal(added.error, undefined, JSON.stringify(added.error));
   const removed = await window.invoke("edit_note", {
     path: DAILY, revision: added.ok.revision,
-    patches: [{ startByte: end, endByte: end + 1, replacement: "" }],
+    patches: [{ startByte: end, endByte: end + sentence.length, replacement: "" }],
   });
   assert.equal(removed.error, undefined, JSON.stringify(removed.error));
   assert.deepEqual(await files(vault), original, "safety-net history writes leave the bytes intact");

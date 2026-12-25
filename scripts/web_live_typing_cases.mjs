@@ -95,6 +95,31 @@ export const cases = [
       },
     },
   ]),
+  // A slow device: every key falls into a merge that is still being written.
+  // "t" and "th" are also how the other's words begin.
+  ...["mine", "that"].map((word) => ({
+    name: `live: writing at one place at once keeps every letter while saves are slow (${word})`,
+    notes: { "P.md": NOTE },
+    async run(r) {
+      await r.note("P.md");
+      await r.page.evaluate(() => {
+        const { host } = window.pkmSpike;
+        const { editNote } = host;
+        host.editNote = async (request) => {
+          if (!/^ theirs/.test(request.patches[0]?.replacement ?? "")) await new Promise((done) => setTimeout(done, 90));
+          return editNote.call(host, request);
+        };
+      });
+      await select(r, "The middle stays.", 17);
+      const [mine, theirs] = [words(word, 14), words("theirs", 14)];
+      await Promise.all([other(r, "The middle stays.", theirs, 230), type(r, ` ${mine.join(" ")}`, 45)]);
+      await r.wait(2500);
+      const now = await r.source();
+      const found = now.split(/\s+/);
+      for (const each of [...mine, ...theirs]) assert.equal(found.filter((one) => one === each).length, 1, `${each} in ${now}`);
+      assert.deepEqual(await banners(r), []);
+    },
+  })),
   {
     name: "live: what is typed without a pause is saved as it is written",
     notes: { "P.md": NOTE },

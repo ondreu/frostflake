@@ -1351,7 +1351,8 @@ fn merge_words(base: &str, ours: &str, theirs: &str) -> Option<String> {
                 if touches_syntax(&base, &ours) || touches_syntax(&base, &theirs) {
                     return None;
                 }
-                merged.push_str(&insert_both(&base, &ours, &theirs)?);
+                let fresh = merged.ends_with(char::is_whitespace);
+                merged.push_str(&insert_both(&base, &ours, &theirs, fresh)?);
             }
         }
     }
@@ -1360,11 +1361,14 @@ fn merge_words(base: &str, ours: &str, theirs: &str) -> Option<String> {
 
 /// Both sides only added text around `base` (nothing, when both wrote at one
 /// place): all of it is kept, `theirs` first, as with inserted lines. What
-/// goes on from a word of the base stays with that word. None when a side
-/// changed the base itself, when words would run together, or when both begin
+/// goes on from a word of the base stays with that word. Of two additions of
+/// which one goes on where the other ends, the longer one is all of it; but a
+/// note is saved in the middle of words, so " t" is not the start of " two".
+/// Words both sides began behind one space (`fresh`) get one between them.
+/// None when a side changed the base itself, when words would run together, or when both begin
 /// or end with the same word: " the cat" and " the dog" are two versions of
 /// one phrase, and one after the other they say neither.
-fn insert_both(base: &str, ours: &str, theirs: &str) -> Option<String> {
+fn insert_both(base: &str, ours: &str, theirs: &str, fresh: bool) -> Option<String> {
     let added = |side: &str| {
         let after = side
             .strip_prefix(base)
@@ -1374,10 +1378,14 @@ fn insert_both(base: &str, ours: &str, theirs: &str) -> Option<String> {
     let ((our_pre, our_post), (their_pre, their_post)) = (added(ours)?, added(theirs)?);
     let spaced =
         |a: &str, b: &str| a.ends_with(char::is_whitespace) || b.starts_with(char::is_whitespace);
+    let goes_on = |long: &str, short: &str| {
+        long.strip_prefix(short)
+            .is_some_and(|rest| short.is_empty() || rest.is_empty() || spaced(short, rest))
+    };
     let join = |first: &str, second: &str| {
-        if first.starts_with(second) {
+        if goes_on(first, second) {
             Some(first.to_owned())
-        } else if second.starts_with(first) {
+        } else if goes_on(second, first) {
             Some(second.to_owned())
         } else {
             let words = |text: &str| {
@@ -1387,7 +1395,13 @@ fn insert_both(base: &str, ours: &str, theirs: &str) -> Option<String> {
             };
             let ((a_first, a_last), (b_first, b_last)) = (words(first), words(second));
             let versions = a_first == b_first || a_last == b_last;
-            (!versions && spaced(first, second)).then(|| format!("{first}{second}"))
+            if versions {
+                None
+            } else if spaced(first, second) {
+                Some(format!("{first}{second}"))
+            } else {
+                (fresh && base.is_empty()).then(|| format!("{first} {second}"))
+            }
         }
     };
     // The side that goes on in the word itself is the one next to it.
@@ -2152,6 +2166,14 @@ mod tests {
         );
         assert_eq!(merged(" alpha", " alpha bravo"), with(" alpha bravo"));
         assert_eq!(merged(" ", " one"), with(" one"));
+        // Saved in the middle of a word that begins like the other's, and
+        // right behind the space that both go on from.
+        assert_eq!(merged(" t", " two three"), with(" t two three"));
+        assert_eq!(merged(" two three", " t"), with(" t two three"));
+        assert_eq!(
+            clean(&with(" one "), &with(" one alpha"), &with(" one two three")),
+            with(" one alpha two three")
+        );
         // Going on in a word while the other writes in front of it or behind.
         let base = "Ben writes here. al\n";
         for (ours, theirs, both) in [

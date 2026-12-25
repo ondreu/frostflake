@@ -409,6 +409,11 @@ pub struct SyncState {
     /// resolution would re-pend as a fresh conflict.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resolved: BTreeMap<FileId, String>,
+    /// Both sides of the conflicts settled here, newest last, at most
+    /// [`SETTLED_SIDES`] per file. A listing of a note's versions always shows
+    /// them: the side that was not chosen is where its text still is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settled: BTreeMap<FileId, Vec<String>>,
     /// Decisions to re-baseline after a server restore, with both sequence
     /// numbers. Written only after the user confirms; never note bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -419,6 +424,20 @@ pub struct SyncState {
 }
 
 impl SyncState {
+    /// Ends a file's pending conflict and remembers its two sides.
+    fn settle(&mut self, file: &FileId) {
+        let Some(record) = self.conflicts.remove(file) else {
+            return;
+        };
+        let sides = self.settled.entry(*file).or_default();
+        for side in [record.shown_revision, record.other_revision] {
+            sides.retain(|known| *known != side);
+            sides.push(side);
+        }
+        let old = sides.len().saturating_sub(SETTLED_SIDES);
+        sides.drain(..old);
+    }
+
     fn advance(&mut self, seq: u64, version: VersionId) {
         if self.checkpoint.is_none_or(|(known, _)| seq > known) {
             self.checkpoint = Some((seq, version));
@@ -698,7 +717,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         if let Some(record) = state.conflicts.get(&version.file_id).cloned() {
                             let _ = record;
                         }
-                        state.conflicts.remove(&version.file_id);
+                        state.settle(&version.file_id);
                     }
                     // A lazy rename has no bytes of its own: keep its
                     // unmaterialized state and content reference, otherwise
@@ -1982,7 +2001,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     .await?;
                 local.wrote(path, text.as_bytes());
                 report.merged.push(path.to_owned());
-                state.conflicts.remove(&file_id);
+                state.settle(&file_id);
                 state.resolved.remove(&file_id);
             }
             Merge::Conflict => {
@@ -2380,7 +2399,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             .map(|(id, _)| *id)
             .collect();
         for id in stale {
-            state.conflicts.remove(&id);
+            state.settle(&id);
             changed = true;
         }
         let _ = shared_files;
@@ -2398,7 +2417,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             .map(|(id, _)| *id)
             .collect();
         for id in &stale_now {
-            state.conflicts.remove(id);
+            state.settle(id);
         }
         if !stale_now.is_empty() {
             changed = true;
@@ -2658,7 +2677,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         match choice {
             ConflictChoice::KeepShown => {
                 if current_revision == record.shown_revision {
-                    state.conflicts.remove(&file_id);
+                    state.settle(&file_id);
                     if let Some(p) = shared_pending {
                         let _ = self.transport.resolve_conflict(file_id, p).await;
                     }
@@ -2668,7 +2687,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // The user edited the shown side to the other side's
                     // bytes: the sides agree again and the record dissolves
                     // without touching the file.
-                    state.conflicts.remove(&file_id);
+                    state.settle(&file_id);
                     if let Some(p) = shared_pending {
                         let _ = self.transport.resolve_conflict(file_id, p).await;
                     }
@@ -2682,7 +2701,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     self.store
                         .save_base(&current_revision, &current_bytes)
                         .await?;
-                    state.conflicts.remove(&file_id);
+                    state.settle(&file_id);
                     if let Some(p) = shared_pending {
                         let _ = self.transport.resolve_conflict(file_id, p).await;
                     }
@@ -2699,7 +2718,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 self.replica
                     .write(path, &bytes, Some(&current_revision))
                     .await?;
-                state.conflicts.remove(&file_id);
+                state.settle(&file_id);
                 if let Some(p) = shared_pending {
                     let _ = self.transport.resolve_conflict(file_id, p).await;
                 }
@@ -2711,7 +2730,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // The other side is already the file (a large local file
                     // kept as-is): remember it until the next round so a
                     // pull does not re-pend the answer.
-                    state.conflicts.remove(&file_id);
+                    state.settle(&file_id);
                     if let Some(p) = shared_pending {
                         let _ = self.transport.resolve_conflict(file_id, p).await;
                     }
@@ -2733,7 +2752,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 self.replica
                     .write(path, &bytes, Some(&current_revision))
                     .await?;
-                state.conflicts.remove(&file_id);
+                state.settle(&file_id);
                 if let Some(p) = shared_pending {
                     let _ = self.transport.resolve_conflict(file_id, p).await;
                 }
@@ -2764,7 +2783,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     self.replica
                         .write(path, &bytes, Some(&current_revision))
                         .await?;
-                    state.conflicts.remove(&file_id);
+                    state.settle(&file_id);
                     if let Some(p) = shared_pending {
                         let _ = self.transport.resolve_conflict(file_id, p).await;
                     }
@@ -2815,7 +2834,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 );
                 let sibling = free_numbered(path, &taken);
                 self.replica.write(&sibling, &sibling_bytes, None).await?;
-                state.conflicts.remove(&file_id);
+                state.settle(&file_id);
                 if let Some(p) = shared_pending {
                     let _ = self.transport.resolve_conflict(file_id, p).await;
                 }
@@ -2854,6 +2873,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 let sides = [&record.other_revision, &record.shown_revision];
                 sides.into_iter().chain(record.base_revision.as_ref())
             })
+            .chain(state.settled.values().flatten())
             .map(String::as_str)
             .collect();
         let mut out = Vec::new();
@@ -3210,6 +3230,9 @@ const SESSION_MS: u64 = 120_000;
 /// A version longer than the one after it by less than this lost no more than
 /// a correction.
 const SHORT_REMOVAL: u64 = 16;
+
+/// The sides of settled conflicts remembered per file.
+const SETTLED_SIDES: usize = 32;
 
 /// Which versions of a note a listing shows, asked newest first.
 #[derive(Default)]
@@ -3844,12 +3867,16 @@ mod tests {
         );
     }
 
-    /// T17: one file's two synced versions list newest first (revision =
-    /// plaintext SHA-256, device and display time from sealed metadata),
-    /// and an older version's bytes read back through its blobs. A path
-    /// this device never synced has no history.
-    #[test]
-    fn a_files_versions_list_newest_first_and_read_back() {
+    /// An engine whose server has two versions of `Plan.md`, `gap_ms` apart.
+    fn with_two_versions(
+        gap_ms: u64,
+        check: impl FnOnce(
+            FileId,
+            &Engine<'_, FakeTransport, CountingReplica, MemoryState>,
+            &[u8],
+            &[u8],
+        ),
+    ) {
         let key = KeyRing::single(VaultKey::generate().unwrap());
         let vault = VaultId::random().unwrap();
         let file = FileId::random().unwrap();
@@ -3860,7 +3887,7 @@ mod tests {
         let mut parent = None;
         for (seq, bytes, time) in [
             (1u64, &first, 1_700_000_000_000u64),
-            (2, &second, 1_700_000_300_000),
+            (2, &second, 1_700_000_000_000 + gap_ms),
         ] {
             let version_id = VersionId::random().unwrap();
             let sealed =
@@ -3931,19 +3958,71 @@ mod tests {
             store: &store,
             lazy: None,
         };
-        let listed = futures_executor::block_on(engine.list_note_versions("Plan.md")).unwrap();
-        assert_eq!(listed.len(), 2);
-        assert_eq!(listed[0].revision, revision_of(&second));
-        assert_eq!(listed[0].device, "Phone");
-        assert_eq!(listed[0].size, second.len() as u64);
-        assert_eq!(listed[1].revision, revision_of(&first));
-        assert!(listed[0].time > listed[1].time);
-        let bytes =
-            futures_executor::block_on(engine.read_note_version("Plan.md", &revision_of(&first)))
+        check(file, &engine, &first, &second);
+    }
+
+    /// T17: one file's two synced versions list newest first (revision =
+    /// plaintext SHA-256, device and display time from sealed metadata),
+    /// and an older version's bytes read back through its blobs. A path
+    /// this device never synced has no history.
+    #[test]
+    fn a_files_versions_list_newest_first_and_read_back() {
+        with_two_versions(300_000, |_, engine, first, second| {
+            let listed = futures_executor::block_on(engine.list_note_versions("Plan.md")).unwrap();
+            assert_eq!(listed.len(), 2);
+            assert_eq!(listed[0].revision, revision_of(second));
+            assert_eq!(listed[0].device, "Phone");
+            assert_eq!(listed[0].size, second.len() as u64);
+            assert_eq!(listed[1].revision, revision_of(first));
+            assert!(listed[0].time > listed[1].time);
+            let bytes = futures_executor::block_on(
+                engine.read_note_version("Plan.md", &revision_of(first)),
+            )
+            .unwrap();
+            assert_eq!(bytes, first);
+            // A path this device has never synced has no history to read.
+            assert!(futures_executor::block_on(engine.list_note_versions("Other.md")).is_err());
+        });
+    }
+
+    /// The side a conflict was not settled for is a version like the autosaves
+    /// around it, and yet the only place its text still is.
+    #[test]
+    fn both_sides_of_a_settled_conflict_stay_listed() {
+        with_two_versions(1000, |file, engine, first, second| {
+            let revisions = || {
+                futures_executor::block_on(engine.list_note_versions("Plan.md"))
+                    .unwrap()
+                    .into_iter()
+                    .map(|version| version.revision)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(revisions(), [revision_of(second)], "one writing session");
+            let other = b"# Plan\nthird\n";
+            let mut state = futures_executor::block_on(engine.store.load())
+                .unwrap()
                 .unwrap();
-        assert_eq!(bytes, first);
-        // A path this device has never synced has no history to read.
-        assert!(futures_executor::block_on(engine.list_note_versions("Other.md")).is_err());
+            state.conflicts.insert(
+                file,
+                PendingRecord {
+                    path: "Plan.md".into(),
+                    base_revision: None,
+                    shown_revision: revision_of(first),
+                    other_revision: revision_of(other),
+                    kind: "same_words".into(),
+                    ranges: Vec::new(),
+                    heads: Vec::new(),
+                    binary: false,
+                },
+            );
+            futures_executor::block_on(engine.store.save(&state)).unwrap();
+            futures_executor::block_on(engine.store.save_base(&revision_of(other), other)).unwrap();
+            let files = &engine.replica.files;
+            files.borrow_mut().insert("Plan.md".into(), first.to_vec());
+            let done = engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepOther);
+            assert!(futures_executor::block_on(done).unwrap());
+            assert_eq!(revisions(), [revision_of(second), revision_of(first)]);
+        });
     }
 
     #[test]

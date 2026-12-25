@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use pkm_mesh::{Device, RecoveryKit, connect};
+use pkm_mesh::{RecoveryKit, connect};
 use pkm_mesh_native::state::{DEFAULT_LOG_BUDGET, MeshState};
 use pkm_vault_fs::Vault;
 
@@ -113,7 +113,10 @@ fn an_hour_of_typing_together_stays_small() {
             no_conflict_and_nothing_lost(&a, &b);
         }
         most_log = most_log.max(log_bytes(&a));
-        most_resident = most_resident.max(a.state.device.replica.resident_content_bytes());
+        if second % 20 == 0 {
+            // Looks at every version, so not every second.
+            most_resident = most_resident.max(a.state.device.replica.resident_content_bytes());
+        }
     }
     no_conflict_and_nothing_lost(&a, &b);
     let took = started.elapsed();
@@ -167,12 +170,32 @@ fn an_hour_of_typing_together_stays_small() {
     }
     assert!(reading.elapsed().as_secs() < 10, "{:?}", reading.elapsed());
 
-    // A restart finds the same note in it.
+    // A restart before anything else is written. Bytes a peer sent again for a
+    // merge are only in memory, so the note may wait for them: what is on the
+    // disk stays, nobody is asked, and writing goes on from there.
     let text = a.read();
-    let bytes = a.state.device.bytes().to_vec();
-    drop(a.state);
-    let again = MeshState::open(a._dir.path()).unwrap();
-    assert_eq!(again.device.bytes().len(), bytes.len());
-    assert_eq!(again.device.replica.view()[NOTE], text.into_bytes());
-    let _: &Device = &again.device;
+    let Side {
+        state,
+        vault,
+        folder,
+        _dir,
+        words,
+    } = a;
+    drop(state);
+    let state = MeshState::open(_dir.path()).unwrap();
+    let mut a = Side {
+        state,
+        vault,
+        folder,
+        _dir,
+        words,
+    };
+    a.state.reconcile(&a.vault).unwrap();
+    assert_eq!(a.read(), text);
+    assert!(a.state.device.replica.pending_conflicts().is_empty());
+    a.types("a");
+    b.types("b");
+    meet(&mut a, &mut b);
+    meet(&mut a, &mut b);
+    no_conflict_and_nothing_lost(&a, &b);
 }

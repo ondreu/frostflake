@@ -1437,12 +1437,23 @@ async function scenario(kind, url, workspace) {
   current = current.replace("Then lunch.", "Then dinner.");
   await putExternal(otherTab, DAILY, encode(current));
   await previewEdit(page, "Then lunch", " And tea.");
-  // WEX-01: the overlapping edit cannot merge, so the persistent banner
-  // (both versions, Keep mine / Keep theirs) holds it - and the latest
+  // Another word of the same line changed: both changes are in the note.
+  current = current.replace("Then dinner.", "Then dinner. And tea.");
+  await waitForBytes(page, DAILY, encode(current));
+  // WEX-01: the same word changed two ways cannot merge, so the persistent
+  // banner (both versions, Keep mine / Keep theirs) holds it - and the latest
   // version on disk is untouched.
+  current = current.replace("And tea.", "And coffee.");
+  await putExternal(otherTab, DAILY, encode(current));
+  const lunch = page.locator(".preview .unit", { hasText: "Then dinner" }).first();
+  await lunch.click();
+  await caretToEnd(lunch);
+  for (let letter = 0; letter < "tea.".length; letter += 1) await page.keyboard.press("Backspace");
+  await page.keyboard.type("cake.");
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Keep theirs" }).waitFor();
   assert.deepEqual((await exportStore(page))[DAILY], encode(current));
-  await page.locator(".preview .unit", { hasText: "Then dinner." }).waitFor();
+  await page.locator(".preview .unit", { hasText: "And coffee." }).waitFor();
   await page.getByRole("button", { name: "Keep theirs" }).click();
   await page.waitForFunction(() => document.querySelector(".banner.draft-conflict") === null);
   await clickBelowLastBlock(page);
