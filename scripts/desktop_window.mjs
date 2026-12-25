@@ -1717,7 +1717,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await t5.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
   await t5.until("return document.querySelector('nav[aria-label=\"Files\"] button[data-open-path=\"T5 plain note.md\"]') !== null");
   const secondNote = await t5.css('nav[aria-label="Files"] button[data-open-path="T5 plain note.md"]');
-  await t5.run("arguments[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));", { [ELEMENT]: secondNote });
+  await t5.run("arguments[0].dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter', ctrlKey: true }));", { [ELEMENT]: secondNote });
   await t5.until("return !!document.querySelector('.beside-editor .preview [data-unit=paragraph]')");
   await t5.run(`const preview = document.querySelector('.beside-editor .preview');
     const paragraph = preview.querySelector('[data-unit=paragraph]');
