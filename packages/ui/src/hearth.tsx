@@ -574,7 +574,7 @@ export function Hearth(props: Props) {
         throw new Error(t("hearth.configureMissing", "Choose a Markdown note in this vault."));
       }
       await save({ ...layout, cards: layout.cards.map((card) => card.id === configure.card.id
-        ? { ...card, notePath: path || undefined, ...(path && (card.title === noteTitle(configure.path) || card.title === "Note" || card.title === "Selected note") ? { title: noteTitle(path) } : {}) } : card) });
+        ? { ...card, notePath: path || undefined, ...(path && (card.title === noteTitle(configure.path) || card.title === "Note" || card.title === "Selected note" || card.title === "List") ? { title: noteTitle(path) } : {}) } : card) });
       configureDialog.current?.close();
       setConfigure(null);
     } catch (failure) { setError(errorMessage(failure) || uiError()); }
@@ -727,7 +727,7 @@ export function Hearth(props: Props) {
               if (persistent) removeCandidate(vaultKey, card.id);
             }}
             onPermissions={() => setPermissions(true)}
-            onConfigure={card.template === "selected-note" ? () => { setError(""); setConfigure({ card, path: typeof card.notePath === "string" ? card.notePath : "" }); } : undefined}
+            onConfigure={card.template === "selected-note" || card.template === "list" ? () => { setError(""); setConfigure({ card, path: typeof card.notePath === "string" ? card.notePath : "" }); } : undefined}
             onRemove={(source) => removeCard(card, source)}
             onFollow={persistent && !card.template ? () => void offerFollow(card) : undefined}
             onUnfollow={persistent && followed(card) ? () => void followArtifact(null, card) : undefined}
@@ -917,7 +917,7 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
     </p>}
     {availableSource !== undefined && <div className="hearth-card-body" inert={editing || undefined}>
       <HearthCardContent key={sourceVersion} host={host} card={card} source={memory} visible={visible && lifecycle !== "stopped"} onOpenNote={(path) => props.openNote(path)}
-        frequentNotes={props.frequent} selectedNotePath={typeof card.notePath === "string" ? card.notePath : props.selectedNotePath} onOpenTasks={props.openTasks}
+        frequentNotes={props.frequent} selectedNotePath={typeof card.notePath === "string" ? card.notePath : card.template === "list" ? undefined : props.selectedNotePath} onOpenTasks={props.openTasks}
         onVaultChanged={props.onVaultChanged} allowTemplateAutorun={templateCandidate} onTemplateAutorun={onTemplateAutorun}
         ephemeralPermissions={!persistent} onUndo={onUndo} refreshKey={refreshKey}
         onHeartbeat={() => onLifecycle(card.id, "heartbeat")}

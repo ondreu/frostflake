@@ -23,7 +23,7 @@ export class GuestNode {
 export const settle = async () => { for (let turn = 0; turn < 12; turn++) await new Promise((done) => setImmediate(done)); };
 
 /** Runs a card and returns its elements by id, plus `refresh`, the host's only standing event. */
-export async function runCard(source: string, frostflake: Record<string, any>, now?: string) {
+export async function runCard(source: string, frostflake: Record<string, any>, now?: string | (() => string)) {
   const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]).join("\n");
   assert.ok(script, "the card has an executable script");
   const ids = new Map<string, GuestNode>(), document = new GuestNode("document");
@@ -32,11 +32,17 @@ export async function runCard(source: string, frostflake: Record<string, any>, n
     for (const [, name, value] of attributes.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) node.setAttribute(name, value ?? "");
     ids.set(node.attrs.id, node);
   }
-  class Clock extends Date { constructor(...args: [number]) { if (args.length) super(...args); else super(now ?? "2026-12-22T09:00:00"); } }
+  const timers: { run: () => unknown; delay: number; cleared?: boolean }[] = [];
+  class Clock extends Date { constructor(...args: [number]) { if (args.length) super(...args); else super(typeof now === "function" ? now() : now ?? "2026-12-22T09:00:00"); }
+    static now() { return new Clock(...([] as unknown as [number])).getTime(); } }
   vm.runInNewContext(script, {
     document: Object.assign(document, { getElementById: (id: string) => ids.get(id) ?? null, createElement: (tag: string) => new GuestNode(tag) }),
     frostflake: { host: { canWrite: async () => true }, query: {}, action: {}, ...frostflake }, Date: Clock,
+    setTimeout: (run: () => unknown, delay: number) => { timers.push({ run, delay }); return timers.length; }, clearTimeout: (id: number) => { if (timers[id - 1]) timers[id - 1].cleared = true; },
   });
   await settle();
-  return { get: (id: string) => { const node = ids.get(id); assert.ok(node, `the card has #${id}`); return node; }, refresh: () => document.fire("refresh") };
+  /** Lets the one waiting timer run, as after its delay. */
+  const tick = async () => { const waiting = timers.filter((timer) => !timer.cleared); assert.equal(waiting.length, 1, "one timer waits"); waiting[0].cleared = true; await waiting[0].run(); await settle(); return waiting[0].delay; };
+  const waiting = () => timers.filter((timer) => !timer.cleared).length;
+  return { tick, waiting, get: (id: string) => { const node = ids.get(id); assert.ok(node, `the card has #${id}`); return node; }, refresh: () => document.fire("refresh") };
 }

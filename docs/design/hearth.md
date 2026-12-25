@@ -56,7 +56,7 @@ Seed a new Frostflake vault once. An intentionally empty dashboard stays empty. 
 
 ### Built-in cards (December 22, 2026)
 
-Nine tiles under Add a card. Each does one thing, loads by itself and keeps its size when it reloads.
+Thirteen tiles under Add a card; Month, List, Focus timer and Clock came on December 25, 2026 (user). Each does one thing, loads by itself and keeps its size when it reloads.
 
 | Card (template id) | Shows | A press can |
 | --- | --- | --- |
@@ -69,6 +69,12 @@ Nine tiles under Add a card. Each does one thing, loads by itself and keeps its 
 | Pinned notes (`pinned-notes`) | Pinned notes in their order | open a note |
 | Note (`selected-note`) | The first lines of one note, picked from a searchable list | open the note |
 | Look back (`resurface`) | The daily note from a year, month or week ago, then older notes in an order that changes daily | open the note, show another |
+| Month (`month`) | One month from Monday, marks for daily notes and due tasks, and the chosen day's list | move between months, complete a task, open a note |
+| List (`list`) | The open checkboxes of one chosen note, the ticked ones on request | tick, add an entry at the note's end, open the note |
+| Focus timer (`timer`) | 25 minutes of work, 5 of break, sessions finished today | start, pause, resume, stop |
+| Clock (`clock`) | Time, date, ISO week, up to three other cities | add or remove a city |
+
+List shows every checkbox of its note. One without the task tag only gets its mark and never shows up in Tasks; one with it is completed like everywhere else. Adding writes to the chosen note alone, also when another note is open, and a new entry carries no tag. Focus timer keeps the moment it ends, so closing Hearth, scrolling away or a restart does not disturb it; it makes no sound and cannot call while Hearth is closed. Focus timer and Clock save their own data in the card's file, only on a press. Cities come from the device's time zones and a short list of other names; nothing is looked up on the network.
 
 This week replaces Upcoming dates, which read dates only from the twelve notes opened last and so missed most of a vault. Habits asks for the names first and says what a tick writes: a property at the top of that day's note, or a row in a new `Attachments/habits.csv`. Its query covers 90 days.
 
@@ -204,7 +210,7 @@ one behaviour from the contract; Missing means not implemented.
 | This week (replaced Upcoming dates) | Done | Seven days of daily notes and due tasks from the whole vault. |
 | Resurface a note template | Done | Random recent note with Show another. |
 | Add artifact dialog/sheet with search | Done | Native dialog on desktop, sheet layout on phone; search filters both tabs. |
-| Templates tab: four starters + five curated templates | Done | All nine templates listed with not-executed source previews. |
+| Templates tab: four starters + five curated templates | Done | All templates listed with not-executed source previews. |
 | My artifacts: reusable definitions, re-add clean, snapshot explicit | Done | Device-local vault-scoped catalog; grants never stored; snapshot opt-in only. |
 | Import HTML: validate + preview before creating | Done | Size/type/external-code checks; metadata, hosts and bridge calls previewed; starts inert. |
 | Library previews never execute guest code | Done | Source shown as text only. |

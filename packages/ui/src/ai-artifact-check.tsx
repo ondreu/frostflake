@@ -14,6 +14,7 @@ import { createArtifactBridgeGuard } from "./hearth-bridge-guard.ts";
 import { builtInMay } from "./hearth-builtin-access.ts";
 import { hearthUsage } from "./hearth-history.ts";
 import { isTrustedHearthTemplate, normalizeHearthTemplateSource } from "./hearth-templates.ts";
+import { cities, clock } from "./artifact-clock.ts";
 import { shownName } from "./note-names.ts";
 import { artifactBusy, artifactDomElements, droppedStyles, parseArtifactHtml } from "./artifact-dom";
 import { loadArtifactProfile } from "./artifact-profile";
@@ -164,6 +165,8 @@ export const tryCard: CardTrier = async (host, card, signal) => {
     const [type, name = ""] = request.method.split(".");
     if (request.method === "state.get") return { records: saved.records, revision: saved.stateRevision ?? "" };
     if (request.method === "host.can-write") return (await host.capabilities()).write;
+    if (request.method === "host.clock") return clock(request.args[0]);
+    if (request.method === "host.cities") return cities(request.args[0]);
     if (type === "network") { asked.add(request.method); throw new Error("The trial does not use the internet."); }
     if (!mayRun || !may(`vault:${request.method.replace(".", ":")}` as ArtifactCapability)) { asked.add(request.method); return sample(request); }
     // Reading only, and never with a click: an action does not get here.

@@ -54,7 +54,7 @@ const NOT_ALLOWED = "Permission denied.";
 
 const queryNames = new Set<ArtifactQuery>([
   "tasks", "search", "recent-notes", "frequent-notes", "pinned-notes", "selected-note", "daily-note", "frontmatter", "base",
-  "daily-notes", "note-preview", "resurface-note",
+  "daily-notes", "due-days", "checkboxes", "note-preview", "resurface-note",
   "daily-properties", "csv-rows",
 ]);
 const actionNames = new Set<ArtifactAction>([
@@ -130,7 +130,8 @@ function safeNoteTitle(path: string) { return clip(titleOf(path) ?? (path.split(
  * or byte ranges for writes.
  */
 export function createArtifactBridge(options: ArtifactBridgeOptions) {
-  const taskTokens = new Map<string, VaultTask>();
+  /** Each with the query that named it, and `plain` for a checkbox that is not one of the vault's tasks. */
+  const taskTokens = new Map<string, { task: VaultTask; source: ArtifactCapability; plain: boolean }>();
   const noteTokens = new Map<string, { path: string; source: ArtifactCapability }>();
 
   function vaultBinding(): VaultBridgeBinding | undefined {
@@ -150,8 +151,8 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
   }
   function vaultChanged() { try { options.onVaultChanged?.(); } catch { /* a notification cannot turn a completed write into a failure */ } }
   function offerUndo(undo: () => Promise<unknown>, action: ArtifactAction) { try { options.onUndoAvailable?.(undo, action); } catch { /* writes remain successful if the UI cannot show Undo */ } }
-  function rememberTask(task: VaultTask) {
-    const token = randomToken(); taskTokens.set(token, task);
+  function rememberTask(task: VaultTask, source: ArtifactCapability = "vault:query:tasks", plain = false) {
+    const token = randomToken(); taskTokens.set(token, { task, source, plain });
     // Keep only the most recent query's useful bounded working set.
     if (taskTokens.size > ARTIFACT_BRIDGE_LIMITS.rows) taskTokens.delete(taskTokens.keys().next().value!);
     return token;
@@ -164,6 +165,23 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     ]);
     const available = new Set(paths);
     return page.notes.find((note) => note.date === today && isNotePath(note.path) && available.has(note.path)) ?? null;
+  }
+  /** The daily notes from `from` on, newest first. A host gives at most 100 at a time. */
+  async function dailySince(from: string) {
+    const notes: { path: string; date: string }[] = [];
+    let cursor: string | undefined;
+    for (let pages = 0; pages < 100; pages++) {
+      const page = await options.host.listDailyNotes!(cursor, 100, options.dailySettings?.());
+      notes.push(...page.notes);
+      if (!page.next || !page.notes.length || page.notes[page.notes.length - 1].date < from) break;
+      cursor = page.next;
+    }
+    return notes;
+  }
+  function days(args: Record<string, unknown>): { from: string; to: string } {
+    const from = boundedString(args.from, 10), to = boundedString(args.to, 10);
+    if (!from || !to || !DAY.test(from) || !DAY.test(to) || from > to) throw new Error("A valid date range is required.");
+    return { from, to };
   }
   async function safeRecent(source: (() => Promise<{ path: string; title: string }[]>) | undefined, capability: ArtifactCapability) {
     if (!source) throw new Error("This notes list is unavailable.");
@@ -182,7 +200,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     const recent = new Set((await options.recentNotes?.() ?? []).slice(0, 12).map((note) => note.path));
     const paths = (await options.host.listPaths()).filter(isNotePath);
     const available = new Set(paths);
-    const daily = (await options.host.listDailyNotes?.(undefined, 400, options.dailySettings?.()).catch(() => null))?.notes ?? [];
+    const daily = options.host.listDailyNotes ? await dailySince(earlierDay(today, 12)).catch(() => []) : [];
     const dailyPaths = new Set(daily.map((note) => note.path));
     const picks = ([["year", 12], ["month", 1], ["week", 0]] as const).flatMap(([reason, months]) => {
       const day = earlierDay(today, months);
@@ -267,15 +285,39 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     }
     if (name === "daily-notes") {
       if (!options.host.listDailyNotes) throw new Error("Daily notes are unavailable.");
-      const from = boundedString(args.from, 10), to = boundedString(args.to, 10);
-      if (!from || !to || !DAY.test(from) || !DAY.test(to) || from > to) throw new Error("A valid date range is required.");
+      const { from, to } = days(args);
       if (!await allowed(capability, "Allow this artifact to see which days have a daily note?")) throw new Error(NOT_ALLOWED);
-      const [page, paths] = await Promise.all([
-        options.host.listDailyNotes(undefined, 400, options.dailySettings?.()), options.host.listPaths(),
-      ]);
+      const [notes, paths] = await Promise.all([dailySince(from), options.host.listPaths()]);
       const available = new Set(paths);
-      return page.notes.filter((note) => note.date >= from && note.date <= to && isNotePath(note.path) && available.has(note.path))
+      return notes.filter((note) => note.date >= from && note.date <= to && isNotePath(note.path) && available.has(note.path))
         .slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((note) => ({ day: note.date, token: rememberNote(note.path, capability) }));
+    }
+    if (name === "due-days") {
+      if (!options.host.queryTasks) throw new Error("Task queries are unavailable.");
+      const { from, to } = days(args);
+      if (!await allowed(capability, "Allow this artifact to see on which days tasks are due?")) throw new Error(NOT_ALLOWED);
+      const found = await options.host.queryTasks(`not done\ndue on or after ${from}\ndue on or before ${to}`, options.today?.());
+      const counts = new Map<string, number>();
+      for (const { due } of found.tasks) if (due) counts.set(due, (counts.get(due) ?? 0) + 1);
+      return [...counts].sort(([a], [b]) => a < b ? -1 : 1).slice(0, 400).map(([day, count]) => ({ day, count }));
+    }
+    if (name === "checkboxes") {
+      const { noteTasks, taskFilter } = options.host;
+      if (!noteTasks) throw new Error("Checkboxes are unavailable.");
+      const path = options.selectedNotePath;
+      if (!path || !isNotePath(path)) return null;
+      if (!await allowed(capability, "Allow this artifact to read the checkboxes of the chosen note?")) throw new Error(NOT_ALLOWED);
+      if (!(await options.host.listPaths()).includes(path)) return null;
+      const { source, revision } = await options.host.readNote(path);
+      const [all, filter] = await Promise.all([noteTasks.call(options.host, source, path, ""), taskFilter?.call(options.host) ?? ""]);
+      // A task of the vault is completed like everywhere else; any other checkbox only gets its mark.
+      const tasks = filter ? new Map((await noteTasks.call(options.host, source, path, filter)).map((task) => [task.start_byte, task.text])) : null;
+      const boxes = all.filter((task) => !task.object).sort((a, b) => a.start_byte - b.start_byte)
+        .map((task) => ({ task: { ...task, revision }, done: task.status === "done" || task.status === "cancelled" }));
+      const open = boxes.filter(({ done }) => !done), ticked = boxes.filter(({ done }) => done);
+      const shown = [...open, ...ticked].slice(0, ARTIFACT_BRIDGE_LIMITS.rows);
+      return { token: rememberNote(path, capability), title: safeNoteTitle(path), open: open.length, done: ticked.length,
+        items: shown.map(({ task, done }) => ({ token: rememberTask(task, capability, tasks !== null && !tasks.has(task.start_byte)), text: clip(tasks?.get(task.start_byte) ?? task.text, 500), done })) };
     }
     if (name === "note-preview") {
       const token = boundedString(args.token, 64);
@@ -426,19 +468,20 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     }
     if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
     if (name === "toggle-task") {
-      if (!options.hasPermission("vault:query:tasks")) {
+      const token = boundedString(args.token, 64), known = token ? taskTokens.get(token) : undefined, task = known?.task;
+      if (!options.hasPermission(known?.source ?? "vault:query:tasks")) {
         taskTokens.clear();
         throw new Error("The task query permission is no longer enabled.");
       }
-      const token = boundedString(args.token, 64), task = token ? taskTokens.get(token) : undefined;
       if (!task || !options.host.planTaskEdit && !options.host.planTaskCompletion) throw new Error("Choose a task returned by the tasks query.");
       const current = await options.host.readNote(task.path);
       if (current.revision !== task.revision) throw new Error("Task changed; query tasks again.");
       const done = task.status !== "done" && task.status !== "cancelled", today = options.today?.() ?? localDate();
       // The completion every surface shares: a repeating task also gets its
       // next occurrence. Hosts without that planner only change the status.
-      const wire = options.host.planTaskCompletion ? await options.host.planTaskCompletion(current.source, task, done, today) : null;
-      const patch = options.host.planTaskCompletion
+      const mark = known!.plain && !!options.host.planTaskEdit;
+      const wire = !mark && options.host.planTaskCompletion ? await options.host.planTaskCompletion(current.source, task, done, today) : null;
+      const patch = mark ? await options.host.planTaskEdit!(current.source, task, { kind: "check", done }) : options.host.planTaskCompletion
         ? wire && foldCompletion({ startByte: wire.startByte, endByte: wire.endByte, replacement: wire.replacement }, wire.nextLine, current.source)[0]
         : await options.host.planTaskEdit!(current.source, task, { kind: "status", status: done ? "done" : "open", today });
       if (!patch) return { changed: false };
@@ -527,7 +570,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
           if (!queryNames.has(input.name as ArtifactQuery)) throw new Error("Unknown query.");
           const allowedKeys: Record<ArtifactQuery, string[]> = {
             tasks: ["query"], search: ["text"], "recent-notes": [], "frequent-notes": [], "pinned-notes": [],
-            "selected-note": [], "daily-note": [], "daily-notes": ["from", "to"], "note-preview": ["token"], "resurface-note": ["skip"], frontmatter: ["token"], base: ["name", "view"],
+            "selected-note": [], "daily-note": [], "daily-notes": ["from", "to"], "due-days": ["from", "to"], checkboxes: [], "note-preview": ["token"], "resurface-note": ["skip"], frontmatter: ["token"], base: ["name", "view"],
             "daily-properties": ["from", "to", "keys"], "csv-rows": ["from", "to", "columns"],
           };
           if (Object.keys(args).some((key) => !allowedKeys[input.name as ArtifactQuery].includes(key))) throw new Error("Invalid query arguments.");

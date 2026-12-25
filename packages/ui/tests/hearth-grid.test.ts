@@ -117,3 +117,9 @@ test("a crowded dashboard answers while the card moves", () => {
   const each = (performance.now() - start) / 10;
   assert.ok(each < 100, `${each.toFixed(1)} ms for one place`);
 });
+
+test("Month starts tall enough for six weeks; other cards keep their size", () => {
+  const month = addCardGeometry(EMPTY_HEARTH, { id: "m", title: "Month", template: "month" });
+  assert.deepEqual([month.grid.wide.h, month.grid.medium!.h], [6, 6]);
+  assert.equal(addCardGeometry(EMPTY_HEARTH, { id: "t", title: "Tasks", template: "tasks" }).grid.wide.h, 4);
+});

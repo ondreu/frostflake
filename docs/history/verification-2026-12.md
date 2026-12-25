@@ -2818,3 +2818,14 @@ same job, thread and heap limits and without the memory scope.
   0.0% at rest; 19.8% with only the ten earlier embers.
 - Not run: the native Linux window, a physical phone, the two densities side
   by side, and the complete check scripts (left to CI).
+
+**Month, List, Focus timer and Clock (same day and branch).**
+`web_hearth_more_cards_probe.mjs` (new, in `web_checks.sh`) on two desktops and
+two phones, light and dark: no question, no request to another machine, no note
+changed by showing them; a tick and a new entry in a CRLF note change those
+bytes only and Undo restores them; timer and city survive a restart.
+`hearth-template-guest.test.ts`, `hearth-builtin.test.ts` and
+`artifact-clock.test.ts` hold the rules. Found on the way and fixed with a test
+that failed before: cards read only the newest 100 daily notes, so This week
+marked no older days and Look back never offered a year ago to somebody who
+writes daily.

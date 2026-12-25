@@ -174,16 +174,18 @@ export function layoutWithPlaces(layout: HearthLayout, base: Places, places: Pla
 
 export function addCardGeometry(layout: HearthLayout, card: Pick<HearthCard, "id" | "title" | "template">): HearthCard {
   const phoneOrder = Math.max(-1, ...layout.cards.map((item) => item.phoneOrder)) + 1;
+  // Six weeks and the chosen day need more than the usual height.
+  const h = card.template === "month" ? 6 : 4;
   const place = (medium: boolean, w: number): HearthGridRect => {
     const existing = [...projectCards(layout.cards, medium).values()];
     const gap = Math.max(0, ...existing.map((item) => item.y + item.h));
     for (let y = 0; y <= gap; y++) {
       for (const x of [0, w]) {
-        const rect = { x, y, w, h: 4 };
+        const rect = { x, y, w, h };
         if (!existing.some((item) => overlaps(item, rect))) return rect;
       }
     }
-    return { x: 0, y: gap, w, h: 4 };
+    return { x: 0, y: gap, w, h };
   };
   const timestamp = Date.now();
   return { ...card, phoneOrder, phoneUpdatedAt: timestamp, gridUpdatedAt: { wide: timestamp, medium: timestamp }, grid: { wide: place(false, 6), medium: place(true, 4) } };
