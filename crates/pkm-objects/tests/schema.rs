@@ -394,10 +394,12 @@ fn seeded_overviews_show_their_properties_and_a_board() {
         .unwrap();
     let base = std::str::from_utf8(&base.bytes).unwrap();
     for line in [
+        "    name: Gallery\n    frostflake:\n      render: gallery\n    image: note.cover\n",
         "      - author\n",
         "      - rating\n",
         "    name: All books\n",
         "    name: By status\n",
+        "    name: Calendar\n    frostflake:\n      render: calendar\n      dateField: note.finished\n",
         "    name: Read this year\n",
     ] {
         assert!(base.contains(line), "{base}");
@@ -407,10 +409,10 @@ fn seeded_overviews_show_their_properties_and_a_board() {
             .as_vec()
             .unwrap()
             .len(),
-        3
+        5
     );
     let person = definition_of(pkm_objects::default_template("Book").unwrap()).unwrap();
-    assert_eq!(person.properties[0].kind, PropertyKind::Link);
+    assert_eq!(person.properties[1].kind, PropertyKind::Link);
 }
 
 #[test]
@@ -438,10 +440,12 @@ fn a_type_with_nothing_for_a_column_starts_as_cards() {
             .find_map(|line| line.strip_prefix("  - type: ").map(str::to_owned))
             .unwrap()
     };
-    // Daily has only the dates the app keeps; a Book has an author.
+    // Daily has only the dates the app keeps; a Meeting has a place. A Book is
+    // known by its cover, so its gallery comes first, kept as Obsidian's cards.
     assert_eq!(first("Daily"), "cards");
     assert_eq!(first("File"), "cards");
-    assert_eq!(first("Book"), "table");
+    assert_eq!(first("Book"), "cards");
+    assert_eq!(first("Meeting"), "table");
     let mut tagged = set.get("Daily").unwrap().clone();
     tagged.properties.push(pkm_objects::Property {
         key: "tags".into(),
@@ -449,6 +453,39 @@ fn a_type_with_nothing_for_a_column_starts_as_cards() {
         ..Default::default()
     });
     assert!(pkm_objects::plan_type_base(&tagged).contains("  - type: cards\n"));
+}
+
+#[test]
+fn a_view_that_is_there_never_changes_its_kind_or_place() {
+    use pkm_objects::{plan_type_base, replan_type_base};
+    let set = pkm_objects::object_notebook_types();
+    let book = set.get("Book").unwrap();
+    let mut plain = book.clone();
+    plain.properties.retain(|property| property.key != "cover");
+    let old = plan_type_base(&plain);
+    assert!(!old.contains("gallery"), "{old}");
+    // A cover added later is a column, not a new first view.
+    let next = replan_type_base(&old, &plain, book).unwrap();
+    assert!(next.contains("      - cover\n"), "{next}");
+    assert!(!next.contains("gallery"), "{next}");
+    // The views of before galleries and calendars are still known as ours.
+    let older = old[..old.find("    name: Calendar").unwrap()]
+        .rsplit_once("  - type")
+        .unwrap()
+        .0
+        .to_owned();
+    let mut longer = plain.clone();
+    longer.properties.push(pkm_objects::Property {
+        key: "shelf".into(),
+        ..Default::default()
+    });
+    let next = replan_type_base(&older, &plain, &longer).unwrap();
+    assert!(next.contains("      - shelf\n"), "{next}");
+    assert!(!next.contains("Calendar"), "{next}");
+    assert_eq!(
+        replan_type_base(&old.replace("All", "My"), &plain, book),
+        None
+    );
 }
 
 #[test]

@@ -14,14 +14,16 @@ export type TaskDraft = {
   waits: VaultTask[];
   /** The note a new task goes to; empty is today's. */
   target: string;
+  /** The text under the task. */
+  detail: string;
 };
 
-export const EMPTY_DRAFT: TaskDraft = { text: "", status: "open", tags: [], depends_on: [], waits: [], target: "" };
+export const EMPTY_DRAFT: TaskDraft = { text: "", status: "open", tags: [], depends_on: [], waits: [], target: "", detail: "" };
 
 export function draftOf(task: VaultTask): TaskDraft {
   const { title, tags } = taskWords(task);
   return { text: title, status: task.status, due: task.due, scheduled: task.scheduled, start: task.start, priority: task.priority,
-    repeat: task.repeat, on_completion: task.on_completion, tags, depends_on: task.depends_on ?? [], waits: [], target: "" };
+    repeat: task.repeat, on_completion: task.on_completion, tags, depends_on: task.depends_on ?? [], waits: [], target: "", detail: task.detail ?? "" };
 }
 
 /** Puts a picker's answer into the draft. */
@@ -56,6 +58,8 @@ export function draftChange(task: VaultTask, draft: TaskDraft): TaskChange | nul
   }
   if ((draft.on_completion ?? "keep") !== (before.on_completion ?? "keep")) fields.onCompletion = draft.on_completion ?? null;
   if (!same(draft.depends_on, before.depends_on)) fields.dependsOn = draft.depends_on.join(",") || null;
+  // An object's text is its own page.
+  if (!task.object && draft.detail.trimEnd() !== before.detail) change.detail = draft.detail.trimEnd();
   if (Object.keys(fields).length > 0) change.fields = fields;
   return Object.keys(change).length > 0 ? change : null;
 }
@@ -67,5 +71,6 @@ export function draftDetails(draft: TaskDraft, ids: string[] = []): { text: stri
   if (draft.on_completion && draft.on_completion !== "keep") fields.onCompletion = draft.on_completion;
   const depends = [...draft.depends_on, ...ids];
   if (depends.length) fields.dependsOn = depends.join(",");
-  return { text: oneLine(draft.text), details: { fields, tags: draft.tags, ...(draft.status === "open" ? {} : { status: draft.status }) } };
+  return { text: oneLine(draft.text), details: { fields, tags: draft.tags, ...(draft.status === "open" ? {} : { status: draft.status }),
+    ...(draft.detail.trim() ? { under: draft.detail } : {}) } };
 }

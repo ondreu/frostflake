@@ -245,7 +245,7 @@ export function HearthLibrary({ open, onClose, host, canWrite, phone = false, re
 
   function choose(item: HearthLibraryDefinition | HearthLibraryTemplate, definition: HearthLibraryDefinition | null) {
     setError(null);
-    if (!definition && (item.id === "habit" || item.id === "selected-note")) setSetup(item as HearthLibraryTemplate);
+    if (!definition && (item.id === "habit" || item.id === "selected-note" || item.id === "list")) setSetup(item as HearthLibraryTemplate);
     else void addItem(item, definition ? "library" : "template", definition && restore[definition.id] ? definition.stateSnapshot : undefined);
   }
 
@@ -263,7 +263,7 @@ export function HearthLibrary({ open, onClose, host, canWrite, phone = false, re
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <header className="hearth-library__header">
       <button type="button" className="hearth-library__close hearth-library__back" aria-label={t("common.back", "Back")} onClick={() => setSetup(null)}><Icon name="chevron" /></button>
-      <div><h2>{setup.title}</h2><p>{setup.id === "habit" ? t("hearth.habit.intro", "One row per habit, one tick per day.") : t("hearth.note.intro", "Which note should the card show?")}</p></div>{close}
+      <div><h2>{setup.title}</h2><p>{setup.id === "habit" ? t("hearth.habit.intro", "One row per habit, one tick per day.") : setup.id === "list" ? t("hearth.list.intro", "Which note holds the list? A new entry goes to its end.") : t("hearth.note.intro", "Which note should the card show?")}</p></div>{close}
     </header>
     {error && <p className="hearth-library__alert" role="alert">{error}</p>}
     {setup.id === "habit"

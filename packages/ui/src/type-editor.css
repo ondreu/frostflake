@@ -90,3 +90,20 @@ button.danger { height: var(--control-height); padding: 0 var(--space-4); border
 .type-color:hover:not(:disabled) { background: var(--type-color); }
 .type-color[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-text); }
 @media (pointer: coarse) { .type-colors { flex-wrap: wrap; } .type-color { width: 36px; height: 36px; } .type-colors .ghost { height: 44px; } }
+
+/* Ready-made types. */
+.ready-types { display: grid; gap: var(--space-4); min-width: 0; font-size: var(--type-ui); }
+.ready-types > input { width: 100%; }
+.ready-types h3 { margin: 0 0 var(--space-2); font-size: var(--type-meta); font-weight: 600; color: var(--color-text-muted); }
+.ready-types ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.ready-types li { display: flex; align-items: center; gap: var(--space-3); min-height: var(--row-height); padding: var(--space-2) 0; }
+.ready-icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--radius-control); background: var(--color-surface-2); }
+.ready-words { flex: 1; min-width: 0; display: grid; }
+.ready-words strong { font-weight: 550; }
+.ready-words small { color: var(--color-text-muted); font-size: var(--type-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ready-types li button { flex: none; }
+.ready-there { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--type-meta); }
+.ready-there .icon { width: 14px; height: 14px; }
+.ready-types .type-foot { position: sticky; bottom: 0; padding-block: var(--space-3); background: var(--color-surface); }
+.type-kind { display: flex; align-items: center; gap: var(--space-3); }
+.type-kind h3 { margin: 0; }

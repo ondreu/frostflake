@@ -67,6 +67,9 @@ const noCore: Core = {
   plannedBase() {
     throw new Error("the sync worker does not create objects");
   },
+  replannedBase() {
+    throw new Error("the sync worker does not change object types");
+  },
   hasDefinition() {
     throw new Error("the sync worker does not read object types");
   },

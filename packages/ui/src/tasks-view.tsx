@@ -13,7 +13,7 @@ import { SCOPE } from "./settings-catalog";
 import { TaskActions, addedTo, hostWriter, messageOf, taskNotice, type TaskChange } from "./task-actions";
 import { openTaskDialog, TASKS_CHANGED_EVENT } from "./task-dialog.tsx";
 import { EMPTY_DRAFT, draftDetails, draftWith, type TaskDraft } from "./task-dialog-model.ts";
-import { FieldPopover, StatusButton, TaskChips, TaskMenuButton, fieldInfo, taskMenu, useTaskStore, type TaskField, type TaskStore } from "./task-parts";
+import { FieldPopover, StatusButton, TaskChips, TaskDetail, TaskMenuButton, fieldInfo, taskMenu, useTaskStore, type TaskField, type TaskStore } from "./task-parts";
 import {
   FILTER_CHIPS, GLOBAL_FILTER, GROUPS, NO_FILTERS, PRIORITIES, SORTS, addDays, applyFilters, bareTag, boardColumns, columnOf, columnStatus, dateLabel, dayWords,
   daysFrom, doneFirst, filterCount, folderOf, isCancelled, isDone, isOpen, listGroups, localDate, matrixQuadrants, noteName, openCount, plainTitle,
@@ -304,6 +304,7 @@ function Row({ task, store }: { task: VaultTask; store: TaskStore }) {
       <button type="button" className="tsrc" data-note-path={task.path} title={shownPath(task.path)} onClick={() => store.open(task)}>
         {task.object && <Icon name="objects" />}{task.object ? t("tasks.ownPage", "Own page") : noteName(task.path)}</button>
       {canWrite && <TaskMenuButton task={task} actions={actions} open />}
+      <TaskDetail task={task} onOpen={() => (canWrite ? store.edit(task) : store.open(task))} />
     </div>
     {menu && <PopMenu at={menu} label={t("tasks.options", "Task options")} items={taskMenu(task, store, actions, { open: true })} onClose={() => setMenu(null)} />}
   </li>;
@@ -324,6 +325,7 @@ function Card({ task, store, brief = false }: { task: VaultTask; store: TaskStor
       {brief && <TaskChips task={task} limit={1} onChange={canWrite ? (edit) => void actions.update(task, edit) : undefined} />}
       {canWrite && <TaskMenuButton task={task} actions={actions} open />}
     </div>
+    {!brief && <TaskDetail task={task} onOpen={() => (canWrite ? store.edit(task) : store.open(task))} />}
     {!brief && <span className="tchips"><TaskChips task={task} onChange={canWrite ? (edit) => void actions.update(task, edit) : undefined}
       onWait={(other) => void actions.waitFor(task, other, store.tasks)} /></span>}
     {!brief && <button type="button" className="tsrc" onClick={() => store.open(task)}>{task.object ? t("tasks.ownPage", "Own page") : noteName(task.path)}</button>}

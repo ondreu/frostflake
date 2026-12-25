@@ -281,6 +281,8 @@ pub fn query_task(path: &str, task: &Task, heading: Option<String>) -> QueryTask
         indent: task.indent,
         object: task.object,
         twin: task.twin,
+        detail: task.detail.clone(),
+        detail_end: task.detail_end,
         tags: task.tags.clone(),
         heading,
     }

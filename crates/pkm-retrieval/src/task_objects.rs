@@ -120,8 +120,30 @@ pub fn object_task(source: &str, title: &str) -> Option<Task> {
         object: true,
         twin: false,
         tags,
+        detail: body_start(source),
+        detail_end: 0,
     })
 }
+
+/// How a task's own note starts, for a list: its text without the
+/// properties and a heading over all of it, at most [`BODY_SHOWN`] letters.
+fn body_start(source: &str) -> String {
+    let body = frontmatter(source).map_or(source, |own| &source[own.end_byte..]);
+    let mut body = body.trim_start_matches(['\r', '\n']);
+    if body.starts_with("# ") {
+        body = body.split_once('\n').map_or("", |(_, rest)| rest);
+    }
+    let body = body.trim_matches(['\r', '\n']).trim_end();
+    let shown: String = body.chars().take(BODY_SHOWN).collect();
+    let shown = shown.replace("\r\n", "\n");
+    if body.chars().nth(BODY_SHOWN).is_some() {
+        shown.trim_end().to_owned() + "…"
+    } else {
+        shown
+    }
+}
+
+const BODY_SHOWN: usize = 400;
 
 fn field_value(field: TaskField, value: &str) -> Value {
     if field == TaskField::DependsOn {
@@ -144,6 +166,10 @@ pub fn plan_object_update(
     let task = object_task(source, "").ok_or("invalid_task")?;
     if changes.text.is_some() {
         return Err("object_title");
+    }
+    if changes.detail.is_some() {
+        // The text of a task with a page is that page.
+        return Err("object_detail");
     }
     let mut set = Map::new();
     let mut remove: Vec<String> = Vec::new();
@@ -281,8 +307,9 @@ fn plain_title(text: &str) -> String {
 /// Plans turning the task line at `start_byte..end_byte` into an object:
 /// the type's own folder, file name and template, the line's fields as
 /// properties, and a wikilink (with the line's indentation, list marker and
-/// block id) in the line's place. `taken` are the vault's paths; a name in
-/// use gets a number. Lines under the task stay where they are.
+/// block id) in the line's place. The task's detail becomes the text of the
+/// new note, and leaves this one. `taken` are the vault's paths; a name in
+/// use gets a number. Tasks under the task stay where they are.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_convert(
     source: &str,
@@ -382,6 +409,7 @@ pub fn plan_convert(
         }
         object.push_str(&format!("\n{words}\n"));
     }
+    let object = with_body(object, &task.detail);
 
     let line = &source[start_byte..end_byte];
     let mark = line.find('[').ok_or("invalid_task")?;
@@ -396,7 +424,7 @@ pub fn plan_convert(
     let block = block.map(|id| format!(" {id}")).unwrap_or_default();
     let patch = TaskPatch::new(
         start_byte,
-        end_byte,
+        task.whole_end(),
         format!("{}{link}{block}", &line[..mark]),
     );
     Ok(ConvertPlan {
@@ -550,9 +578,10 @@ mod tests {
             &plan.patch.replacement,
         );
         assert_eq!(
-            after,
-            "Before\r\n  - [[Tasks/Ship it|Ship it]] ^ref\r\n    detail\r\n"
+            after, "Before\r\n  - [[Tasks/Ship it|Ship it]] ^ref\r\n",
+            "the detail moved into the note"
         );
+        assert!(plan.source.ends_with("\n\ndetail\n"), "{:?}", plan.source);
         let task = object_task(&plan.source, "Ship it").unwrap();
         assert!(task.object);
         assert_eq!(task.state, "in_progress");

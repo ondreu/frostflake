@@ -734,6 +734,10 @@ export type VaultTask = {
   object?: boolean;
   /** Another task of the note says exactly the same; only its place in this revision tells them apart. */
   twin?: boolean;
+  /** The text indented under the line, without its indentation; how an object's note starts. */
+  detail?: string;
+  /** Where that text ends in the note. */
+  detail_end?: number;
   /** The nearest heading above it. */
   heading?: string;
 };
@@ -818,7 +822,7 @@ export type TaskEdit =
   | { kind: "status"; status: TaskStatus; today: string }
   | { kind: "field"; field: TaskFieldName; value: string | null }
   /** One save of the edit window; `text` without its closing tags. Done on a repeating task adds the next one. */
-  | { kind: "update"; status?: TaskStatus; text?: string; tags?: string[]; fields?: TaskFields; today: string; filter: string }
+  | { kind: "update"; status?: TaskStatus; text?: string; tags?: string[]; fields?: TaskFields; detail?: string; today: string; filter: string }
   /** A task back to an ordinary checkbox, and the other way. */
   | { kind: "check"; done: boolean }
   | { kind: "make_plain"; filter: string }

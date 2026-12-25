@@ -153,3 +153,19 @@ test("the plan reads the files as they are once the store is locked", async () =
   } });
   assert.equal(seen, "new");
 });
+
+test("a task's text goes with its line, and an unfinished conversion is still taken back", async () => {
+  const note = NOTE.replace(LINE, `${LINE}\r\n  one\r\n\r\n  two`);
+  const whole = start + enc.encode(`${LINE}\r\n  one\r\n\r\n  two`).length;
+  const ask: Conversion = { ...request(), revision: core.revision(enc.encode(note)), end: whole,
+    plan: async () => ({ path: OBJECT, source: "one\n\ntwo\n", patches: [{ startByte: start, endByte: whole, replacement: "- [[Tasks/Žluť]]" }] }) };
+  const at = folder({ beforeEdit: () => at.files.set("Plán.md", enc.encode(`${note}!`)) });
+  at.files.set("Plán.md", enc.encode(note));
+  await assert.rejects(convertLine(core, at.store, ask), { kind: "conflict" });
+  assert.equal(at.text(OBJECT), null, "the copy goes: the task and its text are still there");
+  const fine = folder();
+  fine.files.set("Plán.md", enc.encode(note));
+  const made = await convertLine(core, fine.store, ask);
+  assert.equal(fine.text("Plán.md"), LINKED);
+  assert.equal(dec.decode(enc.encode(LINKED).subarray(made.start_byte, made.end_byte)), "- [[Tasks/Žluť]]");
+});

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, linkQuery, mentionRows, moveIndex, slashQuery,
+  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, linkQuery, mentionLink, mentionRows, moveIndex, slashQuery,
 } from "../src/slash-menu.ts";
 
 /** The ids of the items a query offers, in menu order. */
@@ -180,4 +180,12 @@ test("linkQuery follows @ and [[, and leaves embeds, shell tests and finished li
   assert.equal(linkQuery("[[Win", "ter]] and more"), null);
   assert.deepEqual(linkQuery("[[Win", " then [[Other]]"), { from: 0, query: "Win", closing: 0 });
   for (const text of ["![[Pic", "[[Done]] and", "[[Note|la", "[[Note#He", "if [[ -f x", "[Win"]) assert.equal(linkQuery(text), null, text);
+});
+
+test("@ finds artifacts and canvases beside notes, and links them with their ending", () => {
+  const paths = ["Files/Garden.canvas", "Files/Garden counter.artifact.html", "Notes/Garden.md", "Files/garden.png", "Files/page.html", ".trash/Garden.canvas"];
+  assert.deepEqual(mentionRows(paths, "garden", false), paths.slice(0, 3).map((path) => ({ path })));
+  assert.equal(mentionLink(paths[0]), "[[Files/Garden.canvas]]");
+  assert.equal(mentionLink(paths[1]), "[[Files/Garden counter.artifact.html]]");
+  assert.equal(mentionLink(paths[2]), "[[Notes/Garden]]");
 });

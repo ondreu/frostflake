@@ -130,10 +130,16 @@ export function itemDay(id: string, today: Date): string | null {
   return `${String(day.getFullYear()).padStart(4, "0")}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
 }
 
-/** Notes whose name or folder contains every word typed after `@`. */
+/** What `@` can link to: a note, a drawing, a canvas or an artifact. */
+export const isMentionable = (path: string): boolean => /\.(md|canvas|artifact\.html|excalidraw)$/i.test(path) && !/(^|\/)\./.test(path);
+
+/** The link `@` writes: a note by its name alone, any other file with its ending. */
+export const mentionLink = (path: string): string => `[[${path.replace(/\.md$/i, "")}]]`;
+
+/** Notes and files whose name or folder contains every word typed after `@`. */
 export function filterMentions(paths: readonly string[], query: string): string[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return paths.filter((path) => /\.md$/i.test(path) && words.every((word) => `${path} ${shownName(path)}`.toLowerCase().includes(word))).slice(0, 30);
+  return paths.filter((path) => isMentionable(path) && words.every((word) => `${path} ${shownName(path)}`.toLowerCase().includes(word))).slice(0, 30);
 }
 
 /** What `@` offers: a new object first, with the typed name, then the notes. `@+` asks for the new object alone. */

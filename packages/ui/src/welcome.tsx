@@ -267,7 +267,9 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   const content = useRef<HTMLElement>(null);
   const safeDelete = useRef<HTMLButtonElement>(null);
 
-  const refresh = () => host.listVaults().then(setVaults, (error) => setMessage(errorMessage(error)));
+  /** The notebooks could not be listed: the ways in are offered all the same. */
+  const [unlisted, setUnlisted] = useState(false);
+  const refresh = () => host.listVaults().then(setVaults, (error) => { setUnlisted(true); setMessage(errorMessage(error)); });
   useEffect(() => { void refresh(); }, [host]);
   useEffect(() => { if (deleting) safeDelete.current?.focus(); }, [deleting]);
 
@@ -403,6 +405,8 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
 
   const picks = !!(host.openExternalFolder || host.pickFolder);
   const first = vaults?.length === 0;
+  /** Not before: a way in that gives way to the first-run ones, or moves down for another, spoils a press. */
+  const known = vaults !== null || unlisted;
   const shown = all ? vaults ?? [] : (vaults ?? []).slice(0, SHOWN);
 
   const notebook = (vault: KnownVault, index: number) => {
@@ -484,7 +488,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
             {message && <p role="alert" className="notice">{message}</p>}
           </div>}
       </div>
-      {home && <div className="welcome-choices" role="group" aria-label={t("welcome.otherWays", "Other ways to start")}>
+      {home && known && <div className="welcome-choices" role="group" aria-label={t("welcome.otherWays", "Other ways to start")}>
         {!first && <WelcomeChoice icon="plus" label={createLabel} description={WELCOME_COPY.newNotebookDescription} order={2} disabled={working} onClick={() => go("objects")} />}
         <WelcomeChoice icon="folder" label={picks ? WELCOME_COPY.openFolder : t("welcome.externalPlanned", "Open a folder · Planned")}
           description={picks ? WELCOME_COPY.openDescription : t("welcome.folderUnavailable", host.folderUnavailableReason?.() ?? "Local folders are unavailable in this app")}

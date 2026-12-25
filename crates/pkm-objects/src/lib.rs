@@ -255,6 +255,8 @@ pub enum ViewKind {
     Table,
     List,
     Cards,
+    /// Cards that show a picture, a page or the first words.
+    Gallery,
 }
 
 impl ViewKind {
@@ -263,6 +265,7 @@ impl ViewKind {
             Self::Table => "table",
             Self::List => "list",
             Self::Cards => "cards",
+            Self::Gallery => "gallery",
         }
     }
 }
@@ -1210,9 +1213,71 @@ fn yaml_line(key: &str, value: &Json, eol: &str) -> String {
     line
 }
 
-/// The `.base` file a type starts with: one table of its objects, their
-/// declared properties as columns, and the type's sort.
+/// Views a base gets for what its type's properties are, besides the list of
+/// all objects and the board.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Extras {
+    gallery: bool,
+    calendar: bool,
+}
+
+/// The property that holds an object's picture, and whether the picture is
+/// how one looks for it: a cover is, the photo of a person is not.
+fn picture_of(kind: &ObjectType) -> Option<(&str, bool)> {
+    let named = |names: &[&str]| {
+        kind.properties
+            .iter()
+            .find(|property| {
+                property.kind == PropertyKind::Text && names.contains(&property.key.as_str())
+            })
+            .map(|property| property.key.as_str())
+    };
+    named(&["cover", "poster", "picture"])
+        .map(|key| (key, true))
+        .or_else(|| named(&["photo", "logo", "image"]).map(|key| (key, false)))
+}
+
+/// The day an object is about; the dates the app keeps are not.
+fn day_of(kind: &ObjectType) -> Option<&str> {
+    kind.properties
+        .iter()
+        .find(|property| property.kind == PropertyKind::Date && !dates::keeps(kind, &property.key))
+        .map(|property| property.key.as_str())
+}
+
+/// The `.base` file a type starts with: its objects with their declared
+/// properties as columns and the type's sort, then a gallery for a picture, a
+/// board for a choice and a calendar for a date. Where the picture is how one
+/// looks for the object, the gallery comes first.
 pub fn plan_type_base(kind: &ObjectType) -> String {
+    type_base(
+        kind,
+        Extras {
+            gallery: true,
+            calendar: true,
+        },
+    )
+}
+
+/// The base of `next` when `current` is still what was generated for
+/// `before`; `None` when somebody changed it, and it is theirs. The views stay
+/// the ones it has: a type that gets a picture later keeps opening as it did.
+pub fn replan_type_base(current: &str, before: &ObjectType, next: &ObjectType) -> Option<String> {
+    let every = [(true, true), (true, false), (false, true), (false, false)];
+    let found = every
+        .into_iter()
+        .map(|(gallery, calendar)| Extras { gallery, calendar })
+        .find(|extras| type_base(before, *extras) == current)?;
+    Some(type_base(
+        next,
+        Extras {
+            gallery: found.gallery && picture_of(before).is_some(),
+            calendar: found.calendar && day_of(before).is_some(),
+        },
+    ))
+}
+
+fn type_base(kind: &ObjectType, extras: Extras) -> String {
     let mut out = String::new();
     let filter = format!("type == \"{}\" && file.ext == \"md\"", kind.name);
     out.push_str("filters: '");
@@ -1253,6 +1318,28 @@ pub fn plan_type_base(kind: &ObjectType) -> String {
         && columns
             .iter()
             .all(|column| matches!(*column, "tags" | "aliases"));
+    let picture = picture_of(kind).filter(|_| extras.gallery);
+    let gallery = |out: &mut String, name: &str| {
+        let cover = picture.map(|(key, _)| key);
+        let rest: Vec<&str> = columns
+            .iter()
+            .copied()
+            .filter(|column| Some(*column) != cover)
+            .collect();
+        base_view(out, kind, "gallery", name, &rest, cover);
+    };
+    if picture.is_some_and(|(_, first)| first) {
+        gallery(&mut out, "Gallery");
+    }
+    // A file is its own picture.
+    let own = (kind.view.kind == ViewKind::Gallery)
+        .then(|| {
+            kind.properties
+                .iter()
+                .find(|property| property.key == "file")
+        })
+        .flatten()
+        .map(|property| property.key.as_str());
     base_view(
         &mut out,
         kind,
@@ -1263,7 +1350,7 @@ pub fn plan_type_base(kind: &ObjectType) -> String {
         },
         name,
         &columns,
-        None,
+        own,
     );
     if let Some(choice) = choice {
         let rest: Vec<&str> = columns
@@ -1274,22 +1361,56 @@ pub fn plan_type_base(kind: &ObjectType) -> String {
         let name = format!("By {}", choice.key.replace(['_', '-'], " "));
         base_view(&mut out, kind, "board", &name, &rest, Some(&choice.key));
     }
+    if picture.is_some_and(|(_, first)| !first) {
+        gallery(&mut out, "Gallery");
+    }
+    if let Some(day) = day_of(kind).filter(|_| extras.calendar) {
+        let rest: Vec<&str> = columns
+            .iter()
+            .copied()
+            .filter(|column| *column != day)
+            .collect();
+        base_view(&mut out, kind, "calendar", "Calendar", &rest, Some(day));
+    }
     out
 }
 
+/// One view. `by` is the property the layout is built on: the columns of a
+/// board, the day of a calendar, the cover of a gallery.
 fn base_view(
     out: &mut String,
     kind: &ObjectType,
     layout: &str,
     name: &str,
     columns: &[&str],
-    group: Option<&str>,
+    by: Option<&str>,
 ) {
+    // On disk a view has a type Obsidian knows, with a hint of our own.
+    let kept_as = match layout {
+        "gallery" => "cards",
+        "calendar" => "table",
+        other => other,
+    };
     out.push_str(&format!(
-        "  - type: {layout}\n    name: {}\n",
+        "  - type: {kept_as}\n    name: {}\n",
         yaml_scalar(name)
     ));
-    if let Some(group) = group {
+    if kept_as != layout {
+        out.push_str(&format!("    frostflake:\n      render: {layout}\n"));
+    }
+    if let Some(day) = by.filter(|_| layout == "calendar") {
+        out.push_str(&format!(
+            "      dateField: {}\n",
+            yaml_scalar(&format!("note.{day}"))
+        ));
+    }
+    if let Some(cover) = by.filter(|_| layout == "gallery") {
+        out.push_str(&format!(
+            "    image: {}\n",
+            yaml_scalar(&format!("note.{cover}"))
+        ));
+    }
+    if let Some(group) = by.filter(|_| layout == "board") {
         out.push_str(&format!(
             "    groupBy:\n      property: {}\n      direction: ASC\n",
             yaml_scalar(group)
@@ -1408,6 +1529,7 @@ pub fn default_types() -> TypeSet {
                     ..Default::default()
                 },
                 checkbox("active", true),
+                property("photo", PropertyKind::Text),
             ],
             view: BaseView::default(),
             template_body: None,
@@ -1475,6 +1597,7 @@ pub fn default_types() -> TypeSet {
             template: "Templates/Book.md".into(),
             base: "Books.base".into(),
             properties: vec![
+                property("cover", PropertyKind::Text),
                 link("author", "Person"),
                 choice("status", "To read", &["To read", "Reading", "Read"]),
                 Property {
@@ -1544,7 +1667,6 @@ pub fn default_types() -> TypeSet {
             ..Default::default()
         },
     ];
-    let _ = property;
     let mut set = TypeSet {
         version: VERSION,
         types,
@@ -1565,7 +1687,57 @@ pub fn object_notebook_types() -> TypeSet {
         target: None,
         ..Default::default()
     };
+    let choice = |key: &str, choices: &[&str]| Property {
+        choices: Some(choices.iter().map(|choice| (*choice).to_owned()).collect()),
+        ..property(
+            key,
+            PropertyKind::Text,
+            choices.first().map(|first| Json::String((*first).into())),
+        )
+    };
+    let stars = || Property {
+        stars: Some(5),
+        ..property("rating", PropertyKind::Number, None)
+    };
+    let text = |key: &str| property(key, PropertyKind::Text, None);
     for (name, plural, icon, properties) in [
+        (
+            "Recipe",
+            "Recipes",
+            "food",
+            vec![
+                text("picture"),
+                choice("status", &["To try", "Tried", "Favourite"]),
+                property("minutes", PropertyKind::Number, None),
+                property("servings", PropertyKind::Number, None),
+                stars(),
+                text("url"),
+                property("tags", PropertyKind::List, None),
+            ],
+        ),
+        (
+            "Place",
+            "Places",
+            "place",
+            vec![
+                text("picture"),
+                choice("status", &["To visit", "Visited"]),
+                text("address"),
+                property("visited", PropertyKind::Date, None),
+                stars(),
+                text("url"),
+            ],
+        ),
+        (
+            "Bookmark",
+            "Bookmarks",
+            "link",
+            vec![
+                text("url"),
+                choice("status", &["To read", "Read"]),
+                property("tags", PropertyKind::List, None),
+            ],
+        ),
         (
             "Inbox item",
             "Inbox",
@@ -1593,9 +1765,9 @@ pub fn object_notebook_types() -> TypeSet {
             file_name: default_file_name(),
             base: String::new(),
             view: BaseView {
-                // Like the other kinds of files.
+                // A file shows itself.
                 kind: if name == "File" {
-                    ViewKind::Cards
+                    ViewKind::Gallery
                 } else {
                     ViewKind::Table
                 },
@@ -2318,6 +2490,7 @@ organization:
 roles: []
 met:
 active: true
+photo:
 created:
 updated:
 ---
@@ -2396,6 +2569,7 @@ frostflake:
   auto:
     created: true
     updated: true
+cover:
 author:
 status: To read
 rating:

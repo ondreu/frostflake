@@ -142,6 +142,12 @@ textarea.task-panel-extra { box-sizing: border-box; width: calc(100% - var(--spa
 .tsrc .icon { display: inline-block; vertical-align: -2px; width: 13px; height: 13px; margin-inline-end: var(--space-2); }
 .tsrc:hover:not(:disabled) { background: none; color: var(--color-accent-ink); text-decoration: underline; }
 :is(.trow, .tcard) .icobtn { flex: none; display: grid; place-items: center; width: 28px; height: 28px; min-height: 0; padding: 0; background: none; color: var(--color-text-muted); }
+.trow-in:has(> .tdetail) { flex-wrap: wrap; row-gap: 0; }
+.tdetail { display: block; min-width: 0; height: auto; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; overflow: hidden; text-align: start; color: var(--color-text-muted); font-size: var(--type-ui); font-weight: 400; line-height: 1.4; }
+.tdetail:hover:not(:disabled) { background: none; color: var(--color-text); }
+.trow-in > .tdetail { flex: 1 0 100%; order: 9; padding: 0 0 var(--space-1) calc(var(--space-5) + var(--space-1) + var(--space-3)); text-overflow: ellipsis; white-space: nowrap; }
+.trow-in:has(> .tdetail) > .ttl { flex-basis: 0; }
+.tcard .tdetail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
 .trow-swipe { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); padding-inline: var(--space-5); background: var(--color-accent-softer); color: var(--color-accent-ink); font-weight: 600; }
 .tasks-end { display: block; height: 1px; }
 .trow-swipe[data-far] { background: var(--color-accent-soft); }
@@ -207,6 +213,7 @@ textarea.task-panel-extra { box-sizing: border-box; width: calc(100% - var(--spa
 .phone-shell .trow .ttl { flex: 1 1 calc(100% - 84px); font-size: 1rem; line-height: 1.35; min-height: 24px; padding: 0; }
 .phone-shell .trow-in > .tchips { flex-basis: 100%; justify-content: flex-start; padding-inline-start: var(--space-9); order: 3; }
 .phone-shell .trow-in > .tchips:empty { display: none; }
+.phone-shell .trow-in > .tdetail { min-height: 0; padding: 0 0 0 var(--space-9); }
 .phone-shell .trow :is(.tsrc, .icobtn) { display: none; }
 .phone-shell .task-query .trow .tsrc { display: block; order: 4; padding-inline-start: var(--space-9); width: auto; min-height: 24px; text-align: start; }
 .phone-shell .tboard { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 86%; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin-inline: calc(var(--space-2) * -1); }
@@ -273,6 +280,8 @@ dialog.task-dialog::backdrop { background: color-mix(in srgb, var(--brand-dark) 
 .task-form > header .tcheck { margin-top: var(--space-3); }
 .task-form textarea.task-form-title { flex: 1; min-width: 0; min-height: 0; field-sizing: content; padding: var(--space-1) var(--space-2); border: 0; background: none; resize: none; font: 620 var(--type-heading)/1.3 var(--font-ui); }
 .task-form .icobtn { flex: none; }
+.task-form .task-form-detail { display: block; width: 100%; min-width: 0; height: auto; min-height: 60px; max-height: 40vh; field-sizing: content; padding: var(--space-3) var(--space-4); resize: vertical; font: 400 var(--type-editor)/1.5 var(--font-ui); }
+.task-form button.task-form-detail { max-height: 7.5em; overflow: hidden; border: 1px solid var(--color-border); background: var(--color-surface-2); box-shadow: none; color: var(--color-text-muted); text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-form fieldset { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
 .task-form :is(legend, .task-form-field > span:first-child) { padding: 0; font-size: var(--type-meta); font-weight: 550; color: var(--color-text-muted); }
 .task-form legend { margin-bottom: var(--space-2); }

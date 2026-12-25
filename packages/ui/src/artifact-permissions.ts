@@ -2,7 +2,7 @@
 
 export type ArtifactQuery =
   | "tasks" | "search" | "recent-notes" | "frequent-notes" | "pinned-notes" | "selected-note"
-  | "daily-note" | "daily-notes" | "note-preview" | "resurface-note" | "frontmatter" | "base" | "daily-properties" | "csv-rows";
+  | "daily-note" | "daily-notes" | "due-days" | "checkboxes" | "note-preview" | "resurface-note" | "frontmatter" | "base" | "daily-properties" | "csv-rows";
 export type ArtifactAction =
   | "append-daily" | "append-note" | "toggle-task" | "create-from-template" | "open-note" | "open-daily"
   | "create-daily" | "capture-inbox" | "open-tasks" | "set-daily-property" | "upsert-csv-row";
@@ -74,7 +74,7 @@ function validCapability(capability: string): capability is ArtifactCapability {
     const path = capability.slice(APPEND_NOTE.length);
     return path.length <= 1_000 && /\.md$/i.test(path) && !/[\p{Cc}\\]/u.test(path) && path.split("/").every((part) => part !== "" && !part.startsWith("."));
   }
-  return /^vault:query:(tasks|search|recent-notes|frequent-notes|pinned-notes|selected-note|daily-note|daily-notes|note-preview|resurface-note|frontmatter|base|daily-properties|csv-rows)$/.test(capability) ||
+  return /^vault:query:(tasks|search|recent-notes|frequent-notes|pinned-notes|selected-note|daily-note|daily-notes|due-days|checkboxes|note-preview|resurface-note|frontmatter|base|daily-properties|csv-rows)$/.test(capability) ||
     /^vault:action:(append-daily|toggle-task|create-from-template|open-note|open-daily|create-daily|capture-inbox|open-tasks|set-daily-property|upsert-csv-row)$/.test(capability);
 }
 function validContentHash(contentHash: string): boolean { return /^[0-9a-f]{64}$/i.test(contentHash); }

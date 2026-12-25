@@ -31,15 +31,16 @@ fn converting_moves_the_fields_and_leaves_only_a_link() {
         .convert_task("c1", "Plan.md", None, None, Some("^sand"), None)
         .unwrap();
     assert_eq!(receipt.path, "Tasks/Sand the hull.md");
-    // One line changed; the item under it and every other byte stay.
+    // The task and what stood under it changed; every other byte stays.
     assert_eq!(
         read("Plan.md"),
         NOTE.replace(
-            "- [/] Sand the hull #boat #task [due:: 2026-12-30] [repeat:: every week] ^sand",
+            "- [/] Sand the hull #boat #task [due:: 2026-12-30] [repeat:: every week] ^sand\r\n    - [ ] buy paper",
             "- [[Tasks/Sand the hull|Sand the hull]] ^sand"
         )
     );
     let object = read("Tasks/Sand the hull.md");
+    assert!(object.ends_with("\n- [ ] buy paper\n"), "{object}");
     for line in [
         "type: Task",
         "status: In progress",
@@ -70,7 +71,7 @@ fn converting_moves_the_fields_and_leaves_only_a_link() {
     )
     .unwrap();
     let again = vault
-        .convert_task("c2", "Plan.md", None, Some(7), None, None)
+        .convert_task("c2", "Plan.md", None, Some(6), None, None)
         .unwrap();
     assert_eq!(again.path, "Tasks/Sand the hull 2.md");
     assert_eq!(read("Tasks/Sand the hull.md"), object);
@@ -136,4 +137,54 @@ fn an_object_is_edited_in_its_frontmatter_only() {
         .unwrap_err();
     assert!(error.to_string().contains("move the note"), "{error}");
     assert_eq!(read(), after);
+}
+
+#[test]
+fn the_detail_of_a_task_is_listed_and_edited() {
+    let (root, _state, vault) = vault();
+    let edit = |detail: &str| {
+        vault.edit_task(EditTaskRequest {
+            path: "Plan.md",
+            line: None,
+            task_id: Some("^sand"),
+            changes: &TaskChanges {
+                detail: Some(detail.into()),
+                ..TaskChanges::default()
+            },
+            reason: None,
+            dry_run: false,
+        })
+    };
+    let listed = || {
+        let found = vault
+            .query_tasks("tags include boat", Some("2026-12-22"))
+            .unwrap();
+        found.tasks[0].task.detail.clone()
+    };
+    assert_eq!(listed(), "- [ ] buy paper");
+    edit("Grain 120.\n\n- [x] buy paper").unwrap();
+    assert_eq!(listed(), "Grain 120.\n\n- [x] buy paper");
+    assert_eq!(
+        fs::read_to_string(root.path().join("Plan.md")).unwrap(),
+        NOTE.replace(
+            "    - [ ] buy paper",
+            "    Grain 120.\r\n\r\n    - [x] buy paper"
+        )
+    );
+    vault
+        .convert_task("c1", "Plan.md", None, None, Some("^sand"), None)
+        .unwrap();
+    assert_eq!(listed(), "Grain 120.\n\n- [x] buy paper");
+    let refused = vault.edit_task(EditTaskRequest {
+        path: "Tasks/Sand the hull.md",
+        line: None,
+        task_id: None,
+        changes: &TaskChanges {
+            detail: Some("x".into()),
+            ..TaskChanges::default()
+        },
+        reason: None,
+        dry_run: false,
+    });
+    assert!(refused.unwrap_err().to_string().contains("edit the note"));
 }

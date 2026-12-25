@@ -2866,14 +2866,15 @@ async function seeded(kind, url) {
     }
 
     // Keep the entire folder-notebook plan pinned independently of Welcome.
-    // Its seven starting types keep `created` and `updated`.
+    // Its seven starting types keep `created` and `updated`; books and people
+    // have a picture, and their views include a gallery and a calendar.
     const folderPlan = await page.evaluate(() => window.pkmSpike.core.seedPlan("2026-12-20"));
     const folderHash = createHash("sha256");
     for (const { path, source } of folderPlan.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
       folderHash.update(`${path}\0${Buffer.from(source).toString("base64")}\n`);
     }
     assert.equal(folderPlan.length, 29);
-    assert.equal(folderHash.digest("hex"), "99d37718b8f302ba7d820fc9f8d250e14000345c3df9f6b4cd2887937f9d25b4");
+    assert.equal(folderHash.digest("hex"), "0570b302e87f26afbb95bfa91cb33b05bd0b7130fef30119c59ad8093abdbc36");
     report.rendering.push({ seeded: kind, files: plan.length });
     await context.close();
   } finally {

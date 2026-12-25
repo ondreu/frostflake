@@ -112,6 +112,8 @@ rest2() {
   node scripts/web_hearth.mjs "$@" --store indexeddb
   node scripts/web_hearth_embers_1219.mjs "$@"
   node scripts/web_hearth_cards_1222.mjs
+  node scripts/web_hearth_arrange_probe.mjs
+  node scripts/web_hearth_more_cards_probe.mjs
   node scripts/web_hearth_follow_probe.mjs
   node scripts/web_settings_about.mjs "$@"
   node scripts/web_settings_probe.mjs "$@"
@@ -129,6 +131,7 @@ rest2() {
   node scripts/web_new_base.mjs "$@"
   node scripts/web_type_view_probe.mjs "$@"
   node scripts/web_object_shell_probe.mjs
+  node scripts/web_objects_explorer_probe.mjs
   node scripts/web_objects_probe.mjs
   node scripts/web_cells_probe.mjs
   node scripts/web_object_open_probe.mjs

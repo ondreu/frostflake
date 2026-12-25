@@ -9,6 +9,9 @@ import { inboxActions, type InboxActions, type InboxSaid } from "./inbox-actions
 import { captureRest, captureTags, convertCapture, finishCapture, inboxDone } from "./inbox-finish.ts";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
+import { PopMenu } from "./pop-menu";
+import { inboxMenu } from "./inbox-menu.ts";
+import { appMenu } from "./menu-targets";
 import { useNotebook } from "./notebook-kind";
 import { doneWords } from "./rules-model.ts";
 import { openTaskDialog, TASKS_CHANGED_EVENT } from "./task-dialog.tsx";
@@ -136,6 +139,24 @@ function ConvertButton({ note, objects, busy, inbox, primary = false }: {
             : two(t("inbox.convertNote", "Note…"), t("inbox.convertNoteHint", "Give it a name, a folder and properties."))} />
       </div>
     </Popover>}
+  </>;
+}
+
+/** "More": all that can be done with one capture. */
+function MoreButton({ note, inbox, canWrite, busy, onOpen, onDetails }: {
+  note: InboxNote; inbox: ReturnType<typeof useInbox>; canWrite: boolean; busy: boolean; onOpen: () => void; onDetails: () => void;
+}) {
+  const { settings } = useSettings();
+  const [at, setAt] = useState<Box | null>(null);
+  const label = t("inbox.moreFor", "More for {title}", { title: note.title });
+  const beside = appMenu.current?.openBeside;
+  return <>
+    <button type="button" className="icobtn" aria-label={label} title={t("inbox.more", "More")} disabled={busy} data-inbox-more
+      aria-haspopup="menu" aria-expanded={at !== null} onClick={(event) => setAt(boxOf(event.currentTarget))}><Icon name="dots" /></button>
+    {at && <PopMenu at={at} label={label} onClose={() => setAt(null)} items={inboxMenu(
+      { canWrite, drawing: isDrawing(note.path), objects: inbox.objects, done: inbox.done, archive: settings.inboxFolder.trim() || "Inbox/Processed" },
+      { open: onOpen, beside: beside && (() => beside(note.path)), details: onDetails, task: () => inbox.toTask(note), make: () => inbox.actions.ask({ kind: "make", note }),
+        append: () => inbox.actions.ask({ kind: "append", note }), finish: (how) => inbox.finish(note, how) })} />}
   </>;
 }
 
@@ -271,8 +292,7 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
               <ConvertButton note={note} objects={objects} busy={busy} inbox={{ actions, rules, done, objects, finish, toTask }} />
               <button type="button" className="secondary" disabled={busy} data-inbox-append aria-label={t("inbox.appendOne", "Append {title} to a note", { title: note.title })}
                 onClick={() => actions.ask({ kind: "append", note })}>{t("inbox.append", "Append to…")}</button></>}
-            <button type="button" className="icobtn" aria-label={t("inbox.moreFor", "More for {title}", { title: note.title })} title={t("inbox.more", "More")}
-              aria-expanded={note.path === chosen} onClick={() => select(note)}><Icon name="dots" /></button>
+            <MoreButton note={note} inbox={{ actions, rules, done, objects, finish, toTask }} canWrite={canWrite} busy={busy} onOpen={() => onOpen(note.path)} onDetails={() => select(note)} />
           </>} />
       )} />
       {objects && <Suspense fallback={null}><ProcessedItems host={host} refresh={`${refresh} ${version}`} onOpen={onOpen} /></Suspense>}

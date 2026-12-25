@@ -14,7 +14,7 @@ const { HEARTH_TEMPLATES, getHearthTemplate, isTrustedHearthTemplate, normalizeH
 const read = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
 
 test("the built-in cards are few, named once and each trusted only as shipped", () => {
-  assert.ok(HEARTH_TEMPLATES.length <= 9);
+  assert.ok(HEARTH_TEMPLATES.length <= 13);
   for (const { id, source } of [...HEARTH_TEMPLATES, getHearthTemplate("habit-csv")!]) {
     assert.ok(isTrustedHearthTemplate(id, source), id);
     assert.equal(isTrustedHearthTemplate(id, source.replace("let turn = 0;", "let turn = 1;")), false, `${id}: one changed byte ends the trust`);
@@ -43,7 +43,16 @@ test("built-in access needs trusted code and the run permission, and never cover
   assert.equal(builtInMay("tasks", true, true, "network:example.com"), false);
   assert.equal(builtInMay("constructor", true, true, "vault:query:tasks"), false);
   assert.equal(builtInMay(undefined, true, true, "vault:query:tasks"), false);
-  assert.match(read("artifact-view.tsx"), /capability !== "run" && builtInMay\(templateId, templateTrusted, permitted\("run"\), capability\)/);
+  assert.match(read("artifact-view.tsx"), /capability !== "run" && builtInMay\(templateId, templateTrusted, permitted\("run"\), capability, bridgeInputs\.current\.selectedNotePath\)/);
+});
+
+test("a List may add to the one note chosen for it, and to no other", () => {
+  assert.equal(builtInMay("list", true, true, "vault:action:append-note:Lists/Shopping.md", "Lists/Shopping.md"), true);
+  assert.equal(builtInMay("list", true, true, "vault:action:append-note:Diary.md", "Lists/Shopping.md"), false);
+  assert.equal(builtInMay("list", true, true, "vault:action:append-note:Lists/Shopping.md"), false);
+  assert.equal(builtInMay("list", false, true, "vault:action:append-note:Lists/Shopping.md", "Lists/Shopping.md"), false);
+  assert.equal(builtInMay("tasks", true, true, "vault:action:append-note:Lists/Shopping.md", "Lists/Shopping.md"), false);
+  assert.match(read("hearth.tsx"), /card\.template === "list" \? undefined : props\.selectedNotePath/, "without a chosen note it never takes the open one");
 });
 
 test("a card that was refused does not ask again by itself", () => {
@@ -177,6 +186,62 @@ test("daily notes, previews and older notes come from host tokens only", async (
   for (const skip of [0, 1, 2, 3]) { const pick = await ask(bridge, "resurface-note", { skip }); assert.ok(pick.ok); const { title, reason, total } = pick.data as any; seen.push([title, reason, total]); }
   assert.deepEqual(seen, [["2025-12-22", "year", 3], ["2026-12-15", "week", 3], ["Garden", null, 3], ["2025-12-22", "year", 3]],
     "recent notes, templates and hidden files stay out");
+});
+
+test("days are read through every page of daily notes, also a year back", async () => {
+  // A host gives 100 at a time; somebody who writes daily has a year on four pages.
+  const all = Array.from({ length: 500 }, (_, at) => { const date = new Date(Date.UTC(2026, 11, 22 - at)).toISOString().slice(0, 10); return { date, path: `Daily/${date}.md` }; });
+  const host: Partial<NoteHost> = {
+    listPaths: async () => all.map(({ path }) => path), readNote: async (path) => ({ path, source: "", revision: "r" }),
+    listDailyNotes: async (cursor, limit = 100) => {
+      const start = Number(cursor ?? 0), end = start + Math.min(100, limit);
+      return { notes: all.slice(start, end), ...(end < all.length ? { next: String(end) } : {}) } as never;
+    },
+  };
+  const bridge = createArtifactBridge({ ...base, host: host as NoteHost, today: () => "2026-12-22", recentNotes: async () => [] });
+  const spring = await ask(bridge, "daily-notes", { from: "2026-04-01", to: "2026-04-30" });
+  assert.equal(spring.ok && (spring.data as unknown[]).length, 30);
+  const pick = await ask(bridge, "resurface-note", { skip: 0 });
+  assert.equal(pick.ok && (pick.data as { reason: string }).reason, "year");
+});
+
+test("due days count every task, more than a card may list", async () => {
+  const host: Partial<NoteHost> = { queryTasks: async (query) => {
+    assert.equal(query, "not done\ndue on or after 2026-12-01\ndue on or before 2026-12-31");
+    return { tasks: Array.from({ length: 80 }, (_, at) => ({ path: "A.md", due: at < 70 ? "2026-12-03" : "2026-12-30" })) } as never;
+  } };
+  const bridge = createArtifactBridge({ ...base, host: host as NoteHost });
+  const found = await ask(bridge, "due-days", { from: "2026-12-01", to: "2026-12-31" });
+  assert.deepEqual(found.ok && found.data, [{ day: "2026-12-03", count: 70 }, { day: "2026-12-30", count: 10 }]);
+  assert.equal((await ask(bridge, "due-days", { from: "x", to: "2026-12-31" })).ok, false);
+});
+
+test("the chosen note's checkboxes: a plain one only gets its mark, a task its date, and only with a press", async () => {
+  const source = "- [ ] Milk\n- [x] Bread\n- [ ] Call Ada #task\n";
+  const box = (line: string, status: string, text: string) => { const start_byte = source.indexOf(line); return { path: "Shopping.md", start_byte, end_byte: start_byte + line.length, status, text, tags: [] }; };
+  const edits: unknown[] = [];
+  let selected: string | undefined = "Shopping.md";
+  const host: Partial<NoteHost> = {
+    listPaths: async () => ["Shopping.md"], readNote: async (path) => ({ path, source, revision: "r1" }), taskFilter: async () => "#task",
+    capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
+    noteTasks: async (_source, _path, filter) => (filter ? [box("- [ ] Call Ada #task", "open", "Call Ada")]
+      : [box("- [ ] Milk", "open", "Milk"), box("- [x] Bread", "done", "Bread"), box("- [ ] Call Ada #task", "open", "Call Ada #task")]) as never,
+    planTaskEdit: async (_source, task, edit) => { edits.push(edit); return { startByte: task.start_byte, endByte: task.end_byte, replacement: "x" }; },
+    planTaskCompletion: async (_source, task, done) => { edits.push({ completion: done }); return { startByte: task.start_byte, endByte: task.end_byte, replacement: "y" }; },
+    editNote: async ({ path }) => ({ path, source, revision: "r2" }),
+  };
+  const bridge = createArtifactBridge({ ...base, host: host as NoteHost, get selectedNotePath() { return selected; } });
+  const found = await ask(bridge, "checkboxes");
+  assert.ok(found.ok);
+  const { items, open, done, title } = found.data as { items: { token: string; text: string; done: boolean }[]; open: number; done: number; title: string };
+  assert.deepEqual([title, open, done, items.map(({ text }) => text)], ["Shopping", 2, 1, ["Milk", "Call Ada", "Bread"]]);
+  assert.equal(JSON.stringify(found.data).includes("Shopping.md"), false, "no path leaves the host");
+  assert.equal((await ask(bridge, "toggle-task", { token: items[0].token }, "action")).ok, false);
+  assert.deepEqual(edits, []);
+  for (const { token } of items) assert.ok((await ask(bridge, "toggle-task", { token }, "action", true)).ok);
+  assert.deepEqual(edits, [{ kind: "check", done: true }, { completion: true }, { kind: "check", done: false }]);
+  selected = undefined;
+  assert.deepEqual(await ask(bridge, "checkboxes"), { id: undefined, ok: true, data: null });
 });
 
 test("a failed restore keeps its dialog and never claims success", () => {

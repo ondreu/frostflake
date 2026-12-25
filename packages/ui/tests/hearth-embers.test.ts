@@ -58,6 +58,22 @@ test("E1: embers rise the full card in 8-14 s using compositor properties only",
     "motes must be promoted to the compositor");
 });
 
+test("E3: the bigger fire is for desktops, and it stops when nobody is there", () => {
+  const hearth = source("hearth.tsx"), css = source("hearth.css"), rest = source("hearth-rest.ts");
+  assert.match(hearth, /\{!phone && MORE_EMBERS\.map\(/, "the phone keeps its ten motes");
+  assert.match(hearth, /useHearthRest\(!phone && settings\.hearthAmbient\)/);
+  for (const rule of css.matchAll(/([^{}]*\.hearth-light::before[^{}]*)\{/g)) {
+    assert.match(rule[1], /:not\(\[data-phone="true"\]\)|, \[data-phone="true"\]\)/, "the breathing light is never on the phone");
+  }
+  assert.match(css, /\.hearth\[data-resting\][^{]*\.hearth-light :is\(i, \.hearth-embers\) \{ animation-play-state: paused; \}/);
+  assert.match(css, /\.hearth\[data-resting\][^{]*\.hearth-light::before \{ animation-play-state: paused; \}/);
+  assert.match(css, /:root\[data-motion="reduce"\] \.hearth[^{]*\.hearth-light::before \{ animation: none; \}/);
+  for (const reason of ["visibilitychange", '"blur"', "REST_AFTER"]) assert.ok(rest.includes(reason), `${reason} lets it rest`);
+  assert.doesNotMatch(rest, /useState|requestAnimationFrame/, "resting costs no render and no frame");
+  const frames = /@keyframes hearth-breath\s*\{([\s\S]*?)\n\}/.exec(css);
+  assert.ok(frames && [...frames[1].matchAll(/([\w-]+):/g)].every(([, name]) => name === "transform" || name === "opacity"), "only the compositor works");
+});
+
 test("E2: reduced motion keeps a static, visible warm glow", () => {
   const css = source("hearth.css");
   const media = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(css);

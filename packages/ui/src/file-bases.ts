@@ -15,9 +15,9 @@ const FILTERS: Record<FileKind, string> = {
 /** The name of the file it is saved as; the same in every language, so that the vault means the same everywhere. */
 export const fileBaseName = (kind: FileKind): string => kind[0].toUpperCase() + kind.slice(1);
 
-/** The views of a list, in the order of its tabs. Canvases and drawings are known by their picture; any other file has none, and no properties to fill a table either. */
+/** The views of a list, in the order of its tabs. Canvases, drawings, pictures and PDFs are known by how they look; any other file has no picture, and no properties to fill a table either. */
 export function fileViews(kind: FileKind): ("gallery" | "table" | "cards")[] {
-  return kind === "canvases" || kind === "drawings" ? ["gallery", "table", "cards"] : ["cards", "table"];
+  return kind === "canvases" || kind === "drawings" || kind === "files" ? ["gallery", "table", "cards"] : ["cards", "table"];
 }
 
 export function fileBaseSource(kind: FileKind): string {

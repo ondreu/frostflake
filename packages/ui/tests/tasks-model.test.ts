@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { taskDescription, withTaskDescription } from "../src/tasks-model.ts";
+import { plainDetail, taskDescription, withTaskDescription } from "../src/tasks-model.ts";
 import { test } from "node:test";
 import {
   NO_FILTERS, addDays, applyChip, applyFilters, attachTasks, boardColumns, compareTasks, continuation, dateLabel, daysFrom, findTask, foldCompletion,
@@ -280,4 +280,9 @@ test("the lines under a task are read without their indentation and written back
   assert.equal(withTaskDescription(`${line}\n`, line.length, "New"), `${line}\n    New\n`);
   assert.equal(withTaskDescription("- [ ] Last", 10, "New"), "- [ ] Last\n  New");
   assert.equal(withTaskDescription("10. [ ] Tab\n\tOld", 11, "New"), "10. [ ] Tab\n\tNew", "the indentation it had");
+});
+
+test("a list shows the text under a task as plain words, without the tasks in it", () => {
+  assert.equal(plainDetail("Use **grain 120**, see [[Notes/Plan|the plan]].\n\n- buy paper\n  - [ ] Ask Jan #task [priority:: high]\n1. sand"), "Use grain 120, see the plan. · buy paper · sand");
+  assert.equal(plainDetail("- [x] Only a task"), "");
 });

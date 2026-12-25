@@ -23,7 +23,7 @@ use pkm_core::{EditError, Note, Revision};
 use pkm_objects::{
     ObjectError, ObjectTemplate, ObjectType, PropertyKind, PropertyKindMismatch, TypeSet,
     derived_base, generated_template, plan_object, plan_type_base, plural_of,
-    property_kind_from_registry, sync_template,
+    property_kind_from_registry, replan_type_base, sync_template,
 };
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
@@ -1691,9 +1691,11 @@ pub(crate) fn sync_base_columns(vault: &Vault, before: &ObjectType, mut next_own
         let _ = vault.ensure_type_base(next);
         return;
     };
-    let generated_before = plan_type_base(before);
-    if current == generated_before.as_bytes() {
-        let _ = vault.replace_file_bytes(&next.base, plan_type_base(next).as_bytes(), "base");
+    if let Some(planned) = std::str::from_utf8(&current)
+        .ok()
+        .and_then(|current| replan_type_base(current, before, next))
+    {
+        let _ = vault.replace_file_bytes(&next.base, planned.as_bytes(), "base");
         return;
     }
     // Hand-edited: only the generated column lines owned by removed
@@ -1777,10 +1779,11 @@ pub(crate) fn sync_base_after_rename(vault: &Vault, before: &ObjectType, next: &
     }
     match current {
         Some(bytes) => {
-            let generated_before = plan_type_base(before);
-            if bytes == generated_before.as_bytes() {
-                let _ =
-                    vault.replace_file_bytes(&next.base, plan_type_base(next).as_bytes(), "base");
+            let planned = std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|current| replan_type_base(current, before, next));
+            if let Some(planned) = planned {
+                let _ = vault.replace_file_bytes(&next.base, planned.as_bytes(), "base");
             } else if let Some(patched) = renamed_filter(&bytes) {
                 let _ = vault.replace_file_bytes(&next.base, &patched, "base");
             }

@@ -171,6 +171,28 @@ export function explorerMenuItems(kind: ExplorerMenuKind, caps: ExplorerMenuCaps
   return [];
 }
 
+/** The menu of a row of the object list: one for types and for tables, drawings, canvases, artifacts, views and files. */
+export function objectRowItems(row: { label: string; create?: string; hasPath: boolean; at: number; count: number; hasSettings: boolean }): ExplorerMenuItem[] {
+  return [
+    { id: "open", label: t("common.open", "Open") },
+    ...(row.create ? [{ id: "create", label: row.create }] : []),
+    ...(row.at > 0 ? [{ id: "moveUp", label: t("objects.moveUp", "Move up"), shortcut: "Alt+↑" }] : []),
+    ...(row.at >= 0 && row.at < row.count - 1 ? [{ id: "moveDown", label: t("objects.moveDown", "Move down"), shortcut: "Alt+↓" }] : []),
+    ...(row.hasPath ? [{ id: "copyPath", label: t("common.copyPath", "Copy path") }] : []),
+    ...(row.hasSettings ? [{ id: "typeSettings", label: t("objects.typeSettings", "Settings of {type}", { type: row.label }) }] : []),
+  ];
+}
+
+/** The menu of several picked rows. */
+export function pickedMenuItems(count: number, caps: Pick<ExplorerMenuCaps, "canWrite" | "hasRename" | "hasTrash">): ExplorerMenuItem[] {
+  return [
+    ...(caps.canWrite && caps.hasRename ? [{ id: "groupMove", label: t("explorer.moveTo", "Move to…") }] : []),
+    { id: "groupCopy", label: t("explorer.copyPaths", "Copy {count} paths", { count }) },
+    { id: "groupClear", label: t("explorer.clearSelection", "Clear the selection") },
+    ...(caps.canWrite && caps.hasTrash ? [{ id: "groupDelete", label: t("explorer.trashPicked", "Delete {count} items (to Trash)", { count }), shortcut: "Delete" }] : []),
+  ];
+}
+
 /**
  * How long after a context menu opens a scroll is taken to be the browser
  * bringing the right-clicked row into view (focus on pointerdown), not the

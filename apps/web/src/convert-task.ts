@@ -14,7 +14,7 @@ export type ConversionPlan = {
 };
 export type Conversion = {
   id: string;
-  /** The note with the task, the revision it was read at, and the line's range there. */
+  /** The note with the task, the revision it was read at, and the range the task and its text take there. */
   path: string; revision: string; start: number; end: number;
   /** Plans against the note's bytes and the files as they are under the lock; throws when the name is taken. */
   plan(source: string, vault: LockedFiles): Promise<ConversionPlan>;
@@ -122,12 +122,18 @@ function exclusively<T>(store: NoteStore, run: () => Promise<T>): Promise<T> {
   return navigator.locks.request(key(store), run) as unknown as Promise<T>;
 }
 
+/** Whether `lines` (a task and its text) stand in the note, whole and together. */
+function hasLines(note: string, lines: string): boolean {
+  const plain = (text: string) => `\n${text.replace(/\r\n/g, "\n")}\n`;
+  return plain(note).includes(plain(lines));
+}
+
 /** Removes the new note, but only while the task's own line is still in its note. */
 async function takeBack(core: Bytes, store: NoteStore, { path, line, object, revision }: Unfinished) {
   const [note, copy] = [await store.readBytes(path), await store.readBytes(object)];
   if (!note || !copy || core.revision(copy) !== revision) return;
   const text = decoder.decode(note);
-  if (text.split(/\r?\n/).includes(line) && !text.includes(`[[${object.replace(/\.md$/, "")}`)) await store.removeIf(object, revision);
+  if (hasLines(text, line) && !text.includes(`[[${object.replace(/\.md$/, "")}`)) await store.removeIf(object, revision);
 }
 
 async function finishConversion(core: Bytes, store: NoteStore) {

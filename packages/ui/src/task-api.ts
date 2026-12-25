@@ -22,6 +22,7 @@ const WORDS: Record<string, string> = {
   invalid_date: "That is not a date.",
   invalid_repeat: "That repeat rule is not one the app can read. Try “every week”.",
   object_title: "This task is a note; rename the note instead.",
+  object_detail: "This task is a note; its description is the note's own text.",
   spans_lines: "A link, code or a comment starts on this line and ends on another. Change this task in Source view.",
   invalid_task_settings: "The task settings file cannot be read.",
 };
