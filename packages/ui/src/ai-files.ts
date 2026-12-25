@@ -3,7 +3,11 @@
 // vectors in both test suites pin it); a copy, so no new WASM export is needed.
 //
 // - `.frostflake/skills/<name>.md`: one saved instruction.
-// - `.frostflake/agents/<name>.json`: an agent's public card. Never a program
+// - `.frostflake/assistants/<id>.md`: an agent of the app's own chat: its name
+//   and instructions. Never an address, a model or a key: those stay on the
+//   device, so a file that arrived by sync cannot send notes elsewhere.
+// - `.frostflake/memory/<id>.md`: what that agent keeps between chats.
+// - `.frostflake/agents/<name>.json`: an outside agent's public card. Never a program
 //   or a folder: those stay on the computer that runs it.
 // - `.frostflake/chats/<chat>/<event>.json`: one file per event, only ever
 //   created, so two devices writing at once cannot conflict.
@@ -11,6 +15,8 @@
 export const SKILLS_FOLDER = ".frostflake/skills";
 export const CHATS_FOLDER = ".frostflake/chats";
 export const AGENTS_FOLDER = ".frostflake/agents";
+export const ASSISTANTS_FOLDER = ".frostflake/assistants";
+export const MEMORY_FOLDER = ".frostflake/memory";
 /** Longest text one event keeps, in bytes. */
 export const MAX_EVENT_TEXT = 256 * 1024;
 
@@ -28,13 +34,15 @@ export function isSkillName(name: string): boolean {
 const inside = (path: string, folder: string) => path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : null;
 const without = (name: string, end: string) => name.endsWith(end) ? name.slice(0, -end.length) : null;
 
-export const isAiFolder = (folder: string) => [SKILLS_FOLDER, CHATS_FOLDER, AGENTS_FOLDER].includes(folder);
+export const isAiFolder = (folder: string) => [SKILLS_FOLDER, CHATS_FOLDER, AGENTS_FOLDER, ASSISTANTS_FOLDER, MEMORY_FOLDER].includes(folder);
 
 export function isAiPath(path: string): boolean {
   const skill = inside(path, SKILLS_FOLDER);
   if (skill !== null) return isSkillName(without(skill, ".md") ?? "");
   const agent = inside(path, AGENTS_FOLDER);
   if (agent !== null) return isAgentName(without(agent, ".json") ?? "");
+  const own = inside(path, ASSISTANTS_FOLDER) ?? inside(path, MEMORY_FOLDER);
+  if (own !== null) return isAgentName(without(own, ".md") ?? "");
   return splitEventPath(path) !== null;
 }
 

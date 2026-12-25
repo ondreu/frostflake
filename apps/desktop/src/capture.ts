@@ -40,7 +40,7 @@ export function startPhoneNative() {
     });
   setPhoneNative({
     capture: async (text, photo) => { await ask("capture", { text, photo }); },
-    addWidget: async () => (await ask("widget", {})).asked,
+    addWidget: async (kind) => (await ask("widget", { kind })).asked,
     async takePhoto(notePath): Promise<TakenPhoto | null> {
       const { id } = await ask("photo", {});
       if (!id) return null;

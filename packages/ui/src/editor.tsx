@@ -71,7 +71,7 @@ function rememberWorking(host: NoteHost, vaultKey: string | undefined, note: Sna
 }
 import { AgentWorkspace, type AgentProps } from "./agent-dock";
 import { onOpenAi, openAi, openAiBeside } from "./ai-open";
-import { loadSkills } from "./ai-skills";
+import { loadSkills, withReady } from "./ai-skills";
 import { runSkill, useAiVault, useAiVisible } from "./ai-view";
 import { sendToHearth } from "./hearth-pending";
 import { DeepSearch } from "./deep-search";
@@ -95,6 +95,8 @@ import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks }
 import { TaskStoreContext, TaskToast } from "./task-parts";
 import { tagsOf } from "./note-tags.ts";
 import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
+import { taskNotice } from "./task-actions.ts";
+import { widgetTask, type WidgetNews, type WidgetOpening } from "./tasks-widget.ts";
 import { TrashView } from "./trash-view";
 import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
 import { showBodyStatus } from "./editor-status.ts";
@@ -152,6 +154,8 @@ export type EditorProps = {
   syncChanges?: number;
   /** Listen for captures saved outside the page (phone app); the problem says why one still waits. */
   onCaptures?: (changed: (problem: string | null) => void) => () => void;
+  /** Listen for the tasks widget on the phone's home screen: ticks made there, and what a tap on it opens. */
+  onTasksWidget?: (heard: (news: WidgetNews) => void) => () => void;
   /** Listen for system file drops (desktop); the callback receives imported paths and a refresh. */
   onFileDrop?: (onImported: (path: string) => void) => () => void;
 };
@@ -347,7 +351,7 @@ function LineWidthControl() {
 }
 
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
-  sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onCaptures, onFileDrop, syncChanges }: EditorProps) {
+  sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onCaptures, onTasksWidget, onFileDrop, syncChanges }: EditorProps) {
   useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null, host.mcpProgram);
   const mobile = useIsMobile();
   const panelId = useId();
@@ -684,7 +688,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
     { id: "ai", label: AI.label, icon: "chat", run: () => openAi({ page: "chat" }) },
     ...(aiVisible && host.aiFiles ? [{ id: "ai-skills", label: t("skills.open", "AI skills"), icon: "spark" as const, run: () => openAi({ page: "skills" }) },
-      { id: "ai-work", label: t("agents.work", "Agent work"), icon: "board" as const, run: () => openAi({ page: "work" }) }] : []),
+      { id: "ai-agents", label: t("assistants.open", "AI agents"), icon: "chat" as const, run: () => openAi({ page: "agents" }) }] : []),
     ...(aiVisible ? [{ id: "ai-connections", label: t("connections.open", "AI connections"), icon: "link" as const, run: () => openAi({ page: "connections" }) }] : []),
   );
   if (canWrite && host.createDrawing) switcherCommands.push(
@@ -1504,6 +1508,32 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   // Captures made outside the page (the phone's capture screen, a share) landed in the Inbox.
   useEffect(() => onCaptures?.((problem) => { refreshFiles(); if (problem) setStatus(problem); }), [onCaptures, refreshFiles]);
+  // The tasks widget on the phone's home screen ticked tasks, or was tapped.
+  const [tapped, setTapped] = useState<{ opening: WidgetOpening } | null>(null);
+  useEffect(() => onTasksWidget?.(({ ticked, open }) => {
+    if (ticked) refreshFiles();
+    if (open) setTapped({ opening: open });
+  }), [onTasksWidget, refreshFiles]);
+  const tasksReady = tasks.enabled && tasks.tasks !== null && !busy;
+  useEffect(() => {
+    // The window for a task needs the list, which is still loading when the tap started the app.
+    if (!tapped || !tasksReady) return;
+    setTapped(null);
+    void showTapped(tapped.opening);
+  }, [tapped, tasksReady]);
+  async function showTapped(opening: WidgetOpening) {
+    // What is being written in an open window must not make way for the tap.
+    if (document.querySelector("dialog[open], .phone-sheet")) { taskNotice({ text: t("tasks.widgetWaits", "Finish what is open here first, then tap the widget again."), problem: true }); return; }
+    if (opening.kind === "add") { openTaskDialog(); return; }
+    selectView(TASKS);
+    if (opening.kind !== "task") return;
+    try {
+      // Asked now: the list on the screen can be older than the tick just made.
+      const task = widgetTask(await host.listTasks!({ globalFilter: tasks.filter || null }), opening);
+      if (task) openTaskDialog({ task });
+      else setStatus(t("tasks.widgetGone", "This task has changed since the home screen showed it. Look for it here."));
+    } catch (problem) { setStatus(errorMessage(problem)); }
+  }
   // System file drops (desktop): imports already landed natively; refresh
   // the tree and say where each file went.
   useEffect(() => onFileDrop?.((path) => { refreshFiles(); setStatus(t("files.imported", "Imported {path}.", { path })); }), [onFileDrop, refreshFiles]);
@@ -1537,7 +1567,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   openAiPage.current = (target) => {
     if (!target.skill) { if (!mobile) selectView(AI); return; }
     void loadSkills(host).then((skills) => {
-      const skill = skills.find((item) => item.name === target.skill);
+      const skill = withReady(skills).find((item) => item.name === target.skill);
       if (!skill) return;
       openAiBeside();
       return runSkill(host, skill, { notePath: note?.path, selection: target.selection, changed: agentProps.onChanged });

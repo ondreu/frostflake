@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentSheetBody, AgentWorkspace, aiLabel, useAiAnswers, type AgentProps } from "./agent-dock";
 import { onOpenAi, onOpenAiBeside } from "./ai-open";
-import { useAiVisible } from "./ai-view";
+import { useAiVisible, useAttention } from "./ai-view";
 import { onHearthCard } from "./hearth-pending";
 import { AppContextMenu } from "./context-menu";
 import { activeDock, splitDock } from "./dock";
@@ -39,6 +39,8 @@ export type MobileDockItem = {
   visible?: boolean;
   /** A count shown on the item, when above zero. */
   badge?: number;
+  /** What the number says to a screen reader; "{count} new" without it. */
+  badgeLabel?: string;
   /** The screen. `showNote` switches to the open note; given the path that is being opened, only if it is open already. */
   render: (screen: { showNote: (path?: string) => void }) => ReactNode;
   /** Runs when the item is chosen, for example to reload its data. */
@@ -135,6 +137,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   const { open: openSettings } = useSettings();
   const aiReady = useAiAnswers(agent?.host);
   const aiVisible = useAiVisible(agent?.host);
+  const aiAttention = useAttention(agent?.host);
   const listLabel = explorerLabel ?? t("workspace.explorer", "Explorer");
   const [nav, setNav] = useState<Nav>(HOME);
   const [sheet, setSheet] = useState<OpenSheet>(null);
@@ -280,7 +283,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
     { id: "home", label: t("workspace.home", "Home"), icon: "home", render: () => null },
     { id: "files", label: listLabel, icon: explorerLabel ? "objects" : "folder", render: () => null },
     ...dock,
-    ...(aiVisible || nav.tab === "agent" ? [{ id: "agent", label: aiLabel, icon: "chat" as const, render: () => <AgentScreen agent={agent} /> }] : []),
+    ...(aiVisible || nav.tab === "agent" ? [{ id: "agent", label: aiLabel, icon: "chat" as const, badge: aiAttention || undefined, badgeLabel: t("agents.needYou", "{count} need you", { count: String(aiAttention) }), render: () => <AgentScreen agent={agent} /> }] : []),
   ]);
   const items = [...docked, ...tiles];
   const tab = activeDock(items, nav.tab);
@@ -454,7 +457,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
             <button key={item.id} type="button" aria-current={item.id === dockTab ? "page" : undefined} onClick={() => chooseTab(item.id)}>
               <Icon name={item.icon} />
               <span>{item.label}</span>
-              {!!item.badge && <em className="badge" aria-label={t("phone.badge", "{count} new", { count: item.badge })}>{item.badge}</em>}
+              {!!item.badge && <em className="badge" aria-label={item.badgeLabel ?? t("phone.badge", "{count} new", { count: item.badge })}>{item.badge}</em>}
             </button>,
           ])}
         </nav>

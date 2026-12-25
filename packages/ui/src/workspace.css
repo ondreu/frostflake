@@ -995,8 +995,9 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 @media (pointer: coarse) {
   .block-menu-item { min-height: 44px; }
   .block-grip { width: 22px; height: 32px; }
-  /* Held, it lifts the block: the finger must neither scroll nor select, and gets the whole gutter. */
-  .block-grip { position: relative; touch-action: none; user-select: none; -webkit-touch-callout: none; }
+  /* Held, it lifts the block: the finger must not select, and gets the whole gutter. A swipe that
+     starts there scrolls the note; once the block is lifted, block-controls.tsx stops that. */
+  .block-grip { position: relative; touch-action: pan-y; user-select: none; -webkit-touch-callout: none; }
   .block-grip::after { content: ""; position: absolute; inset: 0 -2px 0 -8px; }
 }
 .block-source { display: grid; min-width: 0; gap: var(--space-3); padding: var(--space-3) 0; }
@@ -1052,10 +1053,12 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 /* The grip is as tall as a finger there: its middle stands at the middle of the first line. */
 .phone-shell .block-tools { top: 0; height: 1lh; align-items: center; }
 .phone-shell .unit[data-unit="task"] > .block-controls > .block-tools { top: 14px; }
-/* A finger's area around it: the whole gutter and the first few pixels of the line. While the note is
-   written in, it ends where the text starts, so that the first letter takes the caret and can be selected. */
+/* A finger's area around it, the icon stays as it is: the whole gutter (--note-gutter) and the
+   first 8px of the line. While the note is written in, it ends where the text starts, so that the first
+   letter takes the caret and can be selected. A checkbox keeps all but its edge. */
 .phone-shell .block-grip { font: inherit; min-height: 0; }
-.phone-shell .block-grip::after { inset: -6px -10px -6px -8px; }
+.phone-shell .block-grip::after { inset: -6px -10px -6px -10px; }
+.phone-shell .block-grip[data-box]::after { right: -4px; }
 .phone-shell .ProseMirror:focus .block-grip::after { right: -2px; }
 /* Items of a list have no gap: each area starts with its own line, and the next item's lies over its end. */
 .phone-shell .unit[data-unit="list_item"] > .block-controls > .block-tools > .block-grip { height: 1lh; }
@@ -1671,8 +1674,19 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .panel-customise .panel-customise-down { transform: rotate(90deg); }
 
 /* AI chat: messages, activity, change cards, history list, Settings → AI. */
-.ai-messages { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) max(var(--space-4), calc((100% - 680px) / 2)); }
-.ai-messages.compact { padding: var(--space-2) var(--space-3); gap: var(--space-2); font-size: var(--type-meta); }
+.ai-messages { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable both-edges; padding: var(--space-4) 0; }
+.ai-messages-inner { width: min(100% - 32px, 680px); margin-inline: auto; display: flex; flex-direction: column; gap: var(--space-3); }
+/* Always one line high, so the messages do not move when it fills or empties. */
+.ai-doing { flex: none; display: flex; align-items: center; gap: var(--space-2); width: min(100% - 32px, 680px); height: 20px; margin: var(--space-2) auto 0; color: var(--color-text-secondary); font-size: var(--type-meta); line-height: 20px; }
+.ai-doing span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-doing i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent-ink); animation: ai-doing 1.4s ease-in-out infinite; }
+.ai-doing.asking { color: var(--color-text); font-weight: 600; }
+.ai-doing.asking i { background: var(--color-warning, #b7791f); animation: none; }
+@keyframes ai-doing { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .ai-doing i { animation: none; } }
+.ai-messages.compact { padding: var(--space-2) 0; font-size: var(--type-meta); }
+.ai-messages.compact > .ai-messages-inner { gap: var(--space-2); }
+.ai-messages.compact + .ai-doing { width: auto; margin: var(--space-1) var(--space-3) 0; }
 .ai-msg { max-width: 100%; overflow-wrap: anywhere; }
 .ai-msg p { margin: 0; line-height: 1.6; white-space: pre-wrap; }
 .ai-msg.user { align-self: flex-end; max-width: 85%; display: grid; gap: var(--space-1); justify-items: end; }
@@ -1680,9 +1694,6 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .ai-msg.assistant .canvas-md { font-size: var(--type-ui); line-height: 1.6; }
 .ai-msg.assistant .canvas-md > :first-child { margin-block-start: 0; }
 .ai-msg.assistant .canvas-md > :last-child { margin-block-end: 0; }
-.ai-streaming::after { content: "▍"; margin-inline-start: 1px; color: var(--color-text-muted); animation: ai-streaming 1s steps(2) infinite; }
-@keyframes ai-streaming { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .ai-streaming::after { animation: none; } }
 .ai-attached, .ai-attach-chip { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; padding: 0 var(--space-2); min-height: 24px; border-radius: var(--radius-pill); border: 1px solid var(--color-border); color: var(--color-text-secondary); font-size: var(--type-meta); background: var(--color-surface); }
 .ai-attach-chip .icobtn { width: 20px; height: 20px; min-height: 20px; padding: 0; }
 /* The icon sits beside its text, which wraps under itself; a link never drops to a line of its own. */

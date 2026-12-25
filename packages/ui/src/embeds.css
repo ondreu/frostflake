@@ -165,10 +165,10 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
 .embed-body[data-folded] { max-height: 340px; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
 
 /* A diagram's own buttons stand where every other bar does. */
-.preview figure.mermaid { position: relative; }
-.preview figure.mermaid > .diagram-options { position: absolute; z-index: 6; inset: 8px 8px auto auto; opacity: 0; transition: opacity var(--motion-fast) var(--ease-ui); }
-.preview figure.mermaid > .diagram-options > summary { border-radius: var(--radius-pill); background: var(--color-surface); box-shadow: var(--elevation-popover); }
-.preview figure.mermaid:is(:hover, :focus-within) > .diagram-options, .diagram-options[open] { opacity: 1; }
+:is(.preview, .ai-msg) figure.mermaid { position: relative; }
+:is(.preview, .ai-msg) figure.mermaid > .diagram-options { position: absolute; z-index: 6; inset: 8px 8px auto auto; opacity: 0; transition: opacity var(--motion-fast) var(--ease-ui); }
+:is(.preview, .ai-msg) figure.mermaid > .diagram-options > summary { border-radius: var(--radius-pill); background: var(--color-surface); box-shadow: var(--elevation-popover); }
+:is(.preview, .ai-msg) figure.mermaid:is(:hover, :focus-within) > .diagram-options, .diagram-options[open] { opacity: 1; }
 
 /* Touch: no pointer to bring the bar, so its dots stay, quietly. */
 @media (hover: none) {
@@ -180,7 +180,7 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
   .note-table { display: flex; flex-direction: column; }
   .csv-table > .embed-head { padding-inline-end: 0; }
   .file-row > .icobtn, .pdf-steps .icobtn, .embed-bar.inline .icobtn { width: 40px; height: 40px; min-width: 40px; }
-  .preview figure.mermaid > .diagram-options { opacity: .8; }
+  :is(.preview, .ai-msg) figure.mermaid > .diagram-options { opacity: .8; }
   .embed-more-rows { min-height: 40px; align-self: start; }
   .table-dock { position: fixed; z-index: 70; inset: auto 0 max(var(--keyboard-inset, 0px), 0px); display: flex; justify-content: space-around; padding: var(--space-2) var(--space-2) max(var(--space-2), var(--safe-bottom));
     border-top: 1px solid var(--color-border); background: var(--color-surface); }
