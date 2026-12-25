@@ -2,7 +2,7 @@ import { calloutIcon, calloutLabel } from "./callout-form";
 import { calloutSource } from "./callouts";
 import { closesFence } from "./edit-map";
 import { Icon } from "./icons";
-import { createContext, Fragment, memo, useContext, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, Fragment, memo, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { NoteHost, Snapshot, Unit } from "./host";
 import { BaseEmbed, BlockBody, InlineView, PdfEmbed, type PartsContext } from "./preview-parts";
 import { sanitizeHtmlBlock } from "./sanitized-html";
@@ -19,6 +19,7 @@ import { isDrawingPath } from "./drawing-model";
 import { MediaEmbed } from "./sound-embed";
 import { HearthCardContent } from "./hearth-card";
 import type { HearthCard } from "./hearth-types";
+import { MermaidDiagram } from "./mermaid-view";
 import { kindFromName } from "./tree";
 import { t } from "./i18n";
 import { cardHost } from "./canvas-card-host";
@@ -84,6 +85,49 @@ function useBlocks(host: NoteHost, text: string, path = "", revision = ""): Unit
   return state && state.text === text ? state.units : null;
 }
 
+/**
+ * The blocks of a text that is still being written. The last ones stay on the
+ * screen, with the text they were read from, until the next are ready: raw
+ * Markdown never flashes in between, and a fast answer cannot keep the
+ * parser from ever finishing.
+ */
+function useLiveBlocks(host: NoteHost, text: string, writing: boolean): { text: string; units: Unit[] } | null {
+  const filter = useTaskStore()?.filter ?? null;
+  const key = `${filter ?? ""}\n\n\n${text}`;
+  const [shown, setShown] = useState<{ text: string; units: Unit[] } | null>(() => {
+    const units = cached(host, key);
+    return units ? { text, units } : null;
+  });
+  const wanted = useRef(text);
+  const busy = useRef(false);
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  useEffect(() => {
+    wanted.current = text;
+    if (busy.current) return;
+    busy.current = true;
+    void (async () => {
+      let done: string | null = null;
+      while (live.current && done !== wanted.current) {
+        const now = done = wanted.current;
+        // A text the parser refuses is shown as it is.
+        const units = await host.blocks(now).then((found) => attachTasks(host, found, now, "", "", filter)).catch(() => null);
+        if (live.current) setShown(units && { text: now, units });
+      }
+      busy.current = false;
+    })();
+  }, [host, text, filter]);
+  // Only whole texts are kept for the next time.
+  useEffect(() => { if (!writing && shown?.text === text) remember(host, key, shown.units); }, [host, key, text, shown, writing]);
+  return shown;
+}
+
+/** Whether a fence has its closing line, so what is in it is whole. */
+function closed(content: string): boolean {
+  const lines = content.trimEnd().split("\n");
+  return lines.length > 1 && closesFence(lines[0], lines[lines.length - 1]);
+}
+
 /** A fence's code without its opening and closing lines. */
 function fenceCode(content: string): string {
   const lines = content.split("\n");
@@ -119,6 +163,12 @@ function fenceView(unit: Unit, content: string, ctx: CardContext, own: OwnText |
   }
 }
 
+/** Several answers can hold a diagram at the same place, and their pictures must not share IDs. */
+function AnswerDiagram({ code }: { code: string }) {
+  const id = useId().replace(/[^\w-]/g, "");
+  return <MermaidDiagram code={code} id={`answer-${id}`} />;
+}
+
 /** A callout stands open in a card. Its text has no `>` marks, so nothing in it can be ticked: the places in the note would be wrong. */
 function CardCallout({ raw, ctx }: { raw: string; ctx: CardContext }) {
   const { name, title, body } = calloutSource(raw)!;
@@ -134,7 +184,7 @@ function Blocks({ units, source, ctx, own, plain = false }: {
   units: Unit[]; source: string; ctx: CardContext;
   /** Set when the text is the card's own, not a note's. */
   own?: OwnText;
-  /** Only words: nothing live, fences as code. */
+  /** Only words and diagrams: nothing live, other fences as code. */
   plain?: boolean;
 }) {
   const store = useTaskStore();
@@ -186,7 +236,10 @@ function Blocks({ units, source, ctx, own, plain = false }: {
         break;
       case "fence": {
         const content = sliceBytes(source, unit.content_start, unit.content_end);
-        const shown = plain ? null : fenceView(unit, content, ctx, own);
+        // Words alone show a diagram too, once its text is whole.
+        const shown = !plain ? fenceView(unit, content, ctx, own)
+          : fenceKind(content.split("\n")[0].replace(/^\s*(`{3,}|~{3,})/, "").trim()) === "mermaid" && closed(content)
+            ? <AnswerDiagram code={fenceCode(content)} /> : null;
         out.push(shown ? <Fragment key={index}>{shown}</Fragment> : <pre key={index}><code>{fenceCode(content)}</code></pre>);
         break;
       }
@@ -225,10 +278,10 @@ function Blocks({ units, source, ctx, own, plain = false }: {
 }
 
 /** Markdown text rendered as in the note view's reading mode, for words shown outside a card. */
-export function CardMarkdown({ text, ctx }: { text: string; ctx: PartsContext }) {
-  const units = useBlocks(ctx.host, text);
-  if (units === null) return <div className="canvas-md pending">{text}</div>;
-  return <div className="canvas-md"><Blocks units={units} source={text} ctx={ctx} plain /></div>;
+export function CardMarkdown({ text, ctx, writing = false }: { text: string; ctx: PartsContext; /** More of it is still coming. */ writing?: boolean }) {
+  const shown = useLiveBlocks(ctx.host, text, writing);
+  if (shown === null) return <div className="canvas-md pending">{text}</div>;
+  return <div className="canvas-md"><Blocks units={shown.units} source={shown.text} ctx={ctx} plain /></div>;
 }
 
 /** A text card: its Markdown as in the note view's reading mode. */

@@ -3,7 +3,7 @@
 // artifact, in a note or on Hearth, where its permissions are asked for as usual.
 import { useMemo, useState } from "react";
 import { ArtifactRunner } from "./artifact-runner";
-import { KeepButtons, type CardTo } from "./ai-chart";
+import { KeepMenu, type CardTo } from "./ai-chart";
 import { previewData } from "./ai-card";
 import { t } from "./i18n";
 
@@ -39,8 +39,7 @@ export default function AiArtifact({ title, source, problem, to }: { title: stri
     <ArtifactRunner source={source} title={title} autoRun onRequest={answer} />
     {problem && <small className="ai-artifact-problem">{t("ai.artifact.problem", "The test run still found: {problem}", { problem })}</small>}
     {code && <pre className="ai-artifact-code"><code>{source.slice(0, 40_000)}</code></pre>}
-    <KeepButtons title={title} source={source} to={to}>
-      <button type="button" className="secondary" aria-expanded={code} onClick={() => setCode(!code)}>{code ? t("ai.artifact.hideCode", "Hide the code") : t("ai.artifact.code", "Show the code")}</button>
-    </KeepButtons>
+    <KeepMenu title={title} source={source} to={to}
+      more={{ id: "code", icon: "code", label: code ? t("ai.artifact.hideCode", "Hide the code") : t("ai.artifact.code", "Show the code"), onSelect: () => setCode(!code) }} />
   </article>;
 }
