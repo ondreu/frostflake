@@ -12,7 +12,7 @@ import { columnName } from "./grid.ts";
 import { applyPatches } from "./history.ts";
 import type { BaseFilter, BaseResult, BaseViewEdit, Comment, CsvBlockEdit, MermaidOperation, NoteHost, Snapshot, TableEdit } from "./host.ts";
 import { applyPatch, sliceBytes, type Unit } from "./units.ts";
-import { fileValues } from "./sheet-book.ts";
+import { csvBeside, fileValues } from "./sheet-book.ts";
 
 const LIMIT = 40_000;
 const cut = (value: string) => value.length > LIMIT ? `${value.slice(0, LIMIT)}\n[…cut: it is longer]` : value;
@@ -182,7 +182,7 @@ async function editTable(host: NoteHost, args: Record<string, unknown>): Promise
     const csv: CsvBlockEdit | null = edit.op === "sort" ? { op: "sort", column: edit.column, descending: edit.direction === "descending", keep_last: edit.keep_last }
       : edit.op === "insert_column" ? { op: "insert_column", column: edit.column, header: edit.header ?? "", values: edit.values ?? [] } : null;
     if (csv) {
-      const patch = await core(host.planCsvBlockEdit(source, table.blockIndex, csv));
+      const patch = await core(host.planCsvBlockEdit(source, table.blockIndex, csv, table.blockIndex === undefined ? await csvBeside(host, path) : undefined));
       if (patch) source = applyPatch(source, 0, patch);
       continue;
     }

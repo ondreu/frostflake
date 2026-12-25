@@ -226,6 +226,16 @@ pub struct Look {
     elapsed: bool,
 }
 
+/// Whether a number format shows a day or a time.
+pub fn is_time(code: &str) -> bool {
+    text_format::read(code)
+        .and_then(|all| all.into_iter().next())
+        .is_some_and(|parts| {
+            let mut parts = parts.iter();
+            parts.any(|part| matches!(part, Part::Date(..) | Part::Elapsed(..)))
+        })
+}
+
 /// The look that a number format gives.
 pub fn look(code: &str) -> Look {
     let mut look = Look::default();

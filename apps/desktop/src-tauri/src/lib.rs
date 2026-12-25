@@ -4256,6 +4256,8 @@ struct CsvBlockEditRequest {
     /// None: the source is a CSV file, not a note.
     index: Option<usize>,
     edit: pkm_core::csv_block::CsvBlockEdit,
+    /// The files in the folder of a CSV file.
+    beside: Option<pkm_core::csv_block::Beside>,
 }
 
 /// One cell or row edit inside a fence, as a note-level byte patch.
@@ -4266,6 +4268,7 @@ fn plan_csv_block_edit(source: String, request: String) -> String {
             &source,
             request.index,
             &serde_json::to_string(&request.edit).unwrap_or_default(),
+            request.beside.as_ref(),
         ),
         Err(_) => "{\"error\":\"invalid_request\"}".to_owned(),
     }
@@ -4297,9 +4300,16 @@ fn csv_block_to_table(source: String, index: usize) -> String {
 
 /// CSV text as a Markdown table of shown values (formulas dropped).
 #[tauri::command]
-fn csv_to_markdown_table(csv: String, delimiter: Option<char>) -> String {
-    serde_json::json!({ "markdown": pkm_core::table::csv_to_markdown_table(&csv, delimiter) })
-        .to_string()
+fn csv_to_markdown_table(
+    csv: String,
+    delimiter: Option<char>,
+    sheets: Option<Vec<pkm_core::sheet::WorkbookSheet>>,
+) -> String {
+    let sheets = sheets.unwrap_or_default();
+    match pkm_core::table::csv_to_markdown_table(&csv, delimiter, sheets) {
+        Ok(markdown) => serde_json::json!({ "markdown": markdown }).to_string(),
+        Err(error) => serde_json::json!({ "error": error.to_string() }).to_string(),
+    }
 }
 
 /// Plans one Markdown table cell edit in the table unit at `start..end`

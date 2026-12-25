@@ -68,7 +68,7 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
     </div>}
     <MarkdownGrid csv rows={rows} values={values} markdown="" canWrite={canWrite} render={render} onEditing={onEditing}
       edit={(at, value) => write([{ at, value }])} editCells={write}
-      plan={canWrite ? (edit) => writer.structure(edit, rows, rows.map((row, r) => row.map((raw, c) => values[r][c] ?? raw))) : undefined}
+      plan={canWrite ? (edit) => writer.structure(edit, rows) : undefined}
       undo={writer.canUndo() ? () => void writer.undo() : undefined} redo={writer.canRedo() ? () => void writer.redo() : undefined}
       notePaths={suggestions.paths} tags={suggestions.tags}
       onExportCsv={() => void files.exportCsv(`${name}.csv`, rows, values)}

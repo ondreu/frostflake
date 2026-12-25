@@ -2849,6 +2849,12 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
 - **Used in the browser** on desktop and phone, light and dark (`web_sheet_files_probe.mjs`). Found
   and fixed that way: the bar under the grid said "Sum: 0" for amounts of money, and columns of
   money were not aligned as numbers.
+- **After the data-safety review (NO-GO, December 25).** Each point has a test that fails without
+  its fix: a text `=foo` and a rounded time are named on import; sorting and converting read the
+  other tables or are refused; a workbook is counted before ExcelJS opens it (`xlsx-guard.test.ts`,
+  also with ranges hidden behind quotes, comments and character references); a CSV file whose cells
+  another file reads keeps its rows (core, MCP, app, and Undo). The old and the new engine worked
+  out the same 160 formulas; those with another result are in the pull request.
 - **Sizes.** The one sheets module came to 431,866 Brotli bytes over its cap of 420,000. Split:
   `pkm_sheets.wasm` 322,327 (cap now 340,000) and `pkm_tables.wasm` about 309,000 (cap 325,000).
 - **Where.** A session container without `run_heavy.sh`'s machine; heavy jobs ran directly.

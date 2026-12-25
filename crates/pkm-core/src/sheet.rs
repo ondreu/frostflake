@@ -741,27 +741,55 @@ pub fn files_read(
     source: &str,
     mut read: impl FnMut(&str) -> Option<String>,
 ) -> Vec<WorkbookSheet> {
+    let rows = texts(source, None).unwrap_or_default();
+    let read = |name: &str| {
+        Some(WorkbookSheet {
+            name: name.to_owned(),
+            rows: texts(&read(name)?, None).ok()?,
+            formulas: true,
+        })
+    };
+    follow_sheets(&rows, FILES_READ, read).0
+}
+
+/// The sheets that the formulas of `rows` read, and those they read in turn;
+/// the name of the first that is missing is an error, for a change that keeps
+/// what the formulas show.
+pub fn sheets_needed(
+    rows: &[Vec<String>],
+    read: impl FnMut(&str) -> Option<WorkbookSheet>,
+) -> Result<Vec<WorkbookSheet>, String> {
+    let (found, missing) = follow_sheets(rows, usize::MAX, read);
+    missing.map_or(Ok(found), Err)
+}
+
+/// The sheets found, at most `most`, and the first that was not.
+fn follow_sheets(
+    rows: &[Vec<String>],
+    most: usize,
+    mut read: impl FnMut(&str) -> Option<WorkbookSheet>,
+) -> (Vec<WorkbookSheet>, Option<String>) {
     let mut found: Vec<WorkbookSheet> = Vec::new();
-    let mut wanted = texts(source, None).map_or_else(|_| Vec::new(), |rows| sheets_read(&rows));
+    let mut missing = None;
+    let mut wanted = sheets_read(rows);
     let mut asked = 0;
-    while asked < wanted.len() && found.len() < FILES_READ {
+    while asked < wanted.len() && found.len() < most {
         let name = wanted[asked].clone();
         asked += 1;
-        let Some(rows) = read(&name).and_then(|text| texts(&text, None).ok()) else {
+        let Some(sheet) = read(&name) else {
+            missing.get_or_insert(name);
             continue;
         };
-        for next in sheets_read(&rows) {
-            if !wanted.iter().any(|known| known.eq_ignore_ascii_case(&next)) {
-                wanted.push(next);
+        if sheet.formulas {
+            for next in sheets_read(&sheet.rows) {
+                if !wanted.iter().any(|known| known.eq_ignore_ascii_case(&next)) {
+                    wanted.push(next);
+                }
             }
         }
-        found.push(WorkbookSheet {
-            name,
-            rows,
-            formulas: true,
-        });
+        found.push(sheet);
     }
-    found
+    (found, missing)
 }
 
 /// `A`, `B`, … `Z`, `AA` for a column counted from 0.

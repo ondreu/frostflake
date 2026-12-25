@@ -60,7 +60,8 @@ note and treats Markdown table cells as plain values. The cell contains the
 formula text and the Grid displays its computed value. A standalone CSV
 file reads the CSV files beside it the same way (December 25).
 
-CSV export takes the current sheet, with values or formula texts as chosen. XLSX export takes every sheet and renders
+CSV export takes the current sheet, with values or formula texts as chosen, and says first which
+texts begin with `=`, `+`, `-` or `@`, which other programs may run. XLSX export takes every sheet and renders
 bold, italic, strikethrough and inline code as Excel rich text while preserving
 formulas in CSV sheets. XLSX import restores those styles as Markdown markers
 in CSV text. The workbook's Excel codec loads only when an XLSX action uses

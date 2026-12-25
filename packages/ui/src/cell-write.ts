@@ -5,13 +5,15 @@
 import { csvFences } from "./csv-fence.ts";
 import { displayedOrder } from "./grid-parity.ts";
 import { shiftFormula } from "./grid-formula.ts";
+import { csvBeside, shownForSort } from "./sheet-book.ts";
 import type { CsvBlockEdit, NoteHost, Snapshot, TableEdit } from "./host.ts";
 import { applyPatch, wholeNotePatches } from "./units.ts";
 
 export type Position = { row: number; column: number };
 /** One version of the text, and which of its CSV blocks is meant (none: the whole file). */
 export type CellPlace = { note: Snapshot; blockIndex?: number };
-type CellHost = Pick<NoteHost, "readNote" | "editNote" | "planCellEdit" | "planCsvBlockEdit" | "csvBlock" | "sheet">;
+type CellHost = Pick<NoteHost, "readNote" | "editNote" | "planCellEdit" | "planCsvBlockEdit" | "csvBlock" | "sheet"
+  | "blocks" | "listPaths" | "readAttachment" | "sheetFormulas" | "workbookFormulas">;
 type Rows = string[][];
 
 /** The cell no longer holds what the user saw, or cannot be told apart. Nothing was written. */
@@ -98,14 +100,16 @@ export async function writeCell(host: CellHost, start: CellPlace, at: Position, 
   throw new CellConflict(place);
 }
 
-/** Cells to write, or a change to rows and columns; `shown` is what the cells show, for the order of a sort. */
-export type CsvChange = { cells: { at: Position; value: string }[] } | { edit: TableEdit; shown?: Rows };
+/** Cells to write, or a change to rows and columns. */
+export type CsvChange = { cells: { at: Position; value: string }[] } | { edit: TableEdit };
 
 /** The text of `place` after `change`, planned by the core; the same text when nothing changes. */
 export async function planCsv(host: CellHost, { note, blockIndex }: CellPlace, change: CsvChange): Promise<string> {
   let source = note.source;
+  // Formulas of other files do not follow cells that move in this one.
+  const beside = blockIndex === undefined && "edit" in change && change.edit.op !== "fill_down" ? await csvBeside(host, note.path) : undefined;
   const run = async (edit: CsvBlockEdit) => {
-    const patch = await host.planCsvBlockEdit(source, blockIndex, edit);
+    const patch = await host.planCsvBlockEdit(source, blockIndex, edit, beside);
     if (patch) source = applyPatch(source, 0, patch);
   };
   const read = () => readRows(host, { note: { ...note, source }, blockIndex });
@@ -147,7 +151,7 @@ export async function planCsv(host: CellHost, { note, blockIndex }: CellPlace, c
       break;
     }
     case "sort":
-      await run({ op: "sort_rows", order: displayedOrder(change.shown ?? rows,
+      await run({ op: "sort_rows", order: displayedOrder(await shownForSort(host, { path: note.path, source, blockIndex }, rows, edit.column),
         { sort: { column: edit.column, direction: edit.direction ?? "ascending" }, filter: null }) });
       break;
   }
@@ -205,7 +209,31 @@ export type Unsaved = { at: Position; value: string; error: unknown; undo: boole
 export type CellMark = { steps: { before: CellPlace; after: CellPlace }[]; from: number };
 
 /** One cell with the rows it was written into, or, for more than one cell, the whole text. */
-type Done = { at: Position; before: string; after: string; rows: Rows; text: { before: string; after: string } } | { before: string; after: string };
+type Done = { at: Position; before: string; after: string; rows: Rows; text: { before: string; after: string } }
+  | { before: string; after: string; moved?: { undo: CsvBlockEdit; redo: CsvBlockEdit } };
+
+/** What an Undo of `edit` in a CSV file moves, and a Redo; formulas of other files may read those cells by then. */
+function moves(edit: TableEdit, rows: Rows): { undo: CsvBlockEdit; redo: CsvBlockEdit } | undefined {
+  const row = (at: number): [CsvBlockEdit, CsvBlockEdit] => [{ op: "insert_row", row: at, values: [""] }, { op: "delete_row", row: at }];
+  const column = (at: number): [CsvBlockEdit, CsvBlockEdit] => [{ op: "insert_column", column: at }, { op: "delete_column", column: at }];
+  const pair = ([redo, undo]: [CsvBlockEdit, CsvBlockEdit]) => ({ undo, redo });
+  switch (edit.op) {
+    case "insert_row": return pair(row(edit.row));
+    case "duplicate_row": return pair(row(edit.row + 1));
+    case "insert_column": return pair(column(edit.column));
+    case "duplicate_column": return pair(column(edit.column + 1));
+    case "delete_row": { const [undo, redo] = row(edit.row); return { undo, redo }; }
+    case "delete_column": { const [undo, redo] = column(edit.column); return { undo, redo }; }
+    case "move_row":
+    case "move_column": return { undo: { ...edit, from: edit.to, to: edit.from }, redo: edit };
+    case "sort": {
+      // Every row may stand elsewhere.
+      const all: CsvBlockEdit = { op: "sort_rows", order: rows.map((_, index) => index && rows.length - index) };
+      return { undo: all, redo: all };
+    }
+  }
+  return undefined;
+}
 
 /** What a table in a note shows and saves: one write after another, each checked against the file. */
 export class CellWriter {
@@ -330,14 +358,14 @@ export class CellWriter {
   }
 
   /** Changes rows or columns of the table as it stood when `rows` were shown. */
-  structure(edit: TableEdit, rows: Rows, shown?: Rows): Promise<void> {
+  structure(edit: TableEdit, rows: Rows): Promise<void> {
     return this.enqueue(async () => {
       const at = { row: "row" in edit ? edit.row : 0, column: "column" in edit ? edit.column : 0 };
       try {
         // What was typed just before is in the file by now, so the rows are those shown.
         if (JSON.stringify(await readRows(this.host, this.place)) !== JSON.stringify(rows)) throw new CellConflict(this.place);
-        const { previous, ...place } = await saveCsv(this.host, this.place, { edit, shown });
-        this.record({ before: previous, after: place.note.source });
+        const { previous, ...place } = await saveCsv(this.host, this.place, { edit });
+        this.record({ before: previous, after: place.note.source, moved: place.blockIndex === undefined ? moves(edit, rows) : undefined });
         await this.took(place);
       } catch (error) {
         await this.failed({ at, value: "", error, undo: false, structure: true });
@@ -371,6 +399,7 @@ export class CellWriter {
         try {
           const { note, blockIndex } = this.place;
           if (note.source !== held) throw new CellConflict(this.place);
+          if ("moved" in last && last.moved) await this.host.planCsvBlockEdit(held, undefined, undo ? last.moved.undo : last.moved.redo, await csvBeside(this.host, note.path));
           await this.took({ blockIndex, note: await this.host.editNote({ path: note.path, revision: note.revision,
             patches: wholeNotePatches(held, undo ? text.before : text.after) }) });
           to.push(last);

@@ -68,6 +68,50 @@ fn require_sheet(path: &str) -> Result<(), VaultError> {
 }
 
 impl Vault {
+    /// The CSV files in the folder of the one at `path`: what its formulas may
+    /// read, and whose formulas may read it. One outside this client's scope is
+    /// among them, marked hidden, so that an edit here does not break it unseen.
+    /// A file that is not text holds no formulas and is left out.
+    pub fn sheets_beside(&self, path: &str) -> Result<pkm_core::csv_block::Beside, VaultError> {
+        use pkm_core::csv_block::{Beside, BesideFile};
+        require_sheet(path)?;
+        self.check_read(Path::new(path))?;
+        let (directory, name) = self.note_location(Path::new(path))?;
+        let folder = path.rsplit_once('/').map(|(folder, _)| folder);
+        let name = name.to_string_lossy().into_owned();
+        let mut files = Vec::new();
+        for entry in directory.entries()? {
+            let entry = entry?;
+            let Ok(other) = entry.file_name().into_string() else {
+                continue;
+            };
+            if other == name || !is_sheet_path(&other) || !entry.file_type()?.is_file() {
+                continue;
+            }
+            let source = match crate::load_note(&directory, other.as_ref()) {
+                Ok((note, _)) => Some(note.source().to_owned()),
+                Err(VaultError::Io(error))
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+                    ) =>
+                {
+                    continue;
+                }
+                Err(VaultError::NotText) => continue,
+                Err(_) => None,
+            };
+            let at = folder.map_or_else(|| other.clone(), |folder| format!("{folder}/{other}"));
+            files.push(BesideFile {
+                hidden: !self.can_read_path(&at),
+                name: other,
+                source,
+            });
+        }
+        files.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(Beside { name, files })
+    }
+
     /// A page of the sheet at `path`: rows from `start_row` (at most
     /// `row_limit`), cells from `start_column` (at most `column_limit`).
     pub fn read_sheet(

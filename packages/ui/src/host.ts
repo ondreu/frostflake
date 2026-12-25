@@ -595,13 +595,15 @@ export type SheetGrid = { delimiter: string; rows: string[][] } | { error: strin
 export type FileCell = { t?: "n" | "b" | "e" | "s"; v?: string | number | boolean; z?: string; f?: string };
 export type FileSheet = { name: string; cells: FileCell[][] };
 /** What does not survive in a cell; the names are the core's (`sheet_exchange.rs`). */
-export type SheetLoss = "formula_text" | "long_number" | "column_names" | "lookup" | "separators" | "joined" | "formula_value" | "look" | "text_number";
+export type SheetLoss = "formula_text" | "long_number" | "column_names" | "lookup" | "separators" | "joined" | "formula_value" | "look" | "text_number" | "text_formula";
 export type SheetIssue = { kind: SheetLoss; sheet: number; cell: string };
 export type SheetExchangeRequest = { op: "export"; sheets: WorkbookFormulaSheet[] } | { op: "import"; sheets: FileSheet[] };
 export type SheetExchangeAnswer = { sheets: (FileSheet & { rows: string[][] })[]; issues: SheetIssue[] };
 export type WorkbookFormulaSheet = { name: string; rows: string[][]; formulas: boolean };
 export type WorkbookFormulas = { values: (string | null)[][][] };
 export type SheetFormulas = { values: (string | null)[][] } | { error: string };
+/** The CSV files in the folder of the CSV file `name`; `source` is null for one that could not be read. */
+export type CsvBeside = { name: string; files: { name: string; source: string | null }[] };
 /** One edit of a CSV/TSV block in a note, or of a CSV file. References in formulas follow the cells it moves. */
 export type CsvBlockEdit =
   | { op: "set_cell"; row: number; column: number; value: string }
@@ -1456,14 +1458,17 @@ export interface NoteHost {
   workbookFormulas?(sheets: WorkbookFormulaSheet[]): Promise<WorkbookFormulas>;
   /** A `csv`/`tsv` fence by index, with its grid and display values. */
   csvBlock(source: string, index: number): Promise<CsvBlockData>;
-  /** One byte patch for an edit inside that block; without an index the source is a CSV file itself. */
-  planCsvBlockEdit(source: string, index: number | undefined, edit: CsvBlockEdit): Promise<Patch | null>;
+  /**
+   * One byte patch for an edit inside that block; without an index the source is a CSV file itself. With the files `beside` it,
+   * an edit that moves cells which their formulas read is refused, and a sort by a formula that reads them has their values.
+   */
+  planCsvBlockEdit(source: string, index: number | undefined, edit: CsvBlockEdit, beside?: CsvBeside): Promise<Patch | null>;
   /** Wraps a Markdown table range in a CSV/TSV fence as one byte patch. */
   tableToCsvBlock(source: string, start: number, end: number, info: "csv" | "tsv"): Promise<Patch | null>;
-  /** Converts a block back to a Markdown table of shown values. */
+  /** Converts a block back to a Markdown table of shown values; refused when a table that its formulas read is missing. */
   csvBlockToTable(source: string, index: number): Promise<Patch | null>;
-  /** CSV text as a Markdown table of shown values (formulas dropped). */
-  csvToMarkdownTable(csv: string, delimiter?: string): Promise<string>;
+  /** CSV text as a Markdown table of shown values (formulas dropped); `sheets` are those its formulas read, and a missing one is refused. */
+  csvToMarkdownTable(csv: string, delimiter?: string, sheets?: WorkbookFormulaSheet[]): Promise<string>;
   /** Cells on their way to or from an XLSX file: types, number formats, formulas, and what is lost. Nothing is written. */
   sheetExchange?(request: SheetExchangeRequest): Promise<SheetExchangeAnswer>;
   /**

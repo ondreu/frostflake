@@ -7075,8 +7075,17 @@ impl Server {
             let source = note.source();
             let is_sheet = pkm_vault_fs::is_sheet_path(&path);
             let patch = match input.index {
-                None if is_sheet => pkm_core::csv_block::edit_text(source, None, &edit)
-                    .map_err(|error| VaultError::InvalidSheet(error.to_string()))?,
+                None if is_sheet
+                    && matches!(edit, pkm_core::csv_block::CsvBlockEdit::SetCell { .. }) =>
+                {
+                    pkm_core::csv_block::edit_text(source, None, &edit)
+                        .map_err(csv_block_refusal)?
+                }
+                None if is_sheet => {
+                    let beside = vault.sheets_beside(&path)?;
+                    pkm_core::csv_block::edit_file(source, &edit, &beside)
+                        .map_err(csv_block_refusal)?
+                }
                 None => {
                     return Err(refused_as(
                         "invalid_request",
@@ -15008,6 +15017,51 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "Item,Cost,Double\nMilk,9,=[@Cost]*2\nTea,3,\nAll,=SUM(B2:B3),\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_csv_file_moves_no_cells_that_another_file_reads() {
+        let root = tempfile::tempdir().unwrap();
+        let costs = "Item,Price\nTea,3\nMilk,='Rates'!A2\nJam,5\n";
+        std::fs::create_dir(root.path().join("Money")).unwrap();
+        fs_write(&root.path().join("Money/Costs.csv"), costs);
+        fs_write(&root.path().join("Money/Rates.csv"), "Rate\n1\n");
+        fs_write(&root.path().join("Money/Old.csv"), "x\n\u{fffd}!\n");
+        std::fs::write(root.path().join("Money/Bank.csv"), b"P\xf8evod!\n").unwrap();
+        fs_write(
+            &root.path().join("Money/Year.csv"),
+            "What,Value\nMilk,=Costs!B3\n",
+        );
+        let server = server(root.path(), true);
+        let path = root.path().join("Money/Costs.csv");
+        let run = async |edit: Value| {
+            let revision = Revision::of(&std::fs::read(&path).unwrap()).to_string();
+            let input =
+                json!({ "path": "Money/Costs.csv", "expected_revision": revision, "edit": edit });
+            let done = server
+                .edit_csv_block(Parameters(serde_json::from_value(input).unwrap()))
+                .await
+                .unwrap();
+            done.structured_content.unwrap()
+        };
+        for edit in [
+            json!({ "op": "insert_row", "row": 1, "values": ["Cup", "9"] }),
+            json!({ "op": "delete_row", "row": 1 }),
+            json!({ "op": "insert_column", "column": 0, "header": "No" }),
+            json!({ "op": "sort", "column": 1 }),
+        ] {
+            let refused = run(edit.clone()).await;
+            assert_eq!(refused["error"], "read_elsewhere", "{edit}: {refused}");
+            assert!(refused["message"].as_str().unwrap().contains("Year.csv"));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), costs, "{edit}");
+        }
+        // Rows after the cell that is read, and at the end, move nothing it reads.
+        run(json!({ "op": "insert_row", "row": 3, "values": ["Cup", "9"] })).await;
+        run(json!({ "op": "insert_row", "row": 5, "values": ["End", "1"] })).await;
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "Item,Price\nTea,3\nMilk,='Rates'!A2\nCup,9\nJam,5\nEnd,1\n"
         );
     }
 

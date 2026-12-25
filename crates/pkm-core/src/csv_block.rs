@@ -25,6 +25,18 @@ pub enum CsvBlockError {
     InvalidSheet(String),
     /// The new value would close the fence or end the block.
     UnsafeReplacement,
+    /// A formula reads this sheet, which cannot be read, and the change would
+    /// keep what the formula shows.
+    MissingSheet(String),
+    /// Formulas of this CSV file (none: one this client may not see) point at
+    /// cells that the change would move.
+    ReadElsewhere(Option<String>),
+}
+
+impl From<SheetError> for CsvBlockError {
+    fn from(error: SheetError) -> Self {
+        Self::InvalidSheet(error.to_string())
+    }
 }
 
 impl std::fmt::Display for CsvBlockError {
@@ -33,6 +45,17 @@ impl std::fmt::Display for CsvBlockError {
             Self::NotFound { index } => write!(formatter, "there is no CSV block at index {index}"),
             Self::InvalidSheet(error) => write!(formatter, "{error}"),
             Self::UnsafeReplacement => formatter.write_str("that value would end the CSV block"),
+            Self::MissingSheet(name) => write!(
+                formatter,
+                "A formula reads “{name}”, which cannot be read, so its value is not known. Nothing was changed."
+            ),
+            Self::ReadElsewhere(Some(name)) => write!(
+                formatter,
+                "Formulas in {name} read cells that would move, and would then read the wrong ones. Nothing was changed. Change those formulas first."
+            ),
+            Self::ReadElsewhere(None) => formatter.write_str(
+                "Formulas in another CSV file of this folder read cells that would move. Nothing was changed.",
+            ),
         }
     }
 }
@@ -44,6 +67,8 @@ impl CsvBlockError {
             Self::NotFound { .. } => "csv_block_not_found",
             Self::InvalidSheet(_) => "invalid_sheet",
             Self::UnsafeReplacement => "unsafe_replacement",
+            Self::MissingSheet(_) => "sheet_unreadable",
+            Self::ReadElsewhere(_) => "read_elsewhere",
         }
     }
 }
@@ -284,6 +309,113 @@ pub fn sheets_beside(source: &str, block: &CsvBlock) -> Vec<WorkbookSheet> {
         .collect()
 }
 
+/// The tables that the formulas of a block need, or the one that is missing.
+fn needed_beside(source: &str, block: &CsvBlock) -> Result<Vec<WorkbookSheet>, CsvBlockError> {
+    let rows = sheet::texts(&source[block.body.clone()], Some(block.delimiter))?;
+    let sheets = sheets_beside(source, block);
+    sheet::sheets_needed(&rows, |name| {
+        let name = name.to_lowercase();
+        let found = sheets.iter().find(|one| one.name.to_lowercase() == name);
+        found.cloned()
+    })
+    .map_err(CsvBlockError::MissingSheet)
+}
+
+/// The CSV files in the folder of a CSV file: its formulas may read them, and
+/// theirs may read it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct Beside {
+    /// The file that is edited, `Costs.csv`.
+    pub name: String,
+    pub files: Vec<BesideFile>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct BesideFile {
+    pub name: String,
+    /// None when it could not be read.
+    pub source: Option<String>,
+    /// This client may not read it: its values and its name are not told.
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// A CSV file's name as formulas have it.
+fn formula_name(file: &str) -> &str {
+    match file
+        .len()
+        .checked_sub(4)
+        .and_then(|at| file.split_at_checked(at))
+    {
+        Some((stem, end)) if end.eq_ignore_ascii_case(".csv") => stem,
+        _ => file,
+    }
+}
+
+impl Beside {
+    /// The files that the formulas of `rows` need, or the one that is missing.
+    fn needed(&self, rows: &[Vec<String>]) -> Result<Vec<WorkbookSheet>, CsvBlockError> {
+        let own = formula_name(&self.name);
+        sheet::sheets_needed(rows, |name| {
+            let rows = if name.eq_ignore_ascii_case(own) {
+                rows.to_vec()
+            } else {
+                let is = |file: &&BesideFile| !file.hidden && formula_name(&file.name) == name;
+                let file = self.files.iter().find(is)?;
+                sheet::texts(file.source.as_deref()?, None).ok()?
+            };
+            Some(WorkbookSheet {
+                name: name.to_owned(),
+                rows,
+                formulas: true,
+            })
+        })
+        .map_err(CsvBlockError::MissingSheet)
+    }
+
+    /// Refuses a move of lines that a formula of another file would not follow.
+    /// `last`: the last line goes, which only takes away what reads it alone.
+    fn check(&self, moved: Option<&(Moved, Axis)>, last: bool) -> Result<(), CsvBlockError> {
+        let gone = |formula: &str| formula.matches("#REF!").count();
+        let own = formula_name(&self.name);
+        for file in &self.files {
+            let safe = file.source.as_deref().is_some_and(|text| {
+                if !text.contains('!') {
+                    return true;
+                }
+                let Ok(sheet) = sheet::parse_ex(text, None) else {
+                    // Its formulas do not work now, and would be wrong once it is mended.
+                    return false;
+                };
+                let mut formulas = sheet.rows.iter().skip(1).flat_map(|row| &row.cells);
+                !formulas.any(|cell| {
+                    let Some(formula) = cell.value.strip_prefix('=') else {
+                        return false;
+                    };
+                    match moved {
+                        Some((moved, axis)) => {
+                            let next = rewrite_elsewhere(formula, own, moved.edit(), *axis);
+                            if last {
+                                gone(&next) > gone(formula)
+                            } else {
+                                next != formula
+                            }
+                        }
+                        None => pkm_formula::parser::sheets(formula)
+                            .iter()
+                            .any(|name| name.to_lowercase() == own.to_lowercase()),
+                    }
+                })
+            });
+            if !safe {
+                let name = (!file.hidden).then(|| file.name.clone());
+                return Err(CsvBlockError::ReadElsewhere(name));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A block as one JSON object for apps: its range, info, delimiter, grid
 /// and display values (formula values are shown, never written).
 pub fn csv_block_json(source: &str, index: usize) -> Result<String, CsvBlockError> {
@@ -435,8 +567,19 @@ fn sorted_order(
     column: usize,
     descending: bool,
     keep_last: usize,
-) -> Vec<usize> {
-    let values = sheet::recalculate_sheet_ex(text, Some(sheet.delimiter)).unwrap_or_default();
+    others: &Others,
+) -> Result<Vec<usize>, CsvBlockError> {
+    let mut cells = sheet
+        .rows
+        .iter()
+        .skip(1)
+        .filter_map(|row| row.cells.get(column));
+    let values = if cells.any(|cell| cell.value.starts_with('=')) {
+        let others = others(&sheet::texts(text, Some(sheet.delimiter))?)?;
+        sheet::values_among(text, Some(sheet.delimiter), others)?
+    } else {
+        Vec::new()
+    };
     let shown: Vec<&str> = sheet
         .rows
         .iter()
@@ -459,24 +602,68 @@ fn sorted_order(
     if let Some(body) = order.get_mut(1..end) {
         body.sort_by(|&a, &b| crate::table::compare_keys(&keys[a], &keys[b], descending));
     }
-    order
+    Ok(order)
 }
 
-/// Plans one edit of CSV text: a whole file (its delimiter is detected) or a
-/// block's body. None when nothing changes. References in formulas follow
-/// the cells that rows and columns move.
+/// Gives the sheets that the formulas of some rows need.
+type Others<'a> = dyn Fn(&[Vec<String>]) -> Result<Vec<WorkbookSheet>, CsvBlockError> + 'a;
+
+/// Plans one edit of CSV text of its own; its delimiter is detected. None when
+/// nothing changes. References in formulas follow the cells that rows and
+/// columns move. For a file in a vault, [`edit_file`] knows those beside it.
 pub fn edit_text(
     text: &str,
     delimiter: Option<char>,
     edit: &CsvBlockEdit,
-) -> Result<Option<Patch>, SheetError> {
-    plan(text, delimiter, edit).map(|(patch, _)| patch)
+) -> Result<Option<Patch>, CsvBlockError> {
+    let others = |rows: &[Vec<String>]| Beside::default().needed(rows);
+    plan(text, delimiter, edit, &others).map(|(patch, _)| patch)
+}
+
+/// [`edit_text`] for a file among others. An edit that moves cells which a
+/// formula of another file reads is refused: that file would have to change
+/// with this one, and an Undo of this one would not take that back.
+pub fn edit_file(
+    text: &str,
+    edit: &CsvBlockEdit,
+    beside: &Beside,
+) -> Result<Option<Patch>, CsvBlockError> {
+    let (patch, moved) = plan(text, None, edit, &|rows| beside.needed(rows))?;
+    if patch.is_none() {
+        return Ok(None);
+    }
+    // Lines added after the last one move nothing that stands in the file.
+    let sheet = sheet::parse_ex(text, None)?;
+    let moves = match edit {
+        CsvBlockEdit::SetCell { .. } | CsvBlockEdit::SetCells { .. } => false,
+        CsvBlockEdit::InsertRow { row, .. } => *row < sheet.rows.len(),
+        CsvBlockEdit::InsertColumn { column, .. } => {
+            sheet.rows.iter().any(|row| *column < row.cells.len())
+        }
+        _ => true,
+    };
+    let last = match edit {
+        CsvBlockEdit::DeleteRow { row } => *row > 0 && row + 1 == sheet.rows.len(),
+        CsvBlockEdit::DeleteColumn { column } => {
+            sheet.rows.iter().all(|row| column + 1 >= row.cells.len())
+        }
+        _ => false,
+    };
+    if moves {
+        beside.check(moved.as_ref(), last)?;
+    }
+    Ok(patch)
 }
 
 /// The patch of an edit, and the lines it moved, for the formulas of others.
 type Planned = (Option<Patch>, Option<(Moved, Axis)>);
 
-fn plan(text: &str, delimiter: Option<char>, edit: &CsvBlockEdit) -> Result<Planned, SheetError> {
+fn plan(
+    text: &str,
+    delimiter: Option<char>,
+    edit: &CsvBlockEdit,
+    others: &Others,
+) -> Result<Planned, CsvBlockError> {
     let sheet = sheet::parse_ex(text, delimiter)?;
     let delimiter = sheet.delimiter;
     let line = |index: usize| u32::try_from(index).unwrap_or(u32::MAX);
@@ -568,8 +755,13 @@ fn plan(text: &str, delimiter: Option<char>, edit: &CsvBlockEdit) -> Result<Plan
             descending,
             keep_last,
         } => {
-            let order = sorted_order(&sheet, text, *column, *descending, *keep_last);
-            return plan(text, Some(delimiter), &CsvBlockEdit::SortRows { order });
+            let order = sorted_order(&sheet, text, *column, *descending, *keep_last, others)?;
+            return plan(
+                text,
+                Some(delimiter),
+                &CsvBlockEdit::SortRows { order },
+                others,
+            );
         }
         CsvBlockEdit::SortRows { order } => {
             let (Some(0), Some(next)) = (order.first(), sheet.reorder(text, order)) else {
@@ -637,8 +829,9 @@ pub fn edit(
 ) -> Result<Option<Patch>, CsvBlockError> {
     let block = at(source, index)?;
     let body = &source[block.body.clone()];
-    let (patch, moved) = plan(body, Some(block.delimiter), edit)
-        .map_err(|error| CsvBlockError::InvalidSheet(error.to_string()))?;
+    let (patch, moved) = plan(body, Some(block.delimiter), edit, &|_| {
+        needed_beside(source, &block)
+    })?;
     let Some(patch) = patch else {
         return Ok(None);
     };
@@ -690,16 +883,23 @@ pub fn edit(
 }
 
 /// `edit` as JSON: a byte patch, `null`, or `{"error"}`. Without an index the
-/// source is a CSV file of its own.
-pub fn edit_json(source: &str, index: Option<usize>, request: &str) -> String {
+/// source is a CSV file, and `beside` those in its folder.
+pub fn edit_json(
+    source: &str,
+    index: Option<usize>,
+    request: &str,
+    beside: Option<&Beside>,
+) -> String {
     let request_edit: CsvBlockEdit = match serde_json::from_str(request) {
         Ok(edit) => edit,
         Err(_) => return "{\"error\":\"invalid_request\"}".to_owned(),
     };
     let planned = match index {
         Some(index) => edit(source, index, &request_edit),
-        None => edit_text(source, None, &request_edit)
-            .map_err(|error| CsvBlockError::InvalidSheet(error.to_string())),
+        None => match beside {
+            Some(beside) => edit_file(source, &request_edit, beside),
+            None => edit_text(source, None, &request_edit),
+        },
     };
     match planned {
         Ok(Some(patch)) => {
@@ -735,11 +935,13 @@ pub fn table_to_block(source: &str, start: usize, end: usize, info: &str) -> Res
 }
 
 /// Replaces a block with a Markdown table of its shown values, dropping
-/// formulas, as one note-level patch.
+/// formulas, as one note-level patch. Refused when a table that they read is
+/// missing: the values are all that stays of them.
 pub fn block_to_table(source: &str, index: usize) -> Result<Patch, CsvBlockError> {
     let block = at(source, index)?;
     let body = &source[block.body.clone()];
-    let markdown = crate::table::csv_to_markdown_table(body, Some(block.delimiter));
+    let others = needed_beside(source, &block)?;
+    let markdown = crate::table::csv_to_markdown_table(body, Some(block.delimiter), others)?;
     Ok(Patch {
         start: block.range.start,
         end: block.range.end,
@@ -912,14 +1114,14 @@ mod tests {
     fn a_file_is_edited_like_a_block() {
         let cells = r#"{"op":"set_cells","cells":[{"row":1,"column":0,"value":"x"},{"row":1,"column":1,"value":"y,z"}]}"#;
         let patch: serde_json::Value =
-            serde_json::from_str(&edit_json("a,b\n1,2\n", None, cells)).unwrap();
+            serde_json::from_str(&edit_json("a,b\n1,2\n", None, cells, None)).unwrap();
         assert_eq!(
             patch,
             serde_json::json!({ "start_byte": 4, "end_byte": 7, "replacement": "x,\"y,z\"" })
         );
         let closes = r#"{"op":"set_cells","cells":[{"row":1,"column":0,"value":"```"}]}"#;
-        assert!(edit_json("```csv\na\nb\n```\n", Some(0), closes).contains("error"));
-        assert!(!edit_json("a\nb\n", None, closes).contains("error"));
+        assert!(edit_json("```csv\na\nb\n```\n", Some(0), closes, None).contains("error"));
+        assert!(!edit_json("a\nb\n", None, closes, None).contains("error"));
     }
 
     #[test]
@@ -1027,5 +1229,163 @@ mod tests {
             value: "5".into(),
         });
         assert_eq!(next, BOOK.replace("Tea,3", "Tea,5"));
+    }
+
+    #[test]
+    fn a_block_is_sorted_and_converted_with_the_tables_that_it_reads() {
+        let note = "# Costs\n\n```csv\nItem,Price\nTea,3\nMilk,1\n```\n\n# Sum\n\n```csv\nWhat,Value\nTwice,=Costs!B2*2\nOnce,=Costs!B3\n```\n";
+        let sort = CsvBlockEdit::Sort {
+            column: 1,
+            descending: false,
+            keep_last: 0,
+        };
+        let sorted = body(note, &edit(note, 1, &sort).unwrap().unwrap());
+        assert!(
+            sorted.contains("Once,=Costs!B3\nTwice,=Costs!B2*2\n"),
+            "{sorted}"
+        );
+        let table = body(note, &block_to_table(note, 1).unwrap());
+        assert!(table.ends_with("| Twice | 6 |\n| Once | 1 |\n"), "{table}");
+        // A table that is gone, or that is no CSV any more, is never taken for a value.
+        for broken in [
+            note.replace("# Costs", "# Prices"),
+            note.replace("Tea,3", "\"Tea,3"),
+        ] {
+            for refused in [
+                edit(&broken, 1, &sort).unwrap_err(),
+                block_to_table(&broken, 1).unwrap_err(),
+            ] {
+                assert_eq!(refused, CsvBlockError::MissingSheet("Costs".into()));
+            }
+            // What names things needs no values.
+            let by_name = CsvBlockEdit::Sort {
+                column: 0,
+                descending: false,
+                keep_last: 0,
+            };
+            assert!(edit(&broken, 1, &by_name).unwrap().is_some());
+        }
+    }
+
+    fn beside(files: &[(&str, Option<&str>)]) -> Beside {
+        let file = |&(name, source): &(&str, Option<&str>)| BesideFile {
+            name: name.to_owned(),
+            source: source.map(str::to_owned),
+            hidden: false,
+        };
+        Beside {
+            name: "Year.csv".to_owned(),
+            files: files.iter().map(file).collect(),
+        }
+    }
+
+    #[test]
+    fn a_file_is_sorted_and_converted_with_the_files_that_it_reads() {
+        let year = "What,Value\nTwice,='Costs'!B2*2\nOnce,=Costs!B3+'Year'!C1\n";
+        let costs = "Item,Price\nTea,3\nMilk,=Rates!A2\n";
+        let sort = CsvBlockEdit::Sort {
+            column: 1,
+            descending: false,
+            keep_last: 0,
+        };
+        let all = beside(&[("Costs.csv", Some(costs)), ("Rates.csv", Some("Rate\n1\n"))]);
+        let patch = edit_file(year, &sort, &all).unwrap().unwrap();
+        assert!(body(year, &patch).starts_with("What,Value\nOnce,"));
+        for files in [
+            beside(&[("Rates.csv", Some("Rate\n1\n"))]),
+            beside(&[("Costs.csv", None), ("Rates.csv", Some("Rate\n1\n"))]),
+        ] {
+            assert_eq!(
+                edit_file(year, &sort, &files).unwrap_err(),
+                CsvBlockError::MissingSheet("Costs".into())
+            );
+        }
+        // What a file that is read reads itself is missed too.
+        let less = beside(&[("Costs.csv", Some(costs))]);
+        assert_eq!(
+            edit_file(year, &sort, &less).unwrap_err(),
+            CsvBlockError::MissingSheet("Rates".into())
+        );
+        let mut hidden = all.clone();
+        hidden.files[0].hidden = true;
+        assert!(edit_file(year, &sort, &hidden).is_err());
+        assert!(edit_text(year, None, &sort).is_err());
+
+        let sheet = |name: &str, text: &str| WorkbookSheet {
+            name: name.to_owned(),
+            rows: sheet::texts(text, None).unwrap(),
+            formulas: true,
+        };
+        let convert =
+            |others| crate::table::csv_to_markdown_table("A,B\nx,=Costs!B2*2\n", None, others);
+        assert_eq!(
+            convert(vec![sheet("Costs", "Item,Price\nTea,3\n")]).unwrap(),
+            "| A | B |\n| --- | --- |\n| x | 6 |\n"
+        );
+        assert_eq!(
+            convert(Vec::new()).unwrap_err(),
+            CsvBlockError::MissingSheet("Costs".into())
+        );
+    }
+
+    #[test]
+    fn a_file_moves_no_cell_that_a_formula_of_another_file_reads() {
+        let year = "A,B\n1,2\n3,4\n";
+        let insert = |row| CsvBlockEdit::InsertRow {
+            row,
+            values: vec![],
+        };
+        let column = |column| CsvBlockEdit::InsertColumn {
+            column,
+            header: "C".into(),
+            values: vec![],
+        };
+        let moves = [
+            insert(1),
+            CsvBlockEdit::DeleteRow { row: 1 },
+            CsvBlockEdit::DeleteRow { row: 0 },
+            CsvBlockEdit::MoveRow { from: 1, to: 2 },
+            column(0),
+            CsvBlockEdit::DeleteColumn { column: 1 },
+            CsvBlockEdit::MoveColumn { from: 0, to: 1 },
+            CsvBlockEdit::SortRows {
+                order: vec![0, 2, 1],
+            },
+        ];
+        for reader in ["x\n=Year!B2\n", "x\n\"=SUM('year'!$B$2,1)\"\n"] {
+            let files = beside(&[("Fine.csv", Some("a!\n")), ("Sum.csv", Some(reader))]);
+            for change in &moves {
+                let refused = edit_file(year, change, &files).unwrap_err();
+                assert_eq!(
+                    refused,
+                    CsvBlockError::ReadElsewhere(Some("Sum.csv".into())),
+                    "{change:?}"
+                );
+                assert!(edit_file(year, change, &beside(&[])).unwrap().is_some());
+            }
+            // Nothing that is read moves.
+            for change in [insert(2), insert(3), column(2)] {
+                assert!(
+                    edit_file(year, &change, &files).unwrap().is_some(),
+                    "{change:?}"
+                );
+            }
+        }
+        // A line added at the end stays out of a range that reaches further.
+        let open = beside(&[("Sum.csv", Some("x\n=SUM(Year!B2:B99)\n"))]);
+        assert!(edit_file(year, &insert(3), &open).unwrap().is_some());
+        assert!(edit_file(year, &insert(2), &open).is_err());
+        let delete = |row| CsvBlockEdit::DeleteRow { row };
+        assert!(edit_file(year, &delete(2), &open).unwrap().is_some());
+        assert!(edit_file(year, &delete(1), &open).is_err());
+        let alone = beside(&[("Sum.csv", Some("x\n=Year!B3\n"))]);
+        assert!(edit_file(year, &delete(2), &alone).is_err());
+        // A file that could not be read may hold such a formula.
+        let unread = beside(&[("Sum.csv", None)]);
+        assert!(edit_file(year, &insert(1), &unread).is_err());
+        let mut hidden = open.clone();
+        hidden.files[0].hidden = true;
+        let refused = edit_file(year, &insert(1), &hidden).unwrap_err();
+        assert!(!refused.to_string().contains("Sum"), "{refused}");
     }
 }

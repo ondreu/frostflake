@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { realVault } from "./host.ts";
 
-const { planExport, planImport, withoutNames } = await import("../../../../packages/ui/src/grid-excel.ts");
+const { FILE_LIMIT, planExport, planImport, withoutNames } = await import("../../../../packages/ui/src/grid-excel.ts");
 const { blockBook, fileBook, fileValues, plainSheet, readSheets } = await import("../../../../packages/ui/src/sheet-book.ts");
 const { Workbook } = createRequire(new URL("../../package.json", import.meta.url))("exceljs") as typeof import("exceljs");
 
@@ -107,4 +107,89 @@ test("names of ranges become addresses, texts and functions do not", () => {
 test("a file with a password or no workbook at all is refused in plain words", async () => {
   const { host } = await realVault({});
   await assert.rejects(planImport(host, new TextEncoder().encode("not a zip")), /cannot be read as an XLSX workbook/);
+});
+
+const { checkXlsx } = await import("../../../../packages/ui/src/xlsx-guard.ts");
+const { CellWriter, planCsv } = await import("../../../../packages/ui/src/cell-write.ts");
+const { csvBytes } = await import("../../../../packages/ui/src/sheet-losses.ts");
+
+test("an import names a text with =, a time that is rounded, and another font", async () => {
+  const { host } = await realVault({});
+  const made = async (font?: Parameters<typeof Object.assign>[0]) => {
+    const workbook = new Workbook();
+    const sheet = workbook.addWorksheet("Log");
+    const time = 45_296 / 86_400;
+    sheet.addRows([["What", "When"], ["=foo", time + 0.5 / 86_400], ["ok", time], [{ text: "a", hyperlink: "https://example.org/" }, time]]);
+    for (const cell of ["B2", "B3", "B4"]) sheet.getCell(cell).numFmt = "h:mm:ss";
+    sheet.getCell("A4").font = { underline: true };
+    if (font) sheet.getCell("A3").font = font;
+    return planImport(host, new Uint8Array(await workbook.xlsx.writeBuffer()));
+  };
+  const { sheets, losses } = await made();
+  assert.deepEqual(sheets[0].rows[1], [" =foo", "12:34:57"]);
+  assert.deepEqual(losses.map(({ kind, cells }) => [kind, cells]).sort(), [["look", ["B2"]], ["text_formula", ["A2"]]]);
+  for (const font of [{ name: "Comic Sans MS" }, { size: 20 }, { underline: true }]) assert.ok(kinds((await made(font)).losses).includes("style"), JSON.stringify(font));
+});
+
+test("a workbook that would cost too much is refused before it is opened, and by all its sheets together", async () => {
+  const { host } = await realVault({});
+  const workbook = new Workbook();
+  // Each sheet is within its own limit, and holds two cells.
+  for (const name of ["A", "B", "C"]) { workbook.addWorksheet(name).getCell("A1").value = "x"; workbook.getWorksheet(name)!.getCell("Z15000").value = 1; }
+  const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+  await checkXlsx(bytes);
+  await assert.rejects(planImport(host, bytes, () => FILE_LIMIT), /too large to import safely/);
+  const merged = new Workbook();
+  merged.addWorksheet("M").getCell("A1").value = "x";
+  const { default: JSZip } = await import(createRequire(createRequire(new URL("../../package.json", import.meta.url)).resolve("exceljs")).resolve("jszip"));
+  const zip = await JSZip.loadAsync(await merged.xlsx.writeBuffer());
+  const page = await zip.file("xl/worksheets/sheet1.xml").async("string");
+  zip.file("xl/worksheets/sheet1.xml", page.replace("</sheetData>", "</sheetData><mergeCells><mergeCell ref=\"A1:XFD1048576\"/></mergeCells>"));
+  const start = Date.now();
+  await assert.rejects(planImport(host, await zip.generateAsync({ type: "uint8array" })), /too large to import safely/);
+  assert.ok(Date.now() - start < 5_000);
+});
+
+const SORTED = "# Costs\n\n```csv\nItem,Price\nTea,9\nMilk,1\n```\n\n# Sum\n\n```csv\nWhat,Value\nTea,=Costs!B2\nMilk,=Costs!B3\nCup,5\n```\n";
+
+test("a sort goes by the values that other tables give, and is refused without them", async () => {
+  const { host } = await realVault({
+    "Shop.md": SORTED, "Gone.md": SORTED.replace("# Costs", "# Prices"),
+    "Year.csv": "What,Value\nTea,=Costs!B2\nMilk,=Costs!B3\nCup,5\n", "Costs.csv": "Item,Price\nTea,9\nMilk,1\n",
+    "Lost/Year.csv": "What,Value\nTea,=Costs!B2\nCup,5\n",
+  });
+  const sort = { edit: { op: "sort", column: 1, descending: false } } as Parameters<typeof planCsv>[2];
+  assert.match(await planCsv(host, { note: await host.readNote("Shop.md"), blockIndex: 1 }, sort), /Milk,=Costs!B3\nCup,5\nTea,=Costs!B2\n/);
+  assert.match(await planCsv(host, { note: await host.readNote("Year.csv") }, sort), /Milk,=Costs!B3\nCup,5\nTea,=Costs!B2\n/);
+  for (const place of [{ note: await host.readNote("Gone.md"), blockIndex: 1 }, { note: await host.readNote("Lost/Year.csv") }]) {
+    await assert.rejects(planCsv(host, place, sort), { code: "sheet_unreadable" });
+  }
+  await assert.rejects(host.csvBlockToTable((await host.readNote("Gone.md")).source, 1));
+});
+
+test("a CSV file moves no cells that a formula of another file reads, not by Undo either", async () => {
+  const text = "Item,Price\nTea,9\nMilk,1\n";
+  const { host, store } = await realVault({ "a/Costs.csv": text, "a/Year.csv": "What\n=SUM(Costs!B2:B3)\n", "b/Costs.csv": text, "b/deep/Year.csv": "What\n=Costs!B2\n" });
+  const insert = { edit: { op: "insert_row", row: 1, values: ["Cup", "2"] } } as Parameters<typeof planCsv>[2];
+  await assert.rejects(planCsv(host, { note: await host.readNote("a/Costs.csv") }, insert), (error: { code?: string; message?: string }) => /Year\.csv/.test(error.message ?? ""));
+  assert.equal((await host.readNote("a/Costs.csv")).source, text);
+  assert.match(await planCsv(host, { note: await host.readNote("b/Costs.csv") }, insert), /^Item,Price\nCup,2\nTea/);
+
+  let note = await host.readNote("b/Costs.csv");
+  const said: unknown[] = [];
+  const writer = new CellWriter(host, { note }, { show: () => undefined, saved: (place) => { note = place.note; }, unsaved: (all) => { said.push(all); } });
+  const rows = [["Item", "Price"], ["Tea", "9"], ["Milk", "1"]];
+  await writer.structure({ op: "delete_row", row: 1 }, rows);
+  const after = (await host.readNote("b/Costs.csv")).source;
+  assert.equal(after, "Item,Price\nMilk,1\n");
+  await store.writeIf("b/Sum.csv", new TextEncoder().encode("What\n=Costs!B2\n"), null);
+  await writer.undo();
+  assert.equal((await host.readNote("b/Costs.csv")).source, after, "the new formula would read Tea");
+  assert.equal(note.source, after);
+  assert.match(JSON.stringify(said.at(-1)), /Sum\.csv/, "it says why");
+});
+
+test("a CSV file made from a workbook has the mark that Excel needs", () => {
+  assert.deepEqual([...csvBytes("a", true)].slice(0, 4), [0xef, 0xbb, 0xbf, 97]);
+  assert.equal(csvBytes("a")[0], 97);
 });

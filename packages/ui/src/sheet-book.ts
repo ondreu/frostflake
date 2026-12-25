@@ -3,7 +3,8 @@
 import { sheetNames } from "./grid-formula.ts";
 import { splitCellComments, unescapeCell } from "./grid-parity.ts";
 import { workbookSheets, type WorkbookRows } from "./grid-workbook.ts";
-import type { NoteHost, SheetFormulas } from "./host.ts";
+import type { CsvBeside, NoteHost, SheetFormulas } from "./host.ts";
+import { t } from "./i18n.ts";
 import { sliceBytes } from "./units.ts";
 
 /** Not translated: formulas in the note name a table so, and the core names it the same. */
@@ -32,13 +33,14 @@ export const plainSheet = ({ name, rows, csvIndex, formulas }: NoteSheet): Workb
 /** The most sheets that one is followed into; the core has the same number. */
 const SHEETS_READ = 16;
 
-/** `own` and the sheets its formulas read, and those that they read in turn. */
-async function withOthers(own: WorkbookRows, read: (name: string) => Promise<WorkbookRows | null>): Promise<WorkbookRows[]> {
+/** `own` and the sheets its formulas read, and those that they read in turn; the names of those that cannot be read go to `missing`. */
+async function withOthers(own: WorkbookRows, read: (name: string) => Promise<WorkbookRows | null>, missing: string[] = []): Promise<WorkbookRows[]> {
   const book = [own];
   const wanted = sheetNames(own.rows);
-  for (let at = 0; at < wanted.length && book.length <= SHEETS_READ; at += 1) {
-    const sheet = await read(wanted[at]);
-    if (!sheet) continue;
+  for (let at = 0; at < wanted.length; at += 1) {
+    if (wanted[at].toLowerCase() === own.name.toLowerCase()) continue;
+    const sheet = book.length <= SHEETS_READ ? await read(wanted[at]) : null;
+    if (!sheet) { missing.push(wanted[at]); continue; }
     book.push({ ...sheet, name: wanted[at] });
     if (!sheet.formulas) continue;
     for (const name of sheetNames(sheet.rows)) {
@@ -49,12 +51,11 @@ async function withOthers(own: WorkbookRows, read: (name: string) => Promise<Wor
 }
 
 /** A CSV file and the files its formulas read: `'Costs'!B2` is `Costs.csv` beside it. */
-export function fileBook(host: Pick<NoteHost, "readNote" | "sheet">, path: string, rows: string[][]): Promise<WorkbookRows[]> {
+export function fileBook(host: Pick<NoteHost, "readNote" | "sheet">, path: string, rows: string[][], missing?: string[]): Promise<WorkbookRows[]> {
   const folder = path.slice(0, path.lastIndexOf("/") + 1);
   const name = path.slice(folder.length).replace(/\.csv$/i, "");
   return withOthers({ name, rows, formulas: [] }, async (other) => {
     if (/[\\/]/.test(other)) return null;
-    if (other.toLowerCase() === name.toLowerCase()) return null;
     try {
       const grid = await host.sheet((await host.readNote(`${folder}${other}.csv`)).source);
       return "error" in grid ? null : { name: other, rows: grid.rows, formulas: [] };
@@ -62,18 +63,18 @@ export function fileBook(host: Pick<NoteHost, "readNote" | "sheet">, path: strin
       // No such file: the formula shows #REF!.
       return null;
     }
-  });
+  }, missing);
 }
 
 /** A CSV block of a note and the tables its formulas read. */
-export async function blockBook(host: Pick<NoteHost, "blocks" | "csvBlock">, source: string, blockIndex: number): Promise<WorkbookRows[]> {
+export async function blockBook(host: Pick<NoteHost, "blocks" | "csvBlock">, source: string, blockIndex: number, missing?: string[]): Promise<WorkbookRows[]> {
   const sheets = await readSheets(host, source);
   const own = sheets.find((sheet) => sheet.csvIndex === blockIndex);
   if (!own) return [];
   return withOthers(plainSheet(own), async (name) => {
     const sheet = sheets.find((one) => one !== own && !one.error && one.name.toLowerCase() === name.toLowerCase());
     return sheet ? plainSheet(sheet) : null;
-  });
+  }, missing);
 }
 
 /** What the formulas of a CSV file show, with the files that they read. */
@@ -83,4 +84,47 @@ export async function fileValues(host: Pick<NoteHost, "readNote" | "sheet" | "sh
   const book = await fileBook(host, path, rows);
   const { values } = await host.workbookFormulas(book.map((sheet) => ({ name: sheet.name, rows: sheet.rows, formulas: true })));
   return { values: values[0] };
+}
+
+/**
+ * The rows with what `column` shows, for a sort that is written: never the formulas' text, nor an error that only
+ * stands there because a sheet they read is missing.
+ */
+export async function shownForSort(host: Pick<NoteHost, "blocks" | "csvBlock" | "readNote" | "sheet" | "sheetFormulas" | "workbookFormulas">,
+  { path, source, blockIndex }: { path: string; source: string; blockIndex?: number }, rows: string[][], column: number): Promise<string[][]> {
+  if (!rows.slice(1).some((row) => row[column]?.startsWith("="))) return rows;
+  const missing: string[] = [];
+  const book = blockIndex === undefined ? await fileBook(host, path, rows, missing) : await blockBook(host, source, blockIndex, missing);
+  if (missing.length) {
+    throw { kind: "failed", code: "sheet_unreadable",
+      message: t("sheets.missingForSort", "A formula reads “{name}”, which cannot be read, so this column cannot be sorted.", { name: missing[0] }) };
+  }
+  const computed: SheetFormulas = host.workbookFormulas
+    ? { values: (await host.workbookFormulas(book.map((sheet) => ({ name: sheet.name, rows: sheet.rows, formulas: sheet.formulas !== undefined })))).values[0] }
+    : blockIndex === undefined ? await host.sheetFormulas(source) : await host.csvBlock(source, blockIndex);
+  if ("error" in computed) throw { kind: "failed", code: "invalid_sheet", message: computed.error };
+  return rows.map((row, r) => row.map((raw, c) => computed.values[r]?.[c] ?? raw));
+}
+
+/** The text of a file, null when it cannot be read, undefined when it is no text and so holds no formula. */
+async function textOf(host: Pick<NoteHost, "readNote" | "readAttachment">, path: string): Promise<string | null | undefined> {
+  try {
+    return (await host.readNote(path)).source;
+  } catch {
+    const bytes = await host.readAttachment?.(path).then((file) => file.bytes, () => null);
+    if (!bytes) return null;
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+/** The CSV files in the folder of a CSV file, whose formulas may read its cells. */
+export async function csvBeside(host: Pick<NoteHost, "listPaths" | "readNote" | "readAttachment">, path: string): Promise<CsvBeside> {
+  const folder = path.slice(0, path.lastIndexOf("/") + 1);
+  const inFolder = (other: string) => other !== path && other.startsWith(folder) && !other.slice(folder.length).includes("/") && /\.csv$/i.test(other);
+  const files = await Promise.all((await host.listPaths()).filter(inFolder).map(async (other) => ({ name: other.slice(folder.length), source: await textOf(host, other) })));
+  return { name: path.slice(folder.length), files: files.flatMap(({ name, source }) => source === undefined ? [] : [{ name, source }]) };
 }

@@ -555,10 +555,25 @@ taken is refused, in the browser it is a download.
 |---|---|
 | To XLSX | formulas that do not work here (saved as text); numbers of more than 15 digits (text); `[Name]` references (cell addresses); `LOOKUP`; texts made from dates, percentages or money (Excel puts the plain number in them); own signs for thousands and decimals; links to notes and pictures; text over 32,767 characters; changed sheet names |
 | To CSV | formulas, unless their text is chosen |
-| From XLSX | formulas that come out differently here (their value is kept); texts made from dates, percentages or money; number formats a table does not have; text that reads as a number; merged cells; colours, borders, alignment and fonts; comments; charts and pivot tables; pictures; macros; conditional formats and validation; hidden rows, columns and sheets; protection; named ranges (cell addresses) |
+| From XLSX | formulas that come out differently here (their value is kept); texts made from dates, percentages or money; number formats a table does not have; text that reads as a number; text that begins with `=` (it gets a space before it); times to a fraction of a second (rounded to the second); merged cells; colours, borders, alignment and fonts; comments; charts and pivot tables; pictures; macros; conditional formats and validation; hidden rows, columns and sheets; protection; named ranges (cell addresses) |
 
 A formula of a file is kept only if it gives the value that the file holds for it.
 A note takes sheets of up to 2,000 rows and 128 columns; a larger one is refused with its size, never cut.
+Before a workbook is opened it is checked (`packages/ui/src/xlsx-guard.ts`): at most 50 MB, 5,000 files
+in it, 256 MB unpacked (counted while unpacking, not taken from the file), and 1,000,000 cells over all
+sheets, the empty ones between them included. A CSV file made from a workbook begins with a byte order
+mark, or Excel would read its letters wrongly.
+
+## What needs the other tables
+
+A change that keeps what a formula *shows* must know the tables it reads. Sorting by such a column and
+"Convert back to Markdown table" read them, in a note and beside a CSV file, and are refused with the
+name of the one that cannot be read (`sheet_unreadable`).
+
+Inserting, deleting, moving or sorting rows and columns of a CSV file is refused when a formula of
+another CSV file in the folder reads a cell that would move (`read_elsewhere`), also as an Undo or Redo.
+Rewriting that file too would need a change of two files that one Undo takes back; there is none yet.
+Adding lines at the end, and changes that no such formula reads, go ahead.
 
 ## Merges
 
@@ -581,5 +596,6 @@ Against Excel, for people who come from it:
 - In `TEXT`: conditions `[>100]`, colours, and fractions of a second.
 - A formula in row 1; it holds the names of the columns.
 - Cell formatting beyond what the text itself says, conditional formats, validation, charts.
-- When a row is inserted in one CSV *file*, references to it in other files are not rewritten, and an
-  open table does not notice that a file beside it changed until it is opened or edited.
+- A row or column of a CSV *file* that a formula in another file reads cannot be moved: references do
+  not follow from file to file, so the change is refused and names that file. Tables in one note do follow.
+- An open table does not notice that a file beside it changed until it is opened or edited.

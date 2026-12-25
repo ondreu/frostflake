@@ -268,9 +268,10 @@ fn numbers_keep_their_value_whatever_their_format() {
             Loss::Look,
             Loss::Look,
             Loss::Look,
+            Loss::TextFormula,
             Loss::TextNumber,
         ],
-        "the percentage, two dates, the pieces and the fraction"
+        "the percentage, two dates, the pieces, the fraction and the text with ="
     );
     // Alone, `1,234` would be read as a decimal comma.
     assert_eq!(import_one(vec![number(1234.0, "#,##0", None)]).0, ["1234"]);
@@ -298,4 +299,49 @@ fn a_text_with_a_date_in_it_is_named_both_ways() {
         back["issues"],
         serde_json::json!([{ "kind": "joined", "sheet": 0, "cell": "B2" }])
     );
+}
+
+#[test]
+fn what_a_text_or_a_time_loses_on_the_way_in_is_named() {
+    let time = |value| number(value, "h:mm:ss", None);
+    let file = FileSheet {
+        name: "Log".into(),
+        cells: vec![
+            vec![text("What"), text("When")],
+            vec![text("=foo"), time(45_296.0 / 86_400.0)],
+            vec![text("a=b"), time(0.5 + 0.5 / 86_400.0)],
+            vec![
+                text("ok"),
+                number(46_000.0 + 43_200.5 / 86_400.0, "yyyy-mm-dd hh:mm:ss", None),
+            ],
+            vec![
+                text("ok"),
+                number(46_000.524_259_259_3, "yyyy-mm-dd hh:mm:ss", None),
+            ],
+            vec![text("ok"), number(1.0 / 3.0, "0.0%", None)],
+            // A formula that is not known here leaves its value.
+            vec![
+                FileCell {
+                    f: Some("NOSUCH(1)".into()),
+                    ..text("=x")
+                },
+                number(0.25 + 0.25 / 86_400.0, "h:mm:ss", Some("NOSUCH(2)")),
+            ],
+        ],
+    };
+    let (made, issues) = import(&[file]);
+    assert_eq!(made[0].rows[1][0], " =foo");
+    assert_eq!(made[0].rows[2][1], "12:00:01");
+    let of = |kind: Loss| -> Vec<&str> {
+        let found = issues.iter().filter(|issue| issue.kind == kind);
+        found.map(|issue| issue.cell.as_str()).collect()
+    };
+    assert_eq!(of(Loss::TextFormula), ["A2", "A7"]);
+    let look = of(Loss::Look);
+    for cell in ["B3", "B4", "B7"] {
+        assert!(look.contains(&cell), "{cell} in {look:?}");
+    }
+    for cell in ["B2", "B5"] {
+        assert!(!look.contains(&cell), "{cell} in {look:?}");
+    }
 }

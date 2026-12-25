@@ -5,7 +5,7 @@ import { t } from "./i18n.ts";
 
 /** What only the file has, or only the note: the app finds these itself. */
 export type FileLoss = "merged" | "style" | "comment" | "chart" | "picture" | "macro" | "rule" | "hidden" | "protected" | "names"
-  | "embeds" | "long_text" | "sheet_name" | "csv_formulas";
+  | "embeds" | "long_text" | "sheet_name" | "csv_formulas" | "csv_text";
 /** One thing that does not survive; `cells` are the places, where that helps. */
 export type Loss = { kind: SheetLoss | FileLoss; cells: string[] };
 
@@ -36,7 +36,9 @@ export function lossText(kind: Loss["kind"]): string {
     case "lookup": return t("sheets.lossLookup", "LOOKUP needs sorted rows in Excel and may find another row there");
     case "joined": return t("sheets.lossJoined", "Text made from a date, a percentage or money: Excel puts the plain number in it, this app what the cell shows");
     case "formula_value": return t("sheets.lossFormulaValue", "Formulas that this app cannot work out the same way: their values are kept");
-    case "look": return t("sheets.lossLook", "Number and date formats that a table here does not have: the value is kept, times to the second");
+    case "look": return t("sheets.lossLook", "Number and date formats that a table here does not have: the value is kept, but times only to the second");
+    case "text_formula": return t("sheets.lossTextFormula", "Text that begins with = gets a space before it, or it would be a formula here");
+    case "csv_text": return t("sheets.lossCsvText", "Text that begins with =, +, - or @: Excel and other programs may run it as a formula when they open the file");
     case "text_number": return t("sheets.lossTextNumber", "Text that looks like a number or a date counts as one here");
     case "merged": return t("sheets.lossMerged", "Merged cells: the text stays in the first cell");
     case "style": return t("sheets.lossStyle", "Colors, borders, alignment and fonts");
@@ -55,3 +57,11 @@ export function lossText(kind: Loss["kind"]): string {
     case "separators": return t("sheets.lossSeparators", "How thousands and decimals are written follows the computer’s settings in Excel");
   }
 }
+
+/** The cells of a CSV file whose text another program may take for a formula. Numbers such as -5 or +1.5 % are none. */
+export function formulaLike(rows: string[][]): { row: number; column: number }[] {
+  return rows.flatMap((row, r) => row.flatMap((text, c) => /^[\t\r ]*[=+\-@]/.test(text) && !/^\s*[+-]?[\d.,\s\u00a0]*\d[\d.,]*\s*%?\s*$/.test(text) ? [{ row: r, column: c }] : []));
+}
+
+/** Excel takes a CSV file for one in its own code page unless this mark is there. `always`: also for one that has only plain letters now. */
+export const csvBytes = (text: string, always = false) => new TextEncoder().encode((always || /[^\0-\x7f]/.test(text) ? "\uFEFF" : "") + text);

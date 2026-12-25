@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { csvText } from "./grid-controls";
 import { appendWorkbookSheets, nameImportedSheets } from "./grid-workbook";
 import { errorMessage, type NoteHost } from "./host";
 import { t } from "./i18n";
+import { csvText } from "./grid-controls";
+import { csvBytes } from "./sheet-losses";
 import { useSheetFiles } from "./sheet-files";
 
 /** The files that are workbooks. */
@@ -24,7 +25,7 @@ export function ImportWorkbook({ host, path, onMade }: { host: NoteHost; path: s
     const { sheets, losses } = await planImport(host, bytes, (count) => count > 1 ? NOTE_LIMIT : FILE_LIMIT);
     if (!await files.confirmImport(name, losses)) return;
     if (sheets.length === 1) {
-      const made = await host.importAttachment!({ name: `${title}.csv`, bytes: new TextEncoder().encode(csvText(sheets[0].rows)), folder });
+      const made = await host.importAttachment!({ name: `${title}.csv`, bytes: csvBytes(csvText(sheets[0].rows), true), folder });
       onMade(made.path);
       return;
     }

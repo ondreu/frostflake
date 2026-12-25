@@ -18,6 +18,7 @@ import { planCsv, sameCell, type CsvChange } from "./cell-write";
 import { ConvertTableDialog } from "./grid-dialog";
 import { InlineView, type PartsContext } from "./preview-parts";
 import { applyPatch, sliceBytes, wholeNotePatches } from "./units";
+import { tooBig, XLSX_LIMITS } from "./xlsx-guard";
 
 export type WorkbookLocation = { start: number; hash: string };
 type Sheet = NoteSheet;
@@ -231,7 +232,6 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   }
 
   function structure(edit: TableEdit) {
-    const shown = values && sheet && sheet.rows.map((row, r) => row.map((raw, c) => values[r]?.[c] ?? raw));
     const since = steps.current.length;
     return write(async ({ source }, { unit, csvIndex, rows }) => {
       unchanged(since, rows);
@@ -239,8 +239,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
         const patch = await host.planTableEdit?.(source, unit, edit);
         return patch ? [patch] : [];
       }
-      // A sort goes by the values on screen, if they are still those of the note.
-      return csvPatches(source, csvIndex, { edit, shown: JSON.stringify(rows) === JSON.stringify(sheet?.rows) ? shown : undefined });
+      return csvPatches(source, csvIndex, { edit });
     });
   }
 
@@ -303,6 +302,8 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     void (async () => {
       if (!await flush()) return;
       let incoming: WorkbookRows[];
+      // Before it is in memory.
+      if (file.size > XLSX_LIMITS.bytes) throw tooBig();
       const xlsx = /\.xls[xm]$/i.test(file.name);
       if (xlsx) {
         const { planImport } = await import("./grid-excel");

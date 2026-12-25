@@ -10,6 +10,7 @@ import { renameWorkbookReferences, type WorkbookRows } from "./grid-workbook.ts"
 import type { FileCell, NoteHost } from "./host.ts";
 import { t } from "./i18n.ts";
 import { lossesOf, type Loss } from "./sheet-losses.ts";
+import { checkXlsx, tooBig, unreadable, XLSX_LIMITS, type XlsxFacts } from "./xlsx-guard.ts";
 
 type ExchangeHost = Pick<NoteHost, "sheetExchange">;
 
@@ -177,6 +178,15 @@ function extent(sheet: Worksheet): { rows: number; columns: number } {
   return { rows, columns };
 }
 
+/** Another font or size than the workbook's own, or a line under what is no link. The one of code is kept. */
+function otherFont(cell: Cell, own: XlsxFacts["font"]): boolean {
+  const { value } = cell;
+  const link = value !== null && typeof value === "object" && "hyperlink" in value;
+  const runs = value !== null && typeof value === "object" && "richText" in value ? value.richText.map((run) => run.font) : [];
+  return [cell.font, ...runs].some((font) => font && ((font.name && own?.name && font.name !== own.name && font.name !== "Consolas")
+    || (font.size && own?.size && font.size !== own.size) || (font.underline && font.underline !== "none" && !link)));
+}
+
 const styled = (cell: Cell) => Boolean((cell.fill?.type === "pattern" && cell.fill.pattern !== "none") || cell.fill?.type === "gradient"
   || Object.values(cell.border ?? {}).some((side) => side && typeof side === "object" && "style" in side)
   || cell.font?.color?.argb || !["", "general"].includes(cell.alignment?.horizontal ?? "") || (cell.font?.bold && typeof cell.value === "number"));
@@ -200,11 +210,13 @@ export const FILE_LIMIT = { rows: 100_000, columns: GRID_MAX_COLUMNS };
 export async function planImport(host: ExchangeHost, bytes: ArrayBuffer | Uint8Array, limitOf: (sheets: number) => { rows: number; columns: number } = () => NOTE_LIMIT):
 Promise<{ sheets: WorkbookRows[]; losses: Loss[] }> {
   if (!host.sheetExchange) throw new Error(t("sheets.noExchange", "This app cannot write XLSX files."));
+  const facts = await checkXlsx(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
   const workbook = await emptyWorkbook();
   try {
-    await workbook.xlsx.load(bytes as ArrayBuffer);
+    // ExcelJS keeps a rule for what a cell accepts once for every cell; the check has seen whether there is one.
+    await workbook.xlsx.load(bytes as ArrayBuffer, { ignoreNodes: ["dataValidations"] });
   } catch {
-    throw new Error(t("sheets.unreadable", "This file cannot be read as an XLSX workbook. If it has a password, save a copy without it."));
+    throw unreadable();
   }
   const all = workbook.worksheets.map((sheet) => ({ sheet, ...extent(sheet) }));
   const pages = all.filter(({ rows }) => rows > 0).length ? all.filter(({ rows }) => rows > 0) : all.slice(0, 1);
@@ -216,6 +228,9 @@ Promise<{ sheets: WorkbookRows[]; losses: Loss[] }> {
         { name: sheet.name, rows, columns, maxRows: limit.rows, maxColumns: limit.columns }));
     }
   }
+  // Every cell up to the last one with a value is made below, also the empty ones.
+  if (pages.reduce((sum, { rows, columns }) => sum + rows * columns, 0) > XLSX_LIMITS.cells) throw tooBig();
+  let characters = 0;
   const found = new Map<Loss["kind"], string[]>();
   const note = (kind: Loss["kind"], cell?: string) => {
     const cells = found.get(kind) ?? [];
@@ -230,20 +245,23 @@ Promise<{ sheets: WorkbookRows[]; losses: Loss[] }> {
     const cells = Array.from({ length: Math.max(1, rows) }, (_, r) => Array.from({ length: Math.max(1, columns) }, (_, c): FileCell => {
       const cell = sheet.getCell(r + 1, c + 1);
       if (cell.note) note("comment", at(cell));
-      if (styled(cell)) note("style");
+      if (styled(cell) || otherFont(cell, facts.font)) note("style");
       if (cell.isMerged) {
         // The other cells of a merged one repeat its text.
         if (cell.master.address !== cell.address) return {};
         note("merged", at(cell));
       }
       const read = fileCell(cell, r === 0 && boldHeader);
+      // Many cells may share one long text or formula.
+      characters += (typeof read.v === "string" ? read.v.length : 0) + (read.f?.length ?? 0);
+      if (characters > XLSX_LIMITS.text) throw tooBig();
       if (read.f === undefined || !names.size) return read;
       const plain = withoutNames(read.f, names);
       if (plain !== read.f) note("names", at(cell));
       return { ...read, f: plain };
     }));
-    const extra = sheet as unknown as { conditionalFormattings?: unknown[]; dataValidations?: { model?: object }; sheetProtection?: unknown };
-    if (extra.conditionalFormattings?.length || Object.keys(extra.dataValidations?.model ?? {}).length) note("rule");
+    const extra = sheet as unknown as { conditionalFormattings?: unknown[]; sheetProtection?: unknown };
+    if (extra.conditionalFormattings?.length || facts.rules) note("rule");
     if (extra.sheetProtection) note("protected");
     if (sheet.getImages().length) note("picture");
     let hidden = sheet.state !== "visible";

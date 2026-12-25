@@ -1858,8 +1858,8 @@ export function browserHost(
     async csvBlock(source, index) {
       return await callTables("pkm_csv_block", source, { index }) as CsvBlockData;
     },
-    async planCsvBlockEdit(source, index, edit) {
-      return toPatch(await callTables("pkm_csv_block_edit", source, { index, edit }));
+    async planCsvBlockEdit(source, index, edit, beside) {
+      return toPatch(await callTables("pkm_csv_block_edit", source, { index, edit, beside }));
     },
     async tableToCsvBlock(source, start, end, info) {
       return toPatch(await callTables("pkm_table_to_csv_block", source, { start, end, info }));
@@ -1867,8 +1867,8 @@ export function browserHost(
     async csvBlockToTable(source, index) {
       return toPatch(await callTables("pkm_csv_block_to_table", source, { index }));
     },
-    async csvToMarkdownTable(csv, delimiter) {
-      return (await callTables("pkm_csv_to_markdown_table", csv, { delimiter: delimiter ?? null })).markdown as string;
+    async csvToMarkdownTable(csv, delimiter, sheets) {
+      return (await callTables("pkm_csv_to_markdown_table", csv, { delimiter: delimiter ?? null, sheets })).markdown as string;
     },
     async sheetExchange(request) {
       const [status, bytes] = (await loadTables()).call("pkm_sheet_exchange", [new TextEncoder().encode(JSON.stringify(request))]);

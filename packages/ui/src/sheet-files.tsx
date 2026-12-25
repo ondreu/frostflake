@@ -6,7 +6,7 @@ import { GridDialog } from "./grid-dialog";
 import type { WorkbookRows } from "./grid-workbook";
 import { errorMessage, type NoteHost } from "./host";
 import { t } from "./i18n";
-import { lossText, placesText, type Loss } from "./sheet-losses";
+import { csvBytes, formulaLike, lossText, placesText, type Loss } from "./sheet-losses";
 
 const EXCEL = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -21,12 +21,6 @@ async function save(host: NoteHost, name: string, bytes: Uint8Array, type: strin
   downloadBytes(name, bytes, type);
   return true;
 }
-
-/** Excel takes a CSV file for one in its own code page unless this mark is there. */
-const csvBytes = (rows: string[][]) => {
-  const text = csvText(rows);
-  return new TextEncoder().encode((/[^\0-\x7f]/.test(text) ? "\uFEFF" : "") + text);
-};
 
 export type SheetFiles = {
   /** The question that is open, to be drawn. */
@@ -75,12 +69,18 @@ export function useSheetFiles(host: NoteHost, onStatus: (text: string) => void):
       const shown = rows.map((row, r) => row.map((text, c) => values?.[r]?.[c] ?? text));
       const formulas = values ? rows.flatMap((row, r) => row.flatMap((_, c) => values[r]?.[c] != null ? [gridAddress({ row: r, column: c })] : [])) : [];
       let as: string | null = "values";
+      const texts = formulaLike(shown).map(({ row, column }) => gridAddress({ row, column }));
+      const risky: Loss[] = texts.length ? [{ kind: "csv_text", cells: texts }] : [];
+      if (!formulas.length && risky.length) {
+        as = await ask(name, t("sheets.csvTitle", "Export as CSV"), t("sheets.csvTextIntro", "Your table stays as it is. Before you open the file elsewhere:"), risky,
+          [{ id: "values", label: t("sheets.export", "Export") }]);
+      }
       if (formulas.length) {
         as = await ask(name, t("sheets.csvTitle", "Export as CSV"), t("sheets.csvIntro", "A CSV file holds text only:"),
-          [{ kind: "csv_formulas", cells: formulas }],
+          [{ kind: "csv_formulas", cells: formulas }, ...risky],
           [{ id: "values", label: t("sheets.csvValues", "Export values") }, { id: "formulas", label: t("sheets.csvFormulas", "Export formulas as text") }]);
       }
-      return as === null ? false : save(host, name, csvBytes(as === "values" ? shown : rows), "text/csv;charset=utf-8");
+      return as === null ? false : save(host, name, csvBytes(csvText(as === "values" ? shown : rows)), "text/csv;charset=utf-8");
     }),
     confirmImport: async (name, losses) => !losses.length || await ask(name, t("sheets.importTitle", "Import workbook"),
       t("sheets.importIntro", "The file itself is not changed. In the imported table this is different:"), losses,

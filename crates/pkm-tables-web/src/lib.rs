@@ -92,6 +92,8 @@ struct BlockEditRequest {
     /// None: the source is a CSV file, not a note.
     index: Option<usize>,
     edit: pkm_core::csv_block::CsvBlockEdit,
+    /// The files in the folder of a CSV file.
+    beside: Option<pkm_core::csv_block::Beside>,
 }
 
 #[derive(serde::Deserialize)]
@@ -104,6 +106,9 @@ struct TableBlockRequest {
 #[derive(serde::Deserialize)]
 struct CsvToTableRequest {
     delimiter: Option<char>,
+    /// The sheets that its formulas read.
+    #[serde(default)]
+    sheets: Vec<pkm_core::sheet::WorkbookSheet>,
 }
 
 fn patch_json(
@@ -157,6 +162,7 @@ pub fn csv_block_edit(source: &[u8], request: &[u8]) -> (i32, String) {
                 source,
                 request.index,
                 &serde_json::to_string(&request.edit).unwrap_or_default(),
+                request.beside.as_ref(),
             ),
         ),
         Err(_) => (
@@ -205,13 +211,16 @@ pub fn csv_to_markdown_table(source: &[u8], request: &[u8]) -> (i32, String) {
         return (3, String::new());
     };
     match serde_json::from_slice::<CsvToTableRequest>(request) {
-        Ok(request) => (
-            0,
-            serde_json::json!({
-                "markdown": pkm_core::table::csv_to_markdown_table(source, request.delimiter),
-            })
-            .to_string(),
-        ),
+        Ok(request) => {
+            match pkm_core::table::csv_to_markdown_table(source, request.delimiter, request.sheets)
+            {
+                Ok(markdown) => (0, serde_json::json!({ "markdown": markdown }).to_string()),
+                Err(error) => (
+                    5,
+                    serde_json::json!({ "error": error.to_string() }).to_string(),
+                ),
+            }
+        }
         Err(_) => (
             5,
             serde_json::json!({ "error": "invalid_request" }).to_string(),

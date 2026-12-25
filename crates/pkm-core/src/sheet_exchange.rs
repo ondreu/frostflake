@@ -56,10 +56,14 @@ pub enum Loss {
     /// Import: a formula that is not known here, or that comes to another
     /// value than in the file, gives way to the value in the file.
     FormulaValue,
-    /// Import: the number stands as it is, its format does not.
+    /// Import: the number's format does not stand, or its last digits: times
+    /// are written to the second.
     Look,
     /// Import: a text that is read as a number, a date or a truth value here.
     TextNumber,
+    /// Import: a text that begins with `=` gets a space before it, or it would
+    /// be a formula here.
+    TextFormula,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -281,6 +285,22 @@ fn cell_text(cell: &FileCell, grouped: bool) -> String {
     }
 }
 
+/// Whether the file has a text here that would be a formula.
+fn begins_formula(cell: &FileCell) -> bool {
+    matches!(&cell.v, serde_json::Value::String(text) if text.starts_with('='))
+}
+
+/// Whether the number read here is the one in the file. A file keeps 15 digits,
+/// and a time in it is right to the millisecond.
+fn same_number(cell: &FileCell, ours: &Value) -> bool {
+    let (Some(ours), Some(theirs)) = (ours.as_number(), cell.v.as_f64()) else {
+        return false;
+    };
+    let timed = cell.z.as_deref().is_some_and(excel::is_time);
+    let rounding = if timed { 0.001 / 86_400.0 } else { 0.0 };
+    (ours - theirs).abs() <= rounding + 1e-14 * ours.abs().max(theirs.abs())
+}
+
 /// A text that a formula would begin gets a space before it.
 fn no_formula(text: String) -> String {
     if text.starts_with('=') {
@@ -365,7 +385,7 @@ pub fn import(sheets: &[FileSheet]) -> (Vec<WorkbookSheet>, Vec<Issue>) {
                     }
                 } else if cell.t == Some('n')
                     && kept[sheet][row][column] == Kept::No
-                    && !looks_alike(cell, text)
+                    && !(looks_alike(cell, text) && same_number(cell, &value))
                 {
                     lost(Loss::Look);
                 }
@@ -377,7 +397,11 @@ pub fn import(sheets: &[FileSheet]) -> (Vec<WorkbookSheet>, Vec<Issue>) {
                     }
                     if kept[sheet][row][column] != Kept::No {
                         *text = format!("={formula}");
+                        continue;
                     }
+                }
+                if row > 0 && begins_formula(cell) {
+                    lost(Loss::TextFormula);
                 }
             }
         }

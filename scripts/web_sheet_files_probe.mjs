@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const playwright = require("playwright");
 const { Workbook } = require("exceljs");
+const JSZip = createRequire(require.resolve("exceljs"))("jszip");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist"));
 const evidence = resolve(process.env.FROSTFLAKE_SHEETS_EVIDENCE ?? join(root, "test-results", "sheet-files"));
@@ -58,6 +59,16 @@ async function officeFile() {
   return Buffer.from(await book.xlsx.writeBuffer());
 }
 
+/** One sheet with a merged range of every cell that Excel has. */
+async function bombFile() {
+  const book = new Workbook();
+  book.addWorksheet("One").getCell("A1").value = "x";
+  const zip = await JSZip.loadAsync(await book.xlsx.writeBuffer());
+  const page = await zip.file("xl/worksheets/sheet1.xml").async("string");
+  zip.file("xl/worksheets/sheet1.xml", page.replace("</sheetData>", '</sheetData><mergeCells><mergeCell ref="A1:XFD1048576"/></mergeCells>'));
+  return zip.generateAsync({ type: "nodebuffer" });
+}
+
 const failures = [];
 const browser = await playwright[browserName].launch();
 
@@ -81,10 +92,11 @@ async function journey(device, theme) {
     await page.goto(`${base}?store=opfs`);
     await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
     const office = await officeFile();
-    await page.evaluate(async ({ files, office }) => {
+    await page.evaluate(async ({ files, office, bomb }) => {
       for (const [path, content] of Object.entries(files)) await window.pkmSpike.store.put(path, new TextEncoder().encode(content));
       await window.pkmSpike.store.put("Office plan.xlsx", new Uint8Array(office));
-    }, { files: { [NOTE]: TRIP, "Money/Year.csv": YEAR, "Money/Costs.csv": COSTS }, office: [...office] });
+      await window.pkmSpike.store.put("Bomb.xlsx", new Uint8Array(bomb));
+    }, { bomb: [...await bombFile()], files: { [NOTE]: TRIP, "Money/Year.csv": YEAR, "Money/Costs.csv": COSTS }, office: [...office] });
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
 
@@ -198,6 +210,25 @@ async function journey(device, theme) {
     await both.xlsx.load(year.bytes);
     assert.deepEqual([year.name, ...both.worksheets.map((one) => one.name)], ["Year.xlsx", "Year", "Costs"]);
     await page.keyboard.press("Escape");
+
+    // A row of the file that Year.csv reads: refused, with the reason, and nothing is written.
+    await open("Money/Costs.csv");
+    const read = page.locator(".csv-grid").filter({ visible: true }).filter({ hasText: "From" }).first();
+    const rent = read.locator('[data-grid-cell="B2"]').filter({ hasText: "$900.00" });
+    await rent.waitFor();
+    if (phone) await rent.tap();
+    await rent.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Insert row above", exact: true }).click();
+    const refused = read.locator(".csv-unsaved");
+    await refused.filter({ hasText: "Year.csv" }).waitFor();
+    assert.equal(await text("Money/Costs.csv"), COSTS);
+    await shot("4b-read-elsewhere");
+
+    // A small file that would fill the memory is refused before it is opened.
+    await open("Bomb.xlsx");
+    await page.locator("[data-import-workbook]").click();
+    await page.getByRole("alert").filter({ hasText: "too large to import safely" }).waitFor();
+    await shot("4c-too-large");
 
     // 5. An XLSX file's page makes a note of its two sheets; the file stays.
     await open("Office plan.xlsx");

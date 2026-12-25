@@ -393,9 +393,9 @@ export const tauriHost: NoteHost = {
     if (output?.error) throw { message: output.error };
     return output as CsvBlockData;
   },
-  async planCsvBlockEdit(source, index, edit: CsvBlockEdit) {
+  async planCsvBlockEdit(source, index, edit: CsvBlockEdit, beside) {
     const patch = JSON.parse(await invoke<string>("plan_csv_block_edit", {
-      source, request: JSON.stringify({ index, edit }),
+      source, request: JSON.stringify({ index, edit, beside }),
     }));
     if (patch?.error) throw { message: patch.error };
     return patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } as Patch : null;
@@ -410,8 +410,8 @@ export const tauriHost: NoteHost = {
     if (patch?.error) throw { message: patch.error };
     return patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } as Patch : null;
   },
-  async csvToMarkdownTable(csv, delimiter) {
-    const output = JSON.parse(await invoke<string>("csv_to_markdown_table", { csv, delimiter: delimiter ?? null }));
+  async csvToMarkdownTable(csv, delimiter, sheets) {
+    const output = JSON.parse(await invoke<string>("csv_to_markdown_table", { csv, delimiter: delimiter ?? null, sheets }));
     if (output?.error) throw { message: output.error };
     return output.markdown as string;
   },
