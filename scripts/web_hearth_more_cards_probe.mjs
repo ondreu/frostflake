@@ -61,8 +61,13 @@ async function journey(name, viewport, phone, colorScheme) {
   const card = (template) => hearth.locator(`article[data-card="${template}"]`);
   const shot = async (label) => { if (shots) { await page.waitForTimeout(400); await page.screenshot({ path: join(shots, `${name}-${label}.png`) }); } };
   const show = async (template) => {
-    await card(template).scrollIntoViewIfNeeded();
-    await card(template).locator('.artefact-frame:not([inert]) > main[aria-busy="false"]').waitFor();
+    // The cards above grow while they load and push this one out of view again,
+    // where it rests by design: so scroll after it, as a person does.
+    const runs = card(template).locator('.artefact-frame:not([inert]) > main[aria-busy="false"]');
+    for (const end = Date.now() + 12_000; ;) {
+      await card(template).scrollIntoViewIfNeeded();
+      try { return await runs.waitFor({ timeout: 1_000 }); } catch (error) { if (Date.now() > end) throw error; }
+    }
   };
   const undo = async () => { await toast.getByRole("button", { name: "Undo" }).click(); await toast.getByText("Undone.").waitFor(); };
   const add = async (title) => {

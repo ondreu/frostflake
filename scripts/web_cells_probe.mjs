@@ -450,7 +450,10 @@ async function walk(browser, view) {
     console.log(`${label}: passed`);
   } catch (error) {
     await page?.screenshot({ path: join(shots, `${label}-failed.png`) }).catch(() => {});
-    error.message = `${label}: ${error.message}`;
+    // A list did not open again after Back, once in CI on December 25, 2026, and not in 96 tries since: say what was there.
+    const shown = await page?.evaluate(() => JSON.stringify({ view: document.querySelector(".phone-shell")?.dataset.view, history: history.state,
+      text: document.body.innerText.replace(/\s+/g, " ").slice(0, 300) })).catch(() => "");
+    error.message = `${label}: ${error.message}\n${shown ?? ""}`;
     throw error;
   } finally { await context.close(); }
 }
