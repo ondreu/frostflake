@@ -28,6 +28,10 @@ import { artifactMarkdown } from "./artifact-markdown";
 import { onHearthCard, takeHearthCard } from "./hearth-pending";
 import "./hearth.css";
 import { shownName } from "./note-names.ts";
+import { cleanArtifactSource } from "./artifact-source.ts";
+import { artifactRun, noteRun } from "./artifact-runs.ts";
+import { stopText } from "./artifact-stops.ts";
+import { cardArtifact, followed } from "./hearth-link.ts";
 
 const mark = new URL("../../../assets/brand/flamefold.svg", import.meta.url).href;
 export const hearthSymbol = new URL("../../../assets/brand/flamefold-symbolic.svg", import.meta.url).href;
@@ -52,6 +56,8 @@ const label = {
 const STARTERS = ["tasks", "notes", "quick-capture", "daily-note"];
 const SIZE_LIMIT = 2 * 1024 * 1024;
 const uiError = () => t("hearth.writeFailed", "Hearth could not save the change. Reload and try again.");
+
+type CardEvent = "show" | "hide" | "heartbeat" | "rest" | "restart";
 
 export type HearthSession = { layout?: HearthLayout; cards: Map<string, string> };
 
@@ -159,8 +165,12 @@ export function Hearth(props: Props) {
   const recovery = useMemo(() => loadHearthRecovery(vaultKey), [vaultKey, recoveryTick]);
   const [cardStates, setCardStates] = useState<Map<string, CardLifecycleState>>(new Map());
   const [cardStopReasons, setCardStopReasons] = useState<Map<string, CardStopReason>>(new Map());
+  const [follow, setFollow] = useState<{ card: HearthCard; saved: number } | null>(null);
+  const cardsNow = useRef<HearthCard[]>([]);
   const watchdog = useRef(createCardWatchdog({
     onStop: (id, reason) => {
+      const card = cardsNow.current.find((entry) => entry.id === id), run = card && artifactRun(cardArtifact(card));
+      if (run && reason !== "teardown") noteRun(cardArtifact(card), run.version, "stopped", stopText(reason === "revoked" ? "revoked" : "unresponsive"));
       setCardStates((previous) => new Map(previous).set(id, "stopped"));
       setCardStopReasons((previous) => new Map(previous).set(id, reason));
     },
@@ -178,7 +188,9 @@ export function Hearth(props: Props) {
   const targetDialog = useRef<HTMLDialogElement>(null);
   const copyDialog = useRef<HTMLDialogElement>(null);
   const restoreDialog = useRef<HTMLDialogElement>(null);
+  const followDialog = useRef<HTMLDialogElement>(null);
   const layout = snapshot?.layout ?? EMPTY_HEARTH;
+  cardsNow.current = layout.cards;
   const persistent = Boolean(canWrite && host.hearthRead && host.hearthWrite && host.hearthCardWrite);
   const medium = box.width < 720;
   const columns = medium ? 8 : 12;
@@ -239,6 +251,9 @@ export function Hearth(props: Props) {
     if (configure && !configureDialog.current?.open) configureDialog.current?.showModal();
   }, [configure]);
   useEffect(() => {
+    if (follow && !followDialog.current?.open) followDialog.current?.showModal();
+  }, [follow]);
+  useEffect(() => {
     if (restorePreview && !restoreDialog.current?.open) restoreDialog.current?.showModal();
   }, [restorePreview]);
 
@@ -279,13 +294,12 @@ export function Hearth(props: Props) {
   const grantedRuns = useRef(new Set<string>());
   useEffect(() => {
     for (const card of layout.cards) {
-      if (hasArtifactPermission(vaultKey, `hearth:${card.id}`, "run")) grantedRuns.current.add(card.id);
+      if (hasArtifactPermission(vaultKey, cardArtifact(card), "run")) grantedRuns.current.add(card.id);
     }
   }, [layout.cards, vaultKey]);
   useEffect(() => subscribeArtifactPermissions(() => {
     for (const card of layout.cards) {
-      const instance = `hearth:${card.id}`;
-      const granted = hasArtifactPermission(vaultKey, instance, "run");
+      const granted = hasArtifactPermission(vaultKey, cardArtifact(card), "run");
       const was = grantedRuns.current.has(card.id);
       if (was && !granted) watchdog.current.revoke(card.id);
       else if (!was && granted) grantedRuns.current.add(card.id);
@@ -335,6 +349,7 @@ export function Hearth(props: Props) {
     if (!placed) throw new Error(t("hearth.full", "This dashboard is full. Enable Scrollable dashboard or rearrange the cards."));
     const card = placed.card;
     if (definition.profile) card.profile = definition.profile;
+    if (definition.follows) card.follows = definition.follows;
     if (setup?.notePath) card.notePath = setup.notePath;
     let made = definition.source;
     if (setup?.habits?.length) {
@@ -356,7 +371,7 @@ export function Hearth(props: Props) {
       window.setTimeout(() => viewport.current?.querySelector(`[data-card-id="${CSS.escape(card.id)}"]`)
         ?.scrollIntoView({ block: "nearest", behavior: "instant" }), 50);
       if (placed.scrollableEnabled && !phone) setStatus(t("hearth.scrollEnabledForAdd", "Scrollable dashboard enabled so every card stays reachable."));
-      if (persistent && meta.source === "import") saveArtifactToLibrary(vaultKey, {
+      if (persistent && meta.source === "import" && !definition.follows) saveArtifactToLibrary(vaultKey, {
         id: card.id, title: definition.title, description: definition.description, source: definition.source, profile: definition.profile,
       });
     } catch (failure) {
@@ -372,7 +387,7 @@ export function Hearth(props: Props) {
   addPending.current = () => {
     if (!snapshot || pending.current || !persistent) return;
     const card = takeHearthCard();
-    if (card) void add({ id: `import:${newId()}`, title: card.title, description: "", source: card.source }, { source: "import" })
+    if (card) void add({ id: `import:${newId()}`, title: card.title, description: "", source: card.source, follows: card.follows }, { source: "import" })
       .catch((failure) => setError(errorMessage(failure) || uiError()));
   };
   useEffect(() => { addPending.current(); }, [snapshot, persistent]);
@@ -382,7 +397,7 @@ export function Hearth(props: Props) {
     try {
       await save(removeCardFromLayout(layout, card.id));
       setStatus(t("hearth.removed", "{title} removed.", { title: card.title }));
-      if (persistent && source && !card.template) saveArtifactToLibrary(vaultKey, {
+      if (persistent && source && !card.template && !followed(card)) saveArtifactToLibrary(vaultKey, {
         id: card.id, title: card.title, description: "", source, profile: card.profile === "preact-htm" ? card.profile : undefined,
       });
     } catch { /* The failed layout write already surfaced its error. */ }
@@ -571,6 +586,34 @@ export function Hearth(props: Props) {
     } catch (failure) { setError(errorMessage(failure) || uiError()); }
   }
 
+  /** Brings the card's own page up to the artifact it follows, for a use that needs a page of its own. */
+  async function refreshCopy(card: HearthCard) {
+    const path = followed(card);
+    if (!path) return;
+    const source = cleanArtifactSource((await host.readNote(path)).source), own = await host.hearthCardRead!(card.id);
+    if (own.source !== source) await host.hearthCardWrite!(card.id, source, own.revision);
+  }
+
+  async function offerFollow(card: HearthCard) {
+    setError("");
+    let saved = 0;
+    try { saved = followed(card) ? 0 : (await host.hearthArtifactRead?.(card.id))?.records.length ?? 0; } catch { /* Unreadable: there is nothing to mention. */ }
+    setFollow({ card, saved });
+  }
+
+  async function followArtifact(path: string | null, card: HearthCard) {
+    setError("");
+    try {
+      // On its own again: with the page as it is now, not as it was once.
+      if (path === null) await refreshCopy(card).catch(() => { /* The artifact is gone; the last copy stays. */ });
+      await save({ ...layout, cards: layout.cards.map((entry) => entry.id === card.id ? { ...entry, follows: path ?? undefined } : entry) });
+      setStatus(path ? t("hearth.follows", "{title} now follows {file}.", { title: card.title, file: shownName(path) })
+        : t("hearth.followsNot", "{title} is its own page now.", { title: card.title }));
+      followDialog.current?.close();
+      setFollow(null);
+    } catch (failure) { setError(errorMessage(failure) || uiError()); }
+  }
+
   async function pickVault(card: HearthCard) {
     try {
       const vaults = (await props.vaultSwitcher?.listVaults() ?? []).filter((entry) => entry.kind === "app" && entry.writable && entry.id !== vaultKey);
@@ -584,6 +627,7 @@ export function Hearth(props: Props) {
     if (!targetCopy || !props.vaultSwitcher?.copyHearthArtifact || busy) return;
     setBusy(true);
     try {
+      await refreshCopy(targetCopy.card);
       await props.vaultSwitcher.copyHearthArtifact(targetCopy.card.id, targetCopy.target, exportName(targetCopy.card.title));
       targetDialog.current?.close();
       setTargetCopy(null);
@@ -612,11 +656,12 @@ export function Hearth(props: Props) {
     }
   }
 
-  const onLifecycle = useCallback((id: string, event: "show" | "hide" | "heartbeat" | "restart") => {
+  const onLifecycle = useCallback((id: string, event: CardEvent) => {
     const wd = watchdog.current;
     if (event === "show") { const state = wd.setVisible(id, true); setCardStates((previous) => new Map(previous).set(id, state)); }
     else if (event === "hide") { const state = wd.setVisible(id, false); setCardStates((previous) => new Map(previous).set(id, state)); }
     else if (event === "heartbeat") wd.heartbeat(id);
+    else if (event === "rest") wd.rest(id);
     else if (event === "restart") { wd.restart(id); setCardStates((previous) => new Map(previous).set(id, "running")); setCardStopReasons((previous) => { const next = new Map(previous); next.delete(id); return next; }); }
   }, []);
   const cards = phone ? phoneCards(layout.cards) : layout.cards;
@@ -685,6 +730,8 @@ export function Hearth(props: Props) {
             onPermissions={() => setPermissions(true)}
             onConfigure={card.template === "selected-note" ? () => { setError(""); setConfigure({ card, path: typeof card.notePath === "string" ? card.notePath : "" }); } : undefined}
             onRemove={(source) => removeCard(card, source)}
+            onFollow={persistent && !card.template ? () => void offerFollow(card) : undefined}
+            onUnfollow={persistent && followed(card) ? () => void followArtifact(null, card) : undefined}
             onCopyToVault={persistent && props.vaultSwitcher?.copyHearthArtifact ? () => pickVault(card) : undefined}
             onCopy={(source) => setCopy({ path: "", title: card.title, source, profile: typeof card.profile === "string" ? card.profile : undefined })} editing={editing}
             lifecycle={cardStates.get(card.id) ?? "running"} stopReason={cardStopReasons.get(card.id)}
@@ -747,6 +794,14 @@ export function Hearth(props: Props) {
       <NoteChooser host={host} recent={recent} value={configure.path} onPick={(path) => { if (!busy) void configureNote(path); }} />
       <footer><button type="button" onClick={() => configureDialog.current?.close()}>{t("common.cancel", "Cancel")}</button></footer>
     </dialog>}
+    {follow && <dialog ref={followDialog} className="hearth-dialog hearth-dialog--notes" onClose={() => setFollow(null)} aria-label={t("hearth.followTitle", "Follow an artifact")}>
+      <h2>{t("hearth.followTitle", "Follow an artifact")}</h2>
+      <p>{t("hearth.followText", "The card then runs this file: every change of the artifact shows here, with the data saved in it.")}
+        {follow.saved > 0 && <>{" "}{t("hearth.followSaved", "What this card saved itself ({count} entries) stays in its own page and is not shown.", { count: follow.saved })}</>}</p>
+      {error && <p role="alert">{error}</p>}
+      <NoteChooser artifacts host={host} recent={recent} value={followed(follow.card) ?? undefined} onPick={(path) => { if (!busy) void followArtifact(path, follow.card); }} />
+      <footer><button type="button" onClick={() => followDialog.current?.close()}>{t("common.cancel", "Cancel")}</button></footer>
+    </dialog>}
     {targetCopy && <dialog ref={targetDialog} className="hearth-dialog" onClose={() => setTargetCopy(null)} aria-label={t("hearth.copyVault", "Copy to another vault")}>
       <form onSubmit={(event) => { event.preventDefault(); void copyToVault(); }}>
         <label>{t("hearth.destination", "Destination vault")}<select autoFocus value={targetCopy.target}
@@ -771,20 +826,22 @@ export function Hearth(props: Props) {
   </section>;
 }
 
-function HearthItem({ card, host, session, props, style, persistent, onPermissions, onRemove, onCopy, onError, editing, controls, templateCandidate, onConfigure, onCopyToVault, onTemplateAutorun, lifecycle, stopReason, onLifecycle, onUndo, refreshKey }: {
+function HearthItem({ card, host, session, props, style, persistent, onPermissions, onRemove, onCopy, onError, editing, controls, templateCandidate, onConfigure, onCopyToVault, onTemplateAutorun, lifecycle, stopReason, onLifecycle, onUndo, refreshKey, onFollow, onUnfollow }: {
   card: HearthCard; host: NoteHost; session: HearthSession; props: Props; style?: CSSProperties; persistent: boolean;
   onPermissions(): void; onRemove(source?: string): void | Promise<void>; onCopy(source: string): void; onError(reason: string): void;
   editing: boolean; controls: ReactNode; templateCandidate: boolean; onTemplateAutorun(): void; onConfigure?: () => void; onCopyToVault?: () => void | Promise<void>;
   lifecycle: CardLifecycleState; stopReason?: CardStopReason;
   onUndo(run: () => Promise<unknown>, action: ArtifactAction): void; refreshKey: string;
-  onLifecycle(id: string, event: "show" | "hide" | "heartbeat" | "restart"): void;
+  onLifecycle(id: string, event: CardEvent): void;
+  onFollow?: () => void; onUnfollow?: () => void;
 }) {
   const article = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState(false);
   const [source, setSource] = useState<Snapshot | null>(null);
   const [sourceVersion, setSourceVersion] = useState(0);
   const [problem, setProblem] = useState("");
-  const memory = session.cards.get(card.id);
+  const path = followed(card);
+  const memory = path ? undefined : session.cards.get(card.id);
   useEffect(() => {
     const node = article.current;
     if (!node) return;
@@ -809,15 +866,16 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
     return () => { window.clearTimeout(timer); observer.disconnect(); };
   }, [card.id, onLifecycle]);
   useEffect(() => {
-    if (memory !== undefined || !host.hearthCardRead) return;
+    if (memory !== undefined || !path && !host.hearthCardRead) return;
     let mounted = true;
-    void host.hearthCardRead(card.id).then((value) => { if (mounted) { setSource(value); setProblem(""); } },
-      (failure) => { if (mounted) setProblem(errorMessage(failure) || t("hearth.missing", "This card’s artifact is unavailable.")); });
+    void (path ? host.readNote(path) : host.hearthCardRead!(card.id)).then((value) => { if (mounted) { setSource(value); setProblem(""); } },
+      (failure) => { if (!mounted) return; setSource(null); setProblem(path ? t("hearth.followedGone", "The artifact this card follows was moved or deleted: {path}", { path }) : errorMessage(failure) || t("hearth.missing", "This card’s artifact is unavailable.")); });
     return () => { mounted = false; };
-  }, [host, card.id, memory, props.refresh]);
+  }, [host, card.id, path, memory, props.refresh]);
   const availableSource = memory ?? source?.source;
   async function latestSource(): Promise<string> {
     if (memory !== undefined) return memory;
+    if (path) return (await host.readNote(path)).source;
     return (await host.hearthCardRead!(card.id)).source;
   }
   function useLatest(action: (current: string) => void) {
@@ -827,7 +885,8 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
     <header className="hearth-card-head"><h2>{card.title}</h2>
       {availableSource !== undefined && <HearthCardActions vaultKey={props.vaultKey} artifactId={card.id} title={card.title} source={availableSource}
         profile={card.profile === "preact-htm" ? card.profile : undefined} revision={source?.revision} getSource={latestSource}
-        onEditSave={async (next, openingRevision) => {
+        onFollow={onFollow} onUnfollow={onUnfollow} onOpenArtifact={path ? () => props.openNote(path) : undefined}
+        onEditSave={path ? undefined : async (next, openingRevision) => {
           if (new TextEncoder().encode(next).length > SIZE_LIMIT) throw new Error(t("hearth.tooLarge", "The artifact exceeds 2 MB."));
           if (persistent && openingRevision) setSource(await host.hearthCardWrite!(card.id, next, openingRevision));
           else if (persistent) throw new Error(uiError());
@@ -840,14 +899,14 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
       {problem && editing && <button type="button" onClick={() => { void onRemove(); }}>{t("hearth.remove", "Remove")}</button>}
     </header>
     {controls}
-    {problem && <p className="hearth-card-status" role="alert">{problem}</p>}
+    {problem && <div className="hearth-card-status" role="alert"><p>{problem}</p>
+      {path && onFollow && <button type="button" onClick={onFollow}>{t("hearth.followAgain", "Choose the artifact")}</button>}
+      {path && onUnfollow && <button type="button" onClick={onUnfollow}>{t("hearth.useCopy", "Use the last copy")}</button>}
+    </div>}
     {lifecycle === "stopped" && <p className="hearth-card-status" role="alert">
-      {stopReason === "revoked"
-        ? t("hearth.cardRevoked", "Stopped: this card's permission was revoked.")
-        : stopReason === "watchdog"
-          ? t("hearth.cardWatchdog", "Stopped: this card stopped responding.")
-          : t("hearth.cardStopped", "Stopped.")}
-      {stopReason === "revoked" && <button type="button" onClick={() => onLifecycle(card.id, "restart")}>{t("hearth.cardRestart", "Run again")}</button>}
+      {stopReason === "revoked" ? stopText("revoked") : stopReason === "watchdog" ? stopText("unresponsive")
+        : t("hearth.cardLeft", "Stopped when Hearth was closed.")}{" "}
+      <button type="button" onClick={() => onLifecycle(card.id, "restart")}>{t("hearth.cardRestart", "Run again")}</button>
     </p>}
     {availableSource !== undefined && <div className="hearth-card-body" inert={editing || undefined}>
       <HearthCardContent key={sourceVersion} host={host} card={card} source={memory} visible={visible && lifecycle !== "stopped"} onOpenNote={(path) => props.openNote(path)}
@@ -855,7 +914,8 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
         onVaultChanged={props.onVaultChanged} allowTemplateAutorun={templateCandidate} onTemplateAutorun={onTemplateAutorun}
         ephemeralPermissions={!persistent} onUndo={onUndo} refreshKey={refreshKey}
         onHeartbeat={() => onLifecycle(card.id, "heartbeat")}
-        onWatchdogTick={() => onLifecycle(card.id, "heartbeat")} />
+        onWatchdogTick={() => onLifecycle(card.id, "heartbeat")}
+        onRest={() => onLifecycle(card.id, "rest")} />
     </div>}
   </article>;
 }

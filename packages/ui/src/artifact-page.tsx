@@ -22,8 +22,8 @@ function draftsOf(host: NoteHost): Map<string, Draft> {
 export default function ArtifactPage({ host, path, title, canWrite, onAskAi, onHearth, onOpenNote, onOpenTasks, onChanged }: {
   host: NoteHost; path: string; title: ReactNode; canWrite: boolean;
   onAskAi?: () => void;
-  /** Puts a copy of the page on Hearth as a card; its saved data stays in the file. */
-  onHearth?: (card: { title: string; source: string }) => void;
+  /** Puts a card on Hearth that follows this artifact. */
+  onHearth?: (card: { title: string; source: string; follows: string }) => void;
   onOpenNote: (path: string) => Promise<void> | void; onOpenTasks: () => void; onChanged: () => void;
 }) {
   const drafts = draftsOf(host);
@@ -46,7 +46,7 @@ export default function ArtifactPage({ host, path, title, canWrite, onAskAi, onH
   }
   function toHearth() {
     setProblem("");
-    host.readNote(path).then(({ source }) => onHearth!({ title: (path.split("/").pop() ?? path).replace(/\.artifact\.html$/i, ""), source: cleanArtifactSource(source) }),
+    host.readNote(path).then(({ source }) => onHearth!({ title: (path.split("/").pop() ?? path).replace(/\.artifact\.html$/i, ""), source: cleanArtifactSource(source), follows: path }),
       (error) => setProblem(errorMessage(error)));
   }
   function drop() { drafts.delete(path); setDraft(null); setProblem(""); }

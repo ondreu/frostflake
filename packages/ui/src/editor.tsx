@@ -41,6 +41,7 @@ import { FileOpening, hasFilePage, type FileRequest, type FileTools } from "./fi
 import { FilePage, UnsavedMarks } from "./file-tab";
 import { askWith, fileMoved, findFile, forgetFiles, isUnsaved, keepFiles, lookAtFiles, mayLeave, openFile, unsavedFiles, watchFiles, type OpenFile } from "./open-files";
 import { placeIn, type AnnotationPlace } from "./pdf-annotations";
+import { setRunVault } from "./artifact-runs";
 import { ArtifactRuntimeContext, clearArtifactSession } from "./artifact-view";
 import type { GridHandle } from "./markdown-grid";
 import type { WorkbookLocation } from "./workbook-view";
@@ -362,7 +363,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }, []);
   const homeView = resolveHomeView(mobile ? phoneHome : homePreference, hearthAvailable);
   const homeTab = homeView === "hearth" ? HEARTH : QUICK;
-  useEffect(() => () => clearArtifactSession(vaultKey), [vaultKey]);
+  useEffect(() => { setRunVault(vaultKey); return () => clearArtifactSession(vaultKey); }, [vaultKey]);
   const [workspace, setWorkspace] = useState(() => !mobile && vaultKey ? applyHomeChoice(readWorkspace(workspaceKey(vaultKey), homeTab), homeTab)
     // The phone starts on Home, with the notes that were open one tap away.
     : blankTab(vaultKey ? readWorkspace(workspaceKey(vaultKey, true), homeTab) : { tabs: [], active: "" }, homeTab));

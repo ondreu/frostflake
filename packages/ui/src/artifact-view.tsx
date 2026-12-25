@@ -4,9 +4,13 @@ import { createPortal } from "react-dom";
 import type { ArtifactRecord, ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import { ArtifactRunner, clearArtifactDrafts } from "./artifact-runner";
 import { createArtifactBridgeGuard } from "./hearth-bridge-guard";
+import { artifactAsks, describeAsks, newAsks } from "./artifact-asks.ts";
+import { clickRefusal, type ClickRefusal } from "./artifact-gesture.ts";
+import { clearArtifactRuns, noteRun, noteRunError } from "./artifact-runs.ts";
+import { stopText } from "./artifact-stops.ts";
 import { artifactNetworkUrl, fetchArtifactText } from "./artifact-network";
 import {
-  grantArtifactPermission, hasArtifactPermission, hasVaultArtifactPermission, subscribeArtifactPermissions,
+  allowedAsks, grantArtifactPermission, hasArtifactPermission, hasVaultArtifactPermission, subscribeArtifactPermissions,
   type ArtifactAction, type ArtifactCapability,
 } from "./artifact-permissions";
 import { vaultPermissionCopy } from "./artifact-grants.ts";
@@ -30,7 +34,7 @@ export const ArtifactRuntimeContext = createContext<{
   refresh?: number;
 }>({});
 
-type ArtifactRequest = { method: string; args: unknown[]; gesture: boolean };
+type ArtifactRequest = { method: string; args: unknown[]; gesture: boolean; refusal?: ClickRefusal };
 const MAX_RECORD_INPUT = 16 * 1024;
 const MAX_RECORDS = 1000;
 const MAX_SESSION_ARTIFACTS = 100;
@@ -39,6 +43,7 @@ const sessionArtifacts = new Map<string, { hash: string; revision: string; recor
 /** Drop runtime-only state when the owning vault closes. */
 export function clearArtifactSession(vaultKey?: string) {
   clearArtifactDrafts();
+  clearArtifactRuns();
   if (vaultKey === undefined) {
     sessionArtifacts.clear();
     return;
@@ -122,7 +127,7 @@ function artifactStateRecords(source: string): ArtifactRecord[] {
 
 export function ArtifactView({ host, path, selection, fence, fallbackSource = "", hearthId, visible = true,
   templateId, allowTemplateAutorun = false, frequentNotes, selectedNotePath, onOpenNote, onOpenTasks,
-  onVaultChanged, onTemplateAutorun, embedded = false, sessionOnly = false, ephemeralPermissions = false, titleOverride, profileOverride, onHeartbeat, onWatchdogTick, onUndo, refreshKey, fit = false }: {
+  onVaultChanged, onTemplateAutorun, embedded = false, sessionOnly = false, ephemeralPermissions = false, titleOverride, profileOverride, onHeartbeat, onWatchdogTick, onRest, onUndo, refreshKey, keepDrafts = false, fit = false }: {
   host: NoteHost;
   path?: string;
   selection?: ArtifactSelection;
@@ -148,6 +153,9 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   ephemeralPermissions?: boolean;
   onHeartbeat?: () => void;
   onWatchdogTick?: () => void;
+  onRest?: () => void;
+  /** Keep half-written text while the page is off screen. */
+  keepDrafts?: boolean;
   embedded?: boolean;
   sessionOnly?: boolean;
   titleOverride?: string;
@@ -191,6 +199,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   const sessionKey = `${vaultKey ?? ""}\u0000${instance}`;
   const sessionState = useRef<{ hash: string; revision: string; records: ArtifactRecord[] } | null>(sessionArtifacts.get(sessionKey) ?? null);
   const sessionPermissions = useRef(new Set<ArtifactCapability>());
+  const sessionRun = useRef<ReturnType<typeof allowedAsks>>(null);
   const permissionVaultKey = ephemeralPermissions ? undefined : vaultKey;
   const previousVaultKey = useRef(vaultKey);
 
@@ -294,8 +303,10 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   useEffect(() => {
     let live = true;
     if (!(hearthId ? host.hearthArtifactRead || fallbackSource : host.readArtifact && path)) return;
+    const was = current.current;
     readCurrentArtifact().then((next) => {
-      if (!live) return;
+      // Data the page saved meanwhile is newer than what was read here.
+      if (!live || current.current !== was) return;
       current.current = next;
       setSnapshot(next);
       setMessage(null);
@@ -306,10 +317,33 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       setMessage(errorMessage(error) ?? t("artifact.readFailed", "The artifact could not be read."));
     });
     return () => { live = false; };
-  }, [host, path, target, hearthId, fallbackSource, sessionOnly, refresh]);
+    // A card that follows a file reads it again after any change in the vault.
+  }, [host, path, target, hearthId, fallbackSource, sessionOnly, refresh, path ? refreshKey : ""]);
 
   const templateTrusted = useMemo(() => Boolean(hearthId && templateId && snapshot && isTrustedHearthTemplate(templateId, snapshot.source)),
     [hearthId, templateId, snapshot?.source]);
+  // A changed page may ask for more than the user allowed the one before. Then
+  // it waits: old permissions never carry new requests along.
+  const allowedNow = () => !hash ? null : permissionVaultKey ? allowedAsks(permissionVaultKey, instance) : sessionRun.current;
+  // Read at each request too: the bridge lives longer than one picture of this view.
+  const asksMore = () => {
+    const last = allowedNow();
+    return last && last.contentHash !== hash && source && !templateTrusted ? newAsks(source, last.asks) : [];
+  };
+  const allowed = allowedNow();
+  const changed = Boolean(allowed && allowed.contentHash !== hash);
+  const more = asksMore();
+  const waiting = more.length
+    ? { text: t("artifact.changedAsksMore", "This page was changed and now also asks for this: {asks}. It waits for your OK.", { asks: describeAsks(more).map((ask) => ask.text).join("; ") }), run: t("artifact.runNew", "Run the new version") }
+    : changed && permissionVaultKey && !hasArtifactPermission(permissionVaultKey, instance, "run", hash)
+      ? { text: t("artifact.changedSince", "This page was changed since you allowed it to run."), run: t("artifact.runNew", "Run the new version") }
+      : undefined;
+  // Allowed before the app kept what a page asks for: the version it was allowed for says it.
+  useEffect(() => {
+    if (permissionVaultKey && hash && source && allowed && !allowed.known && allowed.contentHash === hash) {
+      grantArtifactPermission(permissionVaultKey, instance, "run", hash, undefined, undefined, artifactAsks(source));
+    }
+  }, [permissionVaultKey, hash, source, instance, allowed?.known]);
   const bridge = useMemo(() => createArtifactBridgeGuard({
     host,
     vaultApi: () => {
@@ -359,6 +393,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
 
   function permitted(capability: ArtifactCapability): boolean {
     if (!hash) return false;
+    if (capability === "run" && asksMore().length) return false;
     if (capability !== "run" && builtInMay(templateId, templateTrusted, permitted("run"), capability)) return true;
     const binding = vaultApiRef.current ?? vaultApi;
     if (binding && binding.module.isVaultCapability(capability)) {
@@ -371,6 +406,16 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       : sessionPermissions.current.has(capability);
   }
 
+  function allowRun() {
+    if (!hash) return;
+    const asks = artifactAsks(source ?? "");
+    if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, "run", hash, undefined, undefined, asks);
+    else {
+      sessionPermissions.current.add("run");
+      sessionRun.current = { asks, contentHash: hash, known: true };
+    }
+  }
+
   const profile = profileOverride ?? fence?.profile;
   // Hearth passes profileOverride "plain" for every non-Preact card; the
   // autorun gate keys on the Preact profile (see hearth-autorun.ts).
@@ -379,11 +424,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     if (!hearthId || !hearthTemplateMayAutorun(profile, templateTrusted, allowTemplateAutorun) || !hash) return;
     if (permitted("run")) return;
     onTemplateAutorun?.();
-    if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, "run", hash);
-    else {
-      sessionPermissions.current.add("run");
-      setPermissionVersion((version) => version + 1);
-    }
+    allowRun();
+    if (!permissionVaultKey) setPermissionVersion((version) => version + 1);
   }, [hearthId, templateTrusted, allowTemplateAutorun, hash, permissionVaultKey, instance, onTemplateAutorun]);
 
   async function onRequest(request: ArtifactRequest) {
@@ -397,14 +439,14 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     if (request.method === "network.get" && request.args.length === 1) {
       const url = artifactNetworkUrl(request.args[0], window.location.href);
       if (!url || (!permitted(`network:${url.host}`) && (!request.gesture || !await allowNetwork([url.host])))) {
-        throw fault("permission_denied");
+        throw fault(request.gesture || !url ? "permission_denied" : clickRefusal(request.method, request.refusal));
       }
       return fetchArtifactText(url, () => permitted("run") && permitted(`network:${url.host}`));
     }
     if (!request.method.startsWith("state.")) {
       const [type, name, extra] = request.method.split(".");
       if ((type !== "query" && type !== "action") || !name || extra || request.args.length > 1) throw fault("invalid_request");
-      const reply = await bridge.dispatch({ type, name, args: request.args[0] }, { trustedGesture: request.gesture });
+      const reply = await bridge.dispatch({ type, name, args: request.args[0] }, { trustedGesture: request.gesture, refusal: request.refusal });
       if (!reply.ok) throw fault(reply.error);
       return reply.data;
     }
@@ -422,7 +464,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       return { records: latest.records, revision: latest.stateRevision ?? "" };
     }
     const canPersist = hearthId ? Boolean(host.hearthArtifactWrite) : Boolean(path && host.writeArtifactState);
-    if (!request.gesture) throw fault("permission_denied");
+    if (!request.gesture) throw fault(clickRefusal(request.method, request.refusal));
     device.current ??= deviceId();
     let edit: ArtifactStateEdit;
     if (request.method === "state.append" && request.args.length === 1) {
@@ -497,10 +539,10 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   const size = fence?.height ?? (fit ? "full" : undefined);
   const remembered = permitted("run");
   const guardReason = bridge.reason();
-  const guardMessage = guardReason === "revoked"
-    ? t("artifact.revoked", "Stopped: this card's permission was revoked.")
+  const guardMessage = guardReason === "revoked" && !more.length
+    ? stopText("revoked")
     : guardReason === "flooded"
-      ? t("artifact.flooded", "Stopped: this card was paused for flooding the bridge.")
+      ? t("artifact.flooded", "Paused: it asked for data more than 120 times in a minute. It may ask again in a minute.")
       : null;
   const canLoad = hearthId ? Boolean(host.hearthArtifactRead || fallbackSource) : Boolean(host.readArtifact && path);
   // A vault-API grant changes what the guest may do. Remount those cards once
@@ -512,7 +554,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     key={`${instance}:${hash ?? ""}:${remembered}:${vaultApi ? permissionVersion : 0}`}
     active={visible}
     refreshKey={refreshKey}
-    draftKey={hearthId ? sessionKey : undefined}
+    draftKey={hearthId || keepDrafts ? sessionKey : undefined}
     source={snapshot?.source ?? fallbackSource}
     profile={profile}
     byteLen={snapshot?.byteLen}
@@ -523,15 +565,16 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     autoRun={remembered || hearthTemplateMayAutorun(profile, templateTrusted, allowTemplateAutorun)}
     onHeartbeat={onHeartbeat}
     onWatchdogTick={onWatchdogTick}
+    onRest={onRest}
     onRun={() => {
       if (!hash) return false;
-      if (!permissionVaultKey) {
-        sessionPermissions.current.add("run");
-        return Boolean(snapshot);
-      }
-      grantArtifactPermission(permissionVaultKey, instance, "run", hash);
-      return permitted("run");
+      allowRun();
+      if (!permissionVaultKey) return Boolean(snapshot);
+      return hasArtifactPermission(permissionVaultKey, instance, "run", hash);
     }}
+    waiting={waiting}
+    onState={hash ? (state, why) => noteRun(instance, hash, state, why) : undefined}
+    onProblem={(text) => noteRunError(instance, text)}
     onRequest={onRequest}
   />;
   const permissionDialog = permissionPrompt && <dialog open className="artifact-permission-dialog"

@@ -276,3 +276,39 @@ test("a quick capture is filed in Inbox on disk, not just tagged as an inbox not
   assert.equal(requestedFolder, undefined, "the vault's own rule says where the capture goes");
   if (result.ok) assert.equal((result.data as { inboxFiled: boolean }).inboxFiled, true);
 });
+
+test("a base row can be opened, never names a path, and its view is given by name or number", async () => {
+  const asked: number[] = [], opened: string[] = [];
+  const host: Partial<NoteHost> = {
+    readNote: async (path) => ({ path, source: "", revision: "r1" }),
+    listPaths: async () => ["Trips.base", "Trips/Oslo.md"],
+    queryBase: async (_base, view) => {
+      asked.push(view);
+      return { views: [{ name: "All" }, { name: "By start" }], columns: [{ id: "status", name: "Status" }],
+        groups: [{ key: null, rows: [{ path: "Trips/Oslo.md", cells: ["idea"] }, { path: "Trips/map.png", cells: [null] }] }] } as never;
+    },
+  };
+  const bridge = createArtifactBridge(options(host, { openNote: (path: string) => { opened.push(path); } }));
+  const ask = (view?: unknown) => bridge.dispatch({ type: "query", name: "base", args: { name: "Trips.base", ...(view === undefined ? {} : { view }) } }, { trustedGesture: false });
+  const result = await ask("By start");
+  assert.ok(result.ok);
+  assert.deepEqual(asked, [0, 1]);
+  const [note, picture] = (result.data as { rows: { token: string | null; title: string; cells: unknown[] }[] }).rows;
+  assert.equal(note.title, "Oslo");
+  assert.equal(picture.token, null, "only a note opens");
+  assert.equal(JSON.stringify(result.data).includes("Trips/"), false);
+  const press = { type: "action", name: "open-note", args: { token: note.token } } as const;
+  assert.equal((await bridge.dispatch(press, { trustedGesture: false })).ok, false);
+  assert.equal((await bridge.dispatch(press, { trustedGesture: true })).ok, true);
+  assert.deepEqual(opened, ["Trips/Oslo.md"]);
+  assert.ok((await ask(1)).ok);
+  assert.ok((await ask()).ok);
+  const wrong = await ask("Nope");
+  assert.match(JSON.stringify(wrong), /no view “Nope”. Its views are: All, By start/);
+});
+
+test("what a refused question answers stays word for word, because cards in vaults compare it", async () => {
+  const bridge = createArtifactBridge(options({ queryTasks: async () => ({ tasks: [task] }) }, { hasPermission: () => false, approveAction: async () => false }));
+  const result = await bridge.dispatch({ type: "query", name: "tasks", args: { query: "not done" } }, { trustedGesture: false });
+  assert.match(JSON.stringify(result), /"error":"Permission denied\."/);
+});

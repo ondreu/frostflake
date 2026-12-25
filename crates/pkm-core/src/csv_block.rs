@@ -228,8 +228,13 @@ pub enum CsvBlockEdit {
     SetCells {
         cells: Vec<CellValue>,
     },
+    /// A new column with its name and cells, top to bottom; empty without them.
     InsertColumn {
         column: usize,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        header: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        values: Vec<String>,
     },
     DeleteColumn {
         column: usize,
@@ -245,6 +250,15 @@ pub enum CsvBlockEdit {
     /// The old index of each row in its new place; row 0 stays.
     SortRows {
         order: Vec<usize>,
+    },
+    /// Rows by what a column shows, a formula by its value; empty cells last.
+    Sort {
+        column: usize,
+        #[serde(default)]
+        descending: bool,
+        /// How many rows at the end stay where they are, such as a total.
+        #[serde(default)]
+        keep_last: usize,
     },
 }
 
@@ -289,6 +303,40 @@ fn follow_cells(
         .map(|(row, column, value)| (*row, *column, value.as_str()))
         .collect();
     sheet::set_cells(&next, Some(delimiter), &cells)
+}
+
+/// The old index of each row once the rows are sorted by what `column` shows.
+fn sorted_order(
+    sheet: &sheet::Sheet,
+    text: &str,
+    column: usize,
+    descending: bool,
+    keep_last: usize,
+) -> Vec<usize> {
+    let values = sheet::recalculate_sheet_ex(text, Some(sheet.delimiter)).unwrap_or_default();
+    let shown: Vec<&str> = sheet
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(row, record)| {
+            let value = values
+                .get(row)
+                .and_then(|cells| cells.get(column)?.as_deref());
+            let written = record.cells.get(column).map(|cell| cell.value.as_str());
+            value.or(written).unwrap_or_default()
+        })
+        .collect();
+    let format = pkm_formula::number::infer(shown.iter().skip(1).copied());
+    let keys: Vec<_> = shown
+        .iter()
+        .map(|text| crate::table::text_sort_key(text, &format))
+        .collect();
+    let mut order: Vec<usize> = (0..shown.len()).collect();
+    let end = shown.len().saturating_sub(keep_last);
+    if let Some(body) = order.get_mut(1..end) {
+        body.sort_by(|&a, &b| crate::table::compare_keys(&keys[a], &keys[b], descending));
+    }
+    order
 }
 
 /// Plans one edit of CSV text: a whole file (its delimiter is detected) or a
@@ -338,12 +386,23 @@ pub fn edit_text(
             let at = AxisEdit::Delete(line(row - 1));
             (Some(applied(patch)), at, Axis::Row, None)
         }
-        CsvBlockEdit::InsertColumn { column } => (
-            Some(sheet.insert_column(text, *column)),
-            AxisEdit::Insert(line(*column)),
-            Axis::Column,
-            None,
-        ),
+        CsvBlockEdit::InsertColumn {
+            column,
+            header,
+            values,
+        } => {
+            let next = sheet.insert_column(text, *column);
+            let at = AxisEdit::Insert(line(*column));
+            let next = follow_cells(next, delimiter, at, Axis::Column, None)?;
+            let cells: Vec<(usize, usize, &str)> = std::iter::once(header)
+                .chain(values)
+                .enumerate()
+                .filter(|(_, value)| !value.is_empty())
+                .map(|(row, value)| (row, *column, value.as_str()))
+                .collect();
+            let next = sheet::set_cells(&next, Some(delimiter), &cells)?;
+            return Ok(sheet::between(text, &next));
+        }
         CsvBlockEdit::DeleteColumn { column } => (
             sheet.delete_column(text, *column),
             AxisEdit::Delete(line(*column)),
@@ -371,6 +430,14 @@ pub fn edit_text(
                 to: line(to - 1),
             };
             (sheet.reorder(text, &order), change, Axis::Row, None)
+        }
+        CsvBlockEdit::Sort {
+            column,
+            descending,
+            keep_last,
+        } => {
+            let order = sorted_order(&sheet, text, *column, *descending, *keep_last);
+            return edit_text(text, Some(delimiter), &CsvBlockEdit::SortRows { order });
         }
         CsvBlockEdit::SortRows { order } => {
             let (Some(0), Some(next)) = (order.first(), sheet.reorder(text, order)) else {
@@ -627,7 +694,14 @@ mod tests {
             "Item;\"Qty\";Sum\r\nFan;3;=SUM(B2:B2)\r\n"
         );
         assert_eq!(
-            after(csv, &CsvBlockEdit::InsertColumn { column: 1 }),
+            after(
+                csv,
+                &CsvBlockEdit::InsertColumn {
+                    column: 1,
+                    header: String::new(),
+                    values: vec![]
+                }
+            ),
             "Item;;\"Qty\";Sum\r\nPump;;2;=C2*10\r\nFan;;3;=SUM(C2:C3)\r\n"
         );
         assert_eq!(

@@ -38,6 +38,7 @@ fn sort_is_numeric_aware_case_insensitive_and_keeps_stability() {
         &TableEdit::Sort {
             column: 1,
             direction: SortDirection::Ascending,
+            keep_last: 0,
         },
     );
     assert_eq!(
@@ -49,6 +50,7 @@ fn sort_is_numeric_aware_case_insensitive_and_keeps_stability() {
         &TableEdit::Sort {
             column: 1,
             direction: SortDirection::Descending,
+            keep_last: 0,
         },
     );
     assert_eq!(
@@ -61,7 +63,8 @@ fn sort_is_numeric_aware_case_insensitive_and_keeps_stability() {
             words,
             &TableEdit::Sort {
                 column: 0,
-                direction: SortDirection::Ascending
+                direction: SortDirection::Ascending,
+                keep_last: 0,
             }
         ),
         "| W |\n|---|\n| apple |\n| Banana |\n| Cherry |\n"
@@ -79,6 +82,7 @@ fn iso_dates_sort_chronologically() {
         &TableEdit::Sort {
             column: 0,
             direction: SortDirection::Ascending,
+            keep_last: 0,
         },
     );
     assert_eq!(
@@ -90,6 +94,7 @@ fn iso_dates_sort_chronologically() {
         &TableEdit::Sort {
             column: 0,
             direction: SortDirection::Descending,
+            keep_last: 0,
         },
     );
     assert_eq!(
@@ -109,6 +114,7 @@ fn escaped_pipe_in_wikilink_stays_one_cell() {
         &TableEdit::Sort {
             column: 1,
             direction: SortDirection::Ascending,
+            keep_last: 0,
         },
     );
     assert_eq!(
@@ -139,6 +145,7 @@ fn sort_by_formula_column_uses_stored_values() {
         &TableEdit::Sort {
             column: 1,
             direction: SortDirection::Ascending,
+            keep_last: 0,
         },
     );
     assert_eq!(
@@ -207,7 +214,8 @@ fn empty_and_header_only_tables_are_refused_cleanly() {
             range_of(note),
             &TableEdit::Sort {
                 column: 0,
-                direction: SortDirection::Ascending
+                direction: SortDirection::Ascending,
+                keep_last: 0,
             }
         ),
         Ok(None)
@@ -262,4 +270,20 @@ fn bom_survives_a_header_cell_edit() {
     );
     assert!(out.starts_with("\u{feff}"), "{out:?}");
     assert_eq!(out, "\u{feff}| Z | B |\n|---|---|\n| 1 | 2 |\n");
+}
+
+#[test]
+fn a_sort_can_leave_the_total_at_the_end() {
+    let note = "| Item | Cost |\n|---|---|\n| Tea | 3 |\n| Milk | 9 |\n| All | 12 |\n";
+    let sort = |keep_last| TableEdit::Sort {
+        column: 1,
+        direction: SortDirection::Descending,
+        keep_last,
+    };
+    assert_eq!(
+        edited(note, &sort(1)),
+        "| Item | Cost |\n|---|---|\n| Milk | 9 |\n| Tea | 3 |\n| All | 12 |\n"
+    );
+    // More rows kept than there are: nothing to sort.
+    assert_eq!(edited(note, &sort(9)), note);
 }

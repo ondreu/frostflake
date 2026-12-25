@@ -3,7 +3,7 @@
 //! The tools set the code; this module fills in whatever the reply still
 //! lacks, so no refusal leaves the server as a bare code.
 
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use rmcp::model::{CallToolResponse, CallToolResult, JsonObject};
 use serde_json::{Value, json};
@@ -48,7 +48,10 @@ pub(crate) fn sentence(code: &str) -> Option<&'static str> {
         "sync_failed" => "The change was written but could not be confirmed on disk.",
         "table_not_found" => "The note has no Markdown table at this index.",
         "not_a_note" => "The path does not name a Markdown note (.md).",
-        "diagram_not_found" => "The note has no mermaid diagram at this index.",
+        "diagram_not_found" => {
+            "The note has no mermaid diagram at this index (from 0). To make one, write a ```mermaid \
+             block with edit_note or create_note; help with topic diagrams says what can be drawn."
+        }
         "unportable_path" => "A file or folder name in the path does not work on every system.",
         "kit_mismatch" => "The recovery kit does not belong to this vault.",
         "invalid_task_query" => "The task query could not be read.",
@@ -75,7 +78,21 @@ pub(crate) fn sentence(code: &str) -> Option<&'static str> {
         "link_problems" => "Some links to this file cannot be rewritten, so nothing was written.",
         "tags_changed" => "The notes with this tag changed since the preview; preview again.",
         "move_not_alone" => "A move is the only item of its batch.",
-        "delete_unavailable" => "Deleting is not available here.",
+        "delete_unavailable" => {
+            "This server runs with a test-recovery directory, where files are not deleted; start it \
+             with PKM_BATCH_STATE instead."
+        }
+        "move_unavailable" => {
+            "This server runs with a test-recovery directory, where files are not moved; start it \
+             with PKM_BATCH_STATE instead."
+        }
+        "untyped_note" => {
+            "The note has no type yet, so there is nothing to carry over; set its property type \
+             with an apply_batch set_frontmatter."
+        }
+        "missing_frontmatter" => {
+            "The note has no properties yet; set its property type with an apply_batch set_frontmatter."
+        }
         "unresolved_type" => "No note type matches this item.",
         "invalid_note_path" => {
             "The path is not a note path: give a path relative to the vault, ending in .md, with \
@@ -111,6 +128,126 @@ pub(crate) fn sentence(code: &str) -> Option<&'static str> {
     })
 }
 
+/// What to do about a refused change of Home.
+fn hearth_sentence(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "follows_or_source" => {
+            "Give either follows (an .artifact.html file) or source (a page of its own), not both."
+        }
+        "card_follows_artifact" => {
+            "This card shows the artifact file named in follows; edit that file with \
+             update_artifact, or set follows to \"\" to give the card its own page first."
+        }
+        "built_in_card" => "A built-in card cannot follow an artifact; add a new card instead.",
+        "artifact_path_required" => "A card follows a file whose path ends in .artifact.html.",
+        "card_not_found" => "No card has this id; list_home_cards gives them.",
+        "card_file_exists" => "A card file with this id is there already; choose another id.",
+        "update_one_kind_at_a_time" => {
+            "Give source alone, or title, template and follows without source."
+        }
+        "unsafe_card_id" => "A card id is c_ and then letters, digits, _ or -.",
+        "invalid_grid" => {
+            "A grid is {\"wide\": {\"x\", \"y\", \"w\", \"h\"}, \"medium\": the same or left out} in whole cells."
+        }
+        "artifact_too_large" => "A page is at most 2 MiB.",
+        _ => return None,
+    })
+}
+
+/// The arguments a schema names, also in its alternatives (`edit_table` has
+/// one per kind of file).
+fn named_arguments<'a>(
+    schema: &'a JsonObject,
+    root: &'a JsonObject,
+    names: &mut BTreeSet<&'a str>,
+    depth: usize,
+) {
+    if depth > 6 {
+        return;
+    }
+    if let Some(Value::Object(properties)) = schema.get("properties") {
+        names.extend(properties.keys().map(String::as_str));
+    }
+    if let Some(Value::Object(target)) = schema
+        .get("$ref")
+        .and_then(Value::as_str)
+        .and_then(|path| path.strip_prefix("#/$defs/"))
+        .and_then(|name| root.get("$defs")?.get(name))
+    {
+        named_arguments(target, root, names, depth + 1);
+    }
+    for key in ["oneOf", "anyOf", "allOf"] {
+        for part in schema
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Value::Object(part) = part {
+                named_arguments(part, root, names, depth + 1);
+            }
+        }
+    }
+}
+
+/// An argument the tool does not have. serde would drop it in silence and
+/// the call would do something else than the client meant, so it is refused
+/// before the tool runs, naming the arguments there are.
+pub(crate) fn unknown_arguments(
+    tool: &str,
+    arguments: &JsonObject,
+    schema: Option<&JsonObject>,
+) -> Option<CallToolResult> {
+    let schema = schema?;
+    if schema
+        .get("additionalProperties")
+        .is_some_and(|more| more != false)
+    {
+        return None;
+    }
+    let mut known = BTreeSet::new();
+    named_arguments(schema, schema, &mut known, 0);
+    let unknown: Vec<&str> = arguments
+        .keys()
+        .filter(|key| !known.contains(key.as_str()))
+        .map(String::as_str)
+        .collect();
+    if unknown.is_empty() {
+        return None;
+    }
+    let required: Vec<&str> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|names| names.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let takes: Vec<String> = known
+        .iter()
+        .map(|key| {
+            if required.contains(key) {
+                format!("{key} (required)")
+            } else {
+                (*key).to_owned()
+            }
+        })
+        .collect();
+    let takes = if takes.is_empty() {
+        "no arguments".to_owned()
+    } else {
+        takes.join(", ")
+    };
+    Some(CallToolResult::structured_error(json!({
+        "error": "unknown_argument",
+        "message": format!(
+            "{tool} has no argument {}, so nothing was done. It takes: {takes}.",
+            unknown
+                .iter()
+                .map(|key| format!("`{}`", key.chars().take(60).collect::<String>()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    })))
+}
+
 /// Fills in the `message` of a refused call: the sentence for its code when
 /// the tool gave none, followed by the paths and indexes the call named.
 /// Arguments that did not fit the tool's input get the code
@@ -139,6 +276,12 @@ pub(crate) fn explain(
                 .get("message")
                 .and_then(Value::as_str)
                 .map(str::to_owned)
+                // Some refusals carry their own code as the message.
+                .map(|message| {
+                    sentence(&message)
+                        .or_else(|| hearth_sentence(&message))
+                        .map_or(message, str::to_owned)
+                })
                 .filter(|message| !message.trim().is_empty())
                 .unwrap_or_else(|| {
                     sentence(&code).map_or_else(

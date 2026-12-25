@@ -32,7 +32,10 @@ export type HearthAddMeta = {
   setup?: CardSetup;
 };
 
-export type HearthAddItem = HearthLibraryTemplate | HearthArtifactDefinition | HearthLibraryDefinition;
+export type HearthAddItem = (HearthLibraryTemplate | HearthArtifactDefinition | HearthLibraryDefinition) & {
+  /** The artifact file the card follows. */
+  follows?: string;
+};
 
 export type HearthLibraryProps = {
   open: boolean;
@@ -386,12 +389,15 @@ export type HearthCardActionsProps = {
   onPermissions?: () => void;
   onRemove?: () => void | Promise<void>;
   onSaved?: () => void;
+  onOpenArtifact?: () => void;
+  onFollow?: () => void;
+  onUnfollow?: () => void;
   phone?: boolean;
   configureLabel?: string;
 };
 
 export function HearthCardActions({ vaultKey, artifactId, title, description = "", source, revision, profile, onExport, onEditSave, getSource,
-  onConfigure, onCopyToNote, onCopyToVault, onPermissions, onRemove, onSaved, phone = false, configureLabel }: HearthCardActionsProps) {
+  onConfigure, onCopyToNote, onCopyToVault, onPermissions, onRemove, onSaved, onOpenArtifact, onFollow, onUnfollow, phone = false, configureLabel }: HearthCardActionsProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(source);
   const [error, setError] = useState<string | null>(null);
@@ -467,6 +473,9 @@ export function HearthCardActions({ vaultKey, artifactId, title, description = "
         }}>{t("hearth.card.copyToVault", "Copy to another vault")}</button>}
         <button type="button" onClick={() => void saveToMine()}>{t("hearth.card.saveToLibrary", "Save to My cards")}</button>
         <button type="button" onClick={() => onExport ? void onExport(source) : downloadHtml(title, source)}>{t("hearth.card.export", "Export artifact")}</button>
+        {onOpenArtifact && <button type="button" onClick={onOpenArtifact}>{t("hearth.card.openArtifact", "Open the artifact")}</button>}
+        {onFollow && <button type="button" onClick={onFollow}>{onUnfollow ? t("hearth.card.followOther", "Follow another artifact") : t("hearth.card.follow", "Follow an artifact")}</button>}
+        {onUnfollow && <button type="button" onClick={onUnfollow}>{t("hearth.card.unfollow", "Stop following the artifact")}</button>}
         {onEditSave && <button type="button" onClick={() => { editRevision.current = revision; setDraft(source); setError(null); setEditing(true); }}>{t("hearth.card.editSource", "Edit source")}</button>}
         {onPermissions && <button type="button" onClick={onPermissions}>{t("hearth.card.permissions", "Permissions")}</button>}
         <span className="hearth-card-actions__planned" aria-disabled="true">{t("hearth.card.sharePlanned", "Public sharing · Planned")}</span>

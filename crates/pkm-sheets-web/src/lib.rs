@@ -72,6 +72,14 @@ pub fn sheet_formulas(source: &[u8]) -> (i32, String) {
     }
 }
 
+/// What is wrong with a cell's text as a formula, as a JSON string or `null`.
+pub fn check_cell(value: &[u8]) -> (i32, String) {
+    match std::str::from_utf8(value) {
+        Ok(value) => (0, pkm_core::sheet::check_cell_json(value)),
+        Err(_) => (3, String::new()),
+    }
+}
+
 /// An export-only XLSX workbook from a JSON request, or an error message.
 pub fn xlsx_export(request: &[u8]) -> (i32, Vec<u8>) {
     match pkm_core::xlsx_export::export(request) {
@@ -677,6 +685,18 @@ pub unsafe extern "C" fn pkm_cell_edit(
 pub unsafe extern "C" fn pkm_sheet_formulas(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = sheet_formulas(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// What is wrong with a cell's text as a formula; the input is that text.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_check_cell(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = check_cell(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }

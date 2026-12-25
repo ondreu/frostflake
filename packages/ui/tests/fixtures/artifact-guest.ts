@@ -53,6 +53,8 @@ export async function runGuest(source: string, body: any[] = [el("main", { id: "
   }
   await import(`../../src/artifact-vm.worker.ts?run=${++count}`);
   (globalThis as any).self = before;
+  // As the host does: the page goes in once the sandbox says it is loaded.
+  for (let turn = 0; turn < 400 && !messages.some(({ type }) => type === "ready"); turn++) await new Promise((done) => setTimeout(done, 5));
   scope.onmessage!({ data: { type: "start", source, profileSource, initialDom: { id: "root", tag: "body", attrs: {}, children: body.map(withIds) } } });
   for (let turn = 0; turn < 400 && !tree && !guest.error; turn++) await new Promise((done) => setTimeout(done, 5));
   await tick();

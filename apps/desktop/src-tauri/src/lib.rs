@@ -4155,6 +4155,12 @@ fn sheet_formulas(source: String) -> String {
     pkm_core::sheet::sheet_formulas_json(&source)
 }
 
+/// What is wrong with a cell's text as a formula, as a JSON string or `null`.
+#[tauri::command]
+fn check_cell(value: String) -> String {
+    pkm_core::sheet::check_cell_json(&value)
+}
+
 #[tauri::command]
 fn workbook_formulas(sheets: Vec<pkm_core::sheet::WorkbookSheet>) -> String {
     pkm_core::sheet::workbook_formulas_json(sheets)
@@ -5544,6 +5550,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         list_tasks,
         sheet_grid,
         sheet_formulas,
+        check_cell,
         workbook_formulas,
         export_xlsx,
         plan_base_view_edit,

@@ -20,6 +20,8 @@ export type ArtifactRuntimeEvent = {
   targetId: string;
   eventId: string;
   gesture: boolean;
+  /** A test press: the calls of its handler are named, but nobody pressed. */
+  trial?: boolean;
   value?: string;
   key?: string;
   checked?: boolean;

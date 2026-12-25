@@ -383,6 +383,9 @@ pub enum TableEdit {
         /// Ascending by default.
         #[serde(default)]
         direction: SortDirection,
+        /// How many rows at the end stay where they are, such as a total.
+        #[serde(default)]
+        keep_last: usize,
     },
     /// Copy the cell at (`from_row`, `column`) into every body row down
     /// to `to_row` (all 1-based, like [`TableEdit::SetCell`]): each
@@ -525,7 +528,7 @@ fn number_format(source: &str, parsed: &Parsed) -> pkm_formula::NumberFormat {
 }
 
 /// One sort key: a number, text (lowercased for comparison), or empty.
-enum SortKey {
+pub(crate) enum SortKey {
     Number(f64),
     Text(String),
     Empty,
@@ -539,7 +542,11 @@ fn sort_key(
     let Some(content) = content else {
         return SortKey::Empty;
     };
-    let text = cell_value(source, content);
+    text_sort_key(&cell_value(source, content), format)
+}
+
+/// The sort key of a shown cell text.
+pub(crate) fn text_sort_key(text: &str, format: &pkm_formula::NumberFormat) -> SortKey {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return SortKey::Empty;
@@ -550,7 +557,7 @@ fn sort_key(
     }
 }
 
-fn compare_keys(left: &SortKey, right: &SortKey, descending: bool) -> Ordering {
+pub(crate) fn compare_keys(left: &SortKey, right: &SortKey, descending: bool) -> Ordering {
     let order = |a: &SortKey, b: &SortKey| match (a, b) {
         (SortKey::Empty, SortKey::Empty) => Ordering::Equal,
         (SortKey::Empty, _) => Ordering::Greater,
@@ -1193,11 +1200,16 @@ pub fn plan_table_edit(
                 .collect();
             Ok(line_patch(source, &lines[..2 + parsed.body], &texts))
         }
-        TableEdit::Sort { column, direction } => {
+        TableEdit::Sort {
+            column,
+            direction,
+            keep_last,
+        } => {
             if *column >= parsed.width {
                 return Err(TableError::OutOfRange);
             }
-            if parsed.body < 2 {
+            let sorted = parsed.body.saturating_sub(*keep_last);
+            if sorted < 2 {
                 return Ok(None);
             }
             let format = number_format(source, &parsed);
@@ -1209,7 +1221,7 @@ pub fn plan_table_edit(
                 })
                 .collect();
             let mut order: Vec<usize> = (0..parsed.body).collect();
-            order.sort_by(|&a, &b| {
+            order[..sorted].sort_by(|&a, &b| {
                 compare_keys(&keys[a], &keys[b], *direction == SortDirection::Descending)
             });
             if order.iter().enumerate().all(|(index, &row)| index == row) {
@@ -1886,6 +1898,7 @@ mod tests {
         let asc = TableEdit::Sort {
             column: 1,
             direction: SortDirection::Ascending,
+            keep_last: 0,
         };
         assert_eq!(
             apply_edit(table, &asc).unwrap(),
@@ -1894,6 +1907,7 @@ mod tests {
         let desc = TableEdit::Sort {
             column: 1,
             direction: SortDirection::Descending,
+            keep_last: 0,
         };
         assert_eq!(
             apply_edit(table, &desc).unwrap(),
@@ -1907,6 +1921,7 @@ mod tests {
                 &TableEdit::Sort {
                     column: 0,
                     direction: SortDirection::Ascending,
+                    keep_last: 0,
                 },
             )
             .unwrap(),
@@ -1927,6 +1942,7 @@ mod tests {
                 &TableEdit::Sort {
                     column: 5,
                     direction: SortDirection::Ascending,
+                    keep_last: 0,
                 }
             ),
             Err(TableError::OutOfRange)
@@ -1937,6 +1953,7 @@ mod tests {
         TableEdit::Sort {
             column: 0,
             direction: SortDirection::Ascending,
+            keep_last: 0,
         }
     }
 

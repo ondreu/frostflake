@@ -694,6 +694,14 @@ note, then choose **Source** in the note header (also available as the
 setting, Hearth stops the ember animation and keeps the motes visible as a
 static warm glow at fixed, spread positions.
 
+A card can follow an artifact of the vault: it then always runs the file as it
+is now, and its menu has **Open the artifact**, **Follow another artifact** and
+**Stop following the artifact**; a card with its own page has **Follow an
+artifact**. A changed page that asks for more access waits: the card names what
+is new and has **Run the new version**. A card that stopped always says why,
+with the line for an error in its code, and has **Run again** (December 24;
+[Hearth](design/hearth.md#cards-that-follow-an-artifact-december-24-2026)).
+
 ### Welcome: a new notebook and import
 
 - **New notebook** asks what kind it is with two cards: Objects (recommended,
