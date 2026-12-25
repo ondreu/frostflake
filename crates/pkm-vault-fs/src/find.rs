@@ -1468,6 +1468,39 @@ impl Vault {
             return Some(Arc::clone(text));
         }
         let (text, after) = self.load_for_search(path).ok()?;
-        (after == note.stamp).then_some(text)
+        // A stamp can lie (a copy put back with its old time); what was taken
+        // from other text must not be laid over this one.
+        let same = || pkm_core::Revision::of(text.as_bytes()).to_string() == *note.revision;
+        (after == note.stamp && same()).then_some(text)
+    }
+}
+
+#[cfg(all(test, feature = "disk-index"))]
+mod tests {
+    use super::*;
+    use crate::disk_index::NoteRecord;
+    use crate::note_cache::ParsedNote;
+
+    /// The places of links and tasks belong to the text they were read from.
+    #[test]
+    fn a_text_is_given_only_for_what_was_read_from_it() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("A.md"), "\u{feff}é [[B]]\n").unwrap();
+        let vault = Vault::open(folder.path()).unwrap();
+        let (text, stamp) = vault.load_for_search("A.md").unwrap();
+        let read_from = |revision: String| {
+            let record = NoteRecord {
+                revision,
+                tags: Vec::new(),
+                links: Vec::new(),
+                properties: Default::default(),
+                tasks: Vec::new(),
+            };
+            vault.text_of("A.md", &ParsedNote::of_record(record, stamp, ""))
+        };
+        let now = vault.read_note("A.md").unwrap().revision().to_string();
+        assert_eq!(read_from(now), Some(text));
+        let before = pkm_core::Revision::of(b"[[Old]] \n").to_string();
+        assert_eq!(read_from(before), None);
     }
 }
