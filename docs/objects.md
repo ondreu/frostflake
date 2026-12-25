@@ -282,6 +282,26 @@ is written after the note, by the same audited staged write, because a
 A resend with the same batch ID returns the first object and changes no
 bytes; the base step is idempotent by content.
 
+A new type starts with the views its properties are good for: a gallery when it
+has a picture (first, when the picture is what one knows it by: `cover`,
+`poster`, `picture`), the list of all, a board by its first choice, and a
+calendar by its first date. Later changes to the properties never change the
+kind, the order or the choice of views that are there
+(`replan_type_base` in `pkm-objects`).
+
+## The object list
+
+`.frostflake/objects.json` holds the order of the list on the left and the
+looks of the kinds of files, which have no template to hold them:
+
+```json
+{"version":1,"order":["type:Book","tables","type:Note"],"looks":{"canvases":{"icon":"star","color":"rose"}}}
+```
+
+A row the order does not name comes where it would without one; a name that is
+gone is skipped. Keys the app does not know are kept. The app never writes over
+a file it could not read.
+
 ## Notes from elsewhere
 
 An import can turn a folder of notes into objects: it suggests types and their

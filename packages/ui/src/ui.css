@@ -982,7 +982,6 @@ button.inbox-done:is(:hover, :focus-visible):not(:disabled) { background: var(--
 .new-object-split { display: flex; gap: var(--space-1); }
 .new-obj { flex: 1; justify-content: center; height: 34px; gap: var(--space-3); font-size: 12px; font-weight: 600; }
 .new-obj-arrow { flex: none; width: 34px; height: 34px; padding: 0; }
-.new-obj-arrow .down-icon { transform: rotate(90deg); width: 13px; height: 13px; }
 .new-obj { border-radius: 999px 0 0 999px; }
 .new-obj-arrow { border-radius: 0 999px 999px 0; }
 .new-object-menu {
@@ -1176,14 +1175,15 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
   font-size: var(--type-label); line-height: 1.2; letter-spacing: .07em; text-transform: uppercase;
   color: var(--color-text-muted); font-weight: 600;
 }
-.side .new-object-menu { right: auto; width: 264px; max-height: calc(100dvh - 150px); }
+/* As wide as its panel, never wider, and its shadow falls below it: not on the pill it came from nor on the page beside. */
+.side .new-object-menu { right: auto; width: calc(var(--side-w) - 2 * var(--space-3) - 2px); max-height: calc(100dvh - 150px); box-shadow: var(--elevation-popover); }
+.side .create-row .new-obj, .side .create-row .new-obj-arrow { position: relative; z-index: 31; }
 /* New type stays in view while a long list of types scrolls under it. */
-.new-object-menu button[data-new-entry="newType"] { position: sticky; z-index: 1; bottom: calc(-1 * var(--pad-menu)); padding-block-end: var(--space-3); margin-bottom: calc(-1 * var(--pad-menu)); background: var(--panel); border-radius: 0; }
+.new-object-menu button[data-new-entry="newType"] { position: sticky; z-index: 1; bottom: calc(-1 * var(--pad-menu)); padding-block-end: var(--space-3); margin-bottom: calc(-1 * var(--pad-menu)); background: var(--panel); border-radius: 0; box-shadow: 0 -8px 8px var(--panel); }
 .new-object-menu button > span { min-width: 0; text-align: start; }
 .new-object-menu small { display: block; color: var(--muted); font-weight: 400; }
 .new-object-menu [data-apart] { position: relative; margin-top: var(--space-2); }
 .new-object-menu [data-apart]::before { content: ""; position: absolute; inset: calc(-1 * var(--space-2)) var(--space-3) auto; border-top: 1px solid var(--line); }
 .new-object-menu button[data-new-entry="newType"]::before { top: 0; }
-.new-obj .down-icon { transform: rotate(90deg); width: 13px; height: 13px; }
 .u-reference { margin: 0; font-size: .92em; color: var(--color-text-muted); }
 .u-reference span { color: var(--color-text-secondary); }

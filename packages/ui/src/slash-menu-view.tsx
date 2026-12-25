@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { shortDate, weekday } from "./date-format.ts";
+import { FileIcon } from "./file-icon";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { anchorFloating } from "./menu-anchor";
@@ -74,7 +75,7 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
     if (state.selected === 0) card.current?.scrollTo({ top: 0 });
     else card.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [state.kind, state.query, state.selected]);
-  const row = (index: number, icon: string, label: string, description: string, id: string, hint?: string) => (
+  const row = (index: number, icon: string | ReactNode, label: string, description: string, id: string, hint?: string) => (
     <button key={id} type="button" role="option" aria-selected={index === state.selected}
       className={`slash-item${index === state.selected ? " selected" : ""}`} data-slash-id={id}
       title={description} aria-label={`${label} — ${description}`}
@@ -97,7 +98,7 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
       onClick={(event) => {
         if ((event.nativeEvent as PointerEvent).pointerType !== "mouse") onPick(index);
       }}>
-      <span className="slash-icon"><Icon name={iconFor(icon)} /></span>
+      <span className="slash-icon">{typeof icon === "string" ? <Icon name={iconFor(icon)} /> : icon}</span>
       <span className="slash-text"><strong>{label}</strong></span>
       {hint && <span className="slash-hint">{hint}</span>}
     </button>
@@ -126,7 +127,7 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
           ? mentions.map((each, index) => each.path === null
             ? row(index, "plus", each.name ? t("mention.newNamed", "New object “{name}”…", { name: each.name }) : t("mention.new", "New object…"),
               t("mention.newHint", "Choose a type and a name; the link is inserted here"), "new-object")
-            : row(index, "file", shownName(each.path),
+            : row(index, <FileIcon path={each.path} />, shownName(each.path),
               each.path.includes("/") ? each.path.slice(0, each.path.lastIndexOf("/")) : "Vault", each.path))
         : SLASH_GROUPS.flatMap((group) => {
           const inGroup = items.filter((item: SlashItem) => item.group === group);

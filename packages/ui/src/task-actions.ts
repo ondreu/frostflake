@@ -94,7 +94,9 @@ async function undoEdit(host: NoteHost, path: string, revision: string, patches:
 }
 
 /** What one save of the edit window, a chip or a menu changes. */
-export type TaskChange = { status?: string; text?: string; tags?: string[]; fields?: TaskFields };
+export type TaskChange = { status?: string; text?: string; tags?: string[]; fields?: TaskFields;
+  /** All of the text under the task. */
+  detail?: string };
 
 export const NOTICE_EVENT = "frostflake:task-notice";
 export type TaskNotice = { text: string; problem?: boolean; undo?: () => Promise<boolean> };
@@ -111,11 +113,14 @@ const CONFLICT = () => t("tasks.conflict", "The note changed in the meantime, so
 /** What a `[ ]` line starts with, up to its box: indentation, quote marks, the list marker. */
 const LINE_START = /^(?:\s|>)*(?:[-*+]|\d+[.)])\s+/;
 
-function lineOf(source: string, task: VaultTask): string {
-  return decoder.decode(encoder.encode(source).subarray(task.start_byte, task.end_byte));
+/** Where the task ends in its note: with the text under it, when it has some. */
+export const taskEnd = (task: Pick<VaultTask, "end_byte" | "detail_end">) => Math.max(task.end_byte, task.detail_end ?? 0);
+
+function lineOf(source: string, task: VaultTask, end = task.end_byte): string {
+  return decoder.decode(encoder.encode(source).subarray(task.start_byte, end));
 }
 
-/** The patch that takes a whole line out, with one line ending. */
+/** The patch that takes whole lines out, with one line ending. */
 export function removeLine(source: string, start: number, end: number): Patch {
   const bytes = encoder.encode(source);
   let from = start;
@@ -158,7 +163,12 @@ export class TaskActions {
 
   private async change(task: VaultTask, change: TaskChange): Promise<Written> {
     let nextKept = false;
-    const done = await this.writer.write(task, this.planChange(change, () => { nextKept = true; }));
+    const plan = this.planChange(change, () => { nextKept = true; });
+    const done = await this.writer.write(task, (source, found) => {
+      // The text it was edited from: another one was written meanwhile, and would be lost.
+      if (change.detail !== undefined && (found.detail ?? "") !== (task.detail ?? "")) throw { kind: "conflict" };
+      return plan(source, found);
+    });
     return { ...done, nextKept };
   }
 
@@ -222,15 +232,17 @@ export class TaskActions {
       const line = await this.host.newTaskLine!(title, { tags, fields: copiedFields(found) }, this.filter, localDate(new Date()));
       const start = LINE_START.exec(lineOf(source, found))?.[0] ?? "- ";
       const eol = source.includes("\r\n") ? "\r\n" : "\n";
-      return [{ startByte: found.end_byte, endByte: found.end_byte, replacement: `${eol}${start}${line.replace(LINE_START, "")}` }];
+      const end = taskEnd(found);
+      const under = decoder.decode(encoder.encode(source).subarray(found.end_byte, end));
+      return [{ startByte: end, endByte: end, replacement: `${eol}${start}${line.replace(LINE_START, "")}${under}` }];
     }));
   }
 
-  /** Takes a task's line out of its note, or moves an object to the Trash. */
+  /** Takes a task and its text out of its note, or moves an object to the Trash. */
   remove(task: VaultTask): Promise<EditOutcome> {
     if (!task.object) {
       return this.run(t("tasks.saidDeleted", "Task deleted."), () => this.writer.write(task, async (source, found) =>
-        [removeLine(source, found.start_byte, found.end_byte)]));
+        [removeLine(source, found.start_byte, taskEnd(found))]));
     }
     return this.run(t("tasks.saidTrashed", "The task is in the Trash."), async () => {
       const { trashPath } = await this.host.deleteNote!({ path: task.path, expectedRevision: task.revision });
@@ -244,7 +256,7 @@ export class TaskActions {
     });
   }
 
-  /** A task line becomes an object with a page of its own, and a link stays in the line's place. */
+  /** A task line becomes an object with a page of its own, its text the page's, and a link stays in the line's place. */
   async convert(task: VaultTask): Promise<string | null> {
     let path: string | null = null;
     const key = JSON.stringify([task.path, task.revision, task.start_byte]);
@@ -254,7 +266,7 @@ export class TaskActions {
         const found = await this.writer.settle(task);
         if (!found) return { outcome: "conflict" };
         const { source } = await this.host.readNote(found.path);
-        attempt = { id: newId(), task: found, line: lineOf(source, found) };
+        attempt = { id: newId(), task: found, line: lineOf(source, found, taskEnd(found)) };
         this.unanswered.set(key, attempt);
       }
       const { line } = attempt;

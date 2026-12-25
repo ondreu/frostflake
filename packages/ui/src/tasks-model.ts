@@ -133,6 +133,15 @@ export function plainTitle(task: Pick<VaultTask, "text" | "tags" | "object">): s
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|~~|==|`)/g, "") || t("tasks.untitled", "Untitled task");
 }
 
+/** The text under a task as a few plain words for a list: no list marks, further tasks, links or emphasis. */
+export function plainDetail(detail: string): string {
+  // A task of its own in there has its own row.
+  return detail.split("\n").filter((line) => !/^\s*(?:[-*+]|\d+[.)])\s+\[.\]\s/.test(line)).map((line) => line.replace(/^\s*(?:(?:>|#{1,6}|[-*+]|\d+[.)])\s+)*/, "").trim())
+    .filter((line) => line && !/^(?:`{3,}|~{3,}|[-*_=]{3,}$)/.test(line)).join(" · ")
+    .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_all, target: string, label?: string) => label ?? shownLink(target))
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|~~|==|`)/g, "").slice(0, 240);
+}
+
 /** How pressing a task is: the Tasks plugin's sum, as the core counts it for queries. */
 export function urgency(task: VaultTask, today: string): number {
   const late = task.due ? daysFrom(today, task.due) : null;

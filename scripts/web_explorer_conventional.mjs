@@ -416,7 +416,7 @@ try {
     }
     const ids = await rowMenu.locator("[data-sheet-item]").evaluateAll((nodes) => nodes.map((node) => node.dataset.sheetItem));
     // A phone shows one note at a time, so there is no "Open beside".
-    assert.deepEqual(ids.slice(0, 2), ["open", "rename"]);
+    assert.deepEqual(ids.slice(0, 3), ["open", "select", "rename"]);
     assert.ok(ids.includes("copyPath") && ids.includes("delete"), ids.join(", "));
   });
   await check("R11 finding 7: every entry of the phone menu is on screen", async () => {

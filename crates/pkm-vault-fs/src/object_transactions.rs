@@ -127,7 +127,7 @@ struct TaskMove {
 impl TaskMove {
     /// Whether `note` still holds the task itself, so the copy may go.
     fn is_still_in(&self, note: &str) -> bool {
-        note.lines().any(|line| line == self.line) && !note.contains(&self.link)
+        has_lines(note, &self.line) && !note.contains(&self.link)
     }
 }
 
@@ -1592,6 +1592,13 @@ fn validate_path(path: &str) -> Result<(), VaultError> {
     Ok(())
 }
 
+/// Whether `lines` (a task and its detail) stand in the note, whole and together.
+fn has_lines(note: &str, lines: &str) -> bool {
+    let wanted: Vec<&str> = lines.lines().collect();
+    let note: Vec<&str> = note.lines().collect();
+    note.windows(wanted.len().max(1)).any(|at| at == wanted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1601,7 +1608,7 @@ mod tests {
             const { std::cell::Cell::new(None) };
     }
 
-    const TASK_NOTE: &str = "\u{feff}# Plan\r\n- [ ] Call Ada #task [due:: 2026-12-30]\r\ntail";
+    const TASK_NOTE: &str = "\u{feff}# Plan\r\n- [ ] Call Ada #task [due:: 2026-12-30]\r\n  Her number\r\n\r\n  is new.\r\ntail";
     const TASK_LINKED: &str = "\u{feff}# Plan\r\n- [[Tasks/Call Ada|Call Ada]]\r\ntail";
 
     fn task_vault(root: &Path) -> Vault {
@@ -1664,7 +1671,7 @@ mod tests {
         let first = convert(&vault, "c1").unwrap();
         assert_eq!(convert(&vault, "c1").unwrap(), first);
         assert_eq!(std::fs::read_to_string(&note).unwrap(), TASK_LINKED);
-        let other = vault.convert_task("c1", "Plan.md", None, Some(3), None, None);
+        let other = vault.convert_task("c1", "Plan.md", None, Some(7), None, None);
         assert!(matches!(other, Err(VaultError::BatchIdReused)));
         assert!(!directory.path().join("vault/Tasks/Call Ada 2.md").exists());
     }

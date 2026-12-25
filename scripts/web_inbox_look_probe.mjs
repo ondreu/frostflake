@@ -152,6 +152,7 @@ async function run({ name, width, height, dark = false, objects = false }) {
 
     // Everything else stands in one row: Convert to, Append to, and More.
     await row.getByRole("button", { name: "More for Idea for the garden" }).click();
+    await page.locator('[data-menu-item="details"]').click();
     await page.getByRole("group", { name: "Capture details" }).waitFor();
     checks += 1;
     if (phone) await page.keyboard.press("Escape");

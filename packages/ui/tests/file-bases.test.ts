@@ -3,14 +3,14 @@ import { test } from "node:test";
 import { chosenFileView, fileBaseSource, fileViews, keepFileView, fileKindOfBase, savedFileBase } from "../src/file-bases.ts";
 import { objectRows } from "../src/object-shell-model.ts";
 
-test("every kind of file in the left panel has a list of its own; canvases and drawings start as a gallery", () => {
+test("every kind of file in the left panel has a list of its own; those one knows by their looks start as a gallery", () => {
   for (const row of objectRows([], [])) {
     if (row.kind !== "files") continue;
     const source = fileBaseSource(row.id);
     const types = [...source.matchAll(/\n {2}- type: (\w+)\n/g)].map((match) => match[1]);
     assert.match(source, /^filters: '.+'\nviews:\n/, row.id);
     // Table keeps its place: a tab that was left on it opens on it.
-    assert.deepEqual(types, row.id === "canvases" || row.id === "drawings" ? ["gallery", "table", "cards"] : ["cards", "table"], row.id);
+    assert.deepEqual(types, ["canvases", "drawings", "files"].includes(row.id) ? ["gallery", "table", "cards"] : ["cards", "table"], row.id);
   }
 });
 

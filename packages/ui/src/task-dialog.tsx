@@ -195,6 +195,13 @@ export function TaskDialog({ quick }: {
             onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void save(); } }} />
           <button type="button" className="icobtn" aria-label={t("common.close", "Close")} disabled={saving} onClick={close}><Icon name="x" /></button>
         </header>
+        {/* At the caret only a line fits; there the description is written under it. */}
+        {!task?.object && !request.insert && !request.capture?.rest && <textarea className="task-form-detail" rows={2} aria-label={t("tasks.description", "Description")}
+          placeholder={t("tasks.descriptionHint", "Add a description")} disabled={saving || !canWrite} value={draft.detail}
+          onChange={(event) => change({ detail: event.currentTarget.value })}
+          onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void save(); } }} />}
+        {task?.object && task.detail && <button type="button" className="task-form-detail" title={t("tasks.openObject", "Open its page")}
+          onClick={() => { close(); store.open(task); }}>{task.detail}</button>}
         <fieldset disabled={saving || !canWrite}>
           <legend>{t("tasks.field.status", "Status")}</legend>
           <div className="seg" role="radiogroup" aria-label={t("tasks.field.status", "Status")}>

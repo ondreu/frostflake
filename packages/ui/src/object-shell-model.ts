@@ -193,7 +193,7 @@ export function newMenuEntries(types: readonly ObjectType[], lastUsed: string | 
       label: template === type.template ? t("objects.basicTemplate", "{type}, basic", { type: type.name }) : objectFileTitle(template), hint: t("objects.fromTemplate", "{type}, from your template", { type: type.name }) })),
   ]);
   entries.push(...newFileEntries(extras, t));
-  if (extras.types) entries.push({ kind: "newType", label: t("objects.newTypeTitle", "New type"), icon: "plus", hint: t("objects.newTypeHint", "Your own, for example Recipe") });
+  if (extras.types) entries.push({ kind: "newType", label: t("objects.newTypeTitle", "New type"), icon: "plus", hint: t("objects.newTypeHint", "Ready-made, or your own") });
   return entries;
 }
 

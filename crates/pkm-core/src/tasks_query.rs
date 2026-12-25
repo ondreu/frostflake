@@ -77,6 +77,12 @@ pub struct QueryTask {
     /// Whether another task of its note says exactly the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub twin: bool,
+    /// The text indented under the line, or how an object's note starts.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    /// Where that text ends in the note; 0 when there is none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub detail_end: usize,
     #[serde(default)]
     pub tags: Vec<String>,
     /// The nearest heading above the task in its note, if any.

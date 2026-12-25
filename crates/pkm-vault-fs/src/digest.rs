@@ -1342,6 +1342,10 @@ impl Vault {
                     "this task is a note; its words are the note's name, so move the note"
                         .to_owned()
                 }
+                "object_detail" => {
+                    "this task is a note; its detail is the note's own text, so edit the note"
+                        .to_owned()
+                }
                 code => format!("the task edit was refused: {code}"),
             })
         };

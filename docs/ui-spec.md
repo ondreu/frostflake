@@ -647,6 +647,24 @@ In an object notebook (user, December 22):
   table. Canvases and drawings start as a gallery of their pictures (user,
   December 24); the view chosen in a list is where it opens next time. Opening one writes nothing. Changes to it last for the session until
   **Keep them** saves the list as a base in `Views/`.
+- **The object list** (user, December 25): types and kinds of files stand in one
+  list, in the order the person gives it: drag a row, Alt+↑ and Alt+↓, or Move
+  up and Move down in its menu, which is the same menu for both. **Settings →
+  Objects** lists both too; a kind of file has an icon and a colour there. The
+  order and those looks are in `.frostflake/objects.json`, so they follow the
+  vault. The "@" menu, tabs and search draw the same icon and colour, and "@"
+  finds canvases and artifacts beside notes.
+- **Ready-made types** (user, December 25): a new object notebook also has
+  Recipe, Place and Bookmark. **Add ready-made types…** in Settings, and the
+  New type window, offer more with their properties, each added in one click.
+- **A gallery** shows the picture, the first page of a PDF, or how the note
+  begins when there is neither.
+- **Several files in the Explorer** (user, December 25): Ctrl+click picks one
+  more, Shift+click and Shift+arrows a range, Ctrl+A every row that is open to
+  see; on a phone, hold a row and choose Select, then tap. Move to…, a drag and
+  the Trash take all of them, and one Undo brings them back. A move into a
+  folder that holds one of the names already moves nothing. Ctrl+Enter and the
+  row's menu open a note in the side panel; Ctrl+click no longer does.
 - **All notes at once** (user, December 23): a column's menu has "Rename in all
   notes…" and "Change kind in all notes…". Both show what will change first and
   have one Undo.

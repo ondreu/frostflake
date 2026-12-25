@@ -62,12 +62,12 @@ export function NewObjectButton({ types, plain, disabled, floating = false, onPi
             trigger.current = event.currentTarget;
             setOpen(!open);
           }}>
-          <Icon name="plus" />{!floating && <span>{label}</span>}{entries && !floating && <Icon name="chevron" className="down-icon" />}
+          <Icon name="plus" />{!floating && <span>{label}</span>}
         </button>
         {more && !floating && !entries && <button type="button" className="new-obj-arrow" disabled={disabled}
           aria-label={t("objects.chooseNew", "Choose what to create")} title={t("objects.chooseNew", "Choose what to create")} aria-haspopup="menu" aria-expanded={open}
           aria-controls={open ? id : undefined} onClick={(event) => { trigger.current = event.currentTarget; setOpen(!open); }}>
-          <Icon name="chevron" className="down-icon" />
+          <Icon name="dots" />
         </button>}
       </div>
       {open && (

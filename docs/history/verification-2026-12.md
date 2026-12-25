@@ -2742,3 +2742,16 @@ so `run_heavy.sh` ran without its memory scope. Pictures:
   `… (2).md`, which still counts as a capture's name; sync between devices
   shows one and asks about the other, as for any two new files with one name.
   Read in the code, not tried with two devices.
+
+## Objects, Explorer and Inbox (December 25, 2026, `claude/dreamy-keller-i46rs6`)
+
+In a session container on synthetic vaults: 1,541 UI tests, the web tests and
+`apps/web/tests/real-core`, `cargo test` for the nine crates touched or using
+them, clippy for the same, module sizes (`pkm_web.wasm` 483,870 Brotli bytes),
+the new `web_objects_explorer_probe.mjs` and 35 existing browser checks that
+touch the same screens. Found on the way and fixed: four ready-made types the
+core refused ("year" is reserved, an apostrophe in a name), an error message
+scrolled out of sight, and a first tap lost after a hold and Select.
+`web_shell_fixes_probe.mjs` step 5 (title of a base) failed at random in 2 of 4
+runs on this branch and in 2 of 4 on `c13050e` without it, with other checks
+beside it.
