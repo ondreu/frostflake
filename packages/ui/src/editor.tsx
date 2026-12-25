@@ -94,6 +94,7 @@ import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks }
 import { TaskStoreContext, TaskToast } from "./task-parts";
 import { tagsOf } from "./note-tags.ts";
 import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
+import { taskNotice } from "./task-actions.ts";
 import { widgetTask, type WidgetNews, type WidgetOpening } from "./tasks-widget.ts";
 import { TrashView } from "./trash-view";
 import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
@@ -1520,6 +1521,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     void showTapped(tapped.opening);
   }, [tapped, tasksReady]);
   async function showTapped(opening: WidgetOpening) {
+    // What is being written in an open window must not make way for the tap.
+    if (document.querySelector("dialog[open], .phone-sheet")) { taskNotice({ text: t("tasks.widgetWaits", "Finish what is open here first, then tap the widget again."), problem: true }); return; }
     if (opening.kind === "add") { openTaskDialog(); return; }
     selectView(TASKS);
     if (opening.kind !== "task") return;

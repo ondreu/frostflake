@@ -2742,3 +2742,12 @@ so `run_heavy.sh` ran without its memory scope. Pictures:
   `… (2).md`, which still counts as a capture's name; sync between devices
   shows one and asks about the other, as for any two new files with one name.
   Read in the code, not tried with two devices.
+
+## Phone: touch in the block menus, dictation, tasks widget (December 25, 2026, `claude/adoring-feynman-4i3rtn`)
+
+Report, table of checks and the list for a real phone: `docs/testing/android-phone-2026-12-25.md`.
+
+- **Browser.** `web_phone_touch.mjs`, light and dark; every new check fails on the build before the change.
+- **Widget.** `task_widget_tests.rs` and `seen_task.rs`: exact bytes after a tick, and no write when the task is not certain.
+- **Native.** `android_kotlin_test.sh`, `android_capture_test.sh`; the Kotlin was compiled against Android 37 and the resources linked with `aapt2`, once, by hand.
+- **Not verified.** No emulator, no phone, no APK.

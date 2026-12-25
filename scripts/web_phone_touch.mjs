@@ -509,6 +509,15 @@ check("the block handle has room for a finger and leaves the text alone", async 
   await becomes(page, "Blocks.md", FILES["Blocks.md"].replace("alpha", "Zalpha"), "the caret is at the start of the line");
 });
 
+check("only notes and Daily have the handles' wide margin", async (page) => {
+  const margins = (view) => page.locator(view).evaluate((scroll) => { const { paddingLeft, paddingRight } = getComputedStyle(scroll); return [paddingLeft, paddingRight]; });
+  await openNote(page, "Blocks");
+  assert.deepEqual(await margins(".phone-doc .doc-scroll"), ["28px", "16px"], "a note");
+  await openScreen(page, "Tasks");
+  const [left, right] = await margins(".phone-tab, .phone-doc .doc-scroll");
+  assert.equal(left, right, "the Tasks screen's margins");
+});
+
 check("the toolbar slides up", async (page) => {
   await openNote(page, "Enter");
   // Samples every frame from the tap on; the keyboard follows a moment later, as on a phone.

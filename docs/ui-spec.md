@@ -816,7 +816,11 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
   and paste, when the keyboard opens or grows, and in Source and Daily.
   A note scrolled by hand stays there until something is written. Holding a
   block's handle lifts the block; it follows the finger, the note scrolls at its
-  edges, and a line shows where it will land. A tap on the handle opens its menu. The handle's touch area is the
+  edges, and a line shows where it will land. A tap on the handle opens its menu. In the menus a
+  touch chooses only when it is lifted where it was put down; a finger that moves
+  scrolls, also one that starts on a handle or below the last block, and opens no
+  keyboard. The margin left of a note's text is 28px (the right one 16px), room for
+  a finger; the handle's touch area is the
   whole margin, 44px high beside a paragraph, and reaches 8px into the start of
   the line; while the note is being written in it stops at the text, so the
   caret can be put before the first letter. In a list it is one item high.
@@ -829,7 +833,9 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
   writing; the same for Preview and Source. Three states: one row, two rows,
   every tool with its name. Insert, Style and block, and Link open sheets. It
   slides up with the keyboard and grows and shrinks without a jump; with reduced
-  motion it is there at once.
+  motion it is there at once. Insert → All blocks is a sheet of the same kind, in
+  groups; the slash menu typed in the text stays beside the line, whole between
+  the top of the screen and the toolbar.
 - **AI on a note**: a sheet with the note attached; Full screen goes to the AI
   screen and back returns to the note. Changes still ask first.
 - **Search**: the field is on the keyboard and the best result right above it;
@@ -847,6 +853,20 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
   says which of the two happened. Settings → Inbox puts the widget on the home
   screen: one cell wide and two high, Write above Photo. Made wider, it shows
   them side by side.
+- **Dictation** (Android, quick capture): the microphone button turns speech into
+  text with Android's own recognition, where the cursor stands, and the words are
+  saved as they come. It goes on sentence by sentence until a second tap, silence,
+  typing, or leaving the sheet. The microphone is asked for at the first use. The
+  phone's own recognizer is used where there is one for the language; otherwise a
+  window says first that speech may leave the phone, once. While it listens a line
+  says which of the two it is. Frostflake keeps no recording.
+- **Tasks widget** (Android): "Today & overdue" on the home screen, for the notebook
+  quick capture saves to. The box ticks a task, also with the app closed, and
+  ticks it back for half a minute, until the list is made again; the words open the task's window in the app, + the form for a new
+  one, the title the Tasks screen. A task that changed since the list was made is
+  not ticked: the widget says so and shows the list as it is. What has no room is
+  counted ("4 more"). The list is made again after a tick, after the app was in
+  front, and after midnight. Settings → Tasks puts it on the home screen.
 - **Photo** (Android): in the capture sheet the camera button takes a photo
   into the capture. In a note, Insert → Take a photo puts it at the caret, in
   Preview and in Source (second toolbar row). If the note cannot take it, it goes to the

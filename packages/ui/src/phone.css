@@ -105,8 +105,9 @@
   .sheet-menu .sheet-detail { display: block; max-width: none; margin: 0; white-space: normal; font-weight: 400; }
 
   /* ---------- note ---------- */
-  /* The margin left of the text: a finger's room for the block handles. */
-  .phone-shell { --note-gutter: calc(var(--space-7) + var(--space-2)); }
+  .phone-shell { --note-gutter: var(--space-5); }
+  /* The margin left of a note's text is a finger's room for the block handles. */
+  .phone-shell :is(.phone-doc:has(.note-header), .phone-tab[data-tab="daily"]) { --note-gutter: calc(var(--space-7) + var(--space-2)); }
   .phone-line { flex: none; display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: max(var(--space-1), var(--safe-top)) var(--space-3) 0 var(--note-gutter); }
   .phone-line .phone-title { padding: 0; font-size: .875rem; opacity: 0; transition: opacity var(--motion-normal); }
   .phone-line[data-title] .phone-title { opacity: 1; }
