@@ -38,7 +38,7 @@ def sha(data):
 
 class Client:
     def __init__(self, binary, vault, env, writable=True):
-        args = [binary, str(vault)] + (["--allow-write"] if writable else [])
+        args = [binary, str(vault)] + ([] if writable else ["--read-only"])
         self.process = subprocess.Popen(
             args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True)

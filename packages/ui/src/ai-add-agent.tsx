@@ -100,6 +100,6 @@ export function Elsewhere({ name, place }: { name: string; place: string }) {
     <p>{t("agents.setupMcp", "If the agent already uses this vault through MCP, tell it: read your chats with list_chats and read_chat, and answer with append_chat_reply as {name}.", { name })}</p>
     <p>{t("agents.setupRun", "To have the device start the agent by itself when a message comes, save this as agents.json there and run pkm-mcp with it:")}</p>
     <pre>{settings}</pre>
-    <pre>pkm-mcp /path/to/vault --allow-write --agents agents.json</pre>
+    <pre>pkm-mcp /path/to/vault --agents agents.json</pre>
   </div>;
 }
