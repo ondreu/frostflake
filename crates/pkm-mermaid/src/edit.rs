@@ -2561,8 +2561,6 @@ impl<'a> Working<'a> {
         }
     }
 
-    /// Finds the edge named by (from, to, index) in diagram order.
-    /// Returns the working line index and a re-parsed segment view.
     /// What stays of an edge line without one of its arrows: the parts left
     /// and right of it that still say something. A box is kept when its label,
     /// shape or class is written here, or when no other line names it, so that
@@ -2599,6 +2597,8 @@ impl<'a> Working<'a> {
         })
     }
 
+    /// Finds the edge named by (from, to, index) in diagram order.
+    /// Returns the working line index and a re-parsed segment view.
     fn find_edge(
         &self,
         from: Option<&str>,
@@ -2745,37 +2745,25 @@ fn set_header_direction(header: &str, direction: &str) -> String {
 }
 
 fn relabel_line(text: &str, occ: &flow::NodeOcc, label: &str) -> String {
-    let (label_start, label_end) = match occ.label_span {
-        Some(span) => span,
-        None => {
-            // Bare node: grow brackets from the shape.
-            let form = NodeForm::from_shape(occ.shape).unwrap_or(NodeForm::Rect);
-            let rendered = flow::render_node(&occ.id, label, form, occ.shape);
-            let (start, end) = occ.span;
-            let mut out = String::with_capacity(text.len());
-            out.push_str(&text[..start]);
-            out.push_str(&rendered);
-            out.push_str(&text[end..]);
-            return out;
-        }
-    };
+    let mut out = text.to_owned();
     // Can the new label live in the existing brackets unquoted? When it
     // contains the closer (or a quote), rewrite the whole node quoted.
-    let needs_quote = label.contains(['"', '[', ']', '{', '}', '(', ')', ';'])
-        || matches!(occ.form, NodeForm::Rhombus) && label.contains('}');
-    if needs_quote {
-        let rendered = flow::render_node(&occ.id, label, occ.form, occ.shape);
-        let (start, end) = occ.span;
-        let mut out = String::with_capacity(text.len());
-        out.push_str(&text[..start]);
-        out.push_str(&rendered);
-        out.push_str(&text[end..]);
-        out
-    } else {
-        let mut out = text.to_owned();
-        out.replace_range(label_start..label_end, label);
-        out
-    }
+    let (span, new) = match occ.label_span {
+        Some(span) if !label.contains(['"', '[', ']', '{', '}', '(', ')', ';']) => {
+            (span, label.to_owned())
+        }
+        known => {
+            // Bare node: grow brackets from the shape.
+            let form = match known {
+                Some(_) => occ.form,
+                None => NodeForm::from_shape(occ.shape).unwrap_or(NodeForm::Rect),
+            };
+            let node = flow::render_node(&occ.id, label, form, occ.shape);
+            (occ.span, node)
+        }
+    };
+    out.replace_range(span.0..span.1, &new);
+    out
 }
 
 fn segment_label(text: &str, segment: &flow::EdgeOcc) -> Option<String> {
