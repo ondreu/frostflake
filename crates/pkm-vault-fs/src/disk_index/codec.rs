@@ -131,8 +131,10 @@ impl Out {
             object,
             tags,
             twin,
+            detail,
+            detail_end,
         } = task;
-        for number in [line, start_byte, end_byte, indent] {
+        for number in [line, start_byte, end_byte, indent, detail_end] {
             self.num(*number as u64);
         }
         self.0.push(u8::from(*object) | u8::from(*twin) << 1);
@@ -155,6 +157,7 @@ impl Out {
         self.texts(depends_on);
         self.texts(invalid_dates);
         self.texts(tags);
+        self.text(detail);
     }
 }
 
@@ -276,14 +279,15 @@ impl<'a> In<'a> {
     }
 
     pub(super) fn task(&mut self) -> Option<Task> {
-        let (line, start_byte, end_byte, indent) =
-            (self.size()?, self.size()?, self.size()?, self.size()?);
+        let (line, start_byte, end_byte) = (self.size()?, self.size()?, self.size()?);
+        let (indent, detail_end) = (self.size()?, self.size()?);
         let flags = self.byte()?;
         Some(Task {
             line,
             start_byte,
             end_byte,
             indent,
+            detail_end,
             object: flags & 1 != 0,
             twin: flags & 2 != 0,
             state: self.text()?.to_owned(),
@@ -301,6 +305,7 @@ impl<'a> In<'a> {
             depends_on: self.texts()?,
             invalid_dates: self.texts()?,
             tags: self.texts()?,
+            detail: self.text()?.to_owned(),
         })
     }
 }
@@ -339,9 +344,11 @@ mod tests {
             "a": {"b": {"c": []}}, "": "x", "big": u64::MAX
         });
         let object = object.as_object().unwrap();
-        let source = "- [ ] Do [due:: 2027-01-02] #a/b\n- [x] Do ⛔ q,r 🆔 z\n\t- [/] Do\n";
+        let source =
+            "- [ ] Do [due:: 2027-01-02] #a/b\n- [x] Do ⛔ q,r 🆔 z\n  Note é\n\t- [/] Do\n";
         let tasks = pkm_retrieval::metadata::tasks_filtered(source, None);
         assert_eq!(tasks.len(), 3);
+        assert_eq!(tasks[1].detail, "Note é");
         let links = pkm_retrieval::metadata::links(
             "[[A#h|b]] ![[c.png]] [[D#^e]] [x](a%20b.md#y) [[]] é [[Ž]]",
         );

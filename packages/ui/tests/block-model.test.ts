@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { SLASH_ITEMS } from "../src/slash-menu.ts";
 import { PARAGRAPH, attrsFor, blockRule, enterRule, inlineRule, leadFor, linesRule, matchUnits, nextItem, pairRuns, pastedBlocks } from "../src/block-model.ts";
 
 const item = (fields = {}) => ({ ...attrsFor("bulletList"), ...fields });
@@ -66,4 +67,10 @@ test("a block follows its own bytes when the note changes around it", () => {
   assert.equal(matched.get(a), a2);
   assert.equal(matched.get(c), c2);
   assert.equal(matched.get(b), undefined, "a changed block is not taken for the one that was there");
+});
+
+test("everything the slash menu inserts as Markdown is a block, an empty quote too", () => {
+  for (const item of SLASH_ITEMS) if (item.insert) assert.equal(pastedBlocks(item.insert).length, 1, item.label);
+  assert.deepEqual(pastedBlocks("> "), [{ type: "text", attrs: { ...PARAGRAPH, kind: "quote" }, lead: "> ", text: "" }]);
+  assert.equal(pastedBlocks("> a\n>\n> b").length, 2);
 });

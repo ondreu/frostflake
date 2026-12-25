@@ -103,6 +103,13 @@
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/frostflake_capture_photo"
                 android:src="@drawable/frostflake_ic_camera" />
+            <ImageButton
+                android:id="@+id/capture_dictate"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/frostflake_dictate"
+                android:src="@drawable/frostflake_ic_dictate" />
             <Space
                 android:layout_width="0dp"
                 android:layout_height="1dp"

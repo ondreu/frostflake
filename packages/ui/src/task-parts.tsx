@@ -12,7 +12,7 @@ import { PopMenu, pointBox, type PopItem } from "./pop-menu";
 import type { TaskActions, TaskChange } from "./task-actions";
 import { NOTICE_EVENT, type TaskNotice } from "./task-actions";
 import {
-  GLOBAL_FILTER, PRIORITIES, addDays, bareTag, dateLabel, dayWords, daysFrom, isCancelled, isDone, isOpen, monthDays, monthName, nextSaturday, noteName, plainTitle,
+  GLOBAL_FILTER, PRIORITIES, addDays, bareTag, dateLabel, dayWords, daysFrom, isCancelled, isDone, isOpen, monthDays, monthName, nextSaturday, noteName, plainDetail, plainTitle,
   isStatusMark, priorityLabel, statusChoices, statusInfo, statusOf, taskKey, taskWords, toggledStatus, waitsFor, weekdayName, withoutTaskWords,
 } from "./tasks-model";
 
@@ -220,6 +220,12 @@ export function taskChips(task: VaultTask, today: string, all: VaultTask[], crea
       text: t("tasks.chipBadDate", "{field}: not a date", { field: known.label }) });
   }
   return chips;
+}
+
+/** The start of the text under a task, in a list. A click opens the task. */
+export function TaskDetail({ task, onOpen }: { task: VaultTask; onOpen: () => void }) {
+  const words = plainDetail(task.detail ?? "");
+  return words ? <button type="button" className="tdetail" title={t("tasks.description", "Description")} onClick={onOpen}>{words}</button> : null;
 }
 
 /** What an overview calls the chip it hides. */

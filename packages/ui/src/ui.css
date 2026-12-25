@@ -686,31 +686,16 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .device-list li[data-active] .device-contact { color: var(--accent-ink); }
 .device-fingerprint { color: var(--muted); font-family: var(--mono); font-size: 11px; }
 
-/* The welcome screen: open or create a vault. */
-.welcome { min-height: 100vh; display: grid; align-content: start; justify-items: center; gap: var(--space-5); padding: var(--space-10) var(--space-6); background: var(--bg); }
-.welcome-head { text-align: center; }
-.welcome-head h1 { margin: 0; font-size: 28px; letter-spacing: -.02em; }
-.welcome-head p { margin: var(--space-2) 0 0; color: var(--muted); }
+/* The forms of the welcome screen, which Settings shows too; welcome.css has the screen. */
 .welcome-card { width: min(560px, 100%); display: grid; gap: var(--space-4); padding: var(--pad-card); border-radius: var(--r-panel); background: var(--panel); box-shadow: 0 1px 3px rgba(30, 28, 24, .07); }
 .welcome-card h2 { margin: 0; font-size: 16px; }
+.welcome-back { justify-self: start; padding-inline-start: 0; }
+.welcome-back .icon { transform: rotate(180deg); }
 .welcome-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
-.welcome-vaults { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
-.welcome-vaults li { display: flex; gap: var(--space-3); align-items: stretch; }
-.welcome-vault { flex: 1; height: auto; display: grid; gap: var(--space-1); justify-content: stretch; justify-items: start; padding: var(--space-3) var(--space-4); border-radius: var(--r-ctrl); text-align: left; background: var(--panel-2); color: var(--ink); }
-.welcome-vaults li > .ghost { align-self: center; }
-.welcome-vault small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
-.welcome-vault-name { display: flex; gap: var(--space-3); align-items: center; font-weight: 600; }
 .welcome-badge { padding: 1px var(--space-3); border-radius: var(--pill); background: var(--panel-3); color: var(--muted); font-size: 11px; font-weight: 550; }
 .welcome-where { display: grid; gap: var(--space-3); justify-items: start; }
 .welcome-label { font-size: 11.5px; font-weight: 550; color: var(--ink-2); }
 .welcome-where code { overflow-wrap: anywhere; }
-.welcome-profile { margin: 0; padding: var(--pad-tile); border: 1px solid var(--line-2); border-radius: var(--r-card); display: grid; gap: var(--space-4); }
-.welcome-profile legend { padding: 0 var(--space-2); font-size: 12px; font-weight: 600; }
-.welcome-slider input[type="range"] { padding: 0; accent-color: var(--color-accent-ink); }
-.welcome-slider strong { font-weight: 600; color: var(--ink); }
-
-.welcome-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.welcome-confirm > span { flex: 1 1 16em; }
 /* Sync setup (Settings → Sync): the forms; settings.css has the page. */
 .sync-setup { display: grid; gap: var(--space-4); max-width: 520px; }
 .sync-setup h3 { margin: 0; font-size: 15px; }
@@ -982,7 +967,6 @@ button.inbox-done:is(:hover, :focus-visible):not(:disabled) { background: var(--
 .new-object-split { display: flex; gap: var(--space-1); }
 .new-obj { flex: 1; justify-content: center; height: 34px; gap: var(--space-3); font-size: 12px; font-weight: 600; }
 .new-obj-arrow { flex: none; width: 34px; height: 34px; padding: 0; }
-.new-obj-arrow .down-icon { transform: rotate(90deg); width: 13px; height: 13px; }
 .new-obj { border-radius: 999px 0 0 999px; }
 .new-obj-arrow { border-radius: 0 999px 999px 0; }
 .new-object-menu {
@@ -1149,10 +1133,8 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
 /* Only the answers take the pointer: the centred shell must not swallow a
    click on a card action underneath it while the card is waiting for consent. */
 .artifact-permission-dialog button { pointer-events: auto; margin-right: var(--space-3); margin-top: var(--space-4); }
-.welcome-hint, .welcome-preset-description { display: block; color: var(--faint); font-size: 11px; }
 .explorer-trash-notice { margin: var(--space-3); font-size: 12px; }
 
-.welcome-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); }
 /* Under a peek the main note's sections fold into one group (side-panel.md, phase 2). */
 .ctx .peek-main { margin-block-start: var(--space-3); padding-block-start: var(--space-2); border-top: 1px solid var(--color-border); }
 .ctx .peek-main:not(:has(> button[aria-expanded="true"])) .panel-section-chevron { transform: none; }
@@ -1176,14 +1158,15 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
   font-size: var(--type-label); line-height: 1.2; letter-spacing: .07em; text-transform: uppercase;
   color: var(--color-text-muted); font-weight: 600;
 }
-.side .new-object-menu { right: auto; width: 264px; max-height: calc(100dvh - 150px); }
+/* As wide as its panel, never wider, and its shadow falls below it: not on the pill it came from nor on the page beside. */
+.side .new-object-menu { right: auto; width: calc(var(--side-w) - 2 * var(--space-3) - 2px); max-height: calc(100dvh - 150px); box-shadow: var(--elevation-popover); }
+.side .create-row .new-obj, .side .create-row .new-obj-arrow { position: relative; z-index: 31; }
 /* New type stays in view while a long list of types scrolls under it. */
-.new-object-menu button[data-new-entry="newType"] { position: sticky; z-index: 1; bottom: calc(-1 * var(--pad-menu)); padding-block-end: var(--space-3); margin-bottom: calc(-1 * var(--pad-menu)); background: var(--panel); border-radius: 0; }
+.new-object-menu button[data-new-entry="newType"] { position: sticky; z-index: 1; bottom: calc(-1 * var(--pad-menu)); padding-block-end: var(--space-3); margin-bottom: calc(-1 * var(--pad-menu)); background: var(--panel); border-radius: 0; box-shadow: 0 -8px 8px var(--panel); }
 .new-object-menu button > span { min-width: 0; text-align: start; }
 .new-object-menu small { display: block; color: var(--muted); font-weight: 400; }
 .new-object-menu [data-apart] { position: relative; margin-top: var(--space-2); }
 .new-object-menu [data-apart]::before { content: ""; position: absolute; inset: calc(-1 * var(--space-2)) var(--space-3) auto; border-top: 1px solid var(--line); }
 .new-object-menu button[data-new-entry="newType"]::before { top: 0; }
-.new-obj .down-icon { transform: rotate(90deg); width: 13px; height: 13px; }
 .u-reference { margin: 0; font-size: .92em; color: var(--color-text-muted); }
 .u-reference span { color: var(--color-text-secondary); }

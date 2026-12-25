@@ -196,8 +196,25 @@ pub unsafe extern "C" fn pkm_generated_template(ptr: *const u8, len: usize) -> i
     code
 }
 
-/// The planned base for a type: `{type}` -> `{text}`.
+#[derive(serde::Deserialize)]
+struct Replan {
+    current: String,
+    before: pkm_objects::ObjectType,
+    next: pkm_objects::ObjectType,
+}
+
+/// The planned base for a type: `{type}` -> `{text}`. With `{current, before,
+/// next}` the base after a change of the type, or null for one edited by hand.
 pub fn planned_base(request: &[u8]) -> (i32, String) {
+    if let Ok(Replan {
+        current,
+        before,
+        next,
+    }) = serde_json::from_slice(request)
+    {
+        let text = pkm_objects::replan_type_base(&current, &before, &next);
+        return (0, serde_json::json!({"text": text}).to_string());
+    }
     let Ok(kind) = serde_json::from_slice::<pkm_objects::ObjectType>(request) else {
         return (
             5,

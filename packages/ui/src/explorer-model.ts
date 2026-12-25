@@ -86,8 +86,12 @@ export function renameTitle(value: string, path: string): PlannedTitle {
 /** The last Explorer action is what Undo reverses. The label is shown in the
  *  context menu and on the notice button, so the scope is never ambiguous. */
 export type ExplorerUndoKind = "delete" | "move" | "rename" | "create"
-  | "folder-delete" | "folder-move" | "folder-rename";
+  | "folder-delete" | "folder-move" | "folder-rename"
+  /** Several of these, done as one. */
+  | "group";
 export type ExplorerUndo = {
+  /** Of a group: what was done, in that order. */
+  steps?: ExplorerUndo[];
   kind: ExplorerUndoKind;
   path: string;
   from?: string;

@@ -100,13 +100,13 @@ try {
   const vaultId = new URL(first.url()).searchParams.get("vault");
   assert.match(vaultId ?? "", /^[0-9a-f]{32}$/, "synthetic notebook was not created");
   const location = `notes-${vaultId}`;
-  // Only the marker, the ten type templates and views, the task settings and
+  // Only the marker, the thirteen type templates and views, the task settings and
   // the home cards belong to the initial object notebook. Every type
   // keeps `created` and `updated`.
   const seedPlan = await first.evaluate(() => window.pkmSpike.core.seedPlan("2026-12-20", true, false));
   const seeded = seedPlan.map(({ path, source }) => [path, Buffer.from(source).toString("base64")]);
-  assert.equal(seeded.length, 28);
-  assert.equal(fingerprint(seeded), "b426a7eb9dfeb382c48eb7b46c04f63d641f49f2abc650b15ccd260577dfc56b",
+  assert.equal(seeded.length, 34);
+  assert.equal(fingerprint(seeded), "5b02f4a2c1a491cde95ff1293466831a3d8a4de1e314dda91120ae343c407d58",
     "mandatory object notebook seed bytes or paths changed");
 
   // Synthetic notes and a custom artifact folder. CRLF and non-UTF-8 bytes
@@ -208,7 +208,8 @@ try {
     await second.getByRole("button", { name: "Import", exact: true }).click();
     await second.locator("[data-import-run]").waitFor();
     await second.goto(`${url}?welcome=1`);
-    await second.getByRole("button", { name: `Delete ${destination}` }).click();
+    await second.getByRole("button", { name: `More for ${destination}` }).click();
+    await second.getByRole("menuitem", { name: "Delete…" }).click();
     const confirm = second.getByRole("group", { name: `Delete ${destination}` });
     await confirm.getByRole("button", { name: "Delete" }).click();
     await confirm.waitFor({ state: "detached" });

@@ -52,7 +52,18 @@ async function openNote(page, path) {
   }
   if (!await page.locator('nav[aria-label="Files"]').isVisible() && await explorer.count()) await explorer.click();
   await page.locator(`nav[aria-label="Files"] button[title="${path}"]`).click();
-  await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
+  // Missing once in CI (December 25), right after a reload, and not again in 150 tries: it says what the page got and held.
+  await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" }).catch(async (error) => {
+    const held = await page.evaluate((path) => {
+      const row = document.querySelector(`nav[aria-label="Files"] button[title="${path}"]`);
+      return { presses: window.pressesSeen, now: Math.round(performance.now()), header: document.querySelector(".note-header")?.dataset.path,
+        tabs: [...document.querySelectorAll("[role=tab]")].map((tab) => `${tab.textContent} ${tab.getAttribute("aria-selected")}`),
+        row: row && { disabled: row.disabled, picked: row.dataset.picked, current: row.getAttribute("aria-current"), classes: row.className },
+        says: [...document.querySelectorAll("[role=status], [role=alert]")].map((each) => each.innerText).filter(Boolean),
+        reloadedForUpdate: sessionStorage.getItem("ff-update-reload") };
+    }, path);
+    throw new Error(`${path} did not open: ${JSON.stringify(held)}`, { cause: error });
+  });
   await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null || document.querySelector(".sheet-grid") !== null);
   await page.locator(".preview .unit, .sheet-grid").first().waitFor();
 }
@@ -443,6 +454,10 @@ try {
         page.on("dialog", (dialog) => void dialog.dismiss());
         page.setDefaultTimeout(10_000);
         await page.addInitScript((mode) => {
+          window.pressesSeen = [];
+          for (const kind of ["pointerdown", "click"]) window.addEventListener(kind, (event) => {
+            window.pressesSeen.push(`${Math.round(performance.now())} ${kind} ${event.target.closest?.("button")?.title || event.target.className}`);
+          }, true);
           const settings = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
           localStorage.setItem("pkm-settings", JSON.stringify({ ...settings, mode, density: mode === "dark" ? "compact" : "comfortable" }));
         }, theme);

@@ -15,9 +15,11 @@ const duration = (token: string) => milliseconds(getComputedStyle(document.docum
  * removed or moved, and lets a new one fade in. It only watches: the list is
  * already right when the glide starts, so nothing waits for it and a click
  * lands where the item is drawn. `selector` names the items; one may hold
- * others. Returns the end of the watch.
+ * others. With `placed`, items also glide when their own style gives them
+ * another place; one with `data-held` is moved by a hand and left alone.
+ * Returns the end of the watch.
  */
-export function glideList(root: HTMLElement, selector: string): () => void {
+export function glideList(root: HTMLElement, selector: string, placed = false): () => void {
   let places = new Map<HTMLElement, Place>();
   const running = new WeakMap<HTMLElement, Animation>();
 
@@ -43,7 +45,8 @@ export function glideList(root: HTMLElement, selector: string): () => void {
       const outer = item.parentElement!.closest<HTMLElement>(selector);
       const around = (outer && shifts.get(outer)) ?? { left: 0, top: 0 };
       const own = running.has(item) ? new DOMMatrix(getComputedStyle(item).transform) : null;
-      const shift = { left: around.left + (own?.m41 ?? 0), top: around.top + (own?.m42 ?? 0) };
+      const [x = 0, y = 0] = item.dataset.held === undefined ? [] : getComputedStyle(item).translate.split(" ").map((part) => parseFloat(part) || 0);
+      const shift = { left: around.left + (own?.m41 ?? 0) + x, top: around.top + (own?.m42 ?? 0) + y };
       shifts.set(item, shift);
       found.set(item, { left: box.left - origin.left + scroll.left - shift.left, top: box.top - origin.top + scroll.top - shift.top });
     }
@@ -63,6 +66,7 @@ export function glideList(root: HTMLElement, selector: string): () => void {
     if (!before.size || stillness() || ![...places.keys()].some((item) => before.has(item))) return;
     const moves = new Map<HTMLElement, Place>();
     for (const [item, now] of places) {
+      if (item.dataset.held !== undefined) continue;
       const was = before.get(item);
       const outer = item.parentElement!.closest<HTMLElement>(selector);
       const around = (outer && moves.get(outer)) ?? { left: 0, top: 0 };
@@ -77,8 +81,13 @@ export function glideList(root: HTMLElement, selector: string): () => void {
   }
 
   places = measure();
-  const added = new MutationObserver(changed);
-  added.observe(root, { childList: true, subtree: true });
+  const added = new MutationObserver((records) => {
+    const own = records.filter(({ type, target }) => type === "childList" || (target as Element).matches(selector));
+    // The held item follows the hand; when it is let go, it already has its place.
+    if (own.some(({ type, attributeName, target }) => type === "childList" || attributeName === "style" && (target as HTMLElement).dataset.held === undefined)) changed();
+    else if (own.some(({ attributeName }) => attributeName === "data-held")) places = measure();
+  });
+  added.observe(root, { childList: true, subtree: true, ...(placed ? { attributes: true, attributeFilter: ["style", "data-held"] } : {}) });
   // A wider panel or a row that grew: the next change starts from here.
   const resized = new ResizeObserver(() => { places = measure(); });
   resized.observe(root);

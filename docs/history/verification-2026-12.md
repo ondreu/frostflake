@@ -2743,6 +2743,32 @@ so `run_heavy.sh` ran without its memory scope. Pictures:
   shows one and asks about the other, as for any two new files with one name.
   Read in the code, not tried with two devices.
 
+## Objects, Explorer and Inbox (December 25, 2026, `claude/dreamy-keller-i46rs6`)
+
+In a session container on synthetic vaults: 1,541 UI tests, the web tests and
+`apps/web/tests/real-core`, `cargo test` for the nine crates touched or using
+them, clippy for the same, module sizes (`pkm_web.wasm` 483,870 Brotli bytes),
+the new `web_objects_explorer_probe.mjs` and 35 existing browser checks that
+touch the same screens. Found on the way and fixed: four ready-made types the
+core refused ("year" is reserved, an apostrophe in a name), an error message
+scrolled out of sight, and a first tap lost after a hold and Select.
+CI then found, and each is fixed with a check that fails without it: the Undo
+bar stayed until every note was read again and moved the rows when it went
+(`web_folder_ops_probe.mjs`), "More" in the Inbox closed on a scroll from before
+the press (`web_inbox_look_probe.mjs`), and a loop the desktop type check has no
+iterator for. The pinned first files changed on purpose, compared file by file
+with `main`: 34 instead of 28 with Recipe, Place and Bookmark, and the folder
+plan's 29 with covers, photos, galleries and calendars.
+
+## Phone: touch in the block menus, dictation, tasks widget (December 25, 2026, `claude/adoring-feynman-4i3rtn`)
+
+Report, table of checks and the list for a real phone: `docs/testing/android-phone-2026-12-25.md`.
+
+- **Browser.** `web_phone_touch.mjs`, light and dark; every new check fails on the build before the change.
+- **Widget.** `task_widget_tests.rs` and `seen_task.rs`: exact bytes after a tick, and no write when the task is not certain.
+- **Native.** `android_kotlin_test.sh`, `android_capture_test.sh`; the Kotlin was compiled against Android 37 and the resources linked with `aapt2`, once, by hand.
+- **Not verified.** No emulator, no phone, no APK.
+
 ## AI agents, skills and a calmer chat (December 25, 2026, `claude/kind-mccarthy-z41799`)
 
 Synthetic vaults and a fake provider only, in a session container without a
@@ -2859,3 +2885,36 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
   `pkm_sheets.wasm` 322,327 (cap now 340,000) and `pkm_tables.wasm` about 309,000 (cap 325,000).
 - **Where.** A session container without `run_heavy.sh`'s machine; heavy jobs ran directly.
 - **Not verified.** Excel itself, the Linux window by hand, Android.
+
+## Arranging Hearth, No thanks and the bigger fire (December 25, 2026, `claude/practical-sagan-lfzb2t`)
+
+On `main` `f444111`, in a session container. `scripts/run_heavy.sh` cannot run
+there (no lock folder, no user systemd), so the commands ran directly with the
+same job, thread and heap limits and without the memory scope.
+
+- `hearth-grid.test.ts`: cards make room on 300 random dashboards without
+  overlaps, a card can pass others, and a drag that moved nothing returns the
+  layout it was given. All unit tests of `packages/ui` and `apps/web`: 1722
+  passed. `tsc --noEmit`, the web build and `check_snowbox.mjs` passed.
+- `web_hearth_arrange_probe.mjs` (new, in `web_checks.sh`), desktop and phone,
+  light and dark, synthetic vaults: drag, resize, keyboard, leaving each of
+  them, "No thanks" with Undo and after a reload, and the fire coming to rest.
+- Also passed: `web_hearth.mjs` (OPFS and IndexedDB), the embers, cards,
+  follow, 1214, everyday, phone layout, polish and shell menu probes.
+- `web_dock_embers.mjs` fails, on untouched `main` too: it looks for a Hearth
+  button in the phone's header that is no longer there. CI does not run it.
+- CPU in headless Chromium without a GPU: 26% of a core with somebody there,
+  0.0% at rest; 19.8% with only the ten earlier embers.
+- Not run: the native Linux window, a physical phone, the two densities side
+  by side, and the complete check scripts (left to CI).
+
+**Month, List, Focus timer and Clock (same day and branch).**
+`web_hearth_more_cards_probe.mjs` (new, in `web_checks.sh`) on two desktops and
+two phones, light and dark: no question, no request to another machine, no note
+changed by showing them; a tick and a new entry in a CRLF note change those
+bytes only and Undo restores them; timer and city survive a restart.
+`hearth-template-guest.test.ts`, `hearth-builtin.test.ts` and
+`artifact-clock.test.ts` hold the rules. Found on the way and fixed with a test
+that failed before: cards read only the newest 100 daily notes, so This week
+marked no older days and Look back never offered a year ago to somebody who
+writes daily.

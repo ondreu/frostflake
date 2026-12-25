@@ -124,7 +124,7 @@ pub use dated::{DateQuery, DateSource, DatedNote, DatedPage};
 pub use digest::{
     BatchExplanation, ChangeEntry, ChangeKind, ChangePage, CompleteTaskReceipt, EditTaskRequest,
     ExplainedItem, ExtractPlan, ExtractProblem, LinkSuggestion, MAX_CHANGE_LIMIT, MAX_REVIEW_TASKS,
-    MAX_SUGGEST_LIMIT, ReviewTask, TaskAction, UndoItem, UndoPlan, WeeklyReview,
+    MAX_SUGGEST_LIMIT, ReviewTask, SeenTask, TaskAction, UndoItem, UndoPlan, WeeklyReview,
 };
 pub use durable::SYNC_POINTS;
 pub use find::{Found, FoundByMeaning, Reading};

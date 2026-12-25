@@ -69,7 +69,20 @@ export function PopMenu({ at, items, label, start = false, onClose }: {
     const opener = came.current;
     const outside = (event: Event) => { if (!menu.current?.contains(event.target as Node)) close.current(); };
     // The phone's sheet stays while the keyboard leaves and the note settles.
-    const scrolled = (event: Event) => { if (!window.matchMedia("(max-width: 600px)").matches) outside(event); };
+    // Elsewhere it closes once what its button stands in scrolls on from here and takes the button along.
+    // The end of a scroll from before the press is told late but changes nothing any more. The button's
+    // place alone would not do: it may still be gliding there, in a list that has just grown.
+    const stood = new Map<Element, [number, number]>();
+    for (let around = at.width ? opener?.parentElement : null; around; around = around.parentElement) stood.set(around, [around.scrollTop, around.scrollLeft]);
+    const moved = (event: Event) => {
+      if (!stood.size) return true;
+      const pane = event.target instanceof Element ? event.target : document.scrollingElement;
+      const from = pane && stood.get(pane);
+      if (!from || (Math.abs(pane.scrollTop - from[0]) <= 2 && Math.abs(pane.scrollLeft - from[1]) <= 2)) return false;
+      const now = opener!.getBoundingClientRect();
+      return !now.width || Math.abs(now.top - at.top) > 2 || Math.abs(now.right - at.right) > 2;
+    };
+    const scrolled = (event: Event) => { if (!window.matchMedia("(max-width: 600px)").matches && moved(event)) outside(event); };
     window.addEventListener("pointerdown", outside, true);
     window.addEventListener("scroll", scrolled, true);
     return () => {

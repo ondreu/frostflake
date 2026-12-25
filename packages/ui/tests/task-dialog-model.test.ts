@@ -31,3 +31,11 @@ test("a new task's details carry what was chosen and nothing else", () => {
   assert.deepEqual(draftDetails({ ...EMPTY_DRAFT, text: "Pay", due: "2026-12-11", repeat: "every week", status: "in_progress", depends_on: ["a1"] }, ["b2"]),
     { text: "Pay", details: { fields: { due: "2026-12-11", repeat: "every week", dependsOn: "a1,b2" }, tags: [], status: "in_progress" } });
 });
+
+test("the text under a task is sent only when it was changed, and an emptied one is removed", () => {
+  const held = { ...task, detail: "Bring the plan." } as VaultTask;
+  assert.equal(draftChange(held, { ...draftOf(held), detail: "Bring the plan.\n" }), null);
+  assert.deepEqual(draftChange(held, { ...draftOf(held), detail: "Bring both.\n\n- one" }), { detail: "Bring both.\n\n- one" });
+  assert.deepEqual(draftChange(held, { ...draftOf(held), detail: "" }), { detail: "" });
+  assert.deepEqual(draftDetails({ ...EMPTY_DRAFT, text: "Pay", detail: "By card." }).details, { fields: {}, tags: [], under: "By card." });
+});

@@ -916,8 +916,12 @@ any card (a template is just an artifact the host copies into
 | Pinned notes | The pinned list (`.frostflake/pinned.json`) | pinned notes |
 | Note | The first lines of a chosen note | selected note, note preview |
 | Look back | A note from a year, month or week ago, or an older one | resurface, note preview |
+| Month | A month with daily notes and due tasks | daily notes, due days, tasks; toggle task |
+| List | The checkboxes of one chosen note | checkboxes; toggle task, append to that note |
+| Focus timer | 25 minutes of work, 5 of break | nothing |
+| Clock | Time, week and other cities | nothing |
 
-Behaviour and trust rules: [Hearth, Built-in cards](hearth.md#built-in-cards-december-22-2026). The queries added for them return host tokens, titles, days and plain text, never a path: `frostflake.query.dailyNotes({ from, to })`, `notePreview({ token })` for a token from an earlier query, and `resurfaceNote({ skip })`. A tasks row carries its note as `{ token, title }`.
+Behaviour and trust rules: [Hearth, Built-in cards](hearth.md#built-in-cards-december-22-2026). The queries added for them return host tokens, titles, days and plain text, never a path: `frostflake.query.dailyNotes({ from, to })`, `notePreview({ token })` for a token from an earlier query, `resurfaceNote({ skip })`, `dueDays({ from, to })` with the number of open tasks due each day, and `checkboxes({})` for the note chosen for the card. `frostflake.host.clock({ zones })` and `frostflake.host.cities({ text })` give what the sandbox lacks, the 12 or 24 hour clock and time zones; they say nothing about the vault and need no permission. A tasks row carries its note as `{ token, title }`.
 
 **Add card with AI** opens the AI chat with a **card-making skill**
 loaded (the artifact types, grid sizes, the bridge API, the Preact+htm

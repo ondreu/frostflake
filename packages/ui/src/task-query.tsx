@@ -6,7 +6,7 @@ import { t } from "./i18n";
 import { Icon } from "./icons";
 import type { Box } from "./menu-anchor";
 import { useIsMobile } from "./mobile";
-import { StatusButton, TaskChips, TaskMenuButton, useTaskStore, type TaskStore } from "./task-parts";
+import { StatusButton, TaskChips, TaskDetail, TaskMenuButton, useTaskStore, type TaskStore } from "./task-parts";
 import {
   DATE_WORDS, DETAILS, NEW_RULE, PRIORITY_VALUES, QUERY_GROUPS, QUERY_SORTS, RULE_FIELDS, STATUS_VALUES, kindOf, needsValue, newLevels, opLabel, opsOf,
   parseQuery, queryText, queryTitle, ruleFor, saysSomething, type QueryDraft, type QueryItem, type Rule, type RuleField, type RuleOp,
@@ -113,6 +113,7 @@ function Rows({ tasks, result, store, canWrite }: { tasks: VaultTask[]; result: 
     {!hidden.has("backlink") && !hidden.has("backlinks") && <button type="button" className="tsrc" data-note-path={task.path} title={shownPath(task.path)}
       onClick={() => store.open(task)}>{noteName(task.path)}</button>}
     {canWrite && !hidden.has("edit button") && <TaskMenuButton task={task} actions={actions} open />}
+    {!result.short && <TaskDetail task={task} onOpen={() => (canWrite ? store.edit(task) : store.open(task))} />}
   </div></li>;
   return <ul className="task-query-rows">{tasks.filter((task) => !inside.has(taskKey(task))).flatMap((task) =>
     [row(task, 0), ...(nested.get(taskKey(task)) ?? []).map((child) => row(child, Math.max(1, (child.indent ?? 0) - (task.indent ?? 0))))])}</ul>;

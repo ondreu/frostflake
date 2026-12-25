@@ -349,6 +349,8 @@ export type Core = {
   generatedTemplate(kind: ObjectType): Promise<string>;
   /** The planned base text for a type (lazy sheets module). */
   plannedBase(kind: ObjectType): Promise<string>;
+  /** The base after a change of its type; null when it was edited by hand. */
+  replannedBase(current: string, before: ObjectType, next: ObjectType): Promise<string | null>;
   /** Whether a template source carries a definition (lazy sheets module). */
   hasDefinition(source: string): Promise<boolean>;
   /**
@@ -1378,6 +1380,14 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       const output = JSON.parse(new TextDecoder().decode(bytes));
       if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The base could not be planned." };
       return output.text as string;
+    },
+    async replannedBase(current, before, next) {
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify({ current, before, next }));
+      const [status, bytes] = sheets.call("pkm_planned_base", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The base could not be planned." };
+      return output.text as string | null;
     },
     async hasDefinition(source) {
       const sheets = await loadSheets();

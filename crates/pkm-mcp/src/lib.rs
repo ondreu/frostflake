@@ -2786,6 +2786,8 @@ struct AddTask {
     depends_on: Option<String>,
     /// open (default), in_progress, done, or cancelled.
     status: Option<String>,
+    /// More text, kept indented under the task.
+    detail: Option<String>,
 }
 
 /// The omitted-argument default for `ListTasks::global_filter`: `None` means
@@ -3321,6 +3323,9 @@ struct EditTask {
     text: Option<String>,
     /// The tags after the words, all of them; an empty list removes them.
     tags: Option<Vec<String>>,
+    /// The whole text indented under the task (list_tasks reports it as
+    /// `detail`), without its indentation; an empty string removes it.
+    detail: Option<String>,
     /// Plan only: report the planned line without writing (default
     /// false). Works on a read-only server.
     dry_run: Option<bool>,
@@ -5144,7 +5149,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List checkbox tasks across the vault, sorted by due date (none last), path, and position. A checkbox is a task when its line carries the global filter tag (global_filter, default from the vault setting `task_filter`, matched exactly; null makes every checkbox a task). Each task has its note path and revision, line, byte range, status (open, in_progress, done, cancelled, or the custom mark), display text (inline fields and the global filter tag removed), due, scheduled, start, created, completion, priority, repeat, and line tags without the global filter tag. Dates and priority come from Dataview fields ([due:: YYYY-MM-DD], (due:: ...)), the Tasks plugin emoji forms (📅 ⏳ 🛫 ➕ ✅ ❌ 🔁 🆔 ⛔ 🏁, priority 🔺⏫🔼⏬🔽), or equivalents; repeat is free text. A note of type Task is a task itself (object: true, an empty byte range): its fields are frontmatter properties and its text is the note's name. Change a task with edit_task or complete_task. Pass next_cursor to continue; it marks a position.",
+        description = "List checkbox tasks across the vault, sorted by due date (none last), path, and position. A checkbox is a task when its line carries the global filter tag (global_filter, default from the vault setting `task_filter`, matched exactly; null makes every checkbox a task). Each task has its note path and revision, line, byte range, status (open, in_progress, done, cancelled, or the custom mark), display text (inline fields and the global filter tag removed), due, scheduled, start, created, completion, priority, repeat, line tags without the global filter tag, and detail (the text indented under the line, or how an object's note starts). Dates and priority come from Dataview fields ([due:: YYYY-MM-DD], (due:: ...)), the Tasks plugin emoji forms (📅 ⏳ 🛫 ➕ ✅ ❌ 🔁 🆔 ⛔ 🏁, priority 🔺⏫🔼⏬🔽), or equivalents; repeat is free text. A note of type Task is a task itself (object: true, an empty byte range): its fields are frontmatter properties and its text is the note's name. Change a task with edit_task or complete_task. Pass next_cursor to continue; it marks a position.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_tasks(
@@ -5261,7 +5266,7 @@ impl Server {
             .collect(),
             tags: input.tags.clone().unwrap_or_default(),
             status: input.status.clone(),
-            under: None,
+            under: input.detail.clone(),
         };
         let result = tokio::task::spawn_blocking(move || {
             // MCP only: omitted settings follow the vault's detected
@@ -8682,7 +8687,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Change one task as one byte patch through the shared task planner: any of status, text, tags, and one field with its value (omit value to remove the field). Marking a recurring task done also writes its next occurrence (next_line). Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id); give neither when the note itself is the task (object: true): then the fields are its frontmatter, and its words are the note's name, so rename it with move_note. Emoji fields of an edited line are rewritten as Dataview fields; every other byte of the note stays. First call with dry_run true to see the planned line without writing; it works on a read-only server. Returns path, revision, line, byte range, replacement, status, and due. Writing needs a server that may write.",
+        description = "Change one task as one byte patch through the shared task planner: any of status, text, tags, detail (the text indented under it), and one field with its value (omit value to remove the field). Marking a recurring task done also writes its next occurrence (next_line). Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id); give neither when the note itself is the task (object: true): then the fields are its frontmatter, and its words are the note's name, so rename it with move_note. Emoji fields of an edited line are rewritten as Dataview fields; every other byte of the note stays. First call with dry_run true to see the planned line without writing; it works on a read-only server. Returns path, revision, line, byte range, replacement, status, and due. Writing needs a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -8705,6 +8710,7 @@ impl Server {
             status: input.status.clone(),
             text: input.text.clone(),
             tags: input.tags.clone(),
+            detail: input.detail.clone(),
             ..Default::default()
         };
         if let Some(name) = &input.field {
@@ -8715,10 +8721,14 @@ impl Server {
                 })));
             };
             changes.fields.push((field, input.value.clone()));
-        } else if changes.status.is_none() && changes.text.is_none() && changes.tags.is_none() {
+        } else if changes.status.is_none()
+            && changes.text.is_none()
+            && changes.tags.is_none()
+            && changes.detail.is_none()
+        {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "invalid_request",
-                "message": "Give at least one of status, text, tags, or field.",
+                "message": "Give at least one of status, text, tags, detail, or field.",
             })));
         }
         let vault = Arc::clone(&self.vault);
@@ -8752,7 +8762,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Turn a task line into a note of its own: an object of type Task that owns the task's status, dates, priority, repeat, dependencies and tags as frontmatter properties. The line becomes a wikilink to it (its indentation, list marker and block id stay), so nothing is kept twice. Both files are written or neither, also through a crash; retry with the same batch_id. The note goes to the Task type's folder and template; a name in use gets a number. Returns path and revision of the new note, and note, note_revision and the link's byte range for the old one. Needs a server that may write and a batch journal.",
+        description = "Turn a task line into a note of its own: an object of type Task that owns the task's status, dates, priority, repeat, dependencies and tags as frontmatter properties. The line becomes a wikilink to it (its indentation, list marker and block id stay), and the text indented under it becomes the note's text, so nothing is kept twice. Both files are written or neither, also through a crash; retry with the same batch_id. The note goes to the Task type's folder and template; a name in use gets a number. Returns path and revision of the new note, and note, note_revision and the link's byte range for the old one. Needs a server that may write and a batch journal.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,

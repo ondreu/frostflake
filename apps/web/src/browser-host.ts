@@ -2226,7 +2226,7 @@ export function browserHost(
       const pad = (value: number) => String(value).padStart(2, "0");
       let time: string | null = null;
       const made = await convertLine(core, store, {
-        id, path: task.path, revision: task.revision, start: task.start_byte, end: task.end_byte,
+        id, path: task.path, revision: task.revision, start: task.start_byte, end: Math.max(task.end_byte, task.detail_end ?? 0),
         async plan(source, vault) {
           const paths = await vault.list();
           const plan = await core.tasks(source, { op: "convert", request: {
@@ -2661,15 +2661,12 @@ export function browserHost(
         ...before,
         view: { ...(before as any).view, columns: before.properties.map((p: any) => p.key) },
       };
-      const planned = await core.plannedBase(coreType(plannedKind));
       const currentBase = await store.readBytes(before.base);
       if (currentBase !== null) {
-        const beforeText = await core.plannedBase(coreType(beforeKind));
-        if (new TextDecoder().decode(currentBase) === beforeText) {
-          await store.put(next.base, new TextEncoder().encode(planned));
-        }
+        const planned = await core.replannedBase(new TextDecoder().decode(currentBase), coreType(beforeKind), coreType(plannedKind));
+        if (planned !== null) await store.put(next.base, new TextEncoder().encode(planned));
       } else {
-        await writeBase(store, core, next.base, planned as any);
+        await writeBase(store, core, next.base, await core.plannedBase(coreType(plannedKind)) as any);
       }
       onWrite();
       return receipt;

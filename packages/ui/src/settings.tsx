@@ -6,6 +6,7 @@ import { phoneNative } from "./phone-native.ts";
 import { AiSettings } from "./ai-settings";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
+import { mayLeave } from "./open-files";
 import { readPhoneHome, writePhoneHome } from "./home-choice";
 import { AboutPage } from "./about-page";
 import { DEFAULT_DAILY_APP_SETTINGS, todayString } from "./daily-model";
@@ -537,7 +538,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     <div className="settings-box" data-phone={phone}>
       {importing ? (
         <div className="settings-import-wrap">
-          <ImportWizard host={getImportHost()} onClose={() => setImporting(false)} />
+          <ImportWizard host={getImportHost()} mayOpen={mayLeave} onClose={() => setImporting(false)} onDone={() => getImportHost()?.startOver?.()} />
         </div>
       ) : <>
         <nav className="set-nav" aria-label={t("settings.sections", "Settings sections")} hidden={phone && !categories}>
@@ -820,17 +821,19 @@ function FilesPage() {
   );
 }
 
-/** On the phone app: puts quick capture on the home screen, so writing is one tap away. */
-function CaptureWidgetRow() {
+/** On the phone app: puts one of its widgets on the home screen. */
+export function WidgetRow({ kind }: { kind: "capture" | "tasks" }) {
   const [manual, setManual] = useState(false);
   const native = phoneNative();
   if (!native) return null;
-  const label = t("settings.inbox.widget", "Quick capture on the home screen");
+  const label = kind === "capture" ? t("settings.inbox.widget", "Quick capture on the home screen") : t("settings.tasks.widget", "Tasks on the home screen");
+  const hint = kind === "capture" ? t("settings.inbox.widgetHint", "One tap to write or photograph something into the Inbox, also with the app closed.")
+    : t("settings.tasks.widgetHint", "What is due today and overdue, to tick off also with the app closed. Anyone who sees the home screen can read it.");
   return <Row title={label} hint={manual
     ? t("settings.inbox.widgetManual", "This home screen cannot be asked. Touch and hold an empty place on it, choose Widgets, then Frostflake.")
-    : t("settings.inbox.widgetHint", "One tap to write or photograph something into the Inbox, also with the app closed.")}>
+    : hint}>
     <button type="button" className="secondary" aria-label={`${t("common.add", "Add")}: ${label}`}
-      onClick={() => void native.addWidget().then((asked) => setManual(!asked), () => setManual(true))}>{t("common.add", "Add")}</button>
+      onClick={() => void native.addWidget(kind).then((asked) => setManual(!asked), () => setManual(true))}>{t("common.add", "Add")}</button>
   </Row>;
 }
 
@@ -842,7 +845,7 @@ function InboxPage() {
       hint={t("settings.inbox.showHint", "What you capture waits there until you decide what to do with it.")}>
       <Toggle label={inbox} on={settings.inboxEnabled} onChange={(inboxEnabled) => update({ inboxEnabled })} />
     </Row>
-    <CaptureWidgetRow />
+    <WidgetRow kind="capture" />
   </SetCard>;
 }
 

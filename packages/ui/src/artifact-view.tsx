@@ -396,7 +396,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   function permitted(capability: ArtifactCapability): boolean {
     if (!hash) return false;
     if (capability === "run" && asksMore().length) return false;
-    if (capability !== "run" && builtInMay(templateId, templateTrusted, permitted("run"), capability)) return true;
+    if (capability !== "run" && builtInMay(templateId, templateTrusted, permitted("run"), capability, bridgeInputs.current.selectedNotePath)) return true;
     const binding = vaultApiRef.current ?? vaultApi;
     if (binding && binding.module.isVaultCapability(capability)) {
       return permissionVaultKey
@@ -438,6 +438,11 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     if (!permitted("run") || !hash) throw fault("permission_denied");
     // No vault scope is needed: this is the host's own write consent state.
     if (request.method === "host.can-write" && request.args.length === 0) return (await host.capabilities()).write;
+    // The clock and its time zones say nothing about the vault or its owner's notes.
+    if (request.method === "host.clock" || request.method === "host.cities") {
+      const zones = await import("./artifact-clock.ts");
+      return request.method === "host.clock" ? zones.clock(request.args[0]) : zones.cities(request.args[0]);
+    }
     if (request.method === "network.get" && request.args.length === 1) {
       const url = artifactNetworkUrl(request.args[0], window.location.href);
       if (!url || (!permitted(`network:${url.host}`) && (!request.gesture || !await allowNetwork([url.host])))) {

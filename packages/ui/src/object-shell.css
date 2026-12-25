@@ -33,3 +33,5 @@ dialog.object-dialog .seg { margin: var(--space-3) 0; }
 .objects-fold[open] > summary .icon { transform: rotate(90deg); }
 .objects-fold > summary span { flex: 1; }
 .objects-fold .count { font-style: normal; font-size: var(--type-meta); }
+.object-item[data-over="before"] { box-shadow: inset 0 2px 0 var(--color-accent-strong); }
+.object-item[data-over="after"] { box-shadow: inset 0 -2px 0 var(--color-accent-strong); }

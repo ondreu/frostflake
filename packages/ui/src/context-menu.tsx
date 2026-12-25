@@ -1,14 +1,14 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  canRename, canTrash, explorerMenuItems, linkMenuItems, menuPlacement, scrollClosesMenu, tabMenuItems, textMenuGroups,
+  canRename, canTrash, explorerMenuItems, linkMenuItems, menuPlacement, objectRowItems, pickedMenuItems, scrollClosesMenu, tabMenuItems, textMenuGroups,
   type ExplorerMenuCaps, type ExplorerMenuItem, type MenuPlacement,
 } from "./context-menu-model.ts";
 import type { AgentProps } from "./agent-dock";
 import { openAi } from "./ai-open";
 import { useAiVisible, useSkills } from "./ai-view";
 import { canPaste, copyPicture, pasteInto } from "./menu-clipboard";
-import { appMenu, embedMenus, linkShapes, openMenu, spokenFor, textMenus } from "./menu-targets";
+import { appMenu, embedMenus, linkShapes, openMenu, spokenFor, textMenus, thingMenus } from "./menu-targets";
 import { Icon, type IconName } from "./icons";
 import type { PopItem } from "./pop-menu";
 import { SheetMenu, type SheetItem } from "./phone-sheet";
@@ -44,6 +44,8 @@ type Menu = {
 const ICONS: Record<string, IconName | undefined> = {
   open: "file", openBeside: "panel", openLink: "link", openLinkBeside: "panel", rename: "type", copyPath: "link", copyLink: "link", delete: "trash",
   newNoteHere: "file", newNote: "file", newFolderHere: "folder", newFolder: "folder", newDrawing: "drawing", close: "x", reveal: "folder",
+  groupMove: "folder", groupCopy: "link", groupClear: "x", groupDelete: "trash", select: "checkbox",
+  create: "plus", moveUp: "arrowUp", moveDown: "arrowDown", typeSettings: "gear",
   closeOthers: "x", closeToRight: "arrowRight", undo: "undo", redo: "redo", cut: "cut", copy: "copy", paste: "paste", selectAll: "checkbox",
 };
 const CONTROLS = "button, summary, label, select, option, a, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [role='slider'], [role='separator'], input[type='checkbox'], input[type='radio'], input[type='range'], input[type='color'], input[type='file']";
@@ -74,7 +76,7 @@ function reveal(path: string) {
 }
 
 function of(items: ExplorerMenuItem[], run: (id: string) => () => void, explorer = false): Entry[] {
-  return items.map((item) => ({ ...item, icon: ICONS[item.id], danger: item.id === "delete", explorer, run: run(item.id) }));
+  return items.map((item) => ({ ...item, icon: ICONS[item.id], danger: item.id === "delete" || item.id === "groupDelete", explorer, run: run(item.id) }));
 }
 /** A bar's or a page's own list, split where it has its lines. */
 function groupsOf(items: PopItem[]): Entry[][] {
@@ -145,7 +147,8 @@ const INTERNAL_LINK = "[data-menu-link], button.wikilink";
 function besideOf(target: Element): (() => void) | null {
   const menu = appMenu.current;
   const opener = target.closest<HTMLElement>(`${NOTE_OPENER}, ${INTERNAL_LINK}`);
-  if (!menu || !opener) return null;
+  // In the Explorer Ctrl and a click picks the row; Ctrl+Enter and the menu open it in the side panel.
+  if (!menu || !opener || opener.matches("[data-explorer-note]")) return null;
   if (opener.matches(NOTE_OPENER)) {
     const path = openerPath(opener), open = menu.openBeside;
     return open && /\.md$/i.test(path) ? () => open(path) : null;
@@ -160,6 +163,9 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
   const chosen = window.getSelection();
   const copySelected: Entry[][] = chosen && !chosen.isCollapsed && chosen.getRangeAt(0).intersectsNode(target)
     ? [of([{ id: "copy", label: t("common.copy", "Copy") }], command)] : [];
+
+  const thing = spokenFor(thingMenus, target)?.();
+  if (thing) return { title: thing.title, sheet: window.matchMedia("(max-width: 820px)").matches, selection: null, groups: groupsOf(thing.items) };
 
   const tab = target.closest<HTMLElement>("[data-workspace-tab]");
   if (tab) {
@@ -202,13 +208,30 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     const known = folder === undefined || row.dataset.noteCount === undefined ? NaN : Number(row.dataset.noteCount);
     const path = note ?? folder ?? "";
     const caps = explorerCaps(Number.isFinite(known) ? known : null);
+    const picked = explorerRoot()?.querySelectorAll("[data-picked]").length ?? 0;
+    if (picked > 1 && row.dataset.picked) return { title: t("explorer.pickedCount", "{count} selected", { count: picked }), sheet, selection: null,
+      groups: [of(pickedMenuItems(picked, caps), (id) => send("pkm-explorer-command", { command: id, path }), true)] };
     const items = explorerMenuItems(note !== undefined ? "note" : folder !== undefined ? "folder" : "empty", caps)
       .filter((item) => note === undefined || (item.id === "openBeside" ? !sheet && /\.md$/i.test(path)
         : item.id === "rename" ? canRename(path, caps.hasFolderWrite) : item.id !== "delete" || canTrash(path, caps.hasFolderWrite)));
     const undo = explorerRoot()?.dataset.explorerUndoLabel;
+    // With a mouse Ctrl and Shift do it; a finger starts here.
+    if (sheet && path && caps.canWrite) items.splice(items[0]?.id === "open" ? 1 : 0, 0, { id: "select", label: t("explorer.select", "Select") });
     const groups = [of(items, (id) => send("pkm-explorer-command", { command: id, path }), true),
       ...(undo ? [[{ id: "explorerUndo", icon: "undo" as const, label: undo, run: send("pkm-explorer-undo") }]] : [])];
     if (path || items.length || undo) return { title: path || undefined, sheet, selection: null, groups };
+  }
+
+  const listed = target.closest<HTMLElement>(".object-item")?.querySelector<HTMLElement>("[data-object-row]");
+  if (listed) {
+    const { objectRow: id = "", objectName: label = "", objectCreate: create, objectPlace, openPath: path } = listed.dataset;
+    const [at, count] = objectPlace?.split("/").map(Number) ?? [-1, 0];
+    const settings = appMenu.current?.typeSettings;
+    return { title: label, sheet, selection: null, groups: [of(objectRowItems({ label, create, hasPath: !!path, at, count, hasSettings: !!settings }), (entry) =>
+      entry === "open" ? () => listed.click() : entry === "copyPath" ? copy(path!)
+        : entry === "create" ? send("pkm-object-row", { id, create: true })
+          : entry === "typeSettings" ? () => settings!(id.startsWith("type:") ? id.slice(5) : `files:${id}`)
+            : send("pkm-object-row", { id, by: entry === "moveUp" ? -1 : 1 }))] };
   }
 
   const file = target.closest<HTMLElement>(NOTE_OPENER);

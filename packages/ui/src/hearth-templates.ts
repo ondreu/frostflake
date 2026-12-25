@@ -1,7 +1,8 @@
 import type { IconName } from "./icons";
 export type HearthTemplateId =
   | "tasks" | "notes" | "quick-capture" | "daily-note" | "selected-note"
-  | "pinned-notes" | "habit" | "habit-csv" | "upcoming" | "resurface";
+  | "pinned-notes" | "habit" | "habit-csv" | "upcoming" | "resurface"
+  | "month" | "list" | "timer" | "clock";
 
 export type HearthLibraryTemplate = Readonly<{
   id: HearthTemplateId;
@@ -13,7 +14,7 @@ export type HearthLibraryTemplate = Readonly<{
 }>;
 
 import { habit, habitCsv, readHabitSetup } from "./hearth-habit-template.ts";
-import { lookBack, pinnedNotes, selectedNote, thisWeek } from "./hearth-card-sources.ts";
+import { focusTimer, list, lookBack, month, pinnedNotes, selectedNote, thisWeek, worldClock } from "./hearth-card-sources.ts";
 
 import tasks from "../../../crates/pkm-core/src/hearth_templates/tasks.html?raw";
 import notes from "../../../crates/pkm-core/src/hearth_templates/notes.html?raw";
@@ -69,10 +70,14 @@ export const HEARTH_TEMPLATES: readonly HearthLibraryTemplate[] = [
   { id: "quick-capture", title: "Quick capture", icon: "inbox", description: "Write a thought and send it to Inbox.", source: capture },
   { id: "notes", title: "Notes", icon: "history", description: "The notes you opened last or open most.", source: notes },
   { id: "upcoming", title: "This week", icon: "board", description: "Seven days with their tasks and daily notes.", source: thisWeek },
+  { id: "month", title: "Month", icon: "calendar", description: "A calendar that marks daily notes and due tasks.", source: month },
+  { id: "list", title: "List", icon: "list", description: "The checkboxes of one note you choose. Tick them off or add more.", source: list },
   { id: "habit", title: "Habits", icon: "check", description: "Tick a few habits each day and keep the streak.", source: habit },
   { id: "pinned-notes", title: "Pinned notes", icon: "pin", description: "Your pinned notes, in your order.", source: pinnedNotes },
   { id: "selected-note", title: "Note", icon: "file", description: "The first lines of one note you choose.", source: selectedNote },
   { id: "resurface", title: "Look back", icon: "refresh", description: "A note from a year, month or week ago, or an older one.", source: lookBack },
+  { id: "timer", title: "Focus timer", icon: "hourglass", description: "25 minutes of work, 5 minutes of break. It makes no sound.", source: focusTimer },
+  { id: "clock", title: "Clock", icon: "clock", description: "The time, the week and up to three other cities.", source: worldClock },
 ];
 
 /** The Habits card whose ticks live in a table file; the Habits setup offers it. */

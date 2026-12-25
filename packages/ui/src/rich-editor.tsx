@@ -62,7 +62,7 @@ import {
 import { BlockSelection, blockIndexAt } from "./block-selection";
 import { liftBlock } from "./block-lift";
 import { followDrag, gapAt, gapLine } from "./drop-gap";
-import { keyboardHeight } from "./phone-insets";
+import { keyboardHeight, onKeyboard } from "./phone-insets";
 import { softEnter } from "./soft-enter";
 import { useDailySettings } from "./ai-daily";
 import { UndoStack, applyPatches } from "./history";
@@ -78,7 +78,7 @@ import { mathBody, withMathBody } from "./math-source";
 import { MathSpan } from "./math";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
-  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, linkQuery, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
+  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, isMentionable, itemDay, linkQuery, mentionLink, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
 } from "./slash-menu";
 import { createNewBase } from "./new-base";
 import { chatState, subscribeChat } from "./ai-chat-store";
@@ -868,7 +868,8 @@ class NoteController {
         // A touch tap may focus a menu button; that must not dismiss the card
         // before its click handler picks the item.
         const next = event.relatedTarget;
-        if (!(next instanceof Element) || !next.closest(".slash-menu")) this.closeMenu();
+        // A sheet takes the focus while it is open.
+        if (!this.menu?.sheet && (!(next instanceof Element) || !next.closest(".slash-menu"))) this.closeMenu();
         if (!this.awaitingTask) void this.flush({ group: true });
         this.settleTasks();
       },
@@ -1718,15 +1719,20 @@ class NoteController {
       : wears(this.editor.state.doc, selection.from, selection.to, type));
   }
 
-  /** Opens the slash card at the caret without typing a slash. */
-  openBlockMenu(): void {
+  /** Opens the slash card at the caret without typing a slash; on the phone, the same list in a sheet. */
+  openBlockMenu(sheet = false): void {
     const { state, view } = this.editor;
-    const sel = state.selection;
+    let sel = state.selection;
+    if (sheet && sel instanceof TextSelection && !sel.empty && this.inOneBlock(sel)) {
+      // As from the insert sheet, the block goes under the one with the selected words.
+      sel = TextSelection.create(state.doc, sel.to);
+      view.dispatch(state.tr.setSelection(sel));
+    }
     if (!this.editor.isEditable || !(sel instanceof TextSelection) || !sel.empty
       || sel.$from.depth !== 1 || sel.$from.parent.type.name !== "textUnit") return;
     const coords = view.coordsAtPos(sel.from);
-    this.menu = { kind: "items", query: "", selected: 0, x: coords.left, y: coords.bottom + 6,
-      from: sel.from, to: sel.from };
+    this.menu = { kind: "items", query: "", selected: 0, x: coords.left, y: coords.bottom + 6, lineTop: coords.top,
+      from: sel.from, to: sel.from, sheet };
     this.env.changed();
   }
 
@@ -4410,6 +4416,8 @@ class NoteController {
 
   /** Reads "/query" at the caret, or closes the card when it is not there. */
   updateMenu(): void {
+    // A sheet is over the note: nothing is typed under it.
+    if (this.menu?.sheet) return;
     const { state } = this.editor;
     const sel = state.selection;
     if (this.menu?.kind === "languages" || this.menu?.kind === "templates") {
@@ -4434,7 +4442,7 @@ class NoteController {
       if (!this.mentionPaths) {
         this.mentionPaths = [];
         void this.env.host.listPaths().then((paths) => {
-          this.mentionPaths = paths.filter((path) => /\.md$/i.test(path));
+          this.mentionPaths = paths.filter(isMentionable);
           const menu = this.menu;
           if (menu?.kind === "mentions") {
             this.menu = { ...menu, paths: this.mentionPaths, selected: firstMention(mentionRows(this.mentionPaths, menu.query, !!menu.canCreate), menu.query) };
@@ -4475,6 +4483,15 @@ class NoteController {
       kind: "items", from, to: sel.from, query: found.query, cardOnly: !!this.env.host.cardOnly,
       selected: sameQuery ? Math.min(previous!.selected, Math.max(0, length - 1)) : 0, x, y, lineTop: coords.top,
     };
+    this.env.changed();
+  }
+
+  /** The note moved under the card, or the room for it changed: the card goes with its line. */
+  followMenu(): void {
+    const { menu } = this;
+    if (!menu || menu.sheet || this.editor.isDestroyed) return;
+    const at = this.editor.view.coordsAtPos(Math.min(menu.to, this.editor.state.doc.content.size));
+    this.menu = { ...menu, x: at.left, y: at.bottom + 6, lineTop: at.top };
     this.env.changed();
   }
 
@@ -4524,12 +4541,14 @@ class NoteController {
 
   /** Enter: pick an item, or open the language picker for a code block. */
   private chooseFromMenu(): boolean {
-    const menu = this.menu;
+    let menu = this.menu;
     if (!menu || !this.editor.isEditable) return false;
     const { state } = this.editor;
     const sel = state.selection;
     if (!(sel instanceof TextSelection) || !sel.empty || sel.$from.depth !== 1
       || sel.$from.parent.type.name !== "textUnit") return false;
+    // What was typed may have been saved since the sheet opened: the caret says where it is now.
+    if (menu.sheet) this.menu = menu = { ...menu, from: sel.from, to: sel.from };
     if (menu.kind === "templates") {
       if (this.env.host.cardOnly) { this.closeMenu(); return true; }
       const template = (menu.templates ?? [])[menu.selected];
@@ -4571,9 +4590,7 @@ class NoteController {
       this.menu = null;
       if (!row) { this.env.changed(); return true; }
       if (row.path === null) { this.openCard("object", row.name, menu); return true; }
-      const { path } = row;
-      const label = path.replace(/\.md$/i, "");
-      this.noteLink(`[[${label}]]`, menu.from, menu.to);
+      this.noteLink(mentionLink(row.path), menu.from, menu.to);
       return true;
     }
     const item = filterItems(menu.query, !this.env.host.cardOnly)[menu.selected];
@@ -4653,7 +4670,7 @@ class NoteController {
       return true;
     }
     const at = this.mermaidIndexAt(sel.$from.index(0));
-    this.insertMarkdown(insertFor(item));
+    this.insertMarkdownAt(insertFor(item), menu.from, menu.to);
     if (item.id === "mermaid") this.env.onMermaidInserted?.(at);
     if (item.id === "callout") void this.flush().then(() => {
       const unit = this.entries.slice(sel.$from.index(0)).find((entry) => entry.unit && entry.kind === "atom")?.unit;
@@ -4711,21 +4728,10 @@ class NoteController {
     return above ? mermaidFenceIndex(this.base?.source ?? "", above.end) : 0;
   }
 
-  /** Replaces exactly "/query" with the Markdown and saves through the one write queue. */
-  private insertMarkdown(markdown: string): void {
-    const { state } = this.editor;
-    const sel = state.selection;
-    const before = sel.$from.parent.textBetween(0, sel.$from.parentOffset, "", ATOM);
-    const found = slashQuery(before);
-    this.menu = null;
-    if (!found) {
-      this.env.changed();
-      return;
-    }
-    this.insertMarkdownAt(markdown, sel.from - before.length + found.from, sel.from);
-  }
-
-  /** Inserts Markdown at captured document positions (used after an async asset creation). */
+  /**
+   * Puts Markdown in the place of the typed "/query". Without one (All blocks)
+   * it goes to the caret: into an empty line, or under the block with text.
+   */
   private insertMarkdownAt(markdown: string, from: number, to: number): void {
     const { doc } = this.editor.state;
     if (from < 0 || to < from || to > doc.content.size) {
@@ -4733,6 +4739,12 @@ class NoteController {
       return;
     }
     this.menu = null;
+    const caret = doc.resolve(to);
+    if (from === to && caret.depth === 1 && caret.parentOffset > 0) {
+      this.insertBlocks(pastedBlocks(markdown), caret.end(), caret.end(), "", true);
+      this.editor.view.focus();
+      return;
+    }
     // A task's tag ends with the space the next word goes after.
     this.insertBlocks(pastedBlocks(markdown), from, to, /\S $/.test(markdown) && !/^(?:#+|[-*+]|\d+\.|>|- \[ \]) $/.test(markdown) ? " " : "");
     this.editor.view.focus();
@@ -4983,6 +4995,8 @@ export default function RichEditor(props: PreviewProps) {
   /** The line where dragged blocks land, in the note's own box. */
   const [blockDrop, setBlockDrop] = useState<{ top: number; left: number; width: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  /** What kind of pointer went down last: the click it ends in does not say it everywhere. */
+  const pressed = useRef("mouse");
   /** The last jump shown, so later redraws (after edits) do not jump again. */
   const jumped = useRef<number | null>(null);
 
@@ -5103,13 +5117,27 @@ export default function RichEditor(props: PreviewProps) {
 
   // A pointer outside the card closes it without changing the typed text.
   useEffect(() => {
-    if (!controller.menu) return;
+    if (!controller.menu || controller.menu.sheet) return;
     const outside = (event: PointerEvent) => {
       const target = event.target as Element | null;
       if (!target?.closest(".slash-menu")) controller.closeMenu();
     };
+    let frame = 0;
+    const follow = (event?: Event) => {
+      if (event?.target instanceof Element && event.target.closest(".slash-menu")) return;
+      frame ||= requestAnimationFrame(() => { frame = 0; controller.followMenu(); });
+    };
     document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
+    window.addEventListener("scroll", follow, { capture: true, passive: true });
+    window.addEventListener("resize", follow);
+    const keyboard = onKeyboard(() => follow());
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("scroll", follow, { capture: true });
+      window.removeEventListener("resize", follow);
+      keyboard();
+    };
   }, [controller, controller.menu]);
 
   // The note changed (on load, or from outside): the editor follows it.
@@ -5633,7 +5661,7 @@ export default function RichEditor(props: PreviewProps) {
     current: controller.currentBlockKind(), active: controller.marksAtSelection(),
     canUndo: controller.canUndo(), canRedo: controller.canRedo(),
     undo: () => { controller.undo(); }, redo: () => { controller.redo(); },
-    openBlockMenu: () => controller.openBlockMenu(),
+    openBlockMenu: () => controller.openBlockMenu(phone),
     attach: host.importAttachment ? (files: File[]) => controller.attach(files) : undefined,
     photo: phoneNative() && host.importAttachment ? () => void controller.takePhoto() : undefined,
     comment: canComment ? () => {
@@ -5658,7 +5686,10 @@ export default function RichEditor(props: PreviewProps) {
   const chosen = controller.chosen();
 
   return (
-    <div className={hasComments && !phone ? "preview has-comments" : "preview"} ref={root} onPointerDown={(event) => controller.clickBelow(event)}
+    <div className={hasComments && !phone ? "preview has-comments" : "preview"} ref={root}
+      // A finger that lands below the text may be about to scroll: it writes there only once it has tapped.
+      onPointerDown={(event) => { pressed.current = event.pointerType; if (event.pointerType === "mouse") controller.clickBelow(event); }}
+      onClick={(event) => { if (pressed.current !== "mouse") controller.clickBelow(event); }}
       onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-path")) event.preventDefault(); }}
       onDrop={(event) => {
         const path = event.dataTransfer.getData("application/x-frostflake-path");
@@ -5760,7 +5791,7 @@ export default function RichEditor(props: PreviewProps) {
         }} />)}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
-          onPick={(index) => controller.pickMenu(index)} />
+          onPick={(index) => controller.pickMenu(index)} onClose={() => controller.closeMenu()} />
       )}
       {boxMenu && <PopMenu start at={boxMenu.at} label={t("tasks.field.status", "Status")} onClose={() => setBoxMenu(null)}
         items={checkboxChoices(boxMenu.mark, boxMenu.set)} />}

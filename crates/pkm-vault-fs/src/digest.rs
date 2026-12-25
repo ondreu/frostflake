@@ -14,9 +14,10 @@ use std::path::Path;
 
 use pkm_core::Revision;
 use pkm_core::blocks::{BlockKind, blocks};
+use pkm_core::tasks_query::QueryTask;
 use pkm_retrieval::links::LinkResolver;
 use pkm_retrieval::metadata::{self, LinkKind, Task, TaskChanges, TaskEdit, TaskField};
-use pkm_retrieval::task_api::note_tasks;
+use pkm_retrieval::task_api::{note_tasks, query_task};
 use pkm_retrieval::task_objects::plan_object_update;
 use serde::Serialize;
 
@@ -1291,6 +1292,53 @@ pub struct EditTaskRequest<'a> {
     pub dry_run: bool,
 }
 
+/// A task as a list showed it, to find it again in the note as it is now.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, Serialize)]
+pub struct SeenTask {
+    /// The note's revision when the list was made.
+    pub revision: String,
+    pub task: QueryTask,
+}
+
+impl SeenTask {
+    /// Which of a note's tasks this one is for certain. In the version it was
+    /// read from, its place says so. After a change only its words do, so one
+    /// of several that said the same is lost (`sameTask` in the app's
+    /// `task-actions.ts` is the same rule).
+    pub fn position_in(&self, tasks: &[QueryTask], revision: &str) -> Option<usize> {
+        let wanted = said(&self.task);
+        let mut found = tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, task)| said(task) == wanted);
+        if revision == self.revision {
+            return found
+                .find(|(_, task)| task.start_byte == self.task.start_byte)
+                .map(|(at, _)| at);
+        }
+        match (found.next(), found.next()) {
+            (Some((at, _)), None) if !self.task.twin => Some(at),
+            _ => None,
+        }
+    }
+}
+
+/// What a task says, without where it stands.
+fn said(task: &QueryTask) -> QueryTask {
+    QueryTask {
+        line: 0,
+        start_byte: 0,
+        end_byte: 0,
+        detail_end: 0,
+        indent: 0,
+        twin: false,
+        invalid_dates: Vec::new(),
+        tags: Vec::new(),
+        heading: None,
+        ..task.clone()
+    }
+}
+
 impl Vault {
     /// Changes one task as one revision-checked patch through the shared
     /// planner: its status, words, tags and any field. The line keeps its
@@ -1336,19 +1384,8 @@ impl Vault {
         }
         changes.today = today;
         changes.filter = filter.clone();
-        let refused = |code: &str| {
-            VaultError::InvalidTaskText(match code {
-                "object_title" => {
-                    "this task is a note; its words are the note's name, so move the note"
-                        .to_owned()
-                }
-                code => format!("the task edit was refused: {code}"),
-            })
-        };
         let note = self.read_note(path)?;
-        let expected = note.revision();
-        let source = note.source().to_owned();
-        let tasks = note_tasks(path, &source, Some(&filter));
+        let tasks = note_tasks(path, note.source(), Some(&filter));
         let task = match (line, task_id) {
             (None, None) => tasks.iter().find(|task| task.object),
             _ => find_task(&tasks, line, task_id),
@@ -1356,6 +1393,73 @@ impl Vault {
         .ok_or_else(|| {
             VaultError::InvalidTaskText("no such task line or id in this note".to_owned())
         })?;
+        self.write_task(path, &note, task, changes, reason, dry_run)
+    }
+
+    /// Changes the status of a task that a list showed a while ago (the home
+    /// screen widget's), through the same planner and the same
+    /// revision-checked write as [`Vault::edit_task`]. `None` when the note no
+    /// longer holds that task for certain: then nothing is written. `today`
+    /// is the device's own day.
+    pub fn edit_seen_task(
+        &self,
+        seen: &SeenTask,
+        status: &str,
+        today: &str,
+    ) -> Result<Option<CompleteTaskReceipt>, VaultError> {
+        let changes = TaskChanges {
+            status: Some(status.to_owned()),
+            today: today_of(Some(today))?,
+            filter: self.task_filter()?,
+            ..TaskChanges::default()
+        };
+        let path = &seen.task.path;
+        let note = match self.read_note(path) {
+            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            other => other?,
+        };
+        let revision = note.revision().to_string();
+        let tasks = note_tasks(path, note.source(), Some(&changes.filter));
+        let now: Vec<_> = tasks
+            .iter()
+            .map(|task| query_task(path, task, None))
+            .collect();
+        match seen.position_in(&now, &revision) {
+            Some(at) => self
+                .write_task(path, &note, &tasks[at], changes, None, false)
+                .map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The one way a task is written, for a note just read and a task in it.
+    fn write_task(
+        &self,
+        path: &str,
+        note: &pkm_core::Note,
+        task: &Task,
+        changes: TaskChanges,
+        reason: Option<&str>,
+        dry_run: bool,
+    ) -> Result<CompleteTaskReceipt, VaultError> {
+        let refused = |code: &str| {
+            VaultError::InvalidTaskText(match code {
+                "object_title" => {
+                    "this task is a note; its words are the note's name, so move the note"
+                        .to_owned()
+                }
+                "object_detail" => {
+                    "this task is a note; its detail is the note's own text, so edit the note"
+                        .to_owned()
+                }
+                code => format!("the task edit was refused: {code}"),
+            })
+        };
+        let filter = changes.filter.clone();
+        let expected = note.revision();
+        let source = note.source().to_owned();
         let patch = if task.object {
             plan_object_update(&source, &changes)
         } else {

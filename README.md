@@ -48,7 +48,8 @@ disk. No account, no subscription, no lock-in.
   comments and properties. The source is one click away.
 - **Links.** Backlinks, a graph, and similar notes found for you.
 - **Objects.** Types with their own properties and template, shown as a table,
-  list, cards, board, gallery, calendar or timeline.
+  list, cards, board, gallery, calendar or timeline. Many ready-made ones are
+  added in one click.
 - **Tasks.** Write them in any note, with dates, priorities and repeats, and see
   them all as a list, a board or a matrix.
 - **Daily notes and Inbox.** A page for every day, and one place for quick
@@ -77,6 +78,7 @@ disk. No account, no subscription, no lock-in.
 | Sync from device to device | ✓ | ✓ | ✓ | – |
 | AI with your own model | ✓ | ✓ | ✓ | ✓ |
 | Agents on your computer | ✓ | ✓ | – | – |
+| Quick capture and today's tasks on the home screen | – | – | ✓ | – |
 
 [Nightly builds](https://github.com/ondreu/frostflake/releases/tag/nightly) are
 ready to download; see [how to install them](docs/nightly.md).

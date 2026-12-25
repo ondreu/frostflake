@@ -95,6 +95,7 @@ export const tauriImportHost: ImportHost = {
   run: (source, destination) =>
     invoke<RunResult>("run_import", { source, destination }),
   open: (destination) => invoke<void>("open_imported", { folder: destination }),
+  startOver: () => location.reload(),
 };
 
 // Register once at module load so Welcome and Settings share one host.

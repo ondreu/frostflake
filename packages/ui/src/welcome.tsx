@@ -1,20 +1,25 @@
 import { AppContextMenu } from "./context-menu";
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { dateTime } from "./date-format.ts";
+import { lazy, Suspense, useEffect, useRef, useState, useId, type CSSProperties, type FormEvent } from "react";
+import { lastTime } from "./date-format.ts";
 import { errorMessage } from "./host";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
-import { WELCOME_COPY } from "./welcome-copy.ts";
+import { sampleNotebook, WELCOME_COPY } from "./welcome-copy.ts";
+import { Cover, coverOf, OBJECTS_COVER, OWN_WAY_COVER, SNOWBOX_COVER, WelcomeScene } from "./welcome-art";
+import { isArrow, nearest } from "./welcome-keys.ts";
+import { showMenuFor, thingMenus } from "./menu-targets";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
 import type { JoinHost } from "./pairing";
 import { ChoiceCards, type ChoiceCard } from "./choice-cards";
 import { useSettings } from "./settings";
 import hexafold from "../../../assets/brand/frostflake.svg?raw";
+import "./welcome.css";
 
-// The first screen when no vault is open: recent vaults, create a vault
-// (where and its name), or open a folder from
-// another app, to edit or only to read. Every platform implements `VaultHost`: a folder
+// The first screen when no vault is open: the notebooks on a snowy page, the
+// one opened last first, and beside them the other ways in: a new notebook
+// (where and its name), a folder from another app, to edit or only to read, a
+// synced notebook, an import, the sample. Every platform implements `VaultHost`: a folder
 // picker and paths on desktop, browser storage on web, the app's own
 // storage on mobile (Android folder picking is not wired up yet). Shared
 // by every app.
@@ -56,7 +61,7 @@ export interface VaultHost {
   setDefaultFolder?(folder: string): Promise<void>;
   /** Creates a vault in `folder` (missing or empty; the name without a picker) and opens it. */
   createVault(folder: string, name: string,
-    options?: { intent: VaultIntent; style?: NotebookStyle; /** With the pages of the guide and its example files. */ guide?: boolean }): Promise<void>;
+    options?: { intent: VaultIntent; style?: NotebookStyle; /** Snowbox: with pages that show how the app works, and example files. */ guide?: boolean }): Promise<void>;
   /** Copies an explicitly selected Hearth card into another known app vault. */
   copyHearthArtifact?(cardId: string, targetId: string, fileName: string): Promise<void>;
   /** Opens a known vault as it was, or any other folder: to read, unless `edit` says its notes may be changed. */
@@ -127,16 +132,18 @@ const NOTEBOOK_STYLES: ChoiceCard<NotebookStyle>[] = [
   { value: "folders", icon: "folder", label: WELCOME_COPY.ownWay, detail: WELCOME_COPY.ownWayDescription },
 ];
 
-function CreateVault({ host, guide, onCancel, onDone }: {
+function CreateVault({ host, start = "objects", sample, onCancel, onDone }: {
   host: VaultHost; onCancel: () => void; onDone: () => void;
-  /** The Guide could not be made by itself: where it goes and what it is called are asked, with the reason. */
-  guide?: { problem: string };
+  /** How notes are kept, when the person has said so already. */
+  start?: NotebookStyle;
+  /** Snowbox could not be made by itself: where it goes and what it is called are asked, with the reason. */
+  sample?: { problem: string };
 }) {
   const [parent, setParent] = useState<string | null>(null);
   const [defaultFolder, setDefaultFolder] = useState<string | null>(null);
-  const [name, setName] = useState(guide ? WELCOME_COPY.guide : t("welcome.defaultName", "Notes"));
-  const [style, setStyle] = useState<NotebookStyle>("objects");
-  const [message, setMessage] = useState(guide?.problem ?? "");
+  const [name, setName] = useState(sample ? WELCOME_COPY.snowbox : t("welcome.defaultName", "Notes"));
+  const [style, setStyle] = useState<NotebookStyle>(start);
+  const [message, setMessage] = useState(sample?.problem ?? "");
   const [working, setWorking] = useState(false);
 
   useEffect(() => {
@@ -167,7 +174,7 @@ function CreateVault({ host, guide, onCancel, onDone }: {
     setMessage("");
     host.onProgress?.("creating");
     try {
-      await host.createVault(folder, name.trim(), guide ? { intent: "create", style: "objects", guide: true } : { intent: "create", style });
+      await host.createVault(folder, name.trim(), sample ? { intent: "create", style: "objects", guide: true } : { intent: "create", style });
       onDone();
     } catch (error) {
       host.onProgress?.("error");
@@ -181,7 +188,7 @@ function CreateVault({ host, guide, onCancel, onDone }: {
       <button type="button" className="ghost welcome-back" onClick={onCancel} disabled={working}>
         <Icon name="chevron" />{t("common.back", "Back")}
       </button>
-      <h2 id="create-heading">{guide ? WELCOME_COPY.guide : createLabel}</h2>
+      <h2 id="create-heading">{sample ? WELCOME_COPY.snowbox : createLabel}</h2>
       <label>
         {t("welcome.vaultName", "Name")}
         <input value={name} autoFocus onChange={(event) => setName(event.target.value)} required />
@@ -196,30 +203,47 @@ function CreateVault({ host, guide, onCancel, onDone }: {
           {defaultFolder && !folder && <output className="welcome-default">{defaultFolder}</output>}
         </div>
       ) : null}
-      {!guide && <ChoiceCards legend={t("welcome.style", "How do you want to keep your notes?")} name="notebook-style"
+      {!sample && <ChoiceCards legend={t("welcome.style", "How do you want to keep your notes?")} name="notebook-style"
         value={style} onChange={setStyle} disabled={working} options={NOTEBOOK_STYLES} />}
       {message && <p role="alert">{message}</p>}
       <div className="welcome-actions">
         <button type="submit" className="primary" disabled={!folder || working}>
-          {guide ? t("welcome.createGuide", "Create the guide") : t("welcome.createSubmit", "Create notebook")}
+          {sample ? t("welcome.createSnowbox", "Create Snowbox") : t("welcome.createSubmit", "Create notebook")}
         </button>
       </div>
     </form>
   );
 }
 
-function WelcomeChoice({ icon, label, description, onClick, disabled, primary }: {
-  icon: IconName; label: string; description: string; onClick?: () => void;
-  disabled?: boolean; primary?: boolean;
+/** One of the other ways in: a row beside the notebooks, below them on a phone. */
+function WelcomeChoice({ icon, label, description, order, onClick, disabled }: {
+  icon: IconName; label: string; description: string; order: number; onClick: () => void; disabled?: boolean;
 }) {
-  // The shared card has no primary variant yet; semantic Glacier tokens give
-  // the recommended way in a distinct, theme-aware weight without new CSS.
-  return <button type="button" className="welcome-choice" data-primary={primary ? "true" : undefined}
-    style={primary ? { background: "var(--color-accent-soft)", borderColor: "var(--color-accent-ink)" } : undefined}
-    aria-label={label} disabled={disabled} onClick={onClick}>
-    <Icon name={icon} /><span><b>{label}</b><small>{description}</small></span><Icon name="chevron" />
+  const id = useId();
+  return <button type="button" className="welcome-choice" style={turn(order)} aria-label={label} aria-describedby={id} disabled={disabled} onClick={onClick}>
+    <Icon name={icon} /><span><b>{label}</b><small id={id}>{description}</small></span>
   </button>;
 }
+
+/** A way to begin the first notebook, as a cover it could have. */
+function FirstChoice({ cover, label, name, description, order, primary, quiet, onClick, disabled }: {
+  cover: number; label: string; description: string; order: number; onClick: () => void; disabled: boolean;
+  /** What it does, where the label alone does not say it. */
+  name?: string;
+  /** What most people want. */
+  primary?: boolean;
+  /** Possible, but not what is suggested: it is drawn smaller. */
+  quiet?: boolean;
+}) {
+  const id = useId();
+  return <button type="button" className="welcome-choice welcome-first" data-primary={primary || undefined} data-quiet={quiet || undefined}
+    style={turn(order)} aria-label={name ?? label} aria-describedby={id} disabled={disabled} onClick={onClick}>
+    <Cover view={cover} /><span><b>{label}</b><small id={id}>{description}</small></span>
+  </button>;
+}
+
+/** Things come in one after another. */
+const turn = (order: number) => ({ "--turn": order }) as CSSProperties;
 
 const snow = Array.from({ length: 48 }, (_, index) => ({
   left: `${(index * 37 + 13) % 100}%`, top: `${(index * 61 + 17) % 100}%`,
@@ -230,10 +254,9 @@ const snow = Array.from({ length: 48 }, (_, index) => ({
 export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent?: VaultIntent) => void }) {
   const { settings, update } = useSettings();
   const [vaults, setVaults] = useState<KnownVault[] | null>(null);
-  const [step, setStep] = useState<"create" | "join" | null>(null);
-  const [importing, setImporting] = useState(false);
-  /** Why the Guide could not be made without asking. */
-  const [guideAsks, setGuideAsks] = useState<{ problem: string } | null>(null);
+  const [step, setStep] = useState<NotebookStyle | "join" | "import" | null>(null);
+  /** Why Snowbox could not be made without asking. */
+  const [sampleAsks, setSampleAsks] = useState<{ problem: string } | null>(null);
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
   /** Every notebook is listed, not only the last few. */
@@ -241,10 +264,12 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   /** A folder picked for the first time. */
   const [asked, setAsked] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<KnownVault | null>(null);
-  const content = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLElement>(null);
   const safeDelete = useRef<HTMLButtonElement>(null);
 
-  const refresh = () => host.listVaults().then(setVaults, (error) => setMessage(errorMessage(error)));
+  /** The notebooks could not be listed: the ways in are offered all the same. */
+  const [unlisted, setUnlisted] = useState(false);
+  const refresh = () => host.listVaults().then(setVaults, (error) => { setUnlisted(true); setMessage(errorMessage(error)); });
   useEffect(() => { void refresh(); }, [host]);
   useEffect(() => { if (deleting) safeDelete.current?.focus(); }, [deleting]);
 
@@ -261,30 +286,40 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
     }
   }
 
-  /** Opens the Guide, or makes it first; it needs no form while there is a place for it. */
-  async function openGuide() {
-    const there = vaults?.find((vault) => vault.name === WELCOME_COPY.guide && vault.writable);
+  /** Opens Snowbox, or makes it first; it needs no form while there is a place for it. */
+  async function openSample() {
+    const there = sampleNotebook(vaults ?? []);
     if (there) { await open(there.location); return; }
     setWorking(true);
     setMessage("");
     try {
       const folder = host.pickFolder ? await host.defaultFolder?.() ?? null : "";
-      if (folder === null) { setGuideAsks({ problem: "" }); setWorking(false); return; }
+      if (folder === null) { setSampleAsks({ problem: "" }); setWorking(false); return; }
       host.onProgress?.("creating");
-      await host.createVault(folder ? host.join(folder, WELCOME_COPY.guide) : WELCOME_COPY.guide, WELCOME_COPY.guide, { intent: "create", style: "objects", guide: true });
+      await host.createVault(folder ? host.join(folder, WELCOME_COPY.snowbox) : WELCOME_COPY.snowbox, WELCOME_COPY.snowbox, { intent: "create", style: "objects", guide: true });
       onOpened("create");
     } catch (error) {
       host.onProgress?.("error");
-      setGuideAsks({ problem: errorMessage(error) });
+      setSampleAsks({ problem: errorMessage(error) });
       setWorking(false);
     }
   }
 
+  /** The step that is open now goes back to the button that opened it. */
+  const came = useRef<string | null>(null);
+  function go(next: typeof step) {
+    came.current = document.activeElement?.getAttribute("aria-label") ?? null;
+    setMessage("");
+    setStep(next);
+  }
   function back() {
     setStep(null);
-    setGuideAsks(null);
+    setSampleAsks(null);
     setMessage("");
-    requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
+    requestAnimationFrame(() => {
+      const choices = Array.from(content.current?.querySelectorAll<HTMLButtonElement>(".welcome-choice") ?? []);
+      (choices.find((choice) => choice.getAttribute("aria-label") === came.current) ?? choices[0])?.focus();
+    });
   }
 
   /** An empty notebook for notes that come from a sync server: its name and place are not worth a question. */
@@ -345,77 +380,125 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
 
   function cancelDelete() {
     setDeleting(null);
-    requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(`[data-forget="${deleting?.id}"]`)?.focus());
+    requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(`[data-more="${deleting?.id}"]`)?.focus());
   }
 
+  const home = step === null && !sampleAsks;
+  // The arrow keys walk the screen, from wherever the focus is; Escape leaves the form of a new notebook.
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || document.querySelector("dialog:modal, .app-context-menu, .phone-sheet-layer")) return;
+      if (event.key === "Escape" && (step === "objects" || step === "folders" || sampleAsks) && !working) { event.preventDefault(); back(); return; }
+      if (!home || !isArrow(event.key) || !content.current) return;
+      const buttons = Array.from(content.current.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")).filter((button) => button.offsetParent);
+      const active = document.activeElement;
+      if (active !== document.body && !buttons.includes(active as HTMLButtonElement)) return;
+      const at = nearest(event.key, active!.getBoundingClientRect(), buttons.map((button) => button.getBoundingClientRect()));
+      const next = active === document.body ? buttons[0] : buttons[at];
+      if (!next) return;
+      event.preventDefault();
+      next.focus();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+
+  const picks = !!(host.openExternalFolder || host.pickFolder);
+  const first = vaults?.length === 0;
+  /** Not before: a way in that gives way to the first-run ones, or moves down for another, spoils a press. */
+  const known = vaults !== null || unlisted;
+  const shown = all ? vaults ?? [] : (vaults ?? []).slice(0, SHOWN);
+
+  const notebook = (vault: KnownVault, index: number) => {
+    const sample = sampleNotebook([vault]) !== undefined;
+    const { view, mirrored } = sample ? { view: SNOWBOX_COVER, mirrored: false } : coverOf(vault.id);
+    const confirming = deleting?.id === vault.id;
+    const forgetLabel = host.forgetDeletes ? t("welcome.deleteNamed", "Delete {vault}", { vault: vault.name }) : t("welcome.removeNamed", "Remove {vault} from this list", { vault: vault.name });
+    const more = <button type="button" className="icobtn welcome-more" data-more={vault.id} aria-haspopup="menu" disabled={working}
+      aria-label={t("welcome.moreNamed", "More for {vault}", { vault: vault.name })} onClick={showMenuFor}><Icon name="dots" /></button>;
+    const badge = !vault.writable && <span className="welcome-badge">{t("vault.readOnly", "Read-only")}</span>;
+    const place = host.pickFolder && <small className="welcome-vault-place">{vault.location}</small>;
+    const when = vault.last_opened > 0 && <small className="welcome-when">{lastTime(vault.last_opened * 1000)}</small>;
+    const press = { type: "button" as const, className: "welcome-vault", "aria-labelledby": `vault-${vault.id}`, "aria-describedby": `vault-${vault.id}-more`,
+      disabled: working, title: host.pickFolder && vault.location, onClick: () => void open(vault.location) };
+    return <li key={vault.id} className={index ? undefined : "welcome-last"} style={turn(index + 1)} data-confirming={confirming || undefined}
+      ref={(row) => { if (row && !confirming) thingMenus.set(row, () => ({ title: vault.name, items: [
+        { id: "open", icon: "book", label: t("common.open", "Open"), run: () => void open(vault.location) },
+        { id: "forget", icon: "trash", danger: host.forgetDeletes, label: host.forgetDeletes ? t("welcome.deleteEllipsis", "Delete…") : t("welcome.removeFromList", "Remove from this list"),
+          run: () => { if (host.forgetDeletes) setDeleting(vault); else void forget(vault); } },
+      ] })); else if (row) thingMenus.delete(row); }}>
+      {confirming ? <>
+        <Cover view={view} mirrored={mirrored} />
+        <div className="welcome-confirm" role="group" aria-label={forgetLabel}>
+          <span>{t("welcome.deleteConsequence", "Delete {vault} and all its notes from this app? This cannot be undone.", { vault: vault.name })}</span>
+          <button type="button" className="danger" disabled={working} onClick={() => void forget(vault)}>{t("welcome.delete", "Delete")}</button>
+          <button type="button" className="ghost" disabled={working} ref={safeDelete} onClick={cancelDelete}>{t("welcome.keep", "Keep")}</button>
+        </div>
+      </> : index === 0 ? <>
+        <Cover view={view} mirrored={mirrored} />
+        <div className="welcome-last-text">
+          {/* The whole of it opens the notebook: the button reaches over the cover and "Open". */}
+          <button {...press}><span className="welcome-vault-name" id={`vault-${vault.id}`}>{vault.name}</span></button>
+          <span className="welcome-last-about" id={`vault-${vault.id}-more`}>{when}{badge}{place}</span>
+          <div className="welcome-last-do"><span className="welcome-open" aria-hidden="true">{t("common.open", "Open")}</span>{more}</div>
+        </div>
+      </> : <>
+        <button {...press}>
+          <Cover view={view} mirrored={mirrored} />
+          <span className="welcome-vault-text"><span className="welcome-vault-name" id={`vault-${vault.id}`}>{vault.name}</span>{place}</span>
+          <span className="welcome-row-about" id={`vault-${vault.id}-more`}>{badge}{when}</span>
+        </button>{more}
+      </>}
+    </li>;
+  };
+
   return (
-    <main className="welcome quiet-welcome" data-snow={settings.welcomeSnow}>
+    <main className="welcome quiet-welcome" data-snow={settings.welcomeSnow} data-first={first} data-home={home} ref={content}>
+      <WelcomeScene />
       <div className="welcome-snow" aria-hidden="true">{snow.map((style, index) => <i key={index} style={style} />)}</div>
-      <div className="quiet-welcome-content" ref={content}>
-        <header className="welcome-head">
-          <span className="welcome-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hexafold }} />
-          <h1>{t("app.name", "Frostflake")}</h1>
-        </header>
-        {importing ? <ImportWizard host={getImportHost()} onClose={() => {
-          setImporting(false);
-          requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
-        }} onDone={() => onOpened()} /> : step === "join" && host.joining ? <div className="welcome-card">
-          <Suspense fallback={null}><JoinDevice host={host.joining} here={false} onJoined={() => onOpened()} onBack={back}>
-            <JoinOtherWays disabled={working} onServer={() => void openEmpty("server-join")} onRestore={() => void openEmpty("restore")} />
-          </JoinDevice></Suspense>
-          {message && <p role="alert">{message}</p>}
-        </div> : step || guideAsks ? <CreateVault host={host} guide={guideAsks ?? undefined} onCancel={back} onDone={() => onOpened("create")} /> : <div className="welcome-home">
-          {/* Coming back is what this screen is for most of the time, so it stands first. */}
-          {!!vaults?.length && <section aria-label={t("welcome.vaults", "Vaults")} className="quiet-recent">
-            <h2>{t("welcome.yourNotebooks", "Your notebooks")}</h2>
-            <ul className="welcome-vaults">
-              {(all ? vaults : vaults.slice(0, SHOWN)).map((vault) => deleting?.id === vault.id ? (
-                <li key={vault.id} className="welcome-confirm" role="group"
-                  aria-label={t("welcome.deleteNamed", "Delete {vault}", { vault: vault.name })}>
-                  <span>{t("welcome.deleteConsequence", "Delete {vault} and all its notes from this app? This cannot be undone.", { vault: vault.name })}</span>
-                  <button type="button" className="danger" disabled={working} onClick={() => void forget(vault)}>{t("welcome.delete", "Delete")}</button>
-                  <button type="button" className="ghost" disabled={working} ref={safeDelete} onClick={cancelDelete}>{t("welcome.keep", "Keep")}</button>
-                </li>
-              ) : (
-                <li key={vault.id}>
-                  <button type="button" className="welcome-vault" aria-labelledby={`vault-${vault.id}`} aria-describedby={`vault-${vault.id}-more`} disabled={working} title={host.pickFolder && vault.location} onClick={() => void open(vault.location)}>
-                    <span className="vault-mark" aria-hidden="true">{(vault.name.trim()[0] ?? "F").toUpperCase()}</span>
-                    <span className="welcome-vault-text">
-                      <span className="welcome-vault-name" id={`vault-${vault.id}`}>{vault.name}{!vault.writable && <span className="welcome-badge">{t("vault.readOnly", "Read-only")}</span>}</span>
-                      <span id={`vault-${vault.id}-more`}>
-                        {host.pickFolder && <small className="welcome-vault-place">{vault.location}</small>}
-                        {vault.last_opened > 0 && <small>{t("welcome.opened", "Opened {when}", { when: dateTime(vault.last_opened * 1000) })}</small>}
-                      </span>
-                    </span>
-                  </button>
-                  {host.forgetDeletes ? <button type="button" className="ghost" data-forget={vault.id}
-                    aria-label={t("welcome.deleteNamed", "Delete {vault}", { vault: vault.name })} disabled={working}
-                    onClick={() => setDeleting(vault)}>{t("welcome.delete", "Delete")}</button>
-                    : <button type="button" className="ghost" aria-label={t("welcome.removeNamed", "Remove {vault} from this list", { vault: vault.name })}
-                      disabled={working} onClick={() => void forget(vault)}>{t("welcome.remove", "Remove")}</button>}
-                </li>
-              ))}
-            </ul>
-            {!all && vaults.length > SHOWN && <button type="button" className="ghost" onClick={() => setAll(true)}>{t("welcome.allNotebooks", "Show all {count}", { count: vaults.length })}</button>}
-          </section>}
-          {message && <p role="alert" className="notice">{message}</p>}
-          <div className="welcome-choices">
-            <WelcomeChoice icon="plus" label={createLabel} description={WELCOME_COPY.newNotebookDescription}
-              primary={!vaults?.length} disabled={working} onClick={() => setStep("create")} />
-            <WelcomeChoice icon="devices" label={joinLabel} description={WELCOME_COPY.joinDescription}
-              disabled={working || vaults === null} onClick={() => { if (host.joining) setStep("join"); else void openEmpty("server-join"); }} />
-            <WelcomeChoice icon="folder" label={host.openExternalFolder || host.pickFolder ? WELCOME_COPY.openFolder : t("welcome.externalPlanned", "Open a folder · Planned")}
-              description={host.openExternalFolder || host.pickFolder ? WELCOME_COPY.openDescription
-                : t("welcome.folderUnavailable", host.folderUnavailableReason?.() ?? "Local folders are unavailable in this app")}
-              disabled={working || !(host.openExternalFolder || host.pickFolder)} onClick={() => void openOther()} />
-            <WelcomeChoice icon="book" label={WELCOME_COPY.guide} description={WELCOME_COPY.guideDescription}
-              disabled={working || vaults === null} onClick={() => void openGuide()} />
-          </div>
-          <div className="welcome-tools">
-            <button type="button" className="ghost" disabled={working} onClick={() => setImporting(true)}>{t("welcome.import", "Import notes…")}</button>
-          </div>
-        </div>}
+      <header className="welcome-head">
+        <span className="welcome-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hexafold }} />
+        <h1>{t("app.name", "Frostflake")}</h1>
+      </header>
+      <div className="welcome-page">
+        {step === "import" ? <ImportWizard host={getImportHost()} onClose={back} onDone={() => onOpened()} />
+          : step === "join" && host.joining ? <div className="welcome-card">
+            <Suspense fallback={null}><JoinDevice host={host.joining} here={false} onJoined={() => onOpened()} onBack={back}>
+              <JoinOtherWays disabled={working} onServer={() => void openEmpty("server-join")} onRestore={() => void openEmpty("restore")} />
+            </JoinDevice></Suspense>
+            {message && <p role="alert">{message}</p>}
+          </div> : !home ? <CreateVault host={host} start={step === "folders" ? "folders" : "objects"} sample={sampleAsks ?? undefined} onCancel={back} onDone={() => onOpened("create")} /> : <div className="welcome-home">
+            {/* Coming back is what this screen is for most of the time, so it stands first. */}
+            {!!vaults?.length && <section aria-label={t("welcome.vaults", "Vaults")} className="quiet-recent">
+              <h2>{t("welcome.yourNotebooks", "Your notebooks")}</h2>
+              <ul className="welcome-vaults">{shown.map(notebook)}</ul>
+              {shown.length < vaults.length && <button type="button" className="ghost welcome-all" onClick={() => setAll(true)}>{t("welcome.allNotebooks", "Show all {count}", { count: vaults.length })}</button>}
+            </section>}
+            {first && <section aria-labelledby="welcome-start">
+              <h2 id="welcome-start">{t("welcome.startFirst", "Start your first notebook")}</h2>
+              <div className="welcome-kinds">
+                <FirstChoice cover={OBJECTS_COVER} label={WELCOME_COPY.objects} name={t("welcome.newObjects", "New notebook with objects")} description={WELCOME_COPY.objectsShort}
+                  primary order={1} disabled={working} onClick={() => go("objects")} />
+                <FirstChoice cover={SNOWBOX_COVER} label={WELCOME_COPY.snowbox} description={WELCOME_COPY.snowboxDescription}
+                  order={2} disabled={working} onClick={() => void openSample()} />
+                <FirstChoice cover={OWN_WAY_COVER} label={WELCOME_COPY.ownWay} description={WELCOME_COPY.ownWayShort}
+                  quiet order={3} disabled={working} onClick={() => go("folders")} />
+              </div>
+            </section>}
+            {message && <p role="alert" className="notice">{message}</p>}
+          </div>}
       </div>
+      {home && known && <div className="welcome-choices" role="group" aria-label={t("welcome.otherWays", "Other ways to start")}>
+        {!first && <WelcomeChoice icon="plus" label={createLabel} description={WELCOME_COPY.newNotebookDescription} order={2} disabled={working} onClick={() => go("objects")} />}
+        <WelcomeChoice icon="folder" label={picks ? WELCOME_COPY.openFolder : t("welcome.externalPlanned", "Open a folder · Planned")}
+          description={picks ? WELCOME_COPY.openDescription : t("welcome.folderUnavailable", host.folderUnavailableReason?.() ?? "Local folders are unavailable in this app")}
+          order={3} disabled={working || !picks} onClick={() => void openOther()} />
+        <WelcomeChoice icon="devices" label={joinLabel} description={WELCOME_COPY.joinDescription} order={4}
+          disabled={working || vaults === null} onClick={() => { if (host.joining) go("join"); else void openEmpty("server-join"); }} />
+        <WelcomeChoice icon="download" label={WELCOME_COPY.importNotes} description={WELCOME_COPY.importDescription} order={5} disabled={working} onClick={() => go("import")} />
+        {!first && <WelcomeChoice icon="spark" label={WELCOME_COPY.snowbox} description={WELCOME_COPY.snowboxDescription} order={6}
+          disabled={working || vaults === null} onClick={() => void openSample()} />}
+      </div>}
       {asked !== null && <FolderQuestion folder={host.folderName?.(asked) ?? asked} busy={working} onAnswer={(edit) => void open(asked, { edit })} onCancel={() => setAsked(null)} />}
       <AppContextMenu />
       <button type="button" className="secondary welcome-motion" aria-pressed={settings.welcomeSnow}

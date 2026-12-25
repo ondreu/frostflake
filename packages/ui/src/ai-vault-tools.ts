@@ -67,14 +67,14 @@ export const VAULT_WRITES: Tool[] = [
     { name: text, plural: text, icon: { type: "string", description: "A simple icon name such as book, star or tag" }, properties: { type: "array", items: { type: "object", properties: { key: text, kind: { type: "string", enum: ["text", "number", "date", "checkbox", "list", "link"], description: "text with choices is one choice, such as a status; list is several values" },
       target: { type: "string", description: "The type a link points at" }, choices: { type: "array", items: text, description: "text only: the options offered" } }, required: ["key", "kind"] } } }, ["name"]) },
   { offered: (host) => host.addTask && host.newTaskLine, spec: spec("add_task", `Add a task at the end of a note, or to today's daily note without one. To place it under a heading, write the line \"- [ ] Text #task\" with replace_in_note. ${CARD}`,
-    { text, path: { type: "string", description: "The note; leave out for today's daily note" }, ...TASK_FIELDS, tags: { type: "array", items: text } }, ["text"]) },
-  { offered: (host) => host.planTaskEdit && host.noteTasks, spec: spec("edit_task", `Change a task's text or fields; an empty string removes a field. ${CARD}`, { ...THIS_TASK, text: { type: "string", description: "The new text" }, ...TASK_FIELDS }, ["path", "task"]) },
+    { text, path: { type: "string", description: "The note; leave out for today's daily note" }, ...TASK_FIELDS, tags: { type: "array", items: text }, detail: { type: "string", description: "More text, kept indented under the task" } }, ["text"]) },
+  { offered: (host) => host.planTaskEdit && host.noteTasks, spec: spec("edit_task", `Change a task's text, detail or fields; an empty string removes a field. ${CARD}`, { ...THIS_TASK, text: { type: "string", description: "The new text" }, detail: { type: "string", description: "All of the text indented under the task" }, ...TASK_FIELDS }, ["path", "task"]) },
   { offered: (host) => host.planTaskEdit && host.noteTasks, spec: spec("complete_task", `Mark a task done, or open again. A repeating task gets its next one. ${CARD}`, { ...THIS_TASK, done: { type: "boolean", description: "false opens it again" } }, ["path", "task"]) },
 ];
 
 export function json(value: unknown) { return JSON.stringify(value); }
 
-export const taskFacts = (task: VaultTask) => ({ path: task.path, line: task.line, text: task.text, status: task.status, due: task.due, scheduled: task.scheduled,
+export const taskFacts = (task: VaultTask) => ({ path: task.path, line: task.line, text: task.text, status: task.status, ...(task.detail ? { detail: task.detail } : {}), due: task.due, scheduled: task.scheduled,
   priority: task.priority, repeat: task.repeat, ...(task.tags.length ? { tags: task.tags } : {}) });
 
 const KINDS = { canvas: /\.canvas$/i, drawing: /\.excalidraw(\.md)?$/i, artifact: /\.html$/i };
@@ -397,7 +397,8 @@ export async function proposeVaultWrite(call: ToolCall, { host, daily }: { host:
     case "add_task": {
       const words = str(args.text).replace(/\s+/g, " ").trim();
       needs(words, "The task is empty.");
-      const details: NewTaskDetails = { fields: taskFields(args, false), ...(list(args.tags).length ? { tags: list(args.tags).map((tag) => str(tag).replace(/^#/, "")) } : {}) };
+      const details: NewTaskDetails = { fields: taskFields(args, false), ...(list(args.tags).length ? { tags: list(args.tags).map((tag) => str(tag).replace(/^#/, "")) } : {}),
+        ...(str(args.detail).trim() ? { under: str(args.detail) } : {}) };
       const today = localDate(new Date());
       const line = await host.newTaskLine!(words, details, await host.taskFilter?.() ?? "#task", today);
       if (str(args.path).trim()) {
@@ -405,7 +406,7 @@ export async function proposeVaultWrite(call: ToolCall, { host, daily }: { host:
         const note = await host.readNote(path);
         const end = bytes(note.source);
         const eol = note.source.includes("\r\n") ? "\r\n" : "\n";
-        return patchOf(host, path, note, { startByte: end, endByte: end, replacement: `${note.source && !note.source.endsWith("\n") ? eol : ""}${line}${eol}` }, `Add a task to ${path}`, "", line);
+        return patchOf(host, path, note, { startByte: end, endByte: end, replacement: `${note.source && !note.source.endsWith("\n") ? eol : ""}${line.replace(/\n/g, eol)}${eol}` }, `Add a task to ${path}`, "", line);
       }
       const preview = { path: "today's daily note", before: "", after: line };
       return { id: changeId(), title: "Add a task to today's daily note", preview, reversible: true,
@@ -425,9 +426,10 @@ export async function proposeVaultWrite(call: ToolCall, { host, daily }: { host:
       const today = localDate(new Date());
       const done = call.name === "complete_task";
       const said = str(args.text).replace(/\s+/g, " ").trim(), fields = taskFields(args, true);
-      needs(done || said || Object.keys(fields).length, "Say what changes: the text or a field.");
+      const detail = done || args.detail === undefined ? undefined : str(args.detail);
+      needs(done || said || detail !== undefined || Object.keys(fields).length, "Say what changes: the text, the detail or a field.");
       const wire = await host.planTaskEdit!(note.source, task, { kind: "update", today, filter,
-        ...(done ? { status: args.done === false ? "open" : "done" } : { ...(said ? { text: said } : {}), ...(Object.keys(fields).length ? { fields } : {}) }) })
+        ...(done ? { status: args.done === false ? "open" : "done" } : { ...(said ? { text: said } : {}), ...(detail === undefined ? {} : { detail }), ...(Object.keys(fields).length ? { fields } : {}) }) })
         .catch((error: { message?: string; code?: string }) => { throw new Error(error?.message ?? error?.code ?? "The task could not be changed."); });
       needs(wire, "Nothing would change.");
       const patch = foldCompletion(wire, wire.nextLine, note.source)[0];

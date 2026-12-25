@@ -1,5 +1,5 @@
 // Lists and tables that work like a sheet, against the built web app
-// (apps/web/dist): the Guide and an empty new notebook from the welcome
+// (apps/web/dist): Snowbox and an empty new notebook from the welcome
 // screen, cells of a base copied, pasted, filled and cleared with one Undo, a
 // property renamed and given another kind in every note, the default template
 // of a type, the list of every kind of file, and the same cell selection in a
@@ -65,14 +65,14 @@ async function until(what, check) {
   }
 }
 
-/** The welcome screen: an empty notebook, and the Guide with one press. */
+/** The welcome screen: an empty notebook, and Snowbox with one press. */
 async function welcome(browser, view) {
   const context = await browser.newContext({ viewport: { width: view.width, height: view.height }, colorScheme: view.theme, hasTouch: !!view.phone, isMobile: !!view.phone, deviceScaleFactor: 2 });
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
     await page.goto(origin);
-    const guide = page.locator(".welcome-choice", { hasText: "Guide" });
+    const guide = page.locator(".welcome-choice", { hasText: "Snowbox" });
     await guide.waitFor();
     await page.screenshot({ path: join(shots, `${view.name}-welcome.png`), animations: "disabled" });
     await page.getByRole("button", { name: "New notebook" }).click();
@@ -87,8 +87,8 @@ async function welcome(browser, view) {
     await guide.click();
     await page.waitForFunction(() => window.pkmSpike?.store);
     const list = await page.evaluate(() => window.pkmSpike.store.list());
-    for (const kind of [/^Notes\/Start here\.md$/, /^Books\//, /^People\//, /\.csv$/, /\.canvas$/, /\.excalidraw\.md$/, /\.artifact\.html$/, /^Daily\//]) assert.ok(list.some((path) => kind.test(path)), `the Guide has ${kind}`);
-    assert.equal(await page.title(), "Guide – Frostflake");
+    for (const kind of [/^Notes\/Start here\.md$/, /^Books\//, /^People\//, /\.csv$/, /\.canvas$/, /\.excalidraw\.md$/, /\.artifact\.html$/, /^Daily\//]) assert.ok(list.some((path) => kind.test(path)), `Snowbox has ${kind}`);
+    assert.equal(await page.title(), "Snowbox – Frostflake");
     if (!view.phone) await page.locator('[data-pinned-path="Notes/Start here.md"] ,[aria-label="Pinned"] .pin-row button').first().waitFor();
     await page.waitForTimeout(1200);
     await page.screenshot({ path: join(shots, `${view.name}-guide.png`), animations: "disabled" });
@@ -97,7 +97,7 @@ async function welcome(browser, view) {
     await guide.click();
     await page.waitForFunction(() => window.pkmSpike?.store);
     const vaults = await page.evaluate(() => JSON.stringify({ ...localStorage }));
-    assert.ok(!/Guide 2/.test(vaults));
+    assert.ok(!/Snowbox 2/.test(vaults));
   } finally { await context.close(); }
 }
 
@@ -156,6 +156,8 @@ async function walk(browser, view) {
         await target.click();
         await page.locator(".bv-tile").waitFor();
       }
+      // Books open as a gallery; this check is about their table.
+      if (id === "type:Book") await page.locator('.bv-tabs [role="tab"]', { hasText: "All books" }).click();
     };
     const popover = () => page.locator("dialog.bv-pop[open]").last();
     const all = await snapshot();
@@ -171,7 +173,11 @@ async function walk(browser, view) {
     const middle = async (cell) => { const box = await cell.boundingBox(); return [box.x + Math.min(box.width - 12, box.width * 0.7), box.y + box.height / 2]; };
     /** From one cell to another: a drag, or on a phone a long press and a tap. */
     const select = async (from, to) => {
+      // Both in view: a drag that ends at the edge scrolls the table on.
+      await to.scrollIntoViewIfNeeded();
       await from.scrollIntoViewIfNeeded();
+      // A view that was just opened slides in, and its columns settle.
+      for (let before = "", now = "?"; before !== now;) { before = now; await page.waitForTimeout(150); now = JSON.stringify([await from.boundingBox(), await to.boundingBox()]); }
       if (phone) {
         await from.dispatchEvent("contextmenu", { bubbles: true, cancelable: true, clientX: (await middle(from))[0], clientY: (await middle(from))[1] });
         await page.getByRole("menuitem", { name: "Select cells" }).click();
@@ -342,7 +348,7 @@ async function walk(browser, view) {
       assert.equal(await page.locator('.bv-table thead th[data-column$="folder"]').count(), 0);
       await until("the saved list in the panel", async () => (await nav.locator('[data-object-row="canvases"]').getAttribute("aria-current")) === "true");
     }
-    // A type without properties worth a column starts as cards.
+    // A type without properties worth a column starts as cards, one with pictures as a gallery.
     const layouts = await page.evaluate(async () => {
       const { host } = window.pkmSpike;
       const { types } = await host.objectTypes();
@@ -350,8 +356,7 @@ async function walk(browser, view) {
       for (const type of types) out[type.name] = (await host.queryBase(type.base, 0)).views[0].layout;
       return out;
     });
-    assert.deepEqual([layouts.Daily, layouts.File], ["cards", "cards"], JSON.stringify(layouts));
-    assert.equal(layouts.Book, "table", JSON.stringify(layouts));
+    assert.deepEqual([layouts.Daily, layouts.File, layouts.Book], ["cards", "gallery", "gallery"], JSON.stringify(layouts));
 
     // 5. The tables of a note: Markdown, then CSV.
     await page.evaluate(() => window.pkmSpike.openNote?.("Notes/Tables.md"));
@@ -459,5 +464,5 @@ try {
   const failed = runs.filter((run) => run.status === "rejected").map((run) => run.reason);
   for (const failure of failed) console.error(failure);
   if (failed.length) process.exitCode = 1;
-  else console.log(`Cells of bases and note tables passed on ${views.map((view) => view.name).join(", ")}: copy, paste, fill, clear and one Undo; a property renamed and changed in every note; templates; a list for every kind of file; the Guide and an empty notebook. Screenshots: ${shots}`);
+  else console.log(`Cells of bases and note tables passed on ${views.map((view) => view.name).join(", ")}: copy, paste, fill, clear and one Undo; a property renamed and changed in every note; templates; a list for every kind of file; Snowbox and an empty notebook. Screenshots: ${shots}`);
 } finally { server.close(); }

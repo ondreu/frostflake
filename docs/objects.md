@@ -16,7 +16,7 @@ the app.
 The vault reads `.frostflake/notebook.json` with `{"version":1,"kind":"objects"}`
 to identify an object notebook. Without the marker it opens as a folder
 notebook. A new object notebook holds the marker, the definitions, their views
-and the home cards, and no note. The Guide notebook on the welcome screen adds
+and the home cards, and no note. Snowbox, the sample notebook on the welcome screen, adds
 pages that show how the app works, with made-up objects and a few files of
 every kind (`crates/pkm-objects/src/guide/`). The type's plural names its object folder and the base
 at `Views/<Plural>.base`. Tables, drawings and canvases go in `Tables/`,
@@ -281,6 +281,26 @@ is written after the note, by the same audited staged write, because a
 
 A resend with the same batch ID returns the first object and changes no
 bytes; the base step is idempotent by content.
+
+A new type starts with the views its properties are good for: a gallery when it
+has a picture (first, when the picture is what one knows it by: `cover`,
+`poster`, `picture`), the list of all, a board by its first choice, and a
+calendar by its first date. Later changes to the properties never change the
+kind, the order or the choice of views that are there
+(`replan_type_base` in `pkm-objects`).
+
+## The object list
+
+`.frostflake/objects.json` holds the order of the list on the left and the
+looks of the kinds of files, which have no template to hold them:
+
+```json
+{"version":1,"order":["type:Book","tables","type:Note"],"looks":{"canvases":{"icon":"star","color":"rose"}}}
+```
+
+A row the order does not name comes where it would without one; a name that is
+gone is skipped. Keys the app does not know are kept. The app never writes over
+a file it could not read.
 
 ## Notes from elsewhere
 

@@ -87,7 +87,8 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onAddLin
       const target = event.target as Node | null;
       if (target && !menu.current?.contains(target) && !grip.current?.contains(target)) close(false);
     };
-    const away = () => close(false);
+    // The note went from under the menu. A menu longer than its window is scrolled itself.
+    const away = (event: Event) => { if (!(event.target instanceof Node) || !menu.current?.contains(event.target)) close(false); };
     // Escape closes the menu wherever focus is (the grip included).
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || menu.current?.contains(event.target as Node)) return;
@@ -106,6 +107,15 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onAddLin
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // A swipe from the handle scrolls the note, until the block is lifted: then the finger moves the block.
+  // The listener has to be there before the touch, or the browser does not wait for its answer.
+  useEffect(() => {
+    const node = grip.current;
+    const hold = (event: TouchEvent) => { if (event.cancelable && document.querySelector(".block-lifted")) event.preventDefault(); };
+    node?.addEventListener("touchmove", hold, { passive: false });
+    return () => node?.removeEventListener("touchmove", hold);
+  }, []);
 
   function keys(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape") {
@@ -132,7 +142,7 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onAddLin
 
   return (
     <div className="block-tools" contentEditable={false}>
-      <button ref={grip} type="button" className="block-grip" aria-label={t("block.options", "Block options")}
+      <button ref={grip} type="button" className="block-grip" data-box={current === "task" || undefined} aria-label={t("block.options", "Block options")}
         title={t("block.handle", "Drag to move, click for options")}
         aria-haspopup="menu" aria-expanded={open} draggable="true" onDragStart={onDrag}
         onPointerDown={(event) => {

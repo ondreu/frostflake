@@ -489,12 +489,26 @@ pub struct Task {
     /// place in this revision tells which of them it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub twin: bool,
+    /// The text indented under the line, without the indentation that ties
+    /// it to the task; see [`detail_of`]. For an object, how its note starts.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    /// Where the detail ends; 0 when there is none, and for an object.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub detail_end: usize,
 }
 
 impl Task {
+    /// The end of everything that is the task: its line, and its detail.
+    pub fn whole_end(&self) -> usize {
+        self.end_byte.max(self.detail_end)
+    }
+
     /// The task without where it stands.
     fn wording(&self) -> Self {
         Self {
+            detail: String::new(),
+            detail_end: 0,
             line: 0,
             start_byte: 0,
             end_byte: 0,
@@ -1100,6 +1114,158 @@ fn field_date(occurrences: &[FieldOcc], key: FieldKey) -> Option<String> {
         .and_then(|occ| date_at(&occ.value))
 }
 
+/// The quote marks (`> `) a line starts with, spaces included.
+fn quote_of(line: &str) -> &str {
+    let mut end = 0;
+    loop {
+        let rest = &line[end..];
+        let marks = rest.trim_start_matches(' ');
+        if rest.len() - marks.len() > 3 || !marks.starts_with('>') {
+            return &line[..end];
+        }
+        end += rest.len() - marks.len() + 1;
+        if line[end..].starts_with(' ') {
+            end += 1;
+        }
+    }
+}
+
+/// What stands under a task: see [`detail_of`].
+struct Detail {
+    /// The end of its last line, or the end of the task's own line.
+    end: usize,
+    text: String,
+    /// What each of its lines starts with, up to the text.
+    prefix: String,
+    /// An empty line stands between the task and its detail.
+    apart: bool,
+}
+
+/// The detail of the task line at `start..end`: the lines under it that are
+/// indented into its list item, empty lines between them included, up to the
+/// next task (`is_task`, by a line's first byte). A checklist that is no task
+/// is part of it. Without the first empty line a shallower indent is enough,
+/// as long as the line goes on with the task's words.
+fn detail_of(source: &str, start: usize, end: usize, is_task: &dyn Fn(usize) -> bool) -> Detail {
+    let line = &source[start..end];
+    let quote = quote_of(line);
+    let depth = quote.matches('>').count();
+    let own = &line[quote.len()..];
+    let indent = &own[..own.len() - own.trim_start_matches([' ', '\t']).len()];
+    let marker = own.trim_start_matches([' ', '\t']);
+    // `- `, `10. `: how far in a line must stand to be part of the item.
+    let width = marker.find([' ', '\t']).map_or(2, |at| at + 1);
+    let inside = indent_of(own) + width;
+    let mut found = Detail {
+        end,
+        text: String::new(),
+        prefix: format!("{quote}{indent}{}", " ".repeat(width)),
+        apart: false,
+    };
+    let mut rows: Vec<&str> = Vec::new();
+    let mut kept = 0;
+    let mut at = end;
+    while let Some(next) = source[at..].find('\n').map(|found| at + found + 1) {
+        if next >= source.len() || is_task(next) {
+            break;
+        }
+        let stop = source[next..]
+            .find('\n')
+            .map_or(source.len(), |found| next + found);
+        let row = source[next..stop].trim_end_matches('\r');
+        let marks = quote_of(row);
+        if marks.matches('>').count() != depth {
+            break;
+        }
+        let row = &row[marks.len()..];
+        at = stop;
+        if row.trim().is_empty() {
+            rows.push("");
+            continue;
+        }
+        let deep = indent_of(row);
+        let words = row.trim_start_matches([' ', '\t']);
+        let goes_on = deep > indent_of(own)
+            && rows.iter().all(|row| !row.is_empty())
+            && words.starts_with(|first: char| first.is_alphanumeric() || !first.is_ascii())
+            && !starts_number(words);
+        if deep < inside && !goes_on {
+            break;
+        }
+        rows.push(row);
+        kept = rows.len();
+        found.end = next + marks.len() + row.len();
+    }
+    rows.truncate(kept);
+    let first = rows.iter().take_while(|row| row.is_empty()).count();
+    found.apart = first > 0;
+    let rows = &rows[first..];
+    let mut common: Option<&str> = None;
+    for row in rows.iter().filter(|row| !row.is_empty()) {
+        let own = &row[..row.len() - row.trim_start_matches([' ', '\t']).len()];
+        let shared = common.map_or(own.len(), |common| {
+            common
+                .bytes()
+                .zip(own.bytes())
+                .take_while(|(left, right)| left == right)
+                .count()
+        });
+        common = Some(&own[..shared]);
+    }
+    let Some(common) = common else {
+        return found;
+    };
+    found.text = rows
+        .iter()
+        .map(|row| row.get(common.len()..).unwrap_or("").trim_end())
+        .collect::<Vec<_>>()
+        .join("\n");
+    // A lazily indented line would fall out of the item after an empty one.
+    if indent_of(common) >= inside {
+        found.prefix = format!("{quote}{common}");
+    }
+    found
+}
+
+/// `1. ` or `1) `: a list of its own, not words that go on.
+fn starts_number(words: &str) -> bool {
+    let rest = words.trim_start_matches(|c: char| c.is_ascii_digit());
+    rest.len() < words.len() && rest.starts_with(['.', ')'])
+}
+
+/// The lines of a new detail, each with its line ending before it.
+fn detail_lines(old: &Detail, text: &str, eol: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    // Its first line may be indented (code), so only empty lines go.
+    let rows: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let from = rows.iter().position(|row| !row.is_empty());
+    let to = rows.iter().rposition(|row| !row.is_empty());
+    let (Some(from), Some(to)) = (from, to) else {
+        return String::new();
+    };
+    let quote = quote_of(&old.prefix).trim_end();
+    // Right under the words, a line of dashes would make them a heading.
+    let rule = |row: &str| {
+        let row = row.trim();
+        row.chars().all(|c| c == '-') || row.chars().all(|c| c == '=')
+    };
+    let mut out = String::new();
+    if old.apart || rule(rows[from]) {
+        out.push_str(eol);
+        out.push_str(quote);
+    }
+    for row in &rows[from..=to] {
+        out.push_str(eol);
+        if row.is_empty() {
+            out.push_str(quote);
+        } else {
+            out.push_str(&old.prefix);
+            out.push_str(row);
+        }
+    }
+    out
+}
+
 /// Checkbox tasks (`- [ ]`, `* [x]`, `+ [-]`, `1. [ ]`, indented or not)
 /// outside frontmatter, code, comments, and math. The range is the whole
 /// line without its line ending, as before. Every checkbox is a task.
@@ -1227,10 +1393,23 @@ pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
                     object: false,
                     tags: task_tags,
                     twin: false,
+                    detail: String::new(),
+                    detail_end: 0,
                 })
             })
             .collect()
     });
+    let lines: std::collections::HashSet<usize> =
+        tasks.iter().map(|task| task.start_byte).collect();
+    for task in &mut tasks {
+        let detail = detail_of(source, task.start_byte, task.end_byte, &|at| {
+            lines.contains(&at)
+        });
+        if detail.end > task.end_byte {
+            task.detail_end = detail.end;
+            task.detail = detail.text;
+        }
+    }
     mark_twins(&mut tasks);
     tasks
 }
@@ -1336,6 +1515,8 @@ pub struct TaskChanges {
     pub today: String,
     /// The vault's global filter tag; empty when every checkbox is a task.
     pub filter: String,
+    /// The whole text under the task; empty takes it away.
+    pub detail: Option<String>,
 }
 
 /// A byte-range replacement confined to one task line: applying it leaves
@@ -1517,8 +1698,13 @@ pub fn plan_task_completion(
 /// Finishes a patch whose status just became `done`: a recurring task
 /// carries its next occurrence, and `onCompletion:: delete` removes the
 /// completed line (with its line ending, unless the next occurrence takes
-/// its place).
-fn finish_completion(source: &str, mut patch: TaskPatch, today: &str) -> TaskPatch {
+/// its place, and with what stands under it).
+fn finish_completion(
+    source: &str,
+    mut patch: TaskPatch,
+    today: &str,
+    detail_end: usize,
+) -> TaskPatch {
     let occurrences = scan_task_fields(&patch.replacement);
     let next = next_occurrence_line(&patch.replacement, today);
     let delete = field_text(&occurrences, FieldKey::OnCompletion)
@@ -1533,6 +1719,7 @@ fn finish_completion(source: &str, mut patch: TaskPatch, today: &str) -> TaskPat
         return patch;
     }
     patch.replacement.clear();
+    patch.end_byte = patch.end_byte.max(detail_end);
     let rest = &source[patch.end_byte..];
     if rest.starts_with("\r\n") {
         patch.end_byte += 2;
@@ -1676,7 +1863,8 @@ fn spawn_line(
 /// `invalid_range` for a range that is not a whole line in the source,
 /// `invalid_task` when no checkbox task has that range, `invalid_status`
 /// and `invalid_date` for a status edit, and `invalid_value` for a field
-/// edit. Bytes outside the line never change.
+/// edit. Bytes outside the line and its detail never change, and the detail
+/// only when the edit names it or takes the task out of the note.
 pub fn plan_task_edit(
     source: &str,
     start_byte: usize,
@@ -1719,6 +1907,7 @@ pub fn plan_task_edit(
         && let TaskEdit::Update(changes) = edit
         && (changes.text.is_some()
             || changes.tags.is_some()
+            || changes.detail.is_some()
             || changes.status.as_deref() == Some("done")
                 && scan_task_fields(line)
                     .iter()
@@ -1727,31 +1916,100 @@ pub fn plan_task_edit(
         return Err("spans_lines");
     }
     let edited = edit_line(line, mark_at, edit)?;
-    if edited == line {
+    let detail = match edit {
+        TaskEdit::Update(changes) => {
+            let filter = Some(changes.filter.as_str()).filter(|filter| !filter.is_empty());
+            let lines: Vec<usize> = tasks_filtered(source, filter)
+                .iter()
+                .map(|task| task.start_byte)
+                .collect();
+            Some(detail_of(source, start_byte, end_byte, &|at| {
+                lines.contains(&at)
+            }))
+        }
+        _ => None,
+    };
+    let new_detail = match (edit, &detail) {
+        (TaskEdit::Update(changes), Some(old)) => changes.detail.as_deref().and_then(|text| {
+            let eol = if source.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            let lines = detail_lines(old, text, eol);
+            (lines != source[end_byte..old.end]).then_some(lines)
+        }),
+        _ => None,
+    };
+    if edited == line && new_detail.is_none() {
         return Ok(None);
     }
     // A line that changes at all is stored in one form: its emoji fields
     // become Dataview fields with it. An ordinary checkbox has no fields.
     let written = match edit {
         TaskEdit::Check { .. } => edited,
+        // Only what stands under it changes.
+        _ if edited == line => edited,
         _ => dataview_line(&edited),
     };
-    let patch = TaskPatch::new(start_byte, end_byte, written + rest);
+    let detail_end = detail.map_or(end_byte, |detail| detail.end);
+    let patch = finish_status(
+        source,
+        TaskPatch::new(start_byte, end_byte, written + rest),
+        (line, task_state(mark)),
+        edit,
+        detail_end,
+    );
+    Ok(Some(match new_detail {
+        Some(lines) => with_detail(source, patch, &lines, detail_end),
+        None => patch,
+    }))
+}
+
+/// Puts the new text under a task's planned line. The next occurrence comes
+/// first and takes the text along, as it does when the text is not edited.
+fn with_detail(source: &str, mut patch: TaskPatch, lines: &str, detail_end: usize) -> TaskPatch {
+    if patch.replacement.is_empty() {
+        return patch;
+    }
+    if let Some(next) = patch.next_line.take() {
+        let eol = if source.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        patch.replacement.push_str(eol);
+        patch.replacement.push_str(&next);
+    }
+    patch.replacement.push_str(lines);
+    patch.end_byte = patch.end_byte.max(detail_end);
+    patch
+}
+
+/// What a change of status does besides the mark: see [`finish_completion`]
+/// and [`take_back_next`]. `was` is the line as it was, and its status.
+fn finish_status(
+    source: &str,
+    patch: TaskPatch,
+    (line, was): (&str, String),
+    edit: &TaskEdit,
+    detail_end: usize,
+) -> TaskPatch {
     let status = match edit {
         TaskEdit::Update(changes) => changes.status.as_deref(),
         TaskEdit::Status { status, .. } => Some(status.as_str()),
         _ => None,
     };
-    if task_state(mark) == "done" && status.is_some_and(|to| !matches!(to, "done" | "cancelled")) {
-        return Ok(Some(take_back_next(source, patch, line)));
+    if was == "done" && status.is_some_and(|to| !matches!(to, "done" | "cancelled")) {
+        return take_back_next(source, patch, line);
     }
     if let TaskEdit::Update(changes) = edit
         && changes.status.as_deref() == Some("done")
-        && task_state(mark) != "done"
+        && was != "done"
     {
-        return Ok(Some(finish_completion(source, patch, &changes.today)));
+        return finish_completion(source, patch, &changes.today, detail_end);
     }
-    Ok(Some(patch))
+    patch
 }
 
 /// The line with every emoji field written as a Dataview field, in place.
@@ -2120,6 +2378,8 @@ enum TaskEditRequestEdit {
         today: String,
         #[serde(default)]
         filter: String,
+        #[serde(default)]
+        detail: Option<String>,
     },
     Check {
         done: bool,
@@ -2155,6 +2415,7 @@ pub(crate) fn changes_from_request(
             .collect::<Result<_, _>>()?,
         today,
         filter,
+        detail: None,
     })
 }
 
@@ -2184,9 +2445,11 @@ pub fn task_edit_json(source: &str, request: &str) -> Result<String, &'static st
             fields,
             today,
             filter,
-        } => TaskEdit::Update(Box::new(changes_from_request(
-            status, text, tags, fields, today, filter,
-        )?)),
+            detail,
+        } => TaskEdit::Update(Box::new(TaskChanges {
+            detail,
+            ..changes_from_request(status, text, tags, fields, today, filter)?
+        })),
         TaskEditRequestEdit::Check { done } => TaskEdit::Check { done },
         TaskEditRequestEdit::MakePlain { filter } => TaskEdit::MakePlain { filter },
         TaskEditRequestEdit::MakeTask { filter } => TaskEdit::MakeTask { filter },
@@ -3950,6 +4213,154 @@ mod tests {
         assert_eq!(
             task_edit_json(source, "{\"start_byte\":0}"),
             Err("invalid_request")
+        );
+    }
+
+    /// The one task of `source` that says `text`, and an update planned on it.
+    fn update_under(source: &str, text: &str, changes: TaskChanges) -> String {
+        let task = tasks_filtered(source, Some("#task"))
+            .into_iter()
+            .find(|task| task.text == text)
+            .unwrap();
+        let changes = TaskChanges {
+            today: "2026-12-25".into(),
+            filter: "#task".into(),
+            ..changes
+        };
+        let patch = plan_task_edit(
+            source,
+            task.start_byte,
+            task.end_byte,
+            &TaskEdit::Update(Box::new(changes)),
+        )
+        .unwrap();
+        let mut after = source.to_owned();
+        if let Some(patch) = patch {
+            let next = patch.next_line.map(|next| format!("\n{next}"));
+            after.replace_range(
+                patch.start_byte..patch.end_byte,
+                &(patch.replacement + next.as_deref().unwrap_or("")),
+            );
+        }
+        after
+    }
+
+    fn details(source: &str) -> Vec<(String, String)> {
+        tasks_filtered(source, Some("#task"))
+            .into_iter()
+            .map(|task| {
+                if task.detail_end > 0 {
+                    assert!(source[..task.detail_end].ends_with(|c: char| !c.is_whitespace()));
+                }
+                (task.text, task.detail)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_detail_of_a_task_is_what_is_indented_under_it() {
+        let of = |source: &str| details(source).remove(0).1;
+        assert_eq!(of("- [ ] A #task\n  one\n  two\n\nPlain"), "one\ntwo");
+        assert_eq!(
+            of("- [ ] A #task\r\n\tone\r\n\t  - deeper\r\n\r\n\tthree\r\n- [ ] B #task\r\n"),
+            "one\n  - deeper\n\nthree"
+        );
+        assert_eq!(
+            of("- [ ] A #task\n  - [ ] milk\n  - [x] eggs\n"),
+            "- [ ] milk\n- [x] eggs",
+            "a checklist that is no task"
+        );
+        assert_eq!(
+            of("- [ ] A #task\n  one\n  - [ ] B #task\n    two\n"),
+            "one"
+        );
+        assert_eq!(of("1. [ ] A #task\n one\n"), "one", "words that go on");
+        for none in [
+            "- [ ] A #task\n",
+            "- [ ] A #task",
+            "- [ ] A #task\n\n",
+            "- [ ] A #task\nlazy\n",
+            "- [ ] A #task\n - sibling\n",
+            "- [ ] A #task\n # Heading\n",
+            "- [ ] A #task\n\n  \n\nAfter",
+            "  - [ ] A #task\n  - other\n",
+            "- [ ] A #task\n> quote\n",
+        ] {
+            assert_eq!(of(none), "", "{none:?}");
+        }
+        assert_eq!(
+            of("> - [ ] A #task\n>   one\n>\n>   two\n> out\n"),
+            "one\n\ntwo"
+        );
+    }
+
+    #[test]
+    fn an_edited_detail_changes_only_what_stands_under_the_task() {
+        let detail = |text: &str| TaskChanges {
+            detail: Some(text.into()),
+            ..TaskChanges::default()
+        };
+        let source = "Top\n- [ ] A #task 📅 2026-12-30\n    one\n- [ ] B #task\n\nEnd";
+        assert_eq!(
+            update_under(source, "A", detail("one\n\n- two\n  deep\n")),
+            "Top\n- [ ] A #task 📅 2026-12-30\n    one\n\n    - two\n      deep\n- [ ] B #task\n\nEnd"
+        );
+        assert_eq!(update_under(source, "A", detail("one")), source);
+        assert_eq!(
+            update_under(source, "A", detail(" \n")),
+            "Top\n- [ ] A #task 📅 2026-12-30\n- [ ] B #task\n\nEnd"
+        );
+        assert_eq!(
+            update_under(source, "B", detail("---\nmore")),
+            "Top\n- [ ] A #task 📅 2026-12-30\n    one\n- [ ] B #task\n\n  ---\n  more\n\nEnd"
+        );
+        assert_eq!(
+            update_under("- [ ] A #task\r\nEnd", "A", detail("one\ntwo")),
+            "- [ ] A #task\r\n  one\r\n  two\r\nEnd"
+        );
+        assert_eq!(
+            update_under("> 1. [ ] A #task", "A", detail("one\n\ntwo")),
+            "> 1. [ ] A #task\n>    one\n>\n>    two"
+        );
+        // Written and read again, it says the same.
+        for text in [
+            "one",
+            "a\n\nb",
+            "- x\n  - y",
+            "---\na",
+            "```\ncode\n```",
+            "    code\nx",
+        ] {
+            let after = update_under(source, "B", detail(text));
+            assert_eq!(details(&after)[1].1, text, "{after}");
+            assert_eq!(update_under(&after, "B", detail("")), source);
+        }
+    }
+
+    #[test]
+    fn a_finished_task_takes_its_detail_with_it() {
+        let done = |detail: Option<&str>| TaskChanges {
+            status: Some("done".into()),
+            detail: detail.map(str::to_owned),
+            ..TaskChanges::default()
+        };
+        assert_eq!(
+            update_under(
+                "x\n- [ ] A #task [onCompletion:: delete]\n  one\n\n  two\ny\n",
+                "A",
+                done(None)
+            ),
+            "x\ny\n"
+        );
+        let weekly = "- [ ] A #task [repeat:: every week] [due:: 2026-12-25]\n  one\n";
+        let next = "- [x] A #task [repeat:: every week] [due:: 2026-12-25] [completion:: 2026-12-25]\n- [ ] A #task [repeat:: every week] [due:: 2027-01-01]\n";
+        assert_eq!(
+            update_under(weekly, "A", done(None)),
+            format!("{next}  one\n")
+        );
+        assert_eq!(
+            update_under(weekly, "A", done(Some("two"))),
+            format!("{next}  two\n")
         );
     }
 }
