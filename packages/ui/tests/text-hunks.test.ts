@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hunksOf, movedBy, preferMine } from "../src/text-hunks.ts";
+import { hunksOf, keptMine, movedBy, preferMine } from "../src/text-hunks.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const text = (raw: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(raw);
@@ -47,4 +47,12 @@ test("keeping mine keeps what else was written since", () => {
   assert.equal(preferMine(base, mine, theirs), "\uFEFFOne, é.\n\nMeet Friday.\n\nThree. Written since.\n");
   assert.equal(preferMine(base, mine, base), mine);
   assert.equal(preferMine(base, base, theirs), theirs);
+});
+
+test("Keep mine drops only what its banner showed", async () => {
+  const merge = async (base: string, ours: string, theirs: string) => theirs === `${base} And on.`
+    ? { clean: true as const, text: `${ours} And on.` } : { clean: false as const };
+  assert.equal(await keptMine("The middle.", "The centre.", "The heart.", "The heart.", merge), "The centre.");
+  assert.equal(await keptMine("The middle.", "The centre.", "The heart.", "The heart. And on.", merge), "The centre. And on.");
+  assert.equal(await keptMine("The middle.", "The centre.", "The heart.", "The soul.", merge), null, "changed again, so asked again");
 });

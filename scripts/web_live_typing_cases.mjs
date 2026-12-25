@@ -130,7 +130,9 @@ export const cases = [
       assert.match(await banner.innerText(), /The centre stays\./);
       await select(r, "Last.", 5);
       await type(r, " And on.");
-      const now = NOTE.replace("middle", "heart").replace("Last.", "Last. And on.");
+      await select(r, "The heart stays.", 16);
+      await type(r, " Beside it.");
+      const now = NOTE.replace("middle", "heart").replace("stays.", "stays. Beside it.").replace("Last.", "Last. And on.");
       await r.saved(now);
       await r.wait(1500);
       assert.match(await banner.innerText(), /The centre stays\./, "typing on does not take the held text away");
@@ -140,6 +142,25 @@ export const cases = [
       await banner.waitFor({ state: "detached" });
     },
   })),
+  {
+    name: "live: a word being composed (IME, phone keyboards) is finished before a change to its paragraph shows",
+    notes: { "P.md": NOTE },
+    async run(r) {
+      await r.note("P.md");
+      await select(r, "The middle", 0);
+      const keys = await r.page.context().newCDPSession(r.page);
+      for (const text of ["ni", "nih", "nihon"]) await keys.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+      await other(r, "The middle stays.", ["theirs10", "theirs11"], 60);
+      await other(r, "First.", ["elsewhere"], 60);
+      await r.wait(1500);
+      await keys.send("Input.imeSetComposition", { text: "nihongo", selectionStart: 7, selectionEnd: 7 });
+      await keys.send("Input.insertText", { text: "Japanese " });
+      await r.saved(NOTE.replace("First.", "First. elsewhere").replace("The middle stays.", "Japanese The middle stays. theirs10 theirs11"));
+      assert.deepEqual(await banners(r), []);
+      await type(r, "words. ");
+      await r.saved(NOTE.replace("First.", "First. elsewhere").replace("The middle stays.", "Japanese words. The middle stays. theirs10 theirs11"), "the caret stayed");
+    },
+  },
   {
     name: "live: Source view keeps its caret and both texts",
     notes: { "P.md": NOTE },

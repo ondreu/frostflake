@@ -46,7 +46,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
   canWrite: boolean;
   onSaved: (note: Snapshot) => void;
   /** The save met a change made elsewhere: both full texts (raw). */
-  onConflict: (mine: string, theirs: string) => void;
+  onConflict: (mine: string, theirs: string, base: string) => void;
   onStatus: (text: string) => void;
   onRecovery: (id: string) => void;
 }) {
@@ -162,7 +162,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
             show(shown(latest.source));
             setPhase("clean");
             onSaved(latest);
-            onConflict(mine, latest.source);
+            onConflict(mine, latest.source, from.source);
           } catch (problem) {
             setPhase("error");
             // Changed elsewhere once more in between: the next save takes it in.

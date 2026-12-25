@@ -66,7 +66,7 @@ import { keyboardHeight } from "./phone-insets";
 import { softEnter } from "./soft-enter";
 import { useDailySettings } from "./ai-daily";
 import { UndoStack, applyPatches } from "./history";
-import { hunksOf, movedBy, preferMine, type Hunk } from "./text-hunks";
+import { hunksOf, keptMine, movedBy, type Hunk } from "./text-hunks";
 import { planExpandedTable } from "./grid-growth";
 import { textMenus } from "./menu-targets";
 import { contentNodes, inlineShortcut, markSpec, plainText, setMark, textAndMarks, toMark, toggleMark, wears } from "./inline-edit";
@@ -186,6 +186,7 @@ const CONFLICT_TASK = "The note changed elsewhere. The latest version is shown; 
 const CONFLICT_CELL = "The note changed elsewhere. The latest version is shown; change the cell again if it still applies.";
 const CONFLICT_STRUCTURE = "The note changed elsewhere. The latest version is shown; try the table change again if it still applies.";
 const CONFLICT_SAVE = "This part of the note changed elsewhere, so your edit was not saved. The latest version is shown; your text is below.";
+const ASK_AGAIN = "The same words changed again. Look at both versions once more.";
 const MERGED_ELSEWHERE = "Merged with changes made elsewhere.";
 const highlightKey = new PluginKey<DecorationSet>("frostflakeHighlight");
 /** Words between hidden HTML tags, dressed as the tags say. */
@@ -824,6 +825,8 @@ class NoteController {
   private decided: string | null = null;
   /** The draft in the banner that also waits under `unansweredDraftKey`. */
   private unanswered: NoteDraft | null = null;
+  /** The other version as the conflict banner shows it; the note may have changed since. */
+  private asked: string | null = null;
 
   constructor(env: Env) {
     this.env = env;
@@ -3013,7 +3016,7 @@ class NoteController {
         this.draft = draft;
         this.unanswered = draft;
         this.draftStored = true;
-        if (current && current.source !== draft.text) this.env.conflict(draft.text, current.source);
+        if (current && current.source !== draft.text) this.ask(draft.text, current.source);
         return;
       }
     }
@@ -3071,8 +3074,14 @@ class NoteController {
       }
       try {
         const latest = await this.env.host.readNote(base.path);
-        // Only where both differ does the draft win: what else was written since stays.
-        const patches = wholeNotePatches(latest.source, preferMine(draft.baseText, draft.text, latest.source));
+        const { host } = this.env;
+        const kept = await keptMine(draft.baseText, draft.text, this.asked ?? latest.source, latest.source, host.mergeNotes?.bind(host));
+        if (kept === null) {
+          this.ask(draft.text, latest.source);
+          this.env.onStatus(ASK_AGAIN);
+          return;
+        }
+        const patches = wholeNotePatches(latest.source, kept);
         if (patches.length > 0) await this.env.host.editNote({ path: base.path, revision: latest.revision, patches });
         await answered();
         this.env.onStatus("Saved your version.");
@@ -3082,7 +3091,7 @@ class NoteController {
           // The note moved again: keep the draft, re-banner against it.
           try {
             const latest = await this.env.host.readNote(base.path);
-            this.env.conflict(draft.text, latest.source);
+            this.ask(draft.text, latest.source);
           } catch {
             // The in-memory draft still holds the text.
           }
@@ -3180,12 +3189,18 @@ class NoteController {
     this.draft = draft;
     this.draftStored = false;
     this.unanswered = draft;
-    this.env.conflict(held, latest.source);
+    this.ask(held, latest.source);
     // In a place of its own: typing and saving go on, and neither may take it away before it is answered.
     void this.env.host.putDraft?.({ ...draft, path: unansweredDraftKey(base.path) }).then(() => {
       if (this.draft === draft) this.draftStored = true;
     }, () => undefined);
     return true;
+  }
+
+  /** Shows the conflict banner with both versions. */
+  private ask(mine: string, theirs: string): void {
+    this.asked = theirs;
+    this.env.conflict(mine, theirs);
   }
 
   /** Writes planned patches (already core-planned) through the shared tail. */

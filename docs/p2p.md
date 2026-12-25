@@ -180,6 +180,8 @@ points, adopted unless noted:
   place in the new text, and only the same words changed on both sides show the
   conflict banner. The text a banner holds is kept until it is answered, also
   when writing goes on.
+- "Keep mine" replaces only what the banner showed. What the note got since is
+  merged in; if that changed the same words again, the banner asks once more.
 - Undo takes back one's own steps only, moved to where their text is now; a step
   whose text the other side changed is refused.
 - `scripts/desktop_live_typing.mjs` drives all of this with two real desktop

@@ -2774,3 +2774,31 @@ Branch `claude/happy-volta-sprl50`, synthetic vaults only.
   file behind. It now goes once it is closed, or at the next start;
   `an_older_file_that_was_left_behind_goes_at_the_next_start` fails without it.
 - **Not verified.** 1,000,000 notes in the real app, Android, a cold disk.
+
+## Live typing over direct sync (December 25, 2026, `claude/focused-thompson-1rnlyl`)
+
+- **Reported.** Text typed in a note open on two devices arrived about 20 s
+  later, and conflicts appeared all the time, also with one writer.
+- **Reproduced** with `scripts/desktop_live_typing.mjs`: two real desktop apps,
+  each with its mesh service, one note open in both. On `c13050e`: 24.8, 28.2 and
+  28.0 s from the last key to the other screen, conflict banners when one person
+  changed devices, a selection that was lost. The network was not the cause:
+  the file was on the other disk 16–33 ms after the save.
+- **After.** Two runs: 323, 420, 159 ms and 331, 432, 141 ms; half of a sentence
+  typed without a pause shows about 3 s before its last key. Over a relay on
+  one machine a save reached the other service in 728 ms at the slowest.
+- **Text that must not be lost.** Offline edits on both sides, a restart in the
+  middle of writing, typing while a change arrives in the same paragraph (start,
+  end and the very same place), a composed word, a conflict left unanswered
+  while writing goes on. The live browser cases fail on the editor from before,
+  the merge tests on the merge from before.
+- **Found and fixed on the way.** Typing on after a conflict banner removed the
+  held text. "Keep mine" wrote the whole old note over later writing. Undo could
+  put text back in the wrong place after a change from elsewhere. Each save
+  drew every link of the open note again (2,500 in the long-note check).
+- **Ran.** Rust tests and clippy of the core, mesh and sync crates, `pkm-mcp`,
+  all frontend unit tests, 35 browser checks for the editor, drafts, sync,
+  tasks, objects, Hearth and phone; the rest runs in CI.
+- **Not verified.** An Android phone; two devices behind different routers.
+- **Known.** Three devices that all add lines at the very end of one note at once
+  still conflicted in 12 of 400 random runs; nothing was lost.

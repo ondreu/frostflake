@@ -102,3 +102,17 @@ export function preferMine(base: string, mine: string, theirs: string): string {
   parts.reduce((offset, part) => { out.set(part, offset); return offset + part.length; }, 0);
   return new TextDecoder("utf-8", { ignoreBOM: true }).decode(out);
 }
+
+/**
+ * The note after "Keep mine": `mine` wins over `asked`, the version its banner
+ * showed, and what `latest` holds since then is merged in. Null when that
+ * touches the same words: nothing may go that the banner did not show, so it
+ * is asked again with `latest`.
+ */
+export async function keptMine(base: string, mine: string, asked: string, latest: string,
+  merge: ((base: string, ours: string, theirs: string) => Promise<{ clean: true; text: string } | { clean: false }>) | undefined): Promise<string | null> {
+  const kept = preferMine(base, mine, asked);
+  if (asked === latest) return kept;
+  const merged = await merge?.(asked, kept, latest);
+  return merged?.clean ? merged.text : null;
+}
