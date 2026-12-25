@@ -41,6 +41,11 @@ type Trouble = std::convert::Infallible;
 const PIECE: Duration = Duration::from_millis(50);
 /// A walk that takes longer than this is not made again for every key typed.
 const SLOW_WALK: Duration = Duration::from_millis(25);
+/// The same where there are too few files for that: the computer was busy for
+/// a moment, and an answer by the names of before would only be older. A
+/// folder on a network can be slower.
+const SLOW_WALK_OF_FEW: Duration = Duration::from_millis(250);
+const FEW: usize = 10_000;
 
 /// How far reading the vault is, in files or in notes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -424,9 +429,14 @@ impl State {
     /// Brings the names up to date and reads changed notes for up to `budget`.
     fn refresh(&mut self, vault: &Vault, budget: Duration) -> Result<(), VaultError> {
         let started = Instant::now();
+        let slow = if self.kept.files() < FEW {
+            SLOW_WALK_OF_FEW
+        } else {
+            SLOW_WALK
+        };
         if self
             .walked
-            .is_none_or(|(ended, took)| took < SLOW_WALK || ended.elapsed() > took * 4)
+            .is_none_or(|(ended, took)| took < slow || ended.elapsed() > took * 4)
         {
             self.walk(vault)?;
         }
@@ -1510,5 +1520,28 @@ mod tests {
         assert_eq!(read_from(now), Some(text));
         let before = pkm_core::Revision::of(b"[[Old]] \n").to_string();
         assert_eq!(read_from(before), None);
+    }
+}
+
+#[cfg(test)]
+mod walk_tests {
+    use super::*;
+
+    #[test]
+    fn a_small_vault_is_looked_at_again_although_the_computer_was_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let found = |query: &str| {
+            let request = FindRequest {
+                query: query.to_owned(),
+                ..FindRequest::default()
+            };
+            let found = vault.find_notes(&request, Duration::from_secs(30)).unwrap();
+            found.page.hits.len()
+        };
+        assert_eq!(found("seal"), 0);
+        vault.finder.lock().walked = Some((Instant::now(), Duration::from_millis(200)));
+        std::fs::write(dir.path().join("Pump.md"), "The seal leaks.\n").unwrap();
+        assert_eq!(found("seal"), 1);
     }
 }
