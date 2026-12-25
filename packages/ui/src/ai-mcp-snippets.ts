@@ -1,6 +1,6 @@
 // What the user gives their own AI client so that it opens this vault over
-// MCP: words an agent can carry out by itself, or the bare setup. Read-only
-// unless changes are allowed.
+// MCP: words an agent can carry out by itself, or the bare setup. It may
+// change notes unless the user wants it read-only.
 export type McpClient = "claude" | "codex" | "json";
 
 /** One shell word, whatever the folder is called. */
@@ -15,7 +15,7 @@ export type McpSetupOf = {
 
 /** The program and its arguments. pkm-mcp by itself needs a folder for the records behind Undo; the app has its own. */
 function start({ folder, write, app }: McpSetupOf) {
-  const args = [...app ? ["mcp"] : [], folder, ...write ? ["--allow-write"] : []];
+  const args = [...app ? ["mcp"] : [], folder, ...write ? [] : ["--read-only"]];
   return { command: app || "pkm-mcp", args, env: write && !app ? { PKM_BATCH_STATE: "/path/to/private/folder" } : undefined };
 }
 

@@ -49,7 +49,9 @@ write permission, its own sessions, and its own audit client id.
    - When `read_scope` or `write_scope` is omitted, the client inherits the
      command-line scopes. A client scope outside the command-line scope stops
      the server from starting.
-   - `allow_write` requires `--allow-write`. A read-only client has no
+   - `allow_write` requires `--allow-write`: a server others reach over the
+     network writes only when that is said. (One that an agent starts for
+     itself, without `--http`, writes unless it has `--read-only`.) A read-only client has no
      `edit_note` or `apply_batch`.
 
    For a single client, set `PKM_MCP_TOKEN_FILE` to a private file holding the

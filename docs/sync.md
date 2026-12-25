@@ -838,15 +838,14 @@ CA, such as Caddy's internal one); without it, the public web roots.
 add-device VAULT NAME --token-file FILE` writes the device token to a new
 private file instead of printing it.
 
-- `pkm-mcp VAULT --allow-write --sync FILE` (and `pkm-desktop` with the same
-  flags; since December 7 `--sync` requires `--allow-write`, because pulling
-  writes into the vault) makes the process the owner of the vault's
+- `pkm-mcp VAULT --sync FILE` (and `pkm-desktop VAULT --allow-write --sync
+  FILE`; not with `--read-only`, because pulling writes into the vault) makes the process the owner of the vault's
   replica. `FILE` (mode 0600) names the server URL, vault id, device name,
   token file, key file, and state directory. One owner per replica: the
   process takes an exclusive lock on the state directory, and a second
   process fails to start with sync (Hermes may start several stdio
   processes; the HTTP server is the natural owner).
-- Sync is independent of `--allow-write`, which governs only what agents
+- Sync is independent of the scopes and tools, which govern only what agents
   may do. A replica that pulled but never pushed would diverge as soon as
   the vault is edited outside the core, so the owner always pushes local
   changes. (Iris suggested pull-only without `--allow-write`. Decided on
