@@ -1676,8 +1676,19 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .panel-customise .panel-customise-down { transform: rotate(90deg); }
 
 /* AI chat: messages, activity, change cards, history list, Settings → AI. */
-.ai-messages { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) max(var(--space-4), calc((100% - 680px) / 2)); }
-.ai-messages.compact { padding: var(--space-2) var(--space-3); gap: var(--space-2); font-size: var(--type-meta); }
+.ai-messages { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable both-edges; padding: var(--space-4) 0; }
+.ai-messages-inner { width: min(100% - 32px, 680px); margin-inline: auto; display: flex; flex-direction: column; gap: var(--space-3); }
+/* Always one line high, so the messages do not move when it fills or empties. */
+.ai-doing { flex: none; display: flex; align-items: center; gap: var(--space-2); width: min(100% - 32px, 680px); height: 20px; margin: var(--space-2) auto 0; color: var(--color-text-secondary); font-size: var(--type-meta); line-height: 20px; }
+.ai-doing span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-doing i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent-ink); animation: ai-doing 1.4s ease-in-out infinite; }
+.ai-doing.asking { color: var(--color-text); font-weight: 600; }
+.ai-doing.asking i { background: var(--color-warning, #b7791f); animation: none; }
+@keyframes ai-doing { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .ai-doing i { animation: none; } }
+.ai-messages.compact { padding: var(--space-2) 0; font-size: var(--type-meta); }
+.ai-messages.compact > .ai-messages-inner { gap: var(--space-2); }
+.ai-messages.compact + .ai-doing { width: auto; margin: var(--space-1) var(--space-3) 0; }
 .ai-msg { max-width: 100%; overflow-wrap: anywhere; }
 .ai-msg p { margin: 0; line-height: 1.6; white-space: pre-wrap; }
 .ai-msg.user { align-self: flex-end; max-width: 85%; display: grid; gap: var(--space-1); justify-items: end; }
@@ -1685,9 +1696,6 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .ai-msg.assistant .canvas-md { font-size: var(--type-ui); line-height: 1.6; }
 .ai-msg.assistant .canvas-md > :first-child { margin-block-start: 0; }
 .ai-msg.assistant .canvas-md > :last-child { margin-block-end: 0; }
-.ai-streaming::after { content: "▍"; margin-inline-start: 1px; color: var(--color-text-muted); animation: ai-streaming 1s steps(2) infinite; }
-@keyframes ai-streaming { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .ai-streaming::after { animation: none; } }
 .ai-attached, .ai-attach-chip { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; padding: 0 var(--space-2); min-height: 24px; border-radius: var(--radius-pill); border: 1px solid var(--color-border); color: var(--color-text-secondary); font-size: var(--type-meta); background: var(--color-surface); }
 .ai-attach-chip .icobtn { width: 20px; height: 20px; min-height: 20px; padding: 0; }
 /* The icon sits beside its text, which wraps under itself; a link never drops to a line of its own. */

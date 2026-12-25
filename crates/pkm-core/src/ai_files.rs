@@ -1,9 +1,13 @@
 //! The AI workspace's files inside a vault: skills, agent conversations and
-//! the agents that answer them. They live in three folders under
+//! the agents that answer them. They live in five folders under
 //! `.frostflake/`, so they sync with the notes and stay out of the Explorer.
 //!
 //! - `.frostflake/skills/<name>.md`: one saved instruction.
-//! - `.frostflake/agents/<name>.json`: an agent's public card (its name,
+//! - `.frostflake/assistants/<id>.md`: an agent of the app's own chat: its
+//!   name and its instructions. Never an address, a model or a key: those stay
+//!   on the device, so a file that arrived by sync cannot send notes elsewhere.
+//! - `.frostflake/memory/<id>.md`: what that agent keeps between chats.
+//! - `.frostflake/agents/<name>.json`: an outside agent's public card (its name,
 //!   where it runs, when it was last seen). Never a program or a folder:
 //!   those stay on the computer that runs it.
 //! - `.frostflake/chats/<chat>/<event>.json`: one conversation with an agent,
@@ -17,6 +21,8 @@ use serde::{Deserialize, Serialize};
 pub const SKILLS_FOLDER: &str = ".frostflake/skills";
 pub const CHATS_FOLDER: &str = ".frostflake/chats";
 pub const AGENTS_FOLDER: &str = ".frostflake/agents";
+pub const ASSISTANTS_FOLDER: &str = ".frostflake/assistants";
+pub const MEMORY_FOLDER: &str = ".frostflake/memory";
 
 /// Longest text one event keeps (a reply or a message), in bytes.
 pub const MAX_EVENT_TEXT: usize = 256 * 1024;
@@ -30,14 +36,26 @@ pub fn is_ai_path(path: &str) -> bool {
     if let Some(name) = in_folder(path, AGENTS_FOLDER) {
         return name.strip_suffix(".json").is_some_and(is_agent_name);
     }
+    for folder in [ASSISTANTS_FOLDER, MEMORY_FOLDER] {
+        if let Some(id) = in_folder(path, folder) {
+            return id.strip_suffix(".md").is_some_and(is_agent_name);
+        }
+    }
     in_folder(path, CHATS_FOLDER)
         .and_then(|rest| rest.split_once('/'))
         .is_some_and(|(chat, event)| is_id(chat) && event.strip_suffix(".json").is_some_and(is_id))
 }
 
-/// Whether `folder` is one of the three AI folders.
+/// Whether `folder` is one of the AI folders.
 pub fn is_ai_folder(folder: &str) -> bool {
-    [SKILLS_FOLDER, CHATS_FOLDER, AGENTS_FOLDER].contains(&folder)
+    [
+        SKILLS_FOLDER,
+        CHATS_FOLDER,
+        AGENTS_FOLDER,
+        ASSISTANTS_FOLDER,
+        MEMORY_FOLDER,
+    ]
+    .contains(&folder)
 }
 
 fn in_folder<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
@@ -248,11 +266,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_three_folders_are_reachable() {
+    fn only_the_ai_folders_are_reachable() {
         for good in [
             ".frostflake/skills/Make it shorter.md",
             ".frostflake/skills/Zkrátit.md",
             ".frostflake/agents/claude.json",
+            ".frostflake/assistants/frosty.md",
+            ".frostflake/memory/frosty.md",
             ".frostflake/chats/abc-1/0001766400000-aa.json",
         ] {
             assert!(is_ai_path(good), "{good}");
@@ -270,6 +290,10 @@ mod tests {
             ".frostflake/skills/a .md",
             ".frostflake/agents/Claude.json",
             ".frostflake/agents/-x.json",
+            ".frostflake/assistants/Frosty.md",
+            ".frostflake/assistants/frosty.json",
+            ".frostflake/memory/a/b.md",
+            ".frostflake/memory/../sync.md",
             ".frostflake/chats/a.json",
             ".frostflake/chats/a/b/c.json",
             ".frostflake/chats/../agents/a.json",

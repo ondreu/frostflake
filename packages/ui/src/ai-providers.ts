@@ -2,7 +2,6 @@
 // `/chat/completions` (local servers, gateways) and the Anthropic Messages
 // API. Both turn into one event stream: text deltas, tool calls, the end.
 import type { AiConfig } from "./ai-config.ts";
-import { redactKey } from "./ai-config.ts";
 
 export type ToolCall = { id: string; name: string; args: Record<string, unknown> };
 
@@ -19,6 +18,10 @@ export type ToolSpec = { name: string; description: string; parameters: Record<s
 export type StreamEvent =
   | { type: "text"; delta: string }
   | { type: "tool"; call: ToolCall }
+  /** The model thinks; what it thinks is neither shown nor kept. */
+  | { type: "thinking" }
+  /** The model began to write a tool call, which can take a while before it is whole. */
+  | { type: "calling"; name: string }
   | { type: "done"; reason: string };
 
 export type ChatRequest = {
@@ -31,10 +34,11 @@ export type ChatRequest = {
   fetch?: typeof fetch;
 };
 
-/** A failure with a sentence for the user; the key never appears in it. */
+/** A failure with a sentence of the app's own for the user; nothing the provider wrote is in it. */
 export class ProviderError extends Error {
   readonly status?: number;
-  constructor(message: string, status?: number) { super(message); this.name = "ProviderError"; this.status = status; }
+  readonly kind?: ProblemKind;
+  constructor(message: string, status?: number, kind?: ProblemKind) { super(message); this.name = "ProviderError"; this.status = status; this.kind = kind; }
 }
 
 /** Splits a server-sent-events body into its `data:` payloads. */
@@ -75,22 +79,62 @@ function parseArgs(text: string): Record<string, unknown> {
   }
 }
 
-async function failure(response: Response, key: string): Promise<ProviderError> {
-  let detail = "";
-  try {
-    const text = await response.text();
-    try {
-      const body = JSON.parse(text);
-      detail = body?.error?.message ?? body?.message ?? (typeof body?.error === "string" ? body.error : "");
-    } catch { detail = text.slice(0, 200); }
-  } catch { /* no body */ }
-  const reason = response.status === 401 || response.status === 403
-    ? "The provider refused the key."
-    : response.status === 404 ? "The address or model was not found."
-    : response.status === 429 ? "The provider is rate limiting; try again shortly."
-    : `The provider answered ${response.status}.`;
-  return new ProviderError(redactKey(detail ? `${reason} ${detail}` : reason, key), response.status);
+/** What went wrong, as far as the app can tell. */
+export type ProblemKind = "key" | "allowed" | "missing" | "model" | "busy" | "credit" | "overloaded" | "long" | "images" | "request";
+
+const SAID: Record<ProblemKind, string> = {
+  key: "The provider refused the key.",
+  allowed: "The provider does not allow this with your key.",
+  missing: "The address or model was not found.",
+  model: "The provider does not have this model.",
+  busy: "The provider is rate limiting; try again shortly.",
+  credit: "The account at the provider has no credit left.",
+  overloaded: "The provider is overloaded; try again shortly.",
+  long: "The conversation is too long for this model. Start a new chat, or attach less.",
+  images: "The model does not take images.",
+  request: "The provider did not accept the request.",
+};
+/** The names providers give their errors. Anything else is not repeated. */
+const NAMED: Record<string, ProblemKind> = {
+  invalid_api_key: "key", authentication_error: "key", permission_error: "allowed", permission_denied: "allowed",
+  model_not_found: "model", not_found_error: "missing", rate_limit_error: "busy", rate_limit_exceeded: "busy",
+  insufficient_quota: "credit", billing_error: "credit", billing_hard_limit_reached: "credit",
+  overloaded_error: "overloaded", server_overloaded: "overloaded", context_length_exceeded: "long", request_too_large: "long",
+  exceed_context_size_error: "long", invalid_request_error: "request",
+};
+/** What a server without such names says, in a sentence and not a quoted request. Only which one matched is used, never the words. */
+const WORDED: [RegExp, ProblemKind][] = [
+  [/context (length|window|size)|maximum context|too many tokens|prompt is too long/i, "long"],
+  [/\b(images?|vision|multimodal|modalit\w*)\b/i, "images"],
+  [/\bmodel\b.{0,80}\b(not found|does not exist|not exist)\b/i, "model"],
+];
+const STATUS: Record<number, ProblemKind> = { 401: "key", 402: "credit", 403: "key", 404: "missing", 413: "long", 429: "busy", 503: "overloaded", 529: "overloaded" };
+
+/**
+ * A provider's failure in the app's own words, with the status. Some servers
+ * quote the request or the key in what they say, and an error is shown, kept
+ * with the chat and listed under Connections: so nothing they write is passed on.
+ */
+export function providerProblem(status: number | undefined, body: unknown, images = false): ProviderError {
+  const record = (value: unknown) => value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const whole = record(body), error = record(whole.error);
+  const named = [error.code, error.type, whole.code].flatMap((name) => typeof name === "string" && Object.hasOwn(NAMED, name) ? [NAMED[name]] : []);
+  const words = [error.message, whole.message, whole.error, body].find((text) => typeof text === "string") as string | undefined ?? "";
+  const worded = words.length > 400 ? undefined : WORDED.find(([pattern, kind]) => (kind !== "images" || images) && pattern.test(words))?.[1];
+  const byStatus = status === undefined ? undefined : STATUS[status];
+  const kind = named.find((name) => name !== "request" && name !== "missing") ?? (byStatus && byStatus !== "missing" ? byStatus : undefined) ?? worded ?? byStatus ?? named[0];
+  const answered = status === undefined ? "" : `The provider answered ${status}.`;
+  return new ProviderError(kind ? [SAID[kind], status === undefined ? "" : `(${status})`].filter(Boolean).join(" ") : answered || "The provider reported an error.", status, kind);
 }
+
+async function failure(response: Response, images = false): Promise<ProviderError> {
+  const text = await response.text().catch(() => "");
+  let body: unknown = text;
+  try { body = JSON.parse(text); } catch { /* not JSON: its words are only looked at */ }
+  return providerProblem(response.status, body, images);
+}
+
+const hasImages = (request: ChatRequest) => request.turns.some((turn) => turn.role === "user" && turn.images?.some((image) => image.data));
 
 async function send(request: ChatRequest, url: string, headers: Record<string, string>, body: unknown): Promise<Response> {
   const run = request.fetch ?? globalThis.fetch.bind(globalThis);
@@ -101,7 +145,7 @@ async function send(request: ChatRequest, url: string, headers: Record<string, s
     if ((error as Error)?.name === "AbortError") throw error;
     throw new ProviderError("Could not reach the provider. Check the address, that it is running, and that it allows requests from this app (CORS).");
   }
-  if (!response.ok) throw await failure(response, request.key);
+  if (!response.ok) throw await failure(response, hasImages(request));
   if (!response.body) throw new ProviderError("The provider sent no answer.");
   return response;
 }
@@ -127,6 +171,12 @@ function openaiMessages(system: string, turns: ChatTurn[]) {
   return out;
 }
 
+/** An error in the middle of an answer; some gateways put the status in its code. */
+function streamError(error: unknown, request: ChatRequest): ProviderError {
+  const code = (error as { code?: unknown } | null)?.code;
+  return providerProblem(typeof code === "number" && code >= 400 && code < 600 ? code : undefined, { error }, hasImages(request));
+}
+
 async function* openaiStream(request: ChatRequest): AsyncGenerator<StreamEvent> {
   const { config, key } = request;
   const response = await send(request, `${trimSlash(config.baseUrl)}/chat/completions`,
@@ -141,14 +191,17 @@ async function* openaiStream(request: ChatRequest): AsyncGenerator<StreamEvent> 
     if (data === "[DONE]") break;
     let chunk: any;
     try { chunk = JSON.parse(data); } catch { continue; }
-    if (chunk?.error) throw new ProviderError(redactKey(String(chunk.error.message ?? chunk.error), key));
+    if (chunk?.error) throw streamError(chunk.error, request);
     const choice = chunk?.choices?.[0];
     if (!choice) continue;
     const delta = choice.delta ?? {};
+    // Not part of the common format: DeepSeek, vLLM and llama.cpp use the first name, Ollama and OpenRouter the second.
+    if (delta.reasoning_content || delta.reasoning) yield { type: "thinking" };
     if (typeof delta.content === "string" && delta.content) yield { type: "text", delta: delta.content };
     for (const part of delta.tool_calls ?? []) {
       const index = typeof part.index === "number" ? part.index : calls.size;
       const call = calls.get(index) ?? { id: "", name: "", args: "" };
+      if (!call.name && part.function?.name) yield { type: "calling", name: part.function.name };
       if (part.id) call.id = part.id;
       if (part.function?.name) call.name += part.function.name;
       if (part.function?.arguments) call.args += part.function.arguments;
@@ -201,12 +254,16 @@ async function* anthropicStream(request: ChatRequest): AsyncGenerator<StreamEven
       case "content_block_start":
         if (event.content_block?.type === "tool_use") {
           blocks.set(event.index, { id: event.content_block.id, name: event.content_block.name, json: "" });
+          yield { type: "calling", name: event.content_block.name };
+        } else if (/thinking$/.test(event.content_block?.type ?? "")) {
+          yield { type: "thinking" };
         } else if (event.content_block?.type === "text" && event.content_block.text) {
           yield { type: "text", delta: event.content_block.text };
         }
         break;
       case "content_block_delta":
         if (event.delta?.type === "text_delta") yield { type: "text", delta: event.delta.text };
+        else if (event.delta?.type === "thinking_delta") yield { type: "thinking" };
         else if (event.delta?.type === "input_json_delta") {
           const block = blocks.get(event.index);
           if (block) block.json += event.delta.partial_json ?? "";
@@ -224,7 +281,7 @@ async function* anthropicStream(request: ChatRequest): AsyncGenerator<StreamEven
         if (event.delta?.stop_reason) reason = event.delta.stop_reason;
         break;
       case "error":
-        throw new ProviderError(redactKey(String(event.error?.message ?? "The provider reported an error."), key));
+        throw streamError(event.error, request);
     }
   }
   yield { type: "done", reason };
@@ -245,7 +302,7 @@ export async function listModels(config: AiConfig, key: string, run: typeof fetc
   try { response = await run(url, { headers }); } catch {
     throw new ProviderError("Could not reach the provider. Check the address, that it is running, and that it allows requests from this app (CORS).");
   }
-  if (!response.ok) throw await failure(response, key);
+  if (!response.ok) throw await failure(response);
   const body = await response.json().catch(() => null);
   const list: unknown[] = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
   return list.map((item: any) => String(item?.id ?? item?.name ?? "")).filter(Boolean).sort();

@@ -1,14 +1,15 @@
 // The conversation: messages, what the AI read, searched and drew, consent
 // questions and change cards; and the same for a conversation with an agent.
 import { FileIcon } from "./file-icon";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { decideChange, decideSearch, decideShare, undoChange, type Entry } from "./ai-chat-store";
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Phase } from "./ai-agent";
+import { decideChange, decideSearch, decideShare, shareAbout, undoChange, type Entry } from "./ai-chat-store";
 import { isLocalServer } from "./ai-config";
 import { stopAgent, type AgentChat } from "./ai-agents";
 import { isMessage } from "./ai-files";
 import { resolvePath } from "./ai-change";
 import type { CardTo } from "./ai-chart";
-import { useAiSetup } from "./ai-settings";
+import { doingText } from "./ai-doing";
 import { CardMarkdown } from "./canvas-card";
 import { isDrawingPath } from "./drawing-model";
 import type { NoteHost } from "./host";
@@ -77,7 +78,7 @@ const kilobytes = (bytes: number) => t("ai.share.kb", "{count} KB", { count: Mat
 
 /** Which vault content would leave the device, to which host, and how much; nothing goes until Send. Once decided, the card is gone. */
 function ShareCard({ entry, onOpen }: { entry: Extract<Entry, { kind: "share" }>; onOpen: (path: string) => void }) {
-  const { config } = useAiSetup();
+  const about = shareAbout(entry.id);
   const [always, setAlways] = useState(false);
   const total = entry.items.reduce((sum, item) => sum + item.size, 0);
   const images = entry.items.reduce((sum, item) => sum + (item.image ?? 0), 0);
@@ -93,13 +94,15 @@ function ShareCard({ entry, onOpen }: { entry: Extract<Entry, { kind: "share" }>
         {item.paths.slice(0, 6).map((path) => <button key={path} type="button" className="link" data-note-path={path} onClick={() => onOpen(path)}>{noteName(path)}</button>)}
         {item.paths.length > 6 && <small>+{item.paths.length - 6}</small>}
         <small className="ai-share-size">{item.image ? kilobytes(item.image) : characters(item.size)}</small>
+        {!!item.lines?.length && <div className="ai-share-lines"><span>{item.more ? t("ai.share.newLines", "New since your last yes:") : t("ai.share.lines", "This is what it says:")}</span>
+          <ul tabIndex={0} aria-label={item.label}>{item.lines.map((line, at) => <li key={at}>{line}</li>)}</ul></div>}
         {!!item.missing?.length && <details className="ai-share-missing"><summary>{item.missing.length === 1
           ? t("ai.share.missingOne", "1 note does not fit and is not sent") : t("ai.share.missing", "{count} notes do not fit and are not sent", { count: String(item.missing.length) })}</summary>
           <span>{item.missing.slice(0, 100).map(noteName).join(", ")}{item.missing.length > 100 ? "…" : ""}</span></details>}
       </li>)}</ul>
-      {config.shareMode === "chat" && !entry.previous && <p className="ai-share-note">{t("ai.share.onceOnly",
-        "After Send, this chat goes on without asking again.")}</p>}
-      {isLocalServer(config.baseUrl) && <label className="ai-check"><input type="checkbox" checked={always} onChange={(event) => setAlways(event.currentTarget.checked)} />
+      {about?.once && !entry.previous && <p className="ai-share-note">{t("ai.share.onceOnly",
+        "After Send, this chat asks again only when the agent’s memory has something new.")}</p>}
+      {isLocalServer(about?.address ?? "") && <label className="ai-check"><input type="checkbox" checked={always} onChange={(event) => setAlways(event.currentTarget.checked)} />
         <span>{t("ai.share.always", "Always send to this server. It runs on this device.")}</span></label>}
       <footer>
         <button type="button" className="primary" onClick={() => decideShare(entry.id, true, always)}>{t("ai.share.send", "Send")}</button>
@@ -147,7 +150,7 @@ function Message({ entry, ctx, to }: { entry: Entry; ctx: ReturnType<typeof useM
       </div>;
     case "assistant":
       return <div className="ai-msg assistant" aria-busy={entry.streaming || undefined}>
-        {entry.streaming ? <p className="ai-streaming">{entry.text}</p> : <CardMarkdown text={entry.text} ctx={ctx} />}
+        <CardMarkdown text={entry.text} ctx={ctx} writing={entry.streaming} />
       </div>;
     case "activity":
       return <div className="ai-activity"><Icon name={entry.links ? "globe" : "search"} /><span>{entry.label}</span>
@@ -170,20 +173,44 @@ function Message({ entry, ctx, to }: { entry: Entry; ctx: ReturnType<typeof useM
   }
 }
 
-/** Keeps the newest message in view, without pulling back someone who scrolled up to read. */
-function Log({ size, compact, children }: { size: string; compact: boolean; children: React.ReactNode }) {
+/**
+ * Keeps the newest message in view while it grows, whatever makes it grow: more
+ * text, a diagram that was drawn, a card. Someone who scrolled up to read is
+ * never pulled back, until they send a message themselves (`mine` changes).
+ */
+function Log({ mine, compact, children }: { mine: string; compact: boolean; children: React.ReactNode }) {
   const log = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
   const stay = useRef(true);
-  useEffect(() => { const box = log.current; if (box && stay.current) box.scrollTop = box.scrollHeight; }, [size]);
+  const top = useRef(0);
+  const follow = () => { const box = log.current; if (box && stay.current) { box.scrollTop = box.scrollHeight; top.current = box.scrollTop; } };
+  useLayoutEffect(() => { stay.current = true; follow(); }, [mine]);
+  useLayoutEffect(() => {
+    const watch = new ResizeObserver(follow);
+    watch.observe(log.current!);
+    watch.observe(inner.current!);
+    return () => watch.disconnect();
+  }, []);
   return <div ref={log} className={`ai-messages${compact ? " compact" : ""}`} role="log" aria-label={t("ai.messages", "Messages")} aria-live="polite"
-    onScroll={(event) => { const box = event.currentTarget; stay.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}>{children}</div>;
+    onScroll={(event) => {
+      const box = event.currentTarget;
+      // Growing alone also moves the end away: only going up means the reader left it.
+      if (box.scrollHeight - box.scrollTop - box.clientHeight < 40) stay.current = true;
+      else if (box.scrollTop < top.current - 1) stay.current = false;
+      top.current = box.scrollTop;
+    }}><div ref={inner} className="ai-messages-inner">{children}</div></div>;
 }
 
-export function Thread({ entries, compact = false, ...to }: Shared & { entries: Entry[]; compact?: boolean }) {
+/** What the reply is doing. Its line is always there, so nothing moves when it fills or empties. */
+export function Doing({ phase, name, provider }: { phase?: Phase; name: string; provider: string }) {
+  return <p className={`ai-doing${phase ? ` ${phase.at}` : ""}`} role="status">{phase && <><i aria-hidden="true" /><span>{doingText(phase, name, provider)}</span></>}</p>;
+}
+
+export function Thread({ entries, phase, name, provider, compact = false, ...to }: Shared & { entries: Entry[]; phase?: Phase; name: string; provider: string; compact?: boolean }) {
   const ctx = useMarkdown(to);
-  const last = entries[entries.length - 1];
-  const size = `${entries.length}:${last?.kind === "assistant" ? last.text.length : last && "status" in last ? last.status : ""}`;
-  return <Log size={size} compact={compact}>{entries.map((entry) => <Message key={entry.id} entry={entry} ctx={ctx} to={to} />)}</Log>;
+  const mine = entries.filter((entry) => entry.kind === "user").at(-1)?.id ?? "";
+  return <><Log mine={mine} compact={compact}>{entries.map((entry) => <Message key={entry.id} entry={entry} ctx={ctx} to={to} />)}</Log>
+    <Doing phase={phase} name={name} provider={provider} /></>;
 }
 
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -204,7 +231,7 @@ export function AgentThread({ chat, name, compact = false, ...to }: Shared & { c
       onClick={() => { setStopping(chat.message.id); void stopAgent(to.host, chat).catch(() => setStopping("")); }}>
       {stopping === chat.message.id ? t("agents.stopping", "Stopping…") : t("ai.stop", "Stop")}</button>}
   </p>;
-  return <Log size={`${rows.length}:${chat.state}`} compact={compact}>
+  return <Log mine={rows.filter((event) => event.from === "user").at(-1)?.id ?? ""} compact={compact}>
     {rows.map((event) => event.from === "user" ? <div key={event.id} className="ai-msg user">
       {event.note && <button type="button" className="ai-attached" onClick={() => to.onOpen(event.note!.path)}><FileIcon path={event.note.path} />{noteName(event.note.path)}</button>}
       <p>{event.text}</p>

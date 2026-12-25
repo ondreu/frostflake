@@ -14,9 +14,13 @@ function vault(files: Record<string, Uint8Array>, broken: string[] = []) {
       if (broken.includes(path)) throw new Error("NotReadableError");
       return stored.get(path) ?? null;
     },
+    renameIf: async (from: string, to: string, expected: string) => {
+      assert.equal(expected, `r${stored.get(from)!.length}`);
+      stored.set(to, stored.get(from)!); stored.delete(from); },
+    put: async (path: string, bytes: Uint8Array) => { stored.set(path, bytes); },
     writeIf: async (path: string, bytes: Uint8Array) => { stored.set(path, bytes); },
   } as unknown as NoteStore;
-  return { stored, files: aiFiles({ store, revision: (bytes) => `r${bytes.length}`, writable: () => true, onWrite: () => {} }) };
+  return { stored, files: aiFiles({ store, revision: (bytes) => { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return `r${bytes.length}`; }, hash: async (bytes) => `r${bytes.length}`, writable: () => true, onWrite: () => {} }) };
 }
 
 test("one broken or oversized file does not hide the others", async () => {
@@ -37,4 +41,18 @@ test("the web writes no larger AI file than the other apps read", async () => {
   assert.equal(stored.size, 0);
   await files.write(good, "ž".repeat(LIMIT / 2), null);
   assert.equal(stored.get(good)?.length, LIMIT);
+});
+
+test("a file nobody can read goes to the Trash whole; one that can be read needs its revision", async () => {
+  const path = ".frostflake/memory/frosty.md";
+  for (const bytes of [new Uint8Array([0xff, 0xfe]), new Uint8Array(LIMIT + 1).fill(32)]) {
+    const { files, stored } = vault({ [path]: bytes });
+    const target = await files.trash(path, null);
+    assert.equal(stored.has(path), false);
+    assert.equal(stored.get(target), bytes);
+  }
+  const { files, stored } = vault({ [path]: new TextEncoder().encode("- Readable") });
+  await assert.rejects(files.trash(path, null), { kind: "conflict" });
+  assert.ok(stored.has(path));
+  await assert.rejects(files.trash(".frostflake/memory/gone.md", null), { kind: "conflict" });
 });

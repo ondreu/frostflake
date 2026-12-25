@@ -944,12 +944,12 @@ export type FolderReceipt = { id: string; from: string; to: string };
 export type AiFiles = {
   /** Paths in one of the folders, sorted; an absent folder is empty. */
   list(folder: string): Promise<string[]>;
-  /** Several files at once; null for one that is gone. */
+  /** Several files at once; null for one that is gone, too large or not text: `list` still names the last two. */
   read(paths: string[]): Promise<({ text: string; revision: string } | null)[]>;
   /** Creates (`expected` null) or replaces one file and returns its revision. */
   write(path: string, text: string, expected: string | null): Promise<string>;
-  /** Moves one file to the vault's trash and returns where it went. */
-  trash(path: string, expected: string): Promise<string>;
+  /** Moves one file to the vault's trash and returns where it went. `expected` null: one that `read` cannot read; any other is a conflict. */
+  trash(path: string, expected: string | null): Promise<string>;
 };
 
 /** A program this computer starts when a message comes for the agent's name. Kept on this computer only. */

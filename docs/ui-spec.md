@@ -320,8 +320,13 @@ after text, written only when the user presses **Apply**. Before the open note o
 anything the AI read goes to the provider, a consent card names the host, the
 notes and the size in characters, and nothing is sent until **Send**. Both are
 the default; Settings → AI lets the user choose Ask once or Don't ask. The
-workspace also has Skills, Connections and Agent work, and an agent such as
-Claude Code can be the one who answers. Nothing of AI shows in the app until a
+workspace also has Agents, Skills and Connections. An agent of the app has its
+own name, instructions, model and memory; "Frosty" is always there. An outside
+agent such as Claude Code can be the one who answers. A line over the message
+box says what is happening (waiting, thinking, a tool, writing); it keeps its
+height, and the thread stays where the reader left it. A job that needs the
+user is on top of the list under "Needs you" and counted on the AI buttons. An
+artifact's or chart's actions are one menu in its corner. Nothing of AI shows in the app until a
 model or an agent is set up, except in Settings and the command switcher.
 Chats are kept per vault; older ones wait under "Older chats" until moved. The
 small chat shows the whole conversation, with the list and New chat in its bar.

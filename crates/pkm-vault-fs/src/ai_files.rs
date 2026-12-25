@@ -1,7 +1,7 @@
-//! The AI workspace's files: skills, agent conversations and agent cards,
+//! The AI workspace's files: skills, agents, their memory, conversations and cards,
 //! each in its own folder under `.frostflake/` (`pkm_core::ai_files`).
 //!
-//! These operations reach those three folders and nothing else. Writes are
+//! These operations reach those folders and nothing else. Writes are
 //! the vault's ordinary staged, revision-checked config writes; removing a
 //! file moves it to the vault's trash, where it can be restored.
 
@@ -19,7 +19,7 @@ use crate::{Vault, VaultError, audit::PlannedWrite, durable};
 const MAX_BYTES: u64 = pkm_sync::excludes::MAX_SETTINGS_BYTES;
 
 impl Vault {
-    /// Every AI file in `folder` (one of the three), sorted. Links and names
+    /// Every AI file in `folder` (one of the AI folders), sorted. Links and names
     /// this app would not write are left out.
     pub fn list_ai_files(&self, folder: &str) -> Result<Vec<String>, VaultError> {
         if !is_ai_folder(folder) {
@@ -127,17 +127,34 @@ impl Vault {
     }
 
     /// Moves an AI file to the vault's trash and returns where it went.
-    pub fn trash_ai_file(&self, path: &str, expected: Revision) -> Result<String, VaultError> {
+    /// `expected: None` is for a file nobody could read (too large or not
+    /// text), so nobody knows its revision; one that can be read is refused
+    /// with `conflict`, because its text has to be seen first.
+    pub fn trash_ai_file(
+        &self,
+        path: &str,
+        expected: Option<Revision>,
+    ) -> Result<String, VaultError> {
         if !is_ai_path(path) {
             return Err(VaultError::InvalidConfigPath);
         }
         let _guard = crate::SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
-        let current = self
-            .config_revision(path)?
+        let limit = if expected.is_some() {
+            MAX_BYTES
+        } else {
+            u64::MAX
+        };
+        let bytes = self
+            .read_vault_file(path, limit)?
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-        if current != expected {
+        let current = Revision::of(&bytes);
+        let agreed = match expected {
+            Some(expected) => current == expected,
+            None => bytes.len() as u64 > MAX_BYTES || std::str::from_utf8(&bytes).is_err(),
+        };
+        if !agreed {
             return Err(pkm_core::EditError::StaleRevision { actual: current }.into());
         }
         let trash_path = self.free_trash_path(path, &[]);
@@ -160,8 +177,8 @@ impl Vault {
                 batch: None,
                 path,
                 new_path: Some(&trash_path),
-                base: Some(expected),
-                planned: expected,
+                base: Some(current),
+                planned: current,
                 start: 0,
                 end: 0,
                 inserted: 0,
