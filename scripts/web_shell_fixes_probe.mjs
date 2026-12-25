@@ -314,10 +314,25 @@ try {
             const objects = page.getByRole("navigation", { name: "Objects", exact: true });
 
             await objects.locator('[data-object-row="views"]').click();
+            // The rows come late: a name typed before them must not be lost.
+            await page.evaluate(() => {
+              const { host } = window.pkmSpike;
+              const query = host.queryBase;
+              window.rowsLater = new Promise((show) => {
+                host.queryBase = async (...asked) => {
+                  await new Promise((done) => setTimeout(done, 1200));
+                  host.queryBase = query;
+                  setTimeout(show, 300);
+                  return query.apply(host, asked);
+                };
+              });
+            });
             await inList(page).click();
-            await page.locator(".base-title [data-document-title]").click();
+            await page.locator(".base-view-loading [data-document-title]").click();
             const baseTitle = page.getByRole("textbox", { name: "Title", exact: true });
             await baseTitle.fill("Moved base");
+            await page.evaluate(() => window.rowsLater);
+            await page.locator(".base-view .bv-total").waitFor();
             await baseTitle.press("Enter");
             await page.locator(".base-title").getByText("Moved base", { exact: true }).waitFor();
           }

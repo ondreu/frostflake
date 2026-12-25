@@ -28,7 +28,9 @@ const BAD_ARGUMENTS: &str = "failed to deserialize parameters";
 /// The sentence for a code the tool gave without one.
 pub(crate) fn sentence(code: &str) -> Option<&'static str> {
     Some(match code {
-        "read_only" => "This server is read-only; start it with --allow-write to write.",
+        "read_only" => {
+            "This server is read-only. The user can start it without --read-only (over HTTP: with --allow-write)."
+        }
         "no_sync" => "This vault is not synced to other devices.",
         "conflict" => {
             "The file changed since the revision you gave, so nothing was written; read it again \

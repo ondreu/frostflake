@@ -69,8 +69,7 @@ class Client:
 async def connect(command, root, *, writable=False, search=None, extra=(), extra_env=None,
                   stderr=None, capabilities=None):
     args = [argument.replace("{vault}", str(root)) for argument in command]
-    if writable:
-        args.append("--allow-write")
+    args.append("--allow-write" if writable else "--read-only")
     args.extend(extra)
     env = dict(os.environ)
     env.update(extra_env or {})
@@ -331,7 +330,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert block_note.read_bytes() == block_source.encode(), "dry run wrote the note"
         block_note.unlink()
         # Nested tags: the tree counts inline and frontmatter tags; a rename dry run
-        # lists its updates and writes nothing; a write without --allow-write is refused.
+        # lists its updates and writes nothing; a write on a read-only server is refused.
         tags_note = root / "Tags.md"
         tags_source = "---\ntags: [area/home]\n---\n#project/alpha and #project\n"
         tags_note.write_bytes(tags_source.encode())
@@ -363,7 +362,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             assert refused["structuredContent"]["error"] == "read_only", refused
             assert tags_note.read_bytes() == tags_source.encode()
             # delete_note: a dry run lists the broken link without writing,
-            # and a write without --allow-write is refused.
+            # and a write on a read-only server is refused.
             target_note = root / "Delete target.md"
             linking_note = root / "Delete linking.md"
             target_note.write_text("# Delete target\n")
@@ -412,7 +411,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         )
         assert refused.get("isError"), refused
         # Pinned notes: a missing pin file lists none read-only; the write
-        # tools are not offered without --allow-write and nothing is written.
+        # tools are not offered on a read-only server and nothing is written.
         pinned = (await client.tool("list_pinned", {}))["structuredContent"]
         assert pinned["pinned"] == [], pinned
         offered = {tool["name"] for tool in (await client.result("tools/list", {}))["tools"]}

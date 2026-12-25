@@ -312,3 +312,93 @@ test("what a refused question answers stays word for word, because cards in vaul
   const result = await bridge.dispatch({ type: "query", name: "tasks", args: { query: "not done" } }, { trustedGesture: false });
   assert.match(JSON.stringify(result), /"error":"Permission denied\."/);
 });
+
+/** A vault of texts, and a card that is allowed only what the user said yes to. */
+function noteVault(texts: Record<string, string>, answer = true, write = true) {
+  const allowed = new Set<string>(), asked: string[] = [];
+  const undo: (() => Promise<unknown>)[] = [];
+  const snapshot = (path: string) => ({ path, source: texts[path], revision: `r:${texts[path]}` });
+  const host: Partial<NoteHost> = {
+    queryTasks: async () => ({ tasks: [task] }),
+    capabilities: async () => ({ write, batch: true, recover: true, search: true }),
+    listPaths: async () => Object.keys(texts),
+    readNote: async (path) => snapshot(path),
+    planArtifactDailyAppend: async (source, line) => ({ startByte: source.length, endByte: source.length, replacement: `${line}\n` }),
+    editNote: async ({ path, revision, patches: [patch] }) => {
+      if (revision !== snapshot(path).revision) throw new Error("revision_conflict");
+      texts[path] = texts[path].slice(0, patch.startByte) + patch.replacement + texts[path].slice(patch.endByte);
+      return snapshot(path);
+    },
+  };
+  const bridge = createArtifactBridge(options(host, {
+    hasPermission: (capability: ArtifactCapability) => allowed.has(capability),
+    approveAction: async (capability: ArtifactCapability, summary: string) => { asked.push(summary); if (answer) allowed.add(capability); return answer; },
+    onUndoAvailable: (run: () => Promise<unknown>) => undo.push(run),
+  }));
+  const add = async (args: Record<string, unknown>, trustedGesture = true) => {
+    const reply = await bridge.dispatch({ type: "action", name: "append-note", args }, { trustedGesture });
+    return reply.ok ? "ok" : reply.error;
+  };
+  return { bridge, texts, allowed, asked, undo, add };
+}
+
+test("a card adds a line to a note it names, and the user is asked once for each note", async () => {
+  const it = noteVault({ "Garden/Plan.md": "- [ ] Dig\n", "Trips.md": "Rome\n" });
+  assert.match(await it.add({ note: "Garden/Plan", line: "- [ ] Water" }, false), /needs the user's click/);
+  assert.equal(await it.add({ note: "garden/plan.md", line: "- [ ] Water" }), "ok");
+  assert.equal(await it.add({ note: "Plan", line: "- [ ] Weed" }), "ok");
+  assert.equal(it.texts["Garden/Plan.md"], "- [ ] Dig\n- [ ] Water\n- [ ] Weed\n");
+  assert.equal(it.asked.length, 1);
+  assert.match(it.asked[0], /“Garden\/Plan”.*the task “Water”/);
+  assert.equal(await it.add({ note: "Trips", line: "Oslo" }), "ok");
+  assert.equal(it.asked.length, 2, "a yes for one note is none for another");
+  await it.undo[2]();
+  assert.equal(it.texts["Trips.md"], "Rome\n");
+});
+
+test("a line goes to no note the user refused, nor to one that is unclear, hidden or a drawing", async () => {
+  const no = noteVault({ "Plan.md": "x\n" }, false);
+  assert.equal(await no.add({ note: "Plan", line: "a" }), "Permission denied.");
+  assert.equal(no.texts["Plan.md"], "x\n");
+  const drawing = "---\nexcalidraw-plugin: parsed\n---\n";
+  const texts = { "A/Plan.md": "", "B/Plan.md": "", ".obsidian/Secret.md": "", "Sketch.excalidraw.md": drawing, "Old sketch.md": drawing };
+  const it = noteVault({ ...texts });
+  assert.match(await it.add({ note: "Plan", line: "a" }), /More than one note/);
+  assert.match(await it.add({ note: ".obsidian/Secret", line: "a" }), /There is no note/);
+  assert.match(await it.add({ note: "Missing", line: "a" }), /There is no note/);
+  assert.match(await it.add({ note: "Sketch.excalidraw", line: "a" }), /drawing/);
+  assert.match(await it.add({ note: "Old sketch", line: "a" }), /drawing/);
+  assert.match(await it.add({ note: "A/Plan", line: "a\nb" }), /single line/);
+  assert.match(await it.add({ token: "made up", line: "a" }), /token/);
+  assert.match(await it.add({ note: "A/Plan", line: "a\u202Eb" }), /single line/);
+  assert.match(await it.add({ note: "A/Plan", line: "a\u2028b" }), /single line/);
+  assert.equal(it.asked.length, 0, "nothing is asked that cannot be done");
+  assert.deepEqual(it.texts, texts);
+});
+
+test("a query's token names a note only as long as the query is allowed", async () => {
+  const it = noteVault({ "Notes/Plan.md": "x\n" });
+  it.allowed.add("vault:query:tasks");
+  const reply = await it.bridge.dispatch({ type: "query", name: "tasks", args: { query: "tasks" } }, { trustedGesture: false });
+  if (!reply.ok) throw new Error(reply.error);
+  const { token } = (reply.data as { note: { token: string } }[])[0].note;
+  assert.equal(await it.add({ token, line: "a" }), "ok");
+  assert.match(it.asked[0], /“Notes\/Plan”/);
+  assert.match(await it.add({ token, note: "Other", line: "a" }), /token/);
+  it.allowed.delete("vault:query:tasks");
+  assert.match(await it.add({ token, line: "a" }), /token/);
+  assert.equal(it.texts["Notes/Plan.md"], "x\na\n");
+});
+
+test("Undo of a card's line never takes what was written after it, and a read-only vault asks nothing", async () => {
+  const it = noteVault({ "Plan.md": "x\n" });
+  assert.equal(await it.add({ note: "Plan", line: "b".repeat(300) }), "ok");
+  assert.match(it.asked[0], /b…”/, "a long line is shown as cut");
+  it.texts["Plan.md"] += "typed since\n";
+  const now = it.texts["Plan.md"];
+  await assert.rejects(it.undo[0](), /revision_conflict/);
+  assert.equal(it.texts["Plan.md"], now);
+  const fixed = noteVault({ "Plan.md": "x\n" }, true, false);
+  assert.match(await fixed.add({ note: "Plan", line: "a" }), /read-only/);
+  assert.equal(fixed.asked.length, 0);
+});

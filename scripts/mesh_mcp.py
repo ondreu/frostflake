@@ -5,7 +5,7 @@ on synthetic vaults over loopback.
 Example: python3 scripts/mesh_mcp.py target/debug
 
 Needs `pkm-mcp` and `pkm-mesh` in the given directory. It checks: --mesh
-needs --allow-write and refuses --sync; a second owner of the device fails
+needs a server that may write and refuses --sync; a second owner of the device fails
 to start; pairing brings the laptop in; the laptop's notes arrive, scopes
 or not; `sync_status` reports the mesh with names, short fingerprints, and
 transport, and no full key, address, or state path; an MCP edit reaches the
@@ -122,8 +122,8 @@ async def main(directory):
         audit = root / "audit.jsonl"
         stderr_file = root / "mcp.stderr"
 
-        # --mesh needs --allow-write and is one of two ways to sync.
-        for flags, message in (([], "pass --allow-write"),
+        # --mesh needs a server that may write and is one of two ways to sync.
+        for flags, message in ((["--read-only"], "no --read-only"),
                                (["--allow-write", "--sync", str(settings)], "choose one")):
             refused = subprocess.run([str(directory / "pkm-mcp"), str(nas), "--mesh",
                                       str(settings), *flags], stdin=subprocess.DEVNULL,

@@ -286,3 +286,7 @@ The user approved the notebook choice from screenshots, with the choice that is 
 ## Phone menus and tasks widget (December 25, 2026)
 
 `node scripts/web_phone_touch.mjs --shots DIR` (`--dark`) scrolls Turn into, the slash menu and All blocks with a finger at 412×915 and measures the slash menu against the toolbar and two keyboard heights. Looked at, in both themes: [slash menu](../testing/android-phone-2026-12-25/slash-menu-light.png), [All blocks](../testing/android-phone-2026-12-25/all-blocks-dark.png), the wider margin in notes, lists and Daily, and [the window a tap on the widget opens](../testing/android-phone-2026-12-25/widget-task-light.png). The native widget and the microphone button use the Glacier colors as Android resources and have not been seen on a screen.
+
+## Search index in Settings (December 24, 2026)
+
+`node scripts/web_search_index_probe.mjs --shots DIR` draws Settings → Search with a made-up host at 1160×900 and 390×844, light and dark: the size, Rebuild, reading with a bar, a rebuild that fails, and no card where nothing is kept. It checks that nothing scrolls sideways, that Rebuild cannot be pressed twice, and its 44 px on the phone. Looked at in both themes. `desktop_welcome.mjs` opens the same card in the native Linux window, rebuilds the index and removes the vault.

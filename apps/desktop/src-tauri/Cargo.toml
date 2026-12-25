@@ -26,7 +26,7 @@ pkm-inbox = { path = "../../../crates/pkm-inbox" }
 pkm-rules = { path = "../../../crates/pkm-rules" }
 pkm-image = { path = "../../../crates/pkm-image" }
 pkm-syntax = { path = "../../../crates/pkm-syntax" }
-pkm-vault-fs = { path = "../../../crates/pkm-vault-fs" }
+pkm-vault-fs = { path = "../../../crates/pkm-vault-fs", features = ["disk-index"] }
 pkm-profile = { path = "../../../crates/pkm-profile" }
 pkm-embed = { path = "../../../crates/pkm-embed" }
 pkm-excalidraw = { path = "../../../crates/pkm-excalidraw" }

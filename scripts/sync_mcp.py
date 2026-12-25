@@ -6,7 +6,7 @@ Example: python3 scripts/sync_mcp.py target/debug
 
 Needs `pkm-mcp`, `pkm-sync-server` and `pkm-sync-client` in the given
 directory, and openssl. On synthetic vaults it checks: add-device writes
-the token to a private file without printing it; --sync needs --allow-write;
+the token to a private file without printing it; --sync needs a server that may write;
 a client without the CA
 refuses the server; a second owner of the replica
 fails to start; the first round pulls the other device's notes in the
@@ -224,11 +224,11 @@ async def main(directory):
                     return result
 
                 # 1. A second owner of the replica fails to start.
-                # Sync writes into the vault, so it needs --allow-write.
-                refused = subprocess.run([str(directory / "pkm-mcp"), str(nas), "--sync",
+                # Sync writes into the vault, so a read-only server refuses it.
+                refused = subprocess.run([str(directory / "pkm-mcp"), str(nas), "--read-only", "--sync",
                                           str(settings)], stdin=subprocess.DEVNULL,
                                          capture_output=True, text=True, timeout=20)
-                assert refused.returncode != 0 and "pass --allow-write" in refused.stderr, refused
+                assert refused.returncode != 0 and "no --read-only" in refused.stderr, refused
                 second = subprocess.run([str(directory / "pkm-mcp"), str(nas), "--allow-write", "--sync",
                                          str(settings)], stdin=subprocess.DEVNULL,
                                         capture_output=True, text=True, timeout=20)
