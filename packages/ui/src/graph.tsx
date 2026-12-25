@@ -113,7 +113,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
   /** The note the last tap showed. */
   const tappedRef = useRef<number | null>(null);
   /** Where the last press on the empty stage began, to tell a tap from a pan. */
-  const pannedRef = useRef<Point | null>(null);
+  const pannedRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const pointersRef = useRef(new Map<number, Point>());
   const pinchRef = useRef<{ distance: number; at: Point; camera: Camera } | null>(null);
   const centre = scope === "local" ? current : null;
@@ -531,7 +531,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             if (event.target instanceof Element && event.target.closest(".graph-node, .graph-legend")) return;
-            pannedRef.current = { x: event.clientX, y: event.clientY };
+            pannedRef.current = { x: event.clientX, y: event.clientY, moved: false };
             // A press stops the picture where it is.
             if (goalRef.current) moveCamera(cameraRef.current);
             panRef.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, camera: cameraRef.current,
@@ -575,6 +575,8 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
           onPointerUp={(event) => {
             pointersRef.current.delete(event.pointerId);
             const pan = panRef.current;
+            const pressed = pannedRef.current;
+            if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) >= 4) pressed.moved = true;
             // Let go while moving, the picture runs out softly.
             if (pan?.pointer === event.pointerId && !pinchRef.current && !stillness() && event.timeStamp - pan.last.at < 60 && Math.hypot(pan.speed.x, pan.speed.y) > 0.1) {
               const unit = cameraRef.current.size / Math.min(event.currentTarget.clientWidth, event.currentTarget.clientHeight);
@@ -589,8 +591,9 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
             // In a large graph a note may have no element of its own to press.
             if (event.target !== svgRef.current && event.target !== event.currentTarget) return;
             const pan = pannedRef.current;
-            if (pan && Math.hypot(event.clientX - pan.x, event.clientY - pan.y) >= 4) return;
-            const index = noteUnder(event);
+            if (pan?.moved) return;
+            // The browser moves the click of a finger to something near it, so where the finger was counts.
+            const index = noteUnder(pan ? { clientX: pan.x, clientY: pan.y } : event);
             if (index !== null) press(index);
             else { tappedRef.current = null; setHover(null); }
           }}>
