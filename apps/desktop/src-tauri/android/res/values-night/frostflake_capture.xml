@@ -8,6 +8,7 @@
     <color name="frostflake_border">#354B5C</color>
     <color name="frostflake_accent_ink">#89DCEB</color>
     <color name="frostflake_on_accent">#101820</color>
+    <color name="frostflake_danger">#F0A5AE</color>
 
     <style name="Theme.Frostflake.Capture" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>

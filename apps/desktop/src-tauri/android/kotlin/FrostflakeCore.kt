@@ -4,7 +4,13 @@ import android.content.Context
 import android.util.Log
 import org.json.JSONObject
 
-/** The app's Rust core, for screens that run without the app's own page (captures.rs). */
+/** The tasks widget's list (task_widget.rs). [problem] is a code. */
+class TaskList(val today: String, val rows: List<Row>, val total: Int, val problem: String?) {
+    /** [id] names the task for a tick; [due] is a day as YYYY-MM-DD. */
+    class Row(val id: Long, val title: String, val due: String, val done: Boolean)
+}
+
+/** The app's Rust core, for screens that run without the app's own page (captures.rs, task_widget.rs). */
 object FrostflakeCore {
     private val ready: Boolean by lazy {
         try {
@@ -21,6 +27,10 @@ object FrostflakeCore {
     @JvmStatic private external fun claim(dataDir: String, id: String): Boolean
     @JvmStatic private external fun retry(dataDir: String, id: String, file: String): String?
     @JvmStatic private external fun drop(dataDir: String, id: String, file: String): Boolean
+    @JvmStatic private external fun tasksShown(dataDir: String): String?
+    @JvmStatic private external fun tasksRefresh(dataDir: String, today: String): String?
+    @JvmStatic private external fun taskTick(dataDir: String, today: String, id: Long, done: Boolean): String?
+    @JvmStatic private external fun taskAsk(dataDir: String, kind: String, id: Long)
 
     /** A file the notebook did not take; the note of its capture is saved without it. */
     class Refused(val id: String, val file: String, val name: String, val problem: String)
@@ -58,6 +68,33 @@ object FrostflakeCore {
             if (result.isNull("problem")) null else result.getString("problem"),
             (0 until refused.length()).map { refused.getJSONObject(it) }
                 .map { Refused(it.getString("id"), it.getString("file"), it.getString("name"), it.getString("problem")) },
+        )
+    }
+
+    /** The tasks widget's list as it was last made. */
+    fun shownTasks(context: Context): TaskList? = if (ready) tasks(tasksShown(context.dataDir.path)) else null
+
+    /** Reads the notebook and makes the list for [today]. */
+    fun refreshTasks(context: Context, today: String): TaskList? = if (ready) tasks(tasksRefresh(context.dataDir.path, today)) else null
+
+    /** Ticks the task of a row or takes the tick back, through the app's own safe write; the list as it is then. */
+    fun tickTask(context: Context, today: String, id: Long, done: Boolean): TaskList? =
+        if (ready) tasks(taskTick(context.dataDir.path, today, id, done)) else null
+
+    /** Remembers what the page is to open: `task`, `add` or `list`. */
+    fun askForTask(context: Context, kind: String, id: Long) {
+        if (ready) taskAsk(context.dataDir.path, kind, id)
+    }
+
+    private fun tasks(json: String?): TaskList? {
+        val list = JSONObject(json ?: return null)
+        val rows = list.getJSONArray("rows")
+        return TaskList(
+            list.getString("today"),
+            (0 until rows.length()).map { rows.getJSONObject(it) }
+                .map { TaskList.Row(it.getLong("id"), it.getString("title"), it.getString("due"), it.getBoolean("done")) },
+            list.getInt("total"),
+            if (list.isNull("problem")) null else list.getString("problem"),
         )
     }
 

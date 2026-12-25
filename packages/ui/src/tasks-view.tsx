@@ -8,7 +8,7 @@ import { Icon } from "./icons";
 import type { Box } from "./menu-anchor";
 import { useIsMobile } from "./mobile";
 import { PopMenu, pointBox } from "./pop-menu";
-import { Row as SettingRow, SetCard, Toggle, useSettings } from "./settings";
+import { Row as SettingRow, SetCard, Toggle, WidgetRow, useSettings } from "./settings";
 import { SCOPE } from "./settings-catalog";
 import { TaskActions, addedTo, hostWriter, messageOf, taskNotice, type TaskChange } from "./task-actions";
 import { openTaskDialog, TASKS_CHANGED_EVENT } from "./task-dialog.tsx";
@@ -164,6 +164,7 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
           {[0, 1, 2, 3, 7, 14, 30].map((days) => <option key={days} value={days}>{days}</option>)}
         </select>
       </SettingRow>
+      <WidgetRow kind="tasks" />
     </SetCard>
   </>;
 }

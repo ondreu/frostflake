@@ -29,6 +29,32 @@
     <string name="frostflake_capture_camera_locked">Allow the camera for Frostflake in the system settings to take photos.</string>
     <string name="frostflake_capture_photo_failed">The camera did not hand over a photo.</string>
     <string name="frostflake_capture_widget_hint">Write or photograph something straight into your Inbox.</string>
+    <string name="frostflake_dictate">Dictate</string>
+    <string name="frostflake_dictate_stop">Stop dictating</string>
+    <string name="frostflake_dictate_here">Listening. Your speech stays on this phone.</string>
+    <string name="frostflake_dictate_away">Listening. Your speech may leave this phone.</string>
+    <string name="frostflake_dictate_leaves_title">Your speech may leave this phone</string>
+    <string name="frostflake_dictate_leaves">This phone cannot turn your speech into text by itself. Its speech service can, but it may send what you say over the internet to the company that makes it. Frostflake keeps the words, not a recording.</string>
+    <string name="frostflake_dictate_none">This phone has no speech recognition. The keyboard may have its own microphone key.</string>
+    <string name="frostflake_dictate_language">This phone has no speech recognition for its language.</string>
+    <string name="frostflake_dictate_locked">Allow the microphone for Frostflake and for the phone’s speech service in the system settings to dictate.</string>
+    <string name="frostflake_dictate_silence">Nothing was heard.</string>
+    <string name="frostflake_dictate_offline">The speech service could not be reached. What was heard is kept.</string>
+    <string name="frostflake_dictate_failed">Dictation stopped. What was heard is kept.</string>
+
+    <string name="frostflake_tasks_name">Tasks</string>
+    <string name="frostflake_tasks_hint">What is due today and overdue. Tick it off here.</string>
+    <string name="frostflake_tasks_title">Today &amp; overdue</string>
+    <string name="frostflake_tasks_add">New task</string>
+    <string name="frostflake_tasks_tick">Tick off: %1$s</string>
+    <string name="frostflake_tasks_untick">Take the tick back: %1$s</string>
+    <string name="frostflake_tasks_yesterday">Yesterday</string>
+    <string name="frostflake_tasks_more">%1$d more</string>
+    <string name="frostflake_tasks_none">Nothing due today.</string>
+    <string name="frostflake_tasks_no_notebook">Open a notebook in Frostflake to see its tasks here.</string>
+    <string name="frostflake_tasks_not_read">The tasks could not be read just now. Tap to open Frostflake.</string>
+    <string name="frostflake_tasks_changed">That task had changed, so it was not ticked. This is the list now.</string>
+    <string name="frostflake_tasks_not_ticked">Not ticked: the notebook could not be written. Tap to open Frostflake.</string>
 
     <!-- Glacier Light (packages/ui/src/themes/glacier-light.css) -->
     <color name="frostflake_surface">#F7FBFD</color>
@@ -38,6 +64,7 @@
     <color name="frostflake_border">#CCDDE6</color>
     <color name="frostflake_accent_ink">#2B6276</color>
     <color name="frostflake_on_accent">#FFFFFF</color>
+    <color name="frostflake_danger">#993D4D</color>
 
     <style name="Theme.Frostflake.Capture" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>

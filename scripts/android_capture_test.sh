@@ -40,7 +40,7 @@ manifest, code, res = map(Path, sys.argv[1:])
 android = "{http://schemas.android.com/apk/res/android}"
 app = ET.parse(manifest).getroot().find("application")
 names = [part.get(android + "name") for part in app]
-for name in (".CaptureActivity", ".PhotoActivity", ".CaptureWidget", ".CaptureJob", ".CaptureFiles", ".FrostflakeOpenProvider"):
+for name in (".CaptureActivity", ".PhotoActivity", ".CaptureWidget", ".CaptureJob", ".CaptureFiles", ".TaskWidget", ".TaskOpenActivity", ".TaskWidgetJob", ".FrostflakeOpenProvider"):
     assert names.count(name) == 1, (name, names)
 sources = "\n".join(path.read_text() for path in code.glob("*.kt"))
 for name in names:
@@ -53,9 +53,12 @@ assert exported == {".MainActivity", ".CaptureActivity"}, exported
 # Joining a device scans its code and reaches it on the local network. With the
 # camera declared, Android asks before the camera app may take a photo, too.
 wanted = [part.get(android + "name").rpartition(".")[2] for part in ET.parse(manifest).getroot().iter("uses-permission")]
-assert wanted == ["CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE"], wanted
+assert wanted == ["CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO"], wanted
 features = [(part.get(android + "name"), part.get(android + "required")) for part in ET.parse(manifest).getroot().iter("uses-feature")]
-assert features == [("android.hardware.camera", "false")], features
+assert features == [("android.hardware.camera", "false"), ("android.hardware.microphone", "false")], features
+# Without this Android 11 and later hide the speech service, and dictation says there is none.
+asked = [part.get(android + "name") for part in ET.parse(manifest).getroot().findall("queries/intent/action")]
+assert asked.count("android.speech.RecognitionService") == 1, asked
 for name in ("CaptureActivity", "PhotoActivity"):
     source = (code / f"{name}.kt").read_text()
     assert "cameraLocked(this)" in source and "onRequestPermissionsResult" in source, name
@@ -85,6 +88,26 @@ assert width <= 40 and 56 < height <= 110, (width, height)
 for name in ("frostflake_capture_widget", "frostflake_capture_widget_wide"):
     ids = {part.get(android + "id") for part in ET.parse(res / f"layout/{name}.xml").iter()}
     assert {"@+id/widget_text", "@+id/widget_photo"} <= ids, (name, ids)
+# The tasks widget: what it draws and taps is in its layouts, and its heights are those the row count uses.
+drawn = (code / "TaskWidget.kt").read_text()
+layouts = {name: ET.parse(res / f"layout/{name}.xml").getroot() for name in ("frostflake_tasks_widget", "frostflake_tasks_widget_row", "frostflake_tasks_widget_line")}
+ids = {part.get(android + "id", "").removeprefix("@+id/") for layout in layouts.values() for part in layout.iter()}
+used = set(re.findall(r"R\.id\.(\w+)", drawn))
+assert used and used <= ids, used - ids
+heights = {key: int(value) for key, value in re.findall(r"const val (\w+)_DP = (\d+)", (code / "TaskRows.kt").read_text())}
+widget = layouts["frostflake_tasks_widget"]
+measured = {"BAR": widget[0].get(android + "layout_height"), "EDGE": widget.get(android + "paddingBottom"), "ROW": layouts["frostflake_tasks_widget_row"].get(android + "layout_height")}
+assert measured == {key: f"{value}dp" for key, value in heights.items()}, (measured, heights)
+# Home screens draw only a few kinds of views.
+assert {part.tag for layout in layouts.values() for part in layout.iter()} <= {"LinearLayout", "TextView", "ImageView"}
+# Nothing may fill in or redirect what a tap on a widget does, and every native call has its Rust half.
+assert drawn.count("PendingIntent.get") == drawn.count("PendingIntent.FLAG_IMMUTABLE") == 2 and "FLAG_MUTABLE" not in sources
+rust = "".join(Path(f"apps/desktop/src-tauri/src/{name}.rs").read_text() for name in ("captures", "task_widget"))
+for call in re.findall(r"external fun (\w+)", (code / "FrostflakeCore.kt").read_text()):
+    assert f"FrostflakeCore_{call}(" in rust, call
+# The microphone is asked for by a tap on Dictate only.
+capture_source = (code / "CaptureActivity.kt").read_text()
+assert sources.count("arrayOf(Manifest.permission.RECORD_AUDIO)") == 1 and capture_source.count("REQUEST_MICROPHONE)") == 2, "who asks for the microphone"
 night = set(re.findall(r'<color name="(\w+)"', (res / "values-night/frostflake_capture.xml").read_text()))
 assert night == set(re.findall(r'<color name="(\w+)"', values)), "a colour lacks its dark or light value"
 PY
