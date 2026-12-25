@@ -148,6 +148,11 @@ export function placeCard(base: Places, id: string, medium: boolean, wanted: Hea
   return best;
 }
 
+/** Whether a card may be put down: it moved, and the dashboard is still the one it was lifted from. A change from elsewhere stays. */
+export function mayPutDown(start: HearthLayout, current: HearthLayout, next: HearthLayout): boolean {
+  return next !== start && start === current;
+}
+
 /** One press of an arrow key: the next place or size in that direction that works. Null: there is none. */
 export function stepCard(base: Places, id: string, medium: boolean, current: HearthGridRect, x: number, y: number, resize: boolean, rowLimit?: number): Places | null {
   const { from, columns, maxY, minW, maxW, minH, maxH } = sizes(base, id, medium, rowLimit);

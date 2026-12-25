@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { HEARTH_ROW, layoutWithPlaces, movePhoneCard, phoneCards, placeCard, projectCards, stepCard, type Places } from "./hearth-grid.ts";
+import { HEARTH_ROW, layoutWithPlaces, movePhoneCard, phoneCards, placeCard, projectCards, stepCard, mayPutDown, type Places } from "./hearth-grid.ts";
 import type { HearthCard, HearthGridRect, HearthLayout } from "./hearth-types.ts";
 import { t } from "./i18n";
 import { milliseconds, stillness } from "./motion";
@@ -53,7 +53,7 @@ export function useArranging(options: Options) {
   useEffect(() => () => cancel.current?.(), [layout, medium, phone, editing]);
 
   const put = useCallback(async (layout: HearthLayout, next: HearthLayout, last: Shown) => {
-    if (next === layout) { setShown(null); return; }
+    if (!mayPutDown(layout, now.current.layout, next)) { setShown(null); return; }
     // The cards stay as they are shown until the layout is saved; a failed save takes them back.
     setShown({ ...last, by: "saving" });
     try { await now.current.save(next); } catch { /* save() says what went wrong. */ }
@@ -201,7 +201,9 @@ export function useArranging(options: Options) {
   }
 
   const keyDown = (event: KeyboardEvent<HTMLElement>, card: HearthCard, resize: boolean) => {
-    const { layout, medium, busy, rowLimit, viewport } = now.current, held = keys.current, step = ARROWS[event.key];
+    const { layout, medium, busy, rowLimit, viewport } = now.current, step = ARROWS[event.key];
+    if (keys.current && keys.current.layout !== layout) cancel.current?.();
+    const held = keys.current;
     if (step && !busy) {
       event.preventDefault();
       const base = held?.base ?? projectCards(layout.cards, medium);

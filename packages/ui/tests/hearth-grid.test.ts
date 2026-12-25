@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addCardGeometry, EMPTY_HEARTH, layoutWithPlaces, movePhoneCard, phoneCards, placeCard, projectCards, stepCard, type Places } from "../src/hearth-grid.ts";
+import { addCardGeometry, EMPTY_HEARTH, layoutWithPlaces, mayPutDown, movePhoneCard, phoneCards, placeCard, projectCards, stepCard, type Places } from "../src/hearth-grid.ts";
 import type { HearthLayout } from "../src/hearth-types.ts";
 
 function layoutWithCards(count: number) {
@@ -122,4 +122,11 @@ test("Month starts tall enough for six weeks; other cards keep their size", () =
   const month = addCardGeometry(EMPTY_HEARTH, { id: "m", title: "Month", template: "month" });
   assert.deepEqual([month.grid.wide.h, month.grid.medium!.h], [6, 6]);
   assert.equal(addCardGeometry(EMPTY_HEARTH, { id: "t", title: "Tasks", template: "tasks" }).grid.wide.h, 4);
+});
+
+test("a card held while the dashboard changed elsewhere is not put down over that change", () => {
+  const start = layoutWithCards(2), next = movePhoneCard(start, "c1", -1);
+  assert.equal(mayPutDown(start, start, next), true);
+  assert.equal(mayPutDown(start, layoutWithCards(3), next), false, "a card that arrived meanwhile would be lost");
+  assert.equal(mayPutDown(start, start, start), false, "nothing moved, nothing is saved");
 });
