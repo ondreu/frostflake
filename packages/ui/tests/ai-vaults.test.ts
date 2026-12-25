@@ -188,19 +188,18 @@ test("choosing one's own client keeps the address and model, and going back rest
   assert.equal({ ...own, ...providerPatch("openai", own) }.baseUrl, "http://localhost:11434/v1");
 });
 
-test("the setup for a client is read-only unless allowed, and survives odd folder names", () => {
+test("the setup for a client may change notes unless it is read-only, and survives odd folder names", () => {
   const plain = mcpSnippets({ folder: "/home/me/My 'notes'", write: false });
-  assert.equal(plain.claude, `claude mcp add --scope user frostflake -- pkm-mcp '/home/me/My '\\''notes'\\'''`);
-  assert.doesNotMatch(Object.values(plain).join(), /allow-write/);
-  assert.deepEqual(JSON.parse(plain.json).mcpServers.frostflake.args, ["/home/me/My 'notes'"]);
+  assert.equal(plain.claude, `claude mcp add --scope user frostflake -- pkm-mcp '/home/me/My '\\''notes'\\''' --read-only`);
+  assert.deepEqual(JSON.parse(plain.json).mcpServers.frostflake.args, ["/home/me/My 'notes'", "--read-only"]);
   const write = mcpSnippets({ folder: "/v", write: true });
-  for (const text of Object.values(write)) { assert.match(text, /--allow-write/); assert.match(text, /PKM_BATCH_STATE/); }
+  for (const text of Object.values(write)) { assert.doesNotMatch(text, /read-only/); assert.match(text, /PKM_BATCH_STATE/); }
 });
 
 test("with the app on this computer an agent gets everything it needs to connect itself", () => {
   const setup = { folder: "/home/me/My notes", write: true, app: "/home/me/Apps/Frostflake.AppImage" };
-  assert.equal(mcpSnippets(setup).claude, "claude mcp add --scope user frostflake -- /home/me/Apps/Frostflake.AppImage mcp '/home/me/My notes' --allow-write");
-  assert.deepEqual(JSON.parse(mcpSnippets(setup).json).mcpServers.frostflake, { command: setup.app, args: ["mcp", setup.folder, "--allow-write"] });
+  assert.equal(mcpSnippets(setup).claude, "claude mcp add --scope user frostflake -- /home/me/Apps/Frostflake.AppImage mcp '/home/me/My notes'");
+  assert.deepEqual(JSON.parse(mcpSnippets(setup).json).mcpServers.frostflake, { command: setup.app, args: ["mcp", setup.folder] });
   for (const client of ["claude", "codex", "json"] as const) {
     const brief = mcpBrief(client, setup);
     assert.ok(brief.includes(mcpSnippets(setup)[client]));

@@ -2,12 +2,14 @@
 //! written: the day a property names, else the day of a daily note, else a
 //! date in the file name.
 
+use std::cell::Cell;
+
 use pkm_daily::{DailyError, DailySettings};
 use pkm_rules::daily_day;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::search::visit_notes;
+use crate::note_cache::Need;
 use crate::{Vault, VaultError};
 
 /// The property that names a note's day when the caller names none.
@@ -132,55 +134,43 @@ impl Vault {
         let templates = self.templates_folder();
 
         let mut found = Vec::new();
-        let mut visited = Vec::new();
-        let mut under_folder = false;
-        self.read_ahead("dates", |_, note| {
-            note.properties();
-        });
-        visit_notes(
-            &self.root,
-            "",
-            &self.access,
-            &mut |directory, name, path| {
-                visited.push(path.to_owned());
-                if !path.starts_with(&prefix) {
-                    return Ok(());
+        let under_folder = Cell::new(false);
+        let notes = self.scan_notes(Need::Properties, |path| {
+            let under = path.starts_with(&prefix);
+            under_folder.set(under_folder.get() || under);
+            under
+        })?;
+        notes.each(|path, note| {
+            let by_property = note
+                .properties()
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(property))
+                .and_then(|(_, value)| value_day(value));
+            let by_daily = || {
+                if rule.is_some() && pkm_rules::is_template(path, &templates) {
+                    return None;
                 }
-                under_folder = true;
-                let Some(note) = self.cached_note(directory, name.as_ref(), path)? else {
-                    return Ok(());
-                };
-                let by_property = note
-                    .properties()
-                    .iter()
-                    .find(|(key, _)| key.eq_ignore_ascii_case(property))
-                    .and_then(|(_, value)| value_day(value));
-                let by_daily = || {
-                    if rule.is_some() && pkm_rules::is_template(path, &templates) {
-                        return None;
-                    }
-                    daily_day(rule.as_ref(), &settings, path)
-                        .filter(|_| pkm_rules::is_daily(rule.as_ref(), path, &note.source))
-                };
-                let day = by_property
-                    .map(|day| (day, DateSource::Property))
-                    .or_else(|| by_daily().map(|day| (day, DateSource::DailyNote)))
-                    .or_else(|| name_day(path).map(|day| (day, DateSource::FileName)));
-                if let Some((date, date_from)) = day
-                    && from.as_ref().is_none_or(|from| &date >= from)
-                    && to.as_ref().is_none_or(|to| &date <= to)
-                {
-                    found.push(DatedNote {
-                        path: path.to_owned(),
-                        date,
-                        date_from,
-                    });
-                }
-                Ok(())
-            },
-        )?;
-        self.evict_note_cache(&visited)?;
-        if !prefix.is_empty() && !under_folder {
+                let day = daily_day(rule.as_ref(), &settings, path)?;
+                let source = self.text_of(path, note)?;
+                pkm_rules::is_daily(rule.as_ref(), path, &source).then_some(day)
+            };
+            let day = by_property
+                .map(|day| (day, DateSource::Property))
+                .or_else(|| by_daily().map(|day| (day, DateSource::DailyNote)))
+                .or_else(|| name_day(path).map(|day| (day, DateSource::FileName)));
+            if let Some((date, date_from)) = day
+                && from.as_ref().is_none_or(|from| &date >= from)
+                && to.as_ref().is_none_or(|to| &date <= to)
+            {
+                found.push(DatedNote {
+                    path: path.to_owned(),
+                    date,
+                    date_from,
+                });
+            }
+            Ok(())
+        })?;
+        if !prefix.is_empty() && !under_folder.get() {
             self.require_folder(folder)?;
         }
         found.sort_by(|a, b| (&a.date, &a.path).cmp(&(&b.date, &b.path)));

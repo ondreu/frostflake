@@ -9,16 +9,19 @@
 //! citations of `pkm-vault-fs`.
 //!
 //! The index is an inverted one: a query touches only the notes that hold a
-//! word of it, and a passage is looked for only in the notes of one page. It
-//! lives in memory; the host feeds it the notes that changed.
+//! word of it, and a passage is looked for only in the notes of one page.
+//! [`FindIndex`] keeps it in memory; the host feeds it the notes that changed.
+//! A host that keeps it elsewhere implements [`Shelf`]: [`Search`] ranks both,
+//! so they cannot answer differently.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::metadata::{TagMatch, frontmatter, normalize_tag, tags_pass};
+use crate::metadata::{TagMatch, frontmatter, normalize_tag, tag_matches};
 use crate::search::{SearchCriteria, SearchError};
 use crate::similar::MIN_SIMILARITY;
 use crate::{BM25_B, BM25_K1, STOPWORDS, fold, parse_note, stem};
@@ -159,7 +162,8 @@ pub struct SimilarHit {
     pub score: f64,
 }
 
-struct Doc {
+/// A file of a [`FindIndex`].
+pub struct Doc {
     path: String,
     /// The file name without its ending, folded.
     name: String,
@@ -189,9 +193,192 @@ struct Property {
     text: Option<Box<str>>,
 }
 
-struct Posting {
-    doc: u32,
-    weight: f32,
+/// That a word is in a note, and how much it counts there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Posting {
+    pub doc: u32,
+    pub weight: f32,
+}
+
+/// A property of a note, as a search looks at it.
+#[derive(Clone, Copy, Debug)]
+pub struct Field<'a> {
+    /// As the note spells it, and folded.
+    pub key: &'a str,
+    pub folded: &'a str,
+    /// As the note spells it, or as JSON when it is no text.
+    pub value: &'a str,
+    /// The words of the value, when they are not simply `value`.
+    pub text: Option<&'a str>,
+}
+
+/// One file, as a search looks at it.
+pub trait Card<'a>: Copy {
+    fn path(self) -> &'a str;
+    /// The file name without its ending, folded.
+    fn name(self) -> &'a str;
+    fn title(self) -> &'a str;
+    /// Empty when it is the name.
+    fn folded_title(self) -> &'a str;
+    fn folded_path(self) -> Cow<'a, str>;
+    /// Whether it has text a search looks into.
+    fn is_note(self) -> bool;
+    fn is_drawing(self) -> bool;
+    fn note_type(self) -> Option<&'a str>;
+    fn created(self) -> Option<&'a str>;
+    fn updated(self) -> Option<&'a str>;
+    fn modified(self) -> Option<i64>;
+    /// How many words it has.
+    fn length(self) -> u32;
+    fn tags(self) -> impl Iterator<Item = &'a str>;
+    fn properties(self) -> impl Iterator<Item = Field<'a>>;
+}
+
+/// Where the files of a vault stand, by number: what [`Search`] ranks.
+pub trait Shelf {
+    type Card<'a>: Card<'a>
+    where
+        Self: 'a;
+    /// Every number is below this one; some have no file.
+    fn numbers(&self) -> u32;
+    fn card(&self, doc: u32) -> Option<Self::Card<'_>>;
+    fn number(&self, path: &str) -> Option<u32>;
+    /// How many files there are, and how many words they have together.
+    fn files(&self) -> usize;
+    fn total_length(&self) -> u64;
+    /// Whether a note has this property (folded).
+    fn has_key(&self, key: &str) -> bool;
+    /// The text of a note.
+    fn text(&self, doc: u32) -> Option<Arc<str>>;
+    /// Whether a passage is too short to be shown as found by its meaning.
+    fn is_brief(&self, doc: u32, passage: &Range<usize>) -> bool {
+        self.text(doc)
+            .and_then(|text| text.get(passage.clone()).map(is_brief))
+            .unwrap_or(true)
+    }
+    /// Goes through the words that begin with `from`, in their order, and
+    /// gives `hold` the notes of each that `quality` finds better than 0.
+    fn words_from(
+        &self,
+        from: &str,
+        quality: &mut dyn FnMut(&str) -> f32,
+        hold: &mut dyn FnMut(Posting, f32),
+    );
+    /// How many notes hold exactly this word.
+    fn notes_with(&self, word: &str) -> usize;
+    /// Goes through all words, in their order, with their notes.
+    fn every_word(&self, visit: &mut dyn FnMut(&str, &[Posting]));
+}
+
+impl Doc {
+    /// The text it was read from; None for a file that is no note.
+    pub fn source(&self) -> Option<&str> {
+        self.source.as_deref()
+    }
+}
+
+impl<'a> Card<'a> for &'a Doc {
+    fn path(self) -> &'a str {
+        &self.path
+    }
+    fn name(self) -> &'a str {
+        &self.name
+    }
+    fn title(self) -> &'a str {
+        &self.title
+    }
+    fn folded_title(self) -> &'a str {
+        &self.folded_title
+    }
+    fn folded_path(self) -> Cow<'a, str> {
+        Cow::Borrowed(&self.folded_path)
+    }
+    fn is_note(self) -> bool {
+        self.source.is_some()
+    }
+    fn is_drawing(self) -> bool {
+        self.drawing
+    }
+    fn note_type(self) -> Option<&'a str> {
+        self.note_type.as_deref()
+    }
+    fn created(self) -> Option<&'a str> {
+        self.created.as_deref()
+    }
+    fn updated(self) -> Option<&'a str> {
+        self.updated.as_deref()
+    }
+    fn modified(self) -> Option<i64> {
+        self.modified
+    }
+    fn length(self) -> u32 {
+        self.length
+    }
+    fn tags(self) -> impl Iterator<Item = &'a str> {
+        self.tags.iter().map(String::as_str)
+    }
+    fn properties(self) -> impl Iterator<Item = Field<'a>> {
+        self.properties.iter().map(|property| Field {
+            key: &property.key,
+            folded: &property.folded,
+            value: &property.value,
+            text: property.text.as_deref(),
+        })
+    }
+}
+
+impl Shelf for FindIndex {
+    type Card<'a> = &'a Doc;
+    fn numbers(&self) -> u32 {
+        self.docs.len() as u32
+    }
+    fn card(&self, doc: u32) -> Option<&Doc> {
+        self.docs[doc as usize].as_ref()
+    }
+    fn number(&self, path: &str) -> Option<u32> {
+        self.by_path.get(path).copied()
+    }
+    fn files(&self) -> usize {
+        self.by_path.len()
+    }
+    fn total_length(&self) -> u64 {
+        self.total_length
+    }
+    fn has_key(&self, key: &str) -> bool {
+        self.keys.contains_key(key)
+    }
+    fn text(&self, doc: u32) -> Option<Arc<str>> {
+        self.docs[doc as usize].as_ref()?.source.clone()
+    }
+    fn words_from(
+        &self,
+        from: &str,
+        quality: &mut dyn FnMut(&str) -> f32,
+        hold: &mut dyn FnMut(Posting, f32),
+    ) {
+        for (word, at) in self
+            .vocabulary
+            .range::<str, _>((std::ops::Bound::Included(from), std::ops::Bound::Unbounded))
+            .take_while(|(word, _)| word.starts_with(from))
+        {
+            let quality = quality(word);
+            if quality > 0.0 {
+                for posting in &self.postings[*at as usize] {
+                    hold(*posting, quality);
+                }
+            }
+        }
+    }
+    fn notes_with(&self, word: &str) -> usize {
+        self.vocabulary
+            .get(word)
+            .map_or(0, |at| self.postings[*at as usize].len())
+    }
+    fn every_word(&self, visit: &mut dyn FnMut(&str, &[Posting])) {
+        for (word, at) in &self.vocabulary {
+            visit(word, &self.postings[*at as usize]);
+        }
+    }
 }
 
 /// A file read for [`FindIndex::put`]. Reading is the slow part and touches
@@ -203,6 +390,19 @@ pub struct ReadFile {
 }
 
 impl ReadFile {
+    /// What was read, for a host that keeps it itself.
+    pub fn card(&self) -> &Doc {
+        &self.doc
+    }
+
+    /// Its words and how much each counts, in halves.
+    pub fn words(&self) -> impl Iterator<Item = (&str, f32)> {
+        self.weights
+            .iter()
+            .filter(|(_, weight)| **weight > 0.0)
+            .map(|(word, weight)| (word.as_str(), *weight))
+    }
+
     /// Keeps the caller's copy of the text it was read from, not another one.
     pub fn sharing(mut self, source: Arc<str>) -> Self {
         debug_assert_eq!(self.doc.source.as_deref(), Some(&*source));
@@ -754,6 +954,67 @@ impl FindIndex {
         self.docs[id as usize] = Some(doc);
     }
 
+    /// One page of the notes that match, best first.
+    pub fn find(
+        &self,
+        request: &FindRequest,
+        readable: impl Fn(&str) -> bool,
+    ) -> Result<FindPage, SearchError> {
+        Search(self).find(request, readable)
+    }
+
+    /// See [`Search::plain_words`].
+    pub fn plain_words(&self, query: &str) -> String {
+        Search(self).plain_words(query)
+    }
+
+    /// See [`Search::by_meaning`].
+    pub fn by_meaning<'a>(
+        &self,
+        request: &FindRequest,
+        scored: impl IntoIterator<Item = (&'a str, Range<usize>, f32)>,
+        alone: bool,
+        readable: impl Fn(&str) -> bool,
+    ) -> Result<Vec<NoteHit>, SearchError> {
+        Search(self).by_meaning(request, scored, alone, readable)
+    }
+
+    /// See [`Search::similar_to`].
+    pub fn similar_to(
+        &self,
+        path: &str,
+        limit: usize,
+        readable: impl Fn(&str) -> bool,
+    ) -> Vec<SimilarHit> {
+        Search(self).similar_to(path, limit, readable)
+    }
+
+    /// The types, tags and folders there are, for the filters.
+    pub fn choices(&self, readable: impl Fn(&str) -> bool) -> Choices {
+        Search(self).choices(readable)
+    }
+
+    /// The passages of a note as a model reads them.
+    pub fn passages(&self, path: &str) -> Vec<ModelPassage> {
+        self.source(path)
+            .map(|source| model_passages(path, source))
+            .unwrap_or_default()
+    }
+
+    /// The paths of the notes in the index.
+    pub fn notes(&self) -> impl Iterator<Item = &str> {
+        self.docs
+            .iter()
+            .flatten()
+            .filter(|doc| doc.source.is_some())
+            .map(|doc| doc.path.as_str())
+    }
+}
+
+/// Finds and ranks what is on a [`Shelf`].
+pub struct Search<'s, S>(pub &'s S);
+
+impl<S: Shelf> Search<'_, S> {
     /// What was asked, with `key:value` read as a property only when a note
     /// has that key: a time or an address stays words.
     fn asked(&self, query: &str) -> Asked {
@@ -784,7 +1045,7 @@ impl FindIndex {
                     }
                     continue;
                 }
-                if self.keys.contains_key(key.as_str()) {
+                if self.0.has_key(&key) {
                     let value = words_of(value);
                     asked
                         .shown
@@ -833,14 +1094,19 @@ impl FindIndex {
             .any(|date| date.is_some())
     }
 
-    fn passes(doc: &Doc, criteria: &SearchCriteria, asked: &Asked, offset: i64) -> bool {
+    fn passes<'a>(
+        doc: impl Card<'a>,
+        criteria: &SearchCriteria,
+        asked: &Asked,
+        offset: i64,
+    ) -> bool {
         if let Some(folder) = criteria
             .folder
             .as_deref()
             .map(|folder| folder.trim_matches('/'))
             && !folder.is_empty()
             && !doc
-                .path
+                .path()
                 .strip_prefix(folder)
                 .is_some_and(|rest| rest.starts_with('/'))
         {
@@ -852,16 +1118,14 @@ impl FindIndex {
             .map(|tag| normalize_tag(tag))
             .filter(|tag| !tag.is_empty())
             .collect();
-        if !wanted.is_empty() && !tags_pass(&doc.tags, &wanted, criteria.tag_match) {
+        let tagged = |filter: &str, mode| doc.tags().any(|tag| tag_matches(tag, filter, mode));
+        if !wanted.iter().all(|tag| tagged(tag, criteria.tag_match)) {
             return false;
         }
         // A tag being typed matches from its beginning: `#res` finds `#research`.
         if !asked.tags.iter().all(|typed| {
-            tags_pass(
-                &doc.tags,
-                std::slice::from_ref(typed),
-                TagMatch::Descendants,
-            ) || doc.tags.iter().any(|tag| tag.starts_with(typed.as_str()))
+            tagged(typed, TagMatch::Descendants)
+                || doc.tags().any(|tag| tag.starts_with(typed.as_str()))
         }) {
             return false;
         }
@@ -869,7 +1133,7 @@ impl FindIndex {
             .note_type
             .as_deref()
             .filter(|kind| !kind.is_empty())
-            && doc.note_type.as_deref() != Some(kind)
+            && doc.note_type() != Some(kind)
         {
             return false;
         }
@@ -879,25 +1143,20 @@ impl FindIndex {
             .filter(|p| !p.key.trim().is_empty())
         {
             if !doc
-                .properties
-                .iter()
-                .any(|own| *own.key == *property.key && *own.value == *property.value)
+                .properties()
+                .any(|own| own.key == property.key && own.value == property.value)
             {
                 return false;
             }
         }
         for (key, value) in &asked.properties {
-            let holds = doc
-                .properties
-                .iter()
-                .filter(|own| *own.folded == **key)
-                .any(|own| {
-                    let have = words_of(own.text.as_deref().unwrap_or(&own.value));
-                    value.iter().all(|word| {
-                        have.iter()
-                            .any(|word_of| word_of.starts_with(word.as_str()))
-                    })
-                });
+            let holds = doc.properties().filter(|own| own.folded == key).any(|own| {
+                let have = words_of(own.text.unwrap_or(own.value));
+                value.iter().all(|word| {
+                    have.iter()
+                        .any(|word_of| word_of.starts_with(word.as_str()))
+                })
+            });
             if !holds {
                 return false;
             }
@@ -918,17 +1177,13 @@ impl FindIndex {
                 &criteria.updated_from,
                 &criteria.updated_to,
             ))
-            && within(
-                doc.created.as_deref(),
-                &criteria.created_from,
-                &criteria.created_to,
-            )
+            && within(doc.created(), &criteria.created_from, &criteria.created_to)
     }
 
-    fn updated(doc: &Doc, offset: i64) -> Option<String> {
-        doc.updated
-            .clone()
-            .or_else(|| doc.modified.map(|ms| day_of(ms, offset)))
+    fn updated<'a>(doc: impl Card<'a>, offset: i64) -> Option<String> {
+        doc.updated()
+            .map(str::to_owned)
+            .or_else(|| doc.modified().map(|ms| day_of(ms, offset)))
     }
 
     /// The query without its filters: what a model is asked about.
@@ -938,9 +1193,7 @@ impl FindIndex {
             .filter(|part| {
                 let key = part.split_once(':').map(|(key, _)| fold(key.trim()));
                 !part.starts_with('#')
-                    && !key.is_some_and(|key| {
-                        key == "tag" || key == "tags" || self.keys.contains_key(key.as_str())
-                    })
+                    && !key.is_some_and(|key| key == "tag" || key == "tags" || self.0.has_key(&key))
             })
             .collect::<Vec<_>>()
             .join(" ")
@@ -958,14 +1211,13 @@ impl FindIndex {
             Some(cursor) => cursor.parse().map_err(|_| SearchError::InvalidCursor)?,
         };
         let limit = request.limit.unwrap_or(PAGE).clamp(1, MAX_PAGE);
-        let (order, asked, partial) = self.order(request, readable);
+        let (order, asked, partial) = self.order(request, readable, offset.saturating_add(limit));
         let total = order.len();
         let hits = order
             .into_iter()
             .skip(offset)
             .take(limit)
-            .filter_map(|id| self.docs[id as usize].as_ref())
-            .map(|doc| self.hit(doc, &asked, request.offset_minutes))
+            .filter_map(|id| self.hit(id, &asked, request.offset_minutes))
             .collect();
         Ok(FindPage {
             hits,
@@ -975,32 +1227,34 @@ impl FindIndex {
         })
     }
 
-    /// Every matching note, best first, and whether they hold only some of the words.
+    /// Every matching note, and whether they hold only some of the words. The
+    /// first `shown` of them are the best, best first; the rest is in no
+    /// order, as a short word is in most notes of a large vault.
     fn order(
         &self,
         request: &FindRequest,
         readable: impl Fn(&str) -> bool,
+        shown: usize,
     ) -> (Vec<u32>, Asked, bool) {
         let asked = self.asked(&request.query);
         let narrows = Self::narrows(&request.criteria, &asked);
-        let allowed: Vec<bool> = self
-            .docs
-            .iter()
-            .map(|doc| {
-                doc.as_ref().is_some_and(|doc| {
-                    readable(&doc.path)
+        let numbers = self.0.numbers() as usize;
+        let allowed: Vec<bool> = (0..numbers as u32)
+            .map(|id| {
+                self.0.card(id).is_some_and(|doc| {
+                    readable(doc.path())
                         && (!narrows
                             || Self::passes(doc, &request.criteria, &asked, request.offset_minutes))
                 })
             })
             .collect();
-        let doc = |id: u32| self.docs[id as usize].as_ref().expect("an allowed note");
-        let by_path = |a: u32, b: u32| doc(a).path.cmp(&doc(b).path);
+        let doc = |id: u32| self.0.card(id).expect("an allowed note");
+        let by_path = |a: u32, b: u32| doc(a).path().cmp(doc(b).path());
 
         if asked.terms.is_empty() {
             // Only filters: everything they leave, changed last first.
             let mut order: Vec<u32> = if narrows {
-                (0..self.docs.len() as u32)
+                (0..numbers as u32)
                     .filter(|id| allowed[*id as usize])
                     .collect()
             } else {
@@ -1009,17 +1263,17 @@ impl FindIndex {
             order.sort_by_cached_key(|id| {
                 (
                     std::cmp::Reverse(Self::updated(doc(*id), request.offset_minutes)),
-                    doc(*id).path.clone(),
+                    doc(*id).path().to_owned(),
                 )
             });
             return (order, asked, false);
         }
 
-        let count = self.by_path.len() as f32;
-        let average = (self.total_length as f32 / count.max(1.0)).max(1.0);
-        let mut scores = vec![0f32; self.docs.len()];
-        let mut held = vec![0u8; self.docs.len()];
-        let mut found = vec![0f32; self.docs.len()];
+        let count = self.0.files() as f32;
+        let average = (self.0.total_length() as f32 / count.max(1.0)).max(1.0);
+        let mut scores = vec![0f32; numbers];
+        let mut held = vec![0u8; numbers];
+        let mut found = vec![0f32; numbers];
         for term in &asked.terms {
             let mut touched: Vec<u32> = Vec::new();
             let mut add = |id: u32, weight: f32| {
@@ -1030,26 +1284,20 @@ impl FindIndex {
                     found[id as usize] += weight;
                 }
             };
-            let from = term.scan_from();
-            for (word, at) in self
-                .vocabulary
-                .range::<str, _>((std::ops::Bound::Included(from), std::ops::Bound::Unbounded))
-                .take_while(|(word, _)| word.starts_with(from))
-            {
-                let quality = term.matches(word);
-                if quality > 0.0 {
-                    for posting in &self.postings[*at as usize] {
-                        add(posting.doc, posting.weight * quality);
-                    }
-                }
-            }
+            self.0.words_from(
+                term.scan_from(),
+                &mut |word| term.matches(word),
+                &mut |posting, quality| add(posting.doc, posting.weight * quality),
+            );
             // A name also matches inside a word: "phone" finds "Smartphones".
             if term.text.chars().count() >= 2 {
-                for (id, doc) in self.docs.iter().enumerate() {
-                    if let Some(doc) = doc
-                        && doc.name.contains(&term.text)
+                for id in 0..numbers as u32 {
+                    if self
+                        .0
+                        .card(id)
+                        .is_some_and(|doc| doc.name().contains(&term.text))
                     {
-                        add(id as u32, IN_NAME * PREFIX_SHARE);
+                        add(id, IN_NAME * PREFIX_SHARE);
                     }
                 }
             }
@@ -1058,33 +1306,35 @@ impl FindIndex {
             for id in touched {
                 let tf = std::mem::take(&mut found[id as usize]);
                 let norm = BM25_K1 as f32
-                    * (1.0 - BM25_B as f32 + BM25_B as f32 * doc(id).length as f32 / average);
+                    * (1.0 - BM25_B as f32 + BM25_B as f32 * doc(id).length() as f32 / average);
                 scores[id as usize] += idf * tf * (BM25_K1 as f32 + 1.0) / (tf + norm);
                 held[id as usize] += 1;
             }
         }
         let all = asked.terms.len() as u8;
-        let mut order: Vec<u32> = (0..self.docs.len() as u32)
+        let mut order: Vec<u32> = (0..numbers as u32)
             .filter(|id| held[*id as usize] == all)
             .collect();
         let partial = order.is_empty() && held.iter().any(|count| *count > 0);
         if partial {
             let best = scores.iter().copied().fold(0.0, f32::max);
-            order = (0..self.docs.len() as u32)
+            order = (0..numbers as u32)
                 .filter(|id| held[*id as usize] > 0 && scores[*id as usize] >= best * 0.4)
                 .collect();
         } else if order.is_empty() {
             // Nothing holds a word: letters of a path in order, "prjgla" for "Projects/Glacier".
             let letters: String = asked.terms.iter().map(|term| term.text.as_str()).collect();
             if letters.chars().count() >= 3 {
-                order = (0..self.docs.len() as u32)
-                    .filter(|id| allowed[*id as usize] && in_order(&letters, &doc(*id).folded_path))
+                order = (0..numbers as u32)
+                    .filter(|id| {
+                        allowed[*id as usize] && in_order(&letters, &doc(*id).folded_path())
+                    })
                     .collect();
                 order.sort_by(|a, b| {
                     doc(*a)
-                        .path
+                        .path()
                         .len()
-                        .cmp(&doc(*b).path.len())
+                        .cmp(&doc(*b).path().len())
                         .then_with(|| by_path(*a, *b))
                 });
                 order.truncate(PAGE);
@@ -1102,13 +1352,13 @@ impl FindIndex {
         let tier = |id: u32| -> u8 {
             let doc = doc(id);
             let named = |name: &str| asked.terms.iter().all(|term| name.contains(&term.text));
-            if doc.name == wanted || doc.folded_title == wanted || doc.folded_path == wanted {
+            if doc.name() == wanted || doc.folded_title() == wanted || doc.folded_path() == wanted {
                 0
             } else if partial {
                 3
-            } else if named(&doc.name) && doc.name.starts_with(&asked.terms[0].text) {
+            } else if named(doc.name()) && doc.name().starts_with(&asked.terms[0].text) {
                 1
-            } else if named(&doc.name) || named(&doc.folded_title) {
+            } else if named(doc.name()) || named(doc.folded_title()) {
                 2
             } else {
                 3
@@ -1119,19 +1369,25 @@ impl FindIndex {
             .map(|id| {
                 let tier = tier(id);
                 let seen = if tier < 3 {
-                    *recent.get(doc(id).path.as_str()).unwrap_or(&usize::MAX)
+                    *recent.get(doc(id).path()).unwrap_or(&usize::MAX)
                 } else {
                     usize::MAX
                 };
                 (tier, seen, scores[id as usize], id)
             })
             .collect();
-        ranked.sort_by(|a, b| {
+        // No two are alike, so this is the one order there is.
+        let better = |a: &(u8, usize, f32, u32), b: &(u8, usize, f32, u32)| {
             a.0.cmp(&b.0)
                 .then(a.1.cmp(&b.1))
                 .then(b.2.total_cmp(&a.2))
                 .then_with(|| by_path(a.3, b.3))
-        });
+        };
+        let shown = shown.min(ranked.len());
+        if 0 < shown && shown < ranked.len() {
+            ranked.select_nth_unstable_by(shown, better);
+        }
+        ranked[..shown].sort_unstable_by(better);
         (
             ranked.into_iter().map(|entry| entry.3).collect(),
             asked,
@@ -1139,10 +1395,11 @@ impl FindIndex {
         )
     }
 
-    fn hit(&self, doc: &Doc, asked: &Asked, offset: i64) -> NoteHit {
+    fn hit(&self, id: u32, asked: &Asked, offset: i64) -> Option<NoteHit> {
+        let doc = self.0.card(id)?;
         let mut hit = NoteHit {
-            path: doc.path.clone(),
-            title: doc.title.clone(),
+            path: doc.path().to_owned(),
+            title: doc.title().to_owned(),
             by: FoundBy::Words,
             place: Place::Name,
             excerpt: String::new(),
@@ -1150,25 +1407,22 @@ impl FindIndex {
             start_byte: 0,
             headings: Vec::new(),
             more: 0,
-            note_type: doc.note_type.clone(),
+            note_type: doc.note_type().map(str::to_owned),
             updated: Self::updated(doc, offset),
         };
-        let Some(source) = doc.source.as_deref() else {
-            return hit;
+        let Some(source) = self.0.text(id) else {
+            return Some(hit);
         };
-        let count = self.by_path.len() as f32;
+        let source = &*source;
+        let count = self.0.files() as f32;
         // The name is shown already: the passage should say what it does not.
-        let name = words_of(&doc.name);
+        let name = words_of(doc.name());
         // A rare word says more about which line was meant than a common one.
         let weights: Vec<f32> = asked
             .terms
             .iter()
             .map(|term| {
-                let notes = self
-                    .vocabulary
-                    .get(term.text.as_str())
-                    .map_or(0, |at| self.postings[*at as usize].len())
-                    as f32;
+                let notes = self.0.notes_with(&term.text) as f32;
                 let weight = (1.0 + (count + 0.5) / (notes + 0.5)).ln();
                 if name.iter().any(|word| term.matches(word) > 0.0) {
                     weight * 0.5
@@ -1179,7 +1433,7 @@ impl FindIndex {
             .collect();
         let mut best: Option<(f32, usize, Line<'_>)> = None;
         let mut lines: Vec<usize> = Vec::new();
-        each_line(&doc.path, source, doc.drawing, |line| {
+        each_line(doc.path(), source, doc.is_drawing(), |line| {
             let mut quality = vec![0f32; asked.terms.len()];
             let mut shown = 0f32;
             each_word(line.text, |_, word| {
@@ -1212,7 +1466,7 @@ impl FindIndex {
             }
         });
         let Some((_, held, line)) = best else {
-            return hit;
+            return Some(hit);
         };
         hit.more = lines
             .iter()
@@ -1221,10 +1475,10 @@ impl FindIndex {
             .saturating_sub(1);
         hit.place = line.place;
         hit.start_byte = line.start;
-        hit.headings = headings_above(source, line.start, doc.drawing);
+        hit.headings = headings_above(source, line.start, doc.is_drawing());
         let marked: Vec<&Term> = asked.terms.iter().chain(&asked.shown).collect();
         (hit.excerpt, hit.marks) = excerpt(line.text, line.place, &marked);
-        hit
+        Some(hit)
     }
 
     /// The notes a model finds near the query, best first: each by its nearest
@@ -1245,17 +1499,13 @@ impl FindIndex {
             if score < MEANING_FLOOR {
                 continue;
             }
-            let Some(id) = self.by_path.get(path) else {
+            let Some(id) = self.0.number(path) else {
                 continue;
             };
-            let brief = self.docs[*id as usize]
-                .as_ref()
-                .and_then(|doc| doc.source.as_deref()?.get(passage.clone()))
-                .is_none_or(is_brief);
-            if brief {
+            if self.0.is_brief(id, &passage) {
                 continue;
             }
-            let best = nearest.entry(*id).or_insert((f32::MIN, 0..0));
+            let best = nearest.entry(id).or_insert((f32::MIN, 0..0));
             if score > best.0 {
                 *best = (score, passage);
             }
@@ -1264,72 +1514,53 @@ impl FindIndex {
         let floor = nearest
             .iter()
             .filter(|(id, _)| {
-                self.docs[**id as usize].as_ref().is_some_and(|doc| {
-                    readable(&doc.path)
+                self.0.card(**id).is_some_and(|doc| {
+                    readable(doc.path())
                         && Self::passes(doc, &request.criteria, &asked, request.offset_minutes)
                 })
             })
             .map(|(_, (score, _))| *score - MEANING_SPREAD)
             .fold(MEANING_FLOOR, f32::max);
         if !alone {
-            let (order, _, partial) = self.order(request, &readable);
+            let (order, _, partial) = self.order(request, &readable, 0);
             if !partial {
                 for id in order {
                     nearest.remove(&id);
                 }
             }
         }
-        let mut found: Vec<(f32, &Doc, Range<usize>)> = nearest
+        let mut found: Vec<(f32, u32, S::Card<'_>, Range<usize>)> = nearest
             .into_iter()
-            .filter_map(|(id, (score, passage))| {
-                Some((score, self.docs[id as usize].as_ref()?, passage))
-            })
-            .filter(|(_, doc, _)| {
-                readable(&doc.path)
-                    && Self::passes(doc, &request.criteria, &asked, request.offset_minutes)
+            .filter_map(|(id, (score, passage))| Some((score, id, self.0.card(id)?, passage)))
+            .filter(|(_, _, doc, _)| {
+                readable(doc.path())
+                    && Self::passes(*doc, &request.criteria, &asked, request.offset_minutes)
             })
             .collect();
-        found.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.path.cmp(&b.1.path)));
+        found.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.2.path().cmp(b.2.path())));
         let marked: Vec<&Term> = asked.terms.iter().chain(&asked.shown).collect();
         Ok(found
             .into_iter()
-            .take_while(|(score, _, _)| *score >= floor)
+            .take_while(|(score, ..)| *score >= floor)
             .take(PAGE)
-            .filter_map(|(_, doc, passage)| {
-                let source = doc.source.as_deref()?;
+            .filter_map(|(_, id, doc, passage)| {
+                let source = &*self.0.text(id)?;
                 let (excerpt, marks) = excerpt(source.get(passage.clone())?, Place::Text, &marked);
                 Some(NoteHit {
-                    path: doc.path.clone(),
-                    title: doc.title.clone(),
+                    path: doc.path().to_owned(),
+                    title: doc.title().to_owned(),
                     by: FoundBy::Meaning,
                     place: Place::Text,
                     excerpt,
                     marks,
                     start_byte: passage.start,
-                    headings: headings_above(source, passage.start, doc.drawing),
+                    headings: headings_above(source, passage.start, doc.is_drawing()),
                     more: 0,
-                    note_type: doc.note_type.clone(),
+                    note_type: doc.note_type().map(str::to_owned),
                     updated: Self::updated(doc, request.offset_minutes),
                 })
             })
             .collect())
-    }
-
-    /// The passages of a note as a model reads them.
-    pub fn passages(&self, path: &str) -> Vec<ModelPassage> {
-        let Some(source) = self.source(path) else {
-            return Vec::new();
-        };
-        let parsed = parse_note(path, source);
-        parsed
-            .passages
-            .iter()
-            .map(|passage| ModelPassage {
-                range: passage.start..passage.end,
-                chunk: parsed.chunk_text(passage),
-                brief: is_brief(&passage.text),
-            })
-            .collect()
     }
 
     /// The notes whose words are most like those of `path`, best first: the
@@ -1341,41 +1572,37 @@ impl FindIndex {
         limit: usize,
         readable: impl Fn(&str) -> bool,
     ) -> Vec<SimilarHit> {
-        let Some(own) = self.by_path.get(path).copied().filter(|_| readable(path)) else {
+        let Some(own) = self.0.number(path).filter(|_| readable(path)) else {
             return Vec::new();
         };
-        let is_note = |doc: u32| {
-            self.docs[doc as usize]
-                .as_ref()
-                .filter(|doc| doc.source.is_some())
-        };
+        let is_note = |doc: u32| self.0.card(doc).filter(|doc| doc.is_note());
         if is_note(own).is_none() {
             return Vec::new();
         }
-        let count = self.docs.iter().flatten().count() as f64;
+        let numbers = self.0.numbers();
+        let count = self.0.files() as f64;
         // A name finds a note, but says less about what is in it: here it
         // counts as one more word, so that a copy under another name is alike.
-        let mut named: Vec<(u32, u32)> = Vec::new();
-        for (doc, name) in self.docs.iter().enumerate() {
-            let Some(name) = name.as_ref().map(|doc| doc.name.as_str()) else {
-                continue;
-            };
-            each_word(name, |_, word| {
-                if let Some(term) = self.vocabulary.get(word) {
-                    named.push((*term, doc as u32));
-                }
-            });
+        // The names are folded, so their words are parts of them.
+        let mut named: Vec<(&str, u32)> = Vec::new();
+        for id in 0..numbers {
+            if let Some(doc) = self.0.card(id) {
+                let name = doc.name();
+                each_word(name, |range, _| named.push((&name[range], id)));
+            }
         }
         named.sort_unstable();
         let mut named = named.into_iter().peekable();
-        let mut less = vec![0.0f32; self.docs.len()];
-        let mut shared = vec![0.0f64; self.docs.len()];
-        let mut lengths = vec![0.0f64; self.docs.len()];
-        for (term, postings) in self.postings.iter().enumerate() {
+        let mut less = vec![0.0f32; numbers as usize];
+        let mut shared = vec![0.0f64; numbers as usize];
+        let mut lengths = vec![0.0f64; numbers as usize];
+        self.0.every_word(&mut |word, postings| {
             let mut touched: Vec<u32> = Vec::new();
-            while let Some((_, doc)) = named.next_if(|(named, _)| *named as usize == term) {
-                less[doc as usize] += IN_NAME - IN_TEXT;
-                touched.push(doc);
+            while let Some((named, doc)) = named.next_if(|(named, _)| *named <= word) {
+                if named == word {
+                    less[doc as usize] += IN_NAME - IN_TEXT;
+                    touched.push(doc);
+                }
             }
             let share = |posting: &Posting, rare: f64| {
                 f64::from(posting.weight - less[posting.doc as usize]) * rare
@@ -1396,7 +1623,7 @@ impl FindIndex {
             for doc in touched {
                 less[doc as usize] = 0.0;
             }
-        }
+        });
         let mut hits: Vec<(f64, &str)> = shared
             .iter()
             .enumerate()
@@ -1404,7 +1631,7 @@ impl FindIndex {
             .filter_map(|(doc, shared)| {
                 let score = shared / (lengths[doc] * lengths[own as usize]).sqrt();
                 (score >= MIN_SIMILARITY).then_some(())?;
-                let path = is_note(doc as u32)?.path.as_str();
+                let path = is_note(doc as u32)?.path();
                 readable(path).then_some((score.min(1.0), path))
             })
             .collect();
@@ -1418,28 +1645,22 @@ impl FindIndex {
             .collect()
     }
 
-    /// The paths of the notes in the index.
-    pub fn notes(&self) -> impl Iterator<Item = &str> {
-        self.docs
-            .iter()
-            .flatten()
-            .filter(|doc| doc.source.is_some())
-            .map(|doc| doc.path.as_str())
-    }
-
     /// The types, tags and folders there are, for the filters.
     pub fn choices(&self, readable: impl Fn(&str) -> bool) -> Choices {
         let mut types: HashMap<&str, usize> = HashMap::new();
         let mut tags: HashMap<&str, usize> = HashMap::new();
         let mut folders: HashMap<&str, usize> = HashMap::new();
-        for doc in self.docs.iter().flatten().filter(|doc| readable(&doc.path)) {
-            if let Some(kind) = doc.note_type.as_deref() {
+        for doc in (0..self.0.numbers())
+            .filter_map(|id| self.0.card(id))
+            .filter(|doc| readable(doc.path()))
+        {
+            if let Some(kind) = doc.note_type() {
                 *types.entry(kind).or_default() += 1;
             }
-            for tag in &doc.tags {
+            for tag in doc.tags() {
                 *tags.entry(tag).or_default() += 1;
             }
-            let mut folder = doc.path.as_str();
+            let mut folder = doc.path();
             while let Some((above, _)) = folder.rsplit_once('/') {
                 *folders.entry(above).or_default() += 1;
                 folder = above;
@@ -1469,6 +1690,20 @@ impl FindIndex {
             folders: list(folders, true),
         }
     }
+}
+
+/// The passages of a note as a model reads them.
+pub fn model_passages(path: &str, source: &str) -> Vec<ModelPassage> {
+    let parsed = parse_note(path, source);
+    parsed
+        .passages
+        .iter()
+        .map(|passage| ModelPassage {
+            range: passage.start..passage.end,
+            chunk: parsed.chunk_text(passage),
+            brief: is_brief(&passage.text),
+        })
+        .collect()
 }
 
 fn in_order(letters: &str, text: &str) -> bool {

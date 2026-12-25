@@ -286,3 +286,7 @@ The user approved the notebook choice from screenshots, with the choice that is 
 ## Graph as a map (December 25, 2026)
 
 `node scripts/web_graph_look_probe.mjs --shots DIR` opens the graph on desktop 1440×900 and phone 412×915, light and dark: areas and group names, crossing and resting on notes, zoom, Fit, every choice in Customize, the snowflake. Looked at: [the map](../testing/graph-map-2026-12-25/desktop-light-vault.png), [pointing, light](../testing/graph-map-2026-12-25/desktop-light-rest.png) and [dark](../testing/graph-map-2026-12-25/desktop-dark-rest.png), [Customize](../testing/graph-map-2026-12-25/desktop-light-customize.png), [phone](../testing/graph-map-2026-12-25/phone-light-vault.png), [10,000 notes](../testing/graph-map-2026-12-25/large-desktop-near.png).
+
+## Search index in Settings (December 24, 2026)
+
+`node scripts/web_search_index_probe.mjs --shots DIR` draws Settings → Search with a made-up host at 1160×900 and 390×844, light and dark: the size, Rebuild, reading with a bar, a rebuild that fails, and no card where nothing is kept. It checks that nothing scrolls sideways, that Rebuild cannot be pressed twice, and its 44 px on the phone. Looked at in both themes. `desktop_welcome.mjs` opens the same card in the native Linux window, rebuilds the index and removes the vault.

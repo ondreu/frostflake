@@ -7,11 +7,17 @@ publish = false
 
 [features]
 fill-counters = []
+# The search index on the device's disk (`src/disk_index`), for the apps that
+# stay open on a vault. It brings SQLite's C source, so what does not ask for
+# it needs no C compiler.
+disk-index = ["dep:crc32fast", "dep:hashbrown", "dep:rusqlite"]
 
 [dependencies]
 cap-fs-ext = "4"
 cap-std = "4"
 cap-tempfile = "4"
+crc32fast = { version = "1", optional = true }
+hashbrown = { version = "0.17", optional = true }
 jiff = "1"
 pkm-core = { path = "../pkm-core" }
 pkm-daily = { path = "../pkm-daily" }
@@ -23,6 +29,7 @@ pkm-profile = { path = "../pkm-profile" }
 pkm-retrieval = { path = "../pkm-retrieval" }
 pkm-sync = { path = "../pkm-sync" }
 pkm-syntax = { path = "../pkm-syntax" }
+rusqlite = { version = "0.43", features = ["bundled"], optional = true }
 sha2 = "0.10"
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
@@ -46,7 +53,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 [dev-dependencies]
 # Self dev-dependency so integration tests (which link the library
 # without `cfg(test)`) can enable the fill counters.
-pkm-vault-fs = { path = ".", features = ["fill-counters"] }
+pkm-vault-fs = { path = ".", features = ["disk-index", "fill-counters"] }
 pkm-template = { path = "../pkm-template" }
 proptest = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
 tempfile = "3"

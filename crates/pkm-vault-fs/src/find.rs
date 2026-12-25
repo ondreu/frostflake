@@ -3,30 +3,49 @@
 //! [`pkm_retrieval::find::FindIndex`], the same code the browser runs; this
 //! module keeps it in step with the files and gives it a model's vectors.
 //!
+//! The index is in memory, or in a file on this device when the host names a
+//! folder for it ([`Vault::keep_index`]): both answer the same.
+//!
 //! No call waits for the whole vault. A search reads files for a moment, and
 //! says how far it is; a model reads notes in [`Vault::meaning_step`], which a
 //! host runs in the background, and a search uses the vectors there are.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use pkm_retrieval::find::{
-    Choices, FindFile, FindIndex, FindPage, FindRequest, NoteHit, ReadFile, SimilarHit,
+    Card, Choices, FindFile, FindIndex, FindPage, FindRequest, NoteHit, ReadFile, Search, Shelf,
+    SimilarHit,
 };
 use pkm_retrieval::graph::{Graph, GraphOptions, NoteLinks, ReadNote};
 use pkm_retrieval::similar::{DEFAULT_PER_NOTE, MAX_PAIRS, NearNotes, SimilarOptions, SimilarPair};
 use serde::Serialize;
 
+#[cfg(feature = "disk-index")]
+use crate::disk_index::{self, DiskIndex, Trouble};
 use crate::listing::{is_artifact, is_base, is_canvas, is_excalidraw, is_markdown, is_sheet};
-use crate::search::visit_files;
+#[cfg(feature = "disk-index")]
+use crate::note_cache::ParsedNote;
 use crate::sync_replica::Stamp;
+use crate::walk::walk;
 use crate::{Vault, VaultError, load_note};
 
+/// The index in memory has no trouble with a disk.
+#[cfg(not(feature = "disk-index"))]
+type Trouble = std::convert::Infallible;
+
+/// How long a scan of the vault may keep a search waiting.
+const PIECE: Duration = Duration::from_millis(50);
 /// A walk that takes longer than this is not made again for every key typed.
-const SLOW_WALK: Duration = Duration::from_millis(100);
+const SLOW_WALK: Duration = Duration::from_millis(25);
+/// The same where there are too few files for that: the computer was busy for
+/// a moment, and an answer by the names of before would only be older. A
+/// folder on a network can be slower.
+const SLOW_WALK_OF_FEW: Duration = Duration::from_millis(250);
+const FEW: usize = 10_000;
 
 /// How far reading the vault is, in files or in notes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -53,6 +72,8 @@ pub struct FoundByMeaning {
 
 struct ReadPassage {
     range: Range<usize>,
+    /// Too short to be shown as found by its meaning.
+    brief: bool,
     key: String,
     vector: Arc<[f32]>,
 }
@@ -90,14 +111,208 @@ fn spread<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R
     })
 }
 
+/// The index in memory, with what it was read from.
 #[derive(Default)]
-struct State {
+struct Memory {
     index: FindIndex,
-    stamps: HashMap<String, Stamp>,
+    /// By number in the index.
+    stamps: Vec<Stamp>,
     /// The links of notes whose text is still the one they were read from.
     links: HashMap<String, NoteLinks>,
+}
+
+impl Memory {
+    fn set_stamp(&mut self, path: &str, stamp: Stamp) {
+        if let Some(number) = self.index.number(path) {
+            let number = number as usize;
+            if self.stamps.len() <= number {
+                self.stamps.resize(number + 1, Stamp::NEVER);
+            }
+            self.stamps[number] = stamp;
+        }
+    }
+}
+
+/// A note's path and its tags.
+#[cfg(feature = "disk-index")]
+type Tagged = (Box<str>, Arc<[String]>);
+
+enum Kept {
+    Memory(Box<Memory>),
+    #[cfg(feature = "disk-index")]
+    Disk(Box<DiskIndex>),
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Self::Memory(Box::default())
+    }
+}
+
+/// How many files are in the index, by number, for a walk of the vault.
+enum Known<'a> {
+    Memory(&'a Memory),
+    #[cfg(feature = "disk-index")]
+    Disk(&'a disk_index::Table),
+}
+
+impl Known<'_> {
+    /// The file's number, and whether it is as the index knows it.
+    fn look(&self, path: &str, stamp: &Stamp) -> (Option<u32>, bool) {
+        match self {
+            Self::Memory(memory) => {
+                let number = memory.index.number(path);
+                let known = number.and_then(|number| memory.stamps.get(number as usize));
+                (number, known == Some(stamp))
+            }
+            #[cfg(feature = "disk-index")]
+            Self::Disk(table) => {
+                let number = table.number(path);
+                let known = number.and_then(|number| table.stamp(number));
+                (number, known == Some(stamp.to_bytes()))
+            }
+        }
+    }
+}
+
+impl Known<'_> {
+    /// The stamp a file had when the vault was last looked through, for the
+    /// index in memory.
+    fn stamp(&self, path: &str) -> Option<Stamp> {
+        match self {
+            Self::Memory(memory) => {
+                let number = memory.index.number(path)?;
+                memory.stamps.get(number as usize).copied()
+            }
+            #[cfg(feature = "disk-index")]
+            Self::Disk(_) => None,
+        }
+    }
+}
+
+impl Kept {
+    fn known(&self) -> Known<'_> {
+        match self {
+            Self::Memory(memory) => Known::Memory(memory),
+            #[cfg(feature = "disk-index")]
+            Self::Disk(index) => Known::Disk(index.table()),
+        }
+    }
+
+    fn numbers(&self) -> u32 {
+        match self {
+            Self::Memory(memory) => memory.index.numbers(),
+            #[cfg(feature = "disk-index")]
+            Self::Disk(index) => index.numbers(),
+        }
+    }
+
+    fn path(&self, number: u32) -> Option<&str> {
+        match self {
+            Self::Memory(memory) => memory.index.card(number).map(Card::path),
+            #[cfg(feature = "disk-index")]
+            Self::Disk(index) => index.card(number).map(Card::path),
+        }
+    }
+
+    fn files(&self) -> usize {
+        match self {
+            Self::Memory(memory) => memory.index.files(),
+            #[cfg(feature = "disk-index")]
+            Self::Disk(index) => index.files(),
+        }
+    }
+
+    /// The notes whose text was read.
+    fn notes(&self) -> impl Iterator<Item = &str> {
+        (0..self.numbers()).filter_map(|number| match self {
+            Self::Memory(memory) => memory
+                .index
+                .card(number)
+                .filter(|card| card.is_note())
+                .map(Card::path),
+            #[cfg(feature = "disk-index")]
+            Self::Disk(index) => index
+                .card(number)
+                .filter(|card| card.is_note())
+                .map(Card::path),
+        })
+    }
+
+    fn has_note(&self, path: &str) -> bool {
+        match self {
+            Self::Memory(memory) => memory.index.source(path).is_some(),
+            #[cfg(feature = "disk-index")]
+            Self::Disk(index) => index
+                .number(path)
+                .and_then(|number| index.card(number))
+                .is_some_and(Card::is_note),
+        }
+    }
+
+    fn note_count(&self) -> usize {
+        match self {
+            Self::Memory(memory) => memory.index.notes().count(),
+            #[cfg(feature = "disk-index")]
+            Self::Disk(index) => index.note_count(),
+        }
+    }
+
+    /// The text a note has in the index.
+    fn text(&self, path: &str, vault: &Vault) -> Option<Arc<str>> {
+        match self {
+            Self::Memory(memory) => memory.index.text(memory.index.number(path)?),
+            #[cfg(feature = "disk-index")]
+            Self::Disk(index) => {
+                let stamp = index.table().stamp(index.number(path)?)?;
+                vault.text_under(path, &stamp)
+            }
+        }
+    }
+}
+
+/// Asks the search index; None when the file on the disk could not be read,
+/// which has begun another one: ask again.
+macro_rules! ask {
+    ($state:expr, $vault:expr, |$search:ident| $answer:expr) => {{
+        let answer: Result<_, Trouble> = match &$state.kept {
+            Kept::Memory(memory) => {
+                let $search = Search(&memory.index);
+                Ok($answer)
+            }
+            #[cfg(feature = "disk-index")]
+            Kept::Disk(index) => {
+                index.ask(&|path, stamp| $vault.text_under(path, stamp), |shelf| {
+                    let $search = Search(shelf);
+                    $answer
+                })
+            }
+        };
+        match answer {
+            Ok(answer) => Some(answer),
+            Err(trouble) => {
+                $state.repair($vault, trouble);
+                None
+            }
+        }
+    }};
+}
+
+#[derive(Default)]
+struct State {
+    kept: Kept,
+    /// The folder of the index on the disk and the vault's mark for tasks,
+    /// until the index is first asked: opening a large one takes a moment.
+    #[cfg(feature = "disk-index")]
+    unopened: Option<(std::path::PathBuf, String)>,
     /// Notes whose text is not read yet, or changed.
     waiting: VecDeque<String>,
+    /// Those of them the index on the disk has as they were, by number.
+    #[cfg(feature = "disk-index")]
+    queued: Vec<bool>,
+    /// How often the file on the disk had to be begun again.
+    #[cfg(feature = "disk-index")]
+    repairs: u32,
     /// Those the model has read.
     read: HashMap<String, Vec<ReadPassage>>,
     /// Those of them that mean much the same.
@@ -106,6 +321,9 @@ struct State {
     walked: Option<(Instant, Duration)>,
     /// Whether vectors of passages that are gone were dropped since the last change.
     pruned: bool,
+    /// Texts read into the index so far.
+    #[cfg(feature = "fill-counters")]
+    texts: u64,
 }
 
 #[derive(Default)]
@@ -114,19 +332,29 @@ pub(crate) struct Finder(Mutex<State>);
 impl Finder {
     fn lock(&self) -> MutexGuard<'_, State> {
         // The index is derived: after a panic it is built again.
-        self.0.lock().unwrap_or_else(|poisoned| {
+        #[cfg_attr(not(feature = "disk-index"), allow(unused_mut))]
+        let mut state = self.0.lock().unwrap_or_else(|poisoned| {
             let mut state = poisoned.into_inner();
-            *state = State::default();
+            state.forget();
             self.0.clear_poison();
             state
-        })
+        });
+        #[cfg(feature = "disk-index")]
+        if let Some((dir, filter)) = state.unopened.take()
+            // Else it stays in memory: search works, and starts anew each time.
+            && let Ok(index) = DiskIndex::open(&dir, &filter)
+        {
+            state.kept = Kept::Disk(Box::new(index));
+        }
+        state
     }
 
     /// Uses the texts `known` has instead of copies of the same.
     pub(crate) fn share_texts(&self, known: &[(String, Arc<str>)]) {
-        let mut state = self.lock();
-        for (path, source) in known {
-            state.index.share(path, source);
+        if let Kept::Memory(memory) = &mut self.lock().kept {
+            for (path, source) in known {
+                memory.index.share(path, source);
+            }
         }
     }
 
@@ -138,16 +366,79 @@ impl Finder {
     }
 }
 
+/// What a walk found out about a file.
+enum Look {
+    Same(u32),
+    Changed {
+        number: Option<u32>,
+        path: String,
+        stamp: Stamp,
+        note: bool,
+    },
+}
+
 impl State {
+    /// Forgets everything that is derived from the notes; the file on the
+    /// disk, if there is one, is as good as before.
+    fn forget(&mut self) {
+        #[cfg(feature = "disk-index")]
+        let unopened = match std::mem::take(&mut self.kept) {
+            Kept::Disk(index) => Some((index.dir().to_owned(), index.filter().to_owned())),
+            Kept::Memory(_) => self.unopened.take(),
+        };
+        *self = Self {
+            #[cfg(feature = "disk-index")]
+            unopened,
+            ..Self::default()
+        };
+    }
+
+    /// Begins the index again after `trouble` with its file, in memory when
+    /// the disk does not get better.
+    #[cfg(feature = "disk-index")]
+    fn repair(&mut self, vault: &Vault, _trouble: Trouble) {
+        const TIMES: u32 = 3;
+        self.repairs += 1;
+        if self.repairs > TIMES || self.begin_again(vault).is_err() {
+            self.kept = Kept::default();
+        }
+    }
+
+    #[cfg(not(feature = "disk-index"))]
+    fn repair(&mut self, _: &Vault, trouble: Trouble) {
+        match trouble {}
+    }
+
+    /// Leaves the file on the disk for a new one, and reads every note again.
+    #[cfg(feature = "disk-index")]
+    fn begin_again(&mut self, vault: &Vault) -> io::Result<()> {
+        self.waiting.clear();
+        self.queued.clear();
+        self.walked = None;
+        self.read.clear();
+        self.near.clear();
+        self.pruned = false;
+        // They hold tasks under the filter of before.
+        vault.note_cache.clear();
+        match &mut self.kept {
+            Kept::Disk(index) => index.again(&vault.task_filter().unwrap_or_default()),
+            Kept::Memory(_) => Ok(()),
+        }
+    }
+
     /// Brings the names up to date and reads changed notes for up to `budget`.
     fn refresh(&mut self, vault: &Vault, budget: Duration) -> Result<(), VaultError> {
         let started = Instant::now();
+        let slow = if self.kept.files() < FEW {
+            SLOW_WALK_OF_FEW
+        } else {
+            SLOW_WALK
+        };
         if self
             .walked
-            .is_none_or(|(ended, took)| took < SLOW_WALK || ended.elapsed() > took * 4)
+            .is_none_or(|(ended, took)| took < slow || ended.elapsed() > took * 4)
         {
             self.walk(vault)?;
-            self.walked = Some((Instant::now(), started.elapsed()));
         }
         self.read_waiting(vault, budget.saturating_sub(started.elapsed()))
     }
@@ -159,15 +450,34 @@ impl State {
         while started.elapsed() < budget && !self.waiting.is_empty() {
             let count = self.waiting.len().min(PIECE);
             let paths: Vec<String> = self.waiting.drain(..count).collect();
+            #[cfg(feature = "fill-counters")]
+            {
+                self.texts += count as u64;
+            }
+            #[cfg(feature = "disk-index")]
+            if let Kept::Disk(index) = &self.kept {
+                let filter = index.filter();
+                let read = spread(&paths, |path| vault.read_for_disk(path, filter));
+                let mut failed = Ok(());
+                for (path, read) in paths.iter().zip(read) {
+                    failed = failed.and(self.keep_on_disk(path, read));
+                }
+                self.settle(vault, false);
+                failed?;
+                continue;
+            }
+            let stamps = self.kept.known();
             let read = spread(&paths, |path| {
                 // A scan of the vault may have read it already.
-                let known = self
-                    .stamps
-                    .get(path)
-                    .filter(|stamp| **stamp != Stamp::NEVER)
-                    .and_then(|stamp| Some((vault.note_cache.get(path, *stamp)?, *stamp)));
+                let known = stamps
+                    .stamp(path)
+                    .filter(|stamp| *stamp != Stamp::NEVER)
+                    .and_then(|stamp| {
+                        let note = vault.note_cache.get(path, stamp)?;
+                        Some((Arc::clone(note.text()?), stamp))
+                    });
                 let loaded = match known {
-                    Some((note, stamp)) => Ok((Arc::clone(&note.source), stamp)),
+                    Some(known) => Ok(known),
                     None => vault.load_for_search(path),
                 };
                 loaded.map(|(source, after)| {
@@ -176,8 +486,8 @@ impl State {
                         source: Some(&source),
                         modified: written(&after),
                     })
-                    .sharing(Arc::clone(&source));
-                    (source, after, file)
+                    .sharing(source);
+                    (after, file)
                 })
             });
             let mut left = paths.into_iter();
@@ -192,118 +502,258 @@ impl State {
                 }
             }
         }
+        #[cfg(feature = "disk-index")]
+        self.settle(vault, false);
         Ok(())
     }
 
+    /// Writes to the disk what is due, or everything that is read `now`.
+    #[cfg(feature = "disk-index")]
+    fn settle(&mut self, vault: &Vault, now: bool) {
+        let done = self.waiting.is_empty();
+        if let Kept::Disk(index) = &mut self.kept
+            && let Err(trouble) = index.settle(done || now, now)
+        {
+            self.repair(vault, trouble);
+        }
+    }
+
     fn walk(&mut self, vault: &Vault) -> Result<(), VaultError> {
-        let mut gone: HashSet<String> = self.stamps.keys().cloned().collect();
-        let mut changed = Vec::new();
+        let started = Instant::now();
+        #[cfg(feature = "disk-index")]
+        self.follow(vault);
+        let known = self.kept.known();
         // Every client shares this index, so it holds the whole vault; what a
         // client may read is decided for each answer.
-        visit_files(
-            &vault.root,
-            "",
-            &crate::access::Access::default(),
-            false,
-            &mut |directory, name, path| {
-                let note = is_markdown(name);
-                if !(note
-                    || is_base(name)
-                    || is_sheet(name)
-                    || is_canvas(name)
-                    || is_excalidraw(name)
-                    || is_artifact(name))
-                {
-                    return Ok(());
+        let looks = walk(&vault.root, |directory, name, path| {
+            let note = is_markdown(name);
+            if !(note
+                || is_base(name)
+                || is_sheet(name)
+                || is_canvas(name)
+                || is_excalidraw(name)
+                || is_artifact(name))
+            {
+                return Ok(None);
+            }
+            let stamp = match Stamp::read(directory, name) {
+                Ok(stamp) => stamp,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error.into()),
+            };
+            Ok(Some(match known.look(path, &stamp) {
+                (Some(number), true) => Look::Same(number),
+                (number, _) => Look::Changed {
+                    number,
+                    path: path.to_owned(),
+                    stamp,
+                    note,
+                },
+            }))
+        })?;
+        let mut there = vec![false; self.kept.numbers() as usize];
+        let mut changed = Vec::new();
+        for look in looks {
+            match look {
+                Look::Same(number) => there[number as usize] = true,
+                Look::Changed {
+                    number,
+                    path,
+                    stamp,
+                    note,
+                } => {
+                    if let Some(number) = number {
+                        there[number as usize] = true;
+                    }
+                    changed.push((number, path, stamp, note));
                 }
-                let stamp = match Stamp::read(directory, name) {
-                    Ok(stamp) => stamp,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-                    Err(error) => return Err(error.into()),
-                };
-                gone.remove(path);
-                if self.stamps.get(path) != Some(&stamp) {
-                    changed.push((path.to_owned(), stamp, note));
-                }
-                Ok(())
-            },
-        )?;
-        for path in gone {
-            self.stamps.remove(&path);
-            self.index.remove(&path);
-            self.links.remove(&path);
-            self.read.remove(&path);
-            self.near.remove(&path);
-            self.pruned = false;
+            }
         }
-        for (path, stamp, note) in changed {
-            let modified = written(&stamp);
-            if self.stamps.insert(path.clone(), stamp).is_none() || !note {
-                self.index.upsert(FindFile {
-                    path: &path,
+        for number in (0..self.kept.numbers()).filter(|number| !there[*number as usize]) {
+            if let Some(path) = self.kept.path(number).map(str::to_owned) {
+                self.remove(vault, number, &path);
+            }
+        }
+        // In one order, so that ties come out the same.
+        changed.sort_unstable_by(|a, b| a.1.cmp(&b.1));
+        // A new file is found by its name until it is read; others have
+        // nothing else.
+        let named = spread(&changed, |(number, path, stamp, note)| {
+            (number.is_none() || !note).then(|| {
+                FindIndex::read(FindFile {
+                    path,
                     source: None,
-                    modified,
-                });
+                    modified: written(stamp),
+                })
+            })
+        });
+        for ((number, path, stamp, note), named) in changed.into_iter().zip(named) {
+            match &mut self.kept {
+                Kept::Memory(memory) => {
+                    if let Some(file) = named {
+                        memory.index.put(file);
+                    }
+                    memory.set_stamp(&path, stamp);
+                }
+                #[cfg(feature = "disk-index")]
+                Kept::Disk(index) => {
+                    let settled = stamp.is_settled(std::time::SystemTime::now());
+                    match named {
+                        Some(file) if note => index.put_name(&file),
+                        Some(file) => index.put(&file, stamp, settled, None),
+                        None => {}
+                    }
+                    if !note {
+                        continue;
+                    }
+                    // It stays as it is in the index until it is read, so the
+                    // next walk finds it changed again.
+                    let number = number.or_else(|| index.number(&path));
+                    if let Some(number) = number.map(|number| number as usize) {
+                        if self.queued.len() <= number {
+                            self.queued.resize(number + 1, false);
+                        }
+                        if std::mem::replace(&mut self.queued[number], true) {
+                            continue;
+                        }
+                    }
+                    self.read.remove(&path);
+                    self.near.remove(&path);
+                    self.pruned = false;
+                }
             }
             if note {
                 self.waiting.push_back(path);
             }
         }
+        self.walked = Some((Instant::now(), started.elapsed()));
         Ok(())
+    }
+
+    /// Takes over what other windows wrote, and begins again when the vault
+    /// has another mark for its tasks.
+    #[cfg(feature = "disk-index")]
+    fn follow(&mut self, vault: &Vault) {
+        let Kept::Disk(index) = &mut self.kept else {
+            return;
+        };
+        if vault
+            .task_filter()
+            .is_ok_and(|filter| filter != index.filter())
+        {
+            if self.begin_again(vault).is_err() {
+                self.kept = Kept::default();
+            }
+        } else if let Err(trouble) = index.take_over() {
+            self.repair(vault, trouble);
+        }
+    }
+
+    fn remove(&mut self, vault: &Vault, number: u32, path: &str) {
+        match &mut self.kept {
+            Kept::Memory(memory) => {
+                memory.index.remove(path);
+                memory.links.remove(path);
+                if let Some(stamp) = memory.stamps.get_mut(number as usize) {
+                    *stamp = Stamp::NEVER;
+                }
+            }
+            #[cfg(feature = "disk-index")]
+            Kept::Disk(index) => {
+                index.remove(number);
+                vault.note_cache.remove(path);
+                if let Some(queued) = self.queued.get_mut(number as usize) {
+                    *queued = false;
+                }
+            }
+        }
+        self.read.remove(path);
+        self.near.remove(path);
+        self.pruned = false;
     }
 
     fn keep(
         &mut self,
         path: &str,
-        loaded: Result<(Arc<str>, Stamp, ReadFile), VaultError>,
+        loaded: Result<(Stamp, ReadFile), VaultError>,
     ) -> Result<(), VaultError> {
         // Deleted since it was put on the list.
-        let Some(stamp) = self.stamps.get(path).copied() else {
+        let Some(stamp) = self.kept.known().stamp(path) else {
             return Ok(());
         };
+        let mut kept = stamp;
         let file = match loaded {
-            Ok((source, after, file)) => {
+            Ok((after, file)) => {
                 if after != stamp {
                     // Changed while it was read: the next walk reads it again.
-                    self.stamps.insert(path.to_owned(), Stamp::NEVER);
-                }
-                if self.index.source(path) == Some(&*source) {
-                    return Ok(());
+                    kept = Stamp::NEVER;
                 }
                 file
             }
-            Err(VaultError::NotRegularFile) => self.unread(path, stamp),
-            Err(VaultError::Io(error))
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                ) =>
-            {
-                self.unread(path, stamp)
-            }
+            Err(error) if is_unreadable(&error) => unread(path, stamp),
             Err(error) => return Err(error),
         };
-        self.index.put(file);
-        self.links.remove(path);
+        if let Kept::Memory(memory) = &mut self.kept {
+            let (read, known) = (file.card(), memory.index.number(path));
+            let same = known
+                .and_then(|number| memory.index.card(number))
+                .is_some_and(|known| {
+                    known.is_note()
+                        && known.modified() == read.modified()
+                        && known.source() == read.source()
+                });
+            memory.set_stamp(path, kept);
+            if same {
+                return Ok(());
+            }
+            memory.index.put(file);
+            memory.links.remove(path);
+        }
         self.read.remove(path);
         self.near.remove(path);
         self.pruned = false;
         Ok(())
     }
 
-    /// A note whose text cannot be read is found by its name.
-    fn unread(&self, path: &str, stamp: Stamp) -> ReadFile {
-        FindIndex::read(FindFile {
-            path,
-            source: None,
-            modified: written(&stamp),
-        })
+    /// The same for the index on the disk.
+    #[cfg(feature = "disk-index")]
+    fn keep_on_disk(&mut self, path: &str, read: ReadForDisk) -> Result<(), VaultError> {
+        let Kept::Disk(index) = &mut self.kept else {
+            return Ok(());
+        };
+        // Deleted since it was put on the list.
+        let Some(number) = index.number(path) else {
+            return Ok(());
+        };
+        if let Some(queued) = self.queued.get_mut(number as usize) {
+            *queued = false;
+        }
+        let (stamp, settled) = (read.stamp, read.settled);
+        match read.note {
+            Ok((file, record)) => index.put(&file, stamp, settled, Some(record)),
+            Err(error) => {
+                // Found by its name, and not read again until it changes; at
+                // the next start again, unless it is no text at all.
+                let hopeless = is_unreadable(&error);
+                index.put(&unread(path, stamp), stamp, settled && hopeless, None);
+                if !hopeless {
+                    return Err(error);
+                }
+            }
+        }
+        self.read.remove(path);
+        self.near.remove(path);
+        self.pruned = false;
+        Ok(())
     }
 
     /// Reads the links of notes that have none yet for up to `budget`; whether all have them now.
     fn read_links(&mut self, budget: Duration) -> bool {
         const PIECE: usize = 512;
-        let State { index, links, .. } = self;
+        let Kept::Memory(memory) = &mut self.kept else {
+            return true;
+        };
+        let Memory { index, links, .. } = &mut **memory;
         let missing: Vec<&str> = index
             .notes()
             .filter(|path| !links.contains_key(*path))
@@ -327,17 +777,57 @@ impl State {
 
     fn reading(&self) -> Option<Reading> {
         (!self.waiting.is_empty()).then(|| Reading {
-            done: self.stamps.len().saturating_sub(self.waiting.len()),
-            total: self.stamps.len(),
+            done: self.kept.files().saturating_sub(self.waiting.len()),
+            total: self.kept.files(),
         })
     }
 
     fn read_by_model(&self) -> Reading {
+        // Changed notes the index on the disk has as they were are in both.
+        let waiting = match &self.kept {
+            Kept::Memory(_) => self.waiting.len(),
+            #[cfg(feature = "disk-index")]
+            Kept::Disk(_) => self
+                .waiting
+                .iter()
+                .filter(|path| !self.kept.has_note(path))
+                .count(),
+        };
         Reading {
             done: self.read.len(),
-            total: self.index.notes().count() + self.waiting.len(),
+            total: self.kept.note_count() + waiting,
         }
     }
+}
+
+/// A note whose text cannot be read is found by its name.
+fn unread(path: &str, stamp: Stamp) -> ReadFile {
+    FindIndex::read(FindFile {
+        path,
+        source: None,
+        modified: written(&stamp),
+    })
+}
+
+/// Whether a file is gone, or no text that could be read later.
+fn is_unreadable(error: &VaultError) -> bool {
+    match error {
+        VaultError::NotRegularFile => true,
+        VaultError::Io(error) => matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+        ),
+        _ => false,
+    }
+}
+
+/// A note as the index on the disk takes it.
+#[cfg(feature = "disk-index")]
+struct ReadForDisk {
+    stamp: Stamp,
+    /// Whether the next change of the file is sure to show in its stamp.
+    settled: bool,
+    note: Result<(ReadFile, disk_index::Record), VaultError>,
 }
 
 impl Vault {
@@ -351,44 +841,110 @@ impl Vault {
         Ok((Arc::from(note.source()), Stamp::of_file(&file)?))
     }
 
+    /// The text of the note at `path`, if its file has this stamp.
+    #[cfg(feature = "disk-index")]
+    fn text_under(&self, path: &str, stamp: &[u8; Stamp::BYTES]) -> Option<Arc<str>> {
+        let known = Stamp::from_bytes(stamp)?;
+        if let Some(note) = self.note_cache.get(path, known)
+            && let Some(text) = note.text()
+        {
+            return Some(Arc::clone(text));
+        }
+        let (text, after) = self.load_for_search(path).ok()?;
+        (after == known).then_some(text)
+    }
+
+    #[cfg(feature = "disk-index")]
+    fn read_for_disk(&self, path: &str, filter: &str) -> ReadForDisk {
+        let read = || -> Result<(Stamp, bool, ReadFile, disk_index::Record), VaultError> {
+            let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+            let directory = self.folder(parent)?;
+            let now = std::time::SystemTime::now();
+            // A note that changes while it is read is not kept under the
+            // stamp of either text.
+            let note = self
+                .cached_note(&directory, name.as_ref(), path)?
+                .ok_or(VaultError::NotRegularFile)?;
+            let source = note.source();
+            let file = FindIndex::read(FindFile {
+                path,
+                source: Some(source),
+                modified: written(&note.stamp),
+            });
+            let settled = note.stamp != Stamp::NEVER && note.stamp.is_settled(now);
+            Ok((note.stamp, settled, file, note.record(path, filter).pack()))
+        };
+        match read() {
+            Ok((stamp, settled, file, record)) => ReadForDisk {
+                stamp,
+                settled,
+                note: Ok((file, record)),
+            },
+            Err(error) => {
+                let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+                let stamp = self
+                    .folder(parent)
+                    .and_then(|directory| Stamp::read(&directory, name));
+                ReadForDisk {
+                    stamp: stamp.unwrap_or(Stamp::NEVER),
+                    settled: true,
+                    note: Err(error),
+                }
+            }
+        }
+    }
+
     /// Notes, tables, drawings and bases this client may read that match,
     /// best first. Reads changed files for up to `budget` before it answers.
     pub fn find_notes(&self, request: &FindRequest, budget: Duration) -> Result<Found, VaultError> {
         let mut state = self.finder.lock();
         state.refresh(self, budget)?;
-        let page = state
-            .index
-            .find(request, |path| self.access.can_read(path))
-            .map_err(|error| match error {
-                pkm_retrieval::search::SearchError::InvalidCursor => VaultError::InvalidCursor,
-                _ => VaultError::InvalidSearchCriteria,
-            })?;
+        let page = loop {
+            match ask!(state, self, |search| search
+                .find(request, |path| self.access.can_read(path)))
+            {
+                Some(page) => break page,
+                None => state.refresh(self, budget)?,
+            }
+        }
+        .map_err(|error| match error {
+            pkm_retrieval::search::SearchError::InvalidCursor => VaultError::InvalidCursor,
+            _ => VaultError::InvalidSearchCriteria,
+        })?;
         Ok(Found {
             page,
             reading: state.reading(),
         })
     }
 
+    /// Reads changed notes for up to `budget`, as a search does before it
+    /// answers; how far it is, or None when all are read. For a host that
+    /// has nothing to ask yet.
+    pub fn read_ahead_for(&self, budget: Duration) -> Result<Option<Reading>, VaultError> {
+        let mut state = self.finder.lock();
+        state.refresh(self, budget)?;
+        Ok(state.reading())
+    }
+
     /// The types, tags and folders of the notes this client may read.
     pub fn search_choices(&self, budget: Duration) -> Result<Choices, VaultError> {
         let mut state = self.finder.lock();
-        state.refresh(self, budget)?;
-        Ok(state.index.choices(|path| self.access.can_read(path)))
+        loop {
+            state.refresh(self, budget)?;
+            if let Some(choices) = ask!(state, self, |search| search
+                .choices(|path| self.access.can_read(path)))
+            {
+                return Ok(choices);
+            }
+        }
     }
 
     /// The notes this client may read that are most like `path`: by meaning
     /// once a model has read them, else by their words. Changed notes are
     /// read first, a little at a time, so that a search meanwhile is answered.
     pub fn similar_notes(&self, path: &str, limit: usize) -> Result<Vec<SimilarHit>, VaultError> {
-        const PIECE: Duration = Duration::from_millis(50);
         self.finder.lock().refresh(self, PIECE)?;
-        while {
-            let mut state = self.finder.lock();
-            state.read_waiting(self, PIECE)?;
-            state.reading().is_some()
-        } {
-            std::thread::yield_now();
-        }
+        self.read_all()?;
         let near = self.near_pairs(&SimilarOptions {
             per_note: limit.max(DEFAULT_PER_NOTE),
             max_pairs: MAX_PAIRS,
@@ -405,11 +961,29 @@ impl Vault {
                 })
                 .collect());
         }
-        Ok(self
-            .finder
-            .lock()
-            .index
-            .similar_to(path, limit, |path| self.access.can_read(path)))
+        loop {
+            let mut state = self.finder.lock();
+            if let Some(hits) = ask!(state, self, |search| search.similar_to(
+                path,
+                limit,
+                |path| self.access.can_read(path)
+            )) {
+                return Ok(hits);
+            }
+            state.refresh(self, PIECE)?;
+        }
+    }
+
+    /// Reads every note that waits, a little at a time.
+    fn read_all(&self) -> Result<(), VaultError> {
+        while {
+            let mut state = self.finder.lock();
+            state.read_waiting(self, PIECE)?;
+            state.reading().is_some()
+        } {
+            std::thread::yield_now();
+        }
+        Ok(())
     }
 
     /// The same answer as [`Vault::graph`], from what is kept in memory: only
@@ -418,18 +992,23 @@ impl Vault {
     /// is there; reading is done a little at a time, so that a search
     /// meanwhile is answered.
     pub fn kept_graph(&self, options: &GraphOptions) -> Result<Graph, VaultError> {
-        const PIECE: Duration = Duration::from_millis(50);
-        {
-            let mut state = self.finder.lock();
-            let started = Instant::now();
-            state.walk(self)?;
-            state.walked = Some((Instant::now(), started.elapsed()));
+        #[cfg(feature = "disk-index")]
+        if let Some(notes) = self.kept_notes(None)? {
+            return Ok(pkm_retrieval::graph::build_from(
+                &KeptNotes { vault: self, notes },
+                options,
+            ));
         }
+        self.finder.lock().walk(self)?;
         loop {
             let mut state = self.finder.lock();
             state.read_waiting(self, PIECE)?;
             if state.reading().is_none() && state.read_links(PIECE) {
-                let State { index, links, .. } = &*state;
+                let Kept::Memory(memory) = &state.kept else {
+                    drop(state);
+                    return self.kept_graph(options);
+                };
+                let Memory { index, links, .. } = &**memory;
                 let mut notes: Vec<ReadNote> = index
                     .notes()
                     .filter(|path| self.access.can_read(path))
@@ -460,7 +1039,15 @@ impl Vault {
         let Some(dense) = self.dense() else {
             return Ok(None);
         };
-        let words = self.finder.lock().index.plain_words(&request.query);
+        let words = {
+            let mut state = self.finder.lock();
+            loop {
+                if let Some(words) = ask!(state, self, |search| search.plain_words(&request.query))
+                {
+                    break words;
+                }
+            }
+        };
         // The model works outside the lock: a search by words never waits for it.
         let query = if words.trim().is_empty() {
             None
@@ -472,26 +1059,31 @@ impl Vault {
                     .map_err(io::Error::other)?,
             )
         };
-        let state = self.finder.lock();
+        let mut state = self.finder.lock();
         let hits = match query {
             None => Vec::new(),
-            Some(query) => {
-                let scored = state.read.iter().flat_map(|(path, passages)| {
-                    let query = &query;
-                    passages.iter().map(move |passage| {
-                        let score = query
+            Some(query) => loop {
+                let found = ask!(state, self, |search| {
+                    let scored = state.read.iter().flat_map(|(path, passages)| {
+                        let query = &query;
+                        passages
                             .iter()
-                            .zip(passage.vector.iter())
-                            .map(|(a, b)| a * b)
-                            .sum();
-                        (path.as_str(), passage.range.clone(), score)
-                    })
+                            .filter(|passage| !passage.brief)
+                            .map(move |passage| {
+                                let score = query
+                                    .iter()
+                                    .zip(passage.vector.iter())
+                                    .map(|(a, b)| a * b)
+                                    .sum();
+                                (path.as_str(), passage.range.clone(), score)
+                            })
+                    });
+                    search.by_meaning(request, scored, alone, |path| self.access.can_read(path))
                 });
-                state
-                    .index
-                    .by_meaning(request, scored, alone, |path| self.access.can_read(path))
-                    .map_err(|_| VaultError::InvalidSearchCriteria)?
-            }
+                if let Some(found) = found {
+                    break found.map_err(|_| VaultError::InvalidSearchCriteria)?;
+                }
+            },
         };
         Ok(Some(FoundByMeaning {
             hits,
@@ -514,7 +1106,7 @@ impl Vault {
             let next = {
                 let mut state = self.finder.lock();
                 let path = state
-                    .index
+                    .kept
                     .notes()
                     .find(|path| !state.read.contains_key(*path))
                     .map(str::to_owned);
@@ -529,8 +1121,10 @@ impl Vault {
                     state.pruned = true;
                 }
                 path.map(|path| {
-                    let source = state.index.source(&path).unwrap_or_default().to_owned();
-                    let passages = state.index.passages(&path);
+                    // A note that changed meanwhile is read again after the
+                    // next walk; till then it has no passages.
+                    let source = state.kept.text(&path, self).unwrap_or_else(|| "".into());
+                    let passages = pkm_retrieval::find::model_passages(&path, &source);
                     (path, source, passages)
                 })
             };
@@ -553,6 +1147,7 @@ impl Vault {
                 .zip(vectors)
                 .map(|((passage, (key, _)), vector)| ReadPassage {
                     range: passage.range.clone(),
+                    brief: passage.brief,
                     key,
                     vector,
                 })
@@ -562,7 +1157,8 @@ impl Vault {
             if !self.dense().is_some_and(|now| Arc::ptr_eq(&now, &dense)) {
                 break;
             }
-            if state.index.source(&path) == Some(source.as_str()) {
+            let now = state.kept.text(&path, self).unwrap_or_else(|| "".into());
+            if now == source && state.kept.has_note(&path) {
                 let vectors = read.iter().map(|passage| &*passage.vector);
                 state.near.set(&path, vectors, dense.embedder.unrelated());
                 state.read.insert(path, read);
@@ -594,5 +1190,358 @@ impl Vault {
         let state = self.finder.lock();
         let read = state.read_by_model();
         self.dense().is_some() && read.done == read.total && state.walked.is_some()
+    }
+}
+
+/// What the index on the disk adds to a vault.
+#[cfg(feature = "disk-index")]
+mod on_disk {
+    use std::path::{Path, PathBuf};
+
+    use pkm_retrieval::graph;
+
+    use super::*;
+
+    /// How much of the notes stays in memory beside the index on the disk.
+    const ROOM: usize = 128 << 20;
+
+    /// A note the index on the disk knows, with its number there.
+    pub(crate) struct KeptPath {
+        pub(crate) path: Box<str>,
+        number: u32,
+    }
+
+    /// Notes for the graph, read from the disk one after another.
+    pub(super) struct KeptNotes<'v> {
+        pub(super) vault: &'v Vault,
+        pub(super) notes: Vec<KeptPath>,
+    }
+
+    impl graph::Notes for KeptNotes<'_> {
+        fn count(&self) -> usize {
+            self.notes.len()
+        }
+        fn path(&self, at: usize) -> &str {
+            &self.notes[at].path
+        }
+        fn read(&self, at: usize, visit: &mut dyn FnMut(&[String], &[graph::Link])) {
+            if let Ok(Some(note)) = self.vault.facts(&self.notes[at]) {
+                visit(note.tags(), &note.links);
+            }
+        }
+        fn text(&self, at: usize) -> Option<Arc<str>> {
+            let note = self.vault.facts(&self.notes[at]).ok()??;
+            self.vault.text_of(&self.notes[at].path, &note)
+        }
+    }
+
+    impl Vault {
+        /// Keeps the search index in `dir`, a folder of this vault alone in
+        /// the app's own data, so that the next start reads changed notes
+        /// only. It is shared with every view of this vault. Without it, or
+        /// when `dir` cannot be used, everything is in memory. It is opened
+        /// by the first search.
+        pub fn keep_index(&self, dir: &Path) -> io::Result<()> {
+            // Whatever part of it is there tells where it leads.
+            let real = dir
+                .ancestors()
+                .find_map(|part| Some((part, part.canonicalize().ok()?)))
+                .map(|(part, real)| {
+                    let rest = dir.strip_prefix(part).unwrap_or(Path::new(""));
+                    real.join(rest)
+                })
+                .ok_or(io::ErrorKind::NotFound)?;
+            if real.starts_with(self.root_path.canonicalize()?) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the search index cannot be kept inside the vault",
+                ));
+            }
+            self.note_cache.limit(ROOM);
+            self.note_cache.clear();
+            *self.finder.lock() = State {
+                unopened: Some((dir.to_owned(), self.task_filter().unwrap_or_default())),
+                ..State::default()
+            };
+            Ok(())
+        }
+
+        /// The folder the search index is kept in, if it is on the disk.
+        pub fn index_dir(&self) -> Option<PathBuf> {
+            match &self.finder.lock().kept {
+                Kept::Disk(index) => Some(index.dir().to_owned()),
+                Kept::Memory(_) => None,
+            }
+        }
+
+        /// Writes what the search index has not written yet. For a host
+        /// before it closes a vault: what is not written is read again.
+        pub fn save_index(&self) {
+            self.finder.lock().settle(self, true);
+        }
+
+        /// Forgets the search index and lets it be built again.
+        pub fn rebuild_index(&self) -> io::Result<()> {
+            let mut state = self.finder.lock();
+            state.repairs = 0;
+            state.begin_again(self)
+        }
+
+        /// Looks through the file of the index for damage, once a week, and
+        /// has it built again if there is any. For a thread that has time.
+        pub fn check_index(&self, stop: &dyn Fn() -> bool) -> io::Result<()> {
+            let Some(dir) = self.index_dir().filter(|dir| disk_index::is_check_due(dir)) else {
+                return Ok(());
+            };
+            if DiskIndex::check(&dir, stop)? {
+                if !stop() {
+                    disk_index::checked(&dir)?;
+                }
+                return Ok(());
+            }
+            self.rebuild_index()
+        }
+
+        /// How far reading is, without reading on; None when it is done.
+        pub fn index_reading(&self) -> Option<Reading> {
+            self.finder.lock().reading()
+        }
+
+        /// How many texts were read into the index, test builds only.
+        #[cfg(feature = "fill-counters")]
+        #[doc(hidden)]
+        pub fn indexed_texts_for_tests(&self) -> u64 {
+            self.finder.lock().texts
+        }
+
+        /// The next question looks at the files again, test builds only: after
+        /// a slow walk one is answered by the names of before for a while.
+        #[cfg(feature = "fill-counters")]
+        #[doc(hidden)]
+        pub fn walk_again_for_tests(&self) {
+            self.finder.lock().walked = None;
+        }
+
+        /// Reads what changed, if the index is on the disk; else false.
+        pub(crate) fn finish_reading(&self) -> Result<bool, VaultError> {
+            {
+                let mut state = self.finder.lock();
+                if matches!(state.kept, Kept::Memory(_)) {
+                    return Ok(false);
+                }
+                state.walk(self)?;
+            }
+            while {
+                let mut state = self.finder.lock();
+                // A note that cannot be read is found by its name only.
+                let _ = state.read_waiting(self, PIECE);
+                !state.waiting.is_empty()
+            } {
+                std::thread::yield_now();
+            }
+            Ok(true)
+        }
+
+        /// The notes this client may read, by path, as the files are now;
+        /// None when the index is in memory. With `tasks` those that have
+        /// tasks under this filter, if the index has it.
+        pub(crate) fn kept_notes(
+            &self,
+            tasks: Option<&str>,
+        ) -> Result<Option<Vec<KeptPath>>, VaultError> {
+            if !self.finish_reading()? {
+                return Ok(None);
+            }
+            let state = self.finder.lock();
+            let Kept::Disk(index) = &state.kept else {
+                return Ok(None);
+            };
+            if tasks.is_some_and(|filter| filter != index.filter()) {
+                return Ok(None);
+            }
+            let mut notes: Vec<KeptPath> = (0..index.numbers())
+                .filter_map(|number| Some((number, index.card(number)?)))
+                .filter(|(_, card)| card.is_note() && (tasks.is_none() || card.has_tasks()))
+                .filter(|(_, card)| self.access.can_read(card.path()))
+                .map(|(number, card)| KeptPath {
+                    path: card.path().into(),
+                    number,
+                })
+                .collect();
+            notes.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+            Ok(Some(notes))
+        }
+
+        /// The tags of the notes this client may read, as the files are now;
+        /// None when the index is in memory.
+        pub(crate) fn kept_tags(&self) -> Result<Option<Vec<Tagged>>, VaultError> {
+            let Some(notes) = self.kept_notes(None)? else {
+                return Ok(None);
+            };
+            let state = self.finder.lock();
+            let Kept::Disk(index) = &state.kept else {
+                return Ok(None);
+            };
+            // Many notes have the same few.
+            let mut lists: std::collections::HashSet<Arc<[String]>> = Default::default();
+            Ok(Some(
+                notes
+                    .into_iter()
+                    .filter_map(|note| {
+                        let card = index.card(index.number(&note.path)?)?;
+                        let tags: Vec<String> = card.tags().map(str::to_owned).collect();
+                        let tags = match lists.get(&tags[..]) {
+                            Some(known) => Arc::clone(known),
+                            None => {
+                                let tags: Arc<[String]> = tags.into();
+                                lists.insert(Arc::clone(&tags));
+                                tags
+                            }
+                        };
+                        Some((note.path, tags))
+                    })
+                    .collect(),
+            ))
+        }
+
+        /// What is known of a note without its text; None when it is gone.
+        pub(crate) fn facts(&self, note: &KeptPath) -> Result<Option<Arc<ParsedNote>>, VaultError> {
+            let known = {
+                let mut state = self.finder.lock();
+                state.facts(self, note.number, &note.path)
+            };
+            if known.is_some() {
+                return Ok(known);
+            }
+            // It changed since, or cannot be read.
+            let (parent, name) = note.path.rsplit_once('/').unwrap_or(("", &note.path));
+            match self.folder(parent) {
+                Ok(directory) => self.cached_note(&directory, name.as_ref(), &note.path),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error.into()),
+            }
+        }
+
+        /// The same for the note at `path`, if it has this stamp.
+        pub(crate) fn kept_facts(&self, path: &str, stamp: &Stamp) -> Option<Arc<ParsedNote>> {
+            let mut state = self.finder.lock();
+            let Kept::Disk(index) = &state.kept else {
+                return None;
+            };
+            let number = index
+                .number(path)
+                .filter(|number| index.is_current(*number, stamp))?;
+            state.facts(self, number, path)
+        }
+    }
+
+    impl State {
+        fn facts(&mut self, vault: &Vault, number: u32, path: &str) -> Option<Arc<ParsedNote>> {
+            let Kept::Disk(index) = &self.kept else {
+                return None;
+            };
+            index.card(number).filter(|card| card.path() == path)?;
+            let stamp = Stamp::from_bytes(&index.table().stamp(number)?)?;
+            if stamp == Stamp::NEVER {
+                return None;
+            }
+            if let Some(known) = vault.note_cache.get(path, stamp) {
+                return Some(known);
+            }
+            match index.record_of(number) {
+                Ok(record) => {
+                    let note = Arc::new(ParsedNote::of_record(record?, stamp, index.filter()));
+                    vault.note_cache.offer(path, &note);
+                    Some(note)
+                }
+                Err(trouble) => {
+                    self.repair(vault, trouble);
+                    None
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "disk-index")]
+use on_disk::KeptNotes;
+#[cfg(feature = "disk-index")]
+pub(crate) use on_disk::KeptPath;
+
+#[cfg(not(feature = "disk-index"))]
+impl Vault {
+    pub(crate) fn finish_reading(&self) -> Result<bool, VaultError> {
+        Ok(false)
+    }
+}
+
+impl Vault {
+    /// The text of `note`, which a scan got for `path`, if the file still has it.
+    pub(crate) fn text_of(
+        &self,
+        path: &str,
+        note: &crate::note_cache::ParsedNote,
+    ) -> Option<Arc<str>> {
+        if let Some(text) = note.text() {
+            return Some(Arc::clone(text));
+        }
+        let (text, after) = self.load_for_search(path).ok()?;
+        // A stamp can lie (a copy put back with its old time); what was taken
+        // from other text must not be laid over this one.
+        let same = || pkm_core::Revision::of(text.as_bytes()).to_string() == *note.revision;
+        (after == note.stamp && same()).then_some(text)
+    }
+}
+
+#[cfg(all(test, feature = "disk-index"))]
+mod tests {
+    use super::*;
+    use crate::disk_index::NoteRecord;
+    use crate::note_cache::ParsedNote;
+
+    /// The places of links and tasks belong to the text they were read from.
+    #[test]
+    fn a_text_is_given_only_for_what_was_read_from_it() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("A.md"), "\u{feff}é [[B]]\n").unwrap();
+        let vault = Vault::open(folder.path()).unwrap();
+        let (text, stamp) = vault.load_for_search("A.md").unwrap();
+        let read_from = |revision: String| {
+            let record = NoteRecord {
+                revision,
+                tags: Vec::new(),
+                links: Vec::new(),
+                properties: Default::default(),
+                tasks: Vec::new(),
+            };
+            vault.text_of("A.md", &ParsedNote::of_record(record, stamp, ""))
+        };
+        let now = vault.read_note("A.md").unwrap().revision().to_string();
+        assert_eq!(read_from(now), Some(text));
+        let before = pkm_core::Revision::of(b"[[Old]] \n").to_string();
+        assert_eq!(read_from(before), None);
+    }
+}
+
+#[cfg(test)]
+mod walk_tests {
+    use super::*;
+
+    #[test]
+    fn a_small_vault_is_looked_at_again_although_the_computer_was_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let found = |query: &str| {
+            let request = FindRequest {
+                query: query.to_owned(),
+                ..FindRequest::default()
+            };
+            let found = vault.find_notes(&request, Duration::from_secs(30)).unwrap();
+            found.page.hits.len()
+        };
+        assert_eq!(found("seal"), 0);
+        vault.finder.lock().walked = Some((Instant::now(), Duration::from_millis(200)));
+        std::fs::write(dir.path().join("Pump.md"), "The seal leaks.\n").unwrap();
+        assert_eq!(found("seal"), 1);
     }
 }

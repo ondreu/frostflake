@@ -16,6 +16,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cap_std::fs::Dir;
@@ -23,6 +24,8 @@ use pkm_retrieval::bases::CachedNote;
 use pkm_retrieval::metadata::{self, Link, Task};
 use serde_json::Map;
 
+#[cfg(feature = "disk-index")]
+use crate::disk_index::NoteRecord;
 use crate::sync_replica::Stamp;
 use crate::{Vault, VaultError, load_note};
 // Per-thread counter of cache-miss fills (see fill_count), behind the
@@ -61,7 +64,9 @@ fn heading_for(headings: &[(usize, String)], start_byte: usize) -> Option<String
 /// pay for it with time and with several times the memory of its text.
 pub(crate) struct ParsedNote {
     pub(crate) stamp: Stamp,
-    pub(crate) source: Arc<str>,
+    /// None for a note whose other fields come from the index on the disk:
+    /// they are all filled then, and nobody needs its text.
+    source: Option<Arc<str>>,
     pub(crate) revision: Arc<str>,
     /// Normalized tags of the note (frontmatter and inline), for tag
     /// filters. Derived lazily from `source` on first use.
@@ -90,6 +95,78 @@ pub(crate) struct ParsedNote {
     filtered_tasks: Mutex<Vec<(Box<str>, NoteTasks)>>,
 }
 
+/// Those of a note's links that lead to notes; see [`ParsedNote::read`].
+fn links_to_notes(movable_links: &Arc<[Link]>) -> Arc<[Link]> {
+    let to_note = |link: &Link| {
+        link.kind != metadata::LinkKind::Markdown
+            || std::path::Path::new(&link.target)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+    };
+    if movable_links.iter().all(to_note) {
+        Arc::clone(movable_links)
+    } else {
+        movable_links
+            .iter()
+            .filter(|link| to_note(link))
+            .cloned()
+            .collect()
+    }
+}
+
+/// What a scan of the vault wants to know of its notes.
+#[derive(Clone, Copy)]
+pub(crate) enum Need<'a> {
+    Links,
+    Properties,
+    /// The tasks under this filter: notes without any may be left out.
+    Tasks(Option<&'a str>),
+}
+
+/// The notes of one scan. Their texts are there only when they were read for
+/// it; see [`Vault::text_of`].
+pub(crate) enum NoteScan<'v> {
+    Read(Vec<(String, Arc<ParsedNote>)>),
+    /// Too many to have at once, maybe: each comes from the disk in its turn.
+    #[cfg(feature = "disk-index")]
+    Kept(&'v Vault, Vec<crate::find::KeptPath>),
+    #[cfg(not(feature = "disk-index"))]
+    #[allow(dead_code)]
+    Kept(std::convert::Infallible, std::marker::PhantomData<&'v ()>),
+}
+
+impl NoteScan<'_> {
+    pub(crate) fn paths(&self) -> Vec<String> {
+        match self {
+            Self::Read(notes) => notes.iter().map(|(path, _)| path.clone()).collect(),
+            #[cfg(feature = "disk-index")]
+            Self::Kept(_, notes) => notes.iter().map(|note| note.path.to_string()).collect(),
+            #[cfg(not(feature = "disk-index"))]
+            Self::Kept(never, _) => match *never {},
+        }
+    }
+
+    pub(crate) fn each(
+        &self,
+        mut visit: impl FnMut(&str, &ParsedNote) -> Result<(), VaultError>,
+    ) -> Result<(), VaultError> {
+        match self {
+            Self::Read(notes) => notes.iter().try_for_each(|(path, note)| visit(path, note)),
+            #[cfg(feature = "disk-index")]
+            Self::Kept(vault, notes) => {
+                for known in notes {
+                    if let Some(note) = vault.facts(known)? {
+                        visit(&known.path, &note)?;
+                    }
+                }
+                Ok(())
+            }
+            #[cfg(not(feature = "disk-index"))]
+            Self::Kept(never, _) => match *never {},
+        }
+    }
+}
+
 /// The tasks of one note under one filter.
 #[derive(Clone)]
 pub(crate) struct NoteTasks {
@@ -107,9 +184,42 @@ pub(crate) struct NoteParseCache {
     notes: Mutex<HashMap<String, Arc<ParsedNote>>>,
     /// What every note was already read ahead for.
     ahead: Mutex<HashSet<String>>,
+    /// How many bytes to keep when what is not kept costs little to have
+    /// again, from the index on the disk; None keeps everything.
+    room: OnceLock<usize>,
+    used: AtomicUsize,
 }
 
 impl NoteParseCache {
+    /// Keeps about `bytes` from now on.
+    #[cfg(feature = "disk-index")]
+    pub(crate) fn limit(&self, bytes: usize) {
+        let _ = self.room.set(bytes);
+    }
+
+    /// Keeps `entry` if there is room.
+    #[cfg(feature = "disk-index")]
+    pub(crate) fn offer(&self, path: &str, entry: &Arc<ParsedNote>) {
+        let _ = self.insert(path, Arc::clone(entry));
+    }
+
+    #[cfg(feature = "disk-index")]
+    pub(crate) fn clear(&self) {
+        if let Ok(mut map) = self.notes.lock() {
+            map.clear();
+            self.used.store(0, Ordering::Relaxed);
+        }
+    }
+
+    #[cfg(feature = "disk-index")]
+    pub(crate) fn remove(&self, path: &str) {
+        if let Ok(mut map) = self.notes.lock()
+            && let Some(old) = map.remove(path)
+        {
+            self.used.fetch_sub(old.size(), Ordering::Relaxed);
+        }
+    }
+
     pub(crate) fn get(&self, path: &str, stamp: Stamp) -> Option<Arc<ParsedNote>> {
         let map = self.notes.lock().ok()?;
         match map.get(path) {
@@ -123,7 +233,18 @@ impl NoteParseCache {
             .notes
             .lock()
             .map_err(|_| io::Error::other("note parse cache poisoned"))?;
-        map.insert(path.to_owned(), entry);
+        let size = entry.size();
+        let room = self.room.get().copied().unwrap_or(usize::MAX);
+        let before = match map.remove(path) {
+            Some(old) => self.used.fetch_sub(old.size(), Ordering::Relaxed) - old.size(),
+            None => self.used.load(Ordering::Relaxed),
+        };
+        // First come, first kept: a scan goes through all notes in turn, and
+        // would find nothing if each pushed out the one before.
+        if before + size <= room {
+            self.used.fetch_add(size, Ordering::Relaxed);
+            map.insert(path.to_owned(), entry);
+        }
         Ok(())
     }
 
@@ -136,7 +257,13 @@ impl NoteParseCache {
             .map_err(|_| io::Error::other("note parse cache poisoned"))?;
         if map.len() > 2 * visited.len() + 1024 {
             let live: HashSet<&str> = visited.iter().map(String::as_str).collect();
-            map.retain(|path, _| live.contains(path.as_str()));
+            map.retain(|path, note| {
+                let keep = live.contains(path.as_str());
+                if !keep {
+                    self.used.fetch_sub(note.size(), Ordering::Relaxed);
+                }
+                keep
+            });
         }
         Ok(())
     }
@@ -154,6 +281,27 @@ impl Vault {
         name: &std::ffi::OsStr,
         path: &str,
     ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
+        self.cached(directory, name, path, true)
+    }
+
+    /// [`Vault::cached_note`] for a scan that needs no text: the index on
+    /// the disk may know the rest.
+    pub(crate) fn cached_facts(
+        &self,
+        directory: &Dir,
+        name: &std::ffi::OsStr,
+        path: &str,
+    ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
+        self.cached(directory, name, path, false)
+    }
+
+    fn cached(
+        &self,
+        directory: &Dir,
+        name: &std::ffi::OsStr,
+        path: &str,
+        text: bool,
+    ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
         let stamp = match Stamp::read(directory, &name.to_string_lossy()) {
             Ok(stamp) => stamp,
             Err(error)
@@ -166,8 +314,14 @@ impl Vault {
             }
             Err(error) => return Err(VaultError::Io(error)),
         };
-        if let Some(hit) = self.note_cache.get(path, stamp) {
+        if let Some(hit) = self.note_cache.get(path, stamp)
+            && (hit.source.is_some() || !text)
+        {
             return Ok(Some(hit));
+        }
+        #[cfg(feature = "disk-index")]
+        if !text && let Some(known) = self.kept_facts(path, &stamp) {
+            return Ok(Some(known));
         }
         let (note, file) = match load_note(directory, name) {
             Ok(loaded) => loaded,
@@ -184,49 +338,9 @@ impl Vault {
         };
         let after = Stamp::of_file(&file)?;
         let kept = if after == stamp { stamp } else { Stamp::NEVER };
-        let source: Arc<str> = Arc::from(note.source());
-        // One link extraction instead of two: `movable_links` (the move
-        // planner's set) is extracted once, and the md-only `links` set
-        // is its exact subset — wikilinks and embeds pass through
-        // unchanged, and a Markdown link is kept exactly when its
-        // percent-decoded target ends in `.md` (the same test
-        // `links_to(source, &["md"])` applies: `link.target` in a
-        // `Link` is already percent-decoded). Every other scan sees
-        // byte-identical link data for the stamp.
-        let movable_links: Arc<[Link]> = metadata::links_to(
-            note.source(),
-            pkm_retrieval::link_update::MOVABLE_EXTENSIONS,
-        )
-        .into();
-        let to_note = |link: &Link| {
-            link.kind != metadata::LinkKind::Markdown
-                || std::path::Path::new(&link.target)
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-        };
-        let links: Arc<[Link]> = if movable_links.iter().all(to_note) {
-            Arc::clone(&movable_links)
-        } else {
-            movable_links
-                .iter()
-                .filter(|link| to_note(link))
-                .cloned()
-                .collect()
-        };
         #[cfg(feature = "fill-counters")]
         FILLS.with(|c| c.set(c.get() + 1));
-        let entry = Arc::new(ParsedNote {
-            stamp: kept,
-            revision: Arc::from(note.revision().to_string().as_str()),
-            tags: OnceLock::new(),
-            links,
-            movable_links,
-            properties: OnceLock::new(),
-            link_targets: OnceLock::new(),
-            embed_targets: OnceLock::new(),
-            filtered_tasks: Mutex::default(),
-            source,
-        });
+        let entry = Arc::new(ParsedNote::read(&note, kept));
         self.note_cache.insert(path, Arc::clone(&entry))?;
         Ok(Some(entry))
     }
@@ -241,6 +355,11 @@ impl Vault {
         const ENOUGH: usize = 1000;
         /// Notes one thread takes at a time.
         const PIECE: usize = 64;
+        // The index on the disk reads them, once for every scan.
+        // What fails is the scan's to report.
+        if self.finish_reading().unwrap_or(true) {
+            return;
+        }
         let mut ahead = self
             .note_cache
             .ahead
@@ -304,13 +423,64 @@ impl Vault {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .iter()
-            .map(|(path, note)| (path.clone(), Arc::clone(&note.source)))
+            .map(|(path, note)| (path.clone(), Arc::clone(note.source())))
             .collect();
         self.finder.share_texts(&texts);
     }
 
+    /// The notes this client may read that are `wanted`, as the files are
+    /// now. `wanted` is asked about each path.
+    pub(crate) fn scan_notes(
+        &self,
+        need: Need<'_>,
+        mut wanted: impl FnMut(&str) -> bool,
+    ) -> Result<NoteScan<'_>, VaultError> {
+        #[cfg(feature = "disk-index")]
+        {
+            let tasks = match need {
+                Need::Tasks(filter) => Some(filter.unwrap_or("")),
+                _ => None,
+            };
+            if let Some(mut notes) = self.kept_notes(tasks)? {
+                notes.retain(|note| wanted(&note.path));
+                return Ok(NoteScan::Kept(self, notes));
+            }
+        }
+        match need {
+            Need::Links => self.read_ahead("links", |_, _| ()),
+            Need::Properties => self.read_ahead("dates", |_, note| {
+                note.properties();
+            }),
+            Need::Tasks(filter) => {
+                let purpose = format!("tasks {}", filter.unwrap_or(""));
+                self.read_ahead(&purpose, |path, note| {
+                    let _ = note.tasks_for(path, filter);
+                });
+            }
+        }
+        let mut notes = Vec::new();
+        let mut visited: Vec<String> = Vec::new();
+        crate::search::visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, path| {
+                if !wanted(path) {
+                    return Ok(());
+                }
+                if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
+                    notes.push((path.to_owned(), parsed));
+                }
+                visited.push(path.to_owned());
+                Ok(())
+            },
+        )?;
+        self.note_cache.evict_stale(&visited)?;
+        Ok(NoteScan::Read(notes))
+    }
+
     /// The folder at a vault path, without following links.
-    fn folder(&self, path: &str) -> io::Result<Dir> {
+    pub(crate) fn folder(&self, path: &str) -> io::Result<Dir> {
         let mut directory = self.root.try_clone()?;
         for part in path.split('/').filter(|part| !part.is_empty()) {
             directory = cap_fs_ext::DirExt::open_dir_nofollow(&directory, part)?;
@@ -325,18 +495,123 @@ impl Vault {
 }
 
 impl ParsedNote {
+    /// Reads a note; `stamp` is that of the file with this text.
+    pub(crate) fn read(note: &pkm_core::Note, stamp: Stamp) -> Self {
+        // One link extraction instead of two: `movable_links` (the move
+        // planner's set) is extracted once, and the md-only `links` set
+        // is its exact subset — wikilinks and embeds pass through
+        // unchanged, and a Markdown link is kept exactly when its
+        // percent-decoded target ends in `.md` (the same test
+        // `links_to(source, &["md"])` applies: `link.target` in a
+        // `Link` is already percent-decoded). Every other scan sees
+        // byte-identical link data for the stamp.
+        let movable_links: Arc<[Link]> = metadata::links_to(
+            note.source(),
+            pkm_retrieval::link_update::MOVABLE_EXTENSIONS,
+        )
+        .into();
+        let links = links_to_notes(&movable_links);
+        Self {
+            stamp,
+            revision: Arc::from(note.revision().to_string().as_str()),
+            tags: OnceLock::new(),
+            links,
+            movable_links,
+            properties: OnceLock::new(),
+            link_targets: OnceLock::new(),
+            embed_targets: OnceLock::new(),
+            filtered_tasks: Mutex::default(),
+            source: Some(Arc::from(note.source())),
+        }
+    }
+
+    /// What the index on the disk keeps of the note at `path`.
+    #[cfg(feature = "disk-index")]
+    pub(crate) fn record(&self, path: &str, filter: &str) -> NoteRecord {
+        let filter = Some(filter).filter(|filter| !filter.is_empty());
+        // Kept with the note, for who asks for its tasks next.
+        let NoteTasks { tasks, headings } = self
+            .tasks_for(path, filter)
+            .unwrap_or_else(|_| self.find_tasks(path, filter));
+        NoteRecord {
+            revision: self.revision.to_string(),
+            tags: self.tags().to_vec(),
+            links: self.movable_links.to_vec(),
+            properties: self.properties().as_ref().clone(),
+            tasks: tasks
+                .iter()
+                .cloned()
+                .zip(headings.iter().map(|(_, heading)| heading.clone()))
+                .collect(),
+        }
+    }
+
+    /// The note `record` was made of, but for its text.
+    #[cfg(feature = "disk-index")]
+    pub(crate) fn of_record(record: NoteRecord, stamp: Stamp, filter: &str) -> Self {
+        let movable_links: Arc<[Link]> = record.links.into();
+        let (tasks, headings): (Vec<Task>, Vec<_>) = record
+            .tasks
+            .into_iter()
+            .map(|(task, heading)| {
+                let row = (task.start_byte, heading);
+                (task, row)
+            })
+            .unzip();
+        let tasks = NoteTasks {
+            tasks: tasks.into(),
+            headings: headings.into(),
+        };
+        Self {
+            stamp,
+            source: None,
+            revision: record.revision.into(),
+            tags: OnceLock::from(Arc::from(record.tags)),
+            links: links_to_notes(&movable_links),
+            movable_links,
+            properties: OnceLock::from(Arc::new(record.properties)),
+            link_targets: OnceLock::new(),
+            embed_targets: OnceLock::new(),
+            filtered_tasks: Mutex::new(vec![(filter.into(), tasks)]),
+        }
+    }
+
+    /// The text, unless the note comes from the index on the disk.
+    pub(crate) fn text(&self) -> Option<&Arc<str>> {
+        self.source.as_ref()
+    }
+
+    /// The text of a note that [`Vault::cached_note`] gave.
+    pub(crate) fn source(&self) -> &Arc<str> {
+        static NONE: OnceLock<Arc<str>> = OnceLock::new();
+        debug_assert!(self.source.is_some(), "a scan without texts asks for one");
+        self.source
+            .as_ref()
+            .unwrap_or_else(|| NONE.get_or_init(|| Arc::from("")))
+    }
+
+    /// About how many bytes it takes, once a scan asked for everything.
+    fn size(&self) -> usize {
+        /// The note itself, its place in the cache and its properties.
+        const NOTE: usize = 1024;
+        /// A link with its target.
+        const LINK: usize = 192;
+        NOTE + self.movable_links.len() * LINK
+            + self.source.as_ref().map_or(0, |source| source.len())
+    }
+
     /// Normalized tags, derived from `source` on first use and cached for
     /// the stamp. Identical to the eager `metadata::tags` fill.
     pub(crate) fn tags(&self) -> &Arc<[String]> {
         self.tags
-            .get_or_init(|| metadata::tags(&self.source).into())
+            .get_or_init(|| metadata::tags(self.source()).into())
     }
 
     /// Frontmatter properties as the Bases evaluator reads them, derived
     /// from `source` on first use and cached for the stamp.
     pub(crate) fn properties(&self) -> &Arc<Map<String, serde_json::Value>> {
         self.properties.get_or_init(|| {
-            Arc::new(match metadata::frontmatter(&self.source) {
+            Arc::new(match metadata::frontmatter(self.source()) {
                 Some(metadata::Frontmatter {
                     value: Some(serde_json::Value::Object(object)),
                     ..
@@ -403,15 +678,28 @@ impl ParsedNote {
         if let Some(hit) = find(&self.filtered_tasks.lock().map_err(poisoned)?) {
             return Ok(hit);
         }
+        let computed = self.find_tasks(path, filter);
+        let mut known = self
+            .filtered_tasks
+            .lock()
+            .map_err(|_| io::Error::other("note filtered tasks poisoned"))?;
+        if find(&known).is_none() {
+            known.push((key.into(), computed.clone()));
+        }
+        Ok(computed)
+    }
+
+    fn find_tasks(&self, path: &str, filter: Option<&str>) -> NoteTasks {
+        let source = self.source();
         let title = pkm_retrieval::task_api::note_title(path);
-        let tasks: Arc<[Task]> = pkm_retrieval::task_objects::object_task(&self.source, title)
+        let tasks: Arc<[Task]> = pkm_retrieval::task_objects::object_task(source, title)
             .into_iter()
-            .chain(metadata::tasks_filtered(&self.source, filter))
+            .chain(metadata::tasks_filtered(source, filter))
             .collect();
         let above: Vec<(usize, String)> = if tasks.iter().all(|task| task.object) {
             Vec::new()
         } else {
-            pkm_syntax::Parsed::new(&self.source)
+            pkm_syntax::Parsed::new(source)
                 .headings()
                 .into_iter()
                 .map(|heading| (heading.range.start, heading.text))
@@ -428,14 +716,6 @@ impl ParsedNote {
                 )
             })
             .collect();
-        let computed = NoteTasks { tasks, headings };
-        let mut known = self
-            .filtered_tasks
-            .lock()
-            .map_err(|_| io::Error::other("note filtered tasks poisoned"))?;
-        if find(&known).is_none() {
-            known.push((key.into(), computed.clone()));
-        }
-        Ok(computed)
+        NoteTasks { tasks, headings }
     }
 }

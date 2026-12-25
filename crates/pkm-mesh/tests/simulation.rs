@@ -871,3 +871,52 @@ fn a_pending_conflict_survives_a_restart_in_the_mesh() {
     meet(&mut c, &mut b, None).unwrap();
     assert_eq!(c.pending_conflicts(), before);
 }
+
+#[test]
+fn keeping_the_shown_side_settles_the_conflict_everywhere() {
+    use pkm_core::merge::ConflictChoice::KeepShown;
+    for binary in [false, true] {
+        let path = if binary { "photo.png" } else { "Plan.md" };
+        let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+        write(&mut a, path, "budget: 10\n");
+        meet(&mut a, &mut b, None).unwrap();
+        write(&mut a, path, "budget: 12\n");
+        write(&mut b, path, "budget: 15\n");
+        meet(&mut a, &mut b, None).unwrap();
+        let shown = a.pending_conflict(path).expect("pending").shown;
+        assert!(a.resolve_pending(path, KeepShown));
+        assert!(a.pending_conflict(path).is_none(), "it came back at once");
+        // Both devices may answer the same before they meet.
+        assert!(b.resolve_pending(path, KeepShown));
+        meet(&mut a, &mut b, None).unwrap();
+        meet(&mut a, &mut b, None).unwrap();
+        for device in [&a, &b] {
+            assert!(device.pending_conflicts().is_empty());
+            assert_eq!(text(&device.view(), path).as_deref(), Some(&*shown));
+            assert_eq!(device.view().len(), 1);
+        }
+        // The next edit is an ordinary one.
+        write(&mut b, path, "budget: 13\n");
+        meet(&mut a, &mut b, None).unwrap();
+        assert!(a.pending_conflicts().is_empty());
+        assert_eq!(text(&a.view(), path).as_deref(), Some("budget: 13\n"));
+        assert!(!a.resolve_pending(path, KeepShown), "nothing pends");
+    }
+}
+
+/// The user goes on writing at the end of one note on one device, while the
+/// other has it open: never a conflict, however the saves and meetings fall.
+#[test]
+fn writing_on_one_device_only_never_conflicts() {
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    let mut text = "# Plan\n\n".to_owned();
+    write(&mut a, "Plan.md", &text);
+    for step in 0..60 {
+        text += if step % 7 == 0 { "\nword " } else { "word " };
+        write(&mut a, "Plan.md", &text);
+        if step % 3 != 0 {
+            meet(&mut a, &mut b, None).unwrap();
+        }
+        assert!(b.pending_conflicts().is_empty());
+    }
+}

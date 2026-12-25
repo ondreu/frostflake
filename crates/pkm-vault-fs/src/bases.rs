@@ -150,7 +150,7 @@ impl Vault {
                 // Notes come through the parse cache (source and stamp);
                 // file facts still come from the live file, so a same-size
                 // edit shows fresh times.
-                let Some(parsed) = self.cached_note(directory, OsStr::new(name), path)? else {
+                let Some(parsed) = self.cached_facts(directory, OsStr::new(name), path)? else {
                     return Ok(());
                 };
                 visited.push(path.to_owned());
@@ -241,7 +241,7 @@ impl Vault {
                     ));
                     return Ok(());
                 }
-                let Some(parsed) = self.cached_note(directory, OsStr::new(name), path)? else {
+                let Some(parsed) = self.cached_facts(directory, OsStr::new(name), path)? else {
                     return Ok(());
                 };
                 visited.push(path.to_owned());
