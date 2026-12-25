@@ -474,8 +474,8 @@ impl MeshService {
     }
 
     /// Answers a pending mesh conflict: appends the chosen side as a new
-    /// version (for keep-shown/other/both alike; the shown side stays the
-    /// parent in history), makes it durable, and wakes a round so the
+    /// version (for keep-shown/other/both alike; both sides stay in history),
+    /// makes it durable, and wakes a round so the
     /// vault folder shows it. Returns whether a conflict pended.
     pub fn resolve_pending(
         &self,
@@ -483,7 +483,19 @@ impl MeshService {
         choice: pkm_core::merge::ConflictChoice,
     ) -> Result<bool, String> {
         let mut state = lock(&self.state);
-        let done = state.device.replica.resolve_pending(path, choice);
+        let mut done = false;
+        if choice == pkm_core::merge::ConflictChoice::KeepShown
+            && state.device.replica.pending_conflict(path).is_some()
+        {
+            // What is shown is what the file holds now. The app writes the
+            // chosen text there first; taken in, that write is the answer.
+            let report = running::report(&mut state, &self.vault, "before an answer", &|m| {
+                self.log(m)
+            })?;
+            self.wrote(std::slice::from_ref(&report));
+            done = state.device.replica.pending_conflict(path).is_none();
+        }
+        done = state.device.replica.resolve_pending(path, choice) || done;
         if done {
             state.flush().map_err(|error| error.to_string())?;
         }

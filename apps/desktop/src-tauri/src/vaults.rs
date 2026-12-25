@@ -146,6 +146,15 @@ impl Registry {
         Ok(known)
     }
 
+    /// The ID of the vault at `path`, however it is spelled.
+    pub fn id_of(&self, path: &Path) -> Option<String> {
+        let path = canonical(path);
+        self.list()
+            .into_iter()
+            .find(|vault| canonical(&vault.location) == path)
+            .map(|vault| vault.id)
+    }
+
     /// Forgets `path` (the folder itself is not touched).
     pub fn forget(&self, path: &Path) -> io::Result<()> {
         let path = canonical(path);

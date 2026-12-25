@@ -79,6 +79,7 @@
 .set-actions > .ghost { margin-inline-start: calc(var(--control-pad) * -1); }
 .set-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); padding-block: var(--space-4); }
 .set-card-body > .instruction, .set-note { margin: 0; padding-block: var(--space-4); color: var(--color-text-muted); font-size: var(--type-meta); }
+.set-card-body > .model-progress, .set-card-body > p.notice { margin: 0; padding-block: var(--space-4); font-size: var(--type-meta); }
 .set-card-body > .instruction + .set-row { padding-block-start: 0; }
 .font-serif { font-family: Charter, "Iowan Old Style", Georgia, "Noto Serif", "Liberation Serif", serif; }
 .font-mono { font-family: var(--font-mono); }

@@ -426,7 +426,7 @@ impl Vault {
                         revision: parsed.revision.to_string(),
                         created_ms: parsed.stamp.created_ms(),
                         modified_ms: parsed.stamp.modified_ms(),
-                        source: parsed.source.clone(),
+                        source: parsed.source().clone(),
                         tasks,
                     });
                 }
