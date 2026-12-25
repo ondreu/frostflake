@@ -1,3 +1,4 @@
+import { focusLater } from "./focus-later";
 import { typeColor } from "./type-color.ts";
 import { FileIcon, KnownObjects, useKnownObjects } from "./file-icon";
 import { appMenu } from "./menu-targets";
@@ -279,7 +280,7 @@ function DocumentTitle({ name, onRename }: {
     submitting.current = true;
     setDraft(null);
     setError("");
-    requestAnimationFrame(() => trigger.current?.focus());
+    focusLater(() => trigger.current);
   }
 
   function commit() {
@@ -2085,7 +2086,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                   const panel = event.currentTarget.closest(".right-col");
                   besideRequest.current++;
                   setBeside(null);
-                  requestAnimationFrame(() => panel?.querySelector<HTMLElement>(".context-control button")?.focus({ preventScroll: true }));
+                  focusLater(() => panel?.querySelector<HTMLElement>(".context-control button"), { preventScroll: true });
                 }}><Icon name="x" /></button>
             </div>
             {beside.error ? <p role="alert" className="notice">{beside.error}</p> : beside.note ?
