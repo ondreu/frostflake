@@ -305,6 +305,36 @@ test("a change that went only partly says how much was done, what was left and w
   assert.equal(baseWrite.partlyDone("Changed 2 notes.", [], ""), "Changed 2 notes.");
 });
 
+test("a change the disk did not confirm is saved and can be undone, and that is said by itself", async () => {
+  const files = many(300);
+  const { host } = together(files);
+  const shaky = { ...host,
+    changeProperties: async (changes: never[]) => (await host.changeProperties(changes)).map((answer) => ({ ...answer, unconfirmed: true })),
+    undoChanges: async (steps: never[]) => (await host.undoChanges(steps)).map((answer, at) => at ? answer : { ...answer, unconfirmed: true }),
+  } as unknown as NoteHost;
+  const answers = await baseWrite.writeProperties(shaky, Object.keys(files).map((path) => ({ path, edit: { set: { v: "2" } } })));
+  const steps = answers.flatMap((answer) => "done" in answer && answer.done ? [answer.done] : []);
+  assert.equal(steps.length, 300);
+  const all = "The disk did not confirm it, so a crash or a power cut may still take it back.";
+  assert.equal(baseWrite.notConfirmed(answers, steps.length), all);
+  assert.equal(baseWrite.partlyDone("Changed 300 notes.", ["A: not found"], "", all), `Changed 300 notes. ${all} Not saved – A: not found`);
+  assert.equal(baseWrite.notConfirmed([{ done: 1 }, { problem: 2 }], 1), "");
+
+  const outcome = await baseWrite.undoSteps(shaky, steps);
+  assert.deepEqual(files, many(300));
+  assert.deepEqual([outcome.refused, outcome.failed, outcome.again], [[], [], []]);
+  assert.deepEqual(baseWrite.undoNotice(outcome, String), { problem: true, stays: true,
+    text: "Undone. The disk did not confirm 2 of them, so a crash or a power cut may still take those back." });
+});
+
+test("the databases say what the disk did not confirm after a change, the Trash and what comes back from it", () => {
+  const bases = readFileSync(new URL("../src/bases.tsx", import.meta.url), "utf8");
+  assert.match(bases, /doubt = notConfirmed\(answers, steps\.length\)/);
+  assert.match(bases, /doubt = notConfirmed\(answers, gone\.length\)/);
+  assert.match(bases, /doubt: notConfirmed\(answers, answers\.length\)/);
+  assert.equal(bases.match(/partlyDone\([^\n]*failed, stopped, doubt\)/g)?.length, 2);
+});
+
 /** The same notes, for a host that writes many in one call as the core does. */
 function together(files: Record<string, string>, refuses: Record<string, unknown> = {}) {
   const { host } = memory(files);

@@ -16,7 +16,7 @@ import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPa
 import { noteEdits, type CellEdit } from "./base-cells.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { editorKind, ValueEditor } from "./base-values";
-import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, partlyDone, undoSteps, forMany, writeProperties, writeProperty, writeView, type UndoStep } from "./base-write.ts";
+import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, partlyDone, notConfirmed, undoSteps, forMany, writeProperties, writeProperty, writeView, type UndoStep } from "./base-write.ts";
 import { errorMessage, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
 import { t } from "./i18n";
@@ -54,7 +54,9 @@ type Panel = { at?: Box } & (
   | { kind: "new"; preset: Record<string, Json> } | { kind: "rename" | "kind"; key: string; name: string }
   | { kind: "cell"; row: Row; id: string }
 );
-type Notice = { text: string; /** Many files are being written: this ends it after the one under way. */ stop?: () => void; undo?: UndoStep[]; /** An undo of more than values. */ revert?: () => Promise<void>; open?: string; problem?: boolean; /** Until it is closed: many notes changed at once. */ stays?: boolean };
+/** What an undo could not take back, and what is to be said beside "Undone." */
+type Reverted = { problem?: unknown; doubt?: string };
+type Notice = { text: string; /** Many files are being written: this ends it after the one under way. */ stop?: () => void; undo?: UndoStep[]; /** An undo of more than values. */ revert?: () => Promise<Reverted | void>; open?: string; problem?: boolean; /** Until it is closed: many notes changed at once. */ stays?: boolean };
 /** Changes that are only on screen: the base cannot be saved, or has no file yet. */
 type Draft = { base: string | null; view: number; source: string };
 
@@ -262,6 +264,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     const steps: UndoStep[] = [];
     const failed: string[] = [];
     let left = 0;
+    let doubt = "";
     await inOrder(async () => {
       const going = progress(edits.length, (done, all) => t("bases.saving", "Changing {done} of {all} notes…", { done, all }));
       const answers = await (applyProperty ? forMany(edits, ({ path, edit }) => applyProperty(path, edit), undefined, going) : writeProperties(host, edits, going));
@@ -270,10 +273,11 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         if ("problem" in answer) failed.push(`${rowTitle({ path: edits[index].path, cells: [] })}: ${errorMessage(answer.problem)}`);
         else if (answer.done) steps.push(answer.done);
       }
+      doubt = notConfirmed(answers, steps.length);
     });
     const stopped = left ? t("bases.stoppedAt", "Stopped: {count} notes were not changed.", { count: left }) : "";
-    if (failed.length || steps.length || left) setNotice({ text: partlyDone(steps.length ? said(steps.length) : "", failed, stopped), problem: !!failed.length || undefined,
-      undo: steps.length ? steps : undefined, stays: stays || !!left });
+    if (failed.length || steps.length || left) setNotice({ text: partlyDone(steps.length ? said(steps.length) : "", failed, stopped, doubt), problem: !!failed.length || !!doubt || undefined,
+      undo: steps.length ? steps : undefined, stays: stays || !!left || !!doubt });
     refreshRows(edits.map((item) => item.path));
     return !failed.length;
   }
@@ -310,9 +314,13 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     });
   }
 
-  async function revert(work: () => Promise<void>) {
+  async function revert(work: () => Promise<Reverted | void>) {
     setNotice(null);
-    try { await inOrder(work); setNotice({ text: t("bases.undone", "Undone.") }); }
+    try {
+      const { problem, doubt } = await inOrder(work) ?? {};
+      const text = [problem ? operationProblem(problem, t) : t("bases.undone", "Undone."), doubt].filter(Boolean).join(" ");
+      setNotice({ text, ...(problem || doubt ? { problem: true, stays: true } : {}), ...(problem ? { revert: work } : {}) });
+    }
     catch (problem) { setNotice({ text: operationProblem(problem, t), problem: true, revert: work }); }
     (object?.onChanged ?? onChanged)?.();
     refreshRows(null);
@@ -322,6 +330,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   async function trash(paths: string[]) {
     let gone: string[] = [];
     let left = 0;
+    let doubt = "";
     const failed: string[] = [];
     await inOrder(async () => {
       const notes = notePaths(paths);
@@ -333,6 +342,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         if ("problem" in answer) failed.push(`${rowTitle({ path: notes[index], cells: [] })}: ${errorMessage(answer.problem)}`);
         else if (answer.done) gone.push(answer.done);
       }
+      doubt = notConfirmed(answers, gone.length);
     });
     setSelected(new Set());
     const text = gone.length ? t("objects.trashed", "Moved {count} to the trash.", { count: countOf(gone.length, object!.type) }) : "";
@@ -342,10 +352,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       const answers = await forMany<string, unknown>(back, (path) => host.restoreFromTrash!(path), host.restoreMany && ((batch) => host.restoreMany!(batch)));
       const problems = answers.flatMap((answer) => "problem" in answer ? [answer.problem] : []);
       gone = back.filter((_, index) => "problem" in answers[index]).reverse();
-      if (problems.length) throw problems[0];
+      return { problem: problems[0], doubt: notConfirmed(answers, answers.length) };
     };
     const stopped = left ? t("objects.trashStopped", "Stopped: {count} were not moved.", { count: left }) : "";
-    setNotice({ text: partlyDone(text, failed, stopped), problem: !!failed.length || undefined, stays: !!left,
+    setNotice({ text: partlyDone(text, failed, stopped, doubt), problem: !!failed.length || !!doubt || undefined, stays: !!left || !!doubt,
       ...(gone.length ? { revert } : {}) });
     object?.onChanged();
     refreshRows(null);

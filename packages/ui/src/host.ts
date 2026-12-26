@@ -80,8 +80,9 @@ export type TrashEntry = {
 
 /** What a restore reports: where the file landed, and whether the
  * original path was taken (so it landed at a numbered name). */
-/** What became of one of many files. */
-export type Answer<T> = { done: T } | { problem: unknown };
+/** What became of one of many files. One that is `unconfirmed` was changed and
+ * can be undone, but its folder could not be synced to the disk. */
+export type Answer<T> = { done: T; unconfirmed?: boolean } | { problem: unknown };
 /** The properties to change in one of many notes. */
 export type PropertyChange = { path: string; edit: PropertyEdit };
 /** A note as a change left it, and the patch that takes the change back. */

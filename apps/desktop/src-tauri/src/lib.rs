@@ -5242,10 +5242,28 @@ async fn edit_note(
 /// The answer for each of many files, in the order they were named: what
 /// became of it, or why it was left as it is.
 #[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(untagged)]
 enum Answer<T> {
-    Done(T),
-    Problem(CommandError),
+    Done {
+        done: T,
+        /// The disk did not confirm it. It can be undone all the same.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        unconfirmed: bool,
+    },
+    Problem {
+        problem: CommandError,
+    },
+}
+
+impl<T> From<Result<pkm_vault_fs::Written<T>, VaultError>> for Answer<T> {
+    fn from(answer: Result<pkm_vault_fs::Written<T>, VaultError>) -> Self {
+        match answer {
+            Ok(pkm_vault_fs::Written { done, unconfirmed }) => Self::Done { done, unconfirmed },
+            Err(error) => Self::Problem {
+                problem: error.into(),
+            },
+        }
+    }
 }
 
 async fn many<T: Send + 'static>(
@@ -5257,13 +5275,7 @@ async fn many<T: Send + 'static>(
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || Ok(work(&vault))).await;
     session.wrote();
-    Ok(result?
-        .into_iter()
-        .map(|answer| match answer {
-            Ok(done) => Answer::Done(done),
-            Err(error) => Answer::Problem(error.into()),
-        })
-        .collect())
+    Ok(result?.into_iter().map(Answer::from).collect())
 }
 
 /// Sets or removes properties in many notes (see `Vault::change_properties`).
@@ -6462,6 +6474,35 @@ mod closed_stderr_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod many_answer_tests {
+    use super::*;
+
+    /// What `Answer` in the UI's host.ts reads: a change that the disk did not
+    /// confirm still carries what Undo needs.
+    #[test]
+    fn an_unconfirmed_change_is_an_answer_with_what_was_done() {
+        let json = |answer: Result<pkm_vault_fs::Written<&str>, VaultError>| {
+            serde_json::to_value(Answer::from(answer)).unwrap()
+        };
+        let written = |unconfirmed| pkm_vault_fs::Written {
+            done: ".trash/A.md",
+            unconfirmed,
+        };
+        assert_eq!(
+            json(Ok(written(false))),
+            serde_json::json!({ "done": ".trash/A.md" })
+        );
+        assert_eq!(
+            json(Ok(written(true))),
+            serde_json::json!({ "done": ".trash/A.md", "unconfirmed": true })
+        );
+        let refused = json(Err(VaultError::InvalidNotePath));
+        assert_eq!(refused["problem"]["code"], "invalid_note_path");
+        assert_eq!(refused.get("done"), None);
     }
 }
 

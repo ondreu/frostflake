@@ -191,39 +191,50 @@ export const canDragRow = (row: { path: string }, writable: boolean, mobile = fa
   writable && !mobile && isNotePath(row.path);
 
 /** Takes back every step it can; a refusal or failure names that note and leaves the others to be undone. */
-export async function undoSteps(host: NoteHost, steps: readonly UndoStep[], stopped?: (done: number) => Promise<boolean>): Promise<{ refused: string[]; failed: { path: string; problem: unknown }[]; /** What it was stopped before. */ left: UndoStep[]; /** That and what failed, which may go another time. */ again: UndoStep[] }> {
+export async function undoSteps(host: NoteHost, steps: readonly UndoStep[], stopped?: (done: number) => Promise<boolean>): Promise<{ refused: string[]; failed: { path: string; problem: unknown }[]; /** What it was stopped before. */ left: UndoStep[]; /** That and what failed, which may go another time. */ again: UndoStep[]; /** What is to be said when the disk did not confirm all that was undone. */ doubt?: string }> {
   const refused: string[] = [];
   const failed: { path: string; problem: unknown }[] = [];
   const order = [...steps].reverse();
   const { undoChanges } = host;
   const answers = await forMany(order, (step) => undoWrite(host, step),
     undoChanges && !order.some((step) => step.own) ? async (batch) => (await undoChanges.call(host, batch))
-      .map((answer) => "done" in answer ? { done: true } : isConflict(answer.problem) ? { done: false } : answer) : undefined, stopped);
+      .map((answer) => "done" in answer ? { ...answer, done: true } : isConflict(answer.problem) ? { done: false } : answer) : undefined, stopped);
   for (const [index, answer] of answers.entries()) {
     if ("problem" in answer) failed.push({ path: order[index].path, problem: answer.problem });
     else if (!answer.done) refused.push(order[index].path);
   }
   const left = steps.slice(0, steps.length - answers.length);
-  return { refused, failed, left, again: [...left, ...order.filter((_, index) => answers[index] && "problem" in answers[index]).reverse()] };
+  const doubt = notConfirmed(answers, steps.length);
+  return { refused, failed, left, again: [...left, ...order.filter((_, index) => answers[index] && "problem" in answers[index]).reverse()],
+    ...(doubt ? { doubt } : {}) };
 }
 
 /** The first few of many names, and how many more there are. */
 export const named = (all: readonly string[], between = ", "): string =>
   all.length > 20 ? `${all.slice(0, 20).join(between)}${between}${t("bases.andMore", "and {count} more", { count: all.length - 20 })}` : all.join(between);
 
-/** What is said after a change of many files: what was done, what it was stopped before, and what was not saved. */
-export const partlyDone = (done: string, failed: readonly string[], stopped: string): string =>
-  [done, stopped, failed.length ? t("bases.notSaved", "Not saved – {failed}", { failed: named(failed, "; ") }) : ""].filter(Boolean).join(" ");
+/** What is said beside what was done to `all` files: it is there and can be undone, but the disk did not confirm it. */
+export function notConfirmed(answers: readonly Answer<unknown>[], all: number): string {
+  const count = answers.filter((answer) => "done" in answer && answer.unconfirmed).length;
+  return !count ? ""
+    : count >= all ? t("bases.unconfirmed", "The disk did not confirm it, so a crash or a power cut may still take it back.")
+    : t("bases.unconfirmedSome", "The disk did not confirm {count} of them, so a crash or a power cut may still take those back.", { count });
+}
+
+/** What is said after a change of many files: what was done, what of it the disk did not confirm, what it was stopped before, and what was not saved. */
+export const partlyDone = (done: string, failed: readonly string[], stopped: string, doubt = ""): string =>
+  [done, doubt, stopped, failed.length ? t("bases.notSaved", "Not saved – {failed}", { failed: named(failed, "; ") }) : ""].filter(Boolean).join(" ");
 
 /** What is said once `undoSteps` is through. What failed or it did not come to can still be undone from there. */
-export function undoNotice({ refused, failed, left, again }: Awaited<ReturnType<typeof undoSteps>>, errorMessage: (problem: unknown) => string): { text: string; undo?: UndoStep[]; problem?: boolean; stays?: boolean } {
+export function undoNotice({ refused, failed, left, again, doubt }: Awaited<ReturnType<typeof undoSteps>>, errorMessage: (problem: unknown) => string): { text: string; undo?: UndoStep[]; problem?: boolean; stays?: boolean } {
   const kept = [...refused, ...failed.map((item) => `${item.path}: ${errorMessage(item.problem)}`)];
   const text = [
     failed.length ? t("bases.undoFailed", "Not undone: {files}", { files: named(kept) })
       : kept.length ? t("bases.undoRefused", "Not undone: {files} changed in the meantime.", { files: named(kept) }) : "",
     left.length ? t("bases.undoStopped", "Stopped: {count} notes are still changed.", { count: left.length }) : "",
   ].filter(Boolean).join(" ");
-  return { text: text || t("bases.undone", "Undone."), ...(kept.length ? { problem: true } : {}), ...(again.length ? { undo: again, stays: true } : {}) };
+  return { text: [text || t("bases.undone", "Undone."), doubt].filter(Boolean).join(" "), ...(kept.length || doubt ? { problem: true } : {}),
+    ...(doubt ? { stays: true } : {}), ...(again.length ? { undo: again, stays: true } : {}) };
 }
 
 /** Takes back one write. False when the file has changed since: then nothing is written. */

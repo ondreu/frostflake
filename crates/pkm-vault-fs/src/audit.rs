@@ -79,7 +79,8 @@ pub struct AuditRecord {
     pub inserted_bytes: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// `applied` or `failed`, on result records only.
+    /// `applied` or `failed`, on result records only. One of many files that
+    /// is `applied` with the code `sync_failed` was not confirmed by the disk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -271,7 +272,10 @@ impl Vault {
             record.phase = AuditPhase::Result;
             record.time_ms = now_ms();
             record.outcome = Some(if written.is_ok() { "applied" } else { "failed" }.into());
-            record.error_code = written.as_ref().err().map(|error| error.code().into());
+            record.error_code = match written {
+                Ok(written) => written.unconfirmed.then(|| "sync_failed".into()),
+                Err(error) => Some(error.code().into()),
+            };
         }
         let _ = audit.sink.append_all(&records);
         written

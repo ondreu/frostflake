@@ -13,7 +13,7 @@ use std::{
 };
 
 use pkm_vault_fs::{
-    AuditPhase, AuditRecord, AuditSink, ChangedNote, PropertyChange, Vault, VaultError,
+    AuditPhase, AuditRecord, AuditSink, ChangedNote, Each, PropertyChange, Vault, Written,
 };
 use serde_json::json;
 
@@ -100,9 +100,13 @@ fn sized() -> Vec<PropertyChange> {
         .collect()
 }
 
-fn steps(done: Vec<Result<Option<ChangedNote>, VaultError>>) -> Vec<ChangedNote> {
+fn steps(done: Each<Option<ChangedNote>>) -> Vec<ChangedNote> {
     done.into_iter()
-        .map(|done| done.unwrap().unwrap())
+        .map(|done| {
+            let done = done.unwrap();
+            assert!(!done.unconfirmed);
+            done.done.unwrap()
+        })
         .collect()
 }
 
@@ -149,7 +153,7 @@ fn many_notes_change_as_one_by_one_and_undo_gives_the_exact_bytes_back() {
         vault
             .change_properties(&sized())
             .iter()
-            .all(|done| matches!(done, Ok(None)))
+            .all(|done| matches!(done, Ok(Written { done: None, .. })))
     );
 
     let back = steps(vault.undo_changes(&done));
@@ -178,6 +182,72 @@ fn a_file_named_twice_gets_both_changes() {
     done.reverse();
     steps(vault.undo_changes(&done));
     assert_eq!(fixture.text(&path(0)), note(0));
+}
+
+#[test]
+fn a_file_named_twice_in_other_letters_gets_both_changes_where_that_is_one_file() {
+    let fixture = Fixture::new();
+    let other = path(0).to_lowercase();
+    if !fixture.root.path().join(&other).exists() {
+        return; // Two files on this disk; `batches` is tested on its own.
+    }
+    let vault = fixture.vault();
+    let change = |path, edit| PropertyChange { path, edit };
+    steps(vault.change_properties(&[
+        change(path(0), json!({ "set": { "size": 1 } })),
+        change(other, json!({ "remove": ["status"] })),
+    ]));
+    assert_eq!(
+        fixture.text(&path(0)),
+        "---\nsize: 1\n---\n# Note 0\n\nText.\n"
+    );
+}
+
+#[test]
+fn a_second_spelling_of_a_path_is_refused_and_no_change_is_lost() {
+    let fixture = Fixture::new();
+    let vault = fixture.vault();
+    for other in ["Folder 0//Note 0000.md", "Folder 0/./Note 0000.md"] {
+        let before = fixture.text(&path(0));
+        let change = |path: &str, edit| PropertyChange {
+            path: path.to_owned(),
+            edit,
+        };
+        let done = vault.change_properties(&[
+            change(&path(0), json!({ "set": { "size": 1 } })),
+            change(other, json!({ "remove": ["status"] })),
+        ]);
+        assert_eq!(done[1].as_ref().unwrap_err().code(), "invalid_note_path");
+        let step = done[0].as_ref().unwrap().done.clone().unwrap();
+        assert!(fixture.text(&path(0)).contains("size: 1\n"));
+        steps(vault.undo_changes(&[step]));
+        assert_eq!(fixture.text(&path(0)), before);
+        let gone = vault.trash_many(&[other.to_owned()]);
+        assert_eq!(gone[0].as_ref().unwrap_err().code(), "invalid_note_path");
+        assert_eq!(fixture.text(&path(0)), before);
+    }
+}
+
+#[test]
+fn a_sidecar_that_is_already_in_the_trash_stays_as_it_is() {
+    let fixture = Fixture::new();
+    let vault = fixture.vault();
+    // As a sync leaves it that brings the sidecar before its file.
+    let sidecar = fixture
+        .root
+        .path()
+        .join(".trash-meta/Folder 0/Note 0000.md.json");
+    let text = r#"{"originalPath":"Elsewhere/Note 0000.md","deletedAtMs":1}"#;
+    fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+    fs::write(&sidecar, text).unwrap();
+    let gone = vault.trash_many(&[path(0), path(7)]);
+    let gone: Vec<String> = gone.into_iter().map(|gone| gone.unwrap().done).collect();
+    assert_eq!(gone[0], ".trash/Folder 0/Note 0000 (2).md");
+    assert_eq!(gone[1], ".trash/Folder 0/Note 0007.md");
+    assert_eq!(fs::read_to_string(&sidecar).unwrap(), text);
+    assert!(vault.restore_many(&gone).iter().all(Result::is_ok));
+    assert_eq!(fixture.text(&path(0)), note(0));
+    assert_eq!(fs::read_to_string(&sidecar).unwrap(), text);
 }
 
 #[test]
@@ -210,7 +280,11 @@ fn a_note_that_cannot_be_saved_is_named_and_the_others_are_saved() {
     );
     assert_eq!(codes[2].1, "invalid_frontmatter");
     assert_eq!(fixture.text(&path(40)), note(40));
-    let done: Vec<ChangedNote> = done.into_iter().flatten().flatten().collect();
+    let done: Vec<ChangedNote> = done
+        .into_iter()
+        .flatten()
+        .filter_map(|done| done.done)
+        .collect();
     assert_eq!(done.len(), NOTES - 4);
     for step in &done {
         assert!(fixture.text(&step.path).contains("size: 4242"));
@@ -318,7 +392,7 @@ fn a_note_edited_elsewhere_all_the_time_is_named_and_never_written_over() {
     for (at, done) in done.iter().enumerate() {
         match done {
             Err(error) => assert_eq!((at, error.code()), (100, "conflict")),
-            Ok(done) => assert!(done.is_some()),
+            Ok(done) => assert!(done.done.is_some()),
         }
     }
     assert_eq!(
@@ -362,7 +436,11 @@ fn many_notes_go_to_the_trash_and_come_back() {
     paths.push("Folder 0/Missing.md".into());
 
     let trashed = vault.trash_many(&paths);
-    let gone: Vec<String> = trashed.into_iter().flatten().collect();
+    let gone: Vec<String> = trashed
+        .into_iter()
+        .flatten()
+        .map(|gone| gone.done)
+        .collect();
     assert_eq!(gone.len(), NOTES - 1);
     assert_eq!(gone[0], ".trash/Folder 0/Note 0000 (2).md");
     assert_eq!(gone[1], ".trash/Folder 1/Note 0001.md");
@@ -385,7 +463,7 @@ fn many_notes_go_to_the_trash_and_come_back() {
     fs::remove_file(fixture.root.path().join(&gone[2])).unwrap();
     let back = vault.restore_many(&gone);
     assert!(back[2].is_err());
-    let at_one = back[1].as_ref().unwrap();
+    let at_one = &back[1].as_ref().unwrap().done;
     assert_eq!(
         (at_one.path.as_str(), at_one.taken),
         ("Folder 1/Note 0001 (2).md", true)
@@ -409,20 +487,40 @@ fn child_changes_many() {
     };
     let state = std::env::var_os("PKM_TEST_MANY_STATE").unwrap();
     let vault = open(Path::new(&root), Path::new(&state));
+    let undo = std::env::var_os("PKM_TEST_MANY_UNDO").is_some();
+    if let Some(gone) = std::env::var_os("PKM_TEST_MANY_RESTORE") {
+        let gone: Vec<String> = serde_json::from_slice(&fs::read(gone).unwrap()).unwrap();
+        told("restore", vault.restore_many(&gone));
+        return;
+    }
     if std::env::var_os("PKM_TEST_MANY_TRASH").is_some() {
         let paths: Vec<String> = (0..NOTES).map(path).collect();
-        let done = vault.trash_many(&paths);
-        eprintln!(
-            "failed: {}",
-            done.iter().filter(|done| done.is_err()).count()
-        );
+        let done = told("trash", vault.trash_many(&paths));
+        if undo {
+            told("restore", vault.restore_many(&done));
+        }
     } else {
-        let done = vault.change_properties(&sized());
-        eprintln!(
-            "failed: {}",
-            done.iter().filter(|done| done.is_err()).count()
-        );
+        let done = told("change", vault.change_properties(&sized()));
+        let done: Vec<ChangedNote> = done.into_iter().flatten().collect();
+        if undo {
+            told("undo", vault.undo_changes(&done));
+        }
     }
+}
+
+/// Says what became of the notes and gives what was done.
+fn told<T>(what: &str, done: Each<T>) -> Vec<T> {
+    let failed = done.iter().filter(|done| done.is_err()).count();
+    let unconfirmed = done
+        .iter()
+        .flatten()
+        .filter(|done| done.unconfirmed)
+        .count();
+    eprintln!("{what} failed: {failed}, unconfirmed: {unconfirmed};");
+    if let Some(error) = done.iter().find_map(|done| done.as_ref().err()) {
+        eprintln!("{what} code: {};", error.code());
+    }
+    done.into_iter().flatten().map(|done| done.done).collect()
 }
 
 #[cfg(debug_assertions)]
@@ -496,7 +594,10 @@ fn nothing_is_replaced_before_its_new_text_is_on_the_disk() {
     let fixture = Fixture::new();
     let before = fixture.all();
     let said = child(&fixture, &[("PKM_TEST_FAIL_SYNC", "staged_file")]);
-    assert!(said.contains(&format!("failed: {NOTES}")), "{said}");
+    assert!(
+        said.contains(&format!("failed: {NOTES}, unconfirmed: 0;")),
+        "{said}"
+    );
     assert_eq!(fixture.all(), before);
     let said = child(
         &fixture,
@@ -505,9 +606,83 @@ fn nothing_is_replaced_before_its_new_text_is_on_the_disk() {
             ("PKM_TEST_MANY_TRASH", "1"),
         ],
     );
-    assert!(said.contains(&format!("failed: {NOTES}")), "{said}");
+    assert!(
+        said.contains(&format!("failed: {NOTES}, unconfirmed: 0;")),
+        "{said}"
+    );
     assert_eq!(fixture.all(), before);
-    // A folder that cannot be synced afterwards is told for its notes.
-    let said = child(&fixture, &[("PKM_TEST_FAIL_SYNC", "note_directory")]);
-    assert!(said.contains(&format!("failed: {NOTES}")), "{said}");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_note_whose_folder_cannot_be_synced_afterwards_is_told_and_can_be_undone() {
+    let fixture = Fixture::new();
+    let before = fixture.all();
+    let kept = format!("failed: 0, unconfirmed: {NOTES};");
+    let run = |more: &[(&str, &str)]| child(&fixture, more);
+
+    let point = ("PKM_TEST_FAIL_SYNC", "note_directory");
+    let said = run(&[point]);
+    assert!(said.contains(&format!("change {kept}")), "{said}");
+    for text in fixture.all() {
+        assert!(text.contains("size: 4242"));
+    }
+    for (at, text) in before.iter().enumerate() {
+        fs::write(fixture.root.path().join(path(at)), text).unwrap();
+    }
+    let said = run(&[point, ("PKM_TEST_MANY_UNDO", "1")]);
+    assert!(said.contains(&format!("change {kept}")), "{said}");
+    assert!(said.contains(&format!("undo {kept}")), "{said}");
+    assert_eq!(fixture.all(), before);
+
+    // The same with the Trash, where the one end or the other is not synced.
+    let trash = ("PKM_TEST_MANY_TRASH", "1");
+    let said = run(&[
+        ("PKM_TEST_FAIL_SYNC", "delete_directory"),
+        trash,
+        ("PKM_TEST_MANY_UNDO", "1"),
+    ]);
+    assert!(said.contains(&format!("trash {kept}")), "{said}");
+    assert!(
+        said.contains("restore failed: 0, unconfirmed: 0;"),
+        "{said}"
+    );
+    assert_eq!(fixture.all(), before);
+
+    let vault = fixture.vault();
+    let paths: Vec<String> = (0..NOTES).map(path).collect();
+    let gone = told("trash", vault.trash_many(&paths));
+    let list = fixture.state.path().join("gone.json");
+    fs::write(&list, serde_json::to_vec(&gone).unwrap()).unwrap();
+    let said = run(&[
+        ("PKM_TEST_FAIL_SYNC", "move_directories"),
+        ("PKM_TEST_MANY_RESTORE", list.to_str().unwrap()),
+    ]);
+    assert!(said.contains(&format!("restore {kept}")), "{said}");
+    assert_eq!(fixture.all(), before);
+    // Where each file was is still told, should the move be lost.
+    let meta = fixture.root.path().join(".trash-meta");
+    assert!(meta.join("Folder 0/Note 0000.md.json").exists());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_folder_that_cannot_be_synced_before_the_move_moves_nothing() {
+    let fixture = Fixture::new();
+    let before = fixture.all();
+    for point in ["created_folder", "move_directories"] {
+        let said = child(
+            &fixture,
+            &[("PKM_TEST_FAIL_SYNC", point), ("PKM_TEST_MANY_TRASH", "1")],
+        );
+        assert!(
+            said.contains(&format!("trash failed: {NOTES}, unconfirmed: 0;")),
+            "{said}"
+        );
+        // It does not say that a write was made.
+        assert!(!said.contains("code: sync_failed;"), "{said}");
+        assert_eq!(fixture.all(), before);
+        let others = fixture.others();
+        assert!(others.is_empty(), "{others:?}");
+    }
 }

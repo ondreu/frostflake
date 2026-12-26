@@ -12,6 +12,9 @@
 //! So a power cut leaves each note old or new, with the old one kept. A note
 //! that cannot be written is told by itself and the others are saved. Between
 //! two batches nothing is half done and no lock is held.
+//!
+//! After the rename a note is changed whatever happens. A folder that cannot
+//! be synced then is told beside what Undo needs, never in its place.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -25,8 +28,13 @@ use std::{
     },
 };
 
-use cap_std::fs::{Dir, File};
-use pkm_core::{EditError, Note, Revision, transaction::Patch, trash::trash_meta_path};
+use cap_std::fs::{Dir, File, OpenOptions};
+use pkm_core::{
+    EditError, Note, Revision,
+    paths::path_key,
+    transaction::Patch,
+    trash::{stays_inside, trash_meta_path},
+};
 use pkm_objects::ObjectType;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -68,8 +76,35 @@ pub struct ChangedNote {
     pub patch: Patch,
 }
 
+/// What was done to a file. It is done and can be undone in either case.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written<T> {
+    pub done: T,
+    /// The folder could not be synced after the rename: a power cut may still
+    /// take the change back.
+    pub unconfirmed: bool,
+}
+
+impl<T> Written<T> {
+    fn confirmed(done: T) -> Self {
+        Self {
+            done,
+            unconfirmed: false,
+        }
+    }
+
+    fn with<U>(self, done: U) -> Written<U> {
+        Written {
+            done,
+            unconfirmed: self.unconfirmed,
+        }
+    }
+}
+
 /// What became of each file asked for, in that order.
-pub type Each<T> = Vec<Result<T, VaultError>>;
+pub type Each<T> = Vec<Result<Written<T>, VaultError>>;
+/// The same while it is being worked out.
+type Answers<T> = [Option<Result<Written<T>, VaultError>>];
 
 type Edit = Option<(Range<usize>, String)>;
 type PlanEdit<'a> = &'a (dyn Fn(usize, &Note) -> Result<Edit, VaultError> + Sync);
@@ -154,7 +189,7 @@ impl Folders {
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
     }
 
-    /// Syncs each of `folders` once, and tells which could not be.
+    /// Syncs each of `folders` once, and gives those that could not be.
     fn sync<'a>(
         &self,
         folders: impl Iterator<Item = &'a str>,
@@ -210,9 +245,9 @@ impl Vault {
         attempts: usize,
         plan: PlanEdit<'_>,
     ) -> Each<Option<ChangedNote>> {
-        let mut done: Vec<Option<Result<Option<ChangedNote>, VaultError>>> =
-            paths.iter().map(|_| None).collect();
-        let mut open: Vec<usize> = (0..paths.len()).collect();
+        let mut done: Vec<Option<Result<Written<Option<ChangedNote>>, VaultError>>> =
+            paths.iter().map(|path| refuse_unclear(path)).collect();
+        let mut open: Vec<usize> = (0..paths.len()).filter(|at| done[*at].is_none()).collect();
         for attempt in 1..=attempts {
             for batch in self.batches(paths, &open) {
                 let answers = self.edit_batch(paths, &batch, plan);
@@ -234,7 +269,8 @@ impl Vault {
     }
 
     /// Splits `open` into batches. A file named twice is in two of them, so
-    /// the second change sees the first.
+    /// the second change sees the first. The same file is the same
+    /// [`path_key`]: `Note.md` and `note.md` are one on some disks.
     fn batches(&self, paths: &[&str], open: &[usize]) -> Vec<Vec<usize>> {
         let mut batches = Vec::new();
         let mut batch = Vec::new();
@@ -242,19 +278,20 @@ impl Vault {
         let mut bytes = 0;
         for at in open {
             let path = paths[*at];
+            let key = path_key(path);
             let size = self
                 .root
                 .symlink_metadata(path)
                 .map_or(0, |metadata| metadata.len());
             if !batch.is_empty()
-                && (batch.len() >= BATCH || bytes + size > BATCH_BYTES || named.contains(path))
+                && (batch.len() >= BATCH || bytes + size > BATCH_BYTES || named.contains(&key))
             {
                 batches.push(std::mem::take(&mut batch));
                 named.clear();
                 bytes = 0;
             }
             batch.push(*at);
-            named.insert(path);
+            named.insert(key);
             bytes += size;
         }
         if !batch.is_empty() {
@@ -277,7 +314,7 @@ impl Vault {
                 .map(|at| self.edit_alone(paths[*at], *at, plan))
                 .collect();
         }
-        let mut answers: Vec<Option<Result<Option<ChangedNote>, VaultError>>> =
+        let mut answers: Vec<Option<Result<Written<Option<ChangedNote>>, VaultError>>> =
             batch.iter().map(|_| None).collect();
         let slot: HashMap<usize, usize> = batch
             .iter()
@@ -371,7 +408,7 @@ impl Vault {
         for (at, read) in batch.iter().zip(read) {
             match read {
                 Ok(Some(note)) => planned.push(note),
-                Ok(None) => answers[slot[at]] = Some(Ok(None)),
+                Ok(None) => answers[slot[at]] = Some(Ok(Written::confirmed(None))),
                 Err(error) => refused(&mut answers, *at, error),
             }
         }
@@ -394,9 +431,9 @@ impl Vault {
         let written = self.audited_each(&writes, || self.replace_all(&planned, &folders));
         let mut saved = Vec::new();
         for ((note, _), written) in planned.into_iter().zip(written) {
-            answers[slot[&note.at]] = Some(written.map(|()| {
+            answers[slot[&note.at]] = Some(written.map(|written| {
                 saved.push((note.path, note.time));
-                Some(ChangedNote {
+                written.with(Some(ChangedNote {
                     path: note.path.to_owned(),
                     revision: note.after.revision().to_string(),
                     patch: Patch {
@@ -404,7 +441,7 @@ impl Vault {
                         end_byte: note.range.start + note.replacement.len(),
                         replacement: note.before.source()[note.range].to_owned(),
                     },
-                })
+                }))
             }));
         }
         for (path, time) in saved {
@@ -461,7 +498,7 @@ impl Vault {
                 note.before.revision(),
             )?;
             crash_point("many_replaced");
-            Ok(())
+            Ok(Written::confirmed(()))
         });
         let unsynced = folders.sync(
             work.iter()
@@ -471,8 +508,8 @@ impl Vault {
             "note_directory",
         );
         for ((note, _), replaced) in work.iter().zip(&mut replaced) {
-            if let (Ok(()), Some(error)) = (&replaced, unsynced.get(note.folder)) {
-                *replaced = Err(copy_of(error).into());
+            if let Ok(replaced) = replaced {
+                replaced.unconfirmed = unsynced.contains_key(note.folder);
             }
         }
         replaced
@@ -484,21 +521,21 @@ impl Vault {
         path: &str,
         at: usize,
         plan: PlanEdit<'_>,
-    ) -> Result<Option<ChangedNote>, VaultError> {
+    ) -> Result<Written<Option<ChangedNote>>, VaultError> {
         self.check_write(Path::new(path))?;
         let before = self.read_note(path)?;
         let Some((range, replacement)) = plan(at, &before)? else {
-            return Ok(None);
+            return Ok(Written::confirmed(None));
         };
         let after = self
             .edit_note_with_receipt(path, before.revision(), range, &replacement)?
             .note;
         let patch = difference(after.source(), before.source());
-        Ok((after != before).then(|| ChangedNote {
+        Ok(Written::confirmed((after != before).then(|| ChangedNote {
             path: path.to_owned(),
             revision: after.revision().to_string(),
             patch,
-        }))
+        })))
     }
 
     /// Moves notes to the Trash and gives the path each has there. The text
@@ -522,11 +559,13 @@ impl Vault {
     fn move_many<T>(
         &self,
         paths: &[&str],
-        run: impl Fn(&[&str], &[usize], &mut [Option<Result<T, VaultError>>]),
+        run: impl Fn(&[&str], &[usize], &mut Answers<T>),
     ) -> Each<T> {
-        let mut answers: Vec<Option<Result<T, VaultError>>> = paths.iter().map(|_| None).collect();
-        let all: Vec<usize> = (0..paths.len()).collect();
-        for batch in self.batches(paths, &all) {
+        let mut answers: Vec<_> = paths.iter().map(|path| refuse_unclear(path)).collect();
+        let open: Vec<usize> = (0..paths.len())
+            .filter(|at| answers[*at].is_none())
+            .collect();
+        for batch in self.batches(paths, &open) {
             let guards = SAVE_LOCK
                 .lock()
                 .map_err(|_| io::Error::other("vault save lock is poisoned"))
@@ -553,12 +592,7 @@ impl Vault {
             .collect()
     }
 
-    fn trash_batch(
-        &self,
-        paths: &[&str],
-        batch: &[usize],
-        answers: &mut [Option<Result<String, VaultError>>],
-    ) {
+    fn trash_batch(&self, paths: &[&str], batch: &[usize], answers: &mut Answers<String>) {
         let mut taken = Taken::default();
         let mut folders = Folders::default();
         let mut moves = Vec::new();
@@ -631,12 +665,12 @@ impl Vault {
                         OsStr::new(trash_name),
                     )?;
                     crash_point("many_replaced");
-                    Ok(())
+                    Ok(Written::confirmed(()))
                 };
-                let moved = match ready {
-                    Ok(()) => go(),
-                    Err(error) => Err(again(error)),
-                };
+                if let Err(error) = ready {
+                    return Err(again(error));
+                }
+                let moved = go();
                 if moved.is_err() {
                     self.remove_trash_meta(trash_path);
                 }
@@ -657,7 +691,7 @@ impl Vault {
             .collect();
         self.unpin_gone(&gone);
         for ((at, _, trash_path), moved) in moves.into_iter().zip(moved) {
-            answers[at] = Some(moved.map(|()| trash_path));
+            answers[at] = Some(moved.map(|moved| moved.with(trash_path)));
         }
     }
 
@@ -679,8 +713,12 @@ impl Vault {
             .0
             .entry(split(path).0.to_owned())
             .or_insert(directory);
-        let trash_path =
-            pkm_core::trash::free_trash_path(path, |candidate| taken.contains(self, candidate));
+        // A name whose sidecar is there is not free: a sync may bring the
+        // sidecar before the file it tells about.
+        let trash_path = pkm_core::trash::free_trash_path(path, |candidate| {
+            taken.contains(self, candidate)
+                || trash_meta_path(candidate).is_some_and(|meta| taken.contains(self, &meta))
+        });
         for file in [Some(trash_path.clone()), trash_meta_path(&trash_path)]
             .iter()
             .flatten()
@@ -722,7 +760,7 @@ impl Vault {
         &self,
         paths: &[&str],
         batch: &[usize],
-        answers: &mut [Option<Result<crate::RestoreReceipt, VaultError>>],
+        answers: &mut Answers<crate::RestoreReceipt>,
     ) {
         let mut taken = Taken::default();
         let mut folders = Folders::default();
@@ -764,7 +802,7 @@ impl Vault {
                     OsStr::new(to_name),
                 )?;
                 crash_point("many_replaced");
-                Ok::<_, VaultError>(())
+                Ok::<_, VaultError>(Written::confirmed(()))
             });
             let ends = moves
                 .iter()
@@ -775,10 +813,10 @@ impl Vault {
         });
         for ((at, receipt, _), moved) in moves.into_iter().zip(moved) {
             // Only once the move is on the disk: it says where the file was.
-            if moved.is_ok() {
+            if moved.as_ref().is_ok_and(|moved| !moved.unconfirmed) {
                 self.remove_trash_meta(paths[at]);
             }
-            answers[at] = Some(moved.map(|()| receipt));
+            answers[at] = Some(moved.map(|moved| moved.with(receipt)));
         }
     }
 
@@ -821,6 +859,12 @@ impl Vault {
     }
 }
 
+/// `Folder//Note.md` or `Folder/./Note.md` opens a file under a second name,
+/// so two changes of it would not be seen as such.
+fn refuse_unclear<T>(path: &str) -> Option<Result<T, VaultError>> {
+    (!stays_inside(path)).then_some(Err(VaultError::InvalidNotePath))
+}
+
 /// Syncs the folders at both ends of every move that was made.
 fn sync_moved(folders: &Folders, ends: Vec<[&str; 2]>, moved: &mut Each<()>, point: &'static str) {
     let made = ends
@@ -830,23 +874,32 @@ fn sync_moved(folders: &Folders, ends: Vec<[&str; 2]>, moved: &mut Each<()>, poi
         .flat_map(|(ends, _)| *ends);
     let unsynced = folders.sync(made, point);
     for (ends, moved) in ends.iter().zip(moved) {
-        if let (Ok(()), Some(error)) = (&moved, ends.iter().find_map(|end| unsynced.get(end))) {
-            *moved = Err(copy_of(error).into());
+        if let Ok(moved) = moved {
+            moved.unconfirmed = ends.iter().any(|end| unsynced.contains_key(end));
         }
     }
 }
 
 /// Where the file was, on the disk before it moves: its name in the Trash
-/// does not always tell.
+/// does not always tell. A sidecar that is already there tells about another
+/// file, and stays as it is.
 fn keep_trash_meta(folders: &Folders, trash_path: &str, original: &str) -> io::Result<()> {
     use std::io::Write;
     let Some(meta_path) = trash_meta_path(trash_path) else {
         return Ok(());
     };
     let (folder, name) = split(&meta_path);
-    let mut file = folders.get(folder)?.create(name)?;
-    file.write_all(trash_meta_text(original)?.as_bytes())?;
-    durable::sync_file(&file, "staged_file")
+    let folder = folders.get(folder)?;
+    let text = trash_meta_text(original)?;
+    let mut file = folder.open_with(name, OpenOptions::new().write(true).create_new(true))?;
+    let kept = file
+        .write_all(text.as_bytes())
+        .and_then(|()| durable::sync_file(&file, "staged_file"));
+    drop(file);
+    if kept.is_err() {
+        let _ = folder.remove_file(name);
+    }
+    kept
 }
 
 /// Keeps the text a note has before it is replaced or moved. Unlike with a
@@ -904,5 +957,32 @@ fn again(error: &VaultError) -> VaultError {
     match error {
         VaultError::Io(error) => copy_of(error).into(),
         other => io::Error::other(other.to_string()).into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_names_of_one_file_are_never_in_one_batch() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+        let batches = |paths: &[&str]| {
+            let all: Vec<usize> = (0..paths.len()).collect();
+            vault.batches(paths, &all)
+        };
+        assert_eq!(batches(&["A/Note.md", "B/Note.md"]), [[0, 1]]);
+        for (one, other) in [
+            ("Note.md", "note.md"),
+            ("Žluť/Note.md", "žluť/NOTE.md"),
+            ("Caf\u{e9}.md", "Cafe\u{301}.md"),
+        ] {
+            assert_eq!(
+                batches(&[one, "Between.md", other]),
+                [vec![0, 1], vec![2]],
+                "{one} {other}"
+            );
+        }
     }
 }

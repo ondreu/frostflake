@@ -62,10 +62,11 @@ pub(crate) fn is_sync_failed(error: &io::Error) -> bool {
         .is_some_and(|inner| inner.is::<SyncFailed>())
 }
 
-/// The same error for one more file.
+/// The same error for one more file, none of which was written: a sync that
+/// failed before the rename is an error like any other.
 pub(crate) fn copy_of(error: &io::Error) -> io::Error {
     match error.get_ref().and_then(|inner| inner.downcast_ref()) {
-        Some(SyncFailed(why)) => io::Error::new(error.kind(), SyncFailed(why.clone())),
+        Some(SyncFailed(why)) => io::Error::new(error.kind(), why.clone()),
         None => io::Error::new(error.kind(), error.to_string()),
     }
 }

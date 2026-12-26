@@ -43,8 +43,11 @@ export class CopiedCells {
     const held: Held = { ...cells, state: "waiting" };
     this.held.push(held);
     const written = (async () => write())().then(() => {
-      held.state = "there";
       const at = this.held.indexOf(held);
+      // A newer one is overdue: which of the two the clipboard has now, nobody
+      // knows, so this answer changes nothing.
+      if (this.held.slice(at + 1).some((one) => one.state === "late")) { held.state = "late"; return; }
+      held.state = "there";
       // The clipboard holds this now, so what came before is gone.
       if (at > 0) this.held.splice(0, at);
     }, (problem) => {

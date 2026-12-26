@@ -58,7 +58,7 @@ mod link_update;
 mod linux_metadata;
 mod listing;
 mod many;
-pub use many::{ChangedNote, Each, PropertyChange};
+pub use many::{ChangedNote, Each, PropertyChange, Written};
 mod mermaids;
 mod move_done;
 mod moves;

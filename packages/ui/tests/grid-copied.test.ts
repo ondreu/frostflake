@@ -66,3 +66,30 @@ test("a clipboard that never answers is given up: pastes read it again, and a cu
   await new Promise((done) => setTimeout(done));
   assert.equal(copied.from(), null);
 });
+
+test("a copy that answers after a newer one does not change which block is known", async () => {
+  const settled = () => new Promise((done) => setTimeout(done));
+  // The newer one has answered.
+  const copied = new CopiedCells();
+  let [older, newer] = [answer(), answer()];
+  const both = [copied.put(cells("=B2"), older.write), copied.put(cells("=C3"), newer.write)];
+  newer.ok();
+  await settled();
+  older.ok();
+  await Promise.all(both);
+  assert.equal(copied.from()?.text, "=C3");
+
+  // The newer one is overdue, and the older one answers later still.
+  const slow = new CopiedCells(20);
+  await slow.put(cells("=A1"), async () => {});
+  [older, newer] = [answer(), answer()];
+  const late = [slow.put(cells("=B2"), older.write), slow.put(cells("=C3"), newer.write)];
+  await Promise.all(late.map((one) => assert.rejects(one, /does not answer/)));
+  older.ok();
+  await settled();
+  assert.equal(slow.from()?.text, "=A1");
+  assert.equal(slow.waiting(), null);
+  newer.ok();
+  await settled();
+  assert.equal(slow.from()?.text, "=C3");
+});

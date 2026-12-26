@@ -151,6 +151,13 @@ are still three syncs a note; they no longer wait for one another.
   in that case.
 - A crash leaves each note old or new. Tested by ending the process in the
   middle of a batch and by syncs that fail; a real power cut was not.
+- If the folder cannot be synced after the rename, the note is changed all the
+  same. It is counted as done, Undo is offered, and the message says by itself
+  that the disk did not confirm it. This holds for the change, its undo, the
+  Trash and what comes back from it.
+- Two names that are one file on some disks (`Note.md` and `note.md`, or an
+  accent written in two ways) are never in one batch, so the second change is
+  planned on the first. `Folder//Note.md` is refused.
 - Stop ends between two calls, so up to 200 notes later.
 - Notes that failed are named, the others are saved. Undo takes back what was
   done, also after a Stop, and what then fails can be tried again. A note that
