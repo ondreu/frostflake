@@ -547,7 +547,7 @@ jobs:
           name: web-build-output
       - name: Restore the shared build
         run: tar -xf web-build.tar.zst
-      - name: Run the browser storage spike
+      - name: Run the browser storage spike and the sync between devices
         run: NODE_PATH="$(npm root --global)" scripts/web_checks.sh --ci-part=spike
 
   web-firefox:

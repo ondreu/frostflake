@@ -58,6 +58,10 @@ build() {
 
 spike() {
   node scripts/web_spike.mjs target/debug/pkm-mcp "$@"
+  # Sync between devices, with a relay and a native device on this machine:
+  # here because rest3 ran into the job's 30-minute limit with it (December 26).
+  node scripts/web_mesh.mjs target/debug
+  node scripts/web_mesh.mjs target/debug --only desktop --store indexeddb
 }
 
 rest1() {
@@ -196,9 +200,6 @@ rest3() {
   node scripts/web_offline.mjs "$@"
   node --experimental-strip-types scripts/web_clear_site_data.mjs
   node scripts/web_conflict_resolver.mjs target/debug --store opfs
-  # Sync between devices, with a relay and a native device on this machine.
-  node scripts/web_mesh.mjs target/debug
-  node scripts/web_mesh.mjs target/debug --only desktop --store indexeddb
 }
 
 case "$part" in
