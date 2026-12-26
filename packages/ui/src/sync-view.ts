@@ -17,7 +17,13 @@ export type ServerSyncView = {
 };
 
 /** `lines` explain the title; `problem` is the reason in the sync engine's words. */
-export type SyncGlance = { tone: "ok" | "busy" | "trouble"; title: string; lines: string[]; problem?: string };
+export type SyncGlance = { tone: "ok" | "busy" | "trouble" | "off"; title: string; lines: string[]; problem?: string };
+
+/** No sync: the notes are on this device only. `problem`: it is set up, but did not start. */
+export function offGlance(problem?: string | null): SyncGlance {
+  return problem ? { tone: "trouble", title: t("sync.glance.notStarted", "Sync did not start for this vault"), lines: [t("sync.glance.saved", "Your changes are saved on this device.")], problem }
+    : { tone: "off", title: t("sync.glance.off", "Sync is off for this vault"), lines: [t("sync.glance.offHint", "Choose how its notes get to your other devices. They are encrypted before they leave this one.")] };
+}
 
 const lastSynced = (seconds: number) => t("sync.glance.last", "Last synced {ago}", { ago: seenAgo(seconds) });
 

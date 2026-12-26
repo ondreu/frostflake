@@ -1268,6 +1268,7 @@ async function scenario(kind, url, workspace) {
   await page.getByRole("button", { name: "Settings" }).click();
   const syncSettings = page.getByRole("region", { name: "Settings" });
   await syncSettings.getByRole("button", { name: "Sync", exact: true }).click();
+  await syncSettings.getByRole("button", { name: "Self-hosted", exact: true }).click();
   const trash = syncSettings.getByRole("switch", { name: "Sync trash" });
   assert.equal(await trash.getAttribute("aria-checked"), "true", "the missing config shows the default");
   await trash.click();

@@ -345,6 +345,8 @@ try {
   await window.until("return document.querySelector('nav[aria-label=\"Files\"] button.tree-row[title=\"Tasks fixture.md\"]') !== null");
   // The device name and other details live in Settings → Sync, opened from the pill.
   await window.click(await window.css(".sync-state"));
+  await window.until("return [...document.querySelectorAll('.settings-tabpanel button')].some((button) => button.textContent.trim() === 'Self-hosted')");
+  await window.click(await window.button("Self-hosted"));
   await window.until("return document.querySelector('.settings-tabpanel .sync-details')?.textContent.includes('desktop')");
   await window.click(await window.css(".settings-tabpanel button[aria-label='Close settings']"));
   await window.until("return document.querySelector('.settings-tabpanel') === null");

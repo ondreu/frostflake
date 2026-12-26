@@ -251,8 +251,8 @@ async function main() {
   if (!(await createVault("KitA"))) { verdict("a_vault", false); return; }
   verdict("a_vault", true);
   if (!(await openSyncSettings())) { verdict("a_settings", false); return; }
-  if (!(await clickText("Set up sync on this device")) || !(await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent === "Use my sync server")`, "server choice"))
-    || !(await clickText("Use my sync server"))) {
+  if (!(await clickText("Self-hosted")) || !(await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent === "Set up sync on this device")`, "setup choice"))
+    || !(await clickText("Set up sync on this device"))) {
     // UI labels only, never field values or kit material.
     const probe = await evaluate(`(() => ({
       dialog: !!document.querySelector("dialog.phone-settings"),
@@ -341,7 +341,8 @@ async function main() {
   verdict("b_vault", true);
   verdict("b_created", true);
   if (!(await openSyncSettings())) { verdict("b_settings", false); return; }
-  if (!(await clickText("Restore from recovery kit"))) { verdict("b_restore_open", false); return; }
+  if (!(await clickText("Self-hosted")) || !(await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent === "Restore from recovery kit")`, "restore choice"))
+    || !(await clickText("Restore from recovery kit"))) { verdict("b_restore_open", false); return; }
   if (!(await waitFor(`document.querySelector(${JSON.stringify(RESTORE_FORM)}) !== null`, "restore form"))) {
     verdict("b_restore_form", false); return;
   }

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { errorMessage } from "./host";
 import { canRestore, MIN_PASSPHRASE, passphraseFits, submitRestoreKit, type KitRestore } from "./kit-restore";
 import { Icon } from "./icons";
 import { t } from "./i18n";
-import { groupedFingerprint, JoinDevice, JoinOtherWays, type JoinHost, type ShowCodeHost } from "./pairing";
+import { groupedFingerprint, JoinDevice, type JoinHost, type ShowCodeHost } from "./pairing";
 import { localSyncLabels } from "./sync-local-flow";
-import { SyncOptions, SyncSteps } from "./sync-page";
+import { SyncOptions, SyncSteps, type SyncWay } from "./sync-page";
 
 export type { KitRestore } from "./kit-restore";
 export { AddDevice, groupedFingerprint } from "./pairing";
@@ -508,7 +508,7 @@ export function ServerAddDevice({ host, onAdded }: { host: SyncSetupHost; onAdde
       case "waiting":
         return (
           <>
-            <p className="instruction">On the new device, open this link. In the app, choose Settings → Sync → Join a synced notebook and paste it.</p>
+            <p className="instruction">On the new device, open this link. In the app, choose Settings → Sync → Self-hosted → Join a synced notebook and paste it.</p>
             <a className="server-join-link" href={status.join_url} rel="noreferrer">{status.join_url}</a>
             <div className="sync-setup-actions">
               <button type="button" className="secondary" onClick={copy}>{copied ? t("sync.copied", "Copied") : t("sync.copyLink", "Copy link")}</button>
@@ -611,20 +611,28 @@ export type SetupStart = "server-join" | "restore";
 export const setupStart = (value: string | null): SetupStart | undefined =>
   value === "server-join" || value === "restore" ? value : undefined;
 
-/** Settings → Sync when sync is off; `onStarted` runs once sync runs. */
-export function SyncSetup({ host, onStarted, start }: {
-  host: SyncSetupHost; onStarted: () => void;
+/** What the vault can set up, read once; `null` until then. */
+export function useSetupState(host: SyncSetupHost): { state: SetupState | null; failed: string } {
+  const [state, setState] = useState<SetupState | null>(null);
+  const [failed, setFailed] = useState("");
+  useEffect(() => {
+    let live = true;
+    void host.state().then((next) => { if (live) setState(next); }, (error) => { if (live) setFailed(errorMessage(error)); });
+    return () => { live = false; };
+  }, [host]);
+  return { state, failed };
+}
+
+/** One way to sync while sync is off: set it up here, or join what another device has. `onStarted` runs once sync runs. */
+export function SyncSetup({ host, way, setup, onStarted, start }: {
+  host: SyncSetupHost; way: SyncWay; setup: ReturnType<typeof useSetupState>; onStarted: () => void;
   /** The step to begin with, when the start screen asked for it already. */
   start?: SetupStart;
 }) {
-  const peerAvailable = host.joining !== undefined;
-  const [state, setState] = useState<SetupState | null>(null);
-  const [step, setStep] = useState<"choose" | "choose-start" | "create" | "join" | "restore" | "server-create" | "server-join">(start ?? "choose");
+  const { state, failed } = setup;
+  const [step, setStep] = useState<"choose" | "create" | "join" | "restore">(start === "restore" ? "restore" : start ? "join" : "choose");
   const [message, setMessage] = useState("");
-  const labels = localSyncLabels(t, peerAvailable);
-  useEffect(() => {
-    void host.state().then(setState, (error) => setMessage(errorMessage(error)));
-  }, [host]);
+  const mesh = way === "mesh";
 
   // Create the group, then open the pairing window before leaving setup: the
   // first device shows its code at once, without a second trip to Settings.
@@ -639,66 +647,33 @@ export function SyncSetup({ host, onStarted, start }: {
     })();
   };
 
-  if (message) return <p role="alert">{message}</p>;
+  if (failed || message) return <p role="alert">{failed || message}</p>;
   if (!state) return null;
-  const problem = state.problem && (
-    <p className="sync-warning">Sync did not start for this vault: {state.problem}</p>
-  );
-  if (!state.can_set_up) {
-    return <>{problem}<p className="instruction">{state.reason}</p></>;
-  }
-  const restore = {
-    icon: "key" as const, title: t("sync.restore.heading", "Restore from recovery kit"),
-    hint: t("sync.restore.hint", "You lost your other devices. You need your 24 words or your passphrase, and your sync server."),
-    onChoose: () => setStep("restore"),
-  };
-  const localHint = labels.explain;
-  if (step === "choose-start") return (
-    <section className="sync-setup" aria-label={t("sync.start", "Set up sync on this device")}>
-      <h3>{t("sync.how", "How should your devices sync?")}</h3>
-      <SyncOptions options={[
-        { icon: "devices", title: labels.setup ?? "", hint: localHint, onChoose: () => setStep("create") },
-        { icon: "server", title: t("sync.useServer", "Use my sync server"),
-          hint: t("sync.useServerHint", "From anywhere, and with the web app on your phone. You run the server."), onChoose: () => setStep("server-create") },
-      ]} />
-      <button type="button" className="ghost" onClick={() => setStep("choose")}>{t("common.back", "Back")}</button>
-    </section>
-  );
-  if (step === "create") {
-    return <CreateGroup host={host} suggested={state.suggested_name} onDone={created} onBack={() => setStep("choose-start")} />;
-  }
-  if (step === "join") {
-    return (
-      <JoinDevice host={host.joining!} here onJoined={onStarted} onBack={() => setStep("choose")}>
-        <JoinOtherWays onServer={() => setStep("server-join")} onRestore={() => setStep("restore")} />
-      </JoinDevice>
-    );
-  }
-  if (step === "restore") {
-    return <RestoreKit host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep("choose")} />;
-  }
-  if (step === "server-create") {
-    return <ServerCreate host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep(peerAvailable ? "choose-start" : "choose")} />;
-  }
-  if (step === "server-join") {
-    return <ServerJoin host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep(peerAvailable ? "join" : "choose")} />;
-  }
+  if (!state.can_set_up) return <p className="instruction">{state.reason}</p>;
+  const props = { host, suggested: state.suggested_name, onBack: () => setStep("choose") };
+  if (step === "create") return mesh ? <CreateGroup {...props} onDone={created} /> : <ServerCreate {...props} onDone={onStarted} />;
+  if (step === "join") return mesh ? <JoinDevice host={host.joining!} here onJoined={onStarted} onBack={props.onBack} /> : <ServerJoin {...props} onDone={onStarted} />;
+  if (step === "restore") return <RestoreKit {...props} onDone={onStarted} />;
   return (
     <section className="sync-setup" aria-label="Set up sync">
-      {problem}
-      <h3>{t("sync.off.heading", "Your notes on all your devices")}</h3>
-      <p className="instruction">{t("sync.off.explain", "Sync is off for this vault. Notes are encrypted before they leave a device, so only your devices can read them.")}</p>
+      <p className="instruction">{mesh ? localSyncLabels(t, true).explain
+        : t("sync.server.explain", "You run the server. Notes are encrypted before they leave a device, so the server cannot read them.")}</p>
       <SyncOptions options={[
         { icon: "device", title: t("sync.start", "Set up sync on this device"),
-          hint: peerAvailable ? t("sync.startHint", "You do not sync this vault anywhere yet.")
+          hint: mesh ? t("sync.startHint", "You do not sync this vault anywhere yet.")
             : t("sync.startServerHint", "You do not sync this vault anywhere yet. You need your own sync server."),
-          onChoose: () => setStep(peerAvailable ? "choose-start" : "server-create") },
+          onChoose: () => setStep("create") },
         { icon: "devices", title: t("sync.join", "Join a synced notebook"),
-          hint: t("sync.joinHint", "The vault already syncs on another device."),
-          onChoose: () => setStep(peerAvailable ? "join" : "server-join") },
-        restore,
+          hint: t("sync.joinHint", "The vault already syncs on another device."), onChoose: () => setStep("join") },
+        ...(mesh ? [] : [{ icon: "key" as const, title: t("sync.restore.heading", "Restore from recovery kit"),
+          hint: t("sync.restore.hint", "You lost your other devices. You need your 24 words or your passphrase, and your sync server."),
+          onChoose: () => setStep("restore") }]),
       ]} />
-      {!peerAvailable && <p className="sync-setup-note">{labels.webNote}</p>}
+      {!host.joining && <p className="sync-setup-note">{localSyncLabels(t, false).webNote}</p>}
     </section>
   );
 }
+
+/** The mesh choice, or why it is not one here. */
+export const meshOr = (host: SyncSetupHost, page: ReactNode) => host.joining ? { page }
+  : { why: t("sync.way.meshWhy", "Straight between your own devices, without a server. A browser cannot do this: use the desktop or Android app.") };

@@ -223,7 +223,9 @@ async function run(place) {
   const read = (path) => page.evaluate(async (path) => {
     try { return new TextDecoder().decode((await window.pkmSpike.store.read(path)).bytes); } catch { return null; }
   }, path);
-  const paths = () => page.evaluate(async () => (await window.pkmSpike.store.files()).map((file) => file.path));
+  const paths = () => page.evaluate(async () => (await window.pkmSpike.store.files()).map((file) => file.path)
+    // The app writes the connection down once an answer came; it is no change to the notes.
+    .filter((path) => path !== ".frostflake/connections/main.json"));
   const shot = async (name) => {
     if (!values.screenshots) return;
     await page.waitForTimeout(250);

@@ -1,10 +1,12 @@
 // Opens the AI workspace on one of its pages, or a small dialog of it, from
 // anywhere in the app: a note's line, the slash menu, Hearth or a menu.
+import type { PickedText } from "./ai-selection.ts";
+
 export type AiPage = "chat" | "agents" | "skills" | "connections";
 export type AiTarget = {
   page?: AiPage; chat?: string; addAgent?: boolean;
   /** Runs this saved instruction on the open note, or on `selection` from it, in the small chat beside the note. */
-  skill?: string; selection?: string;
+  skill?: string; selection?: PickedText;
 };
 
 const EVENT = "pkm-open-ai", BESIDE = "pkm-open-ai-beside";

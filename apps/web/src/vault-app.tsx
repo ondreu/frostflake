@@ -5,11 +5,11 @@ import { ConflictReview, conflictStore, reviewLabel, useConflicts, type Conflict
 import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui/src/pending-conflicts.tsx";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings.tsx";
-import { ServerAddDevice, ServerDevices, setupStart, SyncSetup, type SetupStart } from "../../../packages/ui/src/sync-setup.tsx";
+import { meshOr, ServerAddDevice, ServerDevices, setupStart, SyncSetup, useSetupState, type SetupStart } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
-import { SyncFold, SyncStatusCard } from "../../../packages/ui/src/sync-page.tsx";
+import { SyncFold, SyncStatusCard, SyncWays } from "../../../packages/ui/src/sync-page.tsx";
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
-import { serverGlance, serverHost } from "../../../packages/ui/src/sync-view.ts";
+import { offGlance, serverGlance, serverHost } from "../../../packages/ui/src/sync-view.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
 import { SafetySettings } from "../../../packages/ui/src/safety-settings.tsx";
 import "../../../packages/ui/src/tokens.css";
@@ -273,26 +273,15 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
       <PendingConflictReview host={host} refresh={status?.rounds} canWrite={canWrite && !busy}
         open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
   </>;
-  return (
-    <div className="sync-settings-view">
-      {problem && <p className="sync-start-problem" role="alert">{problem}</p>}
-      {status || syncStore.sync() ? (
-        <>
-          {live ? <SyncStatusCard glance={serverGlance(live, server)} tooLarge={live.too_large} restore={live.restore_notice}
-            onConfirmRestore={() => void syncStore.sync()?.confirmRestore()} />
-            : <p className="sync-summary" role="status">{SYNC_STATES.starting}</p>}
-          {reviews}
-          {configured && <SetCard title={t("sync.devices", "Devices")}>
-            <ServerDevices host={setupHost} refreshKey={devicesRefresh} thisDevice={live?.device} />
-            <ServerAddDevice host={setupHost} onAdded={() => setDevicesRefresh((value) => value + 1)} />
-          </SetCard>}
-        </>
-      ) : !loaded ? (
-        <p className="sync-summary" role="status">Loading sync settings…</p>
-      ) : (
-        <>
-        <SyncSetup host={setupHost} start={setup} onStarted={() => { void startSaved(); }} />
-        <SyncFold className="sync-card" title={t("sync.manual", "Enter the values by hand (advanced)")}>
+  const running = !!(status || syncStore.sync());
+  const off = useSetupState(setupHost);
+  const page = <>
+    {running ? configured && <SetCard title={t("sync.devices", "Devices")}>
+      <ServerDevices host={setupHost} refreshKey={devicesRefresh} thisDevice={live?.device} />
+      <ServerAddDevice host={setupHost} onAdded={() => setDevicesRefresh((value) => value + 1)} />
+    </SetCard> : !loaded ? <p className="sync-summary" role="status">Loading sync settings…</p> : <>
+      <SyncSetup host={setupHost} way="server" setup={off} start={setup} onStarted={() => { void startSaved(); }} />
+      <SyncFold className="sync-card" title={t("sync.manual", "Enter the values by hand (advanced)")}>
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (
             <label key={field.name}>
@@ -306,20 +295,30 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
           <button type="submit">Start sync</button>
           {message && <p role="alert">{message}</p>}
         </form>
-        </SyncFold>
-        {reviews}
-        </>
-      )}
-      <SyncRules host={host} onSaved={refreshFiles} />
-      {live && <SyncFold className="sync-card" title={t("sync.details", "Details")}>
-        <dl className="sync-details">
-          <dt>{t("sync.details.device", "This device")}</dt><dd>{live.device}</dd>
-          {server && <><dt>{t("sync.details.server", "Server")}</dt><dd>{server}</dd></>}
-          <dt>{t("sync.details.received", "Received since the app started")}</dt><dd>{live.pulled}</dd>
-          <dt>{t("sync.details.sent", "Sent since the app started")}</dt><dd>{live.pushed}</dd>
-          {live.key_rotation_pending && <><dt>{t("sync.details.key", "Vault key")}</dt><dd>{t("sync.details.keyPending", "Switching to a new key")}</dd></>}
-        </dl>
-      </SyncFold>}
+      </SyncFold>
+    </>}
+    <SyncRules host={host} onSaved={refreshFiles} />
+    {live && <SyncFold className="sync-card" title={t("sync.details", "Details")}>
+      <dl className="sync-details">
+        <dt>{t("sync.details.device", "This device")}</dt><dd>{live.device}</dd>
+        {server && <><dt>{t("sync.details.server", "Server")}</dt><dd>{server}</dd></>}
+        <dt>{t("sync.details.received", "Received since the app started")}</dt><dd>{live.pulled}</dd>
+        <dt>{t("sync.details.sent", "Sent since the app started")}</dt><dd>{live.pushed}</dd>
+        {live.key_rotation_pending && <><dt>{t("sync.details.key", "Vault key")}</dt><dd>{t("sync.details.keyPending", "Switching to a new key")}</dd></>}
+      </dl>
+    </SyncFold>}
+  </>;
+  return (
+    <div className="sync-settings-view">
+      <SyncWays now={running || configured ? "server" : null} start={setup ? "server" : null} mesh={meshOr(setupHost, null)} server={{ page }}
+        status={<>
+          {problem && <p className="sync-start-problem" role="alert">{problem}</p>}
+          {live ? <SyncStatusCard glance={serverGlance(live, server)} tooLarge={live.too_large} restore={live.restore_notice}
+            onConfirmRestore={() => void syncStore.sync()?.confirmRestore()} />
+            : running ? <p className="sync-summary" role="status">{SYNC_STATES.starting}</p>
+            : configured === false && <SyncStatusCard glance={offGlance(off.state?.problem)} />}
+          {reviews}
+        </>} />
     </div>
   );
 }

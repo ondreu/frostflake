@@ -1,12 +1,13 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
+import { inUse, planned, WayPage, Ways } from "./settings-parts";
 import type { SyncGlance } from "./sync-view";
 
 // The parts of Settings → Sync every app shares: the state card on top, the
 // choices when sync is off, the steps of a setup and the folded extras.
 
-const mark: Record<SyncGlance["tone"], IconName> = { ok: "check", busy: "sync", trouble: "alert" };
+const mark: Record<SyncGlance["tone"], IconName> = { ok: "check", busy: "sync", trouble: "alert", off: "device" };
 
 /** The first thing on the page: is everything fine, and if not, what to do. */
 export function SyncStatusCard({ glance, tooLarge = [], restore, onConfirmRestore }: {
@@ -36,6 +37,40 @@ export function SyncStatusCard({ glance, tooLarge = [], restore, onConfirmRestor
       )}
     </section>
   );
+}
+
+export type SyncWay = "mesh" | "server";
+/** Settings → Sync: the state on top, then who carries the notes. Each choice opens only its own settings. */
+export function SyncWays({ status, now, start = null, mesh, server }: {
+  /** The state card and whatever waits for the user. */
+  status: ReactNode;
+  /** The way this vault syncs by; null when sync is off. */
+  now: SyncWay | null;
+  start?: SyncWay | null;
+  /** What a choice opens, or why it cannot be chosen here. */
+  mesh: { page: ReactNode } | { why: string }; server: { page: ReactNode } | { why: string };
+}) {
+  const [way, setWay] = useState<SyncWay | null>(start);
+  const titles = { mesh: t("sync.way.mesh", "Mesh sync"), server: t("sync.way.server", "Self-hosted") };
+  const pages = { mesh, server };
+  const parts = (one: SyncWay) => (now ?? ("page" in server ? "server" : "mesh")) === one ? "rules" : undefined;
+  const open = way && pages[way];
+  if (way && open && "page" in open) return <>
+    {now === way && status}
+    <WayPage key={way} title={titles[way]} back={t("sync.way.back", "Back to Sync")} parts={parts(way)} onBack={() => setWay(null)}>{open.page}</WayPage>
+  </>;
+  const tile = (id: SyncWay, icon: IconName, hint: string) => {
+    const one = pages[id];
+    return { id, icon, title: titles[id], hint: "why" in one ? one.why : hint, disabled: "why" in one, on: now === id, tag: now === id ? inUse : undefined, parts: parts(id) };
+  };
+  return <>
+    {status}
+    <Ways label={t("sync.ways", "How your devices sync")} onChoose={(id) => setWay(id as SyncWay)} ways={[
+      { id: "frostflake", icon: "sync", title: t("sync.way.frostflake", "Frostflake sync"), hint: t("sync.way.frostflakeHint", "Your devices sync by themselves. Nothing to set up."), disabled: true, tag: planned },
+      tile("mesh", "devices", t("sync.way.meshHint", "Straight between your own devices, without a server.")),
+      tile("server", "server", t("sync.way.serverHint", "Through a sync server you run. Works from anywhere, also in the browser.")),
+    ]} />
+  </>;
 }
 
 export type SyncOption = { icon: IconName; title: string; hint: string; onChoose: () => void };

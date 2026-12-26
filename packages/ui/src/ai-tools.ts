@@ -15,6 +15,7 @@ import { askedGroups, GROUPS, groupOf, MORE_TOOLS, type Area, type GroupName } f
 import { json, proposeVaultWrite, runVaultRead, taskFacts, VAULT_READS, VAULT_WRITES } from "./ai-vault-tools.ts";
 import type { DailySettings } from "./host.ts";
 import { MEMORY_TOOLS, proposeMemory } from "./ai-assistants.ts";
+import { insideSelection, locate, ONLY_SELECTION, OutsideSelection, SELECTION_LOST, SELECTION_WRITES, selectionHost, sliceBytes, type ScopeBox } from "./ai-selection.ts";
 
 export { planReplace, resolvePath, type ChangePreview, type NoteEdit, type ProposedChange } from "./ai-change.ts";
 export { loadedGroups, type GroupName } from "./ai-tool-specs.ts";
@@ -53,6 +54,8 @@ export type ToolContext = {
   pdfText?: AreaContext["pdfText"];
   /** The agent that answers, when it can keep things in its own memory. */
   agent?: { id: string; name: string };
+  /** The chat began on selected text: nothing else may be written. */
+  selection?: ScopeBox;
   signal?: AbortSignal;
   /** Web research; absent while it is off or not set up. Both ask the user first when the settings say so. */
   web?: { search(query: string): Promise<SearchAnswer | null>; read(url: string): Promise<{ url: string; title: string; text: string }> };
@@ -165,18 +168,18 @@ export function resultCarriesVaultContent(name: string, result: string): boolean
   // A page the model just wrote, tested with made-up data.
   if (name === "create_artifact" && result.startsWith(REPAIR)) return false;
   if (!WRITE_NAMES.has(name)) return true;
-  return !(result === WRITES_OFF || result === DECLINED || result === APPLIED || result === TAKEN_BACK);
+  return !(result === ONLY_SELECTION || result === SELECTION_LOST || result === WRITES_OFF || result === DECLINED || result === APPLIED || result === TAKEN_BACK);
 }
 
 /** Every tool this host and write mode allow. */
-function allowed(host: NoteHost, mode: AiWriteMode, web: boolean): ToolSpec[] {
+function allowed(host: NoteHost, mode: AiWriteMode, web: boolean, selection = false): ToolSpec[] {
   const others = [...web ? WEB_TOOLS : [], ...SHOW_TOOLS];
   const missing = new Set([...VAULT_READS, ...VAULT_WRITES, ...MORE_TOOLS].filter((item) => !item.offered(host)).map((item) => item.spec.name));
   const reads = READ_TOOLS.filter((tool) => !missing.has(tool.name) &&
     (tool.name !== "list_tags" || host.tagTree) && (tool.name !== "notes_with_tag" || host.tagNotes)
     && (tool.name !== "list_tasks" || host.listTasks) && (tool.name !== "count_notes_by_day" || host.noteTimes || host.fileInfo));
   if (mode === "read") return [...reads, ...others];
-  const writes = WRITE_TOOLS.filter((tool) => !missing.has(tool.name) &&
+  const writes = WRITE_TOOLS.filter((tool) => !missing.has(tool.name) && (!selection || SELECTION_WRITES.has(tool.name)) &&
     (tool.name !== "create_note" || host.createNote) && (tool.name !== "move_note" || host.moveNote));
   return [...reads, ...others, ...writes.map((tool) => saidFor(tool, mode))];
 }
@@ -191,8 +194,8 @@ export const memorySpecs = (host: NoteHost, mode: AiWriteMode, remembers: boolea
  * The tools sent with a request: the everyday ones and those of the groups the
  * chat has asked for, with a tool to ask for more. Without `groups`, all of them.
  */
-export function toolSpecs(host: NoteHost, mode: AiWriteMode, web = false, groups?: ReadonlySet<GroupName>): ToolSpec[] {
-  const all = allowed(host, mode, web);
+export function toolSpecs(host: NoteHost, mode: AiWriteMode, web = false, groups?: ReadonlySet<GroupName>, selection = false): ToolSpec[] {
+  const all = allowed(host, mode, web, selection);
   const names = new Set(all.map((tool) => tool.name));
   const open = (Object.keys(GROUPS) as GroupName[]).filter((group) => !GROUPS[group].tools.length || GROUPS[group].tools.some((name) => names.has(name)));
   const load: ToolSpec = { name: "load_tools",
@@ -250,8 +253,19 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
       const note = await host.readNote(path);
       const find = str(args.find);
       const replace = str(args.replace);
-      const plan = planReplace(note.source, find, replace);
-      needs(plan.ok, plan.ok ? "" : plan.reason);
+      // In a chat about selected text only that text is looked through, so the same words elsewhere are never meant.
+      const at = context.selection ? locate(context.selection.get(), note) : null;
+      if (context.selection) {
+        if (path !== context.selection.get().path) throw new OutsideSelection(ONLY_SELECTION);
+        if (!at) throw new OutsideSelection(SELECTION_LOST);
+        context.selection.set({ ...context.selection.get(), at });
+      }
+      const within = at ? sliceBytes(note.source, at.start, at.end)! : note.source;
+      const found = planReplace(within, find, replace);
+      if (at && !found.ok && find && !within.includes(find) && note.source.includes(find)) throw new OutsideSelection(ONLY_SELECTION);
+      needs(found.ok, found.ok ? "" : found.reason);
+      const skipped = at ? sliceBytes(note.source, 0, at.start)!.length : 0;
+      const plan = { index: skipped + found.index, startByte: (at?.start ?? 0) + found.startByte, endByte: (at?.start ?? 0) + found.endByte };
       const before = around(note.source, plan.index, plan.index + find.length);
       const after = note.source.slice(0, plan.index) + replace + note.source.slice(plan.index + find.length);
       const change = patchChange(host, path, note.revision, note.source, plan.startByte, plan.endByte, replace, `Edit ${path}`,
@@ -357,8 +371,11 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
     checkArguments(call, spec);
     if (WRITE_NAMES.has(call.name)) {
       if (context.mode === "read") return WRITES_OFF;
-      const change = context.agent && MEMORY_TOOLS.some((tool) => tool.name === call.name)
-        ? await proposeMemory(call, host, context.agent) : await proposeWrite(call, context);
+      if (context.selection && !SELECTION_WRITES.has(call.name)) return ONLY_SELECTION;
+      let change = context.agent && MEMORY_TOOLS.some((tool) => tool.name === call.name)
+        ? await proposeMemory(call, host, context.agent) : await proposeWrite(call, context.selection
+          ? { ...context, host: selectionHost(host, context.selection.get) } : context);
+      if (context.selection && call.name === "replace_in_note") change = insideSelection(change, context.selection, host);
       if (change.page !== undefined) {
         const test = await tested(change.page, context);
         if (test.repair !== null) return test.repair;
@@ -460,7 +477,7 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
       }
     }
     if (call.name === "load_tools") {
-      const offered = new Set(allowed(host, context.mode, !!context.web).map((tool) => tool.name));
+      const offered = new Set(allowed(host, context.mode, !!context.web, !!context.selection).map((tool) => tool.name));
       const groups = askedGroups(args);
       const got = groups.flatMap((group) => GROUPS[group].tools.filter((name) => offered.has(name)));
       needs(got.length || groups.includes("writing"), `Name one or more of these groups: ${Object.keys(GROUPS).join(", ")}.`);
@@ -475,6 +492,7 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
     }
     return await runVaultRead(call, context) ?? `There is no tool named ${call.name}.`;
   } catch (error) {
+    if (error instanceof OutsideSelection) return error.message;
     return `Failed: ${problem(error)}`;
   }
 }

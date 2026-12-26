@@ -192,7 +192,8 @@ the "Agent work" board is gone, but a job that needs the user stays noticeable.
 - **An agent** is a file in `.frostflake/assistants/` and its memory one in
   `.frostflake/memory/` ([format](../format/README.md)); both sync and go to the
   Trash. Frosty can be changed and set back, never deleted.
-- **Its connection stays on the device** (`pkm-ai-agent:<vault>:<id>`): as in
+- **Its connection** is kept per device (`pkm-ai-agent:<vault>:<id>`) and, since
+  December 26, offered to the other devices without the key (below): as in
   Settings, perhaps with another model, or its own address, model and key. The
   shared key never goes to an agent's own address, nor the other way round; a
   key is dropped when its address changes. An agent's ID ends in random letters,
@@ -338,3 +339,34 @@ The app and MCP differ in these, for these reasons:
 - Write outcomes other than the fixed ones (off, declined, applied) are vault
   content: a failure is asked about like a read.
 - Stop is a labelled button; chat note links look like note wikilinks.
+
+## AI and its settings (December 26)
+
+- **A skill on a selection.** A chat started from selected text is bound to that
+  passage (`ai-selection.ts`). Every write tool goes through the bound: an edit
+  that reaches outside it is refused before a card is made, and so is any other
+  change. The message shows "Selected text" with the first words. An outside
+  agent only receives the text; the app cannot hold its own edits to it.
+- **One list of agents.** Agents of the app first, then the ones outside it with
+  Manage, Write to it and Remove. Connections lists servers and the web only.
+- **The connection syncs, the key does not** (`ai-connection.ts`, format in
+  [format](../format/README.md)). Another device shows "Use this here?" with the
+  whole address and a field for the key. Nothing is sent there before the yes. A
+  new address asks again and drops the old key; until the answer the device goes
+  on with the address in use. An agent with an address of its own sends nothing
+  until it is answered. A new model at an accepted address is taken as it is.
+- **What syncs.** Skills, agents, memory, chats with outside agents and
+  connections. The app's own chats are kept on the device (`pkm-ai-chats:`) and
+  do not sync.
+- **A finished turn folds** (`ai-fold.ts`): its interim messages, reads and
+  applied changes become one line, "3 steps, 1 change". Errors, changes that
+  are not in the vault (waiting, failed, refused, undone), open questions, charts and artifacts stay in the open, and
+  nothing folds while a turn runs.
+- **Settings.** Sync: the status, then Frostflake sync (Planned), Mesh sync,
+  Self-hosted. AI: Frostflake AI (Planned), Your own key, MCP. Each opens only
+  its own settings. Agents, Skills, Connections and "When it asks" are under
+  Workspace, and the settings search opens the page a setting is on.
+
+Checks: `ai-selection.test.ts`, `ai-connection.test.ts`, `ai-fold.test.ts`,
+`scripts/web_ai_devices.mjs` (two browsers, a real sync server, a made-up model)
+and the `web_ai_*` probes.

@@ -276,9 +276,9 @@ try {
   const firstVault = join(firstPlaces, "First");
   await writeFile(join(firstVault, "Start.md"), "# Start\r\n\r\nFirst note.\r\n");
   await openSync(first.window);
-  await first.window.until("return [...document.querySelectorAll('button')].some((button) => button.textContent === 'Set up sync on this device')");
+  await first.window.until("return [...document.querySelectorAll('button')].some((button) => button.textContent === 'Self-hosted')");
+  await first.window.click(await first.window.button("Self-hosted"));
   await first.window.click(await first.window.button("Set up sync on this device"));
-  await first.window.click(await first.window.button("Use my sync server"));
   await first.window.fill("form[aria-label='Set up this server'] input[placeholder]", proxy.address);
   await first.window.fill("form[aria-label='Set up this server'] input[autocomplete=off]", setupCode.stdout.trim());
   await first.window.fill("form[aria-label='Set up this server'] label:nth-of-type(3) input", "Desktop");
@@ -317,8 +317,8 @@ try {
   await createVault(second.window, "Second");
   const secondVault = join(secondPlaces, "Second");
   await openSync(second.window);
+  await second.window.click(await second.window.button("Self-hosted"));
   await second.window.click(await second.window.button("Join a synced notebook"));
-  await second.window.click(await second.window.button("I have a join link from a sync server"));
   await second.window.fill("form[aria-label='Join a server vault'] input[placeholder]", joinUrl);
   await second.window.fill("form[aria-label='Join a server vault'] input[inputmode=numeric]", code);
   await second.window.fill("form[aria-label='Join a server vault'] label:last-of-type input", "Laptop");
@@ -371,6 +371,7 @@ try {
   secondSession = secondAgain.sessionId;
   await openRecent(secondAgain.window, "Second");
   await openSync(secondAgain.window);
+  await secondAgain.window.click(await secondAgain.window.button("Self-hosted"));
   await secondAgain.window.until("return document.querySelector('.settings-workspace')?.innerText.includes('removed from the vault')");
   // The driver allows one active window per application; release both
   // existing sessions before opening the restore window.
@@ -394,6 +395,7 @@ try {
   await createVault(restored.window, "Restore");
   const restoredVault = join(restorePlaces, "Restore");
   await openSync(restored.window);
+  await restored.window.click(await restored.window.button("Self-hosted"));
   await restored.window.click(await restored.window.button("Restore from recovery kit"));
   const kitForm = "form[aria-label='Restore from recovery kit']";
   await restored.window.until(`return document.querySelector("${kitForm}") !== null`);
