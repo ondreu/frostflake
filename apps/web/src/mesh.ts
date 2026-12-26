@@ -1,0 +1,272 @@
+// The device mesh as the page uses it. Any number of tabs may show a vault;
+// one of them runs its device, the others ask that one. A Web Lock decides:
+// the browser gives it to the next tab when the tab that has it is closed.
+// mesh-state.ts makes sure that a former owner can save nothing more.
+
+import { t } from "../../../packages/ui/src/i18n.ts";
+import type { PendingConflict } from "../../../packages/ui/src/host.ts";
+import { PUBLIC_RELAY } from "../../../packages/ui/src/pairing-copy.ts";
+import { USE_PUBLIC_RELAY, type RelayView } from "../../../packages/ui/src/relay-setup.ts";
+import { MeshClient } from "./mesh-client.ts";
+import { meshLock } from "./mesh-state.ts";
+import type { MeshCall, MeshStatus, MeshVault } from "./mesh-types.ts";
+
+export { forgetMesh, hasMesh } from "./mesh-state.ts";
+export type { MeshStatus, MeshVault } from "./mesh-types.ts";
+
+/** How long another tab may take to answer. */
+const PATIENCE_MS = 20_000;
+const RESTART_MS = 3000;
+const LONGEST_RESTART_MS = 5 * 60_000;
+
+/** Between the tabs of one vault. */
+type Message =
+  | { from: string; id: number; call: MeshCall }
+  | { to: string; id: number; value: unknown }
+  | { to: string; id: number; error: string }
+  | { status: MeshStatus | null; broken: boolean }
+  | { asks: "status" }
+  | { left: true };
+
+export class WebMesh {
+  private readonly vault: MeshVault;
+  private readonly me = crypto.randomUUID();
+  private readonly channel: BroadcastChannel;
+  private readonly over = new AbortController();
+  private readonly listeners = new Set<() => void>();
+  private client: MeshClient | null = null;
+  private leads = false;
+  private status: MeshStatus | null = null;
+  private records: "whole" | "broken" = "whole";
+  private failures = 0;
+  private next = 0;
+  private hiddenAt = 0;
+  private asked = new Map<number, { resolve: (value: never) => void; reject: (error: Error) => void }>();
+  /** Lets go of the lock. */
+  private release = () => {};
+  private retry = 0;
+
+  /** `onStopped`: this browser is no longer a device of the group. */
+  constructor(vault: MeshVault, private readonly onStopped: () => void = () => {}) {
+    this.vault = vault;
+    this.channel = new BroadcastChannel(meshLock(vault.id));
+    this.channel.onmessage = (event: MessageEvent<Message>) => this.hear(event.data);
+  }
+
+  /** Syncs from this tab, or once the tab that does is closed. */
+  start() {
+    const { signal } = this.over;
+    this.queue();
+    addEventListener("online", () => this.send(["online"]), { signal });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") this.hiddenAt = Date.now();
+      // A phone cuts connections while the browser is not on the screen.
+      else if (Date.now() - this.hiddenAt > 15_000) this.send(["online"]);
+    }, { signal });
+    this.say({ asks: "status" });
+  }
+
+  /**
+   * Waits for the lock and runs the device for as long as this tab has it.
+   * Only then may the device be opened: that takes it from whoever had it.
+   */
+  private queue() {
+    const { signal } = this.over;
+    if (signal.aborted) return;
+    void navigator.locks.request(meshLock(this.vault.id), { signal }, () => new Promise<void>((release) => {
+      this.release = release;
+      if (signal.aborted) return release();
+      this.leads = true;
+      void this.run();
+    })).catch(() => undefined).then(() => {
+      // Let go of, or taken by a tab that deletes the vault.
+      this.leads = false;
+      this.end();
+      // Behind every tab that waits.
+      window.setTimeout(() => this.queue(), this.pause());
+    });
+  }
+
+  /** Ends the worker, and any plan to start another. */
+  private end() {
+    window.clearTimeout(this.retry);
+    this.client?.terminate();
+    this.client = null;
+  }
+
+  private pause = () => Math.min(RESTART_MS * 2 ** this.failures++, LONGEST_RESTART_MS);
+
+  current = () => this.status;
+
+  /** The device's records or its key cannot be read any more: it has to join again. */
+  broken = () => this.records === "broken";
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  private set(status: MeshStatus | null, broken = false) {
+    this.status = status;
+    this.records = broken ? "broken" : "whole";
+    for (const listener of this.listeners) listener();
+    if (this.leads) this.say({ status, broken });
+  }
+
+  private say(message: Message) {
+    if (!this.over.signal.aborted) this.channel.postMessage(message);
+  }
+
+  private async run() {
+    if (this.over.signal.aborted || !this.leads) return;
+    const client = new MeshClient((event) => {
+      if (client !== this.client) return;
+      if ("status" in event) {
+        this.failures = 0;
+        this.set(event.status);
+      } else if ("failed" in event && event.failed === "not_owner") {
+        // Another tab runs the device. Starting again would take it back
+        // while that one goes on.
+        this.end();
+        this.release();
+      } else if ("failed" in event) this.again();
+    });
+    this.client = client;
+    try {
+      await client.call(["open", this.vault]);
+    } catch (error) {
+      if (client !== this.client) return;
+      const reason = error instanceof Error ? error.message : "";
+      // Removed from this browser, in another tab.
+      if (reason === "not_a_device") this.left();
+      else if (reason === "broken") {
+        client.terminate();
+        this.client = null;
+        this.set(null, true);
+      } else this.again();
+    }
+  }
+
+  /** What the worker saved is whole: a new one carries on from there. */
+  private again() {
+    this.end();
+    if (this.status) {
+      this.set({ ...this.status, map: { ...this.status.map, state: "error" } });
+    }
+    this.retry = window.setTimeout(() => void this.run(), this.pause());
+  }
+
+  private hear(message: Message) {
+    if ("left" in message) {
+      this.stop();
+    } else if ("asks" in message) {
+      if (this.leads) this.say({ status: this.status, broken: this.broken() });
+    } else if ("status" in message) {
+      if (!this.leads) this.set(message.status, message.broken);
+    } else if ("call" in message) {
+      if (!this.leads) return;
+      const { from: to, id } = message;
+      this.ask(message.call).then((value) => this.say({ to, id, value }),
+        (error: Error) => this.say({ to, id, error: error.message }));
+    } else if (message.to === this.me) {
+      const call = this.asked.get(message.id);
+      this.asked.delete(message.id);
+      if ("error" in message) call?.reject(new Error(message.error));
+      else call?.resolve(message.value as never);
+    }
+  }
+
+  private ask<T>(call: MeshCall): Promise<T> {
+    if (this.leads) {
+      return this.client ? this.client.call<T>(call)
+        : Promise.reject(new Error(t("sync.mesh.restarting", "Sync is starting again. Try again in a moment.")));
+    }
+    return new Promise<T>((resolve, reject) => {
+      const id = this.next++;
+      this.asked.set(id, { resolve: resolve as (value: never) => void, reject });
+      window.setTimeout(() => {
+        if (this.asked.delete(id)) reject(new Error(t("sync.mesh.otherTab", "The tab that syncs this vault did not answer. Try again in a moment.")));
+      }, PATIENCE_MS);
+      this.say({ from: this.me, id, call });
+    });
+  }
+
+  private send(call: MeshCall) {
+    void this.ask(call).catch(() => undefined);
+  }
+
+  /** A file changed: the other devices hear of it now. */
+  notifyWrite = () => this.send(["wrote"]);
+
+  pendingConflicts = () => this.status?.conflicts === 0 ? Promise.resolve([]) : this.ask<PendingConflict[]>(["conflicts"]);
+  resolvePending = (path: string, choice: string) => this.ask<boolean>(["resolve", path, choice]);
+  noteVersions = (path: string) => this.ask<{ revision: string; time: string; device: string; size: number }[]>(["versions", path]);
+
+  async readNoteVersion(path: string, revision: string) {
+    const bytes = await this.ask<Uint8Array | null>(["readVersion", path, revision]);
+    if (!bytes) throw { kind: "failed", code: "version_not_found", message: t("sync.mesh.versionGone", "That version is no longer kept on this device.") };
+    return { path, revision, source: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) };
+  }
+
+  async removeDevices(fingerprints: string[]) {
+    await this.ask(["removeDevices", fingerprints]).catch((error: Error) => {
+      throw new Error(removeProblem(error.message));
+    });
+  }
+
+  relay = async (): Promise<RelayView | null> => this.status?.relay ?? { host: null, state: "failed" };
+
+  async setRelay(link: string | null) {
+    await this.ask(["setRelay", link ?? USE_PUBLIC_RELAY]).catch((error: Error) => {
+      throw new Error(relayProblem(error.message));
+    });
+  }
+
+  /** Stops in every tab: this browser is no longer a device of the group. */
+  left() {
+    this.say({ left: true });
+    this.stop();
+  }
+
+  /** Stops syncing in this tab. */
+  stop() {
+    if (this.over.signal.aborted) return;
+    this.over.abort();
+    this.end();
+    this.set(null);
+    this.release();
+    this.channel.close();
+    this.onStopped();
+  }
+}
+
+/** Codes of `Mesh.remove_devices`. */
+function removeProblem(code: string): string {
+  switch (code) {
+    case "unknown": return t("sync.mesh.remove.changed", "The device list has changed. Check it and try again.");
+    case "not_a_member": return t("sync.mesh.remove.notAMember", "This device was removed from the group, so it cannot remove others.");
+    case "this_device": return t("sync.mesh.remove.itself", "This device cannot remove itself. Remove it from another device.");
+    case "not_saved": return t("sync.mesh.remove.notSaved", "The removal could not be saved. Check that this device has free space, then try again.");
+    default: return code;
+  }
+}
+
+/** What the worker found out about a relay: `relay_STATE:HOST`. */
+export function relayProblem(code: string): string {
+  // The host can have a port.
+  const [state, ...rest] = code.split(":");
+  const host = rest.join(":");
+  switch (state) {
+    case "relay_link_invalid":
+    case "relay_invalid":
+      return t("sync.relay.invalid", "This is not a whole relay link. Copy the full line the relay printed, from https:// to the end.");
+    case "relay_refused":
+      if (host !== PUBLIC_RELAY) return t("sync.relay.notAccepted", "The relay answered but did not accept the link. Print a new one on the server and paste it here.");
+    // falls through
+    case "relay_unreachable":
+      return host === PUBLIC_RELAY
+        ? t("sync.relay.publicDown", "The Frostflake relay does not answer or is full right now. Check the connection, or try again later.")
+        : t("sync.relay.noAnswer", "No relay answered at {host}. Check that it is running, that the domain points to your server, and that ports 80 and 443 reach it.", { host });
+    default: return code;
+  }
+}

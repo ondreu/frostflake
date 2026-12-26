@@ -6,7 +6,7 @@ import { defineConfig, type Plugin } from "vite";
 import { excalidrawFonts } from "../../packages/ui/build/excalidraw-fonts";
 import { startScreen } from "../../packages/ui/build/start-screen";
 import { appVersion } from "../../packages/ui/build/app-version";
-import { inOfflineShell, isOnDemandWorkbookAsset } from "./src/offline-shell.ts";
+import { inOfflineShell, isOnDemand } from "./src/offline-shell.ts";
 
 /**
  * The Content Security Policy of the built app. The page holds the vault,
@@ -39,7 +39,7 @@ export const CSP = [
   "media-src blob:",
   "manifest-src 'self'",
   "font-src 'self'",
-  "connect-src 'self' blob: https: http://localhost:* http://127.0.0.1:*",
+  "connect-src 'self' blob: https: wss: http://localhost:* http://127.0.0.1:*",
   "base-uri 'none'",
   "form-action 'none'",
   "object-src 'none'",
@@ -79,7 +79,7 @@ function offlineShell(): Plugin {
       const onDemand: string[] = [];
       for (const file of files.sort()) {
         const path = relative(outDir, file).split(sep).join("/");
-        const lazy = isOnDemandWorkbookAsset(path);
+        const lazy = isOnDemand(path);
         if (!lazy && !inOfflineShell(path)) continue;
         const bytes = readFileSync(file);
         hash.update(lazy ? "on-demand:" : "precache:").update(path).update(bytes);

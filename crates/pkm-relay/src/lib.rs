@@ -41,7 +41,9 @@ impl std::fmt::Debug for TokenRequired {
 
 impl AccessControl for TokenRequired {
     async fn on_connect(&self, request: &ClientRequest) -> Access {
-        let sent = request.auth_token().unwrap_or_default();
+        let sent = subprotocol_token(request.headers())
+            .or_else(|| request.auth_token())
+            .unwrap_or_default();
         if bool::from(sent.as_bytes().ct_eq(self.0.as_bytes())) {
             Access::Allow
         } else {
@@ -50,6 +52,21 @@ impl AccessControl for TokenRequired {
             }
         }
     }
+}
+
+/// How a browser sends the token: among the WebSocket's subprotocols. It can
+/// set no other header, and in the address the token would be printed in its
+/// console and in the log of a proxy.
+pub const TOKEN_PROTOCOL: &str = "frostflake-token.";
+
+fn subprotocol_token(headers: &http::HeaderMap) -> Option<String> {
+    headers
+        .get_all(http::header::SEC_WEBSOCKET_PROTOCOL)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .find_map(|entry| entry.trim().strip_prefix(TOKEN_PROTOCOL))
+        .map(str::to_owned)
 }
 
 /// What an open relay allows.
@@ -126,11 +143,20 @@ impl<Id: Eq + std::hash::Hash> Seats<Id> {
 struct Open {
     seats: Seats<ConnectionId>,
     memory: usize,
+    origins: Vec<String>,
 }
 
 impl Open {
     fn crowded(&self) -> bool {
         memory::held() >= self.memory
+    }
+
+    fn welcomes(&self, headers: &http::HeaderMap) -> bool {
+        self.origins.is_empty()
+            || headers
+                .get_all(http::header::ORIGIN)
+                .iter()
+                .all(|origin| self.origins.iter().any(|known| origin == known.as_str()))
     }
 }
 
@@ -146,6 +172,11 @@ impl AccessControl for Open {
         let address = request.headers().get(ADDRESS_HEADER);
         let address = address.and_then(|value| value.to_str().ok()).unwrap_or("");
         let device = request.endpoint_id();
+        if !self.welcomes(request.headers()) {
+            return Access::Deny {
+                reason: Some("not from this address".into()),
+            };
+        }
         if !self.crowded() && self.seats.take(request.connection_id(), device, address) {
             Access::Allow
         } else {
@@ -163,18 +194,20 @@ impl AccessControl for Open {
 /// [`config`] for a relay that serves everyone, within limits. [`start_open`]
 /// also watches the memory.
 pub fn open_config(listen: SocketAddr, url: &str) -> Result<ServerConfig, String> {
-    Ok(open_parts(listen, url, OPEN)?.0)
+    Ok(open_parts(listen, url, OPEN, Vec::new())?.0)
 }
 
 fn open_parts(
     listen: SocketAddr,
     url: &str,
     limits: Limits,
+    origins: Vec<String>,
 ) -> Result<(ServerConfig, Arc<Open>), String> {
     let mut config = config(listen, url, String::new())?;
     let open = Arc::new(Open {
         seats: Seats::new(limits.total, limits.each),
         memory: limits.memory,
+        origins,
     });
     if let Some(relay) = &mut config.relay {
         relay.access = open.clone();
@@ -186,8 +219,17 @@ fn open_parts(
 }
 
 /// Runs a relay with [`open_config`] and keeps its memory under the limit.
-pub async fn start_open(listen: SocketAddr, url: &str, limits: Limits) -> Result<Server, String> {
-    let (config, open) = open_parts(listen, url, limits)?;
+///
+/// With `origins`, a web page may use it only from one of those addresses:
+/// any other site could take the seats with its visitors' browsers. The apps
+/// send no origin. A relay with a token needs none of this.
+pub async fn start_open(
+    listen: SocketAddr,
+    url: &str,
+    limits: Limits,
+    origins: Vec<String>,
+) -> Result<Server, String> {
+    let (config, open) = open_parts(listen, url, limits, origins)?;
     let server = Server::spawn(config)
         .await
         .map_err(|error| error.to_string())?;
@@ -233,7 +275,7 @@ pub fn config(listen: SocketAddr, url: &str, token: String) -> Result<ServerConf
 pub async fn start(listen: SocketAddr, url: &str, token: Option<String>) -> Result<Server, String> {
     let config = match token {
         Some(token) => config(listen, url, token)?,
-        None => return start_open(listen, url, OPEN).await,
+        None => return start_open(listen, url, OPEN, Vec::new()).await,
     };
     Server::spawn(config)
         .await
@@ -294,6 +336,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_open_relay_can_turn_web_pages_from_elsewhere_away() {
+        let from = |known: &[&str], origins: &[&str]| {
+            let (_, open) = open_parts(
+                ([127, 0, 0, 1], 0).into(),
+                "https://relay.example.com/",
+                OPEN,
+                known.iter().map(|&origin| origin.to_owned()).collect(),
+            )
+            .unwrap();
+            let mut headers = http::HeaderMap::new();
+            for origin in origins {
+                headers.append(http::header::ORIGIN, origin.parse().unwrap());
+            }
+            open.welcomes(&headers)
+        };
+        let app = "https://app.example.com";
+        assert!(from(&[app], &[app]));
+        assert!(from(&[app], &[]), "the apps send none");
+        for other in [
+            "https://example.com",
+            "https://app.example.com.evil.example",
+            "null",
+        ] {
+            assert!(!from(&[app], &[other]), "{other}");
+            assert!(from(&[], &[other]), "anywhere unless told otherwise");
+        }
+        assert!(!from(&[app], &[app, "https://evil.example"]));
+    }
+
+    #[test]
     fn an_open_relay_has_limited_room_and_frees_it() {
         let seats = Seats::new(3, 2);
         let device = iroh_base::SecretKey::from_bytes(&[7; 32]).public();
@@ -310,6 +382,27 @@ mod tests {
         assert!(seats.take(7, device, "c"));
         let config = open_config(([127, 0, 0, 1], 0).into(), "https://relay.example.com/").unwrap();
         assert!(config.relay.unwrap().limits.client_rx.is_some());
+    }
+
+    #[test]
+    fn a_browser_sends_the_token_among_the_subprotocols() {
+        let token = |values: &[&str]| {
+            let mut headers = http::HeaderMap::new();
+            for value in values {
+                headers.append(http::header::SEC_WEBSOCKET_PROTOCOL, value.parse().unwrap());
+            }
+            subprotocol_token(&headers)
+        };
+        assert_eq!(token(&[]), None);
+        assert_eq!(token(&["iroh-relay-v2, iroh-relay-v1"]), None);
+        assert_eq!(
+            token(&["iroh-relay-v2, frostflake-token.ab12, iroh-relay-v1"]).as_deref(),
+            Some("ab12")
+        );
+        assert_eq!(
+            token(&["iroh-relay-v2", "frostflake-token.ab12"]).as_deref(),
+            Some("ab12")
+        );
     }
 
     #[test]

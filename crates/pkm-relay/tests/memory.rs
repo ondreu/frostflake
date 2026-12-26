@@ -69,7 +69,7 @@ async fn fill(memory: usize) -> (usize, bool) {
         burst: NonZeroU32::new(256 << 10).unwrap(),
         memory,
     };
-    let server = start_open(listen, &url, limits).await.unwrap();
+    let server = start_open(listen, &url, limits, Vec::new()).await.unwrap();
     let cut = Arc::new(AtomicBool::new(false));
     let mut work = Vec::new();
     for pair in 0..PAIRS {

@@ -25,7 +25,7 @@ use pkm_mesh_native::{
     config::MeshConfig,
     internet::{Internet, RelayState},
     pair::PairingHost,
-    relay::{PUBLIC_HOST, RelayChoice, RelayLink},
+    relay::{KeptRelay, PUBLIC_HOST, RelayChoice, RelayLink},
     service::{MeshService, RemoveError},
     setup::{self, KitDraft},
     state::MeshState,

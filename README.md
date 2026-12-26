@@ -75,7 +75,7 @@ disk. No account, no subscription, no lock-in.
 | Notes, objects, tasks, tables, canvas, drawings | ✓ | ✓ | ✓ | ✓ |
 | Open a folder you already have | ✓ | ✓ | – | Chrome, Edge |
 | Sync through your own server | ✓ | ✓ | ✓ | ✓ |
-| Sync from device to device | ✓ | ✓ | ✓ | – |
+| Sync from device to device | ✓ | ✓ | ✓ | while its tab is open |
 | AI with your own model | ✓ | ✓ | ✓ | ✓ |
 | Agents on your computer | ✓ | ✓ | – | – |
 | Quick capture and today's tasks on the home screen | – | – | ✓ | – |
@@ -95,7 +95,9 @@ itself. The
 
 - **Between your devices**, directly on the same network or through a relay.
   Scan a QR code or type a short code, confirm on both, done. A new device can
-  join from the start screen, without a notebook of its own.
+  join from the start screen, without a notebook of its own. Two devices sync
+  while both are on. A browser joins too: it goes through a relay and syncs only
+  while its tab is open.
 - **Through your own server**, with a small container: see
   [self-hosting](docs/self-hosting.md).
 

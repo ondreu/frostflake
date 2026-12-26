@@ -66,3 +66,11 @@ test("a typed code is shown as the other device writes it", () => {
 test("a camera picture becomes grey values", () => {
   assert.deepEqual([...greyOf(new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 255, 255, 0, 0, 255]))], [255, 0, 76]);
 });
+
+test("a browser is told about its relay, never about Wi-Fi or a VPN", () => {
+  const seen = (state: RelayStanding["state"], host = PUBLIC_RELAY) => missed({ network: "none", vpn: true, relay: { host, state } }).steps.join(" ");
+  for (const state of ["connected", "connecting", "refused", "unreachable"] as const) assert.doesNotMatch(seen(state), /Wi-Fi|VPN/, state);
+  assert.match(seen("connected"), /the other device is not there/);
+  assert.match(seen("refused", "relay.example.com"), /does not accept its link/);
+  assert.match(seen("unreachable"), /could not reach the Frostflake relay/);
+});

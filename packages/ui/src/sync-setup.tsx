@@ -47,8 +47,10 @@ export interface SyncSetupHost extends ShowCodeHost {
   discardKit(): Promise<void>;
   /** Creates the group once the kit is saved, or `answers` repeat the asked words. */
   createGroup(name: string, answers: string[] | null): Promise<void>;
-  /** Joining another device without a server; missing where devices cannot reach each other (the browser). */
+  /** Joining another device without a server; missing where devices cannot reach each other. */
   joining?: JoinHost;
+  /** This device can join a group but not start one or let others in (the browser). */
+  joinsOnly?: boolean;
   /** Removes devices from the group, by the fingerprints the device map shows. */
   removeDevices(fingerprints: string[]): Promise<void>;
   /** Whether first server setup still needs the recovery-kit screen. */
@@ -656,13 +658,14 @@ export function SyncSetup({ host, way, setup, onStarted, start }: {
   if (step === "restore") return <RestoreKit {...props} onDone={onStarted} />;
   return (
     <section className="sync-setup" aria-label="Set up sync">
-      <p className="instruction">{mesh ? localSyncLabels(t, true).explain
+      <p className="instruction">{mesh ? host.joinsOnly ? t("sync.browser.explain", "Your notes go between your devices through a relay, encrypted end to end. A browser joins your devices; start in the app on your computer or phone.")
+        : localSyncLabels(t, true).explain
         : t("sync.server.explain", "You run the server. Notes are encrypted before they leave a device, so the server cannot read them.")}</p>
       <SyncOptions options={[
-        { icon: "device", title: t("sync.start", "Set up sync on this device"),
+        ...(mesh && host.joinsOnly ? [] : [{ icon: "device" as const, title: t("sync.start", "Set up sync on this device"),
           hint: mesh ? t("sync.startHint", "You do not sync this vault anywhere yet.")
             : t("sync.startServerHint", "You do not sync this vault anywhere yet. You need your own sync server."),
-          onChoose: () => setStep("create") },
+          onChoose: () => setStep("create") }]),
         { icon: "devices", title: t("sync.join", "Join a synced notebook"),
           hint: t("sync.joinHint", "The vault already syncs on another device."), onChoose: () => setStep("join") },
         ...(mesh ? [] : [{ icon: "key" as const, title: t("sync.restore.heading", "Restore from recovery kit"),
@@ -676,4 +679,4 @@ export function SyncSetup({ host, way, setup, onStarted, start }: {
 
 /** The mesh choice, or why it is not one here. */
 export const meshOr = (host: SyncSetupHost, page: ReactNode) => host.joining ? { page }
-  : { why: t("sync.way.meshWhy", "Straight between your own devices, without a server. A browser cannot do this: use the desktop or Android app.") };
+  : { why: t("sync.way.meshWhy", "Straight between your own devices, without a server. Not for this vault in the browser: use the desktop or Android app.") };

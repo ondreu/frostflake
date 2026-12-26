@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OpfsSyncState } from "../src/sync-state.ts";
 import { MemorySyncState } from "../src/memory-store.ts";
+import { register } from "node:module";
+
+register(new URL("./ts-transform-loader.mjs", import.meta.url).href, import.meta.url);
+const { OpfsStore } = await import("../src/storage.ts");
 
 // A minimal OPFS stand-in. A File is a snapshot: if the file is replaced
 // (createWritable close) before its bytes are read, Chromium rejects it with
@@ -31,6 +35,9 @@ class FakeFile {
     await new Promise((done) => setTimeout(done, 0));
     if (this.cell.generation !== this.generation) throw new InvalidState();
     return this.bytes();
+  }
+  async text() {
+    return new TextDecoder().decode(await this.arrayBuffer());
   }
   private bytes() {
     const copy = new Uint8Array(this.cell.bytes.length);
@@ -163,4 +170,17 @@ test("the names in a folder are listed, and one can be removed", async () => {
     assert.equal(decode(await state.read("seen", "a1")), "seen");
     assert.equal(decode(await state.read(null, "state.json")), "state");
   }
+});
+
+test("a notebook whose notes folder is gone counts as another one, an emptied one does not", async () => {
+  const origin = installFakeBrowser();
+  const open = async () => (await OpfsStore.open({} as never, "notes")).currentGeneration();
+  const first = await open();
+  assert.ok(first);
+  assert.equal(await open(), first, "empty, but there: its user deleted every note");
+  await origin.removeEntry("notes");
+  const store = await OpfsStore.open({} as never, "notes");
+  assert.notEqual(await store.currentGeneration(), first, "sync takes nothing for deleted");
+  await origin.removeEntry("notes");
+  assert.equal(await store.currentGeneration(), null);
 });

@@ -1,0 +1,27 @@
+[package]
+name = "pkm-mesh-web"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "The mesh in a browser: sessions through a relay, storage from the page"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+getrandom = "0.3"
+iroh = { version = "1.6", default-features = false, features = ["tls-ring"] }
+js-sys = "0.3"
+n0-future = "0.3"
+pkm-core = { path = "../pkm-core" }
+pkm-mesh = { path = "../pkm-mesh" }
+pkm-pairing = { path = "../pkm-pairing", features = ["camera"] }
+pkm-sync = { path = "../pkm-sync" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", default-features = false, features = ["sync"] }
+# The version of the wasm-bindgen program in check.yml; the two must be equal.
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"

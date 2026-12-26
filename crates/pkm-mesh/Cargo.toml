@@ -13,6 +13,7 @@ getrandom = "0.3"
 pkm-core = { path = "../pkm-core" }
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 pkm-pairing = { path = "../pkm-pairing" }
+serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 zeroize = "1"

@@ -9,7 +9,8 @@ Needs a running Docker daemon with Compose, the image built as
 and `pkm-mesh` and `pkm-mesh-net` in the given directory.
 
 It checks that the relay runs as a non-root user with a private /data, that
-the link is printed only by the `link` command and never logged, that two
+the link is printed only by the `link` command and never logged, not even by
+Caddy for a browser's request that fails, that two
 devices which know only each other's keys sync through Caddy and the relay,
 that a wrong token does not get through, that a new token locks the old
 link out, and that `docker compose stop` is prompt. Then
@@ -156,6 +157,14 @@ def main(bin_dir, root):
         compose("stop", "relay")
         stopped = time.monotonic() - started
         assert stopped < 8, f"stopping the relay took {stopped:.1f} s"
+        # Caddy logs a request that fails, with its headers; a browser has the
+        # token in one of them.
+        header = root / "header"
+        header.touch(mode=0o600)
+        header.write_text(f"Sec-WebSocket-Protocol: iroh-relay-v2, frostflake-token.{token}\n")
+        run("curl", "-sk", "--noproxy", "*", "-o", "/dev/null", "-H", f"@{header}",
+            f"https://localhost:{https}/relay")
+        assert '"status":502' in compose("logs", "caddy").stdout, "Caddy did not log the failure"
         compose("start", "relay")
         # `start` returns before the relay is up, and a relay that ended at
         # once must say why; one that Docker had to restart counts as failed.

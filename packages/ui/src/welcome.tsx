@@ -81,7 +81,7 @@ export interface VaultHost {
   forgetDeletes?: boolean;
   /** Why this host cannot open a local folder, in words; null when it can. */
   folderUnavailableReason?(): string;
-  /** Joins a notebook on another device; missing where devices cannot reach each other (the browser). */
+  /** Joins a notebook on another device; missing where devices cannot reach each other. */
   joining?: JoinHost;
   /** Joins a parent folder and a name the way the platform does. */
   join(parent: string, name: string): string;

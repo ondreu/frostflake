@@ -189,3 +189,113 @@ fn hidden_folders_sync_except_per_device_files() {
             .contains_key(".obsidian/app.json")
     );
 }
+
+/// Leaving a folder out of sync says nothing about the files in it: they
+/// stay on every device, and edits there stay where they are made.
+#[test]
+fn files_that_stop_syncing_are_not_deleted_anywhere() {
+    let mut nodes = two_nodes();
+    nodes[0].put("Private/Diary.md", b"mine\n");
+    nodes[0].put("Plan.md", b"one\n");
+    sync(&mut nodes);
+    assert_eq!(nodes[1].get("Private/Diary.md").unwrap(), b"mine\n");
+
+    nodes[0].put(".frostflake/sync.json", br#"{"exclude":["Private/"]}"#);
+    sync(&mut nodes);
+    nodes[0].put("Private/Diary.md", b"mine, today\n");
+    nodes[1].put("Private/Other.md", b"new\n");
+    nodes[1].put("Plan.md", b"two\n");
+    sync(&mut nodes);
+    assert_eq!(nodes[0].get("Plan.md").unwrap(), b"two\n");
+    assert_eq!(nodes[0].get("Private/Diary.md").unwrap(), b"mine, today\n");
+    assert_eq!(nodes[1].get("Private/Diary.md").unwrap(), b"mine\n");
+    assert_eq!(nodes[0].get("Private/Other.md"), None);
+
+    // Synced again: what each device did meanwhile is taken from there.
+    nodes[1].put(".frostflake/sync.json", b"{}");
+    sync(&mut nodes);
+    for node in &nodes {
+        assert_eq!(node.get("Private/Diary.md").unwrap(), b"mine, today\n");
+        assert_eq!(node.get("Private/Other.md").unwrap(), b"new\n");
+    }
+}
+
+/// To free space, say: what a device does with files it keeps out of sync is
+/// its own matter, also once they sync again.
+#[test]
+fn a_file_deleted_while_it_did_not_sync_comes_back_and_stays_elsewhere() {
+    let mut nodes = two_nodes();
+    nodes[0].put("Private/Diary.md", b"mine\n");
+    nodes[0].put("Private/Kept.md", b"kept\n");
+    sync(&mut nodes);
+    nodes[1].put(".frostflake/sync.json", br#"{"exclude":["Private/"]}"#);
+    sync(&mut nodes);
+    fs::remove_file(nodes[1].path("Private/Diary.md")).unwrap();
+    sync(&mut nodes);
+    // Saved and read again in between, as after a restart.
+    nodes[1].applied = Applied::from_bytes(&nodes[1].applied.to_bytes()).unwrap();
+    nodes[1].put(".frostflake/sync.json", b"{}");
+    sync(&mut nodes);
+    for node in &nodes {
+        assert_eq!(node.get("Private/Diary.md").unwrap(), b"mine\n");
+        assert_eq!(node.get("Private/Kept.md").unwrap(), b"kept\n");
+    }
+
+    // Deleted while it syncs, it is deleted.
+    fs::remove_file(nodes[1].path("Private/Kept.md")).unwrap();
+    sync(&mut nodes);
+    assert_eq!(nodes[0].get("Private/Kept.md"), None);
+}
+
+#[test]
+fn a_removed_device_keeps_its_folder_as_it_is() {
+    let mut nodes = two_nodes();
+    nodes[0].put("Plan.md", b"one\n");
+    nodes[0].put("Old.md", b"old\n");
+    sync(&mut nodes);
+    let removed = nodes[1].device.member_key();
+    nodes[0].device.remove_each(&[removed]).unwrap();
+
+    // Before it hears of the removal: an edit, a new note and a deletion.
+    nodes[1].put("Plan.md", b"two\n");
+    nodes[1].put("Late.md", b"late\n");
+    fs::remove_file(nodes[1].path("Old.md")).unwrap();
+    nodes[1].reconcile();
+    let mine = tree(nodes[1].folder.path());
+    let theirs = tree(nodes[0].folder.path());
+    let meet = |nodes: &mut [Node; 2]| {
+        let [a, b] = nodes;
+        let _ = connect(&mut a.device, &mut b.device, None);
+        // As after every session, also one that failed.
+        a.device.refresh_cutoffs();
+        b.device.refresh_cutoffs();
+        nodes[0].reconcile();
+        nodes[1].reconcile();
+    };
+    meet(&mut nodes);
+    assert!(!nodes[1].device.roster.is_member(&removed), "it knows");
+    assert_eq!(tree(nodes[1].folder.path()), mine);
+
+    // And after it.
+    nodes[1].put("Later.md", b"later\n");
+    nodes[1].put("Plan.md", b"three\n");
+    let mine = tree(nodes[1].folder.path());
+    meet(&mut nodes);
+    meet(&mut nodes);
+    assert_eq!(tree(nodes[1].folder.path()), mine);
+    assert_eq!(tree(nodes[0].folder.path()), theirs);
+
+    // Joined again, with the same folder: all of it is shared.
+    let mut again = Device::joining(nodes[0].device.roster.create_op().clone()).unwrap();
+    nodes[0]
+        .device
+        .approve(again.member_key(), "Laptop")
+        .unwrap();
+    connect(&mut nodes[0].device, &mut again, None).unwrap();
+    nodes[1].device = again;
+    nodes[1].applied = Applied::default();
+    sync(&mut nodes);
+    assert_eq!(nodes[0].get("Late.md").unwrap(), b"late\n");
+    assert_eq!(nodes[0].get("Later.md").unwrap(), b"later\n");
+    assert_eq!(tree(nodes[0].folder.path()), tree(nodes[1].folder.path()));
+}

@@ -14,7 +14,7 @@ test("deleting a vault deletes the drawings kept on this device for it, once its
   }) as Record<string, string> & Storage;
   Object.defineProperty(globalThis, "localStorage", { value: store, configurable: true });
   let refuse = true;
-  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: { deleteDatabase() {
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: { databases: async () => [], deleteDatabase() {
     const request: { onsuccess?: () => void; onblocked?: () => void } = {};
     queueMicrotask(() => (refuse ? request.onblocked?.() : request.onsuccess?.()));
     return request;

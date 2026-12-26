@@ -85,13 +85,19 @@ type OpfsFolderState = {
 
 // One random generation per vault lifetime. It lives beside the journal, so
 // deleting a vault removes it; a later vault with the same name gets a new one.
-async function readGeneration(directory: FileSystemDirectoryHandle, name: string): Promise<string> {
+// So does one whose notes folder is gone while the journal is not: without
+// that, sync would take the lost notes for deleted ones.
+async function readGeneration(origin: FileSystemDirectoryHandle, directory: FileSystemDirectoryHandle, name: string): Promise<string> {
   const load = async (): Promise<string> => {
+    const there = await origin.getDirectoryHandle(name).then(() => true, (error: unknown) => {
+      if (error instanceof DOMException && error.name === "NotFoundError") return false;
+      throw error;
+    });
     const handle = await directory.getFileHandle(FOLDER_GENERATION_FILE, { create: true });
     const existing = new TextDecoder().decode(
       new Uint8Array(await (await handle.getFile()).arrayBuffer()),
     ).trim();
-    if (existing) return existing;
+    if (existing && there) return existing;
     const value = newVaultGeneration();
     const writable = await handle.createWritable();
     try {
@@ -101,6 +107,8 @@ async function readGeneration(directory: FileSystemDirectoryHandle, name: string
       await writable.abort().catch(() => undefined);
       throw error;
     }
+    // Last, so that a cut before it does all of this again.
+    await origin.getDirectoryHandle(name, { create: true });
     return value;
   };
   return "locks" in navigator
@@ -134,14 +142,29 @@ export class OpfsStore implements NoteStore {
 
   static async open(core: Core, name = "rust-pkm-spike"): Promise<OpfsStore> {
     const origin = await navigator.storage.getDirectory();
-    const root = await origin.getDirectoryHandle(name, { create: true });
     // Keep recovery records beside the existing private history, outside
     // the vault's file tree and its sync/export listings.
     const side = await origin.getDirectoryHandle(`${name}-snapshots`, { create: true });
     const directory = await side.getDirectoryHandle(FOLDER_JOURNAL_DIR, { create: true });
-    const generation = await readGeneration(directory, name);
+    const generation = await readGeneration(origin, directory, name);
+    const root = await origin.getDirectoryHandle(name, { create: true });
     const pending = await directory.getFileHandle(FOLDER_PENDING_FILE, { create: true });
     return new OpfsStore(root, core, name, { directory, pending, generation });
+  }
+
+  /** The vault's generation as it is stored now; null once the vault was deleted. */
+  async currentGeneration(): Promise<string | null> {
+    try {
+      const origin = await navigator.storage.getDirectory();
+      await origin.getDirectoryHandle(this.name);
+      const side = await origin.getDirectoryHandle(`${this.name}-snapshots`);
+      const directory = await side.getDirectoryHandle(FOLDER_JOURNAL_DIR);
+      const file = await (await directory.getFileHandle(FOLDER_GENERATION_FILE)).getFile();
+      return (await file.text()).trim() || null;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "NotFoundError") return null;
+      throw error;
+    }
   }
 
   /** Re-acquire handles from the origin root when Chromium invalidates them. */
@@ -356,15 +379,26 @@ export class OpfsStore implements NoteStore {
 
   private async writeUnlocked(path: string, bytes: Uint8Array) {
     const { directory, name } = await this.parent(path, true);
-    const handle = await directory.getFileHandle(name, { create: true });
-    // The writable stream stages into a swap file and replaces the file on close.
-    const writable = await handle.createWritable({ keepExistingData: false });
+    let made = false;
+    const handle = await directory.getFileHandle(name).catch((error) => {
+      if (!isMissingFile(error)) throw error;
+      made = true;
+      return directory.getFileHandle(name, { create: true });
+    });
+    let writable: FileSystemWritableFileStream | null = null;
     try {
+      // The writable stream stages into a swap file and replaces the file on close.
+      writable = await handle.createWritable({ keepExistingData: false });
       await writable.write(bytes as Uint8Array<ArrayBuffer>);
       await writable.close();
     } catch (error) {
       // Discard the swap file so the stored note keeps its previous bytes.
-      await writable.abort().catch(() => undefined);
+      await writable?.abort().catch(() => undefined);
+      // A new file has none: left behind empty, it would pass for a note
+      // somebody emptied.
+      if (made) {
+        await handle.getFile().then((file) => file.size === 0 ? directory.removeEntry(name) : undefined).catch(() => undefined);
+      }
       throw error;
     }
   }
@@ -523,6 +557,15 @@ export class IndexedDbStore implements NoteStore {
       transaction.onabort = () => reject(transaction.error);
     });
     return new IndexedDbStore(db, core, name, generation);
+  }
+
+  /** The vault's generation as it is stored now; null once the vault was deleted. */
+  async currentGeneration(): Promise<string | null> {
+    const value = await this.transaction<unknown>("readonly", (store, done) => {
+      const request = store.get(["vault-generation"]);
+      request.onsuccess = () => done(request.result);
+    });
+    return typeof value === "string" && value ? value : null;
   }
 
   // A request handler reports a failure through `fail`, never by throwing:

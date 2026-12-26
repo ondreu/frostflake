@@ -19,7 +19,8 @@
 
 use std::collections::BTreeSet;
 
-pub use pkm_pairing::{AUTH_CAP, Conn, PRE_AUTH_CAP, ROSTER_CAP};
+pub use pkm_pairing::{AUTH_CAP, AsyncConn, Conn, PRE_AUTH_CAP, ROSTER_CAP};
+use pkm_pairing::{Blocking, at_once};
 
 use crate::{
     Author, Device, Entry, Frontier, Hash, MERGE_ALGORITHM, SyncError, VersionId,
@@ -68,6 +69,12 @@ impl From<std::io::Error> for SessionError {
         Self::Io(error)
     }
 }
+
+/// The application protocol on the internet path, so an endpoint never
+/// mistakes another application for a device.
+pub const ALPN: &[u8] = b"pkm-mesh/1";
+/// The TLS exporter label of [`Conn::binding`] there.
+pub const BINDING_LABEL: &[u8] = b"pkm-mesh session binding";
 
 const HELLO: u8 = 1;
 const PROOF: u8 = 2;
@@ -314,28 +321,29 @@ pub fn parse_wants(bytes: &[u8]) -> Option<Vec<VersionId>> {
 
 /// Sends entries as None-frontier rounds in bounded chunks, ending
 /// with an empty round so the peer knows the reply is complete.
-fn send_entries(conn: &mut dyn Conn, entries: &[Entry]) -> Result<(), SessionError> {
+async fn send_entries(conn: &mut impl AsyncConn, entries: &[Entry]) -> Result<(), SessionError> {
     let mut cursor = 0usize;
     while cursor < entries.len() {
         let (chunk, next) = chunk_from(entries, cursor);
         cursor = next;
-        conn.send(&history_message(None, chunk))?;
+        conn.send(&history_message(None, chunk)).await?;
     }
     // Exactly one empty terminator round: the peer reads until it.
-    conn.send(&history_message(None, &[]))?;
+    conn.send(&history_message(None, &[])).await?;
     Ok(())
 }
 
 /// Receives entry rounds (None frontier) until the empty terminator,
 /// applying each via `receive_snapshot` (twin-resolving dropped cells).
-fn recv_entries(
+async fn recv_entries(
     device: &mut Device,
     save: &mut dyn Save,
-    conn: &mut dyn Conn,
+    conn: &mut impl AsyncConn,
     received: &mut usize,
 ) -> Result<(), SessionError> {
     loop {
-        let (frontier, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let (frontier, entries) =
+            parse_history(&conn.recv().await?).ok_or(SessionError::Protocol)?;
         match frontier {
             None => {
                 let done = entries.is_empty();
@@ -373,14 +381,15 @@ fn recv_entries(
 /// a snapshot is applied and saved, then the next round is read. Returns
 /// the peer frontier and the round's entries (already frontier-checked;
 /// the caller still applies them with `receive`).
-fn recv_round(
+async fn recv_round(
     device: &mut Device,
     save: &mut dyn Save,
-    conn: &mut dyn Conn,
+    conn: &mut impl AsyncConn,
     received: &mut usize,
 ) -> Result<(Frontier, Vec<Entry>), SessionError> {
     loop {
-        let (frontier, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let (frontier, entries) =
+            parse_history(&conn.recv().await?).ok_or(SessionError::Protocol)?;
         match frontier {
             None => {
                 *received += device
@@ -425,6 +434,24 @@ pub fn run_gated(
     initiator: bool,
     on_round: &dyn Fn(&MemberKey) -> bool,
 ) -> Result<Outcome, SessionError> {
+    at_once(run_async(
+        device,
+        save,
+        &mut Blocking(conn),
+        initiator,
+        on_round,
+    ))
+}
+
+/// [`run_gated`] for a connection that cannot block. A session that is
+/// dropped half way leaves in `device` whatever landed before.
+pub async fn run_async(
+    device: &mut Device,
+    save: &mut dyn Save,
+    conn: &mut impl AsyncConn,
+    initiator: bool,
+    on_round: &dyn Fn(&MemberKey) -> bool,
+) -> Result<Outcome, SessionError> {
     // Whatever this device holds is saved before any of it leaves.
     save.save(device).map_err(SessionError::Save)?;
     let me = device.member_key();
@@ -437,7 +464,7 @@ pub fn run_gated(
     let binding = conn.binding();
 
     // 1. Hello.
-    let theirs = exchange(conn, initiator, hello(&mine))?;
+    let theirs = exchange(conn, initiator, hello(&mine)).await?;
     let theirs = parse_hello(&theirs).ok_or(SessionError::Protocol)?;
     if theirs.create != mine.create {
         return Err(SessionError::OtherVault);
@@ -451,7 +478,7 @@ pub fn run_gated(
         .sign(&proof_message(&binding, &theirs.challenge, &me, &peer));
     let mut proof = vec![PROOF];
     proof.extend(signature);
-    let their_proof = exchange(conn, initiator, proof)?;
+    let their_proof = exchange(conn, initiator, proof).await?;
     let [PROOF, signature @ ..] = their_proof.as_slice() else {
         return Err(SessionError::Protocol);
     };
@@ -471,20 +498,22 @@ pub fn run_gated(
     // answers with what the initiator lacks and what it has, and the
     // initiator sends what the responder lacks.
     if initiator {
-        conn.send(&ops_message(Some(&device.roster.ids()), &[]))?;
-        let (have, ops) = parse_ops(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        conn.send(&ops_message(Some(&device.roster.ids()), &[]))
+            .await?;
+        let (have, ops) = parse_ops(&conn.recv().await?).ok_or(SessionError::Protocol)?;
         let have = have.ok_or(SessionError::Protocol)?;
         device.roster.receive(&ops).map_err(SessionError::Roster)?;
-        conn.send(&ops_message(None, &device.roster.missing_for(&have)))?;
+        conn.send(&ops_message(None, &device.roster.missing_for(&have)))
+            .await?;
     } else {
-        let (have, _) = parse_ops(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let (have, _) = parse_ops(&conn.recv().await?).ok_or(SessionError::Protocol)?;
         let have = have.ok_or(SessionError::Protocol)?;
         let reply = ops_message(
             Some(&device.roster.ids()),
             &device.roster.missing_for(&have),
         );
-        conn.send(&reply)?;
-        let (_, ops) = parse_ops(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        conn.send(&reply).await?;
+        let (_, ops) = parse_ops(&conn.recv().await?).ok_or(SessionError::Protocol)?;
         device.roster.receive(&ops).map_err(SessionError::Roster)?;
     }
     device.refresh_cutoffs();
@@ -492,7 +521,7 @@ pub fn run_gated(
     // Both now hold the same operations, so they reach the same verdicts;
     // each still says so before anything else is sent.
     let accepted = device.roster.is_member(&peer);
-    let their_verdict = exchange(conn, initiator, verdict(accepted))?;
+    let their_verdict = exchange(conn, initiator, verdict(accepted)).await?;
     let their_verdict = parse_verdict(&their_verdict).ok_or(SessionError::Protocol)?;
     if !accepted {
         return Err(SessionError::NotMember(peer));
@@ -520,11 +549,12 @@ pub fn run_gated(
     let mut sent = 0;
     let mut received = 0;
     if initiator {
-        conn.send(&history_message(Some(&device.replica.frontier()), &[]))?;
+        conn.send(&history_message(Some(&device.replica.frontier()), &[]))
+            .await?;
         let mut to_send: Vec<Entry> = Vec::new();
         let mut cursor = 0usize;
         loop {
-            let (frontier, entries) = recv_round(device, save, conn, &mut received)?;
+            let (frontier, entries) = recv_round(device, save, conn, &mut received).await?;
             if cursor == 0 && to_send.is_empty() {
                 // No snapshot fallback (bug B2): compaction keeps the
                 // whole log index, so a peer behind the floor still
@@ -546,7 +576,8 @@ pub fn run_gated(
             cursor = next;
             sent += mine.len();
             let drained = entries.is_empty() && mine.is_empty();
-            conn.send(&history_message(Some(&device.replica.frontier()), mine))?;
+            conn.send(&history_message(Some(&device.replica.frontier()), mine))
+                .await?;
             if drained {
                 break;
             }
@@ -555,14 +586,14 @@ pub fn run_gated(
         // (merge bases, live heads), receive replies, then answer the
         // responder's wants (read after our reply round below).
         let wants = device.replica.missing_content_wants();
-        conn.send(&wants_message(&wants))?;
-        recv_entries(device, save, conn, &mut received)?;
+        conn.send(&wants_message(&wants)).await?;
+        recv_entries(device, save, conn, &mut received).await?;
         device.replica.was_answered_by(peer);
-        let wants = parse_wants(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let wants = parse_wants(&conn.recv().await?).ok_or(SessionError::Protocol)?;
         let reply = device.replica.entries_for_versions(&wants);
-        send_entries(conn, &reply)?;
+        send_entries(conn, &reply).await?;
     } else {
-        let (frontier, _) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let (frontier, _) = parse_history(&conn.recv().await?).ok_or(SessionError::Protocol)?;
         let frontier = frontier.ok_or(SessionError::Protocol)?;
         device
             .replica
@@ -579,13 +610,14 @@ pub fn run_gated(
             cursor = next;
             sent += mine.len();
             let sent_empty = mine.is_empty();
-            conn.send(&history_message(Some(&device.replica.frontier()), mine))?;
+            conn.send(&history_message(Some(&device.replica.frontier()), mine))
+                .await?;
             // The initiator may finish sending a round before us and
             // move to fetch-on-demand while we still owe rounds: accept
             // its wants message at any round boundary (bug B2).
             let mut round_wants: Option<Vec<VersionId>> = None;
             let entries = loop {
-                let raw = conn.recv()?;
+                let raw = conn.recv().await?;
                 if let Some(w) = parse_wants(&raw) {
                     round_wants = Some(w);
                     break Vec::new();
@@ -627,13 +659,13 @@ pub fn run_gated(
         // state our own, then receive the initiator's reply entries.
         let wants = match pending_wants {
             Some(w) => w,
-            None => parse_wants(&conn.recv()?).ok_or(SessionError::Protocol)?,
+            None => parse_wants(&conn.recv().await?).ok_or(SessionError::Protocol)?,
         };
         let reply = device.replica.entries_for_versions(&wants);
-        send_entries(conn, &reply)?;
+        send_entries(conn, &reply).await?;
         let own = device.replica.missing_content_wants();
-        conn.send(&wants_message(&own))?;
-        recv_entries(device, save, conn, &mut received)?;
+        conn.send(&wants_message(&own)).await?;
+        recv_entries(device, save, conn, &mut received).await?;
         device.replica.was_answered_by(peer);
     }
     Ok(Outcome {
@@ -644,13 +676,17 @@ pub fn run_gated(
 }
 
 /// The initiator sends first and then reads; the responder reads first.
-fn exchange(conn: &mut dyn Conn, initiator: bool, mine: Vec<u8>) -> Result<Vec<u8>, SessionError> {
+async fn exchange(
+    conn: &mut impl AsyncConn,
+    initiator: bool,
+    mine: Vec<u8>,
+) -> Result<Vec<u8>, SessionError> {
     if initiator {
-        conn.send(&mine)?;
-        Ok(conn.recv()?)
+        conn.send(&mine).await?;
+        Ok(conn.recv().await?)
     } else {
-        let theirs = conn.recv()?;
-        conn.send(&mine)?;
+        let theirs = conn.recv().await?;
+        conn.send(&mine).await?;
         Ok(theirs)
     }
 }

@@ -546,8 +546,8 @@ to it, and TCP ports 80 and 443 open to it from the internet (on a home
 network, forwarded on the router). Caddy gets the certificate from Let's
 Encrypt by itself.
 
-1. Put [`deploy/relay/compose.yaml`](../deploy/relay/compose.yaml) in a new
-   folder on the server and replace `relay.example.com` (two places) with
+1. Put [`deploy/relay/compose.yaml`](../deploy/relay/compose.yaml) (Docker
+   Compose 2.23.1 or later) in a new folder on the server and replace `relay.example.com` (two places) with
    your domain.
 2. `docker compose up -d`. The first start builds the program from this
    repository, which takes minutes, longer on a small server host.
@@ -576,6 +576,12 @@ must have a public certificate (`SYNC_TLS` set to an email address): the app
 does not accept a relay with a certificate from a private CA.
 
 **Updating.** `docker compose build --pull relay && docker compose up -d`.
+A browser needs a relay built from December 26, 2026 or later: it sends the
+token in a way older ones do not read. The token is then in the request header
+`Sec-WebSocket-Protocol`. Caddy also writes the headers of a request that
+failed to its log, so the files here leave that one out; do the same with
+another proxy. Take the new `compose.yaml`, or beside the sync server the first
+block of its [`Caddyfile`](../deploy/sync-server/Caddyfile).
 
 **Limits.** The relay does not open iroh's UDP port 7842, with which devices
 learn their public address. Devices behind two home routers therefore

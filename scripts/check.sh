@@ -114,8 +114,8 @@ tests() {
 }
 
 wasm() {
-  step "wasm (pkm-sync, pkm-web, pkm-hearth-web, pkm-sync-web, pkm-profile, pkm-mesh, pkm-attachments-web, pkm-import-web, pkm-workflows-web, pkm-template-web, pkm-tasks-web)"
-  cargo check --locked --target wasm32-unknown-unknown -p pkm-sync -p pkm-web -p pkm-hearth-web -p pkm-sync-web -p pkm-profile -p pkm-mesh -p pkm-attachments-web -p pkm-import-web -p pkm-workflows-web -p pkm-template-web
+  step "wasm (pkm-sync, pkm-web, pkm-hearth-web, pkm-sync-web, pkm-profile, pkm-mesh, pkm-mesh-web, pkm-attachments-web, pkm-import-web, pkm-workflows-web, pkm-template-web, pkm-tasks-web)"
+  cargo check --locked --target wasm32-unknown-unknown -p pkm-sync -p pkm-web -p pkm-hearth-web -p pkm-sync-web -p pkm-profile -p pkm-mesh -p pkm-mesh-web -p pkm-attachments-web -p pkm-import-web -p pkm-workflows-web -p pkm-template-web
 }
 
 smoke() {
@@ -146,8 +146,9 @@ smoke() {
 
   if command -v npm >/dev/null; then
     step "frontend type checks"
-    # The web app imports the sync module's generated bindings.
+    # The web app imports the sync modules' generated bindings.
     npm --prefix apps/web run sync-wasm
+    npm --prefix apps/web run mesh-wasm
     for app in apps/desktop apps/web; do
       [[ -d "$app/node_modules" ]] || npm --prefix "$app" ci --no-audit --no-fund
       (cd "$app" && npx tsc --noEmit)

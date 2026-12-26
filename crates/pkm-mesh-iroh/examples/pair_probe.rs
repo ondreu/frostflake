@@ -9,6 +9,11 @@
 //! pair_probe run DIR              keep an existing device running
 //! ```
 //!
+//! `member` writes `DIR/code`, `DIR/invite` (the text of the QR code) and
+//! `DIR/qr` (its size and squares). Each device let in is followed by another
+//! window, with files named `code2` and so on. A device whose name is put in
+//! `DIR/remove` is removed.
+//!
 //! `PKM_TEST_RELAY` names a file with the link of the user's own relay (for
 //! `member`), `PKM_TEST_COMMON_RELAY` one with the relay both apps know, and
 //! `PKM_TEST_RELAY_CA` a DER file with the certificate to trust for them.
@@ -22,8 +27,9 @@ use std::{
     time::Duration,
 };
 
-use pkm_mesh_iroh::open_meeting;
+use pkm_mesh_iroh::{Node, Relay, open_meeting};
 use pkm_mesh_native::{
+    internet::Internet,
     pair::{HostOptions, Invite, JoinOptions, JoinStatus, Joiner, PairingHost, PairingStatus},
     relay::{RelayChoice, RelayLink},
     service::{LanSettings, MeshService},
@@ -78,6 +84,15 @@ fn secret_file(path: PathBuf, text: &str) {
     fs::rename(aside, path).expect("renamed");
 }
 
+/// The QR code as the app draws it: "1" dark, "0" light, row by row.
+fn qr(text: &str) -> String {
+    let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).expect("a code");
+    let size = code.size();
+    let squares = (0..size * size).map(|at| code.get_module(at % size, at / size));
+    let squares: String = squares.map(|dark| if dark { '1' } else { '0' }).collect();
+    format!("{size}\n{squares}\n")
+}
+
 fn serve(state: MeshState, vault: &Path) -> Arc<MeshService> {
     let service = MeshService::start(
         state,
@@ -104,6 +119,36 @@ fn member(dir: &Path, seconds: u64) {
         .create_group(&dir.join("state"), "Desk")
         .expect("a new group");
     let service = serve(state, &vault);
+    if let Some(link) = link("PKM_TEST_RELAY") {
+        use_relay(&service, &link);
+    }
+    let mut window = 1;
+    loop {
+        let which = if window == 1 {
+            String::new()
+        } else {
+            window.to_string()
+        };
+        let_in(dir, seconds, Arc::clone(&service), &which);
+        window += 1;
+    }
+}
+
+/// Syncs through a relay from now on, as the app does.
+fn use_relay(service: &Arc<MeshService>, link: &RelayLink) {
+    let relay = Relay::from_link(link, ca()).expect("a relay");
+    let open = |key| {
+        let node = Node::bind(key, ([0, 0, 0, 0], 0).into(), Some(relay.clone()));
+        let node = node.map_err(|error| format!("{error:?}"))?;
+        Ok(Arc::new(node) as Arc<dyn Internet>)
+    };
+    service.set_internet(Some(&open)).expect("the internet");
+}
+
+/// Shows one code until a device is in.
+fn let_in(dir: &Path, seconds: u64, service: Arc<MeshService>, which: &str) {
+    let adopting = Arc::clone(&service);
+    let removing = Arc::clone(&service);
     let host = PairingHost::open(
         service,
         HostOptions {
@@ -116,7 +161,7 @@ fn member(dir: &Path, seconds: u64) {
             relay: link("PKM_TEST_RELAY").map_or(RelayChoice::Unset, RelayChoice::On),
             common_relay: link("PKM_TEST_COMMON_RELAY"),
             meeting: Some(open_meeting(ca())),
-            adopt: None,
+            adopt: Some(Box::new(move |link: &RelayLink| use_relay(&adopting, link))),
         },
     )
     .expect("a window");
@@ -134,8 +179,10 @@ fn member(dir: &Path, seconds: u64) {
             && relays.iter().all(|relay| relay.state != "connecting")
         {
             told = true;
-            secret_file(dir.join("invite"), invite);
-            secret_file(dir.join("code"), code);
+            println!("relays {relays:?}");
+            secret_file(dir.join(format!("qr{which}")), &qr(invite));
+            secret_file(dir.join(format!("invite{which}")), invite);
+            secret_file(dir.join(format!("code{which}")), code);
         }
         if matches!(status, PairingStatus::Approve { .. }) {
             host.answer(true);
@@ -144,6 +191,18 @@ fn member(dir: &Path, seconds: u64) {
         if now != shown {
             println!("{now}");
             shown = now;
+        }
+        if matches!(status, PairingStatus::Added { .. }) {
+            return;
+        }
+        if let Ok(name) = fs::read_to_string(dir.join("remove")) {
+            let devices = removing.status().devices;
+            let named = devices.into_iter().filter(|device| device.name == name);
+            let keys: Vec<String> = named
+                .map(|device| device.key.hex()[..16].to_owned())
+                .collect();
+            removing.remove_devices(&keys).expect("removed");
+            fs::remove_file(dir.join("remove")).expect("done");
         }
         thread::sleep(Duration::from_millis(50));
     }

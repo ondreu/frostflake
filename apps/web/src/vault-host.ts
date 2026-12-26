@@ -10,6 +10,8 @@ import { deleteStore, opfsUnavailableReason, openStore } from "./storage.ts";
 import { forgetVectors } from "./search-vectors.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
 import { requestPersistence } from "./persistence.ts";
+import { lazyJoinHost } from "./mesh-lazy.ts";
+import { forgetMesh, stopForDeletion, withoutMesh } from "./mesh-state.ts";
 import { WELCOME_URL } from "./boot-choice.ts";
 import {
   confirmDirectoryEditing, directoryById, directoryPickerSupported, directoryUnavailableMessage, folderAnswer, keepFolderAnswer, pickDirectory,
@@ -95,8 +97,14 @@ export function webVaultHost(
     showWelcome: () => go(WELCOME_URL),
     async forgetVault(location) {
       const vault = byLocation(location);
-      await deleteStore(vault.store, vault.location);
-      list.forget(vault.id);
+      // A tab that syncs it would take the files for deleted, or make the
+      // vault again. If it stays after all, that tab goes on afterwards.
+      await withoutMesh(vault.id, async () => {
+        await stopForDeletion(vault.id);
+        await deleteStore(vault.store, vault.location);
+        list.forget(vault.id);
+        await forgetMesh(vault.id).catch(() => undefined);
+      });
       dropKeptDrawings(vault.id);
       await forgetVectors(vault.id).catch(() => undefined);
     },
@@ -111,6 +119,9 @@ export function webVaultHost(
     } : {
       folderUnavailableReason: directoryUnavailableMessage,
     }),
+    joining: lazyJoinHost(() => import("./mesh-join.ts").then(({ webJoinHost }) => webJoinHost(list, (location) => {
+      go(vaultUrl(byLocation(location)));
+    }))),
     join: (_parent, name) => name,
   };
 }

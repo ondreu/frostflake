@@ -20,7 +20,7 @@ use pkm_mesh_native::{
         HostOptions, HostProblem, Invite, InviteError, JoinOptions, JoinProblem, JoinStatus,
         Joiner, PairingHost, PairingStatus,
     },
-    relay::{PUBLIC, PUBLIC_HOST, RelayChoice, RelayLink},
+    relay::{KeptRelay, PUBLIC, PUBLIC_HOST, RelayChoice, RelayLink},
     service::{LanSettings, MeshService},
     setup::KitDraft,
 };
