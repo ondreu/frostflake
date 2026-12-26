@@ -722,7 +722,12 @@ mod tests {
         let (width, grey) = picture(&qr("https://example.com/").unwrap(), 6);
         assert!(seen(width, &grey) == Seen::Other);
         assert!(seen(64, &[128; 64 * 64]) == Seen::Nothing);
-        for (width, length) in [(0, 0), (0, 9), (10, 95), (1, pkm_pairing::camera::MAX_PICTURE + 1)] {
+        for (width, length) in [
+            (0, 0),
+            (0, 9),
+            (10, 95),
+            (1, pkm_pairing::camera::MAX_PICTURE + 1),
+        ] {
             assert!(seen(width, &vec![0; length]) == Seen::Nothing);
         }
     }
