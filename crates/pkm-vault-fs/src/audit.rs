@@ -28,6 +28,10 @@ pub const MAX_REASON_CHARS: usize = 200;
 pub trait AuditSink: Send + Sync {
     /// Stores one record durably before returning.
     fn append(&self, record: &AuditRecord) -> io::Result<()>;
+    /// Stores several records durably before returning.
+    fn append_all(&self, records: &[AuditRecord]) -> io::Result<()> {
+        records.iter().try_for_each(|record| self.append(record))
+    }
     /// The file this sink appends to, when it has one (for reading its
     /// records back). In-memory sinks return `None`.
     fn path(&self) -> Option<&Path> {
@@ -239,6 +243,41 @@ impl Vault {
     }
 }
 
+impl Vault {
+    /// [`Vault::audited`] for many writes made together: all intents are
+    /// recorded before the first write, and every result after the last.
+    pub(crate) fn audited_each(
+        &self,
+        planned: &[PlannedWrite<'_>],
+        write: impl FnOnce() -> crate::Each<()>,
+    ) -> crate::Each<()> {
+        let Some(audit) = self.audit.as_ref().filter(|_| !planned.is_empty()) else {
+            return write();
+        };
+        let mut records: Vec<AuditRecord> = planned
+            .iter()
+            .map(|planned| audit.record(planned, AuditPhase::Intent, &random_id()))
+            .collect();
+        if audit.sink.append_all(&records).is_err() {
+            return planned
+                .iter()
+                .map(|_| Err(VaultError::AuditUnavailable))
+                .collect();
+        }
+        crate::crash_point("audit_intent");
+        let written = write();
+        crate::crash_point("audit_written");
+        for (record, written) in records.iter_mut().zip(&written) {
+            record.phase = AuditPhase::Result;
+            record.time_ms = now_ms();
+            record.outcome = Some(if written.is_ok() { "applied" } else { "failed" }.into());
+            record.error_code = written.as_ref().err().map(|error| error.code().into());
+        }
+        let _ = audit.sink.append_all(&records);
+        written
+    }
+}
+
 /// Appends JSON lines to a private file outside the vault. Each append opens
 /// the file, takes an exclusive lock, writes one line, and syncs it, so
 /// several processes can share one log.
@@ -321,8 +360,15 @@ impl AuditSink for FileAuditLog {
     }
 
     fn append(&self, record: &AuditRecord) -> io::Result<()> {
-        let mut line = serde_json::to_vec(record).map_err(io::Error::other)?;
-        line.push(b'\n');
+        self.append_all(std::slice::from_ref(record))
+    }
+
+    fn append_all(&self, records: &[AuditRecord]) -> io::Result<()> {
+        let mut line = Vec::new();
+        for record in records {
+            serde_json::to_writer(&mut line, record).map_err(io::Error::other)?;
+            line.push(b'\n');
+        }
         let mut file = self.open_file()?;
         crate::file_lock::lock(&file)?;
         // Every writer holds the lock, so the end found here is the end the

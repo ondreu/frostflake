@@ -14,18 +14,20 @@
 //! module never uses it.
 
 use std::{
+    collections::{HashMap, HashSet},
     fs,
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use pkm_core::{
     Revision,
+    paths::path_key,
     trash::{
-        TrashEntry, TrashMeta, is_trash_path, original_path_for, restore_target_for, stays_inside,
-        trash_meta_path, trash_path_for,
+        TrashEntry, TrashMeta, free_restore_target, free_trash_path, is_trash_path,
+        original_path_for, stays_inside, trash_meta_path,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -105,8 +107,8 @@ impl Vault {
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
         let (from_dir, from_name) = self.open_parent(trash_path, false)?;
         let bytes = read_in(&from_dir, &from_name)?;
-        let taken_paths = self.vault_paths_snapshot();
-        let target = restore_target_for(&original, &taken_paths);
+        let mut names = Taken::default();
+        let target = free_restore_target(&original, |candidate| names.contains(self, candidate));
         let taken = target != original;
         let (to_dir, to_name) = self.open_parent(&target, true)?;
         self.audited(
@@ -186,7 +188,11 @@ impl Vault {
     /// The folder a vault path is in, and its name there. No folder on the
     /// way may be a link: a permanent delete or a restore through one would
     /// reach a file outside the trash or the vault.
-    fn open_parent(&self, path: &str, create: bool) -> Result<(Dir, String), VaultError> {
+    pub(crate) fn open_parent(
+        &self,
+        path: &str,
+        create: bool,
+    ) -> Result<(Dir, String), VaultError> {
         if !stays_inside(path) {
             return Err(VaultError::InvalidTrashPath);
         }
@@ -196,7 +202,11 @@ impl Vault {
         for folder in parts {
             directory = match directory.open_dir_nofollow(folder) {
                 Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
-                    directory.create_dir(folder)?;
+                    match directory.create_dir(folder) {
+                        // Another thread or program made it first.
+                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                        made => made?,
+                    }
                     directory.open_dir_nofollow(folder)?
                 }
                 opened => opened?,
@@ -205,7 +215,7 @@ impl Vault {
         Ok((directory, name.to_owned()))
     }
 
-    fn remove_trash_meta(&self, trash_path: &str) {
+    pub(crate) fn remove_trash_meta(&self, trash_path: &str) {
         if let Some(meta_path) = trash_meta_path(trash_path)
             && let Ok((directory, name)) = self.open_parent(&meta_path, false)
         {
@@ -265,9 +275,11 @@ impl Vault {
     /// A free trash path for `path` (the pure planner over what is on
     /// disk plus `held`, paths this batch already reserved).
     pub(crate) fn free_trash_path(&self, path: &str, held: &[String]) -> String {
-        let mut taken = self.vault_paths_snapshot();
-        taken.extend(held.iter().cloned());
-        trash_path_for(path, &taken)
+        let mut taken = Taken::default();
+        for path in held {
+            taken.hold(self, path);
+        }
+        free_trash_path(path, |candidate| taken.contains(self, candidate))
     }
 
     /// Every file path in the vault: a plain recursive listing without
@@ -311,11 +323,7 @@ impl Vault {
         let Some(meta_path) = trash_meta_path(trash_path) else {
             return;
         };
-        let meta = TrashMeta {
-            original_path: original_path.to_owned(),
-            deleted_at_ms: now_ms(),
-        };
-        let Ok(text) = serde_json::to_string(&meta) else {
+        let Ok(text) = trash_meta_text(original_path) else {
             return;
         };
         let target = self.root_path.join(&meta_path);
@@ -326,8 +334,83 @@ impl Vault {
     }
 }
 
+/// The sidecar of a file moved into the trash now.
+pub(crate) fn trash_meta_text(original_path: &str) -> io::Result<String> {
+    Ok(serde_json::to_string(&TrashMeta {
+        original_path: original_path.to_owned(),
+        deleted_at_ms: now_ms(),
+    })?)
+}
+
+/// The names that are not free, folder by folder, as they are asked for.
+/// Names equal but for case or the composition of letters are one name, on
+/// every filesystem, since the vault may be synced to one where they are.
+#[derive(Default)]
+pub(crate) struct Taken(HashMap<String, HashSet<String>>);
+
+impl Taken {
+    fn names(&mut self, vault: &Vault, path: &str) -> (&mut HashSet<String>, String) {
+        let key = path_key(path);
+        let (folder, name) = key.rsplit_once('/').unwrap_or(("", &key));
+        let name = name.to_owned();
+        let names = self
+            .0
+            .entry(folder.to_owned())
+            .or_insert_with(|| names_in(&vault.root_path, folder));
+        (names, name)
+    }
+
+    pub(crate) fn contains(&mut self, vault: &Vault, path: &str) -> bool {
+        let (names, name) = self.names(vault, path);
+        names.contains(&name)
+    }
+
+    /// Takes a path for a file that is about to be there.
+    pub(crate) fn hold(&mut self, vault: &Vault, path: &str) {
+        let (names, name) = self.names(vault, path);
+        names.insert(name);
+    }
+}
+
+/// The keys of all that is in the folder with this key, or in each of them
+/// when several differ only in case. A folder is as taken as a file: restore
+/// and trash-path planning number around it instead of failing on it.
+/// Symlinks are not followed.
+fn names_in(root: &Path, folder: &str) -> HashSet<String> {
+    let entries = |folder: &PathBuf| {
+        fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_type()
+                    .is_ok_and(|kind| kind.is_dir() || kind.is_file())
+            })
+            .map(|entry| {
+                let key = path_key(&entry.file_name().to_string_lossy());
+                (key, entry)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut folders = vec![root.to_path_buf()];
+    for part in folder.split('/').filter(|part| !part.is_empty()) {
+        folders = folders
+            .iter()
+            .flat_map(entries)
+            .filter(|(key, entry)| key == part && entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|(_, entry)| entry.path())
+            .collect();
+    }
+    folders
+        .iter()
+        .flat_map(entries)
+        .map(|(key, _)| key)
+        .collect()
+}
+
 /// Reads a plain file; a link in its place is not followed.
-fn read_in(directory: &Dir, name: &str) -> Result<Vec<u8>, VaultError> {
+pub(crate) fn read_in(directory: &Dir, name: &str) -> Result<Vec<u8>, VaultError> {
     let mut file = directory.open_with(
         name,
         OpenOptions::new().read(true).follow(FollowSymlinks::No),

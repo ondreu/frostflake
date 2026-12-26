@@ -164,14 +164,14 @@ impl SnapshotStore {
         validate_path(path)?;
         let hash = hash_hex(bytes);
         let previous = self.list(path)?;
+        if !self.root.join("blobs").join(&hash).exists() {
+            self.write_blob(&hash, bytes)?;
+        }
         if previous
             .first()
             .is_some_and(|last| last.hash == hash && last.deleted == deleted)
         {
             return Ok(None);
-        }
-        if !self.root.join("blobs").join(&hash).exists() {
-            self.write_blob(&hash, bytes)?;
         }
         let snapshot = Snapshot {
             id: format!("{hash}-{at}-{kind}-{}", previous.len()),
@@ -271,7 +271,8 @@ impl SnapshotStore {
 
     fn write_blob(&self, hash: &str, bytes: &[u8]) -> io::Result<()> {
         let blobs = self.root.join("blobs");
-        let tmp = blobs.join(format!(".tmp-{}-{hash}", std::process::id()));
+        // Two notes with the same text may be kept at the same moment.
+        let tmp = blobs.join(format!(".tmp-{:016x}-{hash}", crate::staging::random()));
         let mut file = File::create(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
@@ -334,15 +335,21 @@ impl SnapshotStore {
             origin: Some(origin),
         };
         self.append(path, &snapshot)?;
-        #[cfg(unix)]
-        for part in ["blobs", "index"] {
-            File::open(self.root.join(part))?.sync_all()?;
-        }
+        self.sync_folders()?;
         let listed = self.list(path)?.iter().any(|row| row.id == snapshot.id);
         if !listed || self.bytes(&snapshot)? != bytes {
             return Err(io::Error::other("the snapshot could not be read back"));
         }
         Ok(snapshot)
+    }
+
+    /// Makes the names of the files written so far durable.
+    pub(crate) fn sync_folders(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        for part in ["blobs", "index"] {
+            File::open(self.root.join(part))?.sync_all()?;
+        }
+        Ok(())
     }
 
     /// Every row of every path.
@@ -702,7 +709,7 @@ impl Vault {
         Ok(())
     }
 
-    fn snapshot_store(&self) -> Option<&Arc<SnapshotStore>> {
+    pub(crate) fn snapshot_store(&self) -> Option<&Arc<SnapshotStore>> {
         self.snapshots.as_ref()
     }
 

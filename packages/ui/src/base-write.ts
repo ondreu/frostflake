@@ -2,7 +2,7 @@
 // revision-checked patch to one file; Undo is the opposite patch, and only
 // while the file is still exactly as the write left it.
 
-import type { BaseResult, BaseViewEdit, Json, NoteHost, Patch, PropertyEdit } from "./host";
+import type { Answer, BaseResult, BaseViewEdit, Json, NoteHost, Patch, PropertyChange, PropertyEdit } from "./host";
 import { t } from "./i18n.ts";
 import { fileColumn } from "./base-model.ts";
 import { undoPatches } from "./history.ts";
@@ -58,6 +58,40 @@ export async function writeProperty(host: NoteHost, path: string, edit: Property
   // so a Base embedded in a card stays read-only instead of showing an error.
   if (host.cardOnly) return null;
   return write(host, path, (source) => host.planPropertyEdit(source, edit));
+}
+
+/** How many files go to the core at once: Stop is heard between two batches. */
+export const BATCH = 200;
+
+/**
+ * Does one thing to many files and gives an answer for each, in order. The
+ * core takes them in batches where the host has `together`; elsewhere `alone`
+ * does one after another. Fewer answers than items: it was stopped there.
+ */
+export async function forMany<I, T>(items: readonly I[], alone: (item: I) => Promise<T>, together?: (items: I[]) => Promise<Answer<T>[]>, stopped?: (done: number) => Promise<boolean>): Promise<Answer<T>[]> {
+  const answers: Answer<T>[] = [];
+  while (answers.length < items.length) {
+    if (await stopped?.(answers.length)) break;
+    const batch = items.slice(answers.length, answers.length + (together ? BATCH : 1));
+    try {
+      if (together) {
+        const given = await together(batch);
+        // Each file gets its answer, whatever came back.
+        answers.push(...batch.map((_, at) => given[at] ?? { problem: conflictError() }));
+      } else answers.push({ done: await alone(batch[0]) });
+    } catch (problem) {
+      answers.push(...batch.map(() => ({ problem })));
+    }
+  }
+  return answers;
+}
+
+/** Writes a property edit to each of many notes. */
+export function writeProperties(host: NoteHost, edits: readonly PropertyChange[], stopped?: (done: number) => Promise<boolean>): Promise<Answer<UndoStep | null>[]> {
+  const { changeProperties } = host;
+  return forMany(edits, ({ path, edit }) => writeProperty(host, path, edit),
+    changeProperties && !host.cardOnly ? async (batch) => (await changeProperties.call(host, batch))
+      .map((answer) => "problem" in answer && isConflict(answer.problem) ? { problem: conflictError() } : answer) : undefined, stopped);
 }
 
 const isSkipped = (line: string) => { const text = line.trim(); return !text || text.startsWith("#"); };
@@ -160,15 +194,16 @@ export const canDragRow = (row: { path: string }, writable: boolean, mobile = fa
 export async function undoSteps(host: NoteHost, steps: readonly UndoStep[], stopped?: (done: number) => Promise<boolean>): Promise<{ refused: string[]; failed: { path: string; problem: unknown }[]; /** What it was stopped before. */ left: UndoStep[] }> {
   const refused: string[] = [];
   const failed: { path: string; problem: unknown }[] = [];
-  for (const [index, step] of [...steps].reverse().entries()) {
-    if (await stopped?.(index)) return { refused, failed, left: steps.slice(0, steps.length - index) };
-    try {
-      if (!await undoWrite(host, step)) refused.push(step.path);
-    } catch (problem) {
-      failed.push({ path: step.path, problem });
-    }
+  const order = [...steps].reverse();
+  const { undoChanges } = host;
+  const answers = await forMany(order, (step) => undoWrite(host, step),
+    undoChanges && !order.some((step) => step.own) ? async (batch) => (await undoChanges.call(host, batch))
+      .map((answer) => "done" in answer ? { done: true } : isConflict(answer.problem) ? { done: false } : answer) : undefined, stopped);
+  for (const [index, answer] of answers.entries()) {
+    if ("problem" in answer) failed.push({ path: order[index].path, problem: answer.problem });
+    else if (!answer.done) refused.push(order[index].path);
   }
-  return { refused, failed, left: [] };
+  return { refused, failed, left: steps.slice(0, steps.length - answers.length) };
 }
 
 /** The first few of many names, and how many more there are. */

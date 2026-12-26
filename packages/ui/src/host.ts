@@ -80,6 +80,12 @@ export type TrashEntry = {
 
 /** What a restore reports: where the file landed, and whether the
  * original path was taken (so it landed at a numbered name). */
+/** What became of one of many files. */
+export type Answer<T> = { done: T } | { problem: unknown };
+/** The properties to change in one of many notes. */
+export type PropertyChange = { path: string; edit: PropertyEdit };
+/** A note as a change left it, and the patch that takes the change back. */
+export type ChangedNote = { path: string; revision: string; patch: Patch };
 export type RestoreResult = { path: string; originalPath: string; taken: boolean };
 
 /** Applies every patch or none, against the revision the editor read. */
@@ -1233,6 +1239,17 @@ export interface NoteHost {
    * Optional like `listTrash`.
    */
   restoreFromTrash?(trashPath: string): Promise<RestoreResult>;
+  /**
+   * The same for many files in one call: an answer for each, in their order.
+   * One that cannot be written, or that changed elsewhere, is a `problem` and
+   * the others are saved. Optional: without them the files are written one by
+   * one (see base-write.ts).
+   */
+  changeProperties?(changes: PropertyChange[]): Promise<Answer<ChangedNote | null>[]>;
+  undoChanges?(steps: ChangedNote[]): Promise<Answer<ChangedNote | null>[]>;
+  /** Gives the path each note has in the Trash. */
+  trashMany?(paths: string[]): Promise<Answer<string>[]>;
+  restoreMany?(trashPaths: string[]): Promise<Answer<unknown>[]>;
   /**
    * Deletes a trashed file forever, sidecar included. Only ever call
    * this behind a confirmation. Optional like `listTrash`.

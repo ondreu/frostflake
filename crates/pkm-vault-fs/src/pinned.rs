@@ -222,6 +222,31 @@ impl Vault {
         })
     }
 
+    /// Takes notes that are gone off the pin list, for a caller holding the
+    /// save lock. The notes are in the Trash already, so a list that cannot be
+    /// written keeps them as missing, which the pin list shows.
+    pub(crate) fn unpin_gone(&self, paths: &[&str]) {
+        for _ in 0..3 {
+            let Ok(source) = self.pinned_source() else {
+                return;
+            };
+            let Ok(mut pinned) = Pinned::parse(source.as_deref()) else {
+                return;
+            };
+            let changed = paths
+                .iter()
+                .fold(false, |changed, path| pinned.remove(path) || changed);
+            let base = source.as_deref().map(|text| Revision::of(text.as_bytes()));
+            if !changed
+                || self
+                    .write_config_locked(PINNED_PATH, base, &pinned.to_json())
+                    .is_ok()
+            {
+                return;
+            }
+        }
+    }
+
     /// The pinned plan for a batch move or delete: the pin file's text after
     /// `from` becomes `to` (move) or is removed (delete), whenever the list
     /// mentions `from`. `None` when it does not, so callers write nothing.

@@ -57,6 +57,8 @@ mod link_update;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
 mod listing;
+mod many;
+pub use many::{ChangedNote, Each, PropertyChange};
 mod mermaids;
 mod move_done;
 mod moves;
@@ -217,6 +219,8 @@ pub const CRASH_POINTS: &[&str] = &[
     "tag_rename_note",
     "conflict_resolved_saved",
     "conflict_note_written",
+    "many_staged",
+    "many_replaced",
 ];
 
 #[inline]

@@ -26,7 +26,15 @@ struct Session {
 
 /// The editing sessions of one open vault, by note path.
 #[derive(Default)]
-pub(crate) struct EditSessions(Mutex<HashMap<String, Session>>);
+pub(crate) struct EditSessions(Mutex<Sessions>);
+
+#[derive(Default)]
+struct Sessions {
+    open: HashMap<String, Session>,
+    /// When those that ended were last let go of: a change of many notes asks
+    /// for each of them, and must not walk through all of them every time.
+    looked: Option<Instant>,
+}
 
 impl EditSessions {
     /// Runs `act` on the live sessions. A poisoned lock only costs a stamp.
@@ -34,8 +42,13 @@ impl EditSessions {
         self.0.lock().map_or_else(
             |_| T::default(),
             |mut sessions| {
-                sessions.retain(|_, session| session.last_save.elapsed() < QUIET);
-                act(&mut sessions)
+                if sessions.looked.is_none_or(|at| at.elapsed() > QUIET / 30) {
+                    sessions.looked = Some(Instant::now());
+                    sessions
+                        .open
+                        .retain(|_, session| session.last_save.elapsed() < QUIET);
+                }
+                act(&mut sessions.open)
             },
         )
     }
@@ -43,6 +56,12 @@ impl EditSessions {
     /// A save landed: the session goes on, with the time it wrote.
     pub(crate) fn saved(&self, path: &str, stamped: Option<String>) {
         self.with(|sessions| {
+            if sessions
+                .get(path)
+                .is_some_and(|session| session.last_save.elapsed() >= QUIET)
+            {
+                sessions.remove(path);
+            }
             let session = sessions.entry(path.to_owned()).or_insert(Session {
                 last_save: Instant::now(),
                 stamped: None,
@@ -123,7 +142,7 @@ impl Vault {
     /// The definition of `type_name` when the app keeps a date for it. Reads
     /// the templates folder only, and its own configuration whatever folders
     /// a client is limited to.
-    fn type_with_dates(&self, type_name: &str) -> Option<ObjectType> {
+    pub(crate) fn type_with_dates(&self, type_name: &str) -> Option<ObjectType> {
         let folder = self.templates_folder();
         let directory = if folder.is_empty() {
             self.root.try_clone().ok()?
@@ -173,11 +192,31 @@ impl Vault {
         range: &Range<usize>,
         replacement: &str,
     ) -> Option<StampedEdit> {
+        self.stamp_edit_as(
+            path,
+            before,
+            range,
+            replacement,
+            &self.templates_folder(),
+            &|name| self.type_with_dates(name),
+        )
+    }
+
+    /// [`Vault::stamp_edit`] for one of many notes: `kind_of` is
+    /// [`Vault::type_with_dates`], which reads the templates each time.
+    pub(crate) fn stamp_edit_as(
+        &self,
+        path: &str,
+        before: &str,
+        range: &Range<usize>,
+        replacement: &str,
+        folder: &str,
+        kind_of: &(dyn Fn(&str) -> Option<ObjectType> + Sync),
+    ) -> Option<StampedEdit> {
         if !path.to_lowercase().ends_with(".md") || before.get(range.clone())? == replacement {
             return None;
         }
         // A definition carries the same properties, but it is no object.
-        let folder = self.templates_folder();
         if path
             .rsplit_once('/')
             .map_or(folder.is_empty(), |(parent, _)| parent == folder)
@@ -185,9 +224,12 @@ impl Vault {
         {
             return None;
         }
-        let live = self
-            .edit_sessions
-            .with(|sessions| sessions.get(path).map(|session| session.stamped.clone()));
+        let live = self.edit_sessions.with(|sessions| {
+            sessions
+                .get(path)
+                .filter(|session| session.last_save.elapsed() < QUIET)
+                .map(|session| session.stamped.clone())
+        });
         match live {
             Some(None) => return None,
             Some(Some(stamped)) if dates::still_stamped(before, &stamped) => return None,
@@ -199,7 +241,7 @@ impl Vault {
             replacement: replacement.to_owned(),
         };
         let after = dates::apply(before, std::slice::from_ref(&patch));
-        let kind = self.type_with_dates(&dates::type_of(&after)?)?;
+        let kind = kind_of(&dates::type_of(&after)?)?;
         if !dates::keeps(&kind, dates::UPDATED) {
             return None;
         }

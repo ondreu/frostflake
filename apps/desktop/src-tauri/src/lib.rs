@@ -5239,6 +5239,69 @@ async fn edit_note(
     result
 }
 
+/// The answer for each of many files, in the order they were named: what
+/// became of it, or why it was left as it is.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Answer<T> {
+    Done(T),
+    Problem(CommandError),
+}
+
+async fn many<T: Send + 'static>(
+    session: tauri::State<'_, Session>,
+    work: impl FnOnce(&Vault) -> pkm_vault_fs::Each<T> + Send + 'static,
+) -> Result<Vec<Answer<T>>, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || Ok(work(&vault))).await;
+    session.wrote();
+    Ok(result?
+        .into_iter()
+        .map(|answer| match answer {
+            Ok(done) => Answer::Done(done),
+            Err(error) => Answer::Problem(error.into()),
+        })
+        .collect())
+}
+
+/// Sets or removes properties in many notes (see `Vault::change_properties`).
+#[tauri::command]
+async fn change_properties(
+    session: tauri::State<'_, Session>,
+    changes: Vec<pkm_vault_fs::PropertyChange>,
+) -> Result<Vec<Answer<Option<pkm_vault_fs::ChangedNote>>>, CommandError> {
+    many(session, move |vault| vault.change_properties(&changes)).await
+}
+
+/// Takes back what `change_properties` answered, in the order given.
+#[tauri::command]
+async fn undo_changes(
+    session: tauri::State<'_, Session>,
+    steps: Vec<pkm_vault_fs::ChangedNote>,
+) -> Result<Vec<Answer<Option<pkm_vault_fs::ChangedNote>>>, CommandError> {
+    many(session, move |vault| vault.undo_changes(&steps)).await
+}
+
+/// Moves many notes to the Trash; the answers are their paths there.
+#[tauri::command]
+async fn trash_many(
+    session: tauri::State<'_, Session>,
+    paths: Vec<String>,
+) -> Result<Vec<Answer<String>>, CommandError> {
+    many(session, move |vault| vault.trash_many(&paths)).await
+}
+
+/// Brings many files back from the Trash.
+#[tauri::command]
+async fn restore_many(
+    session: tauri::State<'_, Session>,
+    trash_paths: Vec<String>,
+) -> Result<Vec<Answer<pkm_vault_fs::RestoreReceipt>>, CommandError> {
+    many(session, move |vault| vault.restore_many(&trash_paths)).await
+}
+
 /// Plans an editor transaction (its steps against `source`) as byte patches,
 /// sorted and non-overlapping. Errors carry `PlanError`'s code (for example
 /// `stale_unit`); the editor writes the patches with `edit_note`.
@@ -5648,6 +5711,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         preview_schema_change,
         list_trash,
         restore_from_trash,
+        change_properties,
+        undo_changes,
+        trash_many,
+        restore_many,
         delete_forever,
         daily_note,
         list_daily_notes,

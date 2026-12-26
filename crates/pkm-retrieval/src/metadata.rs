@@ -2915,6 +2915,24 @@ pub fn frontmatter_edit_json_with_types(
     request: &str,
     types_json: Option<&str>,
 ) -> Result<String, PropertyEditError> {
+    Ok(match property_edit(source, request, types_json)? {
+        None => "null".to_owned(),
+        Some((range, replacement)) => serde_json::json!({
+            "start_byte": range.start,
+            "end_byte": range.end,
+            "replacement": replacement,
+        })
+        .to_string(),
+    })
+}
+
+/// [`frontmatter_edit_json_with_types`] for a caller in Rust: the range to
+/// replace and the new text, or `None` when nothing changes.
+pub fn property_edit(
+    source: &str,
+    request: &str,
+    types_json: Option<&str>,
+) -> Result<Option<(std::ops::Range<usize>, String)>, PropertyEditError> {
     let request: Value =
         serde_json::from_str(request).map_err(|_| PropertyEditError::simple("invalid_request"))?;
     let empty = Map::new();
@@ -2937,17 +2955,9 @@ pub fn frontmatter_edit_json_with_types(
     };
     let types = types_json.or_else(|| request.get("types").and_then(Value::as_str));
     let set = checked_set(source, set, types)?;
-    Ok(
-        match edit_frontmatter(source, &set, &remove).map_err(PropertyEditError::simple)? {
-            None => "null".to_owned(),
-            Some(edit) => serde_json::json!({
-                "start_byte": edit.start_byte,
-                "end_byte": edit.end_byte,
-                "replacement": edit.replacement,
-            })
-            .to_string(),
-        },
-    )
+    Ok(edit_frontmatter(source, &set, &remove)
+        .map_err(PropertyEditError::simple)?
+        .map(|edit| (edit.start_byte..edit.end_byte, edit.replacement)))
 }
 
 #[cfg(test)]

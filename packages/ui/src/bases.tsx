@@ -15,7 +15,7 @@ import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPa
 import { noteEdits, type CellEdit } from "./base-cells.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { editorKind, ValueEditor } from "./base-values";
-import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, undoSteps, writeProperty, writeView, type UndoStep } from "./base-write.ts";
+import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, undoSteps, forMany, writeProperties, writeProperty, writeView, type UndoStep } from "./base-write.ts";
 import { errorMessage, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
 import { t } from "./i18n";
@@ -240,14 +240,11 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     let left = 0;
     await inOrder(async () => {
       const going = progress(edits.length, (done, all) => t("bases.saving", "Changing {done} of {all} notes…", { done, all }));
-      for (const [index, { path, edit }] of edits.entries()) {
-        if (await going(index)) { left = edits.length - index; break; }
-        try {
-          const step = await (applyProperty ? applyProperty(path, edit) : writeProperty(host, path, edit));
-          if (step) steps.push(step);
-        } catch (problem) {
-          failed.push(`${rowTitle({ path, cells: [] })}: ${errorMessage(problem)}`);
-        }
+      const answers = await (applyProperty ? forMany(edits, ({ path, edit }) => applyProperty(path, edit), undefined, going) : writeProperties(host, edits, going));
+      left = edits.length - answers.length;
+      for (const [index, answer] of answers.entries()) {
+        if ("problem" in answer) failed.push(`${rowTitle({ path: edits[index].path, cells: [] })}: ${errorMessage(answer.problem)}`);
+        else if (answer.done) steps.push(answer.done);
       }
     });
     const stopped = left ? t("bases.stoppedAt", "Stopped: {count} notes were not changed.", { count: left }) : "";
@@ -288,25 +285,32 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     refreshRows(null);
   }
 
-  /** Puts objects in the trash one by one; what went there before a refusal can still come back. */
+  /** Puts objects in the trash; one that is refused is named, and what went there can come back. */
   async function trash(paths: string[]) {
-    const gone: string[] = [];
-    let refused = "";
+    let gone: string[] = [];
+    const failed: string[] = [];
     await inOrder(async () => {
       const notes = notePaths(paths);
       const going = progress(notes.length, (done, all) => t("objects.trashing", "Moving {done} of {all} to the trash…", { done, all }));
-      for (const [index, path] of notes.entries()) {
-        if (await going(index)) break;
-        try {
-          const { trashPath } = await host.deleteNote!({ path, expectedRevision: (await host.readNote(path)).revision });
-          if (trashPath) gone.push(trashPath);
-        } catch (problem) { refused = `${rowTitle({ path, cells: [] })}: ${errorMessage(problem)}`; break; }
+      const answers = await forMany(notes, async (path) => (await host.deleteNote!({ path, expectedRevision: (await host.readNote(path)).revision })).trashPath,
+        host.trashMany && ((batch) => host.trashMany!(batch)), going);
+      for (const [index, answer] of answers.entries()) {
+        if ("problem" in answer) failed.push(`${rowTitle({ path: notes[index], cells: [] })}: ${errorMessage(answer.problem)}`);
+        else if (answer.done) gone.push(answer.done);
       }
     });
     setSelected(new Set());
     const text = gone.length ? t("objects.trashed", "Moved {count} to the trash.", { count: countOf(gone.length, object!.type) }) : "";
-    setNotice({ text: refused ? `${text} ${t("bases.notSaved", "Not saved – {failed}", { failed: refused })}`.trim() : text, problem: !!refused || undefined,
-      ...(gone.length ? { revert: async () => { while (gone.length) { await host.restoreFromTrash!(gone[gone.length - 1]); gone.pop(); } } } : {}) });
+    /** What does not come back stays to be tried again. */
+    const revert = async () => {
+      const back = [...gone].reverse();
+      const answers = await forMany<string, unknown>(back, (path) => host.restoreFromTrash!(path), host.restoreMany && ((batch) => host.restoreMany!(batch)));
+      const problems = answers.flatMap((answer) => "problem" in answer ? [answer.problem] : []);
+      gone = back.filter((_, index) => "problem" in answers[index]).reverse();
+      if (problems.length) throw problems[0];
+    };
+    setNotice({ text: failed.length ? `${text} ${t("bases.notSaved", "Not saved – {failed}", { failed: named(failed, "; ") })}`.trim() : text, problem: !!failed.length || undefined,
+      ...(gone.length ? { revert } : {}) });
     object?.onChanged();
     refreshRows(null);
   }
