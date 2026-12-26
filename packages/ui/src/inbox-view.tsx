@@ -1,3 +1,4 @@
+import { badgeText } from "./tasks-model.ts";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { foldersOfVault } from "./vault-paths.ts";
 import { errorMessage, type NoteHost, type ObjectType } from "./host";
@@ -195,7 +196,7 @@ export function InboxNav({ count, current, onOpen }: {
       aria-label={count !== null ? `Inbox, ${count} unprocessed` : "Inbox"}
       onClick={onOpen}>
       <Icon name="inbox" /><span>Inbox</span>
-      {!!count && <em className="count" aria-hidden="true">{count}</em>}
+      {!!count && <em className="count" aria-hidden="true">{badgeText(count)}</em>}
     </button>
   );
 }

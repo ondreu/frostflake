@@ -1,3 +1,4 @@
+import { badgeText } from "./tasks-model.ts";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentSheetBody, AgentWorkspace, aiLabel, useAiAnswers, type AgentProps } from "./agent-dock";
 import { onOpenAi, onOpenAiBeside } from "./ai-open";
@@ -457,7 +458,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
             <button key={item.id} type="button" aria-current={item.id === dockTab ? "page" : undefined} onClick={() => chooseTab(item.id)}>
               <Icon name={item.icon} />
               <span>{item.label}</span>
-              {!!item.badge && <em className="badge" aria-label={item.badgeLabel ?? t("phone.badge", "{count} new", { count: item.badge })}>{item.badge}</em>}
+              {!!item.badge && <em className="badge" aria-label={item.badgeLabel ?? t("phone.badge", "{count} new", { count: item.badge })}>{badgeText(item.badge)}</em>}
             </button>,
           ])}
         </nav>

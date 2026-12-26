@@ -3,7 +3,7 @@ import { plainDetail, taskDescription, withTaskDescription } from "../src/tasks-
 import { test } from "node:test";
 import {
   NO_FILTERS, addDays, applyChip, applyFilters, attachTasks, boardColumns, compareTasks, continuation, dateLabel, daysFrom, findTask, foldCompletion,
-  groupOf, groupTasks, groupTitle, isUrgent, linkedObject, listGroups, localDate, matrixQuadrants, monthDays, nextSaturday, openCount, plainTitle,
+  groupOf, groupTasks, groupTitle, isUrgent, linkedObject, listGroups, localDate, matrixQuadrants, monthDays, nextSaturday, badgeText, openCount, plainTitle,
   quadrantDrop, setVaultStatuses, soleLink, sortTasks, statusChoices, statusInfo, taskWords, toggledStatus, urgency, withoutTaskTag, withoutTaskWords,
 } from "../src/tasks-model.ts";
 
@@ -285,4 +285,11 @@ test("the lines under a task are read without their indentation and written back
 test("a list shows the text under a task as plain words, without the tasks in it", () => {
   assert.equal(plainDetail("Use **grain 120**, see [[Notes/Plan|the plan]].\n\n- buy paper\n  - [ ] Ask Jan #task [priority:: high]\n1. sand"), "Use grain 120, see the plan. · buy paper · sand");
   assert.equal(plainDetail("- [x] Only a task"), "");
+});
+
+test("the number of open tasks is of the whole vault when only some are here", () => {
+  const some = [{ status: "open" }, { status: "done" }] as unknown as Parameters<typeof openCount>[0];
+  assert.equal(openCount(some), 1);
+  assert.equal(openCount(some, { todo: 900_000, in_progress: 60_000, done: 5, cancelled: 1, overdue: 0, notes: 9 }), 960_000);
+  assert.deepEqual([0, 7, 999, 1000, 960_000].map(badgeText), ["0", "7", "999", "1k+", "1k+"]);
 });

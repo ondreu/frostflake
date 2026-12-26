@@ -4,7 +4,7 @@
 // window's own processes. Run it under a memory limit to know that it holds.
 //   python3 scripts/gen_large_vault.py --help      (a synthetic vault)
 //   tauri-driver &
-//   node scripts/desktop_large_vault.mjs PKM_DESKTOP VAULT PRIVATE_DATA_FOLDER [--json]
+//   node scripts/desktop_large_vault.mjs PKM_DESKTOP VAULT PRIVATE_DATA_FOLDER [--json] [--stay MINUTES]
 // The data folder takes what the app keeps for itself; with one that was used
 // before, it is a second start.
 import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { openSwitcher } from "./desktop_goto.mjs";
 
 const [desktop, vault, data] = process.argv.slice(2, 5).map((path) => resolve(path));
+const stay = process.argv.includes("--stay") ? Number(process.argv[process.argv.indexOf("--stay") + 1]) : 0;
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -104,10 +105,12 @@ try {
     }
     return `${await run("return document.querySelectorAll('table.bv-table tr[data-path]').length")} rows drawn`;
   });
-  await step("sort by name, last first", async () => {
-    const before = await run(`${TOP} area.scrollTop = 0; return true`) && await until(shown);
+  await run(`${TOP} area.scrollTop = 0; return true`);
+  await sleep(1500);
+  const before = await until(shown);
+  await step("sort by name, Z to A", async () => {
     await click("table.bv-table th[data-column] .bv-head");
-    await until("const item = [...document.querySelectorAll('dialog[open] button')].find((one) => /Z.*A|last first/i.test(one.innerText)); item?.click(); return !!item");
+    await until("const item = [...document.querySelectorAll('dialog[open] button')].find((one) => one.innerText.trim() === 'Z to A'); item?.click(); return !!item");
     return until("const row = document.querySelector('table.bv-table tr[data-path]'); return row && !document.querySelector('.bv-wait') && row.dataset.path !== arguments[0] && row.dataset.path", before);
   });
   await step("find in the view", async () => {
@@ -122,7 +125,7 @@ try {
     await type("dialog.switcher input[aria-label='Find a note']", "\uE00C");
   });
   await step("Tasks", async () => {
-    await run("[...document.querySelectorAll('button')].find((item) => item.innerText.trim() === 'Tasks').click(); return true");
+    await run("[...document.querySelectorAll('button')].find((item) => /^[\\d\\s.,+]*Tasks[\\d\\s.,+]*$/.test(item.innerText)).click(); return true");
     await until("return document.querySelectorAll('.tasks-view .tasks-body button').length > 5");
     return run("return document.querySelector('.tasks-part')?.innerText ?? ''");
   });
@@ -132,6 +135,16 @@ try {
     await sleep(3000);
   });
   await step("ten seconds of rest", async () => { await sleep(10_000); });
+  // As long as asked: Databases again each minute, while the search model reads.
+  for (let minute = 1; minute <= stay; minute += 1) await step(`minute ${minute}`, async () => {
+    await sleep(45_000);
+    await run("[...document.querySelectorAll('button')].find((item) => item.innerText.trim() === 'Flake').click(); return true");
+    await sleep(3000);
+    await run("[...document.querySelectorAll('[role=tab], [role=tablist] button')].find((item) => item.innerText.trim() === 'Views').click(); return true");
+    await until("return document.querySelectorAll('.bv-table [role=row], .bv-table tr').length > 5");
+    const { ok, error } = await invoke("search_model_status");
+    return ok?.read ? `the model has read ${ok.read.done} of ${ok.read.total}` : JSON.stringify(ok ?? error);
+  });
 } finally {
   watching = false;
   await watch;
