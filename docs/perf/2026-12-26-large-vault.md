@@ -159,6 +159,55 @@ are still three syncs a note; they no longer wait for one another.
 
 Not measured: Android, which has the same core, and a hard disk.
 
+## Everyday tasks in 10,000, 100,000 and 1,000,000 files
+
+The Linux release build with the changes on this page, in a window of 960 × 700,
+driven through WebDriver; a time ends when the page shows the result. The vaults
+have the shape described at the top (96% notes). 4 cores, 16 GB, files in the
+page cache, core and window in a control group of 3,072 MB, in which nothing was
+killed. **No search model**, so search goes by words. The median of three runs,
+each with a new window; the lowest and highest in brackets where they differ much.
+
+| Task | 10,000 | 100,000 | 1,000,000 |
+|---|---|---|---|
+| First start: window is there | 1.3 s | 1.4 s | 1.5 s |
+| First start: index made, search complete (one run) | 1.5 s | 14 s | 166 s |
+| Later start: window is there | 1.4 s | 1.4 s | 1.7 s |
+| Later start: search complete | 1.6 s | 1.5 s | 4.2 s |
+| Find a note by name | 0.12 s | 0.19 s | 1.2 s (0.2–2.8) |
+| Open it | 0.42 s | 0.52 s | 0.54 s |
+| Type a word, until it is in the file | 0.39 s | 0.29 s | 0.25 s |
+| Search two words | 0.14 s | 0.16 s | 1.6 s (0.7–5.1) |
+| Search one common word | 0.11 s | 0.15 s | 1.3 s |
+| Open Databases, all notes | 0.24 s | 0.96 s | 8.1 s |
+| Jump to another place in it | 0.16 s | 0.20 s | 0.18 s |
+| Sort by name | 0.23 s | 0.39 s | 0.58 s |
+| Open it again after one note changed | 0.15 s | 0.41 s | 3.2 s |
+| Tags with their counts | 0.13 s | 0.21 s | 1.9 s |
+| Tasks | 0.32 s | 0.94 s | 3.4 s |
+| Flake, whole vault | 0.26 s | 0.62 s | 7.1 s |
+
+| Memory, core and window together | 10,000 | 100,000 | 1,000,000 |
+|---|---|---|---|
+| Right after a later start | 408 MB | 432 MB | 879 MB |
+| Most, during all of the above | 740 MB | 1,076 MB | 2,048 MB |
+| Most, while the index is made | 416 MB | 680 MB | 2,033 MB |
+| Ten seconds after the last task | 672 MB | 920 MB | 1,552 MB |
+| Index on the disk | 17 MB | 95 MB | 861 MB |
+
+Memory is the proportional share (PSS), read about every 0.15 s, so a shorter
+peak can be missed. The model needs about 0.4 GB more.
+
+- Up to 100,000 files everything answers within a second. At a million, opening
+  and editing a note, and moving and sorting in an open database, stay quick.
+- At a million these are slow: Databases and Flake the first time (7 to 8 s),
+  and finding or searching, which mostly takes 1 to 3 s and at worst 5.
+- With a cold disk the first start and the first reading take longer; that was
+  not measured, nor were Android and the web app.
+
+This measuring also found a note that did not appear when it was opened from
+Flake: its tab could keep the name of the view. Fixed, with a test.
+
 ## Not covered
 
 - Android was not measured; it has the same core. In the web app the rows are
