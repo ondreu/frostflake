@@ -1,0 +1,129 @@
+// Joining a notebook on another device, in the browser: the counterpart of
+// `mesh_join_*` in the desktop app. The page keeps the code only until the
+// worker has it.
+
+import { t } from "../../../packages/ui/src/i18n.ts";
+import type { JoinHost, JoinStatus } from "../../../packages/ui/src/pairing.tsx";
+import { NeedsRelay } from "../../../packages/ui/src/pairing-copy.ts";
+import { MeshClient } from "./mesh-client.ts";
+import { relayProblem, type MeshVault } from "./mesh.ts";
+import { meshLock } from "./mesh-state.ts";
+import type { MeshEvent } from "./mesh-types.ts";
+import { opfsUnavailableReason } from "./storage.ts";
+import { newId, type VaultList } from "./vaults.ts";
+
+/** A name no other notebook of this browser has. */
+export function freeName(list: Pick<VaultList, "list">, wanted: string): string {
+  const base = wanted.trim() || t("pair.notebook", "Notes");
+  const taken = new Set(list.list().map((vault) => vault.name));
+  let name = base;
+  for (let count = 2; taken.has(name); count++) name = `${base} ${count}`;
+  return name;
+}
+
+/** Holds the vault's lock for as long as this device is being made. */
+async function hold(vault: string): Promise<() => void> {
+  return new Promise((resolve, reject) => {
+    void navigator.locks.request(meshLock(vault), { ifAvailable: true }, (lock) => {
+      if (!lock) {
+        reject(new Error(t("pair.otherTab", "Another tab is adding this vault. Finish it there, or close that tab.")));
+        return undefined;
+      }
+      return new Promise<void>((release) => resolve(release));
+    }).catch(reject);
+  });
+}
+
+function startProblem(code: string): Error {
+  switch (code) {
+    case "code_mistyped": return new Error(t("pair.code.mistyped", "One character of the code is not right. Compare it with your other device."));
+    case "code_invalid": return new Error(t("pair.code.invalid", "The code has nine letters and digits. Your other device shows it under Settings → Sync → Add a device."));
+    case "needs_relay": return new NeedsRelay(t("pair.code.needsRelay",
+      "Your devices do not use the Frostflake relay, so a browser cannot find them by this code alone. Scan the QR code, or paste the link of your own relay. If your other device uses no relay, turn one on there first, under Settings → Sync → Outside your home network."));
+    default: return new Error(relayProblem(code));
+  }
+}
+
+/** `here` is the open vault, which can join too; without it a new notebook is made. */
+export function webJoinHost(list: VaultList, go: (location: string) => void, here: MeshVault | null = null,
+  /** The open vault is a device of the group now. */
+  onHere: () => void = () => {}): JoinHost {
+  let client: MeshClient | null = null;
+  let release = () => {};
+  let intoHere = false;
+  let location: string | null = null;
+  let kept = false;
+  let crashed = false;
+  /** How the attempt ended, for whoever asks after that. */
+  let last: JoinStatus | null = null;
+  const end = () => {
+    client?.terminate();
+    client = null;
+    release();
+    release = () => {};
+    if (kept && intoHere) onHere();
+    kept = false;
+  };
+  const worker = (onEvent: (event: Exclude<MeshEvent, { id: number }>) => void = () => {}) => client ??= new MeshClient((event) => {
+    if ("failed" in event) crashed = true;
+    onEvent(event);
+  });
+  return {
+    deviceName: async () => t("sync.browserName", "Browser"),
+    async start(code, name, into, relay) {
+      end();
+      [crashed, kept, location, last] = [false, false, null, null];
+      intoHere = into && here !== null;
+      const id = intoHere ? here!.id : newId();
+      const vault: MeshVault = intoHere ? here!
+        : { id, kind: opfsUnavailableReason() ? "indexeddb" : "opfs", name: `notes-${id}` };
+      release = await hold(id);
+      worker((event) => {
+        // On the list as soon as the device is kept, so a tab that is closed
+        // now leaves a notebook that goes on by itself.
+        if (!("kept" in event)) return;
+        kept = true;
+        if (!intoHere) location = list.create(freeName(list, event.kept), vault.kind, undefined, id).location;
+      });
+      try {
+        await client!.call(["join", vault, code, name, relay ?? null]);
+      } catch (error) {
+        end();
+        throw startProblem(error instanceof Error ? error.message : "");
+      }
+    },
+    async status() {
+      if (!client) return last;
+      if (crashed) {
+        last = kept ? { state: "joined", location, synced: false, relay: null }
+          : { state: "not_saved", message: t("pair.crashed", "Something went wrong in this tab. Reload the page and try again.") };
+        end();
+        return last;
+      }
+      const status = await client.call<JoinStatus | null>(["joinStatus"]);
+      if (status?.state === "confirm") return { ...status, folder: null };
+      if (status?.state !== "joined") return status;
+      last = { ...status, location };
+      end();
+      return last;
+    },
+    answer: async (join) => client?.call(["joinAnswer", join]),
+    async cancel() {
+      const leaving = client;
+      if (!leaving) return;
+      const state = () => leaving.call<JoinStatus | null>(["joinStatus"]).then((status) => status?.state, () => undefined);
+      await leaving.call(["joinCancel"]).catch(() => undefined);
+      // A device that was let in already keeps copying, and then lets go of
+      // the vault.
+      while (leaving === client && !crashed && await state() === "copying") await new Promise((next) => setTimeout(next, 500));
+      if (leaving === client) end();
+    },
+    ...(navigator.mediaDevices ? {
+      async readCode(width: number, grey: Uint8Array) {
+        const text = await worker().call<string | null>(["readCode", width, grey]);
+        return text === null ? { seen: "nothing" as const } : text ? { seen: "code" as const, text } : { seen: "other" as const };
+      },
+    } : {}),
+    open: async (joined) => go(joined),
+  };
+}

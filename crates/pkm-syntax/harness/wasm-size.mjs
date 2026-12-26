@@ -157,7 +157,15 @@ const IMPORT_BROTLI_CAP = 407_000;
 // session container on December 23, 2026: about 3.02 MB at quality 9. The cap is
 // that plus ~5%, so the download can not grow unseen.
 const MODEL_BROTLI_CAP = 3_180_000;
+// Sync between devices in the browser: iroh with QUIC, TLS and its relay
+// protocol, the mesh, pairing and the QR reader. Fetched only by a browser
+// that joins a device group. Measured in a session container on December 26,
+// 2026 (opt-level "z"): 4,398,590 raw / 1,205,026 Brotli bytes,
+// of which iroh alone is 667,870. The cap is that plus ~5%. Unlike the others
+// it is loaded through wasm-bindgen, so it has imports.
+const MESH_BROTLI_CAP = 1_262_000;
 const CAPS = {
+  "pkm_mesh_web_bg.wasm": MESH_BROTLI_CAP,
   "pkm_model.wasm": MODEL_BROTLI_CAP,
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
@@ -184,7 +192,7 @@ if (capName in CAPS) {
     console.error(`${name} is ${brotli.length} Brotli bytes; the cap is ${CAPS[capName]}.`);
     process.exitCode = 1;
   }
-  if (imports !== 0) {
+  if (imports !== 0 && name !== "pkm_mesh_web_bg.wasm") {
     console.error(`${name} has ${imports} WASM imports; the module must have none.`);
     process.exitCode = 1;
   }

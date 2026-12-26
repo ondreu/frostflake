@@ -3,7 +3,7 @@ import { errorMessage } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import {
-  PUBLIC_RELAY, hostFailure, joinFailure, joinSteps, reachText, timeLeft, typedCode,
+  NeedsRelay, PUBLIC_RELAY, hostFailure, joinFailure, joinSteps, reachText, timeLeft, typedCode,
   type Failure, type HostProblem, type JoinProblem, type RelayStanding, type Way,
 } from "./pairing-copy";
 import { startCodeScanner, type ScanResult } from "./code-scanner";
@@ -45,8 +45,9 @@ export interface ShowCodeHost {
 /** The new device. */
 export interface JoinHost {
   deviceName(): Promise<string>;
-  /** Starts looking for the device with this code; `here` joins the open vault. */
-  start(code: string, name: string, here: boolean): Promise<void>;
+  /** Starts looking for the device with this code; `here` joins the open vault.
+   *  Rejects with `NeedsRelay` when it also has to have the link of the user's own relay. */
+  start(code: string, name: string, here: boolean, relay?: string): Promise<void>;
   status(): Promise<JoinStatus | null>;
   answer(join: boolean): Promise<void>;
   cancel(): Promise<void>;
@@ -55,6 +56,8 @@ export interface JoinHost {
   /** With a camera: looks for a code in one grey picture. */
   readCode?(width: number, grey: Uint8Array): Promise<ScanResult>;
   awake?(on: boolean): void;
+  /** In a browser, said before joining: what is different there. */
+  hint?: string;
   /** Opens the notebook that was just joined. */
   open(location: string): Promise<void>;
 }
@@ -225,7 +228,7 @@ function Scanner({ host, onCode, onClose }: { host: JoinHost; onCode: (text: str
     else if (result.seen === "other") setHint(t("pair.scan.other", "That is another QR code. Use the one under Settings → Sync → Add a device."));
     else {
       setRefused(true);
-      setHint(t("pair.scan.refused", "The camera cannot be used. Allow it for Frostflake in the system's settings, or type the code instead."));
+      setHint(t("pair.scan.refused", "The camera cannot be used. Allow it for Frostflake in the settings of your browser or phone, or type the code instead."));
     }
   }), [host]);
   return (
@@ -249,6 +252,8 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [scanning, setScanning] = useState(false);
+  /** The link of the user's own relay; null until the code turned out to need it. */
+  const [relay, setRelay] = useState<string | null>(null);
   const [status, setStatus] = useState<JoinStatus | null>(null);
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState("");
@@ -277,9 +282,10 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
     setMessage("");
     setStatus(null);
     try {
-      await host.start(text, name, here);
+      await host.start(text, name, here, relay?.trim() || undefined);
       setRunning(true);
     } catch (error) {
+      if (error instanceof NeedsRelay) setRelay((given) => given ?? "");
       setMessage(errorMessage(error));
     }
   };
@@ -376,6 +382,7 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
     <form className="sync-setup pair-join" aria-label={heading} onSubmit={(event: FormEvent) => { event.preventDefault(); void start(code); }}>
       <h3>{heading}</h3>
       <p className="instruction">{t("pair.where", "On the device that has your notes, open Settings → Sync and choose Add a device. It shows a code.")}</p>
+      {host.hint && <p className="instruction">{host.hint}</p>}
       {scanning ? <Scanner host={host} onCode={(text) => void start(text)} onClose={() => setScanning(false)} /> : <>
         {host.readCode && <button type="button" className="primary pair-scan-start" onClick={() => { setMessage(""); setScanning(true); }}>
           <Icon name="camera" />{t("pair.scan", "Scan the code")}</button>}
@@ -385,6 +392,10 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
             placeholder="ABC-DEF-GHJ" autoFocus={!host.readCode}
             onChange={(event) => setCode(typedCode(event.target.value))} />
         </label>
+        {relay !== null && <label>
+          {t("sync.relay.link", "Relay link")}
+          <input type="password" value={relay} autoComplete="off" spellCheck={false} onChange={(event) => setRelay(event.target.value)} />
+        </label>}
         <label>
           {t("pair.deviceName", "Name of this device")}
           <input value={name} maxLength={64} required onChange={(event) => setName(event.target.value)} />

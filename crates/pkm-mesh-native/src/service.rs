@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pkm_mesh::{DeviceKey, MemberKey, disk::Report, handshake::PairError};
+use pkm_mesh::{DeviceKey, MemberKey, disk::Report, handshake::PairError, map::NotRemoved};
 use pkm_vault_fs::Vault;
 
 use crate::{
@@ -113,6 +113,16 @@ pub enum RemoveError {
     /// The devices are removed in memory, but that could not be written to
     /// this device's state folder. Every round tries again.
     Save(String),
+}
+
+impl From<NotRemoved> for RemoveError {
+    fn from(error: NotRemoved) -> Self {
+        match error {
+            NotRemoved::Unknown => Self::Unknown,
+            NotRemoved::NotAMember => Self::NotAMember,
+            NotRemoved::ThisDevice => Self::ThisDevice,
+        }
+    }
 }
 
 /// How long a removal waits for a session or a pairing to let go.
@@ -563,33 +573,9 @@ impl MeshService {
     /// that starts now, or whenever they next meet a device that knows.
     pub fn remove_devices(&self, fingerprints: &[String]) -> Result<(), RemoveError> {
         let mut state = self.lock_within(REMOVE_WAIT).ok_or(RemoveError::Busy)?;
-        let members = state.device.roster.members();
-        if !members.contains_key(&state.device.member_key()) {
-            return Err(RemoveError::NotAMember);
-        }
-        let mut keys = BTreeSet::new();
-        for fingerprint in fingerprints {
-            let mut matching = members
-                .keys()
-                .filter(|key| key.hex()[..16] == **fingerprint);
-            match (matching.next(), matching.next()) {
-                (Some(key), None) => keys.insert(*key),
-                _ => return Err(RemoveError::Unknown),
-            };
-        }
-        if keys.is_empty() {
-            return Err(RemoveError::Unknown);
-        }
-        let keys: Vec<MemberKey> = keys.into_iter().collect();
-        state
-            .device
-            .remove_each(&keys)
-            .map_err(|error| match error {
-                pkm_mesh::MembershipError::NotAMember(_) => RemoveError::NotAMember,
-                pkm_mesh::MembershipError::WouldRemoveSelf(_) => RemoveError::ThisDevice,
-            })?;
+        let count = pkm_mesh::map::remove(&mut state.device, fingerprints)?;
         let saved = state.flush();
-        self.log(&format!("removed {} device(s)", keys.len()));
+        self.log(&format!("removed {} device(s)", count));
         lock(&self.snapshot).removal_unsaved |= saved.is_err();
         self.refresh(&state);
         drop(state);
@@ -621,24 +607,9 @@ impl MeshService {
         path: &str,
     ) -> Result<Vec<pkm_core::versions::NoteVersion>, pkm_vault_fs::HistoryError> {
         let state = lock(&self.state);
-        let mut versions = state.device.replica.note_versions(path);
+        let versions = pkm_mesh::map::note_versions(&state.device, path);
         if versions.is_empty() {
             return Err(pkm_vault_fs::HistoryError::NoHistory);
-        }
-        let named = state.device.roster.named();
-        for version in &mut versions {
-            // The replica reports the author label (device hex, plus an
-            // incarnation suffix); the roster names the device key.
-            let key_hex = version
-                .device
-                .split(" (incarnation ")
-                .next()
-                .unwrap_or(&version.device);
-            if let Some(member) = pkm_mesh::MemberKey::from_hex(key_hex)
-                && let Some(name) = named.get(&member)
-            {
-                version.device = name.clone();
-            }
         }
         Ok(versions)
     }

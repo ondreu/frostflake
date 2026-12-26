@@ -32,7 +32,7 @@ use iroh::{
 };
 use pkm_mesh::{
     MemberKey,
-    session::{AUTH_CAP, Conn, PRE_AUTH_CAP, ROSTER_CAP},
+    session::{AUTH_CAP, BINDING_LABEL, Conn, PRE_AUTH_CAP, ROSTER_CAP},
 };
 use pkm_mesh_native::{
     internet::{Internet, InternetConn, OpenMeeting, RelayState},
@@ -45,10 +45,7 @@ use tokio::{
     time::timeout,
 };
 
-/// The application protocol, so an endpoint never mistakes another
-/// iroh application for a device.
-pub const ALPN: &[u8] = b"pkm-mesh/1";
-const BINDING_LABEL: &[u8] = b"pkm-mesh session binding";
+pub use pkm_mesh::session::ALPN;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a device that connected may take to open its stream.
 const STREAM_TIMEOUT: Duration = Duration::from_secs(10);

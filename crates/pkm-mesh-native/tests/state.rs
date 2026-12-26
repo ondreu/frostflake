@@ -131,7 +131,7 @@ fn two_devices_sync_restart_and_keep_syncing() {
 fn the_device_map_lists_this_device_members_and_removed_ones_with_their_contacts() {
     use pkm_mesh::session::Outcome;
     use pkm_mesh_native::{
-        contacts::{Contacts, FILE, Via},
+        contacts::{self, FILE, Via},
         state::DeviceStatus,
     };
     let (state_a, state_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -185,7 +185,7 @@ fn the_device_map_lists_this_device_members_and_removed_ones_with_their_contacts
     let mut text = fs::read_to_string(&path).unwrap();
     text.push_str("not a line\nabc 1 2 3 4 lan\n");
     fs::write(&path, &text).unwrap();
-    assert_eq!(Contacts::load(state_a.path()).0.len(), 1);
+    assert_eq!(contacts::load(state_a.path()).0.len(), 1);
 }
 
 #[test]

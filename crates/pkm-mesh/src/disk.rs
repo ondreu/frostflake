@@ -11,7 +11,7 @@
 //! file back in as an edit, and writing what the view already shows records
 //! nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pkm_core::paths::path_key;
 
@@ -30,6 +30,64 @@ pub trait Disk {
     fn delete(&self, path: &str, expected: &str) -> Result<(), Self::Error>;
     /// The revision `list` reports for these bytes.
     fn revision(&self, bytes: &[u8]) -> String;
+    /// Those of `paths` that `list` leaves out although a file may be there,
+    /// because the folder's rules keep them out of sync. Being left out is
+    /// no deletion, and nothing is written there.
+    fn kept_apart<'a>(&self, paths: &[&'a str]) -> Vec<&'a str> {
+        let _ = paths;
+        Vec::new()
+    }
+}
+
+/// The same folder where nobody may wait on the thread (a browser's storage
+/// answers later). See [`Disk`] for what each call promises.
+#[allow(async_fn_in_trait)]
+pub trait AsyncDisk {
+    type Error: std::fmt::Debug;
+    async fn list(&self) -> Result<Vec<(String, String)>, Self::Error>;
+    async fn read(&self, path: &str) -> Result<Vec<u8>, Self::Error>;
+    async fn write(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        expected: Option<&str>,
+    ) -> Result<(), Self::Error>;
+    async fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), Self::Error>;
+    async fn delete(&self, path: &str, expected: &str) -> Result<(), Self::Error>;
+    fn revision(&self, bytes: &[u8]) -> String;
+    async fn kept_apart<'a>(&self, paths: &[&'a str]) -> Result<Vec<&'a str>, Self::Error>;
+}
+
+struct Direct<'a, D>(&'a D);
+
+impl<D: Disk> AsyncDisk for Direct<'_, D> {
+    type Error = D::Error;
+    async fn list(&self) -> Result<Vec<(String, String)>, D::Error> {
+        self.0.list()
+    }
+    async fn read(&self, path: &str) -> Result<Vec<u8>, D::Error> {
+        self.0.read(path)
+    }
+    async fn write(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        expected: Option<&str>,
+    ) -> Result<(), D::Error> {
+        self.0.write(path, bytes, expected)
+    }
+    async fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), D::Error> {
+        self.0.rename(from, to, expected)
+    }
+    async fn delete(&self, path: &str, expected: &str) -> Result<(), D::Error> {
+        self.0.delete(path, expected)
+    }
+    fn revision(&self, bytes: &[u8]) -> String {
+        self.0.revision(bytes)
+    }
+    async fn kept_apart<'a>(&self, paths: &[&'a str]) -> Result<Vec<&'a str>, D::Error> {
+        Ok(self.0.kept_apart(paths))
+    }
 }
 
 /// What the disk held when the mesh last agreed with it: per path
@@ -43,6 +101,10 @@ struct Known {
     path: String,
     revision: String,
     shows: Vec<VersionId>,
+    /// It did not sync here at the last pass, so whether the file is still
+    /// there is not known: gone once it syncs again, it was not deleted for
+    /// the others.
+    apart: bool,
 }
 
 /// What one [`reconcile`] did.
@@ -80,6 +142,7 @@ impl Applied {
             for id in &known.shows {
                 out.extend(id.0);
             }
+            out.push(u8::from(known.apart));
         }
         out
     }
@@ -105,16 +168,201 @@ impl Applied {
             for _ in 0..count {
                 shows.push(Hash(take(32)?.try_into().ok()?));
             }
+            let apart = take(1)?[0] == 1;
             map.insert(
                 path_key(&path),
                 Known {
                     path,
                     revision,
                     shows,
+                    apart,
                 },
             );
         }
         Some(Self(map))
+    }
+}
+
+impl Applied {
+    /// A browser makes a new file empty and fills it afterwards. One the mesh
+    /// was writing when the tab closed or the space ran out may still be
+    /// empty: not an edit, which would empty the note on every device, but a
+    /// file for the next reconcile to finish. Call it before the first
+    /// reconcile and before the one after a failed one. `listed` is what the
+    /// folder holds now, `empty` the revision of no bytes.
+    pub fn finish_begun(&mut self, device: &Device, listed: &[(String, String)], empty: &str) {
+        let begun: Vec<(String, &String)> = listed
+            .iter()
+            .filter(|(_, revision)| revision == empty)
+            .map(|(path, _)| (path_key(path), path))
+            .filter(|(key, _)| !self.0.contains_key(key))
+            .collect();
+        if begun.is_empty() {
+            return;
+        }
+        let view = device.replica.view();
+        let filled: BTreeSet<String> = view
+            .iter()
+            .filter(|(_, bytes)| !bytes.is_empty())
+            .map(|(path, _)| path_key(path))
+            .collect();
+        for (key, path) in begun {
+            if filled.contains(&key) {
+                let known = Known {
+                    path: path.clone(),
+                    revision: empty.to_owned(),
+                    shows: device.replica.shows(path),
+                    apart: false,
+                };
+                self.0.insert(key, known);
+            }
+        }
+    }
+
+    /// Every file the mesh last agreed with, as spelled on disk.
+    pub fn paths(&self) -> Vec<&str> {
+        self.0.values().map(|known| known.path.as_str()).collect()
+    }
+}
+
+/// How long the storage may take until what was written survives a power
+/// cut, in seconds.
+const SETTLE: u64 = 60;
+
+/// For a folder whose writes may be lost after they returned, as a browser's
+/// can: it gives no way to wait until a file is on the disk, but keeps
+/// [`Applied`] safely. After a power cut a file can then be missing, empty,
+/// or as it was before, and would pass for an edit or a deletion made here,
+/// which every other device would follow. This remembers the files that
+/// changed within the last minute; [`Unsettled::heal`] puts them right before
+/// the first reconcile after a start.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Unsettled(BTreeMap<String, Recent>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Recent {
+    at: u64,
+    /// When the pass that last changed it began, in milliseconds. A file
+    /// written before that is not newer than what the pass took or wrote.
+    since: u64,
+    /// The revisions replaced here, by the mesh or by the user, oldest first.
+    before: Vec<String>,
+    /// What the file showed before all of them.
+    base: Vec<VersionId>,
+}
+
+impl Unsettled {
+    /// Notes what one reconcile changed, `before` and `after` it. It began at
+    /// `since`, in milliseconds; `now` is in seconds.
+    pub fn note(&mut self, before: &Applied, after: &Applied, since: u64, now: u64) {
+        for (key, known) in &after.0 {
+            let old = before.0.get(key);
+            if old.is_some_and(|old| old.revision == known.revision) {
+                continue;
+            }
+            let recent = self.0.entry(key.clone()).or_insert(Recent {
+                at: now,
+                since,
+                before: Vec::new(),
+                base: old.map(|old| old.shows.clone()).unwrap_or_default(),
+            });
+            (recent.at, recent.since) = (now, since);
+            if let Some(old) = old {
+                recent.before.push(old.revision.clone());
+            }
+        }
+    }
+
+    /// Forgets what has been on the disk long enough; true when that was
+    /// anything, so the caller saves the rest.
+    pub fn settle(&mut self, now: u64) -> bool {
+        let held = self.0.len();
+        self.0
+            .retain(|_, recent| recent.at.saturating_add(SETTLE) > now);
+        self.0.len() < held
+    }
+
+    /// Makes the next reconcile write a file again that lost its last write,
+    /// given what the folder holds now. `empty` is the revision of no bytes.
+    ///
+    /// `written` says when a file was last written, in milliseconds. It tells
+    /// a write that was lost from the user's undo of it, which leaves the same
+    /// bytes. `None` is for a storage that loses no write: what it holds is
+    /// what the user wants.
+    pub fn heal(
+        &self,
+        device: &Device,
+        applied: &mut Applied,
+        listed: &[(String, String)],
+        written: &dyn Fn(&str) -> Option<u64>,
+        empty: &str,
+    ) {
+        let on_disk: BTreeMap<String, &(String, String)> = listed
+            .iter()
+            .map(|file| (path_key(&file.0), file))
+            .collect();
+        for (key, recent) in &self.0 {
+            let Some(known) = applied.0.get_mut(key) else {
+                continue;
+            };
+            match on_disk.get(key) {
+                None => {
+                    applied.0.remove(key);
+                }
+                Some((path, revision)) if *path == known.path && *revision != known.revision => {
+                    let lost = written(path).is_some_and(|at| at < recent.since);
+                    if revision == empty || lost && recent.before.contains(revision) {
+                        known.revision.clone_from(revision);
+                    } else if lost {
+                        // Older, but no pass saw it: one of several quick
+                        // saves, or another file that was moved here. Beside
+                        // what was taken since, not on top of it.
+                        known.shows.clone_from(&recent.base);
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        applied.finish_begun(device, listed, empty);
+    }
+
+    /// One line per file, for saving next to [`Applied`].
+    pub fn to_text(&self) -> String {
+        self.0
+            .iter()
+            .map(|(key, recent)| {
+                let base: Vec<String> = recent.base.iter().map(Hash::hex).collect();
+                let (before, base) = (recent.before.join(","), base.join(","));
+                format!("{} {} {before} {base} {key}\n", recent.at, recent.since)
+            })
+            .collect()
+    }
+
+    /// Reads what `to_text` wrote; a line that does not parse is skipped.
+    pub fn from_text(text: &str) -> Self {
+        Self(
+            text.lines()
+                .filter_map(|line| {
+                    let mut fields = line.splitn(5, ' ');
+                    let at = fields.next()?.parse().ok()?;
+                    let since = fields.next()?.parse().ok()?;
+                    let list = |text: &str| -> Vec<String> {
+                        let all = text.split(',').filter(|one| !one.is_empty());
+                        all.map(str::to_owned).collect()
+                    };
+                    let before = list(fields.next()?);
+                    let base = list(fields.next()?);
+                    let base: Option<Vec<_>> = base.iter().map(|id| Hash::from_hex(id)).collect();
+                    let recent = Recent {
+                        at,
+                        since,
+                        before,
+                        base: base.unwrap_or_default(),
+                    };
+                    Some((fields.next()?.to_owned(), recent))
+                })
+                .collect(),
+        )
     }
 }
 
@@ -147,17 +395,64 @@ fn file_name(path: &str) -> &str {
 
 /// One pass: take disk changes into the mesh, save the device (`save`
 /// receives the new device bytes and must make them durable), then write
-/// the view to disk.
+/// the view to disk. A device that was removed leaves the folder alone.
 pub fn reconcile<D: Disk>(
     device: &mut Device,
     applied: &mut Applied,
     disk: &D,
     save: &mut dyn FnMut(&[u8]) -> Result<(), String>,
 ) -> Result<Report, ReconcileError<D::Error>> {
+    pkm_pairing::at_once(reconcile_async(
+        device,
+        applied,
+        &Direct(disk),
+        &mut async |bytes: &[u8]| save(bytes),
+    ))
+}
+
+/// [`reconcile`] for a folder and a save that cannot block. Whoever runs it
+/// lets it finish: dropped half way, `applied` misses what was written.
+pub async fn reconcile_async<D: AsyncDisk>(
+    device: &mut Device,
+    applied: &mut Applied,
+    disk: &D,
+    save: &mut impl AsyncFnMut(&[u8]) -> Result<(), String>,
+) -> Result<Report, ReconcileError<D::Error>> {
     let mut report = Report::default();
+    // The others drop what a removed device writes, and so does its own view:
+    // written to disk, that view would undo the user's work here. The folder
+    // is the user's alone from now on. One that has not heard yet that it was
+    // let in is no member either, but it is not named, and syncs its folder.
+    let me = device.member_key();
+    if device.roster.named().contains_key(&me) && !device.roster.is_member(&me) {
+        let bytes = device.sync();
+        if !bytes.is_empty() {
+            save(&bytes).await.map_err(ReconcileError::Save)?;
+        }
+        return Ok(report);
+    }
+    // Asked before and after listing: the rules may change in between, and
+    // whatever either of them keeps apart was not deleted.
+    let mut apart: BTreeSet<String> = BTreeSet::new();
+    let known = applied.paths();
+    let before = disk.kept_apart(&known).await;
+    apart.extend(
+        before
+            .map_err(ReconcileError::Disk)?
+            .into_iter()
+            .map(path_key),
+    );
     // 1. Disk changes become writes on top of what the disk showed.
     let mut groups: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-    for (path, revision) in disk.list().map_err(ReconcileError::Disk)? {
+    let listed = disk.list().await.map_err(ReconcileError::Disk)?;
+    let after = disk.kept_apart(&known).await;
+    apart.extend(
+        after
+            .map_err(ReconcileError::Disk)?
+            .into_iter()
+            .map(path_key),
+    );
+    for (path, revision) in listed {
         groups
             .entry(path_key(&path))
             .or_default()
@@ -185,13 +480,17 @@ pub fn reconcile<D: Disk>(
     for (key, (path, revision)) in &on_disk {
         let base = match applied.0.get(key) {
             Some(known) if known.path == *path && known.revision == *revision => {
-                scanned.0.insert(key.clone(), known.clone());
+                let known = Known {
+                    apart: false,
+                    ..known.clone()
+                };
+                scanned.0.insert(key.clone(), known);
                 continue;
             }
             Some(known) => known.shows.clone(),
             None => Vec::new(),
         };
-        let bytes = disk.read(path).map_err(ReconcileError::Disk)?;
+        let bytes = disk.read(path).await.map_err(ReconcileError::Disk)?;
         if disk.revision(&bytes) != *revision {
             // Changed again while being read; the next pass takes it.
             if let Some(known) = applied.0.get(key) {
@@ -209,15 +508,29 @@ pub fn reconcile<D: Disk>(
                 path: path.clone(),
                 revision: revision.clone(),
                 shows,
+                apart: false,
             },
         );
         report.taken.push(path.clone());
     }
     for (key, known) in &applied.0 {
-        if !on_disk.contains_key(key) {
-            device.replica.write_based(&known.path, None, &known.shows);
-            report.taken.push(known.path.clone());
+        if on_disk.contains_key(key) {
+            continue;
         }
+        if apart.contains(key) {
+            // What it last agreed with stays the base for when it syncs again.
+            let known = Known {
+                apart: true,
+                ..known.clone()
+            };
+            scanned.0.insert(key.clone(), known);
+            continue;
+        }
+        if known.apart {
+            continue;
+        }
+        device.replica.write_based(&known.path, None, &known.shows);
+        report.taken.push(known.path.clone());
     }
     *applied = scanned;
     // What the disk holds now, as far as the mesh is concerned.
@@ -225,13 +538,22 @@ pub fn reconcile<D: Disk>(
     // 2. Nothing reaches the disk before the mesh holds it durably.
     let bytes = device.sync();
     if !bytes.is_empty() {
-        save(&bytes).map_err(ReconcileError::Save)?;
+        save(&bytes).await.map_err(ReconcileError::Save)?;
     }
     // 3. The view is written to disk. A path whose bytes are not all here is
     // left as it is, and what it held stays the base of the next edit there:
     // the view would show one side only, or nothing.
-    let waiting = device.replica.waiting();
+    // So is one that does not sync here.
+    let mut waiting = device.replica.waiting();
     let view = device.replica.view();
+    let shown: Vec<&str> = view.keys().map(String::as_str).collect();
+    let more = disk.kept_apart(&shown).await;
+    waiting.extend(
+        more.map_err(ReconcileError::Disk)?
+            .into_iter()
+            .map(path_key),
+    );
+    waiting.extend(apart);
     let mut folders: BTreeMap<String, String> = BTreeMap::new();
     for (path, _) in current.values() {
         let parts: Vec<&str> = path.split('/').collect();
@@ -259,6 +581,7 @@ pub fn reconcile<D: Disk>(
             None => {
                 let target = on_disk_folders(path, &folders);
                 disk.write(&target, bytes, None)
+                    .await
                     .map_err(|error| stop(applied, &next, error))?;
                 report.written.push(target.clone());
                 target
@@ -272,12 +595,14 @@ pub fn reconcile<D: Disk>(
                 };
                 if file_name(&at) != file_name(path) && !report.shadowed.contains(&renamed) {
                     disk.rename(&at, &renamed, &at_revision)
+                        .await
                         .map_err(|error| stop(applied, &next, error))?;
                     report.written.push(renamed.clone());
                     at = renamed;
                 }
                 if at_revision != revision {
                     disk.write(&at, bytes, Some(&at_revision))
+                        .await
                         .map_err(|error| stop(applied, &next, error))?;
                     report.written.push(at.clone());
                 }
@@ -290,11 +615,13 @@ pub fn reconcile<D: Disk>(
                 path: target,
                 revision,
                 shows,
+                apart: false,
             },
         );
     }
     for (_, (path, revision)) in current {
         disk.delete(&path, &revision)
+            .await
             .map_err(|error| stop(applied, &next, error))?;
         report.written.push(path);
     }

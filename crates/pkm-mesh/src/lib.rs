@@ -34,11 +34,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+pub mod contacts;
 pub mod disk;
 pub mod handshake;
+pub mod invite;
 mod keep;
+pub mod map;
 pub mod membership;
 pub mod passphrase;
+pub mod relay;
 pub mod session;
 pub mod store;
 
@@ -71,6 +75,11 @@ impl Hash {
 
     pub fn hex(&self) -> String {
         self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// Reads what [`Hash::hex`] wrote.
+    pub fn from_hex(text: &str) -> Option<Self> {
+        MemberKey::from_hex(text).map(|key| Self(key.0))
     }
 }
 
@@ -2372,19 +2381,27 @@ impl Device {
         self.key.member_key()
     }
 
-    /// Hides what removed devices wrote after their removal.
+    /// Hides what removed devices wrote after their removal, and what a device
+    /// that never belonged wrote. A new device is not told that it was let in
+    /// before its first session; until then nobody else has what it wrote, so
+    /// it does not hide that from itself: its folder would be made to match,
+    /// and [`Self::compact`] would give up the only copy.
     pub fn refresh_cutoffs(&mut self) {
+        let me = self.member_key();
+        let unheard = !self.roster.named().contains_key(&me);
         let cutoffs = self
             .replica
             .authors()
             .filter_map(|author| {
                 let key = MemberKey::from_hex(&author.device)?;
+                if unheard && key == me {
+                    return None;
+                }
                 let limit = self.roster.accepts_until(&key, author.incarnation)?;
                 Some((author.clone(), limit))
             })
             .collect();
         self.replica.set_cutoffs(cutoffs);
-        let me = self.member_key();
         self.replica.set_peers(
             self.roster
                 .members()

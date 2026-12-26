@@ -1,4 +1,5 @@
-import { seenAgo, type DeviceMap } from "./devices.ts";
+import { meshSummary, seenAgo, type DeviceMap } from "./devices.ts";
+import { PUBLIC_RELAY, type RelayStanding } from "./pairing-copy.ts";
 import { t } from "./i18n.ts";
 
 // Settings → Sync at a glance: what the top card says for each sync state.
@@ -92,6 +93,38 @@ export function meshGlance(map: DeviceMap): SyncGlance {
     ? { tone: "ok", title: active.length === others.length ? t("sync.glance.synced", "Synced with your devices")
         : t("sync.glance.syncedSome", "Synced with {active} of {all} devices", { active: active.length, all: others.length }), lines }
     : { tone: "busy", title: t("sync.glance.waiting", "Waiting for your other devices"), lines: [...lines, t("sync.glance.waitingHint", "They sync when they are on and the app is open.")] };
+}
+
+/** The same for a browser, which has only the relay and only while its tab is open. */
+export function browserGlance(map: DeviceMap, relay: RelayStanding | null): SyncGlance {
+  const glance = meshGlance(map);
+  const others = map.devices.filter((device) => device.status === "member");
+  if (glance.tone === "trouble") return map.state === "error" && !map.this_removed && !map.removal_unsaved
+    ? { ...glance, title: t("sync.glance.browserProblem", "Sync could not read or write this browser's storage") } : glance;
+  if (map.state !== "starting" && !others.length) return { ...glance,
+    lines: [t("sync.glance.browserAlone", "Your other devices were removed from the group.")] };
+  const open = t("sync.glance.browserOpen", "Changes travel only while this tab and another device with the app open are online at the same time. Until then they wait here.");
+  if (relay?.state === "unreachable") return { tone: "trouble",
+    title: t("sync.glance.browserNoRelay", "The relay cannot be reached"), lines: [open] };
+  if (relay?.state === "refused") return { tone: "trouble",
+    title: t("sync.glance.browserRefused", "The relay does not let this browser in"),
+    lines: [relay.host === PUBLIC_RELAY ? t("sync.glance.browserRefusedPublic", "The Frostflake relay may be full right now. This browser keeps trying.")
+      : t("sync.glance.browserRefusedOwn", "It answers, but does not accept the saved link. Print a new one on the server and paste it below."), open] };
+  // A browser has no other way to the devices.
+  if (!relay && map.state !== "starting") return { tone: "trouble",
+    title: t("sync.glance.browserWithoutRelay", "No relay is set in this browser"),
+    lines: [t("sync.glance.browserWithoutRelayHint", "A browser reaches your other devices only through a relay. Choose one below; until then nothing syncs here.")] };
+  const met = Math.max(...others.map((device) => device.last_session_at ?? -1));
+  return { ...glance, lines: [...(met < 0 ? [] : [lastSynced(Math.max(0, map.as_of - met))]), open] };
+}
+
+/** The same in the corner: never "Synced" while nothing can sync. */
+export function browserSummary(map: DeviceMap, relay: RelayStanding | null): ReturnType<typeof meshSummary> {
+  const summary = meshSummary(map);
+  if (summary.tone === "trouble" || map.state === "starting") return summary;
+  if (!relay) return { tone: "trouble", label: t("sync.pill.withoutRelay", "No relay") };
+  if (relay.state === "refused") return { tone: "trouble", label: t("sync.pill.refused", "Relay refused") };
+  return relay.state === "unreachable" ? { tone: "trouble", label: t("sync.pill.noRelay", "Relay not reached") } : summary;
 }
 
 /** The host name of a server address, or null when it is not an address. */

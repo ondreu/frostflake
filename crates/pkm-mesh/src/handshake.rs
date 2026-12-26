@@ -25,7 +25,9 @@
 use std::time::Duration;
 
 pub use pkm_pairing::MAX_NAME;
-use pkm_pairing::{Code, Pake, PakeError, PakeHost, PakeJoiner, acceptable};
+use pkm_pairing::{
+    AsyncConn, Blocking, Code, Pake, PakeError, PakeHost, PakeJoiner, acceptable, at_once,
+};
 
 use crate::{
     Device,
@@ -297,22 +299,39 @@ impl Joiner {
         name: &str,
         may_prove: &mut dyn FnMut() -> bool,
     ) -> Result<Self, GreetError> {
+        at_once(Self::greet_async(
+            &mut Blocking(conn),
+            code,
+            key,
+            name,
+            &mut async || may_prove(),
+        ))
+    }
+
+    /// [`Self::greet`] for a connection that cannot block.
+    pub async fn greet_async(
+        conn: &mut impl AsyncConn,
+        code: &Code,
+        key: &DeviceKey,
+        name: &str,
+        may_prove: &mut impl AsyncFnMut() -> bool,
+    ) -> Result<Self, GreetError> {
         let nobody = |_: std::io::Error| GreetError::Nobody;
         conn.patience(PATIENCE);
         let (machine, message) = PakeJoiner::start(&code.text(), conn.binding());
-        conn.send(&message).map_err(nobody)?;
-        let theirs = conn.recv().map_err(nobody)?;
+        conn.send(&message).await.map_err(nobody)?;
+        let theirs = conn.recv().await.map_err(nobody)?;
         if let Some(notice) = Notice::read(&theirs) {
             return Err(GreetError::Refused(notice));
         }
         let pake = machine.step(&theirs).map_err(|_| GreetError::Nobody)?;
-        if !may_prove() {
+        if !may_prove().await {
             return Err(GreetError::Nobody);
         }
         let mut body = key.member_key().0.to_vec();
         put_bytes(&mut body, name.as_bytes());
-        conn.send(&pake.seal(JOINER, &body)).map_err(nobody)?;
-        let answer = conn.recv().map_err(nobody)?;
+        conn.send(&pake.seal(JOINER, &body)).await.map_err(nobody)?;
+        let answer = conn.recv().await.map_err(nobody)?;
         if let Some(notice) = Notice::read(&answer) {
             return Err(GreetError::Refused(notice));
         }
@@ -342,14 +361,24 @@ impl Joiner {
         key: DeviceKey,
         mine: &mut dyn FnMut(Say) -> Say,
     ) -> Result<(Device, Gift), PairError> {
+        at_once(self.confirm_async(&mut Blocking(conn), key, mine))
+    }
+
+    /// [`Self::confirm`] for a connection that cannot block.
+    pub async fn confirm_async(
+        &self,
+        conn: &mut impl AsyncConn,
+        key: DeviceKey,
+        mine: &mut dyn FnMut(Say) -> Say,
+    ) -> Result<(Device, Gift), PairError> {
         let mut theirs = Say::Undecided;
         loop {
             let say = mine(theirs);
-            conn.send(&self.pake.seal(JOINER, &[say.byte()]))?;
+            conn.send(&self.pake.seal(JOINER, &[say.byte()])).await?;
             if say == Say::No {
                 return Err(PairError::Declined);
             }
-            let message = conn.recv()?;
+            let message = conn.recv().await?;
             let mut reader = Reader(self.pake.open(MEMBER, &message)?);
             match reader.u8() {
                 Some(ADMITTED) if say == Say::Yes => {
@@ -363,7 +392,7 @@ impl Joiner {
             if theirs == Say::No {
                 return Err(PairError::Declined);
             }
-            std::thread::sleep(BEAT);
+            conn.pause(BEAT).await;
         }
     }
 }

@@ -7,6 +7,15 @@
 	# Clients connecting to an IP address send no server name (SNI); use
 	# this site's certificate for them.
 	default_sni {$SYNC_HOST}
+	# A browser sends the relay's token (deploy/relay) in this header: keep it out of the log.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>headers>Sec-Websocket-Protocol delete
+			}
+		}
+	}
 }
 
 {$SYNC_HOST} {

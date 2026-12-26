@@ -4,7 +4,8 @@
 // pull, push, merge, and keep as conflict copies, as on native devices.
 
 import init, { RotationPolicy, rotateKeys, syncOnce, waitForChanges, listPending, resolvePending, listNoteVersions, readNoteVersion, confirmRestoreOnce, type SyncHost } from "./generated/pkm_sync_web.js";
-import { IndexedDbStore, type NoteStore, sha256 } from "./storage.ts";
+import { IndexedDbStore, type NoteStore } from "./storage.ts";
+import { revisions } from "./vault-revisions.ts";
 import { sealSecret, useSecret } from "./server-keys.ts";
 import { nextBackoffMs, parseRetryAfter, planRotation, retryDelayMs } from "./rotation-plan.ts";
 
@@ -89,7 +90,7 @@ type Round = {
 export type RestoreNotice = { code: string; old_sequence: number; new_sequence: number };
 type Outcome = { ok: Round } | { error: { kind: string; message: string; notice?: RestoreNotice } };
 
-export const DEFAULT_MAX_FILE_BYTES = 100 * 1024 * 1024;
+export { DEFAULT_MAX_FILE_BYTES } from "./vault-revisions.ts";
 /** The spacing between fresh rotations and their daily cap, shared with native devices. */
 export const ROTATION_SPACING_MS = 5 * 60_000;
 export const ROTATION_PER_DAY = 5;
@@ -119,53 +120,13 @@ function checkShard(name: string) {
 export function syncHost(
   vault: NoteStore, state: SyncState, maxFileBytes: number | null, secrets: string | null = null,
 ): SyncHost & { takeReads(): number } {
-  let reads = 0;
-  let oversized: string[] = [];
-  // Revisions by path, reused while a file's size and modification time
-  // stay the same, so a round reads only files that changed. Every write
-  // replaces the file, which updates its modification time (milliseconds);
-  // a file modified in the last few milliseconds before the listing is not
-  // cached, since a second write in the same millisecond could keep both.
-  const known = new Map<string, { size: number; modified: number; revision: string }>();
+  const files = revisions(vault, maxFileBytes);
   const text = new TextDecoder();
   return {
-    async list() {
-      const listed = Date.now();
-      const files = await vault.files();
-      const allowed = files.filter((file) => maxFileBytes === null || file.size <= maxFileBytes);
-      oversized = files.filter((file) => !allowed.includes(file)).map((file) => file.path);
-      const pairs: [string, string][] = [];
-      const seen = new Set<string>();
-      for (const file of allowed) {
-        seen.add(file.path);
-        const cached = known.get(file.path);
-        if (file.modified !== null && cached && cached.size === file.size && cached.modified === file.modified) {
-          pairs.push([file.path, cached.revision]);
-          continue;
-        }
-        const bytes = await vault.readBytes(file.path);
-        reads += 1;
-        // Deleted between the listing and the read: the next round sees it.
-        if (bytes === null) continue;
-        const revision = await sha256(bytes);
-        // Cache only bytes that match the listing, not a write in between.
-        if (bytes.length === file.size && file.modified !== null && file.modified < listed - 5) {
-          known.set(file.path, { size: file.size, modified: file.modified, revision });
-        }
-        pairs.push([file.path, revision]);
-      }
-      for (const path of known.keys()) if (!seen.has(path)) known.delete(path);
-      return pairs;
-    },
-    async oversized() {
-      return oversized;
-    },
+    list: () => files.list(),
+    oversized: async () => files.oversized(),
     /** Files read for their revision since the last call. */
-    takeReads() {
-      const count = reads;
-      reads = 0;
-      return count;
-    },
+    takeReads: () => files.takeReads(),
     async read(path) {
       const bytes = await vault.readBytes(path);
       if (bytes === null) throw new Error("The note was not found in this vault.");

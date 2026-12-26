@@ -3020,6 +3020,61 @@ that failed before: cards read only the newest 100 daily notes, so This week
 marked no older days and Look back never offered a year ago to somebody who
 writes daily.
 
+## Sync between devices in the browser (December 26, 2026)
+
+Branch `claude/eloquent-ramanujan-4iur1y`, in a session container without
+`scripts/run_heavy.sh`'s lock folder; the commands ran directly.
+
+- First a proof: iroh 1.7 in Chromium connects through `pkm-relay` to a native
+  endpoint and to another browser, 667,870 Brotli bytes alone.
+- The module: 4,398,590 raw / 1,205,026 Brotli bytes, cap 1,262,000. It is not
+  part of the offline shell; whoever joins a group fetches and then keeps it.
+- `web_mesh.mjs`, five parts side by side in about two minutes. The browser
+  reaches the relay through a wire of its own that the test cuts. A container's
+  proxy took the name of the project's relay to the real one in the first runs
+  (made-up keys, no notes); the test now rewrites that name itself.
+- Data loss found and fixed, in the core all devices share:
+  1. A folder newly excluded in `.frostflake/sync.json` counted as deleted, and
+     the other devices deleted it (`files_that_stop_syncing_are_not_deleted_anywhere`).
+  2. A device that heard of its removal wrote the group's view over its folder:
+     notes written since the removal were deleted and edits undone, also those
+     made offline before it heard (`a_removed_device_keeps_its_folder_as_it_is`).
+  3. New with the browser, found by the review (7 of 12 notes emptied on the
+     other device in its run with a small quota): a new note that did not fit
+     left an empty file, which passed for an edit
+     (`a_file_that_did_not_fit_never_empties_the_note_elsewhere`, and the part
+     `full` of `web_mesh.mjs`).
+  4. A file deleted on a device that keeps its folder out of sync was deleted
+     everywhere once the folder synced again
+     (`a_file_deleted_while_it_did_not_sync_comes_back_and_stays_elsewhere`).
+  5. A folder with notes that joins a group, cut off before its first session:
+     the device did not know yet that it was let in, its view hid its own notes,
+     and they were deleted from the folder until it met the group again. With
+     more than 32 MB, shortening the log gave up their bytes for good
+     (`a_device_cut_off_before_its_approval_keeps_its_files`, and the part `cut`
+     of `web_mesh.mjs`). Found by the review.
+- Known: one file that cannot be written, for lack of space say, holds up all
+  sync of that browser until there is space; Settings shows the error.
+- Also fixed on the way: a notebook that joined while open kept saying "No notes
+  yet"; the corner said "Synced" while the relay was away.
+- Known: after a cut in the middle of a session the next one can take 30 s
+  (5 of 113 conflicts answered between two browsers whose connection was cut).
+- A second review, each fixed with a test that failed before:
+  1. After `not_owner` a tab took the device back while the other one ran it,
+     and so on in turns (`mesh-tabs.test.ts`, the part `common`).
+  2. After a power cut, a file back at its text before the user's own edit
+     undid that edit on every device (`a_power_cut_that_undoes_writes_is_no_edit`).
+  3. A vault whose last note was deleted counted as lost storage, and the note
+     came back (the new part `emptied`; `opfs-sync-state.test.ts` for storage
+     that is really gone).
+  4. Found on the way: a file over 100 MB that was still being written when it
+     was listed passed the limit and held up sync (`vault-revisions.test.ts`).
+- Caddy writes the headers of a failed request to its log, and with them the
+  relay's token a browser sends. Seen with Caddy and the old configuration, gone
+  with the new ones; `docker_relay.py` checks it.
+- The open relay can turn away web pages from other addresses
+  (`serve-open HOST LISTEN ORIGIN…`); the project's relay does not do so yet.
+
 ## AI and its settings (December 26, 2026, `claude/hopeful-volta-eywgon`)
 
 - **Selection.** `ai-selection.test.ts`: without the bound a skill on selected
