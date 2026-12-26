@@ -4,9 +4,10 @@ import { chatsNotKept, currentConversation, deleteChat, olderChats, selectChat, 
 import { splitEventPath, CHATS_FOLDER } from "./ai-files";
 import { Composer } from "./ai-composer";
 import { onOpenAi, takeAiTarget, type AiPage } from "./ai-open";
-import { destinationOf } from "./ai-config";
+import { ConnectionAsk } from "./ai-connection-card";
+import { destinationOf, readAgentLink } from "./ai-config";
 import { AgentThread, Thread } from "./ai-thread";
-import { assistantOf, chosenAgent, setWho, startChat, useAiVisible, useAssistant, useAssistants, useAttention, useChat, useWho } from "./ai-view";
+import { assistantOf, chosenAgent, setWho, startChat, useAiVisible, useAssistant, useAssistants, useAttention, useChat, useProposal, useWho } from "./ai-view";
 import { FROSTY } from "./ai-assistants";
 import { STATE_TEXT } from "./agent-states";
 import { useAgents } from "./agent-lines";
@@ -107,6 +108,16 @@ function WhoPicker({ host, canWrite, onAddAgent, onNewAgent, onSetup }: { host: 
       <button key={item.id} type="button" role="menuitemradio" aria-checked={item.checked} disabled={chat.running && list.some((own) => own.id === item.id) && item.id !== assistant.id} onClick={item.onSelect}><Icon name={item.checked ? "check" : item.icon} /><span>{item.label}</span>{item.hint && <small>{item.hint}</small>}</button>)}</div>}
     {open && phone && <SheetMenu title={t("connections.who", "Who answers")} items={items.map((item) => ({ ...item, disabled: chat.running && list.some((own) => own.id === item.id) && item.id !== assistant.id }))} onClose={() => setOpen(false)} />}
   </div>;
+}
+
+/** The question about an address from another device, for whoever answers this chat. */
+function useAsk(host: NoteHost) {
+  const { assistant } = useAssistant(host);
+  const who = useWho();
+  const own = useProposal(assistant.id), main = useProposal(null);
+  if (who.agent) return null;
+  if (own) return <ConnectionAsk agent={assistant.id} name={assistant.name} />;
+  return main && !readAgentLink(assistant.id).own ? <ConnectionAsk agent={null} /> : null;
 }
 
 /** The shown conversation, with the model or with an agent. */
@@ -269,6 +280,7 @@ export function AgentWorkspace({ phone = false, ...props }: AgentProps & { phone
   const go = (next: AiPage) => { setPage(next); if (phone) setHistory(false); };
   function fresh() { if (who.agent) setWho({ agent: who.agent, chat: null }); else startChat(conversation?.agent ?? chosenAgent()); go("chat"); }
   const canChat = ready || !!who.agent;
+  const ask = useAsk(host);
   const pages: { page: AiPage; icon: "spark" | "link" | "chat"; label: string }[] = [
     ...(host.aiFiles ? [{ page: "agents" as const, icon: "chat" as const, label: t("assistants.title", "Agents") }] : []),
     ...(host.aiFiles ? [{ page: "skills" as const, icon: "spark" as const, label: t("ai.skills", "Skills") }] : []),
@@ -314,11 +326,13 @@ export function AgentWorkspace({ phone = false, ...props }: AgentProps & { phone
                   : assistant.id !== FROSTY ? t("assistants.greeting", "What can {name} do for you?", { name: assistant.name }) : t("ai.greeting", "What are we thinking about?")}</h2>
                 <p>{who.agent ? t("agents.greetingText", "Your message is kept in this vault and reaches it by sync. The answer comes back the same way, even when you close the app.")
                   : ready ? t("ai.greetingReady2", "Ask about your notes, draft something new, or ask for changes. It searches and reads your vault.")
+                  : ask ? t("ai.greetingAsk", "One question first.")
                   : t("ai.greetingSetup", "Connect a model to chat with your notes: a local server such as Ollama, or a provider with your key.")}</p>
-                {!canChat && <div className="ai-page-actions"><button type="button" className="primary" onClick={onSetup}>{t("ai.setup", "Set up AI")}</button>
+                {!canChat && !ask && <div className="ai-page-actions"><button type="button" className="primary" onClick={onSetup}>{t("ai.setup", "Set up AI")}</button>
                   {host.aiFiles && canWrite && <button type="button" className="link" onClick={() => setAdding(true)}>{t("agents.addInstead", "Connect an outside agent instead")}</button>}</div>}
                 {ready && !who.agent && <Starters {...props} />}
               </div>}
+            {ask}
             {canChat && <Composer host={host} notePath={notePath} onChanged={onChanged} ready={ready} />}
           </>}
       </div>
@@ -332,11 +346,13 @@ export function AgentSheetBody(props: AgentProps) {
   const { agentChat, conversation, who } = useShown(props.host);
   const { ready } = useAssistant(props.host);
   const [listing, setListing] = useState(false);
+  const ask = useAsk(props.host);
   return <div className="agent-sheet">
     <div className="agent-small-tools"><b>{listing ? t("ai.conversations", "Conversations") : agentChat?.title ?? conversation?.title ?? t("ai.newChat", "New chat")}</b>
       <SmallTools host={props.host} ready={ready} listing={listing} onList={setListing} /></div>
     {listing ? <div className="ai-small-list"><ChatList host={props.host} canWrite={props.canWrite ?? true} here={who.agent ? who.chat : conversation?.id} onPicked={() => setListing(false)} /></div>
       : agentChat || conversation?.entries.length ? <Shown {...props} compact /> : ready && !who.agent ? <Starters {...props} onlyNote /> : <div />}
+    {ask}
     <Composer host={props.host} notePath={props.notePath} onChanged={props.onChanged} ready={ready} compact />
   </div>;
 }
@@ -350,6 +366,7 @@ export function AgentDock({ open, onToggle, onExpand, ...props }: AgentProps & {
   const { agentChat, conversation, name, who } = useShown(props.host);
   const [listing, setListing] = useState(false);
   const expand = t("ai.openWorkspace", "Open AI workspace");
+  const ask = useAsk(props.host);
   return (
     <section className="agent-dock panel" aria-label={aiLabel}>
       <div className="agent-header">
@@ -363,6 +380,7 @@ export function AgentDock({ open, onToggle, onExpand, ...props }: AgentProps & {
         {listing ? <div className="ai-small-list"><ChatList host={props.host} canWrite={props.canWrite ?? true} here={who.agent ? who.chat : conversation?.id} onPicked={() => setListing(false)} /></div>
           : agentChat || conversation?.entries.length ? <Shown {...props} compact />
           : <div className="ai-empty"><Icon name="chat" /><span>{t("ai.dockHint", "Ask anything about your notes.")}</span></div>}
+        {ask}
         <Composer host={props.host} notePath={props.notePath} onChanged={props.onChanged} ready={ready} compact />
       </>}
     </section>

@@ -1,25 +1,32 @@
-// The agents of the app's own chat: a list, a form for one, and what it remembers.
+// Every agent in one list. The app's own have a form and a memory; the ones
+// outside it (Claude Code, Codex, Hermes, ...) keep their own settings.
 import { useEffect, useState } from "react";
 import {
   FROSTY, FROSTY_PROMPT, freshId, memoryHint, memoryLines, MEMORY_LIMIT, readMemory, saveAssistant, saveMemory, trashAssistant, trashUnreadableMemory, UnreadableMemory,
   type Assistant, type Memory,
 } from "./ai-assistants";
 import {
-  addressOf, agentConfig, agentKey, destinationOf, forgetAgentLink, hasAiKey, loadAiKey, PROVIDER_URLS, readAgentLink, readAiConfig, readAiKey,
+  addressOf, agentConfig, agentKey, destinationOf, forgetAgentLink, hasAiKey, keyPlace, keyStuck, loadAiKey, PROVIDER_URLS, readAgentLink, readAiConfig, readAiKey,
   shareModeNow, writeAgentLink, writeAiKey, type AgentLink,
 } from "./ai-config";
+import { agentTitle, seenText, type AgentChat } from "./ai-agents";
+import type { AgentCard } from "./ai-files";
+import { useAgents } from "./agent-lines";
+import { publishConnection, trashConnection } from "./ai-connection";
+import { ConnectionAsk } from "./ai-connection-card";
 import { DotsMenu } from "./ai-frame";
 import { openAi } from "./ai-open";
 import { listModels } from "./ai-providers";
 import { Segments, useAiSetup } from "./ai-settings";
-import { startChat, useAgentSetup, useAssistants, useChat } from "./ai-view";
+import { startChat, useAgentSetup, useAssistants, useChat, useProposal } from "./ai-view";
 import { problem as words } from "./ai-change";
-import type { PageProps } from "./ai-pages";
+import { State, type PageProps } from "./ai-pages";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 
-export function Agents({ host, canWrite, startNew, onStarted, onSetup }: PageProps) {
+export function Agents({ host, canWrite, startNew, onStarted, onSetup, onAddAgent }: PageProps) {
+  const { cards, chats } = useAgents(host);
   const list = useAssistants(host);
   const [editing, setEditing] = useState<string | "new" | null>(startNew ? "new" : null);
   const [problem, setProblem] = useState("");
@@ -30,7 +37,7 @@ export function Agents({ host, canWrite, startNew, onStarted, onSetup }: PagePro
     setProblem("");
     try {
       await trashAssistant(host, agent);
-      if (agent.id !== FROSTY) await forgetAgentLink(agent.id);
+      if (agent.id !== FROSTY) { await trashConnection(agent.id); await forgetAgentLink(agent.id); }
       setEditing(null);
     } catch (error) { setProblem(words(error)); }
   }
@@ -49,19 +56,24 @@ export function Agents({ host, canWrite, startNew, onStarted, onSetup }: PagePro
   return <div className="ai-page">
     <div className="ai-page-head"><h2>{t("assistants.title", "Agents")}</h2>
       {can && <button type="button" className="primary" onClick={() => setEditing("new")}><Icon name="plus" />{t("assistants.new", "New agent")}</button>}</div>
-    <p>{t("assistants.intro", "An agent answers in the chat with its own instructions, its own model and its own memory. Make one for each kind of work, such as writing or planning.")}</p>
+    <p>{t("assistants.intro", "An agent answers in the chat with its own instructions, model and memory. Outside agents, such as Claude Code, are programs with settings of their own.")}</p>
     {failed}
-    <div className="ai-card">{list.map((agent) => <AgentRow key={agent.id} agent={agent} can={can} onEdit={() => setEditing(agent.id)} onWrite={() => write(agent.id)} onRemove={() => void remove(agent)} />)}</div>
-    <p className="ai-quiet">{t("assistants.outro", "Programs outside the app, such as Claude Code, are under Connections.")}</p>
+    <div className="ai-card">{list.map((agent) => <AgentRow key={agent.id} agent={agent} can={can} onEdit={() => setEditing(agent.id)} onWrite={() => write(agent.id)} onRemove={() => void remove(agent)} />)}
+      {cards.map((card) => <OutsideRow key={`/${card.name}`} host={host} card={card} chats={chats} canWrite={can} />)}
+      {can && <div className="ai-row"><Icon name="plus" /><div><b>{t("agents.add", "Connect an outside agent")}</b><span>{host.localAgents
+        ? t("connections.addHint", "A program on this computer such as Claude Code, or an agent on another device.") : t("connections.addThere", "An agent on another device that reads this vault.")}</span></div>
+        <button type="button" className="secondary" onClick={onAddAgent}>{t("connections.addButton", "Add…")}</button></div>}
+    </div>
   </div>;
 }
 
 function AgentRow({ agent, can, onEdit, onWrite, onRemove }: { agent: Assistant; can: boolean; onEdit: () => void; onWrite: () => void; onRemove: () => void }) {
   const { config, ready } = useAgentSetup(agent.id);
   const { running } = useChat();
+  const asks = useProposal(agent.id);
   return <div className="ai-row skill">
     <Icon name="chat" />
-    <button type="button" className="ai-row-main" onClick={onEdit}><b>{agent.name}</b><span>{agent.unreadable ? t("assistants.brokenRow", "Its file cannot be read") : ready
+    <button type="button" className="ai-row-main" onClick={onEdit}><b>{agent.name}</b><span>{agent.unreadable ? t("assistants.brokenRow", "Its file cannot be read") : asks ? t("connection.waits", "Set up on another device. Open it to say whether to use its address here.") : ready
       ? t("assistants.answers", "{model} at {host}", { model: config.model, host: destinationOf(config.baseUrl) }) : t("assistants.notReady", "No model on this device yet")}</span></button>
     <button type="button" className="icobtn" disabled={running || agent.unreadable} aria-label={t("assistants.write", "New chat with {name}", { name: agent.name })} title={t("ai.newChat", "New chat")} onClick={onWrite}><Icon name="plus" /></button>
     <DotsMenu label={t("skills.more", "More for {name}", { name: agent.name })} title={agent.name} items={[
@@ -97,7 +109,7 @@ function AgentForm({ host, agent, canWrite, problem, onSetup, onWrite, onRemove,
   useEffect(() => { if (id) void loadAiKey(`agent:${id}`).then(() => setHasKey(hasAiKey(`agent:${id}`))); }, [id]);
   const change = (patch: Partial<AgentLink>) => { setLink({ ...link, ...patch }); setDone(""); setCheck(""); };
   // A key belongs to the address it was typed for.
-  const moved = saved.own && (addressOf(saved.baseUrl) !== addressOf(link.baseUrl) || saved.provider !== link.provider);
+  const moved = saved.own && keyPlace(saved) !== keyPlace(link);
   const keyKept = hasKey && !moved;
   const changed = name !== (agent?.name ?? "") || prompt !== (agent?.prompt ?? "") || !!key.trim()
     || (["own", "provider", "baseUrl", "model", "shareMode"] as const).some((field) => link[field] !== saved[field]);
@@ -109,15 +121,19 @@ function AgentForm({ host, agent, canWrite, problem, onSetup, onWrite, onRemove,
       if (!agent || name !== agent.name || prompt !== agent.prompt) await saveAssistant(host, { id: target, name, prompt }, agent);
       const address = addressOf(link.own ? link.baseUrl : readAiConfig().baseUrl);
       const agentLink = `agent:${target}` as const;
-      if (link.own && key.trim()) await writeAiKey(key.trim(), true, agentLink);
-      else if (!link.own || moved) await writeAiKey("", true, agentLink);
+      const typed = link.own ? key.trim() : "";
+      if ((typed || !link.own || moved) && !await writeAiKey(typed, true, agentLink)) throw new Error(keyStuck());
       // A new address starts again with asking.
       writeAgentLink(target, { ...link, baseUrl: address, model: link.model.trim(),
         shareMode: link.own ? link.shareMode : "each", shareAddress: link.own ? address : "" });
+      let said = t("assistants.saved", "Saved.");
+      try {
+        if (await publishConnection(target) === "secret") said = t("connection.secret", "This address holds a password or a key, so it stays on this device only.");
+      } catch (failure) { said = t("connection.notSynced", "Saved here. Your other devices were not told: {reason}", { reason: words(failure) }); }
       if (!id) { onClose(); return; }
       setSaved(linkNow(target)); setLink(linkNow(target));
       setKey(""); setHasKey(hasAiKey(agentLink));
-      setDone(t("assistants.saved", "Saved."));
+      setDone(said);
       setBusy(false);
     } catch (failure) { setError(words(failure)); setBusy(false); }
   }
@@ -136,6 +152,7 @@ function AgentForm({ host, agent, canWrite, problem, onSetup, onWrite, onRemove,
     <div className="ai-page-head"><button type="button" className="icobtn" aria-label={t("assistants.back", "Back to agents")} onClick={onClose}><Icon name="chevron" className="ai-back" /></button>
       <h2>{agent?.name ?? t("assistants.new", "New agent")}</h2>
       {agent && <button type="button" className="secondary" disabled={running} onClick={() => onWrite(agent.id)}>{t("ai.newChat", "New chat")}</button>}</div>
+    {agent && <ConnectionAsk agent={agent.id} name={agent.name} onAnswered={() => { setSaved(linkNow(id)); setLink(linkNow(id)); setKey(""); setHasKey(hasAiKey(`agent:${id}`)); }} />}
     <form className="ai-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <label className="ai-field"><span>{t("skills.name", "Name")}</span><input value={name} maxLength={60} autoFocus={!agent} readOnly={!canWrite}
         placeholder={t("assistants.nameExample", "Editor")} onChange={(event) => { setName(event.currentTarget.value); setDone(""); }} /></label>
@@ -148,7 +165,7 @@ function AgentForm({ host, agent, canWrite, problem, onSetup, onWrite, onRemove,
           ? { own: true, provider: saved.own ? saved.provider : "openai", baseUrl: saved.own ? saved.baseUrl : "", model: saved.own ? saved.model : "", shareMode: saved.own ? saved.shareMode : "each" }
           : { own: false, model: saved.own ? "" : saved.model })} options={[
           { value: "main", label: t("assistants.main", "Same as in Settings") }, { value: "own", label: t("assistants.own", "Its own") }]} />
-        <small>{t("assistants.device", "Chosen on each device separately and never synced. The key is kept on this device and is never shown again.")}</small></div>
+        <small>{t("assistants.device", "The address and model sync with this vault, and each of your devices asks before it uses them. The key stays on this device and is never shown again.")}</small></div>
       {link.own && <>
         <div className="ai-field"><span>{t("ai.provider", "Provider")}</span>
           <Segments label={t("ai.provider", "Provider")} value={link.provider} onChange={(provider) => change({ provider, model: "", shareMode: "each",
@@ -183,6 +200,35 @@ function AgentForm({ host, agent, canWrite, problem, onSetup, onWrite, onRemove,
     </form>
     {agent && host.aiFiles && <MemoryEditor host={host} agent={agent} canWrite={canWrite} />}
   </div>;
+}
+
+/** An agent outside the app: a program with its own settings, so there is nothing to set here but to write to it or remove it. */
+function OutsideRow({ host, card, chats, canWrite }: { host: NoteHost; card: AgentCard; chats: AgentChat[]; canWrite: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [mine, setMine] = useState<{ program: string; args: string[]; folder: string } | null>(null);
+  const [problem, setProblem] = useState("");
+  const seen = seenText(card);
+  const answered = chats.some((chat) => chat.agent === card.name && chat.events.some((event) => event.from === "agent"));
+  useEffect(() => { if (open) void host.localAgents?.read().then((settings) => setMine(settings.agents.find((agent) => agent.name === card.name) ?? null), () => {}); }, [open, host, card.name]);
+  async function remove() {
+    setProblem("");
+    try {
+      if (mine) await host.localAgents!.remove(card.name);
+      const path = `.frostflake/agents/${card.name}.json`;
+      const [file] = await host.aiFiles!.read([path]);
+      if (file) await host.aiFiles!.trash(path, file.revision);
+    } catch (error) { setProblem(words(error)); }
+  }
+  return <><div className="ai-row"><Icon name="server" /><div><b>{agentTitle(card, card.name)}</b><span>{t("agents.outside", "Outside agent /{name}. It reads your messages in this vault and writes back.", { name: card.name })}</span></div>
+    <State ok={seen.here && answered ? true : null}>{seen.text}</State>
+    <button type="button" className="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>{t("connections.manage", "Manage")}</button></div>
+    {open && <div className="ai-row-more">
+      {mine ? <p>{t("agents.runs", "This computer runs {command} in {folder}.", { command: [mine.program, ...mine.args].join(" "), folder: mine.folder })}</p>
+        : <p>{t("agents.elsewhere", "It runs on another device. Remove it there too if it starts by itself.")}</p>}
+      {problem && <p className="ai-error" role="alert">{problem}</p>}
+      <div className="ai-page-actions"><button type="button" className="secondary" onClick={() => openAi({ chat: `new:${card.name}` })}>{t("agents.write", "Write to it")}</button>
+        {canWrite && <button type="button" className="secondary" onClick={() => void remove()}>{t("agents.remove", "Remove agent")}</button>}</div>
+    </div>}</>;
 }
 
 const gone = () => t("assistants.memoryGone", "The memory is in the Trash. You can put it back from there.");

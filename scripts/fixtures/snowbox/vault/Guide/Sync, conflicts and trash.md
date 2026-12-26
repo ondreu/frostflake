@@ -7,7 +7,7 @@ Sync keeps one vault the same on your devices. Notes are encrypted before they l
 
 ## How to do it
 
-1. Open **Settings > Sync** and click **Set up sync on this device**. Choose **Between my devices** to sync without a server, or **Use my sync server** to sync with the web app too.
+1. Open **Settings > Sync**. Choose **Mesh sync** to sync without a server, or **Self-hosted** to sync with the web app too, and click **Set up sync on this device**.
 2. Save the 24-word recovery kit somewhere safe; it is shown once. Then **Add a device** shows a QR code and a short code, or a link for a server.
 3. On the other device choose **Join a synced notebook** on the start screen or in **Settings > Sync**, and scan or type the code. Confirm on both devices when they show the same number.
 4. If two devices change the same words, **Settings > Sync > Changes to review** shows both versions. Choose **Keep current version**, **Restore incoming version**, **Keep both in history** (for text) or **Keep both files** (for other files). New conflicts do not create conflict-copy files.

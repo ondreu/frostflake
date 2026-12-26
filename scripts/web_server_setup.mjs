@@ -198,6 +198,7 @@ try {
   }, { bom, attachment: Array.from(attachment) });
 
   await openSync(page);
+  await page.getByRole("button", { name: "Self-hosted", exact: true }).click();
   await page.getByRole("button", { name: "Set up sync on this device" }).click();
   const setupForm = page.locator("form[aria-label='Set up this server']");
   await setupForm.getByLabel("Server address").fill(serverUrl);
@@ -356,6 +357,7 @@ try {
     return bytes !== null && bytes.equals(await readFile(join(laptop, "From laptop.md")));
   }, 60_000);
   await openSync(page);
+  await page.getByRole("button", { name: "Self-hosted", exact: true }).click();
   await until("the saved server panel after reload", () => page.locator(".server-devices").count().then((count) => count > 0));
   const laptopRow = page.locator(".server-devices li").filter({ hasText: "Laptop" });
   await laptopRow.getByRole("button", { name: "Remove", exact: true }).click();
@@ -436,6 +438,7 @@ try {
     await restorePage.goto(`${server.origin}/?store=opfs-restore`);
     await until("the web app on the restore page", () => restorePage.evaluate(() => Boolean(window.pkmSpike)));
     await openSync(restorePage);
+    await restorePage.getByRole("button", { name: "Self-hosted", exact: true }).click();
     await restorePage.getByRole("button", { name: "Restore from recovery kit" }).click();
     const restoreForm = restorePage.locator("form[aria-label='Restore from recovery kit']");
     await restoreForm.getByLabel("Name this device").fill(name);

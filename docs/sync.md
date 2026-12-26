@@ -809,7 +809,9 @@ syncing: versions received while it was excluded are not replayed.
 
 ### Settings → Sync
 
-The Sync page shows three switches, "Sync Obsidian settings", "Sync Obsidian
+The Sync page starts with the status and three choices: Frostflake sync
+(planned), Mesh sync and Self-hosted; each opens its own page. Once sync is set
+up it also shows three switches, "Sync Obsidian settings", "Sync Obsidian
 plugins" and "Sync trash", all on by default, followed by two editable lists:
 extra exclude patterns and extra include patterns, one vault path or glob per
 line. The page reads the vault's `.frostflake/sync.json`; a missing file shows

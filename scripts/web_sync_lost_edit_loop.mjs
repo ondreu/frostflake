@@ -164,6 +164,7 @@ try {
   await until("the app", () => tab.evaluate(() => Boolean(window.pkmSpike)));
   await tab.getByRole("button", { name: "Settings", exact: true }).click();
   await tab.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
+  await tab.getByRole("button", { name: "Self-hosted", exact: true }).click();
   await tab.getByRole("button", { name: "Join a synced notebook" }).click();
   await tab.getByLabel("Join link or server address").fill(offer.join_url);
   await tab.getByLabel("Pairing code").fill(offer.code);

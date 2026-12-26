@@ -1,7 +1,7 @@
 // The agents of the app's own chat. There is always one, Frosty; the user can
 // add more. Each is a file in the vault with its name and instructions, and a
 // second one with what it remembers. Which model answers for it is kept on
-// the device (`ai-config.ts`), never in these files.
+// the device (`ai-config.ts`) and offered to the others (`ai-connection.ts`).
 import { ASSISTANTS_FOLDER, MEMORY_FOLDER, isAgentName } from "./ai-files.ts";
 import { bytes, changeId, needs, str, type ProposedChange } from "./ai-change.ts";
 import type { AiShareMode, AiWriteMode } from "./ai-config.ts";

@@ -1,15 +1,18 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  addressOf, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
+  addressOf, aiKeyMoved, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, holdAiKey, keyStuck, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
   aiShared, providerPatch, shareAi, shareModeNow, subscribeAiConfig, writeAiConfig, writeAiKey, type AiConfig, type AiKeyName, type AiPreset, type AiProviderKind, type AiSearcher,
 } from "./ai-config";
 import { chatVault } from "./ai-chat-store";
+import { publishConnection } from "./ai-connection";
+import { ConnectionAsk } from "./ai-connection-card";
 import { McpSetup } from "./ai-mcp";
-import { openAi } from "./ai-open";
+import { openAi, type AiTarget } from "./ai-open";
 import { SEARCHERS } from "./ai-research";
 import { listModels } from "./ai-providers";
 import { t } from "./i18n";
 import { SetCard, useSettings } from "./settings";
+import { inUse, planned, WayPage, Ways } from "./settings-parts";
 
 /** The saved AI setup and whether a chat can start; re-renders on any change. */
 export function useAiSetup(): { config: AiConfig; hasKey: boolean; ready: boolean } {
@@ -50,17 +53,23 @@ function Switch({ label, on, onChange }: { label: string; on: boolean; onChange:
 }
 
 /** Saves one key: typed once, then only removed. The value never comes back into the page. */
-function KeyField({ name, label, saved, onSaved }: { name: AiKeyName; label: string; saved: boolean; onSaved?: () => void }) {
+function KeyField({ name, label, saved, moved, onSaved }: { name: AiKeyName; label: string; saved: boolean; /** One for another address is still saved. */ moved?: boolean; onSaved?: () => void }) {
   const [key, setKey] = useState("");
   const [remember, setRemember] = useState(true);
+  const [error, setError] = useState("");
+  const write = (value: string) => { setError(""); void writeAiKey(value, canRemember && remember, name).then((done) => { if (!done) setError(keyStuck()); }); };
+  const problem = error && <small className="ai-error" role="alert">{error}</small>;
   const canRemember = useSyncExternalStore(subscribeAiConfig, () => aiKeyStorage(name) === "encrypted", () => false);
-  if (saved) return <button type="button" className="secondary" onClick={() => { void writeAiKey("", true, name); onSaved?.(); }}>{t("ai.key.remove", "Remove key")}</button>;
-  return <form className="ai-key-form" onSubmit={(event) => { event.preventDefault(); if (key.trim()) { void writeAiKey(key.trim(), canRemember && remember, name); setKey(""); } }}>
+  const remove = <button type="button" className="secondary" onClick={() => { write(""); onSaved?.(); }}>{saved ? t("ai.key.remove", "Remove key") : t("ai.key.removeOld", "Remove the old key")}</button>;
+  if (saved) return <>{remove}{problem}</>;
+  return <form className="ai-key-form" onSubmit={(event) => { event.preventDefault(); if (key.trim()) { write(key.trim()); setKey(""); } }}>
     <input type="password" autoComplete="off" spellCheck={false} aria-label={label} value={key}
       onChange={(event) => setKey(event.currentTarget.value)} />
     {canRemember && <label className="ai-key-remember"><input type="checkbox" checked={remember}
       onChange={(event) => setRemember(event.currentTarget.checked)} />{t("ai.key.remember", "Remember on this device (encrypted)")}</label>}
     <button type="submit" className="secondary" disabled={!key.trim()}>{t("ai.key.save", "Save key")}</button>
+    {moved && remove}
+    {problem}
   </form>;
 }
 
@@ -71,14 +80,27 @@ const SEARCHER_LABELS: { value: AiSearcher; label: string }[] = [
   { value: "anthropic", label: t("ai.searcher.anthropic", "Anthropic (with the same key)") },
 ];
 
-/** How much the AI asks, step by step or all at once. */
-function WhenItAsks({ config, host }: { config: AiConfig; host: string }) {
+/** Settings → Workspace: where the agents, skills and connections are, and how much the AI asks. */
+export function AiWorkspaceSettings() {
+  const { config } = useAiSetup();
+  const { close } = useSettings();
+  const host = destinationOf(config.baseUrl);
   const preset = presetOf(config);
   const share = shareModeNow(config);
   const hasSearchKey = useSyncExternalStore(subscribeAiConfig, () => hasAiKey("search"), () => false);
   useEffect(() => { void loadAiKey("search"); }, []);
   const needsKey = config.searcher === "tavily" || config.searcher === "exa";
-  return <SetCard title={t("ai.card.asks", "When it asks")}>
+  const door = (title: string, hint: string, target: AiTarget) => <SetRow title={title} hint={hint}>
+    <button type="button" className="secondary" aria-label={t("settings.openNamed", "Open {name}", { name: title })} onClick={() => { close(); openAi(target); }}>{t("common.open", "Open")}</button>
+  </SetRow>;
+  return <>
+  <SetCard title={t("ai.card.workspace", "AI in this vault")}>
+    {door(t("assistants.title", "Agents"), t("ai.doors.agents", "Who answers in the chat: instructions, memory and model, and agents outside the app."), { page: "agents" })}
+    {door(t("ai.skills", "Skills"), t("ai.doors.skills", "Instructions you keep and run on a note or on selected text."), { page: "skills" })}
+    {door(t("ai.connections", "Connections"), t("ai.doors.connections", "What the chat can reach, and whether it works."), { page: "connections" })}
+    {door(t("agents.add", "Connect an outside agent"), t("ai.doors.outside", "Claude Code, Codex, Hermes or another program."), { page: "agents", addAgent: true })}
+  </SetCard>
+  <SetCard title={t("ai.card.asks", "When it asks")}>
     <SetRow title={t("ai.preset", "How much it asks")} hint={PRESETS.find((item) => item.value === preset)?.hint ?? t("ai.preset.own", "Your own choice below.")}>
       <Segments label={t("ai.preset", "How much it asks")} value={preset ?? "" as AiPreset} options={PRESETS} onChange={(value) => writeAiConfig(presetPatch(value, config))} />
     </SetRow>
@@ -95,7 +117,7 @@ function WhenItAsks({ config, host }: { config: AiConfig; host: string }) {
         { value: "off", label: t("common.off", "Off") }, { value: "ask", label: t("ai.mode.confirm", "Ask first") }, { value: "never", label: t("ai.never", "Never ask") }]} />
     </SetRow>
     {config.searchMode !== "off" && <SetRow title={t("ai.searcher", "Search service")} hint={config.searcher === "anthropic"
-      ? config.provider === "anthropic" ? t("ai.searcher.anthropicHint", "Anthropic bills searches separately.") : t("ai.searcher.anthropicNo", "Works only when the provider above is Anthropic.")
+      ? config.provider === "anthropic" ? t("ai.searcher.anthropicHint", "Anthropic bills searches separately.") : t("ai.searcher.anthropicNo", "Works only when the provider in Settings → AI is Anthropic.")
       : needsKey ? hasSearchKey ? t("ai.searcher.saved", "The key is saved. It is never shown again.") : t("ai.searcher.keyHint", "Needs your key from {name}.", { name: SEARCHERS[config.searcher].name })
       : config.searcher === "searxng" ? t("ai.searcher.searxngHint", "Its address. It must allow JSON answers.") : t("ai.searcher.basicHint", "Good for short facts. For real research choose a service with a key.")}>
       <div className="ai-searcher"><select aria-label={t("ai.searcher", "Search service")} value={config.searcher} onChange={(event) => writeAiConfig({ searcher: event.currentTarget.value as AiSearcher })}>
@@ -104,26 +126,73 @@ function WhenItAsks({ config, host }: { config: AiConfig; host: string }) {
           placeholder="https://search.example.org" onChange={(event) => writeAiConfig({ searchUrl: event.currentTarget.value })} />}
         {needsKey && <KeyField name="search" label={t("ai.searcher.key", "Search service key")} saved={hasSearchKey} />}</div>
     </SetRow>}
+    <SetRow title={t("ai.attach", "Send the open note")} hint={t("ai.attach.hint", "Attach the note you are reading to each message. You can remove it per message.")}>
+      <Switch label={t("ai.attach", "Send the open note")} on={config.attachOpenNote} onChange={(attachOpenNote) => writeAiConfig({ attachOpenNote })} />
+    </SetRow>
     <SetRow title={t("ai.typing", "Show it writing in the note")} hint={t("ai.typing.hint", "A cursor marked AI moves and types. Off shows the finished text at once.")}>
       <Switch label={t("ai.typing", "Show it writing in the note")} on={config.showTyping} onChange={(showTyping) => writeAiConfig({ showTyping })} />
     </SetRow>
-  </SetCard>;
+  </SetCard>
+  </>;
 }
 
-/** Settings → AI: which model this device talks to, and what it may change. */
+/** Settings → AI: who answers, as three choices. Each opens only its own settings. */
 export function AiSettings() {
+  const { config, ready } = useAiSetup();
+  const [way, setWay] = useState<"key" | "mcp" | null>(null);
+  const own = config.provider === "mcp";
+  const title = t("ai.way.key", "Your own key"), mcp = t("ai.way.mcp", "MCP");
+  const back = t("ai.way.back", "Back to AI");
+  if (way === "key") return <div className="ai-settings"><WayPage title={title} back={back} parts="key" onBack={() => setWay(null)}><KeySettings /></WayPage></div>;
+  if (way === "mcp") return <div className="ai-settings"><WayPage title={mcp} back={back} parts="mcp" onBack={() => setWay(null)}>
+    <SetCard>
+      <SetRow title={t("ai.mcpOnly", "Use only my own AI app")} hint={t("ai.mcpOnlyHint", "The chat in Frostflake stays off. Its address and key are kept.")}>
+        <Switch label={t("ai.mcpOnly", "Use only my own AI app")} on={own} onChange={(on) => writeAiConfig(providerPatch(on ? "mcp" : config.lastProvider, config))} />
+      </SetRow>
+      <McpSetup />
+    </SetCard>
+  </WayPage></div>;
+  return (
+    <div className="ai-settings">
+      <ConnectionAsk agent={null} />
+      <Ways label={t("ai.ways", "Who answers")} onChoose={(id) => setWay(id as "key" | "mcp")} ways={[
+        { id: "frostflake", icon: "spark", title: t("ai.way.frostflake", "Frostflake AI"), hint: t("ai.way.frostflakeHint", "No key and nothing to set up."), disabled: true, tag: planned },
+        { id: "key", icon: "key", title, parts: "key", on: ready, tag: ready ? inUse : undefined,
+          hint: ready ? t("ai.way.keyNow", "{model} at {host}", { model: config.model, host: destinationOf(config.baseUrl) }) : t("ai.way.keyHint", "Chat here with a provider you pay, or with a server of your own such as Ollama.") },
+        { id: "mcp", icon: "link", title: mcp, parts: "mcp", on: own, tag: own ? inUse : undefined, hint: t("ai.way.mcpHint", "Claude Code, Codex or another AI app works with this vault from its own window.") },
+      ]} />
+      <p className="ai-settings-note">{t("ai.settings.privacy2",
+        "Before notes go to a provider, the chat shows which ones. How much it asks is in Settings → Workspace.")}</p>
+    </div>
+  );
+}
+
+/** The provider, address, key and model the chat uses on this device. */
+function KeySettings() {
   const { config, hasKey, ready } = useAiSetup();
-  const { close } = useSettings();
   const remembered = useSyncExternalStore(subscribeAiConfig, () => aiKeyRemembered(), () => false);
   const canRemember = useSyncExternalStore(subscribeAiConfig, () => aiKeyStorage() === "encrypted", () => false);
   const shared = useSyncExternalStore(subscribeAiConfig, aiShared, () => true);
+  const moved = useSyncExternalStore(subscribeAiConfig, aiKeyMoved, () => false);
   const own = config.provider === "mcp";
   const [models, setModels] = useState<string[] | null>(null);
   const [check, setCheck] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [kept, setKept] = useState("");
+  /** What was there when the user started to type: only a change is written for the other devices. */
+  const before = useRef("");
+  const written = () => { const { provider, baseUrl, model } = readAiConfig(); return JSON.stringify([provider, baseUrl, model]); };
+  async function tell(onlyNew = false) {
+    try {
+      const said = await publishConnection(null, onlyNew);
+      setKept(said === "secret" ? t("connection.secret", "This address holds a password or a key, so it stays on this device only.") : "");
+    } catch (error) { setKept(t("connection.notSynced", "Saved here. Your other devices were not told: {reason}", { reason: (error as Error)?.message ?? String((error as { kind?: string })?.kind ?? error) })); }
+  }
+  const field = { onFocus: () => { holdAiKey(); before.current = written(); }, onBlur: () => { if (before.current !== written()) void tell(); } };
 
   function setProvider(provider: AiProviderKind) {
-    writeAiConfig(providerPatch(provider, config));
+    holdAiKey();
+    writeAiConfig(providerPatch(provider, readAiConfig()));
     setModels(null); setCheck(null);
   }
 
@@ -135,6 +204,7 @@ export function AiSettings() {
       setCheck({ ok: true, text: found.length
         ? t("ai.check.models", "Connected. {count} models available.", { count: String(found.length) })
         : t("ai.check.ok", "Connected.") });
+      void tell(true);
     } catch (error) {
       setCheck({ ok: false, text: (error as Error)?.message ?? String(error) });
     } finally {
@@ -142,42 +212,34 @@ export function AiSettings() {
     }
   }
 
-  return (
-    <div className="ai-settings">
-      <p className="ai-settings-note">{t("ai.settings.privacy",
-        "The AI runs on the provider you choose. Before notes go to it, the chat lists which ones and how much, unless you choose below that it need not ask. Everything on this page is kept on this device only and is never synced.")}</p>
-      <SetCard title={t("ai.card.connection", "Connection")}>
-      {chatVault() && <SetRow title={t("ai.shared", "Same provider and key in all vaults")} hint={shared
-        ? t("ai.shared.onHint", "Every vault on this device uses this setup. Chats are always kept apart for each vault.")
-        : t("ai.shared.offHint", "This vault has its own setup. Turning this on forgets its address and key and uses the shared one.")}>
-        <Switch label={t("ai.shared", "Same provider and key in all vaults")} on={shared} onChange={(on) => { setModels(null); setCheck(null); void shareAi(on); }} />
-      </SetRow>}
-      <SetRow title={t("ai.provider", "Provider")} hint={own ? t("ai.provider.mcpHint", "Your own AI app, such as Claude Code, works with this vault through MCP.") : config.provider === "anthropic"
+  return <>
+      <SetCard>
+      <SetRow title={t("ai.provider", "Provider")} hint={own ? t("ai.provider.off", "The chat is off, because you use only your own AI app. Choose a provider to turn it on.") : config.provider === "anthropic"
         ? t("ai.provider.anthropicHint", "The Anthropic API with your key.")
         : t("ai.provider.openaiHint", "Any OpenAI-compatible server: Ollama, LM Studio, llama.cpp, vLLM, OpenRouter, or one on your NAS.")}>
         <Segments label={t("ai.provider", "Provider")} value={config.provider} onChange={setProvider} options={[
           { value: "openai", label: t("ai.provider.openai", "OpenAI-compatible") },
           { value: "anthropic", label: t("ai.provider.anthropic", "Anthropic") },
-          { value: "mcp", label: t("ai.provider.mcp", "Your AI client (MCP)") },
         ]} />
       </SetRow>
-      {own ? <McpSetup /> : <>
+      {!own && <>
       <SetRow title={t("ai.address", "Address")} hint={config.provider === "openai"
         ? t("ai.address.openaiHint", "Up to /v1. The server must allow requests from this app (for Ollama: OLLAMA_ORIGINS).")
         : undefined}>
-        <input className="ai-settings-input" aria-label={t("ai.address", "Address")} value={config.baseUrl} spellCheck={false}
-          placeholder={PROVIDER_URLS[config.provider]} onChange={(event) => writeAiConfig({ baseUrl: event.currentTarget.value })} />
+        <input className="ai-settings-input" aria-label={t("ai.address", "Address")} value={config.baseUrl} spellCheck={false} {...field}
+          placeholder={PROVIDER_URLS[config.provider as "openai" | "anthropic"]} onChange={(event) => writeAiConfig({ baseUrl: event.currentTarget.value })} />
       </SetRow>
       <SetRow title={t("ai.key", "API key")} hint={hasKey
         ? remembered ? t("ai.key.saved", "Saved on this device, encrypted. It is never shown again.")
           : t("ai.key.session", "Kept until this tab closes. It is never shown again.")
+        : moved ? t("assistants.keyMoved", "The address changed. The saved key is not sent there: type the key for the new address.")
         : <>{config.provider === "openai" ? t("ai.key.optional", "Optional; local servers need none.") : t("ai.key.required", "Required.")}
           {" "}{canRemember ? "" : t("ai.key.memoryOnly", "This browser keeps it only until the tab closes.")}</>}>
-        <KeyField name="provider" label={t("ai.key", "API key")} saved={hasKey} onSaved={() => setCheck(null)} />
+        <KeyField name="provider" label={t("ai.key", "API key")} saved={hasKey} moved={moved} onSaved={() => setCheck(null)} />
       </SetRow>
       <SetRow title={t("ai.model", "Model")} hint={t("ai.model.hint", "As the provider names it. Check the connection to pick from its list.")}>
         <div className="ai-model">
-          <input className="ai-settings-input" aria-label={t("ai.model", "Model")} value={config.model} spellCheck={false}
+          <input className="ai-settings-input" aria-label={t("ai.model", "Model")} value={config.model} spellCheck={false} {...field}
             list="ai-model-list" onChange={(event) => writeAiConfig({ model: event.currentTarget.value })} />
           {models && <datalist id="ai-model-list">{models.map((model) => <option key={model} value={model} />)}</datalist>}
         </div>
@@ -187,25 +249,16 @@ export function AiSettings() {
           {busy ? t("ai.check.busy", "Checking…") : t("ai.check.run", "Check connection")}
         </button>
       </SetRow>
+      {chatVault() && <SetRow title={t("ai.shared", "Same provider and key in all vaults")} hint={shared
+        ? t("ai.shared.onHint", "Every vault on this device uses this setup. Chats are always kept apart for each vault.")
+        : t("ai.shared.offHint", "This vault has its own setup. Turning this on forgets its address and key and uses the shared one.")}>
+        <Switch label={t("ai.shared", "Same provider and key in all vaults")} on={shared} onChange={(on) => { setModels(null); setCheck(null); void shareAi(on); }} />
+      </SetRow>}
       </>}
       </SetCard>
-      {!own && <WhenItAsks config={config} host={destinationOf(config.baseUrl)} />}
-      <SetCard title={t("ai.card.more", "More")}>
-      {!own && <SetRow title={t("ai.attach", "Send the open note")} hint={t("ai.attach.hint", "Attach the note you are reading to each message. You can remove it per message.")}>
-        <Switch label={t("ai.attach", "Send the open note")} on={config.attachOpenNote} onChange={(attachOpenNote) => writeAiConfig({ attachOpenNote })} />
-      </SetRow>}
-      <SetRow title={t("ai.workspaceTools", "Workspace")} hint={t("ai.workspace.hint", "Your agents and their memory, your saved instructions, what the chat can reach, and outside agents such as Claude Code.")}>
-        <div className="ai-page-actions">
-          <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "connections" }); }}>{t("ai.connections", "Connections")}</button>
-          <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "agents" }); }}>{t("assistants.title", "Agents")}</button>
-          <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "skills" }); }}>{t("ai.skills", "Skills")}</button>
-          <button type="button" className="secondary" onClick={() => { close(); openAi({ page: "chat", addAgent: true }); }}>{t("agents.add", "Connect an outside agent")}</button>
-        </div>
-      </SetRow>
-      </SetCard>
-      <p className="ai-settings-state" role="status">{own ? t("ai.state.mcp", "Your own client answers in its own window. To chat here, choose one of the other two.") : ready
+      {!own && <p className="ai-settings-state" role="status">{kept || (ready
         ? t("ai.state.ready", "Ready: the AI workspace and the dock can chat.")
-        : t("ai.state.missing", "Add an address and a model{key} to start chatting.", { key: config.provider === "anthropic" && !hasKey ? t("ai.state.andKey", " and a key") : "" })}</p>
-    </div>
-  );
+        : t("ai.state.missing", "Add an address and a model{key} to start chatting.", { key: config.provider === "anthropic" && !hasKey ? t("ai.state.andKey", " and a key") : "" }))}</p>}
+      <p className="ai-settings-note">{t("ai.key.syncs", "The provider, address and model sync with this vault, and each of your devices asks before it uses them. The key never syncs.")}</p>
+  </>;
 }

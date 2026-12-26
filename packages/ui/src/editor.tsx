@@ -358,7 +358,7 @@ function LineWidthControl() {
 
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
   sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onCaptures, onTasksWidget, onFileDrop, syncChanges }: EditorProps) {
-  useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null, host.mcpProgram);
+  useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null, host.mcpProgram, host);
   const mobile = useIsMobile();
   const panelId = useId();
   const hearthSession = useRef<{ key: string | undefined; state: HearthSession }>({ key: vaultKey, state: { cards: new Map() } });

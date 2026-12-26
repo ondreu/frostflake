@@ -350,3 +350,26 @@ dialog.phone-settings {
 .about-foot { display: grid; justify-items: center; gap: var(--space-2); padding-block: var(--space-4); color: var(--color-text-secondary); font-size: var(--type-meta); text-align: center; }
 .about-foot p { margin: 0; padding: 0; }
 .about-license { color: var(--color-text-muted); }
+/* A page's choices (settings-parts.tsx): what cannot be chosen is grey. */
+.settings .set-ways p { margin-block-end: 0; }
+.set-ways > li[data-off] { background: var(--color-surface-2); opacity: .8; }
+.set-ways > li[data-off]:hover { border-color: var(--color-border); }
+.set-ways > li[data-off] .sync-mark { background: var(--color-surface-2); color: var(--color-text-muted); }
+.settings .set-ways button:disabled { color: var(--color-text-secondary); opacity: 1; cursor: default; }
+.set-ways > li[data-on] { border-color: var(--color-accent); }
+.set-tag { flex: none; padding: 2px var(--space-3); border-radius: 999px; background: var(--color-surface-2); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.set-ways > li[data-on] .set-tag { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.set-way-head { display: flex; align-items: center; gap: var(--space-3); }
+.set-way-head h3 { margin: 0; font-size: var(--type-subheading); font-weight: 650; }
+.set-way-back .icon { rotate: 180deg; }
+.settings-box[data-phone="true"] .set-way-back { width: 44px; height: 44px; }
+.sync-glance[data-tone="off"] .sync-mark { background: var(--color-surface-2); color: var(--color-text-secondary); }
+/* The question about an address from another device. */
+.ai-ask { display: grid; gap: var(--space-4); padding: var(--space-5); border: 1px solid var(--color-accent); border-radius: var(--radius-control); background: var(--color-surface); }
+.ai-ask :is(h3, p, dl, dd) { margin: 0; }
+.ai-ask h3 { font-size: var(--type-subheading); font-weight: 650; }
+.ai-ask p { color: var(--color-text-secondary); font-size: var(--type-meta); line-height: 1.5; }
+.ai-ask dl { display: grid; gap: var(--space-1); }
+.ai-ask dt { color: var(--color-text-muted); font-size: var(--type-meta); }
+.ai-ask dd { overflow-wrap: anywhere; margin-block-end: var(--space-2); }
+.ai-ask input:not([type="checkbox"]) { width: 100%; max-width: 420px; }

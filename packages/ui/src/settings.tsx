@@ -3,7 +3,7 @@ import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMem
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { phoneNative } from "./phone-native.ts";
-import { AiSettings } from "./ai-settings";
+import { AiSettings, AiWorkspaceSettings } from "./ai-settings";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
 import { mayLeave } from "./open-files";
@@ -438,7 +438,8 @@ function SettingsDialog({ initial, extra, onClose }: SettingsViewProps & { onClo
     <dialog ref={dialog} className="settings phone-settings" aria-label={settingsTitle} onClose={onClose}
       onCancel={(event) => {
         // Back, like Escape, first leaves the page it is on.
-        const back = event.target === event.currentTarget && dialog.current?.querySelector<HTMLButtonElement>(".set-back[data-way]");
+        const back = event.target === event.currentTarget
+          && (dialog.current?.querySelector<HTMLButtonElement>(".set-way-back") ?? dialog.current?.querySelector<HTMLButtonElement>(".set-back[data-way]"));
         if (back) { event.preventDefault(); back.click(); }
       }}>
       <SettingsContent initial={initial} extra={extra} onClose={onClose} phone />
@@ -470,6 +471,10 @@ function useFoundRow(body: RefObject<HTMLElement | null>, found: SearchHit | nul
     const look = () => {
       const row = Array.from(body.current?.querySelectorAll<HTMLElement>("[data-setting]") ?? [])
         .find((element) => element.dataset.setting === found.label);
+      if (!row && found.part && tries < 10 && !body.current?.querySelector(`[data-part-open~="${found.part}"]`)) {
+        // It is behind one of the page's choices: that one is opened, from another one after going back.
+        (body.current?.querySelector<HTMLElement>(`[data-part~="${found.part}"]`) ?? body.current?.querySelector<HTMLElement>(".set-way-back"))?.click();
+      }
       if (!row) { if (++tries < 15) timer = window.setTimeout(look, 100); return; }
       const fold = row.closest("details");
       if (fold) fold.open = true;
@@ -632,6 +637,7 @@ function WorkspacePage({ children }: { children?: ReactNode }) {
         <CustomiseSections />
       </Row>
     </SetCard>
+    <AiWorkspaceSettings />
     {children}
   </>;
 }

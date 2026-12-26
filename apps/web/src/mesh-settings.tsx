@@ -21,40 +21,42 @@ function Leave({ vault }: { vault: MeshVault }) {
   );
 }
 
-/** Settings → Sync for a browser in a device group. */
-export default function MeshSettings({ vault, reviews, rules }: { vault: MeshVault; reviews: ReactNode; rules: ReactNode }) {
+/** The state of a browser in a device group, on top of Settings → Sync, and the way out when it has to join again. */
+export function MeshStatus({ vault }: { vault: MeshVault }) {
   const status = useMesh();
   const broken = useMeshBroken();
-  const mesh = meshStore.mesh();
-  if (broken) return (
-    <div className="sync-settings-view">
-      <SyncStatusCard glance={{ tone: "trouble", title: t("sync.mesh.broken", "This browser has to join again"),
-        lines: [t("sync.mesh.brokenHint", "Its sync records cannot be read any more. Your notes here are safe. Turn off sync in this browser, then join from your other device as before; it stays on the device list there under its old name until you remove it.")] }} />
+  if (broken) return <>
+    <SyncStatusCard glance={{ tone: "trouble", title: t("sync.mesh.broken", "This browser has to join again"),
+      lines: [t("sync.mesh.brokenHint", "Its sync records cannot be read any more. Your notes here are safe. Turn off sync in this browser, then join from your other device as before; it stays on the device list there under its old name until you remove it.")] }} />
+    <Leave vault={vault} />
+  </>;
+  if (!status) return <p className="sync-summary" role="status">{t("sync.glance.starting", "Connecting…")}</p>;
+  return <>
+    <SyncStatusCard glance={browserGlance(status.map, status.relay)} tooLarge={status.tooLarge} />
+    {status.refused.length > 0 && <p className="instruction">{t("sync.mesh.refused", "This browser cannot store files with these names, so they are only on your other devices: {names}", { names: status.refused.join(", ") })}</p>}
+    {status.map.this_removed && <>
+      <p className="instruction">{t("sync.mesh.removedHint", "To sync here again, turn off sync in this browser, then join from another device as before.")}</p>
       <Leave vault={vault} />
-      {rules}
-    </div>
-  );
-  if (!status || !mesh) return <p className="sync-summary" role="status">{t("sync.glance.starting", "Connecting…")}</p>;
+    </>}
+  </>;
+}
+
+/** What Mesh sync opens there: the devices, the relay and the rules. */
+export function MeshPage({ rules }: { rules: ReactNode }) {
+  const status = useMesh();
+  const mesh = meshStore.mesh();
+  if (!status || !mesh) return <>{rules}</>;
   const { map } = status;
-  return (
-    <div className="sync-settings-view">
-      <SyncStatusCard glance={browserGlance(map, status.relay)} tooLarge={status.tooLarge} />
-      {status.refused.length > 0 && <p className="instruction">{t("sync.mesh.refused", "This browser cannot store files with these names, so they are only on your other devices: {names}", { names: status.refused.join(", ") })}</p>}
-      {map.this_removed && <>
-        <p className="instruction">{t("sync.mesh.removedHint", "To sync here again, turn off sync in this browser, then join from another device as before.")}</p>
-        <Leave vault={vault} />
-      </>}
-      {reviews}
-      <SetCard title={t("sync.devices", "Devices")}>
-        <DeviceMapView map={map} onRemove={(fingerprints) => mesh.removeDevices(fingerprints)} />
-        {!map.this_removed && <p className="instruction">{t("sync.mesh.addElsewhere", "To add another device, open Settings → Sync on a computer or phone with the app and choose Add a device.")}</p>}
+  return <>
+    <SetCard title={t("sync.devices", "Devices")}>
+      <DeviceMapView map={map} onRemove={(fingerprints) => mesh.removeDevices(fingerprints)} />
+      {!map.this_removed && <p className="instruction">{t("sync.mesh.addElsewhere", "To add another device, open Settings → Sync → Mesh sync on a computer or phone with the app and choose Add a device.")}</p>}
+    </SetCard>
+    {!map.this_removed && (
+      <SetCard title={t("sync.relayTitle", "Relay")}>
+        <OutsideNetwork browser host={mesh} refresh={status} />
       </SetCard>
-      {!map.this_removed && (
-        <SetCard title={t("sync.relayTitle", "Relay")}>
-          <OutsideNetwork browser host={mesh} refresh={status} />
-        </SetCard>
-      )}
-      {rules}
-    </div>
-  );
+    )}
+    {rules}
+  </>;
 }

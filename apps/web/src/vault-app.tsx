@@ -5,12 +5,12 @@ import { ConflictReview, conflictStore, reviewLabel, useConflicts, type Conflict
 import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui/src/pending-conflicts.tsx";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings.tsx";
-import { ServerAddDevice, ServerDevices, setupStart, SyncSetup, type SetupStart } from "../../../packages/ui/src/sync-setup.tsx";
+import { meshOr, ServerAddDevice, ServerDevices, setupStart, SyncSetup, useSetupState, type SetupStart } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
 import type { DeviceMap } from "../../../packages/ui/src/devices.ts";
-import { SyncFold, SyncStatusCard } from "../../../packages/ui/src/sync-page.tsx";
+import { SyncFold, SyncStatusCard, SyncWays } from "../../../packages/ui/src/sync-page.tsx";
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
-import { browserSummary, serverGlance, serverHost } from "../../../packages/ui/src/sync-view.ts";
+import { browserSummary, offGlance, serverGlance, serverHost } from "../../../packages/ui/src/sync-view.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
 import { SafetySettings } from "../../../packages/ui/src/safety-settings.tsx";
 import "../../../packages/ui/src/tokens.css";
@@ -47,7 +47,8 @@ import { lazyJoinHost } from "./mesh-lazy.ts";
 import { meshStore, useHasMesh, useMesh } from "./mesh-store.ts";
 import type { MeshVault } from "./mesh-types.ts";
 
-const MeshSettings = lazy(() => import("./mesh-settings.tsx"));
+const MeshStatus = lazy(() => import("./mesh-settings.tsx").then((module) => ({ default: module.MeshStatus })));
+const MeshPage = lazy(() => import("./mesh-settings.tsx").then((module) => ({ default: module.MeshPage })));
 
 const SYNC_FIELDS: { name: "server" | "vault_id" | "device" | "token" | "key"; label: string; hint: string; secret?: boolean; placeholder?: string }[] = [
   { name: "server", label: "Server address", hint: "The address of your sync server, for example https://sync.example.com.", placeholder: "https://sync.example.com" },
@@ -321,27 +322,15 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
       <PendingConflictReview host={host} refresh={mesh ? meshMoves(mesh.map) : status?.rounds} canWrite={canWrite && !busy}
         open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
   </>;
-  if (hasMesh && meshVault) return <Suspense fallback={null}><MeshSettings vault={meshVault} reviews={reviews} rules={rules} /></Suspense>;
-  return (
-    <div className="sync-settings-view">
-      {problem && <p className="sync-start-problem" role="alert">{problem}</p>}
-      {status || syncStore.sync() ? (
-        <>
-          {live ? <SyncStatusCard glance={serverGlance(live, server)} tooLarge={live.too_large} restore={live.restore_notice}
-            onConfirmRestore={() => void syncStore.sync()?.confirmRestore()} />
-            : <p className="sync-summary" role="status">{SYNC_STATES.starting}</p>}
-          {reviews}
-          {configured && <SetCard title={t("sync.devices", "Devices")}>
-            <ServerDevices host={setupHost} refreshKey={devicesRefresh} thisDevice={live?.device} />
-            <ServerAddDevice host={setupHost} onAdded={() => setDevicesRefresh((value) => value + 1)} />
-          </SetCard>}
-        </>
-      ) : !loaded ? (
-        <p className="sync-summary" role="status">Loading sync settings…</p>
-      ) : (
-        <>
-        <SyncSetup host={setupHost} start={setup} onStarted={() => { void startSaved(); }} />
-        <SyncFold className="sync-card" title={t("sync.manual", "Enter the values by hand (advanced)")}>
+  const running = !!(status || syncStore.sync());
+  const off = useSetupState(setupHost);
+  const page = <>
+    {running ? configured && <SetCard title={t("sync.devices", "Devices")}>
+      <ServerDevices host={setupHost} refreshKey={devicesRefresh} thisDevice={live?.device} />
+      <ServerAddDevice host={setupHost} onAdded={() => setDevicesRefresh((value) => value + 1)} />
+    </SetCard> : !loaded ? <p className="sync-summary" role="status">Loading sync settings…</p> : <>
+      <SyncSetup host={setupHost} way="server" setup={off} start={setup} onStarted={() => { void startSaved(); }} />
+      <SyncFold className="sync-card" title={t("sync.manual", "Enter the values by hand (advanced)")}>
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (
             <label key={field.name}>
@@ -355,20 +344,35 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
           <button type="submit">Start sync</button>
           {message && <p role="alert">{message}</p>}
         </form>
-        </SyncFold>
-        {reviews}
-        </>
-      )}
-      {rules}
-      {live && <SyncFold className="sync-card" title={t("sync.details", "Details")}>
-        <dl className="sync-details">
-          <dt>{t("sync.details.device", "This device")}</dt><dd>{live.device}</dd>
-          {server && <><dt>{t("sync.details.server", "Server")}</dt><dd>{server}</dd></>}
-          <dt>{t("sync.details.received", "Received since the app started")}</dt><dd>{live.pulled}</dd>
-          <dt>{t("sync.details.sent", "Sent since the app started")}</dt><dd>{live.pushed}</dd>
-          {live.key_rotation_pending && <><dt>{t("sync.details.key", "Vault key")}</dt><dd>{t("sync.details.keyPending", "Switching to a new key")}</dd></>}
-        </dl>
-      </SyncFold>}
+      </SyncFold>
+    </>}
+    {rules}
+    {live && <SyncFold className="sync-card" title={t("sync.details", "Details")}>
+      <dl className="sync-details">
+        <dt>{t("sync.details.device", "This device")}</dt><dd>{live.device}</dd>
+        {server && <><dt>{t("sync.details.server", "Server")}</dt><dd>{server}</dd></>}
+        <dt>{t("sync.details.received", "Received since the app started")}</dt><dd>{live.pulled}</dd>
+        <dt>{t("sync.details.sent", "Sent since the app started")}</dt><dd>{live.pushed}</dd>
+        {live.key_rotation_pending && <><dt>{t("sync.details.key", "Vault key")}</dt><dd>{t("sync.details.keyPending", "Switching to a new key")}</dd></>}
+      </dl>
+    </SyncFold>}
+  </>;
+  return (
+    <div className="sync-settings-view">
+      <SyncWays now={hasMesh ? "mesh" : running || configured ? "server" : null} start={setup ? "server" : null}
+        mesh={hasMesh && meshVault ? { page: <Suspense fallback={null}><MeshPage rules={rules} /></Suspense> }
+          : running || configured ? { why: t("sync.way.meshTaken", "This vault syncs through your server.") }
+          : meshOr(setupHost, <SyncSetup host={setupHost} way="mesh" setup={off} onStarted={() => {}} />)}
+        server={hasMesh ? { why: t("sync.way.serverTaken", "This vault syncs between your devices.") } : { page }}
+        status={<>
+          {problem && <p className="sync-start-problem" role="alert">{problem}</p>}
+          {hasMesh && meshVault ? <Suspense fallback={null}><MeshStatus vault={meshVault} /></Suspense>
+            : live ? <SyncStatusCard glance={serverGlance(live, server)} tooLarge={live.too_large} restore={live.restore_notice}
+              onConfirmRestore={() => void syncStore.sync()?.confirmRestore()} />
+            : running ? <p className="sync-summary" role="status">{SYNC_STATES.starting}</p>
+            : configured === false && <SyncStatusCard glance={offGlance(off.state?.problem)} />}
+          {reviews}
+        </>} />
     </div>
   );
 }

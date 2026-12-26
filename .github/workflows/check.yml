@@ -64,19 +64,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: check
-      - name: Regenerate lockfiles temporarily
-        run: |
-          cargo generate-lockfile
-          (cd apps/desktop/src-tauri && cargo generate-lockfile)
-          (cd fuzz && cargo generate-lockfile)
-      - name: Upload regenerated locks
-        uses: actions/upload-artifact@v4
-        with:
-          name: regenerated-locks
-          path: |
-            Cargo.lock
-            apps/desktop/src-tauri/Cargo.lock
-            fuzz/Cargo.lock
       - name: Run formatting, Clippy and cross-target checks
         run: scripts/check.sh --ci-part=lint
 
@@ -96,11 +83,8 @@ jobs:
           # lockfile and cannot be reused. This job now builds from the
           # committed Cargo.lock, the same input the cache key hashes.
           shared-key: check-tests-locked
-      # Do not regenerate the lockfiles here. The cache key hashes the
-      # committed Cargo.lock (700 packages) while generate-lockfile resolves a
-      # different graph (668); every run restored a warm cache and then
-      # recompiled all 571 crates against the regenerated graph. The tracked
-      # locks are current and check.sh already verifies them with --locked.
+      # No job regenerates the lockfiles: CI builds what a release builds, and
+      # a new crate version on crates.io cannot turn an unchanged tree red.
       - name: Run the workspace tests and host asserts
         run: scripts/check.sh --ci-part=tests
 
@@ -122,11 +106,6 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@0.2.130
-      - name: Regenerate lockfiles temporarily
-        run: |
-          cargo generate-lockfile
-          (cd apps/desktop/src-tauri && cargo generate-lockfile)
-          (cd fuzz && cargo generate-lockfile)
       - name: Check the wasm target
         run: scripts/check.sh --ci-part=wasm
       - name: Fetch syntax specs for the parity check
@@ -203,11 +182,6 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@0.2.130
-      - name: Regenerate lockfiles temporarily
-        run: |
-          cargo generate-lockfile
-          (cd apps/desktop/src-tauri && cargo generate-lockfile)
-          (cd fuzz && cargo generate-lockfile)
       - name: Run the rootless harnesses and frontend checks
         run: scripts/check.sh --ci-part=smoke
 

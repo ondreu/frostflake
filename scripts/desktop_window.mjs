@@ -1056,6 +1056,7 @@ try {
   // Settings → Sync: still in the same settings workspace, switch section.
   await mover.click(await mover.find("xpath",
     "//section[contains(@class,'settings-workspace')]//button[normalize-space()='Sync']"));
+  await mover.click(await mover.button("Self-hosted"));
   const trashToggle = await mover.find("xpath", "//button[@role='switch' and @aria-label='Sync trash']");
   assert.equal(await mover.run("return arguments[0].getAttribute('aria-checked')", { [ELEMENT]: trashToggle }), "true");
   await mover.click(trashToggle);

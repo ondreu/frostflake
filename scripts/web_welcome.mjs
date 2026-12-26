@@ -222,12 +222,15 @@ try {
   assert.equal(await page.locator("header .subtitle").textContent(), "Field notes");
 
   // A browser joins a device group but cannot start one, and says so instead
-  // of offering what it cannot do.
+  // of offering what it cannot do. One's own server can be set up here.
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
-  assert.match(await page.locator(".sync-options").textContent(),
-    /From a browser this needs your own sync server; without one, start in the app on your computer or phone and join from here\./);
-  assert.equal(await page.getByRole("button", { name: "Between my devices" }).count(), 0);
+  await page.getByRole("button", { name: "Mesh sync", exact: true }).click();
+  await page.getByText("A browser joins your devices; start in the app on your computer or phone.").waitFor();
+  assert.deepEqual(await page.locator(".sync-options button").allTextContents(), ["Join a synced notebook"]);
+  await page.getByRole("button", { name: "Back to Sync" }).click();
+  await page.getByRole("button", { name: "Self-hosted", exact: true }).click();
+  await page.getByRole("button", { name: "Set up sync on this device", exact: true }).waitFor();
   await page.locator('.settings-workspace button[aria-label="Close settings"]').click();
 
   // 3. Settings → Vault → Switch vault returns to the list; a duplicate name
@@ -701,7 +704,8 @@ try {
             if (await back.count()) await back.click();
           }
           await panel.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
-          await app.locator(".sync-options").waitFor();
+          await panel.getByRole("button", { name: "Self-hosted", exact: true }).click();
+          await app.getByRole("button", { name: "Set up sync on this device", exact: true }).waitFor();
           await panel.screenshot({ path: join(evidence, `${name}-sync-app.png`), animations: "disabled" });
           await sample.close();
         }

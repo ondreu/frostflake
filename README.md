@@ -87,7 +87,7 @@ ready to download; see [how to install them](docs/nightly.md).
 
 The [MCP server](crates/pkm-mcp) gives an agent the same careful access to your
 notes, limited to the folders you choose. It is part of the desktop app:
-Settings → AI → Your AI client copies instructions your agent can follow by
+Settings → AI → MCP copies instructions your agent can follow by
 itself. The
 [file-format contract](docs/format/README.md) explains how the files work.
 

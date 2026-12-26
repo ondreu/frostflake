@@ -59,7 +59,7 @@ async function anthropicTool(run: Fetch, config: AiConfig, tools: { type: string
     try {
       const body = await json(run, `${addressOf(config.baseUrl)}/v1/messages`, post({
         model: config.model, max_tokens: 4096, tools: [{ ...tool, max_uses: 3 }], messages: [{ role: "user", content: ask }],
-      }, { "x-api-key": readAiKey(), "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" }, signal), "The provider");
+      }, { "x-api-key": readAiKey("provider", config), "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" }, signal), "The provider");
       return Array.isArray(body?.content) ? body.content : [];
     } catch (error) {
       last = error;

@@ -8,6 +8,7 @@ import type { AgentProps } from "./agent-dock";
 import { openAi } from "./ai-open";
 import { useAiVisible, useSkills } from "./ai-view";
 import { canPaste, copyPicture, pasteInto } from "./menu-clipboard";
+import type { SelectedBytes } from "./ai-selection";
 import { appMenu, embedMenus, linkShapes, openMenu, spokenFor, textMenus, thingMenus } from "./menu-targets";
 import { Icon, type IconName } from "./icons";
 import type { PopItem } from "./pop-menu";
@@ -38,8 +39,10 @@ type Menu = {
   /** What had the focus: it has it again before an entry runs. */
   focus: HTMLElement | null;
   /** Text selected in the note under the pointer; null outside a note's text. */
-  selection: string | null;
+  selection: Picked | null;
 };
+/** The text a skill would run on, and how to find it in the note; no text means the whole note. */
+type Picked = { text: string; before?: string; bytes?: () => Promise<SelectedBytes | null> };
 
 const ICONS: Record<string, IconName | undefined> = {
   open: "file", openBeside: "panel", openLink: "link", openLinkBeside: "panel", rename: "type", copyPath: "link", copyLink: "link", delete: "trash",
@@ -98,7 +101,7 @@ const selectedIn = (field: HTMLInputElement | HTMLTextAreaElement) => {
 };
 const command = (name: string) => () => { document.execCommand(name); };
 
-function textGroups(target: Element): { groups: Entry[][]; selection: string | null } | null {
+function textGroups(target: Element): { groups: Entry[][]; selection: Picked | null } | null {
   const field = fieldOf(target);
   if (field) {
     if (field.disabled) return { groups: [], selection: null };
@@ -108,7 +111,7 @@ function textGroups(target: Element): { groups: Entry[][]; selection: string | n
       groups: textMenuGroups({ pastes: canPaste(), editable: !field.readOnly, selected: selected !== "", readable: field.type !== "password", hasText: field.value !== "",
         canUndo: here && !field.readOnly && document.queryCommandEnabled("undo"), canRedo: here && !field.readOnly && document.queryCommandEnabled("redo") })
         .map((group) => of(group, (id) => id === "paste" ? () => void pasteInto(field) : id === "selectAll" ? () => { field.focus(); field.select(); } : command(id))),
-      selection: field.matches("[data-markdown-source]") ? selected : null,
+      selection: field.matches("[data-markdown-source]") ? { text: selected, before: field.value.slice(0, field.selectionStart ?? 0) } : null,
     };
   }
   const page = target.closest<HTMLElement>(".ProseMirror");
@@ -128,7 +131,7 @@ function textGroups(target: Element): { groups: Entry[][]; selection: string | n
       ] as const).map(([name, icon, label]) => ({ id: name, icon, label, checked: text.active.includes(name), run: () => text.mark(name) })) },
       ...(text.comment ? [{ id: "comment", icon: "comment" as const, label: t("comments.onSelection", "Comment on selection"), run: text.comment }] : []),
     ]);
-    return { groups, selection: selected ? words : "" };
+    return { groups, selection: { text: selected ? words : text.blocks ?? "", bytes: text.selectedBytes } };
   }
   // Words of the app itself, or of an answer: they can be copied when they are selected.
   if (words && chosen!.getRangeAt(0).intersectsNode(target)) return { groups: [of([{ id: "copy", label: t("common.copy", "Copy") }], command)], selection: null };
@@ -427,20 +430,27 @@ export function AppContextMenu({ agent }: { agent?: AgentProps } = {}) {
 }
 
 /** The user's skills, on the selected text or else on the whole note. Nothing for people without AI or skills. */
-function SkillRows({ agent, selection, onGrow, onClose }: { agent: AgentProps; selection: string; onGrow: () => void; onClose: () => void }) {
+function SkillRows({ agent, selection, onGrow, onClose }: { agent: AgentProps; selection: Picked; onGrow: () => void; onClose: () => void }) {
   const skills = useSkills(agent.host);
   const answers = useAiVisible(agent.host);
   const [open, setOpen] = useState(false);
   if (!answers || !skills.length) return null;
   const choose = (run: () => void) => { onClose(); run(); };
+  const picked = !!selection.text.trim();
+  const runOn = async (skill: string) => {
+    if (!picked) { openAi({ skill }); return; }
+    // Without its place the text is still answered about, but nothing can be written.
+    const at = await selection.bytes?.().catch(() => null);
+    openAi({ skill, selection: { text: selection.text, before: selection.before, at } });
+  };
   return <>
     <span className="menu-divider" role="separator" />
     <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={open} data-menu-command="skills" onPointerDown={(event) => event.preventDefault()} onClick={() => { setOpen(!open); onGrow(); }}>
       <span className="menu-entry-label"><span>{t("ai.skills", "Skills")}</span><Icon name="chevron" className={open ? "menu-open" : ""} /></span></button>
-    {open && <div role="group" className="menu-nested" aria-label={selection.trim() ? t("skills.onSelection", "Run on the selected text") : t("skills.onNote", "Run on this note")}>
-      <small>{selection.trim() ? t("skills.onSelection", "Run on the selected text") : t("skills.onNote", "Run on this note")}</small>
+    {open && <div role="group" className="menu-nested" aria-label={picked ? t("skills.onSelection", "Run on the selected text") : t("skills.onNote", "Run on this note")}>
+      <small>{picked ? t("skills.onSelection", "Run on the selected text") : t("skills.onNote", "Run on this note")}</small>
       {skills.slice(0, 12).map((skill) => <button key={skill.path} type="button" role="menuitem" title={skill.description} onPointerDown={(event) => event.preventDefault()}
-        onClick={() => choose(() => openAi({ skill: skill.name, ...(selection.trim() ? { selection } : {}) }))}>{skill.name}</button>)}
+        onClick={() => choose(() => void runOn(skill.name))}>{skill.name}</button>)}
       <button type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()} onClick={() => choose(() => openAi({ page: "skills" }))}>{t("skills.edit", "Edit skills…")}</button>
     </div>}
   </>;

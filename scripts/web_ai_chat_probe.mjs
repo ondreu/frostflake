@@ -197,6 +197,8 @@ const secretRecords = (page) => page.evaluate(() => new Promise((resolve) => {
   };
 }));
 
+/** Opens the line the steps of the last finished turn are under. */
+const unfold = (scope) => scope.locator('.ai-fold > button[aria-expanded="false"]').last().click();
 async function send(scope, text) {
   const box = scope.getByRole("textbox", { name: "Message" });
   await box.fill(text);
@@ -222,6 +224,11 @@ try {
         await page.locator(".ai-home").getByRole("button", { name: "Set up AI" }).click();
         const settings = page.getByRole("region", { name: "Settings" });
         await settings.getByRole("heading", { name: "AI", exact: true }).waitFor();
+        assert.deepEqual(await settings.locator(".set-ways button").evaluateAll((all) => all.map((one) => [one.textContent, one.disabled])),
+          [["Frostflake AI", true], ["Your own key", false], ["MCP", false]], `${label}: three choices`);
+        assert.equal(await settings.locator(".set-page input").count(), 0, `${label}: nothing to fill in before a choice`);
+        await shot(page, "desktop-settings-ways");
+        await settings.getByRole("button", { name: "Your own key" }).click();
         await settings.getByRole("textbox", { name: "Address" }).fill(PROVIDER);
         await settings.getByLabel("API key").fill(KEY);
         assert.equal(await settings.getByRole("checkbox", { name: "Remember on this device (encrypted)" }).isChecked(), true,
@@ -229,9 +236,15 @@ try {
         await settings.getByRole("button", { name: "Save key" }).click();
         await settings.getByText("Saved on this device, encrypted.").waitFor();
         assert.equal(await settings.getByLabel("API key").count(), 0, `${label}: the saved key is never shown again`);
+        await settings.getByRole("navigation").getByRole("button", { name: "Workspace", exact: true }).click();
         for (const [group, picked] of [["How much it asks", "Ask first"], ["Sending notes to the model", "Every time"], ["Changing notes", "Ask first"], ["Searching the web", "Ask first"]]) {
           assert.equal(await settings.getByRole("group", { name: group }).locator('[aria-pressed="true"]').innerText(), picked, `${label}: ${group} asks unless the user chooses otherwise`);
         }
+        await shot(page, "desktop-settings-workspace");
+        // Search leads behind the choice.
+        await settings.getByRole("searchbox", { name: "Search settings" }).fill("api key");
+        await settings.getByRole("group", { name: "Found settings" }).getByRole("button", { name: /^API key/ }).click();
+        await page.waitForFunction(() => document.querySelector('[data-setting="API key"][data-found]')?.contains(document.activeElement));
         const storage = await page.evaluate(() => Object.keys(localStorage).map((key) => `${key}=${localStorage.getItem(key)}`).join("\n"));
         assert.ok(!storage.includes(KEY), `${label}: the key is nowhere in localStorage`);
         const records = await secretRecords(page);
@@ -285,7 +298,6 @@ try {
         assert.equal(await bytesOf(page, "Hub.md"), HUB, `${label}: nothing is written before Apply`);
         await shot(page, "desktop-proposed");
         await card.getByRole("button", { name: "Apply" }).click();
-        await card.getByText("Applied", { exact: true }).waitFor();
         await waitBytes(page, "Hub.md", `${HUB}\n${TASK}\n`, `${label}: exactly the proposed bytes`);
         await ws.locator(".ai-msg.assistant").filter({ hasText: "added the task to" }).waitFor({ timeout: 10000 });
         const link = ws.locator(".ai-msg.assistant").last().getByText("Hub", { exact: true });
@@ -293,6 +305,13 @@ try {
         const sent = JSON.parse(log[log.length - 1].body);
         assert.ok(sent.tools.some((tool) => tool.function.name === "append_to_note"), `${label}: write tools offered in Ask first`);
         assert.match(sent.messages[1].content, /<note path="Hub.md">/, `${label}: the open note is attached`);
+        // The finished turn is its question, one line and the answer.
+        assert.equal(await card.count(), 0, `${label}: the change is under the line`);
+        assert.equal(await ws.locator(".ai-activity").count(), 0, `${label}: so is what it read`);
+        assert.match(await ws.locator(".ai-fold").last().innerText(), /^\d+ steps, 1 change$/);
+        await shot(page, "desktop-folded");
+        await unfold(ws);
+        await card.getByText("Applied", { exact: true }).waitFor();
         await shot(page, "desktop-applied");
         await card.getByRole("button", { name: "Undo" }).click();
         await card.getByText("Undone").waitFor();
@@ -309,8 +328,9 @@ try {
         await card.waitFor({ timeout: 10000 });
         assert.doesNotMatch(log[log.length - 1].body, /<note path=/, `${label}: Don't send keeps the open note on this device`);
         await card.getByRole("button", { name: "Discard" }).click();
-        await card.getByText("Not applied").waitFor();
         await ws.locator(".ai-msg.assistant").filter({ hasText: "Understood, I left it." }).waitFor({ timeout: 10000 });
+        // A change that was refused stays in sight: only what is in the vault goes under the line.
+        await card.getByText("Not applied").waitFor();
         assert.equal(await bytesOf(page, "Hub.md"), HUB, `${label}: Discard writes nothing`);
         return "declined, model told, note unchanged";
       });
@@ -326,7 +346,7 @@ try {
         const cards = await page.locator(".ai-workspace .ai-change").evaluateAll((nodes) => nodes.map((node) => node.querySelector("header")?.textContent));
         assert.deepEqual(cards, ["Add to Hub.mdUndone"], `${label}: the reopened conversation shows its one change, undone`);
         const vault = await page.evaluate(async () => (await window.pkmSpike.store.list?.()) ?? null);
-        if (Array.isArray(vault)) assert.ok(vault.every((path) => !/ai|chat/i.test(String(path))), `${label}: no chat file in the vault`);
+        if (Array.isArray(vault)) assert.ok(vault.every((path) => String(path) === ".frostflake/connections/main.json" || !/ai|chat/i.test(String(path))), `${label}: no chat file in the vault`);
         // The encrypted key outlives the reload.
         await page.locator(".ai-workspace .ai-thread-head").getByRole("button", { name: "New chat" }).click();
         const attached = await page.locator(".ai-workspace .ai-attach-chip").count();
@@ -389,6 +409,7 @@ try {
         // A key for this tab only: nothing is stored.
         await ws.getByRole("button", { name: "AI settings" }).first().click();
         const settings = page.getByRole("region", { name: "Settings" });
+        await settings.getByRole("button", { name: "Your own key" }).click();
         await settings.getByLabel("API key").fill(KEY);
         await settings.getByRole("checkbox", { name: "Remember on this device (encrypted)" }).uncheck();
         await settings.getByRole("button", { name: "Save key" }).click();

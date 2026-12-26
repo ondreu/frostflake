@@ -225,10 +225,12 @@ const write = (page, path, body) => page.evaluate(async ([path, body]) => {
     mesh?.notifyWrite();
   }
 }, [path, body]);
-/** Settings → Sync, through the state in the corner. */
+/** Settings → Sync → Mesh sync, through the state in the corner. */
 const settings = async (page) => {
   await page.locator(".sync-state").click();
   await glance(page).waitFor();
+  await page.getByRole("button", { name: "Mesh sync", exact: true }).click();
+  await page.locator(".device-list li").first().waitFor();
 };
 const glance = (page) => page.locator(".sync-glance h3");
 
@@ -477,6 +479,7 @@ const parts = {
     await write(page, "Here before.md", "here before\n");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
+    await page.getByRole("button", { name: "Mesh sync", exact: true }).click();
     await page.getByRole("button", { name: "Join a synced notebook" }).click();
     const form = page.getByRole("form", { name: "Join a synced notebook" });
     await form.locator(".pair-input").fill("AAA-AAA-AAA");
@@ -563,6 +566,7 @@ const parts = {
     }, [films, film]);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
+    await page.getByRole("button", { name: "Mesh sync", exact: true }).click();
     await page.getByRole("button", { name: "Join a synced notebook" }).click();
     const form = page.getByRole("form", { name: "Join a synced notebook" });
     const { code } = await native.shown();

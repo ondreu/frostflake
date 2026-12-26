@@ -2,9 +2,10 @@
 // for each vault. The dock and the workspace read the same store, so a chat
 // started in one continues in the other.
 import {
-  addressOf, agentConfig, agentKey, destinationOf, loadAiKey, noteAiStatus, readAgentLink, readAiConfig, readAiKey, redactKey, shareModeNow, writeAgentLink,
+  addressOf, agentConfig, agentKey, agentWaits, destinationOf, loadAiKey, noteAiStatus, readAgentLink, readAiConfig, readAiKey, redactKey, shareModeNow, writeAgentLink,
   writeAiConfig,
 } from "./ai-config.ts";
+import { publishConnection, refreshConnections, setConnectionHost } from "./ai-connection.ts";
 import { runAgent, systemPrompt, titleFrom, type Phase } from "./ai-agent.ts";
 import { assistantPrompt, FROSTY, frosty, loadAssistants, memoryLines, readMemory, type Assistant } from "./ai-assistants.ts";
 import { attachmentName, prepareAttachments, type Attachment, type ShareItem } from "./ai-attachments.ts";
@@ -14,6 +15,7 @@ import { readPage, searchHost, searchReady, searchWeb, urlsIn } from "./ai-resea
 import type { InboxDevice, LastChange } from "./ai-tool-kit.ts";
 import { loadedGroups, memorySpecs, resultCarriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
 import { announceWriting, cancelWriting } from "./ai-writing.ts";
+import { scopeOf, selectionRule, type ScopeBox, type SelectionScope } from "./ai-selection.ts";
 import type { DailySettings, NoteHost } from "./host.ts";
 import { t } from "./i18n.ts";
 
@@ -57,6 +59,8 @@ export type Conversation = {
   agent?: string;
   /** The lines of the agent's memory the user agreed to send to `address`. */
   memory?: string[];
+  /** The chat began on selected text: the only place it may write. */
+  scope?: SelectionScope;
 };
 
 export type ChatState = {
@@ -198,7 +202,7 @@ function write(vault: string, conversations: Conversation[], currentId: string |
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** What the model is sent, with the consent it was given under: these belong together. */
-const context = ({ turns, address, shared, consent, links, memory }: Conversation) => ({ turns, address, shared, consent, links, memory });
+const context = ({ turns, address, shared, consent, links, memory, scope }: Conversation) => ({ turns, address, shared, consent, links, memory, ...(scope ? { scope } : {}) });
 
 /** One chat that two windows wrote to since `base`: every message of both stays. The model goes on from this window's exchange, unless only the other one went on. */
 function joined(mine: Conversation, theirs: Conversation, base: Conversation | undefined): Conversation {
@@ -487,7 +491,8 @@ export type SendOptions = {
 };
 
 export async function sendMessage(options: SendOptions) {
-  const { skill, attachments = [] } = options;
+  const { skill } = options;
+  let { attachments = [] } = options;
   const typed = options.text.trim();
   const text = skill ? [`Follow my saved instruction “${skill.name}”:`, skill.instruction.trim(), typed].filter(Boolean).join("\n\n") : typed;
   if (!text || chatState().running) return;
@@ -501,24 +506,36 @@ export async function sendMessage(options: SendOptions) {
     loadAssistants(options.host).catch((error) => { unread = (error as Error)?.message || "its file could not be read"; return null; }),
     loadAiKey(), loadAiKey(`agent:${wanted}`),
   ]);
+  // An agent's own address from another device is known before anything is sent: it is asked about, not replaced by the one in Settings.
+  setConnectionHost(options.host);
+  await refreshConnections().catch((error) => { unread ||= (error as Error)?.message || "its connection could not be read"; });
   if (list) {
     // A chat whose agent was deleted goes on with Frosty; one whose file is there but cannot be read does not.
     assistant = list.find((item) => item.id === wanted) ?? list.find((item) => item.id === FROSTY) ?? assistant;
     if (assistant.unreadable) unread = t("assistants.unread", "Its file is too large or damaged. Look under Agents.");
   }
+  if (!unread && agentWaits(assistant.id)) unread = t("connection.first", "It was set up on another device. Say first whether to use its address here.");
   if (!unread) {
     await loadAiKey(agentKey(assistant.id));
     memory = await readMemory(options.host, assistant.id).then((file) => file.text, (error) => { unread = (error as Error)?.message || "its memory could not be read"; return ""; });
   }
+  const selected = attachments.find((item) => item.kind === "selection");
+  const picked = selected?.kind === "selection" ? { scope: await Promise.resolve().then(() => options.host.readNote(selected.path)).then((note) => scopeOf({ ...note, path: selected.path }, selected),
+    (): SelectionScope => ({ path: selected.path, text: selected.text, at: null })) } : null;
   // Another vault, or another message, came first.
   if (active !== vault || chatState(vault).running || currentConversation(vault)?.id !== conversation?.id) return;
   const config = agentConfig(assistant.id);
-  const key = readAiKey(agentKey(assistant.id));
+  const key = readAiKey(agentKey(assistant.id), config);
   if (!conversation) {
     conversation = { id: newId("chat"), agent: unread ? wanted : assistant.id, title: titleFrom(skill ? [skill.name, typed].filter(Boolean).join(": ") : typed), updated: Date.now(), entries: [], turns: [] };
     set({ ...chatState(vault), conversations: [conversation, ...chatState(vault).conversations], currentId: conversation.id }, true, vault);
   }
   const id = conversation.id;
+  // From here on this chat may write in the selected text only; the note's own Markdown is what the model gets.
+  if (picked) {
+    update(id, (current) => ({ ...current, scope: picked.scope }));
+    attachments = attachments.map((item) => item.kind === "selection" ? { kind: "selection" as const, path: item.path, text: picked.scope.text } : item);
+  }
   for (const item of attachments) {
     if (item.kind === "image" && item.original) attached.set(id, [...attached.get(id) ?? [], { name: item.name, data: item.original }]);
   }
@@ -589,10 +606,12 @@ export async function sendMessage(options: SendOptions) {
   // The web is searched as Settings say, with the key saved there: an agent's own address never gets it.
   const web = readAiConfig();
   // Every tool costs room in each message, so there is nothing to forget with while nothing is remembered.
-  const keeps = memorySpecs(options.host, config.writeMode, !!memory.trim());
-  const toolsFor = (history: ChatTurn[]) => [...toolSpecs(options.host, config.writeMode, searchReady(web), loadedGroups(history)), ...keeps];
+  const scoped = !!conversationOf(id)?.scope;
+  const selection: ScopeBox | undefined = scoped ? { get: () => conversationOf(id)!.scope!, set: (scope) => update(id, (current) => ({ ...current, scope })) } : undefined;
+  const keeps = scoped ? [] : memorySpecs(options.host, config.writeMode, !!memory.trim());
+  const toolsFor = (history: ChatTurn[]) => [...toolSpecs(options.host, config.writeMode, searchReady(web), loadedGroups(history), scoped), ...keeps];
   const system = systemPrompt(config.writeMode, options.today ?? new Date().toISOString().slice(0, 10), toolsFor(conversationOf(id)?.turns ?? []),
-    assistant.name, assistantPrompt(assistant, memory, keeps.length > 0));
+    assistant.name, [assistantPrompt(assistant, memory, keeps.length > 0), ...scoped ? [selectionRule(config.writeMode !== "read")] : []].filter(Boolean).join("\n\n"));
   let assistantId: string | null = null;
   let answered = false;
   try {
@@ -617,6 +636,8 @@ export async function sendMessage(options: SendOptions) {
         if (turn.role === "assistant" && !answered) {
           answered = true;
           noteAiStatus({ answered: Date.now(), problem: undefined, ...(prepared.images.length ? { images: "yes" } : {}) }, config);
+          // It works: the other devices may ask to use it too. A read-only vault refuses it, which spoils no answer.
+          for (const which of [null, assistant.id]) void publishConnection(which, true).catch(() => {});
         }
         if (turn.role === "assistant" && assistantId) patchEntry(id, assistantId, { streaming: false }, false);
         if (turn.role === "assistant") assistantId = null;
@@ -631,7 +652,7 @@ export async function sendMessage(options: SendOptions) {
       })), signal),
       runTool: (call) => runTool(call, {
         host: options.host, mode: config.writeMode, changed: options.changed, repairs, daily: options.daily, signal,
-        ...(keeps.length ? { agent: assistant } : {}), inbox: options.inbox, lastChange: () => lastChange(id), files: () => attached.get(id) ?? [],
+        ...(keeps.length ? { agent: assistant } : {}), ...(selection ? { selection } : {}), inbox: options.inbox, lastChange: () => lastChange(id), files: () => attached.get(id) ?? [],
         ...(searchReady(web) ? { web: {
           async search(query) {
             const entryId = newId("w");

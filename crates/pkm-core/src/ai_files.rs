@@ -1,11 +1,13 @@
 //! The AI workspace's files inside a vault: skills, agent conversations and
-//! the agents that answer them. They live in five folders under
+//! the agents that answer them. They live in six folders under
 //! `.frostflake/`, so they sync with the notes and stay out of the Explorer.
 //!
 //! - `.frostflake/skills/<name>.md`: one saved instruction.
 //! - `.frostflake/assistants/<id>.md`: an agent of the app's own chat: its
-//!   name and its instructions. Never an address, a model or a key: those stay
-//!   on the device, so a file that arrived by sync cannot send notes elsewhere.
+//!   name and its instructions.
+//! - `.frostflake/connections/main.json` and `agent-<id>.json`: the provider,
+//!   address and model, never a key. A device that gets one by sync asks its
+//!   user before it sends anything to that address.
 //! - `.frostflake/memory/<id>.md`: what that agent keeps between chats.
 //! - `.frostflake/agents/<name>.json`: an outside agent's public card (its name,
 //!   where it runs, when it was last seen). Never a program or a folder:
@@ -23,6 +25,7 @@ pub const CHATS_FOLDER: &str = ".frostflake/chats";
 pub const AGENTS_FOLDER: &str = ".frostflake/agents";
 pub const ASSISTANTS_FOLDER: &str = ".frostflake/assistants";
 pub const MEMORY_FOLDER: &str = ".frostflake/memory";
+pub const CONNECTIONS_FOLDER: &str = ".frostflake/connections";
 
 /// Longest text one event keeps (a reply or a message), in bytes.
 pub const MAX_EVENT_TEXT: usize = 256 * 1024;
@@ -35,6 +38,9 @@ pub fn is_ai_path(path: &str) -> bool {
     }
     if let Some(name) = in_folder(path, AGENTS_FOLDER) {
         return name.strip_suffix(".json").is_some_and(is_agent_name);
+    }
+    if let Some(name) = in_folder(path, CONNECTIONS_FOLDER) {
+        return name.strip_suffix(".json").is_some_and(is_connection_name);
     }
     for folder in [ASSISTANTS_FOLDER, MEMORY_FOLDER] {
         if let Some(id) = in_folder(path, folder) {
@@ -54,6 +60,7 @@ pub fn is_ai_folder(folder: &str) -> bool {
         AGENTS_FOLDER,
         ASSISTANTS_FOLDER,
         MEMORY_FOLDER,
+        CONNECTIONS_FOLDER,
     ]
     .contains(&folder)
 }
@@ -73,6 +80,11 @@ pub fn is_id(id: &str) -> bool {
 /// An agent's name as it is typed after a slash: `claude`, `nas-helper`.
 pub fn is_agent_name(name: &str) -> bool {
     name.len() <= 32 && is_id(name) && !name.starts_with('-') && !name.ends_with('-')
+}
+
+/// `main`, or `agent-` and the ID of an agent of the app's own chat.
+pub fn is_connection_name(name: &str) -> bool {
+    name == "main" || name.strip_prefix("agent-").is_some_and(is_agent_name)
 }
 
 /// A skill's name is its file name on every platform.
@@ -273,6 +285,8 @@ mod tests {
             ".frostflake/agents/claude.json",
             ".frostflake/assistants/frosty.md",
             ".frostflake/memory/frosty.md",
+            ".frostflake/connections/main.json",
+            ".frostflake/connections/agent-frosty.json",
             ".frostflake/chats/abc-1/0001766400000-aa.json",
         ] {
             assert!(is_ai_path(good), "{good}");
@@ -294,6 +308,10 @@ mod tests {
             ".frostflake/assistants/frosty.json",
             ".frostflake/memory/a/b.md",
             ".frostflake/memory/../sync.md",
+            ".frostflake/connections/other.json",
+            ".frostflake/connections/agent-.json",
+            ".frostflake/connections/agent-../main.json",
+            ".frostflake/connections/main.md",
             ".frostflake/chats/a.json",
             ".frostflake/chats/a/b/c.json",
             ".frostflake/chats/../agents/a.json",

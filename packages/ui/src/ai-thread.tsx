@@ -6,10 +6,11 @@ import type { Phase } from "./ai-agent";
 import { decideChange, decideSearch, decideShare, shareAbout, undoChange, type Entry } from "./ai-chat-store";
 import { isLocalServer } from "./ai-config";
 import { stopAgent, type AgentChat } from "./ai-agents";
-import { isMessage } from "./ai-files";
+import { isMessage, type AgentEvent } from "./ai-files";
 import { resolvePath } from "./ai-change";
 import type { CardTo } from "./ai-chart";
 import { doingText } from "./ai-doing";
+import { foldEvents, foldText, foldTurns } from "./ai-fold";
 import { CardMarkdown } from "./canvas-card";
 import { isDrawingPath } from "./drawing-model";
 import type { NoteHost } from "./host";
@@ -206,10 +207,21 @@ export function Doing({ phase, name, provider }: { phase?: Phase; name: string; 
   return <p className={`ai-doing${phase ? ` ${phase.at}` : ""}`} role="status">{phase && <><i aria-hidden="true" /><span>{doingText(phase, name, provider)}</span></>}</p>;
 }
 
+/** The steps of a finished turn, under one line. */
+function Fold({ text, children }: { text: string; children: () => React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <div className="ai-fold">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="chevron" className={open ? "open" : ""} /><span>{text}</span></button>
+    {open && <div className="ai-fold-body">{children()}</div>}
+  </div>;
+}
+
 export function Thread({ entries, phase, name, provider, compact = false, ...to }: Shared & { entries: Entry[]; phase?: Phase; name: string; provider: string; compact?: boolean }) {
   const ctx = useMarkdown(to);
   const mine = entries.filter((entry) => entry.kind === "user").at(-1)?.id ?? "";
-  return <><Log mine={mine} compact={compact}>{entries.map((entry) => <Message key={entry.id} entry={entry} ctx={ctx} to={to} />)}</Log>
+  const message = (entry: Entry) => <Message key={entry.id} entry={entry} ctx={ctx} to={to} />;
+  return <><Log mine={mine} compact={compact}>{foldTurns(entries, !!phase).map((row) => "fold" in row
+    ? <Fold key={row.id} text={foldText(row.fold)}>{() => row.fold.map(message)}</Fold> : message(row.one))}</Log>
     <Doing phase={phase} name={name} provider={provider} /></>;
 }
 
@@ -232,11 +244,14 @@ export function AgentThread({ chat, name, compact = false, ...to }: Shared & { c
       {stopping === chat.message.id ? t("agents.stopping", "Stopping…") : t("ai.stop", "Stop")}</button>}
   </p>;
   return <Log mine={rows.filter((event) => event.from === "user").at(-1)?.id ?? ""} compact={compact}>
-    {rows.map((event) => event.from === "user" ? <div key={event.id} className="ai-msg user">
+    {foldEvents(rows).map((row) => "fold" in row ? <Fold key={row.id} text={foldText(row.fold)}>{() => row.fold.map(line)}</Fold> : line(row.one))}
+    {end}
+  </Log>;
+  function line(event: AgentEvent) {
+    return event.from === "user" ? <div key={event.id} className="ai-msg user">
       {event.note && <button type="button" className="ai-attached" onClick={() => to.onOpen(event.note!.path)}><FileIcon path={event.note.path} />{noteName(event.note.path)}</button>}
       <p>{event.text}</p>
     </div> : <div key={event.id} className="ai-msg assistant"><CardMarkdown text={event.text} ctx={ctx} />
-      <small className="ai-tick">{name}, {clock(event.at)}</small></div>)}
-    {end}
-  </Log>;
+      <small className="ai-tick">{name}, {clock(event.at)}</small></div>;
+  }
 }

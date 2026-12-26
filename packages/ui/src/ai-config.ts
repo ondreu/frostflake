@@ -1,10 +1,14 @@
-// The AI provider this device talks to. Kept on this device only: never in
-// the vault, never synced. The key is kept apart from the rest so that the
+// The AI provider this device talks to. Requests go only where these settings
+// say, and they stay on this device. Provider, address and model are also
+// written into the vault for the user's other devices (`ai-connection.ts`),
+// where they are a proposal until someone says yes there. The key is kept apart from the rest so that the
 // settings object can be shown, logged or exported without it: in memory for
 // this tab, and, when the user asks to remember it, encrypted in IndexedDB
 // under a key the page cannot export. Without IndexedDB or WebCrypto (the
 // no-trace server mode blocks storage), it stays in memory only; it is never
 // written in plain text.
+
+import { t } from "./i18n.ts";
 
 /** "mcp": the user's own AI client works with the vault through MCP; the chat here has no model then. */
 export type AiProviderKind = "openai" | "anthropic" | "mcp";
@@ -34,6 +38,8 @@ export type AiConfig = {
   shareMode: AiShareMode;
   /** The one address `shareMode` was chosen for; every other address asks each time. */
   shareAddress: string;
+  /** The provider and address the saved key was used with (`keyPlace`), once either was about to change; "" while nothing changed. */
+  heldAddress: string;
   searchMode: AiSearchMode;
   searcher: AiSearcher;
   /** The user's own SearXNG. */
@@ -44,7 +50,7 @@ export type AiConfig = {
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
   provider: "openai", lastProvider: "openai", baseUrl: "", model: "", writeMode: "confirm", attachOpenNote: true,
-  shareMode: "each", shareAddress: "", searchMode: "ask", searcher: "basic", searchUrl: "", showTyping: true,
+  shareMode: "each", shareAddress: "", heldAddress: "", searchMode: "ask", searcher: "basic", searchUrl: "", showTyping: true,
 };
 
 /** The usual address of each kind, offered as a starting point. */
@@ -68,6 +74,8 @@ export function setAiVault(id: string | null | undefined) {
   vault = id ?? "";
 }
 
+export const aiVaultId = () => vault;
+
 /** The vault whose own settings are in use, or "" for the ones all vaults share. */
 function scope(store: Storage | null = storage()): string {
   try { return vault && store?.getItem(ownKey(vault)) != null ? vault : ""; } catch { return ""; }
@@ -86,7 +94,8 @@ export async function shareAi(shared: boolean, store: Storage | null = storage()
   if (!vault || shared === (scope(store) === "")) return;
   const id = vault;
   if (shared) {
-    await Promise.all([writeAiKey("", true, "provider"), writeAiKey("", true, "search")]);
+    const gone = await Promise.all([writeAiKey("", true, "provider"), writeAiKey("", true, "search")]);
+    if (gone.includes(false)) return;
     store?.removeItem(ownKey(id));
   } else {
     const now = readAiConfig(store);
@@ -115,6 +124,7 @@ function normalise(value: unknown): AiConfig {
     attachOpenNote: saved.attachOpenNote !== false,
     shareMode: one(saved.shareMode, ["each", "chat", "never"], "each"),
     shareAddress: typeof saved.shareAddress === "string" ? saved.shareAddress : "",
+    heldAddress: typeof saved.heldAddress === "string" ? saved.heldAddress : "",
     searchMode: one(saved.searchMode, ["off", "ask", "never"], "ask"),
     searcher: one(saved.searcher, ["basic", "tavily", "exa", "searxng", "anthropic"], "basic"),
     searchUrl: typeof saved.searchUrl === "string" ? saved.searchUrl.trim() : "",
@@ -192,8 +202,12 @@ export function readAiConfig(store: Storage | null = storage()): AiConfig {
 
 // An agent of the app's own chat uses the settings above, with a model of its
 // own if the user chose one, or a provider, address and key of its own. That
-// choice is kept on this device, for this vault, under the agent's ID: the
-// agent's file in the vault never says where notes are sent.
+// choice is kept on this device, for this vault, under the agent's ID.
+
+/** Agents whose own address came from another device and still waits for a yes here. */
+let waits: ReadonlySet<string> = new Set();
+export function setAgentWaits(ids: ReadonlySet<string>) { waits = ids; }
+export const agentWaits = (id: string) => waits.has(id);
 
 /** How one agent reaches a model. `own` false: the provider in Settings; `model` "" is then the model in Settings. */
 export type AgentLink = Pick<AiConfig, "baseUrl" | "model" | "shareMode" | "shareAddress"> & {
@@ -233,7 +247,7 @@ export function agentConfig(id: string, store: Storage | null = storage()): AiCo
 
 /** The key that goes with `agentConfig`: never the shared key to an address of the agent's own. */
 export const agentKey = (id: string): AiKeyName => readAgentLink(id).own ? `agent:${id}` : "provider";
-export const agentReady = (id: string): boolean => aiReady(agentConfig(id), hasAiKey(agentKey(id)));
+export const agentReady = (id: string): boolean => !waits.has(id) && aiReady(agentConfig(id), hasAiKey(agentKey(id)));
 
 /** Tells every view that another vault's settings are in use now. */
 export function announceAiVault() {
@@ -241,6 +255,7 @@ export function announceAiVault() {
   void loadAiKey();
 }
 
+export const announceAiConfig = () => changed();
 function changed() {
   try { globalThis.dispatchEvent?.(new Event(EVENT)); } catch { /* no window in tests */ }
 }
@@ -249,6 +264,31 @@ export function writeAiConfig(next: Partial<AiConfig>, store: Storage | null = s
   const config = normalise({ ...readAiConfig(store), ...next });
   try { store?.setItem(configKey(store), JSON.stringify(config)); } catch { /* storage full or blocked */ }
   changed();
+}
+
+/** Whom a key belongs to. The user's own AI app keeps the provider before it. */
+export function keyPlace(config: { provider: AiProviderKind; lastProvider?: AiProviderKind; baseUrl: string }): string {
+  let address = config.baseUrl;
+  // Another way to write the same address is no other address.
+  try { address = new URL(address.trim()).href; } catch { /* still being typed */ }
+  return `${config.provider === "mcp" ? config.lastProvider : config.provider} ${addressOf(address)}`;
+}
+
+/** Before the provider or address is edited: the saved key stays with the one in use now and is sent to no other. */
+export function holdAiKey() {
+  const config = readAiConfig();
+  if (!config.heldAddress && config.baseUrl) writeAiConfig({ heldAddress: keyPlace(config) });
+}
+
+/** Whether the saved key belongs to this provider and address. */
+export function keyFits(config: Parameters<typeof keyPlace>[0]): boolean {
+  const now = readAiConfig();
+  return keyPlace(config) === (now.heldAddress || keyPlace(now));
+}
+
+/** Whether a key is saved here that belongs to another address than the one in Settings now. */
+export function aiKeyMoved(): boolean {
+  return !!current(slot("provider"))?.key && !hasAiKey();
 }
 
 /** Where a remembered key is kept: encrypted on this device, or nowhere (memory only). */
@@ -322,7 +362,7 @@ async function indexedRecords(): Promise<SecretRecords | null> {
   };
 }
 
-type KeyState = { vault: KeyVault | null; key: string; remembered: boolean };
+type KeyState = { vault: KeyVault | null; key: string; remembered: boolean; /** The mark it was read or written under. */ mark: string };
 /** A key by its name, and by its vault where the vault has its own. */
 const slot = (name: AiKeyName) => { const own = name.startsWith("agent:") ? vault : scope(); return own ? `${name}@${own}` : name; };
 let vaultSource: ((slot: string) => Promise<KeyVault | null>) = async (name) => {
@@ -332,11 +372,27 @@ let vaultSource: ((slot: string) => Promise<KeyVault | null>) = async (name) => 
 let keyStates: Partial<Record<string, KeyState>> = {};
 let loading: Partial<Record<string, Promise<void>>> = {};
 
+// The settings are shared by every open window, a loaded key is not. Each write
+// of a key leaves a new random mark beside the settings, before anything else
+// changes: a window that holds the key under another mark no longer has one.
+const MARK_KEY = "pkm-ai-mark";
+let marks = true;
+function markOf(at: string): string {
+  try { return (marks && storage()?.getItem(`${MARK_KEY}:${at}`)) || ""; } catch { return ""; }
+}
+function mark(at: string, state: KeyState) {
+  if (!marks) return;
+  try { storage()?.setItem(`${MARK_KEY}:${at}`, globalThis.crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`); } catch { /* storage full or blocked */ }
+  state.mark = markOf(at);
+}
+const current = (at: string): KeyState | undefined => { const state = keyStates[at]; return state && state.mark === markOf(at) ? state : undefined; };
+
 /**
  * Keeps the key in memory only and never tries IndexedDB: for the no-trace
  * server mode, where any storage use is a violation even when it would fail.
  */
 export function keepAiKeyInMemory() {
+  marks = false;
   setKeyVault(null);
 }
 
@@ -349,23 +405,37 @@ export function setKeyVault(keys: KeyVault | null, others: (slot: string) => Key
 
 /** Loads a remembered key once; later calls wait for the same load. */
 export function loadAiKey(name: AiKeyName = "provider"): Promise<void> {
-  const at = slot(name);
-  if (keyStates[at]) return Promise.resolve();
+  return loadSlot(slot(name));
+}
+function loadSlot(at: string): Promise<void> {
+  if (current(at)) return Promise.resolve();
   return loading[at] ??= (async () => {
-    let vault: KeyVault | null = null;
-    let key = "";
-    try {
-      vault = await vaultSource(at);
-      key = (await vault?.load()) ?? "";
-    } catch { key = ""; }
-    keyStates[at] = { vault, key, remembered: !!key };
+    for (;;) {
+      const now = markOf(at);
+      let vault: KeyVault | null = null;
+      let key = "";
+      try {
+        vault = await vaultSource(at);
+        key = (await vault?.load()) ?? "";
+      } catch { key = ""; }
+      // Another window wrote a key meanwhile: what was read may be the old one.
+      if (now !== markOf(at)) continue;
+      keyStates[at] = { vault, key, remembered: !!key, mark: now };
+      break;
+    }
+    delete loading[at];
     changed();
   })();
 }
 
-/** The key, for the request headers only. Never render it. Empty until loadAiKey has finished. */
-export function readAiKey(name: AiKeyName = "provider"): string {
-  return keyStates[slot(name)]?.key ?? "";
+/**
+ * The key, for the request headers only. Never render it. Empty until loadAiKey
+ * has finished, and when `config`, the settings the request goes out with, name
+ * an address the key was not saved for: Settings may have changed since they were read.
+ */
+export function readAiKey(name: AiKeyName = "provider", config: AiConfig = readAiConfig()): string {
+  if (name === "provider" && !keyFits(config)) return "";
+  return current(slot(name))?.key ?? "";
 }
 
 export function hasAiKey(name: AiKeyName = "provider"): boolean {
@@ -382,21 +452,41 @@ export function aiKeyStorage(name: AiKeyName = "provider"): KeyStorage {
   return keyStates[slot(name)]?.vault ? "encrypted" : "memory";
 }
 
-/** Sets the key for this tab and, when `remember` is set and the device allows it, encrypted on this device. Empty removes it. */
-export async function writeAiKey(key: string, remember = true, name: AiKeyName = "provider") {
+/**
+ * Sets the key for this tab and, when `remember` is set and the device allows it, encrypted on this device. Empty removes it.
+ * The old key goes from the disk first and the new one comes after: at no moment, and after no crash, is a key kept with
+ * another one's address. False: the disk did not let the old one go, and nothing changed. An address must not change then.
+ */
+export async function writeAiKey(key: string, remember = true, name: AiKeyName = "provider"): Promise<boolean> {
   const at = slot(name);
   await loadAiKey(name);
   const state = keyStates[at]!;
-  state.key = key;
+  const old = state.key;
+  const held = name === "provider" && at === slot(name) && !!readAiConfig().heldAddress;
+  state.key = "";
+  mark(at, state);
+  try { await state.vault?.clear(); } catch { state.key = old; changed(); return false; }
   state.remembered = false;
+  if (held) {
+    // Another vault came first: its settings are not touched.
+    if (at !== slot(name)) return true;
+    writeAiConfig({ heldAddress: "" });
+  }
+  state.key = key;
   try {
     if (key && remember && state.vault) {
       await state.vault.save(key);
       state.remembered = true;
-    } else await state.vault?.clear();
-  } catch { state.remembered = false; }
+    }
+  } catch { /* kept for this tab */ }
+  // A window that looked in between found nothing: it looks again.
+  if (key) mark(at, state);
   changed();
+  return true;
 }
+
+/** What to say when `writeAiKey` could not. */
+export const keyStuck = () => t("ai.key.stuck", "This device could not remove the old key, so nothing was changed. Try again.");
 
 /** What this device learned from real answers: when the model last answered, and whether it takes images. */
 export type AiStatus = { answered?: number; images?: "yes" | "no"; searched?: number; problem?: string };
@@ -432,6 +522,8 @@ export function aiReady(config: AiConfig, hasKey: boolean): boolean {
 /** Subscribes to config and key changes in this tab and others. */
 export function subscribeAiConfig(listener: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
+    // Another window saved or removed a key.
+    if (event.key?.startsWith(`${MARK_KEY}:`)) { const at = event.key.slice(MARK_KEY.length + 1); if (keyStates[at]) void loadSlot(at); listener(); return; }
     if (event.key === null || event.key === CONFIG_KEY || event.key.startsWith(`${CONFIG_KEY}:`) || event.key.startsWith(`${LINK_KEY}:`)) listener();
   };
   globalThis.addEventListener?.(EVENT, listener);

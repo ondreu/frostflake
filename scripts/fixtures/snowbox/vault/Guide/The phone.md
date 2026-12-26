@@ -15,4 +15,4 @@ On a narrow window or a phone, Frostflake switches to a one-hand layout: bottom 
 
 ## Try it now
 
-Narrow this window or open Frostflake on a phone. Tap **+**, type a capture and tap **Save to Inbox**. Open a note, tap **More > Links & info**, and check its backlinks. To sync with a phone, choose **Use my sync server** under **Settings > Sync** and join the vault with the link and code.
+Narrow this window or open Frostflake on a phone. Tap **+**, type a capture and tap **Save to Inbox**. Open a note, tap **More > Links & info**, and check its backlinks. To sync with a phone, choose **Self-hosted** under **Settings > Sync** and join the vault with the link and code.

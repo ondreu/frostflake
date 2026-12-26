@@ -10,13 +10,11 @@ export type Translate = (
   values?: Record<string, string | number>,
 ) => string;
 
-export const localSetupKey = "sync.localSetup";
 export const localExplainKey = "sync.localExplain";
 export const localDesktopOnlyKey = "sync.localDesktopOnly";
 
 export function localSyncLabels(t: Translate, peerAvailable: boolean) {
   return {
-    setup: peerAvailable ? t(localSetupKey, "Between my devices") : null,
     explain: t(
       localExplainKey,
       "No server needed. Your notes go straight from one device to the other, encrypted end to end.",

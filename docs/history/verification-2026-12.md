@@ -3059,6 +3059,29 @@ Branch `claude/eloquent-ramanujan-4iur1y`, in a session container without
   yet"; the corner said "Synced" while the relay was away.
 - Known: after a cut in the middle of a session the next one can take 30 s.
 
+## AI and its settings (December 26, 2026, `claude/hopeful-volta-eywgon`)
+
+- **Selection.** `ai-selection.test.ts`: without the bound a skill on selected
+  text rewrote the whole note; with it such a call is refused and only the
+  selected bytes can change.
+- **Two devices.** `web_ai_devices.mjs` (new, in `web_checks.sh`): two browser
+  profiles, a real `pkm-sync-server`, two made-up providers that record every
+  request. A skill, an agent, its memory and an outside agent's chat arrive byte
+  for byte, and memory comes back the other way. The second device shows the
+  whole address, sends nothing before the yes and then uses its own key. With a
+  changed address it goes on with the old one until it is answered, and the old
+  key does not go to the new address. Neither key is in a vault file, in
+  localStorage or in the server's folder.
+- **Also run:** `ai-connection.test.ts`, `ai-fold.test.ts`, the other
+  `packages/ui` and `apps/web` tests, `web_ai_{chat,agents,workspace}` light and
+  dark, `web_ai_{tools,requests,surfaces}`, settings, sync page, shell, side
+  panel, `web_sync`, server setup and rotation, conflict resolver, both
+  sync conflict loops (50 of 50 each), welcome, spike; Rust `ai_files` in `pkm-core` and `pkm-vault-fs`.
+- **Not run:** the desktop window and Android scripts changed for the new
+  Settings steps. `web_ui_feedback_verify.mjs`
+  (in no check script) stops at its first check, the phone's home icon, before
+  it reaches the steps changed here.
+
 ## December 26, 2026
 
 **Canvas and graph.** Branch `claude/vibrant-sagan-hrzgx6`.

@@ -1,4 +1,4 @@
-// Settings → AI → "Your AI client (MCP)": the user's own AI app works with the
+// Settings → AI → MCP: the user's own AI app works with the
 // vault over MCP, with its own model, account and window. The desktop app has
 // the server inside; elsewhere the program pkm-mcp serves the folder.
 import { useEffect, useState, useSyncExternalStore } from "react";

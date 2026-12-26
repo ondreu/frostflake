@@ -32,7 +32,7 @@ export async function makeCard(turns: ChatTurn[], signal: AbortSignal, onProgres
   const history = [...turns];
   for (let attempt = 0; ; attempt++) {
     let answer = "";
-    for await (const event of streamChat({ config, key: readAiKey(), system: CARD_RULES, turns: history, tools: [], signal, fetch: run })) {
+    for await (const event of streamChat({ config, key: readAiKey("provider", config), system: CARD_RULES, turns: history, tools: [], signal, fetch: run })) {
       if (event.type === "text") { answer += event.delta; onProgress?.(answer.length); }
     }
     noteAiStatus({ answered: Date.now(), problem: undefined }, config);
