@@ -178,6 +178,9 @@ try {
 
   // 3. Settings → Sync: the device map.
   await window.click(await window.css(".sync-state"));
+  await window.until("return [...document.querySelectorAll('.settings-workspace button')].some((button) => button.textContent.trim() === 'Mesh sync')");
+  await window.run(`[...document.querySelectorAll('.settings-workspace button')]
+    .find((button) => button.textContent.trim() === 'Mesh sync').click()`);
   await window.until("return document.querySelectorAll('.settings-workspace .device-list li').length === 3");
   const rows = await window.run(`return [...document.querySelectorAll('.device-list li')].map((li) =>
     [li.querySelector('.device-name').textContent, li.querySelector('.device-contact')?.textContent ?? '',
