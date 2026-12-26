@@ -590,9 +590,13 @@ mod tests {
         .validate()
         .unwrap();
 
-        // What the server sees: no path, no text.
+        // What the server sees: no path, no text. The words looked for hold a
+        // sign Base64 has not: a short plain word turns up in it by chance.
         let wire = serde_json::to_string(&version).unwrap();
-        assert!(!wire.contains("Daily") && !wire.contains("pump"), "{wire}");
+        assert!(
+            private.path.contains(".md") && !wire.contains(".md") && !wire.contains("Plan the"),
+            "{wire}"
+        );
         let version: Version = serde_json::from_str(&wire).unwrap();
         assert_eq!(open_metadata(&keys, vault, &version).unwrap(), private);
         let sealed: Vec<_> = blobs.into_iter().map(|(_, blob)| blob).collect();
