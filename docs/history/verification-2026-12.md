@@ -3036,9 +3036,9 @@ writes daily.
 - **Also run:** `ai-connection.test.ts`, `ai-fold.test.ts`, the other
   `packages/ui` and `apps/web` tests, `web_ai_{chat,agents,workspace}` light and
   dark, `web_ai_{tools,requests,surfaces}`, settings, sync page, shell, side
-  panel, `web_sync`, server setup and rotation, conflict resolver, welcome,
-  spike; Rust `ai_files` in `pkm-core` and `pkm-vault-fs`.
+  panel, `web_sync`, server setup and rotation, conflict resolver, both
+  sync conflict loops (50 of 50 each), welcome, spike; Rust `ai_files` in `pkm-core` and `pkm-vault-fs`.
 - **Not run:** the desktop window and Android scripts changed for the new
-  Settings steps, and the two sync conflict loops. `web_ui_feedback_verify.mjs`
+  Settings steps. `web_ui_feedback_verify.mjs`
   (in no check script) stops at its first check, the phone's home icon, before
   it reaches the steps changed here.
