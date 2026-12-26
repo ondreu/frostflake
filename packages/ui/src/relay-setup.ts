@@ -50,12 +50,32 @@ export const relayCompose = (domain: string) => `${service(domain)}
   caddy:
     image: caddy:2
     restart: unless-stopped
-    command: caddy reverse-proxy --from https://${domain} --to relay:3340
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
     ports:
       - "443:443"
       - "80:80"
     volumes:
       - caddy-data:/data
+
+configs:
+  caddyfile:
+    content: |
+      {
+        # A browser sends the relay's token in this header: keep it out of the log.
+        log {
+          format filter {
+            wrap json
+            fields {
+              request>headers>Sec-Websocket-Protocol delete
+            }
+          }
+        }
+      }
+      https://${domain} {
+        reverse_proxy relay:3340
+      }
 
 volumes:
   relay-data:

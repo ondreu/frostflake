@@ -2,9 +2,12 @@
 //!
 //! ```text
 //! pkm-relay DIR serve HOST LISTEN   runs it; HOST is the public name
-//! pkm-relay DIR serve-open HOST LISTEN
+//! pkm-relay DIR serve-open HOST LISTEN [ORIGIN…]
 //!                                   the same for every device, with limits
-//!                                   (the project's relay; behind a tunnel)
+//!                                   (the project's relay; behind a tunnel);
+//!                                   with ORIGIN, such as
+//!                                   https://app.example.com, web pages from
+//!                                   elsewhere are turned away
 //! pkm-relay DIR link                prints the link for the devices
 //! pkm-relay DIR new-token           replaces the token (then restart it)
 //! ```
@@ -19,7 +22,7 @@ use std::{path::Path, process::ExitCode};
 static MEMORY: pkm_relay::Counted = pkm_relay::Counted;
 
 const USAGE: &str =
-    "usage: pkm-relay DIR serve HOST LISTEN | serve-open HOST LISTEN | link | new-token";
+    "usage: pkm-relay DIR serve HOST LISTEN | serve-open HOST LISTEN [ORIGIN…] | link | new-token";
 
 const HOST_FILE: &str = "host";
 
@@ -53,13 +56,25 @@ fn run(args: &[&str]) -> Result<(), String> {
             // takes it from here instead of asking again.
             std::fs::write(Path::new(dir).join(HOST_FILE), host)
                 .map_err(|error| format!("{dir}: {error}"))?;
-            serve(host, listen, Some(token))
+            serve(host, async |url| {
+                pkm_relay::start(listen, url, Some(token)).await
+            })
         }
-        [_, "serve-open", host, listen] => {
+        [_, "serve-open", host, listen, origins @ ..] => {
             let listen = listen
                 .parse()
                 .map_err(|_| "LISTEN is an address such as 0.0.0.0:3340")?;
-            serve(host, listen, None)
+            // As a browser sends it, or it would never match.
+            if origins.iter().any(|origin| {
+                let name = origin.split_once("://").map(|(_, name)| name);
+                name.is_none_or(|name| name.is_empty() || name.contains('/'))
+            }) {
+                return Err("ORIGIN is an address such as https://app.example.com".into());
+            }
+            let origins = origins.iter().map(|origin| origin.to_lowercase()).collect();
+            serve(host, async |url| {
+                pkm_relay::start_open(listen, url, pkm_relay::OPEN, origins).await
+            })
         }
         [dir, "link"] => {
             let token = stored(dir)?.ok_or("no token yet; start the relay first")?;
@@ -77,11 +92,14 @@ fn run(args: &[&str]) -> Result<(), String> {
     }
 }
 
-fn serve(host: &str, listen: std::net::SocketAddr, token: Option<String>) -> Result<(), String> {
+fn serve(
+    host: &str,
+    start: impl AsyncFnOnce(&str) -> Result<iroh_relay::server::Server, String>,
+) -> Result<(), String> {
     let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
     runtime.block_on(async {
-        let server = pkm_relay::start(listen, &format!("https://{host}/"), token).await?;
-        println!("pkm-relay: serving https://{host}/ on {listen}");
+        let server = start(&format!("https://{host}/")).await?;
+        println!("pkm-relay: serving https://{host}/");
         stopped().await;
         server.shutdown().await.map_err(|error| error.to_string())
     })

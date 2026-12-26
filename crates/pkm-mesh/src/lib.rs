@@ -76,6 +76,11 @@ impl Hash {
     pub fn hex(&self) -> String {
         self.0.iter().map(|byte| format!("{byte:02x}")).collect()
     }
+
+    /// Reads what [`Hash::hex`] wrote.
+    pub fn from_hex(text: &str) -> Option<Self> {
+        MemberKey::from_hex(text).map(|key| Self(key.0))
+    }
 }
 
 impl std::fmt::Debug for Hash {

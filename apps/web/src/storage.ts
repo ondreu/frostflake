@@ -85,13 +85,19 @@ type OpfsFolderState = {
 
 // One random generation per vault lifetime. It lives beside the journal, so
 // deleting a vault removes it; a later vault with the same name gets a new one.
-async function readGeneration(directory: FileSystemDirectoryHandle, name: string): Promise<string> {
+// So does one whose notes folder is gone while the journal is not: without
+// that, sync would take the lost notes for deleted ones.
+async function readGeneration(origin: FileSystemDirectoryHandle, directory: FileSystemDirectoryHandle, name: string): Promise<string> {
   const load = async (): Promise<string> => {
+    const there = await origin.getDirectoryHandle(name).then(() => true, (error: unknown) => {
+      if (error instanceof DOMException && error.name === "NotFoundError") return false;
+      throw error;
+    });
     const handle = await directory.getFileHandle(FOLDER_GENERATION_FILE, { create: true });
     const existing = new TextDecoder().decode(
       new Uint8Array(await (await handle.getFile()).arrayBuffer()),
     ).trim();
-    if (existing) return existing;
+    if (existing && there) return existing;
     const value = newVaultGeneration();
     const writable = await handle.createWritable();
     try {
@@ -101,6 +107,8 @@ async function readGeneration(directory: FileSystemDirectoryHandle, name: string
       await writable.abort().catch(() => undefined);
       throw error;
     }
+    // Last, so that a cut before it does all of this again.
+    await origin.getDirectoryHandle(name, { create: true });
     return value;
   };
   return "locks" in navigator
@@ -134,12 +142,12 @@ export class OpfsStore implements NoteStore {
 
   static async open(core: Core, name = "rust-pkm-spike"): Promise<OpfsStore> {
     const origin = await navigator.storage.getDirectory();
-    const root = await origin.getDirectoryHandle(name, { create: true });
     // Keep recovery records beside the existing private history, outside
     // the vault's file tree and its sync/export listings.
     const side = await origin.getDirectoryHandle(`${name}-snapshots`, { create: true });
     const directory = await side.getDirectoryHandle(FOLDER_JOURNAL_DIR, { create: true });
-    const generation = await readGeneration(directory, name);
+    const generation = await readGeneration(origin, directory, name);
+    const root = await origin.getDirectoryHandle(name, { create: true });
     const pending = await directory.getFileHandle(FOLDER_PENDING_FILE, { create: true });
     return new OpfsStore(root, core, name, { directory, pending, generation });
   }

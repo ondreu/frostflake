@@ -1,6 +1,6 @@
 //! What the page gives: the vault's files and the device's private storage.
 
-use std::cell::Cell;
+use std::{cell::RefCell, collections::HashMap};
 
 use js_sys::{Array, Uint8Array};
 use pkm_mesh::disk::AsyncDisk;
@@ -13,9 +13,10 @@ const HOSTS: &str = r#"
 /** The vault and this device's private storage. Every method rejects on
  * failure. */
 export interface MeshHost {
-  /** Every file with the SHA-256 (hex) of its bytes. Rejects when the vault
-   * is not the one this device last synced. */
-  list(): Promise<[string, string][]>;
+  /** Every file with the SHA-256 (hex) of its bytes and when it was written
+   * (milliseconds; null where a finished write is never lost). Rejects when
+   * the vault is not the one this device last synced, or its storage is gone. */
+  list(): Promise<[string, string, number | null][]>;
   /** Files the last list() left out: too large, or with a name this
    * browser's storage does not take. */
   leftOut(): Promise<string[]>;
@@ -144,27 +145,21 @@ impl MeshHost {
     }
 }
 
-#[derive(Debug)]
-pub enum DiskError {
-    /// Nothing is left of a vault that had files.
-    Emptied,
-    Host(String),
-}
-
-/// The vault as the mesh sees it.
+/// The vault as the mesh sees it. One that holds no file is a vault whose
+/// user deleted every note; storage that was lost makes `list` fail instead.
 pub struct WebDisk<'a> {
     pub host: &'a MeshHost,
-    /// Whether an empty folder is a lost one; see [`DiskError::Emptied`].
-    pub expects_files: Cell<bool>,
-}
-
-fn host_error(error: JsValue) -> DiskError {
-    DiskError::Host(message(&error))
+    /// When each file of the last list was written, where that is known.
+    pub written: RefCell<HashMap<String, u64>>,
 }
 
 impl WebDisk<'_> {
-    async fn rules(&self) -> Result<SyncRules, DiskError> {
-        let bytes = self.host.settings().await.map_err(host_error)?;
+    async fn rules(&self) -> Result<SyncRules, String> {
+        let bytes = self
+            .host
+            .settings()
+            .await
+            .map_err(|error| message(&error))?;
         let bytes = (!bytes.is_null() && !bytes.is_undefined())
             .then(|| Uint8Array::unchecked_from_js(bytes).to_vec());
         Ok(SyncRules::new(SyncSettings::parse(bytes.as_deref())))
@@ -179,59 +174,66 @@ pub fn revision(bytes: &[u8]) -> String {
 }
 
 impl AsyncDisk for WebDisk<'_> {
-    type Error = DiskError;
+    type Error = String;
 
-    async fn list(&self) -> Result<Vec<(String, String)>, DiskError> {
-        let listed = self.host.list().await.map_err(host_error)?;
+    async fn list(&self) -> Result<Vec<(String, String)>, String> {
+        let listed = self.host.list().await.map_err(|error| message(&error))?;
         let mut files = Vec::new();
+        let mut written = HashMap::new();
         for file in Array::from(&listed).iter() {
             let file = Array::from(&file);
             match (file.get(0).as_string(), file.get(1).as_string()) {
-                (Some(path), Some(revision)) => files.push((path, revision)),
-                _ => return Err(DiskError::Host("the file list does not read".into())),
+                (Some(path), Some(revision)) => {
+                    if let Some(at) = file.get(2).as_f64() {
+                        written.insert(path.clone(), at as u64);
+                    }
+                    files.push((path, revision));
+                }
+                _ => return Err("the file list does not read".into()),
             }
         }
-        if files.is_empty() && self.expects_files.get() {
-            return Err(DiskError::Emptied);
-        }
+        *self.written.borrow_mut() = written;
         let rules = self.rules().await?;
         files.retain(|(path, _)| syncable(path, &rules));
         Ok(files)
     }
 
-    async fn read(&self, path: &str) -> Result<Vec<u8>, DiskError> {
-        let bytes = self.host.read(path).await.map_err(host_error)?;
+    async fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        let bytes = self
+            .host
+            .read(path)
+            .await
+            .map_err(|error| message(&error))?;
         Ok(Uint8Array::unchecked_from_js(bytes).to_vec())
     }
 
-    async fn write(
-        &self,
-        path: &str,
-        bytes: &[u8],
-        expected: Option<&str>,
-    ) -> Result<(), DiskError> {
+    async fn write(&self, path: &str, bytes: &[u8], expected: Option<&str>) -> Result<(), String> {
         let expected = expected.map(str::to_owned);
         let written = self.host.write(path, bytes.into(), expected).await;
-        written.map(|_| ()).map_err(host_error)
+        written.map(|_| ()).map_err(|error| message(&error))
     }
 
-    async fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), DiskError> {
+    async fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), String> {
         let renamed = self.host.rename(from, to, expected).await;
-        renamed.map(|_| ()).map_err(host_error)
+        renamed.map(|_| ()).map_err(|error| message(&error))
     }
 
-    async fn delete(&self, path: &str, expected: &str) -> Result<(), DiskError> {
+    async fn delete(&self, path: &str, expected: &str) -> Result<(), String> {
         let removed = self.host.remove(path, expected).await;
-        removed.map(|_| ()).map_err(host_error)
+        removed.map(|_| ()).map_err(|error| message(&error))
     }
 
     fn revision(&self, bytes: &[u8]) -> String {
         revision(bytes)
     }
 
-    async fn kept_apart<'a>(&self, paths: &[&'a str]) -> Result<Vec<&'a str>, DiskError> {
+    async fn kept_apart<'a>(&self, paths: &[&'a str]) -> Result<Vec<&'a str>, String> {
         let rules = self.rules().await?;
-        let left_out = self.host.left_out().await.map_err(host_error)?;
+        let left_out = self
+            .host
+            .left_out()
+            .await
+            .map_err(|error| message(&error))?;
         let left_out: Vec<String> = Array::from(&left_out)
             .iter()
             .filter_map(|path| path.as_string())

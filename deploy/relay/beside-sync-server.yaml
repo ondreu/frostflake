@@ -4,7 +4,9 @@
 #   docker compose up -d
 #   docker compose exec relay pkm-relay /data link
 #
-# Add this to the sync server's Caddyfile, then restart its Caddy:
+# Add this to the sync server's Caddyfile, then restart its Caddy. Its first
+# block must keep Sec-Websocket-Protocol out of the log, as the one in
+# deploy/sync-server/Caddyfile does: browsers send the relay's token there.
 #
 #   relay.example.com {
 #     reverse_proxy relay:3340

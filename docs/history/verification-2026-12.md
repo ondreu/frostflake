@@ -3027,7 +3027,7 @@ Branch `claude/eloquent-ramanujan-4iur1y`, in a session container without
 
 - First a proof: iroh 1.7 in Chromium connects through `pkm-relay` to a native
   endpoint and to another browser, 667,870 Brotli bytes alone.
-- The module: 4,393,948 raw / 1,202,968 Brotli bytes, cap 1,262,000. It is not
+- The module: 4,398,590 raw / 1,205,026 Brotli bytes, cap 1,262,000. It is not
   part of the offline shell; whoever joins a group fetches and then keeps it.
 - `web_mesh.mjs`, five parts side by side in about two minutes. The browser
   reaches the relay through a wire of its own that the test cuts. A container's
@@ -3057,7 +3057,23 @@ Branch `claude/eloquent-ramanujan-4iur1y`, in a session container without
   sync of that browser until there is space; Settings shows the error.
 - Also fixed on the way: a notebook that joined while open kept saying "No notes
   yet"; the corner said "Synced" while the relay was away.
-- Known: after a cut in the middle of a session the next one can take 30 s.
+- Known: after a cut in the middle of a session the next one can take 30 s
+  (5 of 113 conflicts answered between two browsers whose connection was cut).
+- A second review, each fixed with a test that failed before:
+  1. After `not_owner` a tab took the device back while the other one ran it,
+     and so on in turns (`mesh-tabs.test.ts`, the part `common`).
+  2. After a power cut, a file back at its text before the user's own edit
+     undid that edit on every device (`a_power_cut_that_undoes_writes_is_no_edit`).
+  3. A vault whose last note was deleted counted as lost storage, and the note
+     came back (the new part `emptied`; `opfs-sync-state.test.ts` for storage
+     that is really gone).
+  4. Found on the way: a file over 100 MB that was still being written when it
+     was listed passed the limit and held up sync (`vault-revisions.test.ts`).
+- Caddy writes the headers of a failed request to its log, and with them the
+  relay's token a browser sends. Seen with Caddy and the old configuration, gone
+  with the new ones; `docker_relay.py` checks it.
+- The open relay can turn away web pages from other addresses
+  (`serve-open HOST LISTEN ORIGIN…`); the project's relay does not do so yet.
 
 ## AI and its settings (December 26, 2026, `claude/hopeful-volta-eywgon`)
 

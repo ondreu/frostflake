@@ -50,7 +50,7 @@ async function meshHost(vault: MeshVault, files: OpfsStore | IndexedDbStore, sta
       const listed = await listing.list();
       // Asked last: files that went away with their vault are not deletions.
       if (await files.currentGeneration() !== generation) throw new Error("The vault is no longer in this browser.");
-      return listed;
+      return listed.map(([path, revision]) => [path, revision, listing.modified(path)]);
     },
     leftOut: async () => [...listing.oversized(), ...refused],
     settings: () => files.readBytes(SETTINGS_FILE),

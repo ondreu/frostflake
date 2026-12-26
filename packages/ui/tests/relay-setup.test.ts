@@ -13,6 +13,8 @@ test("the wizard hands out the files that are checked with Docker", () => {
   assert.ok(relayCompose("r.example.org").includes('"serve", "r.example.org"'));
   assert.ok(!relayCompose("r.example.org").includes(domain));
   for (const text of [startCommand, linkCommand]) assert.ok(deployed("compose.yaml").includes(`#   ${text}\n`), text);
+  const kept = "request>headers>Sec-Websocket-Protocol delete";
+  for (const file of [relayCompose(domain), deployed("../sync-server/Caddyfile")]) assert.ok(file.includes(kept), "a browser's token stays out of the log");
   const site = relayCaddySite(domain).trim().split("\n").map((line) => line.trim());
   assert.ok(site.every((line) => deployed("beside-sync-server.yaml").includes(line)));
 });

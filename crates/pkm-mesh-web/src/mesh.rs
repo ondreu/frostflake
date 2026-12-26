@@ -25,7 +25,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::{
-    host::{DiskError, MeshHost, WebDisk, revision},
+    host::{MeshHost, WebDisk, revision},
     net::{Node, Standing, WebConn, open_incoming},
 };
 
@@ -96,36 +96,22 @@ impl State {
 
     /// Takes the vault's edits in and writes the mesh's view there.
     async fn reconcile(&mut self, host: &MeshHost) -> Result<Report, String> {
-        match self.reconcile_once(host).await {
-            Err(DiskError::Emptied) => {
-                // Lost storage, not a user who deleted everything, and only
-                // here: the notes come back from the group.
-                self.applied = Applied::default();
-                self.unsettled = Unsettled::default();
-                self.save_applied(host).await?;
-                self.reconcile_once(host).await
-            }
-            result => result,
-        }
-        .map_err(|error| match error {
-            DiskError::Host(message) => message,
-            DiskError::Emptied => "the vault has no files".into(),
-        })
-    }
-
-    async fn reconcile_once(&mut self, host: &MeshHost) -> Result<Report, DiskError> {
-        self.flush(host).await.map_err(DiskError::Host)?;
+        self.flush(host).await?;
         let disk = WebDisk {
             host,
-            expects_files: Cell::new(false),
+            written: RefCell::default(),
         };
-        let paths = self.applied.paths();
-        let apart = disk.kept_apart(&paths).await?.len();
-        disk.expects_files.set(paths.len() > apart);
+        let since = js_sys::Date::now() as u64;
         if !self.healed {
             let listed = disk.list().await?;
-            self.unsettled
-                .heal(&self.device, &mut self.applied, &listed, &revision(b""));
+            let times = disk.written.take();
+            self.unsettled.heal(
+                &self.device,
+                &mut self.applied,
+                &listed,
+                &|path| times.get(path).copied(),
+                &revision(b""),
+            );
             self.healed = true;
         } else if self.stopped {
             let listed = disk.list().await?;
@@ -150,32 +136,14 @@ impl State {
         // Never ahead of the log: after a restart, an edit marked as taken
         // that the log does not hold would be overwritten.
         if !matches!(result, Err(ReconcileError::Save(_))) && self.applied != before {
-            let unknown;
-            let report = match &result {
-                Ok(report) => report,
-                // Which files it still wrote is not known: any may have been.
-                Err(_) => {
-                    unknown = Report {
-                        written: self
-                            .applied
-                            .paths()
-                            .into_iter()
-                            .map(str::to_owned)
-                            .collect(),
-                        ..Report::default()
-                    };
-                    &unknown
-                }
-            };
-            self.unsettled.note(&before, &self.applied, report, now());
-            self.save_applied(host).await.map_err(DiskError::Host)?;
+            self.unsettled.note(&before, &self.applied, since, now());
+            self.save_applied(host).await?;
         } else if self.unsettled.settle(now()) {
-            self.save_applied(host).await.map_err(DiskError::Host)?;
+            self.save_applied(host).await?;
         }
         self.stopped = result.is_err();
         result.map_err(|error| match error {
-            ReconcileError::Disk(error) => error,
-            ReconcileError::Save(message) => DiskError::Host(message),
+            ReconcileError::Disk(message) | ReconcileError::Save(message) => message,
         })
     }
 }

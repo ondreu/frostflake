@@ -59,10 +59,20 @@ test("a browser says that both must be online, and when its relay is away", () =
   assert.equal(synced.tone, "ok");
   assert.equal(browserSummary(map([me, device({ via: "relay" })]), relay("connected")).label, "Synced");
   assert.match(synced.lines.join(" "), /only while this tab and another device with the app open are online at the same time/);
-  for (const state of ["unreachable", "refused"] as const) {
-    const away = browserGlance(map([me, device({ via: "relay" })]), relay(state));
-    assert.deepEqual([away.tone, away.title], ["trouble", "The relay cannot be reached"]);
-    assert.deepEqual(browserSummary(map([me, device({ via: "relay" })]), relay(state)), { tone: "trouble", label: "Relay not reached" });
+  const group = map([me, device({ via: "relay" })]);
+  for (const [standing, title, label] of [
+    [relay("unreachable"), "The relay cannot be reached", "Relay not reached"],
+    [relay("refused"), "The relay does not let this browser in", "Relay refused"],
+    [null, "No relay is set in this browser", "No relay"],
+  ] as const) {
+    const away = browserGlance(group, standing);
+    assert.deepEqual([away.tone, away.title], ["trouble", title]);
+    assert.deepEqual(browserSummary(group, standing), { tone: "trouble", label });
   }
+  assert.match(browserGlance(group, relay("refused")).lines[0], /does not accept the saved link/);
+  const full = browserGlance(group, { host: "relay.frostflake.dev", state: "refused" });
+  assert.match(full.lines[0], /may be full/);
+  assert.doesNotMatch(full.lines.join(" "), /link|server/, "the shared relay has no link");
+  assert.equal(browserGlance({ ...group, state: "starting" }, null).tone, "busy");
   assert.equal(browserGlance(map([me, device({ status: "removed", active: false })]), relay("connected")).lines[0], "Your other devices were removed from the group.");
 });

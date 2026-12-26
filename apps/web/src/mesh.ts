@@ -8,12 +8,11 @@ import type { PendingConflict } from "../../../packages/ui/src/host.ts";
 import { PUBLIC_RELAY } from "../../../packages/ui/src/pairing-copy.ts";
 import { USE_PUBLIC_RELAY, type RelayView } from "../../../packages/ui/src/relay-setup.ts";
 import { MeshClient } from "./mesh-client.ts";
+import { meshLock } from "./mesh-state.ts";
 import type { MeshCall, MeshStatus, MeshVault } from "./mesh-types.ts";
 
 export { forgetMesh, hasMesh } from "./mesh-state.ts";
 export type { MeshStatus, MeshVault } from "./mesh-types.ts";
-
-export const meshLock = (vault: string) => `rust-pkm-mesh:${vault}`;
 
 /** How long another tab may take to answer. */
 const PATIENCE_MS = 20_000;
@@ -45,6 +44,7 @@ export class WebMesh {
   private asked = new Map<number, { resolve: (value: never) => void; reject: (error: Error) => void }>();
   /** Lets go of the lock. */
   private release = () => {};
+  private retry = 0;
 
   /** `onStopped`: this browser is no longer a device of the group. */
   constructor(vault: MeshVault, private readonly onStopped: () => void = () => {}) {
@@ -56,12 +56,7 @@ export class WebMesh {
   /** Syncs from this tab, or once the tab that does is closed. */
   start() {
     const { signal } = this.over;
-    void navigator.locks.request(meshLock(this.vault.id), { signal }, () => new Promise<void>((release) => {
-      this.release = release;
-      this.leads = true;
-      if (signal.aborted) release();
-      else void this.run();
-    })).catch(() => undefined);
+    this.queue();
     addEventListener("online", () => this.send(["online"]), { signal });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") this.hiddenAt = Date.now();
@@ -70,6 +65,36 @@ export class WebMesh {
     }, { signal });
     this.say({ asks: "status" });
   }
+
+  /**
+   * Waits for the lock and runs the device for as long as this tab has it.
+   * Only then may the device be opened: that takes it from whoever had it.
+   */
+  private queue() {
+    const { signal } = this.over;
+    if (signal.aborted) return;
+    void navigator.locks.request(meshLock(this.vault.id), { signal }, () => new Promise<void>((release) => {
+      this.release = release;
+      if (signal.aborted) return release();
+      this.leads = true;
+      void this.run();
+    })).catch(() => undefined).then(() => {
+      // Let go of, or taken by a tab that deletes the vault.
+      this.leads = false;
+      this.end();
+      // Behind every tab that waits.
+      window.setTimeout(() => this.queue(), this.pause());
+    });
+  }
+
+  /** Ends the worker, and any plan to start another. */
+  private end() {
+    window.clearTimeout(this.retry);
+    this.client?.terminate();
+    this.client = null;
+  }
+
+  private pause = () => Math.min(RESTART_MS * 2 ** this.failures++, LONGEST_RESTART_MS);
 
   current = () => this.status;
 
@@ -93,12 +118,17 @@ export class WebMesh {
   }
 
   private async run() {
-    if (this.over.signal.aborted) return;
+    if (this.over.signal.aborted || !this.leads) return;
     const client = new MeshClient((event) => {
       if (client !== this.client) return;
       if ("status" in event) {
         this.failures = 0;
         this.set(event.status);
+      } else if ("failed" in event && event.failed === "not_owner") {
+        // Another tab runs the device. Starting again would take it back
+        // while that one goes on.
+        this.end();
+        this.release();
       } else if ("failed" in event) this.again();
     });
     this.client = client;
@@ -119,12 +149,11 @@ export class WebMesh {
 
   /** What the worker saved is whole: a new one carries on from there. */
   private again() {
-    this.client?.terminate();
-    this.client = null;
+    this.end();
     if (this.status) {
       this.set({ ...this.status, map: { ...this.status.map, state: "error" } });
     }
-    window.setTimeout(() => void this.run(), Math.min(RESTART_MS * 2 ** this.failures++, LONGEST_RESTART_MS));
+    this.retry = window.setTimeout(() => void this.run(), this.pause());
   }
 
   private hear(message: Message) {
@@ -203,8 +232,7 @@ export class WebMesh {
   stop() {
     if (this.over.signal.aborted) return;
     this.over.abort();
-    this.client?.terminate();
-    this.client = null;
+    this.end();
     this.set(null);
     this.release();
     this.channel.close();

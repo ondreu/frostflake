@@ -242,29 +242,33 @@ pub struct Unsettled(BTreeMap<String, Recent>);
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Recent {
     at: u64,
-    /// The revisions the mesh replaced here, oldest first.
+    /// When the pass that last changed it began, in milliseconds. A file
+    /// written before that is not newer than what the pass took or wrote.
+    since: u64,
+    /// The revisions replaced here, by the mesh or by the user, oldest first.
     before: Vec<String>,
+    /// What the file showed before all of them.
+    base: Vec<VersionId>,
 }
 
 impl Unsettled {
-    /// Notes what one reconcile changed, `before` and `after` it.
-    pub fn note(&mut self, before: &Applied, after: &Applied, report: &Report, now: u64) {
+    /// Notes what one reconcile changed, `before` and `after` it. It began at
+    /// `since`, in milliseconds; `now` is in seconds.
+    pub fn note(&mut self, before: &Applied, after: &Applied, since: u64, now: u64) {
         for (key, known) in &after.0 {
-            let old = before.0.get(key).map(|old| &old.revision);
-            if old == Some(&known.revision) {
+            let old = before.0.get(key);
+            if old.is_some_and(|old| old.revision == known.revision) {
                 continue;
             }
             let recent = self.0.entry(key.clone()).or_insert(Recent {
                 at: now,
+                since,
                 before: Vec::new(),
+                base: old.map(|old| old.shows.clone()).unwrap_or_default(),
             });
-            recent.at = now;
-            // Only what the mesh replaced: a file that is back at what the
-            // user had before their own edit may be that user's undo.
-            if let Some(old) = old
-                && report.written.contains(&known.path)
-            {
-                recent.before.push(old.clone());
+            (recent.at, recent.since) = (now, since);
+            if let Some(old) = old {
+                recent.before.push(old.revision.clone());
             }
         }
     }
@@ -280,11 +284,17 @@ impl Unsettled {
 
     /// Makes the next reconcile write a file again that lost its last write,
     /// given what the folder holds now. `empty` is the revision of no bytes.
+    ///
+    /// `written` says when a file was last written, in milliseconds. It tells
+    /// a write that was lost from the user's undo of it, which leaves the same
+    /// bytes. `None` is for a storage that loses no write: what it holds is
+    /// what the user wants.
     pub fn heal(
         &self,
         device: &Device,
         applied: &mut Applied,
         listed: &[(String, String)],
+        written: &dyn Fn(&str) -> Option<u64>,
         empty: &str,
     ) {
         let on_disk: BTreeMap<String, &(String, String)> = listed
@@ -299,11 +309,16 @@ impl Unsettled {
                 None => {
                     applied.0.remove(key);
                 }
-                Some((path, revision))
-                    if *path == known.path
-                        && (revision == empty || recent.before.contains(revision)) =>
-                {
-                    known.revision.clone_from(revision);
+                Some((path, revision)) if *path == known.path && *revision != known.revision => {
+                    let lost = written(path).is_some_and(|at| at < recent.since);
+                    if revision == empty || lost && recent.before.contains(revision) {
+                        known.revision.clone_from(revision);
+                    } else if lost {
+                        // Older, but no pass saw it: one of several quick
+                        // saves, or another file that was moved here. Beside
+                        // what was taken since, not on top of it.
+                        known.shows.clone_from(&recent.base);
+                    }
                 }
                 Some(_) => {}
             }
@@ -315,7 +330,11 @@ impl Unsettled {
     pub fn to_text(&self) -> String {
         self.0
             .iter()
-            .map(|(key, recent)| format!("{} {} {key}\n", recent.at, recent.before.join(",")))
+            .map(|(key, recent)| {
+                let base: Vec<String> = recent.base.iter().map(Hash::hex).collect();
+                let (before, base) = (recent.before.join(","), base.join(","));
+                format!("{} {} {before} {base} {key}\n", recent.at, recent.since)
+            })
             .collect()
     }
 
@@ -324,12 +343,23 @@ impl Unsettled {
         Self(
             text.lines()
                 .filter_map(|line| {
-                    let mut fields = line.splitn(3, ' ');
+                    let mut fields = line.splitn(5, ' ');
                     let at = fields.next()?.parse().ok()?;
-                    let before = fields.next()?.split(',');
-                    let before = before.filter(|one| !one.is_empty()).map(str::to_owned);
-                    let before = before.collect();
-                    Some((fields.next()?.to_owned(), Recent { at, before }))
+                    let since = fields.next()?.parse().ok()?;
+                    let list = |text: &str| -> Vec<String> {
+                        let all = text.split(',').filter(|one| !one.is_empty());
+                        all.map(str::to_owned).collect()
+                    };
+                    let before = list(fields.next()?);
+                    let base = list(fields.next()?);
+                    let base: Option<Vec<_>> = base.iter().map(|id| Hash::from_hex(id)).collect();
+                    let recent = Recent {
+                        at,
+                        since,
+                        before,
+                        base: base.unwrap_or_default(),
+                    };
+                    Some((fields.next()?.to_owned(), recent))
                 })
                 .collect(),
         )

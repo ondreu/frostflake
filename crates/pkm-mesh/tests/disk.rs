@@ -767,9 +767,10 @@ fn a_note_nobody_can_read_deletes_no_file() {
 fn a_power_cut_that_undoes_writes_is_no_edit() {
     for heals in [true, false] {
         let mut nodes = nodes(&[false, false]);
-        for (path, text) in [("Old.md", "one"), ("Back.md", "one"), ("Own.md", "one")] {
-            nodes[0].folder.put(path, text);
+        for path in ["Old.md", "Back.md", "Own.md", "Edited.md", "Undone.md"] {
+            nodes[0].folder.put(path, "one");
         }
+        nodes[0].folder.put("Quick.md", "one\n");
         nodes[0].reconcile();
         meet(&mut nodes, 0, 1);
         nodes[1].reconcile();
@@ -781,9 +782,13 @@ fn a_power_cut_that_undoes_writes_is_no_edit() {
 
         let mut unsettled = Unsettled::default();
         nodes[1].folder.put("Mine.md", "mine");
+        // The user's own edits, taken in the same pass.
+        nodes[1].folder.put("Edited.md", "two");
+        nodes[1].folder.put("Undone.md", "two");
+        nodes[1].folder.put("Quick.md", "one\ntwo\nthree\n");
         let before = nodes[1].applied.clone();
-        let report = nodes[1].reconcile();
-        unsettled.note(&before, &nodes[1].applied, &report, 100);
+        nodes[1].reconcile();
+        unsettled.note(&before, &nodes[1].applied, 90_000, 100);
         assert_eq!(Unsettled::from_text(&unsettled.to_text()), unsettled);
         assert!(!unsettled.clone().settle(159), "not on the disk for sure");
         assert!(unsettled.clone().settle(160));
@@ -793,8 +798,19 @@ fn a_power_cut_that_undoes_writes_is_no_edit() {
         nodes[1].folder.put("Back.md", "one");
         nodes[1].folder.put("Old.md", "");
         nodes[1].folder.remove("New.md");
+        nodes[1].folder.put("Edited.md", "one");
+        // A save between two passes, so nobody saw this text before.
+        nodes[1].folder.put("Quick.md", "one\ntwo\n");
         // Edited by the user after the cut: an edit like any other.
         nodes[1].folder.put("Own.md", "own");
+        nodes[1].folder.put("Undone.md", "one");
+        let written = |path: &str| {
+            Some(if path == "Own.md" || path == "Undone.md" {
+                95_000
+            } else {
+                80_000
+            })
+        };
         if heals {
             let Node {
                 device,
@@ -806,6 +822,7 @@ fn a_power_cut_that_undoes_writes_is_no_edit() {
                 device,
                 applied,
                 &folder.list().unwrap(),
+                &written,
                 &folder.revision(b""),
             );
         }
@@ -817,6 +834,7 @@ fn a_power_cut_that_undoes_writes_is_no_edit() {
             ("Back.md", "two"),
             ("New.md", "new"),
             ("Mine.md", "mine"),
+            ("Edited.md", "two"),
         ];
         for (path, text) in expected {
             for node in &nodes {
@@ -830,8 +848,39 @@ fn a_power_cut_that_undoes_writes_is_no_edit() {
         }
         for node in &nodes {
             assert_eq!(node.folder.text("Own.md").as_deref(), Some("own"));
+            assert_eq!(node.folder.text("Undone.md").as_deref(), Some("one"));
+            // Merged or asked about, but the last line is not gone.
+            let both = node.device.replica.pending_conflict("Quick.md");
+            let asked = both.is_some_and(|both| (both.shown + &both.other).contains("three"));
+            let shown = node.folder.text("Quick.md").unwrap();
+            assert_eq!(asked || shown.contains("three"), heals, "{shown}");
         }
     }
+}
+
+/// A storage that loses no write says no time: a file that is back at its
+/// earlier text is the user's undo.
+#[test]
+fn without_a_time_an_undo_stays() {
+    let mut nodes = nodes(&[false]);
+    nodes[0].folder.put("Undone.md", "one");
+    nodes[0].reconcile();
+    nodes[0].folder.put("Undone.md", "two");
+    let before = nodes[0].applied.clone();
+    nodes[0].reconcile();
+    let mut unsettled = Unsettled::default();
+    unsettled.note(&before, &nodes[0].applied, 90_000, 100);
+    nodes[0].folder.put("Undone.md", "one");
+    let Node {
+        device,
+        folder,
+        applied,
+        ..
+    } = &mut nodes[0];
+    let listed = folder.list().unwrap();
+    unsettled.heal(device, applied, &listed, &|_| None, &folder.revision(b""));
+    nodes[0].reconcile();
+    assert_eq!(nodes[0].folder.text("Undone.md").as_deref(), Some("one"));
 }
 
 /// The tab closed while the mesh was filling a new file.
@@ -850,7 +899,7 @@ fn a_file_that_was_only_begun_is_finished() {
         ..
     } = &mut nodes[1];
     let listed = folder.list().unwrap();
-    Unsettled::default().heal(device, applied, &listed, &folder.revision(b""));
+    Unsettled::default().heal(device, applied, &listed, &|_| None, &folder.revision(b""));
     nodes[1].reconcile();
     meet(&mut nodes, 0, 1);
     nodes[0].reconcile();

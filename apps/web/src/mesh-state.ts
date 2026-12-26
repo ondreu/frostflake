@@ -10,6 +10,19 @@
 import { clearServerSecrets, sealSecret, useSecret } from "./server-keys.ts";
 
 const DATABASE = "rust-pkm-mesh";
+
+/** The Web Lock of the tab that runs a vault's device. */
+export const meshLock = (vault: string) => `rust-pkm-mesh:${vault}`;
+
+/**
+ * Takes the lock from the tab that has it, which stops at once, and keeps the
+ * others waiting until `run` is over.
+ */
+export function withoutMesh<T>(vault: string, run: () => Promise<T>): Promise<T> {
+  if (!navigator.locks) return run();
+  return navigator.locks.request(meshLock(vault), { steal: true }, run) as unknown as Promise<T>;
+}
+
 /** One small record for each vault: who may write, and which vault it is. */
 const DEVICES = "devices";
 /** `[vault, name]`: the rest of a device's records apart from its log. */
@@ -176,7 +189,8 @@ export class MeshState {
     this.db.close();
   }
 
-  /** Takes the device over from whoever had it; null when there is none. */
+  /** Takes the device over from whoever had it; null when there is none.
+   *  Only for a tab that holds the vault's lock (mesh.ts). */
   async open(): Promise<SavedMesh | null> {
     return change(this.db, [DEVICES, PARTS, LOG], async (transaction) => {
       const devices = transaction.objectStore(DEVICES);

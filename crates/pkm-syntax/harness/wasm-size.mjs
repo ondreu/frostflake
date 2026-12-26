@@ -160,7 +160,7 @@ const MODEL_BROTLI_CAP = 3_180_000;
 // Sync between devices in the browser: iroh with QUIC, TLS and its relay
 // protocol, the mesh, pairing and the QR reader. Fetched only by a browser
 // that joins a device group. Measured in a session container on December 26,
-// 2026 (opt-level "z"): 4,392,512 raw / 1,203,914 Brotli bytes,
+// 2026 (opt-level "z"): 4,398,590 raw / 1,205,026 Brotli bytes,
 // of which iroh alone is 667,870. The cap is that plus ~5%. Unlike the others
 // it is loaded through wasm-bindgen, so it has imports.
 const MESH_BROTLI_CAP = 1_262_000;

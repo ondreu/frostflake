@@ -6,6 +6,7 @@ export const DEFAULT_MAX_FILE_BYTES = 100 * 1024 * 1024;
 export function revisions(vault: Pick<NoteStore, "files" | "readBytes">, maxFileBytes: number | null) {
   let reads = 0;
   let oversized: string[] = [];
+  const times = new Map<string, number | null>();
   // Revisions by path, reused while a file's size and modification time
   // stay the same, so a round reads only files that changed. Every write
   // replaces the file, which updates its modification time (milliseconds);
@@ -20,6 +21,8 @@ export function revisions(vault: Pick<NoteStore, "files" | "readBytes">, maxFile
       oversized = files.filter((file) => !allowed.includes(file)).map((file) => file.path);
       const pairs: [string, string][] = [];
       const seen = new Set<string>();
+      times.clear();
+      for (const file of allowed) times.set(file.path, file.modified);
       for (const file of allowed) {
         seen.add(file.path);
         const cached = known.get(file.path);
@@ -31,6 +34,11 @@ export function revisions(vault: Pick<NoteStore, "files" | "readBytes">, maxFile
         reads += 1;
         // Deleted between the listing and the read: the next round sees it.
         if (bytes === null) continue;
+        // Still being written at the listing, and larger than it said.
+        if (maxFileBytes !== null && bytes.length > maxFileBytes) {
+          oversized.push(file.path);
+          continue;
+        }
         const revision = await sha256(bytes);
         // Cache only bytes that match the listing, not a write in between.
         if (bytes.length === file.size && file.modified !== null && file.modified < listed - 5) {
@@ -41,6 +49,8 @@ export function revisions(vault: Pick<NoteStore, "files" | "readBytes">, maxFile
       for (const path of known.keys()) if (!seen.has(path)) known.delete(path);
       return pairs;
     },
+    /** When a file of the last list was written; null where the store does not say. */
+    modified: (path: string) => times.get(path) ?? null,
     oversized() {
       return oversized;
     },

@@ -103,15 +103,23 @@ between the two devices (QUIC with their device keys).
 - **One browser, one device.** Tabs of a vault elect one by a Web Lock; the
   others send their calls to it. Each start also takes ownership of the records
   in IndexedDB, and a write by an earlier owner is refused, so a tab that slept
-  cannot write over the one that took over.
+  cannot write over the one that took over. A tab that lost the vault waits for
+  the lock again and never takes the records back by itself. Deleting a vault
+  takes the lock from every tab first.
 - **Keys.** The device key and the relay link are sealed with a WebCrypto key
   that cannot be exported ([crypto.md](../crypto.md)). The relay's token goes in
   a WebSocket subprotocol, never in an address: browsers and proxies log those.
   A relay of one's own must be updated for that.
 - **Lost browser data.** Without its key or with damaged records a browser stops
   and asks to join again; it never starts as an empty device under the old name.
-  A vault whose storage was emptied or replaced takes the notes from the group
-  and does not pass the emptiness on as deletions.
+  A vault whose storage is gone or was replaced takes the notes from the group
+  and does not pass the emptiness on as deletions. One whose user deleted every
+  note is empty on purpose, and stays so.
+- **Power cuts.** A browser cannot tell when a file is safely on the disk. After
+  a start, a file from the last minute that is back at an earlier text is
+  written again, unless it was saved later than what this device had taken:
+  that is the user's undo. An older text nobody saw counts beside the newer one,
+  never on top of it.
 - **Cut connections.** A file is written only when it is complete, records are
   saved before anything is sent, and a session that broke off is repeated. After
   a cut in the middle of a session it can take half a minute to go on.
@@ -120,7 +128,7 @@ between the two devices (QUIC with their device keys).
   there is space that browser's sync stops and says so.
 - **Left out.** Files over 100 MB, and names the browser cannot store, stay
   where they are; Settings lists them.
-- **Size.** 4.39 MB, 1,202,968 bytes compressed (iroh alone: 667,870), fetched
+- **Size.** 4.40 MB, 1,205,026 bytes compressed (iroh alone: 667,870), fetched
   by a browser that joins and kept for offline use from then on. `pkm_web` and
   its cap are as before.
 

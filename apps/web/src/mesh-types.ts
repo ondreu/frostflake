@@ -46,5 +46,6 @@ export type MeshEvent =
   | { status: MeshStatus }
   /** The device is saved: the notebook belongs on the list now. */
   | { kept: string }
-  /** The worker cannot go on. `over`: nor may another one be started. */
+  /** The worker cannot go on. `not_owner`: another tab runs the device, so
+   *  this one starts no other worker before it has the lock again. */
   | { failed: "crashed" | "not_owner" };

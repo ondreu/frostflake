@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const { values: options, positionals } = parseArgs({ allowPositionals: true, options: {
-  only: { type: "string", default: "desktop,browsers,common,full,cut" }, store: { type: "string", default: "opfs" }, shots: { type: "string" },
+  only: { type: "string", default: "desktop,browsers,common,full,cut,emptied" }, store: { type: "string", default: "opfs" }, shots: { type: "string" },
   browser: { type: "string", default: "chromium" },
 } });
 const { chromium } = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
@@ -419,7 +419,7 @@ const parts = {
     }, 60_000);
     assert.deepEqual([conflict.shown, conflict.other].sort(), ["from the first, again\n", "from the second, meanwhile\n"]);
     await one.evaluate(([path]) => window.pkmSpike.host.resolvePendingConflict(path, "keep_other"), [conflict.path]);
-    await both("the answer in both", () => read(one, "First.md"), () => read(other, "First.md"), conflict.other);
+    await both("the answer in both", () => read(one, "First.md"), () => read(other, "First.md"), conflict.other, 60_000);
     assert.deepEqual(await conflicts(other), []);
     const versions = await other.evaluate(() => window.pkmSpike.host.listNoteVersions("First.md"));
     assert.ok(versions.length >= 3, "the versions are kept");
@@ -494,8 +494,30 @@ const parts = {
     await until("notes both ways", async () => await native.read("Here before.md") === "here before\n" && await read(page, "Note.md") === "from the desk\n");
     await page.getByRole("button", { name: "Note", exact: true }).or(page.getByRole("treeitem", { name: "Note" })).first().waitFor({ timeout: 5000 });
     await until("a tab that was open before to hear of it", () => earlier.evaluate(() => Boolean(window.pkmSpike.mesh?.current())));
-    await earlier.close();
     say(part, "a notebook with notes joined with a typed code");
+
+    // The tab that syncs loses the vault to the other one, and does not take
+    // it back: two that both did would each stop the other for good.
+    const owner = () => page.evaluate(async (vault) => {
+      const db = await new Promise((done) => { indexedDB.open("rust-pkm-mesh").onsuccess = (event) => done(event.target.result); });
+      const record = await new Promise((done) => { db.transaction("devices").objectStore("devices").get(vault).onsuccess = (event) => done(event.target.result); });
+      db.close();
+      return record.owner;
+    }, new URL(page.url()).searchParams.get("vault"));
+    const first = await owner();
+    await page.evaluate((vault) => navigator.locks.request(`rust-pkm-mesh:${vault}`, { steal: true }, async () => {}), new URL(page.url()).searchParams.get("vault"));
+    const second = await until("the other tab to sync", async () => { const now = await owner(); return now !== first && now; });
+    for (let n = 0; n < 10; n++) {
+      await write(n % 2 ? page : earlier, "Two tabs.md", `line ${n}\n`);
+      await sleep(1000);
+      assert.equal(await owner(), second, "one tab runs the device");
+    }
+    await until("the edits of both tabs", async () => await native.read("Two tabs.md") === "line 9\n");
+    await earlier.close();
+    await until("this tab to sync again", async () => await owner() !== second);
+    await write(page, "Two tabs.md", "alone again\n");
+    await until("its edit", async () => await native.read("Two tabs.md") === "alone again\n");
+    say(part, "a tab that lost the vault to another leaves it alone until that one is closed");
 
     // What stays behind is said.
     await page.evaluate(() => window.pkmSpike.store.put("Attachments/huge.bin", new Uint8Array(100 * 1024 * 1024 + 1)));
@@ -600,6 +622,47 @@ const parts = {
     for (const [path, body] of mine) assert.equal(await native.read(path), body);
     await secretsOf(page, web);
     say(part, "a notebook cut off while it joins keeps its notes, and shares them later");
+  },
+
+  /** The user deletes every note, the last one too: it stays deleted. */
+  async emptied(part) {
+    const native = await desk(join(work, "desk-e"));
+    const web = await openBrowser("E");
+    const page = await web.tab();
+    await joinAs(page, "Emptied browser", async (form) => {
+      const { code } = await native.shown();
+      await form.locator(".pair-input").fill(code);
+      await form.getByRole("button", { name: "Continue" }).click();
+      await form.getByLabel("Relay link").fill(link);
+      await form.getByRole("button", { name: "Continue" }).click();
+    });
+    await until("the note", async () => await read(page, "Note.md") === "from the desk\n");
+    // Past the minute in which a missing file may be a write that was lost.
+    await sleep(62_000);
+    const round = () => page.evaluate(() => window.pkmSpike.mesh.notifyWrite());
+    await round();
+    await sleep(2000);
+    for (const path of await names(page)) {
+      await page.evaluate(async (path) => {
+        const { store } = window.pkmSpike;
+        const bytes = await store.readBytes(path);
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        await store.removeIf(path, [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join(""));
+      }, path);
+    }
+    assert.deepEqual(await names(page), []);
+    await round();
+    await until("the desk to follow", async () => await native.read("Note.md") === null);
+    await sleep(3000);
+    assert.deepEqual(await names(page), [], "nothing comes back");
+    await page.reload();
+    await ready(page);
+    await until("the device to run", () => page.evaluate(() => Boolean(window.pkmSpike.mesh?.current())));
+    await sleep(4000);
+    assert.equal(await read(page, "Note.md"), null, "nor after a reload");
+    assert.equal(await native.read("Note.md"), null);
+    await secretsOf(page, web);
+    say(part, "a notebook whose last note is deleted stays empty, here and on the desk");
   },
 
   /** No space for what arrives: nothing is emptied, here or there. */

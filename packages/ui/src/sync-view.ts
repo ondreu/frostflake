@@ -1,5 +1,5 @@
 import { meshSummary, seenAgo, type DeviceMap } from "./devices.ts";
-import type { RelayStanding } from "./pairing-copy.ts";
+import { PUBLIC_RELAY, type RelayStanding } from "./pairing-copy.ts";
 import { t } from "./i18n.ts";
 
 // Settings → Sync at a glance: what the top card says for each sync state.
@@ -104,8 +104,16 @@ export function browserGlance(map: DeviceMap, relay: RelayStanding | null): Sync
   if (map.state !== "starting" && !others.length) return { ...glance,
     lines: [t("sync.glance.browserAlone", "Your other devices were removed from the group.")] };
   const open = t("sync.glance.browserOpen", "Changes travel only while this tab and another device with the app open are online at the same time. Until then they wait here.");
-  if (relay?.state === "refused" || relay?.state === "unreachable") return { tone: "trouble",
+  if (relay?.state === "unreachable") return { tone: "trouble",
     title: t("sync.glance.browserNoRelay", "The relay cannot be reached"), lines: [open] };
+  if (relay?.state === "refused") return { tone: "trouble",
+    title: t("sync.glance.browserRefused", "The relay does not let this browser in"),
+    lines: [relay.host === PUBLIC_RELAY ? t("sync.glance.browserRefusedPublic", "The Frostflake relay may be full right now. This browser keeps trying.")
+      : t("sync.glance.browserRefusedOwn", "It answers, but does not accept the saved link. Print a new one on the server and paste it below."), open] };
+  // A browser has no other way to the devices.
+  if (!relay && map.state !== "starting") return { tone: "trouble",
+    title: t("sync.glance.browserWithoutRelay", "No relay is set in this browser"),
+    lines: [t("sync.glance.browserWithoutRelayHint", "A browser reaches your other devices only through a relay. Choose one below; until then nothing syncs here.")] };
   const met = Math.max(...others.map((device) => device.last_session_at ?? -1));
   return { ...glance, lines: [...(met < 0 ? [] : [lastSynced(Math.max(0, map.as_of - met))]), open] };
 }
@@ -113,8 +121,10 @@ export function browserGlance(map: DeviceMap, relay: RelayStanding | null): Sync
 /** The same in the corner: never "Synced" while nothing can sync. */
 export function browserSummary(map: DeviceMap, relay: RelayStanding | null): ReturnType<typeof meshSummary> {
   const summary = meshSummary(map);
-  return summary.tone !== "trouble" && (relay?.state === "refused" || relay?.state === "unreachable")
-    ? { tone: "trouble", label: t("sync.pill.noRelay", "Relay not reached") } : summary;
+  if (summary.tone === "trouble" || map.state === "starting") return summary;
+  if (!relay) return { tone: "trouble", label: t("sync.pill.withoutRelay", "No relay") };
+  if (relay.state === "refused") return { tone: "trouble", label: t("sync.pill.refused", "Relay refused") };
+  return relay.state === "unreachable" ? { tone: "trouble", label: t("sync.pill.noRelay", "Relay not reached") } : summary;
 }
 
 /** The host name of a server address, or null when it is not an address. */
