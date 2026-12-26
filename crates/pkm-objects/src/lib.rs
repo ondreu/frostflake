@@ -112,6 +112,23 @@ impl Property {
         self.auto &= self.kind == PropertyKind::Date && dates::DATES.contains(&&*self.key);
     }
 
+    /// Takes the kind the vault already uses for this key. What was written
+    /// for the old kind (options, stars, the value it starts with) goes.
+    pub fn take_kind(&mut self, kind: PropertyKind) {
+        if self.kind == kind {
+            return;
+        }
+        self.kind = kind;
+        self.drop_unfit_hints();
+        if self
+            .default
+            .as_ref()
+            .is_some_and(|default| !check_default(kind, default))
+        {
+            self.default = None;
+        }
+    }
+
     /// The word this property gets in the vault-wide registry.
     pub fn registry_word(&self) -> &'static str {
         if self.auto {
