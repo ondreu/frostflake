@@ -42,8 +42,11 @@ export function utf8Length(text: string): number {
 }
 
 /** The text of a UTF-8 byte range of `source`. */
+// A note is cut into its blocks one after another: the bytes of the last text are kept.
+let last = { source: "", bytes: new Uint8Array() };
 export function sliceBytes(source: string, start: number, end: number): string {
-  return decoder.decode(encoder.encode(source).subarray(start, end));
+  if (last.source !== source) last = { source, bytes: encoder.encode(source) };
+  return decoder.decode(last.bytes.subarray(start, end));
 }
 
 /** What the user sees and types: every line ending as `\n`. */
@@ -400,6 +403,12 @@ export function displayMarkers(units: Unit[], raw: string[]): string[] {
 export function footnoteDefinition(text: string): { id: string; body: string } | null {
   const match = /^\s*\[\^([^\]\s]+)\]:\s?/.exec(text);
   return match ? { id: match[1], body: text.slice(match[0].length) } : null;
+}
+
+/** All of them, in order: footnotes on lines right under one another are one unit. */
+export function footnoteDefinitions(text: string): { id: string; body: string }[] {
+  if (!footnoteDefinition(text)) return [];
+  return text.split(/\r?\n(?=[^\S\n]{0,3}\[\^[^\]\s]+\]:)/).map((line) => footnoteDefinition(line)!);
 }
 
 /**

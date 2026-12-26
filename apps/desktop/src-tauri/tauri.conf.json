@@ -17,7 +17,7 @@
     }],
     "security": {
       "dangerousDisableAssetCspModification": ["style-src"],
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src blob: ipc: http://ipc.localhost http://localhost:* http://127.0.0.1:* https:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob:; frame-src https: http:; frame-ancestors 'none'"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' blob: ipc: http://ipc.localhost http://localhost:* http://127.0.0.1:* https:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob:; frame-src https: http:; frame-ancestors 'none'"
     }
   },
   "bundle": {

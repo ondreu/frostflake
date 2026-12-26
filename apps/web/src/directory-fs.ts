@@ -217,6 +217,8 @@ export function readOnlyStore(store: NoteStore): NoteStore {
     read: (path) => store.read(path),
     files: () => store.files(),
     readBytes: (path) => store.readBytes(path),
+    readFile: store.readFile && ((path) => store.readFile!(path)),
+    holds: store.holds && ((file) => store.holds!(file)),
     put: refuse,
     remove: refuse,
     renameIf: refuse,

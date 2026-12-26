@@ -94,6 +94,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "tasks", label: t("tasks.showCompletedInList", "Show completed tasks in List"), words: "done finished" },
   { page: "tasks", label: t("tasks.urgentWithin", "Matrix urgency in days"), words: "eisenhower due" },
   { page: "vault", label: t("import.settingsTitle", "Import notes…"), words: "notion obsidian folder migrate" },
+  { page: "vault", label: t("vaultExport.row", "One ZIP with every file"), words: "export my vault download save copy backup everything" },
   { page: "vault", label: t("atRest.title", "Encryption at rest"), words: "security disk lost" },
   { page: "vault", label: t("tags.renameHeading", "Rename tag"), words: "tags maintenance" },
   { page: "sync", label: t("sync.rules.trash", "Sync trash"), words: "deleted", part: "rules" },

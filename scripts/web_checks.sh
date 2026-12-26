@@ -63,6 +63,8 @@ spike() {
 rest1() {
   node scripts/web_safety_net.mjs "$@"
   node scripts/web_safety_backup.mjs "$@"
+  node scripts/web_vault_export_probe.mjs "$@"
+  node scripts/web_pdf_export_probe.mjs "$@"
   node scripts/web_drafts.mjs "$@"
   node scripts/web_drafts.mjs --store indexeddb "$@"
   node scripts/web_drafts.mjs --store indexeddb --throttle --burst-only "$@"
@@ -138,6 +140,7 @@ rest2() {
   node scripts/web_type_view_probe.mjs "$@"
   node scripts/web_object_shell_probe.mjs
   node scripts/web_objects_explorer_probe.mjs
+  node scripts/web_object_media_probe.mjs
   node scripts/web_objects_probe.mjs
   node scripts/web_cells_probe.mjs
   node scripts/web_object_open_probe.mjs
@@ -151,6 +154,8 @@ rest3() {
   node scripts/web_ai_workspace_probe.mjs "$@"
   node scripts/web_ai_agents_probe.mjs "$@"
   node scripts/web_csv_grid.mjs
+  # The formula helper, the row menu, footnotes and the annotations beside an open PDF.
+  node scripts/web_grid_editor_probe.mjs
   node scripts/web_ai_tools_probe.mjs "$@"
   node scripts/web_ai_requests_probe.mjs "$@"
   node scripts/web_grid_parity.mjs "$@"

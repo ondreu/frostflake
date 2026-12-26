@@ -49,7 +49,7 @@ disk. No account, no subscription, no lock-in.
 - **Links.** Backlinks, a graph, and similar notes found for you.
 - **Objects.** Types with their own properties and template, shown as a table,
   list, cards, board, gallery, calendar or timeline. Many ready-made ones are
-  added in one click.
+  added in one click. A note can have a cover and a picture.
 - **Tasks.** Write them in any note, with dates, priorities and repeats, and see
   them all as a list, a board or a matrix.
 - **Daily notes and Inbox.** A page for every day, and one place for quick
@@ -65,6 +65,8 @@ disk. No account, no subscription, no lock-in.
 - **Hearth.** A home page made of cards, which you or an AI can build. A card can
   follow a page in your notes and always shows its newest version.
 - **Looks.** Light and dark, and more than thirty colour themes.
+- **Export.** A note as a carefully typeset PDF, with a preview where you move
+  the page breaks, and the whole vault as one ZIP.
 - **Import.** Bring a folder of Markdown or an export from another app. You see
   a preview first, and an honest list of what could not be carried over.
 

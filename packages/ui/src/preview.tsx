@@ -29,6 +29,8 @@ export type PreviewProps = {
   onChangeType?: () => void;
   /** Side panel destination on wide workspaces, or undefined for the inline phone layout. */
   propertiesTarget?: HTMLElement | null;
+  /** Where the cover and the picture go, above the title; null until it is there. Without one they stand at the top of the note. */
+  mediaTarget?: HTMLElement | null;
   commentsTarget?: HTMLElement | null;
   /** Where the formatting toolbar goes instead of over the text; null while that place is not there yet. */
   toolbarTarget?: HTMLElement | null;

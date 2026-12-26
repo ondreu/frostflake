@@ -79,16 +79,18 @@ try {
   assert.equal(await tags.locator('[data-tag="research"] [data-tag-link="research/source"]').count(), 1,
     "the nested source tag is listed under research");
   await tags.locator('[data-tag-link="research"]').click();
-  await tags.locator('[data-tag-note="Projects/Glacier.md"]').waitFor();
-  assert.equal(await tags.locator('[data-tag-note]').count() >= 2, true,
+  const listed = (path) => page.locator(`.base-view tr[data-path="${path}"] .base-open`);
+  await listed("Projects/Glacier.md").waitFor();
+  assert.equal(await page.locator(".base-view tr[data-path]").count() >= 2, true,
     "a parent tag lists notes carrying it and its descendants");
-  await tags.locator('[data-tag-note="Similar A.md"]').click();
+  await listed("Similar A.md").click();
   await page.getByRole("tab", { name: "Similar A", selected: true }).waitFor();
   const similar = page.getByRole("group", { name: "Similar notes" });
   const alike = similar.locator('[data-note-path="Similar B.md"] .ctx-score');
   await alike.waitFor();
   assert.match(await alike.innerText(), /^9\d%$/, "a note with nearly the same words is found, with its score");
-  await tags.locator('[data-tag-note="Knowledge.md"]').click();
+  await tags.locator('[data-tag-link="research"]').click();
+  await listed("Knowledge.md").click();
   await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
 
   assert.equal(await tags.locator("[data-rename-tag]").count(), 0,
@@ -145,10 +147,11 @@ try {
         await shot.getByRole("button", { name: "Tags", exact: true }).click();
         const tagNav = shot.getByRole("navigation", { name: "Tags", exact: true });
         await tagNav.locator('[data-tag="research"]').waitFor();
-        await tagNav.locator('[data-tag-link="research"]').click();
-        await tagNav.locator('[data-tag-note]').first().waitFor();
         const name = `${width}x${height}-${theme}-${density}`;
         await shot.locator(".explorer").screenshot({ path: join(evidence, `${name}-tags.png`), animations: "disabled" });
+        await tagNav.locator('[data-tag-link="research"]').click();
+        await shot.locator(".base-view tr[data-path]").first().waitFor();
+        await shot.screenshot({ path: join(evidence, `${name}-tag-list.png`), animations: "disabled" });
         if (width < 500) {
           // Phone uses the full-screen Search panel rather than Deep search.
           await shot.getByRole("button", { name: "Search", exact: true }).first().click();

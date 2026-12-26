@@ -53,6 +53,8 @@ const paths = {
   tasks: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M8 12l3 3 5-6",
   list: "M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01",
   board: "M4 5h4.5v14H4z M9.8 5h4.5v9H9.8z M15.5 5H20v12h-4.5z",
+  formula: "M12.5 5.5c-2.6-1-4 .3-4.5 3L6 18.5 M5.5 10.5h6 M13.5 11.5l6 7 M19.5 11.5l-6 7",
+  footnote: "M4 7h9 M4 12h7 M4 17h12 M16.5 5.5L19 4v7",
   matrix: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
   home: "M4 10.5L12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z",
   calendar: "M7 5h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z M8 3v4 M16 3v4 M4 10h16",

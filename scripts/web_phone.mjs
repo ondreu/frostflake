@@ -19,12 +19,9 @@ export async function openScreen(page, name) {
   await toDock(page);
   const wanted = new RegExp(`^${name}`);
   const button = dock(page).getByRole("button", { name: wanted });
-  if (!(await button.count())) {
-    await dock(page).getByRole("button", { name: "Home", exact: true }).click();
-    await page.locator(".phone-tiles").getByRole("button", { name: wanted }).click();
-    return;
-  }
-  await button.click();
+  if (!(await button.count())) await dock(page).getByRole("button", { name: "Home", exact: true }).click();
+  // The dock says "Explorer" until the types are read, and "Objects" from then on.
+  await button.or(page.locator(".phone-tiles").getByRole("button", { name: wanted })).first().click();
 }
 
 /** Opens Home's menu and chooses an entry. */

@@ -3111,3 +3111,47 @@ it. Core: `a_group_is_named_renamed_and_loses_its_name` and the generated
 canvases hold that naming a group changes only its label. A native webview over
 the card was tried on Linux and left out; the reasons are in
 `docs/web-embeds.md`.
+
+**How objects look.** Branch `claude/clever-noether-t9lc80`.
+`web_object_media_probe.mjs` (new, in `web_checks.sh`) was first run on the build
+before the change, where all but "no page errors" failed; all pass after it, on
+desktop and phone, light and dark. A cover was set to a ready-made one, a colour,
+a picture, an upload and a web address in a note with CRLF line ends, and removed:
+every other byte stayed (but the `updated` date the app keeps).
+Found on the way and fixed: a property of a type could not be emptied on the
+object's page (the core refuses `null` for a declared kind), and a list of more
+than 400 notes ended there without "Show more notes" (`firstRows` in
+`base-model.test.ts`). 1,000 cards with 500 pictures of 1600x1000: 18-21 ms a frame
+while scrolling the whole list, 5 pictures held. The build before drew 400 cards,
+kept every one of their 200 pictures, and took 27 ms.
+Run in a container without `systemd`, so the commands ran directly, one group at a
+time, with the job limits of `scripts/run_heavy.sh`.
+
+**Grid and editor.** Branch `claude/charming-brown-k0ybpa`.
+`web_grid_editor_probe.mjs` (new, in `web_checks.sh`) reads the file after every
+step and after every Undo. The row menu was already there for a mouse; what it
+lacked was a menu for a finger that stays where the browser reports no long
+press, and the choice staying with the row that moved. Lifting that finger
+pressed whatever the menu had put under it; the tap is now swallowed. Two
+footnotes on lines that follow each other were drawn as one; each has its own
+line. The way back from a footnote on a phone was undone by the note scrolling
+to the caret; the caret now stays where it was. Unit tests:
+`formula-helper.test.ts`, `real-core/formula-try.test.ts`,
+`real-core/footnotes.test.ts`, `open-files.test.ts`, `units.test.ts`.
+
+**PDF export, vault export and quick capture.** Branch `claude/upbeat-euler-ybdzx8`.
+`web_pdf_export_probe.mjs` (new, in `web_checks.sh`) opens the dialog from the
+note's menu on a desktop and a phone, light and dark, with a note that holds
+everything a note can show; PDF.js reads the saved file: words (Czech, 氷, 🧊),
+links, bookmarks, paper size. A 157-page note is shown after 3.3 s and saved
+after 3.9 s. `desktop_export.mjs` (new, in `desktop_checks.sh`) does the same in
+the Linux window and exports the vault. Found by these checks and fixed: the
+preview ignored the text size; WebKitGTK sets letters on whole pixels, which
+spread them by 25/1000 em on average (now 5); a callout at the top of a page
+lost its upper edge; "Cover" left an empty dialog; a long note was drawn anew for
+every page saved. Vault export: `crates/pkm-vault-fs/tests/export.rs`,
+`web_vault_export_probe.mjs` (OPFS and IndexedDB, read back by Python); a
+synthetic vault of 4.5 GB and 70,000 notes took 14.9 s and 28 MB of memory, and
+`unzip -t` found no fault. Quick capture: `captures_tests.rs`, and the capture
+screen under Robolectric (2 tests, outside the repository). **Not run:** a real
+phone or emulator, Windows by hand.

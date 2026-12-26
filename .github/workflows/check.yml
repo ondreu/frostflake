@@ -363,6 +363,9 @@ jobs:
             target/debug/pkm-sync-client \
             target/debug/pkm-mesh \
             target/debug/examples/local_relay \
+            apps/desktop/node_modules/pdfjs-dist/package.json \
+            apps/desktop/node_modules/pdfjs-dist/legacy/build/pdf.mjs \
+            apps/desktop/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs \
             tauri-driver-bin
       - uses: actions/upload-artifact@v4
         with:

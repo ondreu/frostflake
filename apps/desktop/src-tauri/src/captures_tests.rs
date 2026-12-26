@@ -646,3 +646,53 @@ fn a_screen_brought_back_does_not_reopen_a_saved_capture() {
     assert!(!claim(phone.data(), &key(&entry)));
     assert!(!claim(phone.data(), "../x"));
 }
+
+/// "To the Inbox of ___" on the capture screen, tapped to choose another one.
+#[test]
+fn a_chosen_notebook_gets_the_capture_and_the_open_one_stays_open() {
+    let phone = Phone::new();
+    let chosen = phone.vault("Chosen");
+    let registry = Registry::new(phone.data().to_path_buf());
+    let id = registry.list().remove(0).id;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let open = phone.vault("Open");
+    let before = registry.list();
+    assert_eq!(before[0].name, "Open");
+    let entry = phone.entry(1, "", true);
+    let json = serde_json::json!({ "text": "For the other one", "created": "2026-12-22T14:05:01+01:00", "ready": true, "vault": id, "chosen": true });
+    fs::write(entry.join(ENTRY), json.to_string()).unwrap();
+    fs::write(entry.join(FILES).join("01 a.jpg"), PHOTO).unwrap();
+    // A first attempt, cut short before the choice, went to the open one.
+    let state = State {
+        vault: before[0].id.clone(),
+        embeds: BTreeMap::from([("01 a.jpg".into(), "![[elsewhere.jpg]]".into())]),
+        ..State::default()
+    };
+    write_json(&entry.join(STATE), &state).unwrap();
+
+    // Not there: it waits, and does not go to the open one instead.
+    let away = phone.data().join("away");
+    fs::rename(&chosen, &away).unwrap();
+    let result = phone.collect();
+    assert_eq!((result.saved.len(), result.waiting), (0, 1), "{result:?}");
+    assert!(result.problem.unwrap().starts_with("vault_away"));
+    assert!(entry.join(FILES).join("01 a.jpg").is_file());
+    fs::rename(&away, &chosen).unwrap();
+
+    assert_eq!(phone.collect().saved, ["Inbox/202612221405.md"]);
+    let kept = tree(&chosen);
+    let note = String::from_utf8(kept["Inbox/202612221405.md"].clone()).unwrap();
+    assert!(note.contains("For the other one"), "{note}");
+    assert!(!note.contains("elsewhere"), "{note}");
+    assert!(
+        kept.values().any(|bytes| bytes == PHOTO),
+        "the photo came too"
+    );
+    assert!(tree(&open).is_empty());
+    assert!(phone.queue_is_empty());
+    assert_eq!(
+        registry.list(),
+        before,
+        "the open notebook stays the open one"
+    );
+}

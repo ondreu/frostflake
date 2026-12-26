@@ -93,8 +93,8 @@ event itself (the canvas, tasks).
 | Inbox | The inbox base (below), with the unprocessed count. Hidden when the inbox is off. |
 | Tasks | The tasks view, with the open count. |
 | Daily | Today's daily note; its title says the date. |
-| Pinned | Pinned notes, shown once there is one; stored in the vault (`.frostflake/` settings) so they sync. |
-| Explorer: Files / Objects / Tags | Files is the folder tree: a file stands under the icons of the folders beside it, one step in for each folder it is in. One New control on the heading's line makes things and imports a folder. Objects lists object types, each opening its base. Tags is the nested tag tree. Bases are also ordinary files in the tree, so Obsidian sees them. |
+| Pinned | Pinned notes, shown once there is one, each with the icon and colour of its object; stored in the vault (`.frostflake/` settings) so they sync. |
+| Explorer: Files / Objects / Tags | Files is the folder tree: a file stands under the icons of the folders beside it, one step in for each folder it is in. One New control on the heading's line makes things and imports a folder. Objects lists object types, each opening its base. Tags is the nested tag tree; a tag opens the list of its notes. Bases are also ordinary files in the tree, so Obsidian sees them. |
 | Graph | Opens the graph view in a tab. |
 | Settings | Appearance contains theme and density. The sync pill stays in navigation. |
 
@@ -164,6 +164,22 @@ event itself (the canvas, tasks).
   formulas in the folder's other CSV files follow, "Saved." names those files, and
   one Undo takes all of it back.
   `docs/table-formulas.md`.
+- **Insert formula…** (user, December 26) stands in a cell's menu, under Insert,
+  beside the cell's field and on Shift+F3, for CSV tables. A panel beside the
+  grid (under it on a phone) lists every function with what it does, searched by
+  name or by what it should do. Then it asks for the arguments one by one, each
+  with a hint; cells are picked in the grid by a click, a drag or a whole column.
+  Words get their quotes by themselves. The formula and its result show all the
+  time; nothing is written before Insert, and one Undo takes it back. In a
+  Markdown table the same entry offers to make it a CSV table.
+- **A row's menu** (right click on its number or a cell, or hold it on a phone)
+  has Insert row above and below, Move row up and down and Delete row, as a
+  column's has. The row that moved or was made is chosen afterwards.
+- **Footnotes** (user, December 26). The button beside Comment asks for the text
+  and writes `[^1]` at the caret and `[^1]: …` under the note's other footnotes,
+  or at its end, with the next free number; one Undo takes both. At a footnote
+  the same button goes to its text and, from there, back. A click on the number
+  and on ↩ does the same. Not in code or a table's cell.
 - **Images, files and embeds in a note** (user, December 21) show only their
   content at rest, with one bar and one menu for all of them:
   `docs/design/note-embeds.md`.
@@ -210,7 +226,8 @@ event itself (the canvas, tasks).
   - *A PDF's annotations* (user, December 24) are listed under it in its File
     object: page, kind, the marked words or the comment. The list is read from
     the PDF each time and never written into the note. A click opens the PDF's
-    own tab at the annotation, outlined, with its card.
+    own tab at the annotation, outlined, with its card. The side panel of an open
+    PDF has the same list (December 26), on a phone under Links.
   - **Copy link**, in the list and on the card of a saved mark, gives a link for
     any note, `[[file.pdf#page=3&annotation=12R&mark=1a2b3c4d|…]]`, that does the
     same. If the annotation is gone, the PDF opens at the page and says so.
@@ -357,6 +374,12 @@ is the advanced way, never the first one. Active filters show as chips.
 - **New.** "New" makes a note that meets the view's filters and says what it
   still lacks. "New base" asks for a name and which notes, and starts with the
   properties those notes use.
+- **A tag's list** (user, December 26). A click on a tag, wherever one is shown
+  (text, properties, a task, a table, the tag tree), opens a base with every
+  note that has it or a tag under it, as a table, cards or a gallery; the choice
+  is kept on the device. It is not a file until **Save as a base**. A new note
+  made there has the tag. A task's tags are changed under **Add detail** and in
+  its window.
 - **The file.** It stays a `.base` file Obsidian opens. Calendar and timeline
   are stored as `table`, gallery as `cards`, with our hint in a `frostflake`
   block; keys, comments and view types we do not know are kept.
@@ -428,6 +451,12 @@ under the box and is still there after a look elsewhere.
 
 Agents capture with the MCP tool `capture` and read the rules with
 `vault_rules`.
+
+**Android's quick capture.** "To the inbox of …" is a button: it lists the vaults
+that can be written to, and the choice holds for this one capture. The vault that
+is open stays open. When the chosen vault cannot be reached, the capture waits on
+the phone and is saved there later; if that vault was taken out of the app's list,
+it goes to the last one opened.
 
 ### Search
 
@@ -643,6 +672,29 @@ know are kept.
 - **While the view moves** only the plane moves; at rest it stands on whole
   pixels so that words and lines are sharp.
 
+### Export to PDF
+
+"Export to PDF…" is in a note's options, in the phone's menu of the note and in
+the command palette (user, December 26). It shows the real pages: what is seen
+is what is saved. The note itself is never changed.
+
+- **Pages.** Paper (A4, A5, Letter, Legal), margins, text size, the title on top,
+  on a cover or not at all, and page numbers. The choice is kept on the device.
+- **Breaks.** A heading stays with what follows it, a table is cut between rows
+  and repeats its heading row, code and callouts are cut between lines, pictures,
+  diagrams and formulas are not cut. A click (or a tap, then "New page here")
+  between two lines starts a page; a break is dragged, or moved with the up and
+  down arrows, and removed with × or Delete. Breaks are kept on the device for
+  the note, beside the words they stand at. A page break written in the note as
+  `<div style="page-break-after: always"></div>` is followed, and can be left
+  out of the export.
+- **In the file.** Always light, on white. Text can be selected, copied and
+  searched; web links, links to a heading and footnotes work; headings are
+  bookmarks. A link to another note is plain text, because the file cannot open
+  it. Letters the app's fonts lack (emoji, Chinese, handwriting in a drawing) are
+  small pictures with the text behind them. Videos and web pages are a card with
+  the address. Collapsed callouts are open, and tables show every row.
+
 ### Diagrams and drawings
 
 The diagram editor is a window over the note on desktop and fills the phone's
@@ -689,8 +741,19 @@ In an object notebook (user, December 22):
 - **Ready-made types** (user, December 25): a new object notebook also has
   Recipe, Place and Bookmark. **Add ready-made types…** in Settings, and the
   New type window, offer more with their properties, each added in one click.
-- **A gallery** shows the picture, the first page of a PDF, or how the note
-  begins when there is neither.
+- **A gallery** shows the picture (of a File, the file itself), the first page of
+  a PDF, or how the note begins, as it reads and not as Markdown. The property a
+  card draws is not written under it again; a view need not say so. Pictures
+  away from the window are let go, so a list of 1,000 stays quick.
+- **Cover and picture** (user, December 26): `cover` (or `banner`) is a band
+  above the note; `picture`, `photo`, `logo`, `poster`, `portrait`, `headshot` or
+  `avatar` is a tile above the title, over the band's lower edge. Both are
+  chosen, never typed: a picture of the vault, an upload or a web address, and
+  for a cover also a colour or a ready-made one. An empty one is a quiet "Add
+  cover". They are not listed among the properties again. A cover whose shape
+  does not fit the band is shown whole, on a blurred copy of itself. A picture
+  that cannot be found says so. Emptying a property takes its line out of the
+  note, here as in a table.
 - **Several files in the Explorer** (user, December 25): Ctrl+click picks one
   more, Shift+click and Shift+arrows a range, Ctrl+A every row that is open to
   see; on a phone, hold a row and choose Select, then tap. Move to…, a drag and
@@ -792,6 +855,13 @@ with the line for an error in its code, and has **Run again** (December 24;
   one. The notes are always in a new notebook.
 
 ### Settings
+
+**Vault → Export my vault** saves everything as one ZIP: also folders the daily
+backup skips (`build`, `dist`) and hidden files, without temporary ones; "Include
+the Trash" is a choice. "Exported and checked" appears only after the finished
+ZIP was read back against what was put in. An older ZIP or a backup is never
+removed or written over. In server mode the vault is on the server and this is
+not offered.
 
 Pages stand in groups (`settings-catalog.ts`); a page an app adds lands in its
 group by id, and an unknown id shows under More, so nothing is ever hidden:

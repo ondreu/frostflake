@@ -5,6 +5,7 @@ import "./bases.css";
 import "./tasks.css";
 import type { NoteHost, TaskFields, VaultTask } from "./host";
 import { t } from "./i18n";
+import { OpenTag, TagLink } from "./open-tag";
 import { Icon, type IconName } from "./icons";
 import type { Box } from "./menu-anchor";
 import { useIsMobile } from "./mobile";
@@ -248,6 +249,7 @@ export function TaskChips({ task, limit, hidden, created, add = false, onChange,
   onWait?: (other: VaultTask) => void;
 }) {
   const store = useTaskStore();
+  const opens = useContext(OpenTag) !== null;
   const [open, setOpen] = useState<{ field: TaskField | "add"; at: Box } | null>(null);
   const today = store?.today ?? "";
   const all = store?.tasks ?? [];
@@ -255,7 +257,9 @@ export function TaskChips({ task, limit, hidden, created, add = false, onChange,
   const shown = limit === undefined ? chips : chips.slice(0, limit);
   const show = (field: TaskField | "add") => (event: MouseEvent<HTMLElement>) => { event.stopPropagation(); setOpen({ field, at: boxOf(event.currentTarget) }); };
   return <>
-    {shown.map((chip) => onChange && chip.field !== "status" && chip.field !== "created"
+    {shown.map((chip) => chip.field === "tags" && opens
+      ? <TagLink key={chip.key} tag={chip.text} className="tchip tag"><Icon name={chip.icon} />{chip.text}</TagLink>
+      : onChange && chip.field !== "status" && chip.field !== "created"
       ? <button key={chip.key} type="button" className={`tchip ${chip.tone ?? ""}`} data-field={chip.field} title={chip.text}
         aria-label={`${fieldInfo(chip.field).label}: ${chip.text}`} onClick={show(chip.field)}><Icon name={chip.icon} />{chip.text}</button>
       : <span key={chip.key} className={`tchip ${chip.tone ?? ""}`} data-field={chip.field}><Icon name={chip.icon} />{chip.text}</span>)}
@@ -282,7 +286,7 @@ export function FieldPopover({ field, at, value, task, object = false, onField, 
   const label = field === "add" ? t("tasks.addDetail", "Add detail") : fieldInfo(field).label;
   let body: ReactNode;
   switch (field) {
-    case "add": body = <div className="bv-menu">{FIELDS.filter(({ id }) => !hasField(value, id) && !(object && id === "onCompletion") && (id !== "dependsOn" || onWait))
+    case "add": body = <div className="bv-menu">{FIELDS.filter(({ id }) => (id === "tags" || !hasField(value, id)) && !(object && id === "onCompletion") && (id !== "dependsOn" || onWait))
       .map(({ id, label: name, icon }) => <MenuItem key={id} icon={icon} label={name} onClick={() => onField(id)} />)}</div>; break;
     case "due": case "scheduled": case "start":
       body = <DatePicker value={value[field] ?? null} onPick={(day) => set({ [field]: day })} />; break;

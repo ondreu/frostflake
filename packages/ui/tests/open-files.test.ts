@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { fileMoved, findFile, forgetFiles, isUnsaved, keepFiles, lookAtFiles, askWith, mayLeave, openFile, placeBeside, unsavedFiles, type OpenFile, type Work } from "../src/open-files.ts";
+import { fileMoved, findFile, forgetFiles, isUnsaved, keepFiles, lookAtFiles, askWith, mayLeave, openFile, placeBeside, unsavedFiles, watchFiles, type OpenFile, type Work } from "../src/open-files.ts";
 
 function marked(path: string): { file: OpenFile; log: string[] } {
   const log: string[] = [];
@@ -105,4 +105,23 @@ test("the marks of a deleted file never bring its name or its folder back, whoev
   assert.deepEqual(await placeBeside(host(3), "Files/station (edited) 2.png", edited), { name: "station (edited) 3.png", folder: "Files" });
   // Named, or the import would make the usual folder again.
   for (const gone of [0, null]) assert.deepEqual(await placeBeside(host(gone), "Attachments/station (edited).png", edited), { name: "station (edited) 2.png", folder: "" });
+});
+
+test("a PDF that was read stands beside its page, and goes with it", async () => {
+  const pdf = {} as NonNullable<OpenFile["state"]["pdf"]>;
+  const file = openFile("a.pdf");
+  const gone = file.attach();
+  file.set({ pdf });
+  let told = 0;
+  const stop = watchFiles(() => { told += 1; });
+  gone();
+  assert.equal(file.state.pdf, null);
+  assert.equal(told, 1, "the side panel hears of it");
+  const again = file.attach();
+  file.set({ pdf, unsaved: true });
+  again();
+  assert.equal(file.state.pdf, pdf, "unsaved marks keep it");
+  file.discard();
+  assert.equal(file.state.pdf, null);
+  stop();
 });

@@ -1,11 +1,12 @@
 import { FileIcon } from "./file-icon";
 import { unansweredDraftKey } from "./draft-store";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import "./explorer-conventional.css";
 import { errorMessage, type FolderAction, type FolderEntry, type FolderPlan, type FolderReceipt, type NoteHost,
   type NoteDraft, type ObjectType, type Snapshot, type VaultTag, type VaultTags } from "./host";
 import { createPortal } from "react-dom";
 import { t } from "./i18n";
+import { OpenTag } from "./open-tag";
 import { SideSection } from "./side-section";
 import { Icon, iconFor } from "./icons";
 import { drawingName, withDrawingDeleted, withDrawingSaved, withFolderSaved } from "./drawing-model";
@@ -1064,29 +1065,28 @@ function TagRows({ tags, selected, onSelect }: {
 }
 
 /** The tags of an object notebook, under its objects; a notebook without a tag has no such part. */
-function SideTags({ host, refresh, open }: { host: NoteHost; refresh: number; open: (path: string) => void }) {
+function SideTags({ host, refresh, current }: { host: NoteHost; refresh: number; current?: string }) {
   const [count, setCount] = useState<number | null>(null);
   // A save changes the list; the tags are read once the writing has paused.
   const [settled, setSettled] = useState(refresh);
   useEffect(() => { const timer = setTimeout(() => setSettled(refresh), 600); return () => clearTimeout(timer); }, [refresh]);
   return <SideSection id="tags" title={t("explorer.tags", "Tags")} hidden={count === 0} className="side-tags">
-    <TagExplorer host={host} refresh={settled} open={open} onTree={setCount} />
+    <TagExplorer host={host} refresh={settled} current={current} onTree={setCount} />
   </SideSection>;
 }
 
-/** Tags and their notes. Renaming lives in Settings → Vault → Vault maintenance. */
-export function TagExplorer({ host, refresh, open, onTree }: {
-  host: NoteHost; refresh: number; open: (path: string) => void;
+/** The vault's tags; one lists its notes in the page. Renaming lives in Settings → Vault → Vault maintenance. */
+export function TagExplorer({ host, refresh, current, onTree }: {
+  host: NoteHost; refresh: number;
+  /** The tag whose notes are listed now. */
+  current?: string;
   /** Told what tags there are once they are read. */
   onTree?: (count: number) => void;
 }) {
   const [tree, setTree] = useState<VaultTags | null>(null);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
-  const [notes, setNotes] = useState<{ path: string; title: string }[] | null>(null);
-  const [notesError, setNotesError] = useState("");
-
-  const loadTree = useCallback(() => {
+  const openTag = useContext(OpenTag);
+  useEffect(() => {
     let active = true;
     void host.tagTree?.().then((value) => {
       if (active) { setTree(value); setError(""); onTree?.(value.tags.length); }
@@ -1094,51 +1094,18 @@ export function TagExplorer({ host, refresh, open, onTree }: {
       if (active) setError(errorMessage(failure));
     });
     return () => { active = false; };
-  }, [host, onTree]);
-
-  useEffect(() => {
-    const stop = loadTree();
-    return () => { stop(); };
-  }, [host, refresh, loadTree]);
-
-  function select(name: string) {
-    setSelected(name);
-    setNotes(null);
-    setNotesError("");
-    if (!host.tagNotes) {
-      setNotesError(t("explorer.tagListUnavailable", "This host cannot list tagged notes."));
-      return;
-    }
-    void host.tagNotes(name).then(
-      (paths) => setNotes(paths.map((path) => ({ path,
-        title: path.split("/").pop()?.replace(/\.md$/i, "") ?? path })).sort((a, b) => a.title.localeCompare(b.title))),
-      (failure) => setNotesError(errorMessage(failure)),
-    );
-  }
+  }, [host, refresh, onTree]);
 
   return <nav aria-label={t("explorer.tags", "Tags")} aria-busy={!tree && !error}>
     {error && <p className="notice" role="alert">{error}</p>}
     {!tree && !error && <p role="status">{t("explorer.loadingTags", "Loading tags…")}</p>}
-    {tree && (tree.tags.length ? <TagRows tags={tree.tags} selected={selected} onSelect={select} />
+    {tree && (tree.tags.length ? <TagRows tags={tree.tags} selected={current ?? null} onSelect={(name) => openTag?.(name)} />
       : <p>{t("explorer.noTags", "No tags yet.")}</p>)}
-    {selected && <section className="tag-notes" aria-label={t("explorer.taggedNotes", "Notes tagged #{tag}", { tag: selected })}>
-      <h3>#{selected}</h3>
-      {notesError && <p className="notice" role="alert">{notesError}</p>}
-      {!notes && !notesError && <p role="status">{t("explorer.loadingTaggedNotes", "Loading notes…")}</p>}
-      {notes?.length === 0 && <p>{t("explorer.noTaggedNotes", "No notes carry this tag yet.")}</p>}
-      {!!notes?.length && <ul className="tree">
-        {notes.map((hit) => <li key={hit.path}>
-          <button type="button" className="row tree-row" data-tag-note={hit.path} data-note-path={hit.path} onClick={() => open(hit.path)}>
-            <FileIcon path={hit.path} /><span>{hit.title}</span><small>{hit.path}</small>
-          </button>
-        </li>)}
-      </ul>}
-    </section>}
   </nav>;
 }
 
 /** Explorer modes are kept on this device. */
-export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, notebook, newDrawing, openBeside, tools, files, onFiles, onNewObject, onNewFile, onNewType, onImported, onInlineProblem, onDeleted, onMoved }: {
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, notebook, newDrawing, openBeside, tools, files, tag, onFiles, onNewObject, onNewFile, onNewType, onImported, onInlineProblem, onDeleted, onMoved }: {
   host: NoteHost;
   /** The notebook's kind: an object notebook shows Objects only; null while the host answers. */
   notebook?: NotebookKind | null;
@@ -1157,6 +1124,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   /** Files were imported by a drop: the shell refreshes the tree and says so. */
   /** Object notebooks: the list of files that is open, and opens one. */
   files?: FileKind;
+  /** The tag whose notes are listed now. */
+  tag?: string;
   onFiles?: (kind: FileKind) => void;
   /** Object notebooks: makes an object of a type, or a new type. */
   onNewObject?: (type: string) => void;
@@ -1300,7 +1269,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
         <Suspense fallback={<p className="tree-note" role="status">{t("objects.loading", "Loading objects…")}</p>}>
           <ObjectsPanel host={host} types={objects ?? []} current={current} open={open} files={files} onFiles={(kind) => { if (!disabled) onFiles?.(kind); }} refresh={refresh}
             canWrite={canWrite && !disabled} onImported={onImported} onNew={onNewObject} onNewFile={onNewFile} onNewType={onNewType} />
-          {host.tagTree && <SideTags host={host} refresh={refresh} open={open} />}
+          {host.tagTree && <SideTags host={host} refresh={refresh} current={tag} />}
         </Suspense>
       </section>
     );
@@ -1327,7 +1296,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
             onDeleted?.(path, trashPath);
             if (trashPath && host.restoreFromTrash) setUndo({ kind: "delete", path, trashPath });
           }} />
-        : mode === "tags" ? <TagExplorer host={host} refresh={refresh} open={open} />
+        : mode === "tags" ? <TagExplorer host={host} refresh={refresh} current={tag} />
           : <Suspense fallback={<p className="tree-note" role="status">{t("explorer.loadingDatabases", "Loading databases…")}</p>}>
             <DatabasesList host={host} current={current} open={open} refresh={refresh} canWrite={canWrite && !disabled} />
           </Suspense>}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { Json, ObjectType, Properties, PropertyEdit } from "./host";
 import { declaredRows, linkSuggestions, linkValueTitle, type DeclaredRow } from "./objects-model";
 import { t } from "./i18n";
+import { TagLink } from "./open-tag";
 import { Icon, iconFor } from "./icons";
 import { propertyIcon, propertiesSummary } from "./property-icon";
 import { useNotebook } from "./notebook-kind";
@@ -153,7 +154,7 @@ function ListField({ label, items, tags, canWrite, onCommit }: {
     <span className="chips" role="group" aria-label={label}>
       {items.map((item, index) => (
         <span key={`${item}:${index}`} className={tags ? "u-tag" : "chip"}>
-          {tags ? `#${item}` : item}
+          {tags ? <TagLink tag={item} className="u-tag-name" /> : item}
           {canWrite && (
             <button type="button" className="chip-x" aria-label={`Remove ${item} from ${label}`}
               onClick={() => remove(item)}><Icon name="x" /></button>

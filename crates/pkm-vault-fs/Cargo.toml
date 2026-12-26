@@ -10,13 +10,13 @@ fill-counters = []
 # The search index on the device's disk (`src/disk_index`), for the apps that
 # stay open on a vault. It brings SQLite's C source, so what does not ask for
 # it needs no C compiler.
-disk-index = ["dep:crc32fast", "dep:hashbrown", "dep:rusqlite"]
+disk-index = ["dep:hashbrown", "dep:rusqlite"]
 
 [dependencies]
 cap-fs-ext = "4"
 cap-std = "4"
 cap-tempfile = "4"
-crc32fast = { version = "1", optional = true }
+crc32fast = "1"
 hashbrown = { version = "0.17", optional = true }
 jiff = "1"
 pkm-core = { path = "../pkm-core" }

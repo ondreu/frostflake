@@ -11,6 +11,7 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
+import { isTagsKey } from "./open-tag";
 import { incoming, linkTo, mentionQuery, pluralWord, propertyChoice, propertyLabel, relationsOf, typePlural, typeWord, type Mention, type Relation } from "./object-props.ts";
 import { declaredRows, newObjectTitle, selectCreatedTitle } from "./objects-model";
 import type { Said } from "./said";
@@ -28,7 +29,9 @@ const OWN = new Set(["type", "frostflake"]);
 
 type Open = { at: Box } & ({ kind: "value" | "menu"; id: string } | { kind: "property"; key: string | null });
 
-export function ObjectProperties({ host, type, types, properties, propertyTypes, canWrite, relativeDates, onEdit, onOpen, onTypeChanged }: {
+export function ObjectProperties({ host, type, types, properties, shownAbove, propertyTypes, canWrite, relativeDates, onEdit, onOpen, onTypeChanged }: {
+  /** The cover and the picture, which stand above the title. */
+  shownAbove?: ReadonlySet<string>;
   host: NoteHost; type: ObjectType; types: ObjectType[]; properties: Properties;
   propertyTypes: Record<string, string>;
   canWrite: boolean; relativeDates: boolean;
@@ -41,7 +44,7 @@ export function ObjectProperties({ host, type, types, properties, propertyTypes,
   const [closed, setClosed] = useState(folded);
   const [open, setOpen] = useState<Open | null>(null);
   const flush = useRef<(() => void) | null>(null);
-  const all = declaredRows(type, properties.properties ?? []).filter((row) => !OWN.has(row.key));
+  const all = declaredRows(type, properties.properties ?? []).filter((row) => !OWN.has(row.key) && !shownAbove?.has(row.key));
   const rows = all.map((row) => {
     const choice: PropertyChoice = row.declared ? propertyChoice(row.declared, types)
       : { id: `note.${row.key}`, name: propertyLabel(row.key), kind: (registered(propertyTypes[row.key]) ?? kindOfValue(row.value) ?? "text"), values: [] };
@@ -52,7 +55,8 @@ export function ObjectProperties({ host, type, types, properties, propertyTypes,
   const label = t("objects.properties", "Properties");
   const row = open && open.kind !== "property" ? rows.find((item) => item.key === open.id) : undefined;
   const close = () => { flush.current = null; setOpen(null); };
-  const save = (key: string, value: Json) => void onEdit(isBlank(value) && !type.properties.some((property) => property.key === key) ? { remove: [key] } : { set: { [key]: isBlank(value) ? null : value } });
+  // An emptied property leaves the note, as in a table; one of the type is still offered. The core takes no null for a kind.
+  const save = (key: string, value: Json) => void onEdit(isBlank(value) ? { remove: [key] } : { set: { [key]: value } });
 
   const render = (item: (typeof rows)[number]) => {
     const { key, value, choice } = item;
@@ -65,14 +69,14 @@ export function ObjectProperties({ host, type, types, properties, propertyTypes,
       {box ? <span className="obj-value"><input type="checkbox" className="prop-check" checked={value === true} disabled={!canWrite} aria-label={choice.name}
         onChange={(event) => save(key, event.currentTarget.checked)} /></span>
         : <div className="obj-value" {...(edits ? { role: "button", tabIndex: 0, "data-edit": true, "aria-label": t("objects.editValue", "Edit {name}", { name: choice.name }),
-          onClick: (event: React.MouseEvent<HTMLElement>) => { if (!(event.target as HTMLElement).closest(".bv-link")) setOpen({ kind: "value", id: key, at: boxOf(event.currentTarget) }); },
+          onClick: (event: React.MouseEvent<HTMLElement>) => { if (!(event.target as HTMLElement).closest(".bv-link, .tag-open")) setOpen({ kind: "value", id: key, at: boxOf(event.currentTarget) }); },
           onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
             if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
             event.preventDefault();
             setOpen({ kind: "value", id: key, at: boxOf(event.currentTarget) });
           } } : {})}>
           {isBlank(value) ? edits && <span className="obj-empty-value">{choice.kind === "date" ? t("objects.addDate", "Add a date") : t("common.add", "Add")}</span>
-            : <Value value={value} kind={editorKind(choice.kind, value)} stars={choice.stars} relative={relativeDates} onOpen={onOpen} onUrl={(url) => void host.openUrl(url)} />}</div>}
+            : <Value value={value} kind={editorKind(choice.kind, value)} tags={isTagsKey(key)} stars={choice.stars} relative={relativeDates} onOpen={onOpen} onUrl={(url) => void host.openUrl(url)} />}</div>}
     </div>;
   };
 

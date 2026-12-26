@@ -1,7 +1,7 @@
 import { typeColor } from "./type-color.ts";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import "./bases.css";
-import {
+import { firstRows,
   cellOf, cellText, columnProperty, countFilters, fileColumn, filterLabel, freeName, isBlank, LAYOUTS, markdownTable, newNoteLabel, planNewNote,
   propertyChoices, sameColumn, todayIso, type PropertyChoice, type ValueKind,
 } from "./base-model.ts";
@@ -17,10 +17,12 @@ import { applyPatch, composeBase, createRow, definitionEdit, notePaths, undoStep
 import { errorMessage, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
 import { t } from "./i18n";
+import { PrintContext } from "./print-context";
 import { Icon, iconFor } from "./icons";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
 import { fileBaseName, fileBaseSource } from "./file-bases.ts";
+import { tagBaseName, tagBaseSource } from "./tag-bases.ts";
 import { useNotebook } from "./notebook-kind";
 import { operationProblem, type FileKind } from "./object-shell-model.ts";
 import { countOf, defaultTemplate, templatesOf, objectName, pluralWord, typedChoices, objectListName, typeWord } from "./object-props.ts";
@@ -40,7 +42,7 @@ const ChangeTypeDialog = lazy(() => import("./type-change").then((module) => ({ 
 // view saves at once, as the smallest patch to one file, and can be undone.
 
 /** Which base is open: a `.base` file, or the automatic base (null). */
-export type BaseTarget = { base: string | null; view: number; /** The app's own list of one kind of file, until it is saved as a base. */ files?: FileKind };
+export type BaseTarget = { base: string | null; view: number; /** The app's own list of one kind of file, until it is saved as a base. */ files?: FileKind; /** Every note with this tag, until it is saved as a base. */ tag?: string };
 
 type Setting = "filter" | "sort" | "group" | "properties" | "layout";
 type Panel = { at?: Box } & (
@@ -112,16 +114,17 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [registry, setRegistry] = useState<{ types: Record<string, string>; revision: string | null }>({ types: {}, revision: null });
   const [autoTabs, setAutoTabs] = useState<BaseResult["views"]>([]);
-  const [shown, setShown] = useState(PAGE);
+  const page = useContext(PrintContext) ? Infinity : PAGE;
+  const [shown, setShown] = useState(page);
   const flush = useRef<(() => void) | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   /** The template picked for the object being made. */
   const template = useRef("");
   const created = useRef<string | null>(null);
 
-  /** What is open: a file, the app's own list of a kind of file, or the automatic base (null). */
-  const opened = target.files ? `:${target.files}` : target.base;
-  const own = target.files ? fileBaseSource(target.files) : null;
+  /** What is open: a file, the app's own list of a kind of file or of a tag, or the automatic base (null). */
+  const opened = target.files ? `:${target.files}` : target.tag ? `#${target.tag}` : target.base;
+  const own = target.files ? fileBaseSource(target.files) : target.tag ? tagBaseSource(target.tag, objects) : null;
   const activeDraft = draft && draft.base === opened && (draft.base !== null || draft.view === target.view) ? draft : null;
   const canPlan = !!host.planBaseViewEdit;
   /** View changes go to the file. */
@@ -151,7 +154,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     );
     return () => { live = false; };
   }, [host, opened, target.view, refresh, version, activeDraft?.source, thisPath]);
-  useEffect(() => { setSelected(new Set()); setShown(PAGE); }, [opened, target.view]);
+  useEffect(() => { setSelected(new Set()); setShown(page); }, [opened, target.view, page]);
   useEffect(() => { setQuery(""); setFinding(false); setNotice(null); setPanel(null); setDraft(null); }, [opened]);
   useEffect(() => {
     let live = true;
@@ -180,13 +183,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const drawn = useMemo(() => {
     if (!found) return found;
     const columns = object ? found.columns.map((column) => ({ ...column, name: choices.find((choice) => sameColumn(choice.id, column.id))?.name ?? column.name })) : found.columns;
-    let left = shown;
-    const groups = found.groups.map((group) => {
-      const rows = group.rows.slice(0, Math.max(0, left));
-      left -= rows.length;
-      return { ...group, rows };
-    });
-    return { ...found, columns, groups, more: left < 0 };
+    return { ...found, columns, ...firstRows(found.groups, shown) };
   }, [found, shown, choices, object]);
 
   const refreshRows = () => setVersion((count) => count + 1);
@@ -395,7 +392,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           <div className="bv-named"><h1 className="base-title">{objectListName(object.type, t)}</h1><span className="bv-faint bv-total"><span role="status">{count}</span>{object.elsewhere && <> · <button type="button" className="bv-elsewhere" data-elsewhere onClick={object.elsewhere.open}>{object.elsewhere.label}</button></>}</span></div></>
           : files ? <><span className="bv-tile" aria-hidden="true"><Icon name={iconFor(files.icon)} /></span>
             <div className="bv-named"><h1 className="base-title">{files.label}</h1><span className="bv-faint bv-total" role="status">{count}</span></div></>
-          : documentTitle ?? <h1 className="base-title">{target.base?.split("/").pop()?.replace(/\.base$/i, "") ?? t("bases.allNotes", "All notes")}</h1>}
+          : documentTitle ?? <h1 className="base-title">{(target.tag ? `#${target.tag}` : undefined) ?? target.base?.split("/").pop()?.replace(/\.base$/i, "") ?? t("bases.allNotes", "All notes")}</h1>}
         {!object && !files && <span className="bv-faint bv-total" role="status">{count}</span>}
         <span className="grow" />
         {find}
@@ -443,7 +440,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       {activeDraft && <p className="bv-bar" role="status"><span>{target.base === null
         ? t("bases.draftAuto", "These changes are only on this screen.") : t("bases.draftReadOnly", "This base is read-only, so these changes last only until you leave it.")}</span>
         {target.files && canWrite && host.createBaseFile && <button type="button" className="secondary" data-save-files onClick={() => void saveFiles()}>{t("bases.keepChanges", "Keep them")}</button>}
-        {opened === null && canWrite && host.createBaseFile && <button type="button" className="secondary" onClick={(event) => setPanel({ kind: "save", at: at(event) })}>{t("bases.saveAsBase", "Save as a base")}</button>}
+        {(opened === null || target.tag) && canWrite && host.createBaseFile && <button type="button" className="secondary" onClick={(event) => setPanel({ kind: "save", at: at(event) })}>{t("bases.saveAsBase", "Save as a base")}</button>}
         <button type="button" className="ghost" onClick={() => setDraft(null)}>{t("bases.discard", "Discard")}</button></p>}
       {selected.size > 0 && <p className="bv-bar" role="status"><span>{t("bases.selectedCount", "{count} selected", { count: selected.size })}</span>
         <button type="button" className="secondary" onClick={(event) => setPanel({ kind: "bulk", at: at(event) })}>{t("bases.setPropertyOn", "Set a property…")}</button>
@@ -531,7 +528,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           onClick={() => { close(); void changeOrSay({ view: target.view, op: "delete" }, () => onTarget({ ...target, view: Math.max(0, target.view - 1) }), t("bases.viewDeleted", "View “{name}” deleted.", { name: view.name })); }} />}
       </ViewMenu>);
       case "more": return pop(t("bases.options", "Base options"), <div className="bv-menu">
-        {opened === null && canWrite && canPlan && host.createBaseFile && <MenuItem icon="file" label={t("bases.saveAsBase", "Save as a base")} onClick={() => setPanel({ kind: "save", at: open.at })} />}
+        {(opened === null || target.tag) && canWrite && canPlan && host.createBaseFile && <MenuItem icon="file" label={t("bases.saveAsBase", "Save as a base")} onClick={() => setPanel({ kind: "save", at: open.at })} />}
         {host.createBaseFile && canPlan && canWrite && <div data-new-base><MenuItem icon="plus" label={t("bases.newBase", "New base")} onClick={() => setPanel({ kind: "newBase" })} /></div>}
         {mobile && canWrite && <MenuItem icon="tasks" label={t("bases.selectAll", "Select every note here")} onClick={() => { close(); setSelected(new Set(found!.groups.flatMap((group) => group.rows.map((row) => row.path)))); }} />}
         <MenuItem icon="table" label={t("bases.copyTable", "Copy as a table")} onClick={() => { close(); navigator.clipboard.writeText(markdownTable(found!)).then(
@@ -540,12 +537,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           csvText([found!.columns.map((column) => column.name), ...found!.groups.flatMap((group) => group.rows.map((row) => row.cells.map(cellText)))])); }} />
       </div>);
       case "newBase": return <NewBaseDialog host={host} folder={newBaseFolder(target.base)} mobile={mobile} onClose={close} onCreated={(path) => { close(); onOpen(path); }} />;
-      case "save": return pop(t("bases.saveAsBase", "Save as a base"), <NameForm label={t("bases.baseName", "Name of the base")} initial={view.name} action={t("common.save", "Save")} onSubmit={async (name) => {
+      case "save": return pop(t("bases.saveAsBase", "Save as a base"), <NameForm label={t("bases.baseName", "Name of the base")} initial={target.tag ? tagBaseName(target.tag) : view.name} action={t("common.save", "Save")} onSubmit={async (name) => {
         try {
-          const made = await host.createBaseFile!({ path: `${name}.base`, source: activeDraft?.source ?? await composeBase(host, definitionEdit(fresh!)) });
+          const made = await host.createBaseFile!({ path: `${name}.base`, source: activeDraft?.source ?? own ?? await composeBase(host, definitionEdit(fresh!)) });
           close();
           setDraft(null);
-          onTarget({ base: made.path, view: 0 });
+          onTarget({ base: made.path, view: target.tag ? target.view : 0 });
           return null;
         } catch (problem) { return errorMessage(problem); }
       }} />, { title: t("bases.saveAsBase", "Save as a base") });

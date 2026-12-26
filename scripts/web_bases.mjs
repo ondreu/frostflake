@@ -108,6 +108,14 @@ const shot = (page, name) => page.screenshot({ path: join(evidence, `${name}.png
 const tab = (page, name) => page.getByRole("tab", { name, exact: false });
 const row = (page, name) => page.locator(`[data-path="Projects/${name}.md"]`).first();
 const cell = (page, name, column) => row(page, name).locator("td, th").nth(["Name", "status", "Due", "tags", "done", "owner", "budget"].indexOf(column));
+/** Opens a cell's editor. A click on a tag opens the tag's list, so its cell is clicked beside them. */
+async function edit(page, name, column) {
+  const target = cell(page, name, column);
+  if (column !== "tags") return target.click();
+  await target.scrollIntoViewIfNeeded();
+  const { width, height } = await target.boundingBox();
+  await target.click({ position: { x: width - 3, y: height - 3 } });
+}
 const undo = (page) => page.locator(".bv-toast").getByRole("button", { name: "Undo" }).click();
 const pop = (page) => page.locator("dialog[open]");
 
@@ -137,7 +145,7 @@ async function desktop(mode) {
       const { left, top, width, height } = item.getBoundingClientRect(); return [left, top, width, height].map(Math.round).join(" "); }));
     const still = await boxes();
     for (const column of ["status", "Due", "tags", "owner", "budget"]) {
-      await cell(page, "Website refresh", column).click();
+      await edit(page, "Website refresh", column);
       await pop(page).waitFor();
       const open = await boxes();
       if (column === "budget") {
@@ -181,7 +189,7 @@ async function desktop(mode) {
   ];
   for (const [column, act, [from, to]] of edits) {
     await check(page, `editing ${column} changes only its value, and Undo restores the exact bytes`, async () => {
-      await cell(page, "Website refresh", column).click();
+      await edit(page, "Website refresh", column);
       await act();
       const saved = await until("saved", async () => { const text = await store.text(page, NOTE); return text !== before[NOTE] && text; });
       assert.equal(saved, before[NOTE].replace(from, to));
@@ -194,7 +202,7 @@ async function desktop(mode) {
     await until("ticked", async () => (await store.text(page, NOTE)).includes("done: true"));
     await undo(page);
     await until("undone", async () => await store.text(page, NOTE) === before[NOTE]);
-    await cell(page, "Website refresh", "tags").click();
+    await edit(page, "Website refresh", "tags");
     await page.keyboard.type("urgent");
     await page.keyboard.press("Enter");
     await page.keyboard.press("Enter");

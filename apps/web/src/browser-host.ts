@@ -1978,6 +1978,7 @@ export function browserHost(
       const report = await snapshots.prune(DEFAULT_RETENTION, Date.now());
       return { removed: report.recordsRemoved };
     },
+    exportVault: async (request) => (await import("./vault-export.ts")).exportVault(store, request),
     async backupStatus(): Promise<BackupStatus> {
       const prefs = webBackupPrefs(store.name);
       return {

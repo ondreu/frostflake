@@ -146,6 +146,7 @@ Both hosts typechecked. Chromium passed the selected-range add, edit and delete 
 ## Chunk D evidence (December 12, 2026)
 
 The Snowbox Knowledge note exercises inline code, a nested callout and existing note embeds. The rendering harness also edits a folded callout and checks that every surrounding byte survives. The Mermaid harness checks the unboxed figure and the Planned visual editor entry. Chromium passed the focused rendering and embed scenarios on OPFS and IndexedDB, plus the standalone attachment and web embed suites. `web_shell.mjs --rendering-screenshots` wrote 32 paired images to `test-results/ui-d-rendering`. The reference note and the disposable Snowbox note have different sample content. Native rendering and physical touch remain in the branch gate and device checks.
+
 ## Sheet follow-up evidence (December 13, 2026)
 
 The whole sheet and Base-edit surface (grid, cell patches, formula values, XLSX export, template generation and view-definition patches) now lives in `crates/pkm-sheets-web`,
@@ -197,6 +198,7 @@ geometry (child centre spread ≤ 2 px) and captures the toolbar, its open menu
 and the definition form at 1440×900 and 412×915 in Glacier Light/Dark and
 Comfortable/Compact under `test-results/ui-j-sheets-gaps/`. Physical touch is
 still unexercised; the phone captures use an emulated 412×915 viewport.
+
 ## Hearth takeover evidence (December 13, 2026)
 
 Branch `iris/hearth-ui` carries Codex branch `claude/hearth-ui` (`6db9b667`)
@@ -312,3 +314,15 @@ The user approved the notebook choice from screenshots, with the choice that is 
 ## Canvas and graph (December 26, 2026)
 
 `node scripts/web_canvas_graph_probe.mjs` drives picture cards, pasted pictures, group names, the dots, the buttons of embeds, web cards and the graph in a browser: mouse on desktop 1440×900, touch on the phone, light and dark. Each reported fault was reproduced on the build before the change. Looked at: [a drawing before](../testing/canvas-graph-2026-12-26/before-embed-drawing.png) and [after](../testing/canvas-graph-2026-12-26/embed-drawing.png), [the graph before](../testing/canvas-graph-2026-12-26/before-graph.png) and [after](../testing/canvas-graph-2026-12-26/graph.png), [a web card](../testing/canvas-graph-2026-12-26/web.png), [renaming a group](../testing/canvas-graph-2026-12-26/group-rename.png), [a pasted picture](../testing/canvas-graph-2026-12-26/picture-pasted.png), [the phone](../testing/canvas-graph-2026-12-26/phone.png).
+
+## Covers, pictures, galleries and a tag's list (December 26, 2026)
+
+`node scripts/web_object_media_probe.mjs` drives the cover and picture of a note and their window, galleries, the Files gallery, a tag's list and pinned notes on desktop 1440x900 and phone 412x915, light and dark, and saves a screenshot of each (`SHOTS=folder`). Looked at: all of them.
+
+## Grid and editor (December 26, 2026)
+
+`node scripts/web_grid_editor_probe.mjs` drives the formula helper, the row menu, footnotes and the annotations beside an open PDF in a browser: mouse and keyboard on desktop 1440×900, touch on the phone, light and dark. Looked at: [the list](../testing/grid-editor-2026-12-26/formula-list-phone-dark.png), [arguments](../testing/grid-editor-2026-12-26/formula-arguments.png), [on a phone](../testing/grid-editor-2026-12-26/formula-result-phone.png), [the row menu](../testing/grid-editor-2026-12-26/rows-menu.png), [a new footnote](../testing/grid-editor-2026-12-26/footnote-card.png), [the PDF panel](../testing/grid-editor-2026-12-26/pdf-place.png) and [on a phone](../testing/grid-editor-2026-12-26/pdf-panel-phone.png).
+
+## PDF export, vault export and quick capture (December 26, 2026)
+
+`node scripts/web_pdf_export_probe.mjs --scale 2` opens "Export to PDF…" on desktop 1440×900 and phone 412×915, light and dark, adds, moves and removes breaks and tries every option; `node scripts/desktop_export.mjs` does it in the Linux window. Looked at: [desktop, light](../testing/pdf-export-2026-12-26/desktop-light.png) and [dark](../testing/pdf-export-2026-12-26/desktop-dark.png), [a break on the phone](../testing/pdf-export-2026-12-26/phone-light-break.png), [the phone's options](../testing/pdf-export-2026-12-26/phone-dark-options.png), [the Linux window](../testing/pdf-export-2026-12-26/linux-window.png), the vault's ZIP on [desktop](../testing/pdf-export-2026-12-26/vault-desktop-light.png) and [phone](../testing/pdf-export-2026-12-26/vault-phone-dark.png), and [the vault list of Android's quick capture](../testing/pdf-export-2026-12-26/quick-capture-android.png), drawn by Robolectric, not a phone.

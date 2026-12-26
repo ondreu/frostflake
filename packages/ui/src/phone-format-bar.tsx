@@ -28,7 +28,7 @@ const today = () => {
 };
 
 /** The phone's formatting toolbar for the note itself: shown on the keyboard while the note has focus. */
-export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText, applyLink, linkNote, attach, photo, comment, clearMarks, undo, redo,
+export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText, applyLink, linkNote, attach, photo, comment, footnote, clearMarks, undo, redo,
   canUndo, canRedo, openBlockMenu, current, active = [], suggest, indent, blockAction, canMove, selected, select }: {
   root: RefObject<HTMLElement | null>;
   mark: (name: FormatMark) => void;
@@ -41,6 +41,7 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
   /** Opens the camera; its photo goes to the caret. */
   photo?: () => void;
   comment?: () => void;
+  footnote?: () => void;
   clearMarks: () => void;
   undo: () => void;
   redo: () => void;
@@ -102,6 +103,7 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
       ...(attach ? [{ id: "image", name: t("format.attachment", "Insert image or file"), label: icon("image"), run: () => file.current?.click() }] : []),
       ...(photo ? [{ id: "photo", name: t("format.photo", "Take a photo"), label: icon("camera"), run: photo }] : []),
       ...(comment ? [{ id: "comment", name: t("comments.onSelection", "Comment on selection"), label: icon("comment"), run: comment }] : []),
+      ...(footnote ? [{ id: "footnote", name: t("footnotes.tool", "Footnote"), label: icon("footnote"), run: footnote }] : []),
       { id: "redo", name: t("format.redo", "Redo"), label: icon("redo"), disabled: !canRedo, run: redo },
     ],
   ];

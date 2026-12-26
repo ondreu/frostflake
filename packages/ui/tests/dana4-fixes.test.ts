@@ -100,8 +100,8 @@ test("R9: the grid shows only the current status message", async () => {
   assert.equal(message({ query: "", count: 0, total: 3, status: "Writing this order to the note.", label }),
     "Writing this order to the note.", "without a filter the action status shows");
   const grid = src("markdown-grid.tsx");
-  expectMatch(grid, /function actUndo\(\)\s*\{\s*setStatus\(""\);\s*undo\?\.\(\);\s*\}/, "Undo clears the old status");
-  expectMatch(grid, /function actRedo\(\)\s*\{\s*setStatus\(""\);\s*redo\?\.\(\);\s*\}/, "Redo clears the old status");
+  expectMatch(grid, /function actUndo\(\)\s*\{\s*(?:setHelper\(null\);\s*)?setStatus\(""\);\s*undo\?\.\(\);\s*\}/, "Undo clears the old status");
+  expectMatch(grid, /function actRedo\(\)\s*\{\s*(?:setHelper\(null\);\s*)?setStatus\(""\);\s*redo\?\.\(\);\s*\}/, "Redo clears the old status");
 });
 
 test("R11: restoring a deleted note replaces the stale editor status", () => {

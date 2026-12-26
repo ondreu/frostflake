@@ -28,6 +28,17 @@ export function fileColumn(id: string): string {
   return key !== null && !/^(file|formula|note)\./.test(key) ? key : id;
 }
 
+/** The first `count` rows across the groups, and whether that leaves some out. */
+export function firstRows<R, G extends { rows: R[] }>(all: readonly G[], count: number): { groups: G[]; more: boolean } {
+  let left = count;
+  const groups = all.map((group) => {
+    const rows = group.rows.slice(0, left);
+    left -= rows.length;
+    return { ...group, rows };
+  });
+  return { groups, more: groups.some((group, index) => group.rows.length < all[index].rows.length) };
+}
+
 export const sameColumn = (a: string, b: string): boolean => columnId(a) === columnId(b);
 
 /** A row's value for a column, or for a property only the layout uses. */

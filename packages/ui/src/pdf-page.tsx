@@ -419,6 +419,7 @@ class PdfWork implements Work {
       this.saved.clear();
       const text = notKept ? copySaved(nameOf(target)) : copy ? t("annotate.savedAs", "Saved as {name}.", { name: nameOf(target) }) : t("annotate.savedPdf", "Saved in {name}. Other programs show these marks too.", { name: nameOf(target) });
       this.held.set({ opened: next, steps: { states: [NO_MARKS], at: 0 }, notice: { text } });
+      this.file.set({ pdf: next.document });
       if (notKept && !follow) this.tools.say(text);
       // The document before is let go once its pages are off the screen.
       window.setTimeout(() => void opened.task.destroy(), 1000);
@@ -475,6 +476,7 @@ export default function PdfPage({ file, canWrite, tools }: FilePageProps) {
       const next = new PdfWork(file, tools, opened, version);
       file.work?.release();
       file.work = next;
+      file.set({ pdf: opened.document });
       setWork(next);
     }, (error) => { if (wanted) setUnread(errorMessage(error)); });
     return () => { wanted = false; };
