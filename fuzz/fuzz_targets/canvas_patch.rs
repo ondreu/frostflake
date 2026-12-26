@@ -33,6 +33,7 @@ fuzz_target!(|data: &[u8]| {
             text: None,
             text_size: Some(Some(canvas::TextSize::Large)),
             color: None,
+            label: None,
         },
         1 => CardEdit {
             x: None,
@@ -42,6 +43,7 @@ fuzz_target!(|data: &[u8]| {
             text: Some("fuzz".into()),
             text_size: None,
             color: None,
+            label: Some(Some("fuzz".into())),
         },
         2 => CardEdit {
             x: None,
@@ -51,6 +53,7 @@ fuzz_target!(|data: &[u8]| {
             text: None,
             text_size: None,
             color: Some(Some("#ff0000".into())),
+            label: None,
         },
         _ => CardEdit {
             x: Some(-3.0),
@@ -60,6 +63,7 @@ fuzz_target!(|data: &[u8]| {
             text: None,
             text_size: Some(None),
             color: Some(None),
+            label: Some(None),
         },
     };
     match canvas::edit_card(source, "a", &edit) {
