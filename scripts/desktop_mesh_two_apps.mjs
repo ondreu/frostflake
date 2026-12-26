@@ -184,8 +184,8 @@ try {
 
   console.log("two-app: opening first device setup");
   await openSync(first);
+  await first.click(await first.button("Mesh sync"));
   await first.click(await first.button("Set up sync on this device"));
-  await first.click(await first.button("Between my devices"));
   await first.fill("form[aria-label='Set up the first device'] input", "Desk");
   await first.click(await first.button("Continue"));
   await first.until("return document.querySelectorAll('.kit-words li').length === 24");

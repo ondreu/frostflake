@@ -40,13 +40,15 @@ const vault = t("settings.scope.vault", "Saved in this vault");
 /** Where a page's settings are kept; a page whose cards differ says it on the cards. */
 export const PAGE_SCOPE: Readonly<Record<string, string>> = {
   appearance: device, workspace: device, editor: device, files: device,
-  ai: device, search: device,
+  search: device,
   objects: vault,
 };
 export const SCOPE = { device, vault } as const;
 
 /** A setting search can open: its row's title and other words people use for it. `wide` rows are not on a phone. */
-export type SettingEntry = { page: string; label: string; words?: string; wide?: boolean };
+export type SettingEntry = { page: string; label: string; words?: string; wide?: boolean;
+  /** The choice on its page it is behind (settings-parts.tsx). */
+  part?: string };
 
 export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "appearance", label: t("settings.theme", "Theme"), words: "dark light mode night system" },
@@ -94,26 +96,31 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "vault", label: t("import.settingsTitle", "Import notes…"), words: "notion obsidian folder migrate" },
   { page: "vault", label: t("atRest.title", "Encryption at rest"), words: "security disk lost" },
   { page: "vault", label: t("tags.renameHeading", "Rename tag"), words: "tags maintenance" },
-  { page: "sync", label: t("sync.rules.trash", "Sync trash"), words: "deleted" },
-  { page: "sync", label: t("sync.rules.exclude", "Extra exclude patterns"), words: "ignore skip files" },
-  { page: "sync", label: t("sync.rules.include", "Extra include patterns"), words: "files" },
+  { page: "sync", label: t("sync.rules.trash", "Sync trash"), words: "deleted", part: "rules" },
+  { page: "sync", label: t("sync.rules.exclude", "Extra exclude patterns"), words: "ignore skip files", part: "rules" },
+  { page: "sync", label: t("sync.rules.include", "Extra include patterns"), words: "files", part: "rules" },
   { page: "safety", label: t("safety.dailyBackup", "Daily backup"), words: "zip copy restore" },
   { page: "safety", label: t("safety.folder", "Backup folder"), words: "zip location" },
   { page: "safety", label: t("safety.retention", "Keep backups"), words: "retention history" },
   { page: "safety", label: t("safety.snapshotRetention", "Local version retention"), words: "history snapshots versions" },
   { page: "safety", label: t("safety.includeTrash", "Include Recently deleted"), words: "trash backup" },
-  { page: "ai", label: t("ai.provider", "Provider"), words: "model chat assistant openai anthropic ollama mcp claude code codex client" },
-  { page: "ai", label: t("ai.shared", "Same provider and key in all vaults"), words: "vault share provider key separate" },
-  { page: "ai", label: t("ai.address", "Address"), words: "server url endpoint" },
-  { page: "ai", label: t("ai.key", "API key"), words: "token secret password forget" },
-  { page: "ai", label: t("ai.model", "Model"), words: "llm chat" },
-  { page: "ai", label: t("ai.preset", "How much it asks"), words: "confirm consent automatic permission preset" },
-  { page: "ai", label: t("ai.sends", "Sending notes to the model"), words: "consent share privacy local always" },
-  { page: "ai", label: t("ai.writes", "Changing notes"), words: "write edit apply read only permission" },
-  { page: "ai", label: t("ai.searches", "Searching the web"), words: "internet research tavily exa searxng duckduckgo" },
-  { page: "ai", label: t("ai.searcher", "Search service"), words: "tavily exa searxng duckduckgo key" },
-  { page: "ai", label: t("ai.typing", "Show it writing in the note"), words: "cursor caret animation" },
-  { page: "ai", label: t("ai.attach", "Send the open note"), words: "attach context share" },
+  { page: "ai", label: t("ai.provider", "Provider"), words: "model chat assistant openai anthropic ollama own key", part: "key" },
+  { page: "ai", label: t("ai.shared", "Same provider and key in all vaults"), words: "vault share provider key separate", part: "key" },
+  { page: "ai", label: t("ai.address", "Address"), words: "server url endpoint", part: "key" },
+  { page: "ai", label: t("ai.key", "API key"), words: "token secret password forget", part: "key" },
+  { page: "ai", label: t("ai.model", "Model"), words: "llm chat", part: "key" },
+  { page: "workspace", label: t("ai.preset", "How much it asks"), words: "confirm consent automatic permission preset" },
+  { page: "workspace", label: t("ai.sends", "Sending notes to the model"), words: "consent share privacy local always" },
+  { page: "workspace", label: t("ai.writes", "Changing notes"), words: "write edit apply read only permission" },
+  { page: "workspace", label: t("ai.searches", "Searching the web"), words: "internet research tavily exa searxng duckduckgo" },
+  { page: "workspace", label: t("ai.searcher", "Search service"), words: "tavily exa searxng duckduckgo key" },
+  { page: "workspace", label: t("ai.typing", "Show it writing in the note"), words: "cursor caret animation" },
+  { page: "workspace", label: t("ai.attach", "Send the open note"), words: "attach context share" },
+  { page: "ai", label: t("ai.mcpOnly", "Use only my own AI app"), words: "mcp claude code codex client connect", part: "mcp" },
+  { page: "workspace", label: t("assistants.title", "Agents"), words: "ai frosty instructions memory prompt model assistant" },
+  { page: "workspace", label: t("ai.skills", "Skills"), words: "ai prompts saved instructions translate" },
+  { page: "workspace", label: t("ai.connections", "Connections"), words: "ai web notes images works" },
+  { page: "workspace", label: t("agents.add", "Connect an outside agent"), words: "ai claude code codex hermes program" },
   { page: "search", label: t("searchModel.model", "Search model"), words: "meaning semantic local download remove embedding similar deep search" },
   { page: "search", label: t("searchIndex.size", "Saved for search"), words: "search index rebuild size disk space cache reindex" },
   { page: "privacy", label: t("settings.loadRemote", "Load remote content (images and web embeds)"), words: "internet tracking youtube external" },
@@ -123,7 +130,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "about", label: t("settings.about.feature", "Suggest a feature"), words: "github issue idea request feedback" },
 ];
 
-export type SearchHit = { page: string; pageName: string; label: string; row: boolean };
+export type SearchHit = { page: string; pageName: string; label: string; row: boolean; part?: string };
 
 export const fold = (text: string) => text.normalize("NFD").replace(/\p{Mn}/gu, "").toLowerCase();
 
@@ -142,7 +149,7 @@ export function searchSettings(query: string, pages: readonly { id: string; name
     consider({ page: page.id, pageName: page.name, label: page.name, row: false }, page.name, "");
     for (const entry of SETTING_ENTRIES) {
       if (entry.page !== page.id || (phone && entry.wide) || page.without?.includes(entry.label)) continue;
-      consider({ page: page.id, pageName: page.name, label: entry.label, row: true }, entry.label, `${entry.words ?? ""} ${page.name}`);
+      consider({ page: page.id, pageName: page.name, label: entry.label, row: true, part: entry.part }, entry.label, `${entry.words ?? ""} ${page.name}`);
     }
   }
   return found.sort((a, b) => a.rank - b.rank).map((item) => item.hit);

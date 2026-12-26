@@ -420,8 +420,14 @@ below, no leading dot, no Windows device names.
 - `.frostflake/assistants/<id>.md`: one agent of the app's own chat. Frontmatter
   `name`; the body is its instructions. Other frontmatter is kept. `<id>` is
   lower-case letters, digits and `-`; `frosty` is the one that is always there,
-  also without a file. Its provider, address, model and key are never here:
-  each device keeps its own, so a synced file cannot choose where notes go.
+  also without a file. Its provider, address, model and key are never here.
+- `.frostflake/connections/main.json` and `agent-<id>.json`:
+  `{"v":1,"provider","baseUrl","model"}`, the connection in Settings and the one
+  of an agent; `"own":false` when the agent follows Settings. `baseUrl` is
+  http or https without a user name, query or fragment; anything else is not
+  read. A key is never here. It is a proposal: each device asks its user before
+  it sends anything to the address, so a synced file cannot choose where notes
+  go.
 - `.frostflake/memory/<id>.md`: what that agent remembers, plain Markdown with
   one thing on a line. At most 20,000 characters.
 - `.frostflake/agents/<agent>.json`: `{"v":1,"label","place","seen"}`, how an

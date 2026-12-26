@@ -195,6 +195,7 @@ try {
   assert.equal(storage.kind, storeKind, `sync needs ${storeKind}; this browser fell back: ${storage.reason}`);
   // The form lives in Settings → Sync and says what is missing or wrong, in words.
   await openSyncSettings(tab);
+  await tab.getByRole("button", { name: "Self-hosted", exact: true }).click();
   await tab.getByText("Enter the values by hand (advanced)").click();
   await tab.getByRole("button", { name: "Start sync" }).click();
   assert.equal(await tab.getByRole("alert").textContent(), "Enter the server address, vault id, device token, vault key.");

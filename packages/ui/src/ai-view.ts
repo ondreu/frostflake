@@ -1,5 +1,7 @@
 // Who answers in the chat right now, whether the AI shows in the app at all,
 // and running a skill from anywhere.
+import type { PickedText } from "./ai-selection";
+import { proposalFor, proposalsNow, setConnectionHost, watchConnections, type Proposal } from "./ai-connection.ts";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { askAgent } from "./ai-agents.ts";
 import { announceChatVault, chatState, chatVault, currentConversation, newChat, sendMessage, setChatVault, subscribeChat, type Conversation } from "./ai-chat-store.ts";
@@ -33,7 +35,7 @@ export const vaultProgram = (): Promise<string | null> => program?.().catch(() =
 export const vaultFolder = () => place;
 
 /** Chats, who answers and the AI settings follow the open vault, from its first drawing on. */
-export function useAiVault(vaultKey: string | null | undefined, folder: string | null = null, mcpProgram?: () => Promise<string | null>) {
+export function useAiVault(vaultKey: string | null | undefined, folder: string | null = null, mcpProgram?: () => Promise<string | null>, host: NoteHost | null = null) {
   place = folder;
   program = mcpProgram;
   const vault = vaultKey ?? "";
@@ -48,7 +50,15 @@ export function useAiVault(vaultKey: string | null | undefined, folder: string |
     announceChatVault();
     listeners.forEach((listener) => listener());
   }, [vault]);
+  // What another device set up is looked for as long as the vault is open.
+  useEffect(() => {
+    setConnectionHost(host?.aiFiles ? host : null);
+    return host?.aiFiles ? watchConnections() : undefined;
+  }, [vault, host]);
 }
+
+/** A setup from another device that waits for a yes here: the shared one, or an agent's own. */
+export const useProposal = (agent: string | null): Proposal | null => useSyncExternalStore(subscribeAiConfig, () => proposalFor(agent), () => null);
 
 export const useChat = () => useSyncExternalStore(subscribeChat, () => chatState(), () => chatState());
 
@@ -127,7 +137,9 @@ export function useAiVisible(host: NoteHost | undefined): boolean {
   const ready = main || own;
   const { conversations } = useChat();
   const { cards, chats } = useAgents(host);
-  return ready || cards.length > 0 || chats.length > 0 || conversations.some((item) => item.entries.length > 0);
+  // Another device set the AI up: this one shows it, so that it can ask.
+  const asked = useSyncExternalStore(subscribeAiConfig, () => proposalsNow().length > 0, () => false);
+  return ready || asked || cards.length > 0 || chats.length > 0 || conversations.some((item) => item.entries.length > 0);
 }
 
 const skillListeners = new WeakMap<NoteHost, (listener: () => void) => () => void>();
@@ -143,7 +155,7 @@ export const modelReady = (host: NoteHost) => agentReady(answering(host));
 
 /** Runs a skill in a new conversation, with the model, or with the chosen agent. */
 export async function runSkill(host: NoteHost, skill: Pick<Skill, "name" | "instruction">, options: {
-  notePath?: string | null; selection?: string; changed?: (path: string) => void;
+  notePath?: string | null; selection?: PickedText; changed?: (path: string) => void;
 }) {
   const { notePath, selection, changed } = options;
   if (chatState().running) throw new Error(t("skills.busy", "Wait until the current answer is finished."));
@@ -151,12 +163,12 @@ export async function runSkill(host: NoteHost, skill: Pick<Skill, "name" | "inst
   const note = isNote && !selection ? await host.readNote(notePath).then(({ path, source }) => ({ path, source })) : null;
   const agent = who.agent;
   if (agent && !modelReady(host)) {
-    const text = [`${skill.instruction}`, selection ? `The selected text${notePath ? ` in ${notePath}` : ""}:\n\n${selection}` : ""].filter(Boolean).join("\n\n");
+    const text = [`${skill.instruction}`, selection ? `The selected text${notePath ? ` in ${notePath}` : ""}. Change nothing outside it:\n\n${selection.text}` : ""].filter(Boolean).join("\n\n");
     setWho({ agent, chat: await askAgent(host, agent, text, { note }) });
     return;
   }
   if (!modelReady(host)) throw new Error(t("skills.noModel", "Connect a model in Settings → AI first."));
   startChat(answering(host));
   await sendMessage({ host, agent: chosenNow(), text: "", skill: { name: skill.name, instruction: skill.instruction }, note, changed,
-    attachments: selection && notePath ? [{ kind: "selection", path: notePath, text: selection }] : [] });
+    attachments: selection && notePath ? [{ kind: "selection", path: notePath, ...selection }] : [] });
 }

@@ -27,13 +27,13 @@ import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import "${ui}/tokens.css"; import "${ui}/ui.css"; import "${ui}/workspace.css";
 import { SettingsProvider, SettingsWorkspace, SetCard, useSettings } from "${ui}/settings.tsx";
-import { SyncSetup, ServerDevices, ServerAddDevice } from "${ui}/sync-setup.tsx";
+import { meshOr, SyncSetup, ServerDevices, ServerAddDevice, useSetupState } from "${ui}/sync-setup.tsx";
 import { AddDevice } from "${ui}/pairing.tsx";
-import { SyncStatusCard } from "${ui}/sync-page.tsx";
+import { SyncStatusCard, SyncWays } from "${ui}/sync-page.tsx";
 import { SyncRules } from "${ui}/sync-rules.tsx";
 import { OutsideNetwork } from "${ui}/outside-network.tsx";
 import { DeviceMapView } from "${ui}/device-map.tsx";
-import { serverGlance, meshGlance } from "${ui}/sync-view.ts";
+import { offGlance, serverGlance, meshGlance } from "${ui}/sync-view.ts";
 const query = new URLSearchParams(location.search), state = query.get("state"), phone = query.has("phone");
 const words = Array.from({ length: 24 }, (_, at) => "sample" + (at + 1));
 const pair = query.get("pair");
@@ -86,19 +86,30 @@ const relayHost = { relay: async () => relay, setRelay: async (link) => {
   relay = link === null ? { host: null, state: "off" } : { host: "relay.example.com", state: "connected" };
 } };
 const devices = h(SetCard, { title: "Devices" }, h(ServerDevices, { host, thisDevice: "Laptop" }), h(ServerAddDevice, { host }));
-const server = (change, extra = {}) => [h(SyncStatusCard, { glance: serverGlance({ ...base, ...change }, "sync.example.com"), ...extra }), devices];
+const rules = h(SyncRules, { host: notes });
+// The page of one choice is open at first, as after a click on it; \`top\` stays on the choices.
+const start = (way) => query.has("top") ? null : way;
+const server = (change, extra = {}) => h(SyncWays, { now: "server", start: start("server"), mesh: { why: "This vault syncs through your server." },
+  status: h(SyncStatusCard, { glance: serverGlance({ ...base, ...change }, "sync.example.com"), ...extra }), server: { page: [devices, rules] } });
+const meshed = (change, ...page) => h(SyncWays, { now: "mesh", start: start("mesh"), status: h(SyncStatusCard, { glance: meshGlance({ ...map, ...change }) }), server: { page: null }, mesh: { page: [...page, rules] } });
+function Off({ host }) {
+  const setup = useSetupState(host);
+  const page = (way) => [h(SyncSetup, { key: way, host, way, setup, onStarted() {} }), rules];
+  return h(SyncWays, { now: null, status: h(SyncStatusCard, { glance: offGlance() }), mesh: meshOr(host, page("mesh")), server: { page: page("server") } });
+}
 const states = {
-  "off-web": () => [h(SyncSetup, { host, onStarted() {} })],
-  "off-desktop": () => [h(SyncSetup, { host: { ...host, joining }, onStarted() {} })],
+  "off-web": () => h(Off, { host }),
+  "off-desktop": () => h(Off, { host: desktop }),
   "server-ok": () => server({}),
   "server-offline": () => server({ state: "retrying", retry_in_seconds: 30, last_error: "The server refused the connection." },
     { tooLarge: ["Attachments/A very long video name from the summer.mp4"], restore: { old_sequence: 42, new_sequence: 7 } }),
-  mesh: () => [h(SyncStatusCard, { glance: meshGlance(map) }), h(SetCard, { title: "Devices" }, h(DeviceMapView, { map, onRemove: async (list) => { if (query.has("fail")) throw new Error("Try again."); window.removed = list; } }), h(AddDevice, { host }))],
-  outside: () => [h(SetCard, { title: "Outside your home network" }, h(OutsideNetwork, { host: relayHost, refresh: 0 }))],
-  "mesh-unsaved": () => [h(SyncStatusCard, { glance: meshGlance({ ...map, removal_unsaved: true }) }), h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, removal_unsaved: true }, onRemove: async () => {} }))],
-  "mesh-removed": () => [h(SyncStatusCard, { glance: meshGlance({ ...map, this_removed: true }) }), h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, this_removed: true }, onRemove: async () => {} }))],
+  mesh: () => meshed({}, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map, onRemove: async (list) => { if (query.has("fail")) throw new Error("Try again."); window.removed = list; } }), h(AddDevice, { host }))),
+  outside: () => h(SetCard, { title: "Outside your home network" }, h(OutsideNetwork, { host: relayHost, refresh: 0 })),
+  "mesh-unsaved": () => meshed({ removal_unsaved: true }, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, removal_unsaved: true }, onRemove: async () => {} }))),
+  "mesh-removed": () => meshed({ this_removed: true }, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, this_removed: true }, onRemove: async () => {} }))),
 };
-const sections = [{ id: "sync", name: "Sync", icon: "sync", render: () => h("div", { className: "sync-settings-view" }, ...states[state](), h(SyncRules, { host: notes })) }];
+const desktop = { ...host, joining };
+const sections = [{ id: "sync", name: "Sync", icon: "sync", render: () => h("div", { className: "sync-settings-view" }, states[state]()) }];
 function Open() { const { open } = useSettings(); return h("button", { onClick: () => open("sync") }, "open"); }
 document.documentElement.dataset.theme = query.get("theme") ?? "light";
 localStorage.setItem("pkm-settings", JSON.stringify({ mode: query.get("theme") ?? "light" }));
@@ -138,7 +149,7 @@ try {
         const small = [...body.querySelectorAll("button, summary")].filter((one) => one.checkVisibility() && !one.closest(".sync-options, .set-control"))
           .filter((one) => one.getBoundingClientRect().height < 43.5).map((one) => one.textContent);
         const bare = [...document.querySelector(".sync-settings-view").children].map((one) => one.querySelector(".set-card-body") ?? one)
-          .filter((one) => one && getComputedStyle(one).borderTopWidth !== "1px").map((one) => one.getAttribute("aria-label") ?? one.className);
+          .filter((one) => one && !one.matches(".set-ways, .set-way-head") && getComputedStyle(one).borderTopWidth !== "1px").map((one) => one.getAttribute("aria-label") ?? one.className);
         return { bare, wide: body.scrollWidth - body.clientWidth, small };
       });
       assert.ok(report.wide <= 0, `${shell} ${name}: scrolls sideways by ${report.wide}px`);
@@ -150,8 +161,17 @@ try {
     };
     const choose = (tab, name) => tab.getByRole("button", { name, exact: true }).click();
 
-    // Off: three choices and nothing to type yet.
+    // Off: the state, then three ways to sync and nothing to type yet.
     let tab = await visit("off-web");
+    const ways = tab.locator(".set-ways button");
+    assert.deepEqual(await ways.allTextContents(), ["Frostflake sync", "Mesh sync", "Self-hosted"]);
+    assert.deepEqual(await ways.evaluateAll((all) => all.map((one) => one.disabled)), [true, true, false], "a browser has only its own server");
+    assert.equal(await tab.locator(".sync-glance h3").textContent(), "Sync is off for this vault");
+    assert.equal(await tab.locator("[data-way=frostflake] .set-tag").textContent(), "Planned");
+    assert.equal(await tab.locator(".set-page :is(input, textarea)").count(), 0, "no fields before a choice");
+    await look(tab, "ways-web");
+    await choose(tab, "Self-hosted");
+    assert.equal(await tab.locator(".sync-glance").count(), 0, "only its own settings");
     assert.deepEqual(await tab.locator(".sync-options button").allTextContents(), ["Set up sync on this device", "Join a synced notebook", "Restore from recovery kit"]);
     assert.equal(await tab.locator(".sync-setup input").count(), 0, "no fields before a choice");
     await look(tab, "off");
@@ -166,17 +186,26 @@ try {
     assert.equal(await tab.locator(".kit-words li").count(), 24);
     await look(tab, "kit");
     await tab.close();
-    // The desktop asks how to sync only after what the user wants.
+    // The desktop app has both ways; each opens only its own, and Back leads out again.
     tab = await visit("off-desktop");
-    await choose(tab, "Set up sync on this device");
-    assert.deepEqual(await tab.locator(".sync-options button").allTextContents(), ["Between my devices", "Use my sync server"]);
-    await look(tab, "how");
-    await choose(tab, "Back");
+    assert.deepEqual(await tab.locator(".set-ways button").evaluateAll((all) => all.map((one) => one.disabled)), [true, false, false]);
+    await look(tab, "ways");
+    await choose(tab, "Mesh sync");
+    assert.deepEqual(await tab.locator(".sync-options button").allTextContents(), ["Set up sync on this device", "Join a synced notebook"]);
+    await look(tab, "mesh-off");
+    await choose(tab, "Back to Sync");
+    await tab.locator(".set-ways").waitFor();
+    if (phone) {
+      // The phone's own Back (Escape here) leaves the choice, then the page.
+      await choose(tab, "Mesh sync");
+      await tab.keyboard.press("Escape");
+      await tab.locator(".set-ways").waitFor();
+    }
     await tab.close();
 
     // Joining asks for the code and nothing about how to connect.
     tab = await visit("off-desktop", "&show=searching");
-    await choose(tab, "Join a synced notebook");
+    await choose(tab, "Mesh sync"); await choose(tab, "Join a synced notebook");
     const code = tab.locator(".pair-input");
     await code.fill("abc def ghk");
     assert.equal(await code.inputValue(), "ABC-DEF-GHK", "typed as it is written");
@@ -196,7 +225,7 @@ try {
     if (phone && chromium) {
       // No camera: it says so and typing still works.
       tab = await visit("off-desktop", "&show=searching");
-      await choose(tab, "Join a synced notebook");
+      await choose(tab, "Mesh sync"); await choose(tab, "Join a synced notebook");
       await choose(tab, "Scan the code");
       await tab.getByText("The camera cannot be used.").waitFor();
       assert.equal(await tab.locator(".pair-scan video").isVisible(), false, "no empty picture");
@@ -208,7 +237,7 @@ try {
       // and the right one starts the search.
       const camera = await playwright.chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
       tab = await visit("off-desktop", "&show=searching", await camera.newContext({ viewport, deviceScaleFactor: 2 }));
-      await choose(tab, "Join a synced notebook");
+      await choose(tab, "Mesh sync"); await choose(tab, "Join a synced notebook");
       await choose(tab, "Scan the code");
       await tab.waitForFunction(() => window.picture?.shades > 8);
       const picture = await tab.evaluate(() => window.picture);
@@ -228,7 +257,7 @@ try {
       ["wrong-code", "Find it", "the code does not match"], ["declined", "Confirm", "This was declined on your other device."],
     ]) {
       tab = await visit("off-desktop", `&show=${show}`);
-      await choose(tab, "Join a synced notebook");
+      await choose(tab, "Mesh sync"); await choose(tab, "Join a synced notebook");
       await tab.locator(".pair-input").fill("ABCDEFGHJ");
       await choose(tab, "Continue");
       await tab.getByText(text).first().waitFor();
@@ -236,9 +265,9 @@ try {
       await look(tab, `join-${show}`);
       await tab.close();
     }
-    // The other ways in: a sync server's link, and the recovery kit.
+    // The recovery kit needs a server.
     tab = await visit("off-desktop");
-    await choose(tab, "Join a synced notebook");
+    await choose(tab, "Self-hosted");
     await choose(tab, "Restore from recovery kit");
     const kitForm = tab.locator("form[aria-label='Restore from recovery kit']");
     await kitForm.getByLabel("Sync server address").fill("https://sync.example.com");
@@ -258,6 +287,16 @@ try {
       await tab.close();
     }
 
+    // With sync on, the choice in use is marked and opens what belongs to it.
+    for (const [state, on] of [["server-ok", "Self-hosted"], ["mesh", "Mesh sync"]]) {
+      tab = await visit(state, "&top");
+      assert.equal(await tab.locator(".set-ways [data-on] button").textContent(), on);
+      assert.equal(await tab.locator(".server-devices, .device-list").count(), 0, "devices are behind the choice");
+      await look(tab, `top-${state}`);
+      await choose(tab, on);
+      await tab.getByRole("heading", { name: "Devices" }).waitFor();
+      await tab.close();
+    }
     tab = await visit("server-ok");
     assert.equal(await tab.locator(".sync-glance h3").textContent(), "Everything is synced");
     await tab.locator(".server-devices li").nth(2).waitFor();

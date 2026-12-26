@@ -10,6 +10,8 @@ import { openAi } from "./ai-open";
 const PROGRAMS = [
   { id: "claude", label: "Claude Code", program: "claude", args: ["-p"] },
   { id: "codex", label: "Codex", program: "codex", args: ["exec", "-"] },
+  // Its command depends on how it was installed, so the user gives it.
+  { id: "hermes", label: "Hermes", program: "", args: [] },
   { id: "other", label: t("agents.other", "Another program"), program: "", args: [] },
 ];
 const slug = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{Mn}/gu, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/, "");
@@ -73,7 +75,7 @@ export default function AddAgent({ host, onClose }: { host: NoteHost; onClose: (
         if (name === choice.id || !name) setName(next.id === "other" ? "" : next.id);
         setChoice(next);
       }}>{PROGRAMS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
-      {here && choice.id === "other" && <label className="ai-field"><span>{t("agents.command", "Command")}</span>
+      {here && !choice.program && <label className="ai-field"><span>{t("agents.command", "Command")}</span>
         <input value={command} spellCheck={false} autoCapitalize="off" placeholder="/home/me/bin/my-agent --quiet" onChange={(event) => setCommand(event.currentTarget.value)} />
         <small>{t("agents.commandHint", "It reads the message on standard input and prints the answer.")}</small></label>}
       <label className="ai-field"><span>{t("agents.name", "Name")}</span><input value={name} spellCheck={false} autoCapitalize="off" aria-describedby={names}

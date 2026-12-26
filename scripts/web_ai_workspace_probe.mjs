@@ -347,6 +347,7 @@ const places = [
       const card = dock.locator(".ai-share.pending");
       await card.waitFor({ timeout: 10000 });
       assert.match(await card.innerText(), /Winter trip/);
+      assert.match(await dock.locator(".ai-msg.user").last().innerText(), /Selected text: “/, "the chat says it is about the selection, with its first words");
       await card.getByRole("button", { name: "Send", exact: true }).click();
       const bar = page.locator(".ai-note-bar");
       await bar.getByText("The AI suggests this").waitFor({ timeout: 10000 });
@@ -377,6 +378,7 @@ const places = [
       await page.locator(".ai-workspace").getByRole("button", { name: "AI settings" }).click();
       const settings = page.getByRole("region", { name: "Settings" });
       const group = (name) => settings.getByRole("group", { name });
+      await settings.getByRole("navigation").getByRole("button", { name: "Workspace", exact: true }).click();
       await group("How much it asks").scrollIntoViewIfNeeded();
       await shot(page, "settings-asks");
       await group("How much it asks").getByRole("button", { name: "Don't ask" }).click();
@@ -536,7 +538,12 @@ const places = [
       return "sent by one press; statuses, question, answer, and a count that finds the user";
     });
     await attempt("desktop add an agent", async () => {
-      await command(page, "AI connections", /AI connections/);
+      await workspace(page);
+      await page.locator(".ai-history-foot").getByRole("button", { name: "Agents", exact: true }).click();
+      // One list: the app's own agent and the ones outside it, which have nothing to edit here.
+      await page.locator(".ai-page .ai-row").filter({ hasText: "Outside agent /claude" }).getByRole("button", { name: "Manage" }).click();
+      assert.equal(await page.locator(".ai-page :is(textarea, input)").count(), 0, "no instructions or model for an outside agent");
+      await shot(page, "agents-one-list");
       await page.getByRole("button", { name: "Add…" }).click();
       await page.getByLabel(/^Name/).fill("hermes");
       await page.locator("dialog.ai-dialog input").last().fill("NAS");

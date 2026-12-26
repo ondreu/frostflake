@@ -1,8 +1,6 @@
 // The AI workspace's pages beside the chat: Agents, Skills and Connections.
 import { useEffect, useState } from "react";
-import { agentTitle, seenText, type AgentChat } from "./ai-agents";
-import type { AgentCard } from "./ai-files";
-import { useAgents } from "./agent-lines";
+import { seenText } from "./ai-agents";
 import { destinationOf, isLocalServer, noteAiStatus, readAiConfig, readAiKey, readAiStatus } from "./ai-config";
 import { listModels } from "./ai-providers";
 import { SEARCHERS, searchReady } from "./ai-research";
@@ -101,13 +99,12 @@ function SkillForm({ host, skill, canWrite, tryOn, onTry, onTrash, onClose, prob
 
 const ago = (at: number) => { const text = seenText({ name: "", label: "", place: "", seen: at }).text; return text.replace(/^Seen /, ""); };
 
-function State({ ok, children }: { ok: boolean | null; children: React.ReactNode }) {
+export function State({ ok, children }: { ok: boolean | null; children: React.ReactNode }) {
   return <span className={`ai-state ${ok ? "ok" : ok === false ? "bad" : "no"}`}>{ok ? <Icon name="check" /> : ok === false ? <Icon name="alert" /> : null}{children}</span>;
 }
 
-function Connections({ host, onSetup, onAddAgent, canWrite }: PageProps) {
+function Connections({ onSetup }: PageProps) {
   const { config, ready, hasKey } = useAiSetup();
-  const { cards, chats } = useAgents(host);
   const [checking, setChecking] = useState(false);
   const status = readAiStatus(config);
   const [reached, setReached] = useState("");
@@ -138,10 +135,6 @@ function Connections({ host, onSetup, onAddAgent, canWrite }: PageProps) {
         {ready && <State ok={status.problem ? false : status.answered ? true : null}>{status.problem ? t("connections.bad", "Does not work") : status.answered ? t("connections.works", "Works") : t("connections.untried", "Not tried yet")}</State>}
         {ready ? <button type="button" className="secondary" disabled={checking} onClick={() => void check()}>{checking ? t("ai.check.busy", "Checking…") : t("connections.again", "Check again")}</button>
           : <button type="button" className="secondary" onClick={onSetup}>{t("ai.setup", "Set up AI")}</button>}</div>
-      {cards.map((card) => <AgentRow key={card.name} host={host} card={card} chats={chats} canWrite={canWrite} />)}
-      {host.aiFiles && canWrite && <div className="ai-row"><Icon name="plus" /><div><b>{t("agents.add", "Connect an outside agent")}</b><span>{host.localAgents
-        ? t("connections.addHint", "A program on this computer such as Claude Code, or an agent on another device.") : t("connections.addThere", "An agent on another device that reads this vault.")}</span></div>
-        <button type="button" className="secondary" onClick={onAddAgent}>{t("connections.addButton", "Add…")}</button></div>}
     </div>
     <h3>{t("connections.reach", "What it can reach")}</h3>
     <div className="ai-card">
@@ -160,32 +153,4 @@ function Connections({ host, onSetup, onAddAgent, canWrite }: PageProps) {
     <div className="ai-card"><div className="ai-row"><Icon name="x" /><div><b>{t("connections.other", "Mail, calendar and other services")}</b><span>{t("connections.otherHint", "The chat has no access to them.")}</span></div></div></div>
     {hasKey && <p className="ai-quiet">{t("connections.key", "Keys are kept on this device and never shown.")}</p>}
   </div>;
-}
-
-function AgentRow({ host, card, chats, canWrite }: { host: NoteHost; card: AgentCard; chats: AgentChat[]; canWrite: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [mine, setMine] = useState<{ program: string; args: string[]; folder: string } | null>(null);
-  const [problem, setProblem] = useState("");
-  const seen = seenText(card);
-  const answered = chats.some((chat) => chat.agent === card.name && chat.events.some((event) => event.from === "agent"));
-  useEffect(() => { if (open) void host.localAgents?.read().then((settings) => setMine(settings.agents.find((agent) => agent.name === card.name) ?? null), () => {}); }, [open, host, card.name]);
-  async function remove() {
-    setProblem("");
-    try {
-      if (mine) await host.localAgents!.remove(card.name);
-      const path = `.frostflake/agents/${card.name}.json`;
-      const [file] = await host.aiFiles!.read([path]);
-      if (file) await host.aiFiles!.trash(path, file.revision);
-    } catch (error) { setProblem(words(error)); }
-  }
-  return <><div className="ai-row"><Icon name="server" /><div><b>{agentTitle(card, card.name)}</b><span>{t("connections.agent", "/{name}. Reads your messages in this vault and writes back.", { name: card.name })}</span></div>
-    <State ok={seen.here && answered ? true : null}>{seen.text}</State>
-    <button type="button" className="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>{t("connections.manage", "Manage")}</button></div>
-    {open && <div className="ai-row-more">
-      {mine ? <p>{t("agents.runs", "This computer runs {command} in {folder}.", { command: [mine.program, ...mine.args].join(" "), folder: mine.folder })}</p>
-        : <p>{t("agents.elsewhere", "It runs on another device. Remove it there too if it starts by itself.")}</p>}
-      {problem && <p className="ai-error" role="alert">{problem}</p>}
-      <div className="ai-page-actions"><button type="button" className="secondary" onClick={() => openAi({ chat: `new:${card.name}` })}>{t("agents.write", "Write to it")}</button>
-        {canWrite && <button type="button" className="secondary" onClick={() => void remove()}>{t("agents.remove", "Remove agent")}</button>}</div>
-    </div>}</>;
 }

@@ -224,14 +224,18 @@ try {
   // The sidebar header carries the vault's name, not its storage.
   assert.equal(await page.locator("header .subtitle").textContent(), "Field notes");
 
-  // Local device sync needs the desktop mesh transport. The browser explains
-  // that plainly instead of offering a disabled "Planned" control.
+  // Mesh sync needs the desktop or Android app. The browser says so on the
+  // choice, and only one's own server can be chosen.
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
+  const mesh = page.getByRole("button", { name: "Mesh sync", exact: true });
+  await mesh.waitFor();
+  assert.equal(await mesh.isDisabled(), true, "a browser cannot use mesh sync");
+  await page.getByText("A browser cannot do this: use the desktop or Android app.").waitFor();
+  await page.getByRole("button", { name: "Self-hosted", exact: true }).click();
   await page.locator(".sync-setup-note").waitFor();
   assert.equal(await page.locator(".sync-setup-note").textContent(),
     "To use your notes on your phone or another computer, set up a sync server here, then open the join link there.");
-  assert.equal(await page.getByRole("button", { name: "Between my devices" }).count(), 0);
   await page.locator('.settings-workspace button[aria-label="Close settings"]').click();
 
   // 3. Settings → Vault → Switch vault returns to the list; a duplicate name
@@ -701,6 +705,7 @@ try {
             if (await back.count()) await back.click();
           }
           await panel.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
+          await panel.getByRole("button", { name: "Self-hosted", exact: true }).click();
           await app.locator(".sync-setup-note").waitFor();
           await panel.screenshot({ path: join(evidence, `${name}-sync-app.png`), animations: "disabled" });
           await sample.close();

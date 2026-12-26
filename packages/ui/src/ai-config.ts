@@ -1,5 +1,7 @@
-// The AI provider this device talks to. Kept on this device only: never in
-// the vault, never synced. The key is kept apart from the rest so that the
+// The AI provider this device talks to. Requests go only where these settings
+// say, and they stay on this device. Provider, address and model are also
+// written into the vault for the user's other devices (`ai-connection.ts`),
+// where they are a proposal until someone says yes there. The key is kept apart from the rest so that the
 // settings object can be shown, logged or exported without it: in memory for
 // this tab, and, when the user asks to remember it, encrypted in IndexedDB
 // under a key the page cannot export. Without IndexedDB or WebCrypto (the
@@ -67,6 +69,8 @@ const ownKey = (id: string) => `${CONFIG_KEY}:${id}`;
 export function setAiVault(id: string | null | undefined) {
   vault = id ?? "";
 }
+
+export const aiVaultId = () => vault;
 
 /** The vault whose own settings are in use, or "" for the ones all vaults share. */
 function scope(store: Storage | null = storage()): string {
@@ -192,8 +196,12 @@ export function readAiConfig(store: Storage | null = storage()): AiConfig {
 
 // An agent of the app's own chat uses the settings above, with a model of its
 // own if the user chose one, or a provider, address and key of its own. That
-// choice is kept on this device, for this vault, under the agent's ID: the
-// agent's file in the vault never says where notes are sent.
+// choice is kept on this device, for this vault, under the agent's ID.
+
+/** Agents whose own address came from another device and still waits for a yes here. */
+let waits: ReadonlySet<string> = new Set();
+export function setAgentWaits(ids: ReadonlySet<string>) { waits = ids; }
+export const agentWaits = (id: string) => waits.has(id);
 
 /** How one agent reaches a model. `own` false: the provider in Settings; `model` "" is then the model in Settings. */
 export type AgentLink = Pick<AiConfig, "baseUrl" | "model" | "shareMode" | "shareAddress"> & {
@@ -233,7 +241,7 @@ export function agentConfig(id: string, store: Storage | null = storage()): AiCo
 
 /** The key that goes with `agentConfig`: never the shared key to an address of the agent's own. */
 export const agentKey = (id: string): AiKeyName => readAgentLink(id).own ? `agent:${id}` : "provider";
-export const agentReady = (id: string): boolean => aiReady(agentConfig(id), hasAiKey(agentKey(id)));
+export const agentReady = (id: string): boolean => !waits.has(id) && aiReady(agentConfig(id), hasAiKey(agentKey(id)));
 
 /** Tells every view that another vault's settings are in use now. */
 export function announceAiVault() {
@@ -241,6 +249,7 @@ export function announceAiVault() {
   void loadAiKey();
 }
 
+export const announceAiConfig = () => changed();
 function changed() {
   try { globalThis.dispatchEvent?.(new Event(EVENT)); } catch { /* no window in tests */ }
 }

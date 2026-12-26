@@ -2,6 +2,7 @@
 // the element under the pointer; the part that drew it says here what can be
 // done with it. Weak: an element that is gone takes its entries with it.
 
+import type { SelectedBytes } from "./ai-selection";
 import type { FormatMark } from "./format-bar";
 import type { PopItem } from "./pop-menu";
 
@@ -23,6 +24,10 @@ export type TextMenu = {
   mark: (name: FormatMark) => void;
   active: readonly FormatMark[];
   comment?: () => void;
+  /** Whole blocks that are selected, which the browser does not count as a selection. */
+  blocks?: string;
+  /** Saves what was typed and says which bytes of the note are selected. */
+  selectedBytes: () => Promise<SelectedBytes | null>;
 };
 export const textMenus = new WeakMap<Element, () => TextMenu>();
 

@@ -232,11 +232,11 @@ async function openSync(window) {
     .find((button) => button.textContent === 'Sync').click()`);
 }
 
-/** Settings → Sync → Between my devices, named `name`; returns the kit's words and asked positions. */
+/** Settings → Sync → Mesh sync, named `name`; returns the kit's words and asked positions. */
 async function beginGroup(window, name) {
   await openSync(window);
+  await window.click(await window.button("Mesh sync"));
   await window.click(await window.button("Set up sync on this device"));
-  await window.click(await window.button("Between my devices"));
   await window.fill("form[aria-label='Set up the first device'] input", name);
   await window.click(await window.button("Continue"));
   await window.until("return document.querySelectorAll('.kit-words li').length === 24");

@@ -199,6 +199,8 @@ async function fresh(ws) {
   if (await button.count()) await button.click();
 }
 const answered = (scope, text) => scope.locator(".ai-msg.assistant").filter({ hasText: text }).last().waitFor({ timeout: 15000 });
+/** Opens the line the steps of the last finished turn are under. */
+const unfold = (scope) => scope.locator('.ai-fold > button[aria-expanded="false"]').last().click();
 const change = (scope, title) => scope.locator(".ai-change").filter({ hasText: title }).last();
 async function place(options, body) {
   const run = await start(options);
@@ -282,12 +284,18 @@ const places = [
     await attempt("MCP is offered for one's own AI client", async () => {
       await page.locator(".ai-workspace").getByRole("button", { name: "AI settings" }).click();
       const settings = page.locator(".settings-workspace");
-      await settings.getByRole("button", { name: "MCP", exact: false }).first().click();
+      await settings.getByRole("button", { name: "MCP", exact: true }).click();
       await settings.locator(".ai-mcp pre").waitFor();
       assert.match(await settings.locator(".ai-mcp pre").innerText(), /pkm-mcp/);
       await settings.getByRole("button", { name: "Copy instructions for the agent" }).waitFor();
       await shot(page, "mcp-settings");
-      await settings.getByRole("button", { name: /^OpenAI/ }).first().click();
+      // Using only one's own app is a choice, and going back keeps the setup.
+      const only = settings.getByRole("switch", { name: "Use only my own AI app" });
+      const before = await page.evaluate(() => JSON.parse(localStorage.getItem("pkm-ai")));
+      await only.click();
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pkm-ai")).provider), "mcp");
+      await only.click();
+      assert.deepEqual(await page.evaluate(() => { const { provider, baseUrl, model } = JSON.parse(localStorage.getItem("pkm-ai")); return [provider, baseUrl, model]; }), [before.provider ?? "openai", before.baseUrl, before.model]);
       await settings.locator('button[aria-label="Close settings"]').click();
       await workspace(page);
       return "setup to paste shown";
@@ -317,8 +325,9 @@ const places = [
       assert.deepEqual(await pathsOf(page), before, "nothing is written before Apply");
       await shot(page, `ask-${title.replace(/\W+/g, "-").toLowerCase()}`);
       await card.getByRole("button", { name: "Apply" }).click();
-      await card.getByText("Applied", { exact: true }).waitFor();
       await answered(ws, reply);
+      await unfold(ws);
+      await card.getByText("Applied", { exact: true }).waitFor();
       return card;
     };
     await attempt("a canvas is made, changed and undone", async () => {
@@ -502,6 +511,7 @@ const places = [
       await shot(page, "phone-ask");
       await card.getByRole("button", { name: "Apply" }).click();
       await answered(chat, "The artifact is ready.");
+      await unfold(chat);
       const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       assert.ok(sideways <= 0, `${sideways} px sideways`);
       await card.getByRole("button", { name: "Open", exact: true }).click();

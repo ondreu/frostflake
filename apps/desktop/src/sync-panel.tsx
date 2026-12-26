@@ -7,12 +7,12 @@ import { errorMessage } from "../../../packages/ui/src/host";
 import { SyncPill } from "../../../packages/ui/src/shell";
 import { t } from "../../../packages/ui/src/i18n";
 import { OutsideNetwork } from "../../../packages/ui/src/outside-network";
-import { SyncFold, SyncStatusCard } from "../../../packages/ui/src/sync-page";
+import { SyncFold, SyncStatusCard, SyncWays } from "../../../packages/ui/src/sync-page";
 import { SyncRules } from "../../../packages/ui/src/sync-rules";
 import {
-  AddDevice, ServerAddDevice, ServerCreate, ServerDevices, SyncSetup, type SetupStart,
+  AddDevice, meshOr, ServerAddDevice, ServerCreate, ServerDevices, SyncSetup, useSetupState, type SetupStart,
 } from "../../../packages/ui/src/sync-setup";
-import { meshGlance, serverGlance } from "../../../packages/ui/src/sync-view";
+import { meshGlance, offGlance, serverGlance } from "../../../packages/ui/src/sync-view";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings";
 import { tauriHost } from "./tauri-host";
 import { phoneSyncSetup, tauriRelay, tauriSyncSetup } from "./tauri-sync-setup";
@@ -204,60 +204,59 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
     <PendingConflictReview host={tauriHost} refresh={refresh} canWrite={canWrite && !busy}
       open={(path) => void open(path)} onChanged={refreshFiles} />
   </>;
-  const rules = <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />;
   const problem = error && <p className="sync-warning" role="alert">{error}</p>;
-  const serverDevices = server && (
-    <SetCard title={t("sync.devices", "Devices")}>
-      <ServerDevices host={tauriSyncSetup} refreshKey={serverRefresh} thisDevice={status?.device} />
-      <ServerAddDevice host={tauriSyncSetup} onAdded={refreshServer} />
-    </SetCard>
-  );
-  if (mesh && !server) {
-    return (
-      <div className="sync-settings-view">
-        {problem}
-        <SyncStatusCard glance={meshGlance(mesh)} />
-        {reviews(meshMoves(mesh))}
-        <SetCard title={t("sync.devices", "Devices")}>
-          <DeviceMapView map={mesh} onRemove={(fingerprints) => tauriSyncSetup.removeDevices(fingerprints).finally(() => store.refresh())} />
-          {!mesh.this_removed && <AddDevice host={tauriSyncSetup} />}
+  const setupHost = mobile ? phoneSyncSetup : tauriSyncSetup;
+  const off = useSetupState(setupHost);
+  const started = () => void store.refresh();
+  const now = server || status ? "server" : mesh ? "mesh" : null;
+  const rules = <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />;
+  const serverPage = <>
+    {server && (
+      <SetCard title={t("sync.devices", "Devices")}>
+        <ServerDevices host={tauriSyncSetup} refreshKey={serverRefresh} thisDevice={status?.device} />
+        <ServerAddDevice host={tauriSyncSetup} onAdded={refreshServer} />
+      </SetCard>
+    )}
+    {now === null && <SyncSetup host={setupHost} way="server" setup={off} start={setup} onStarted={started} />}
+    {now === "mesh" && <SetCard title={t("sync.serverToo", "Use a sync server")}>
+      <ServerCreate host={tauriSyncSetup} suggested="This device" onDone={started} />
+    </SetCard>}
+    {now !== "mesh" && rules}
+    {status && <SyncFold className="sync-card" title={t("sync.details", "Details")}>
+      <dl className="sync-details">
+        <dt>{t("sync.details.device", "This device")}</dt><dd>{status.device}</dd>
+        <dt>{t("sync.details.received", "Received since the app started")}</dt><dd>{status.pulled}</dd>
+        <dt>{t("sync.details.sent", "Sent since the app started")}</dt><dd>{status.pushed}</dd>
+      </dl>
+    </SyncFold>}
+  </>;
+  const meshPage = <>
+    {mesh ? <>
+      <SetCard title={t("sync.devices", "Devices")}>
+        <DeviceMapView map={mesh} onRemove={(fingerprints) => tauriSyncSetup.removeDevices(fingerprints).finally(() => store.refresh())} />
+        {!mesh.this_removed && <AddDevice host={tauriSyncSetup} />}
+      </SetCard>
+      {!mesh.this_removed && (
+        <SetCard title={t("sync.outside", "Outside your home network")}>
+          <OutsideNetwork host={tauriRelay} refresh={mesh} />
         </SetCard>
-        {!mesh.this_removed && (
-          <SetCard title={t("sync.outside", "Outside your home network")}>
-            <OutsideNetwork host={tauriRelay} refresh={mesh} />
-          </SetCard>
-        )}
-        {rules}
-        <SyncFold className="sync-card sync-server-setup" title={t("sync.serverToo", "Use a sync server")}>
-          <ServerCreate host={tauriSyncSetup} suggested="This device" onDone={() => void store.refresh()} />
-        </SyncFold>
-      </div>
-    );
-  }
-  if (!status) {
-    return (
-      <div className="sync-settings-view">
-        {problem}
-        {server ? serverDevices : <SyncSetup host={mobile ? phoneSyncSetup : tauriSyncSetup} start={setup} onStarted={() => void store.refresh()} />}
-        {rules}
-      </div>
-    );
-  }
+      )}
+    </> : <SyncSetup host={setupHost} way="mesh" setup={off} onStarted={started} />}
+    {rules}
+  </>;
   return (
     <div className="sync-settings-view">
-      {problem}
-      <SyncStatusCard glance={serverGlance(status)} tooLarge={status.too_large} restore={status.restore_notice}
-        onConfirmRestore={() => void invoke("sync_confirm_restore", { notice: status.restore_notice }).then(() => store.refresh())} />
-      {reviews(status.rounds)}
-      {serverDevices}
-      {rules}
-      <SyncFold className="sync-card" title={t("sync.details", "Details")}>
-        <dl className="sync-details">
-          <dt>{t("sync.details.device", "This device")}</dt><dd>{status.device}</dd>
-          <dt>{t("sync.details.received", "Received since the app started")}</dt><dd>{status.pulled}</dd>
-          <dt>{t("sync.details.sent", "Sent since the app started")}</dt><dd>{status.pushed}</dd>
-        </dl>
-      </SyncFold>
+      <SyncWays now={now} start={setup ? "server" : null}
+        mesh={now === "server" ? { why: t("sync.way.meshTaken", "This vault syncs through your server.") } : meshOr(setupHost, meshPage)}
+        server={{ page: serverPage }}
+        status={<>
+          {problem}
+          {status ? <SyncStatusCard glance={serverGlance(status)} tooLarge={status.too_large} restore={status.restore_notice}
+            onConfirmRestore={() => void invoke("sync_confirm_restore", { notice: status.restore_notice }).then(() => store.refresh())} />
+            : now === "mesh" && mesh ? <SyncStatusCard glance={meshGlance(mesh)} />
+            : (off.state || off.failed) && <SyncStatusCard glance={offGlance(off.state?.problem)} />}
+          {status ? reviews(status.rounds) : now === "mesh" && mesh && reviews(meshMoves(mesh))}
+        </>} />
     </div>
   );
 }

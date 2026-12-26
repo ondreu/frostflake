@@ -2,12 +2,14 @@
 // read when the message is sent, and the consent card lists what fits.
 import type { TurnImage } from "./ai-providers.ts";
 import type { NoteHost } from "./host.ts";
+import type { PickedText } from "./ai-selection.ts";
+import { t } from "./i18n.ts";
 import { shownName } from "./note-names.ts";
 
 export type Attachment =
   | { kind: "note"; path: string }
   | { kind: "folder"; path: string }
-  | { kind: "selection"; path: string; text: string }
+  | ({ kind: "selection"; path: string } & PickedText)
   /** `path` for one from the vault; an image from the device is never saved into it. */
   | { kind: "image"; name: string; image: TurnImage; size: number; path?: string;
     /** A device's picture as it came, for saving into the vault; never sent. */
@@ -34,7 +36,15 @@ export const TOTAL_LIMIT = 60_000;
 export type Prepared = { items: ShareItem[]; documents: string[]; images: TurnImage[] };
 
 const short = (path: string) => /\.md$/i.test(path) ? shownName(path) : path.split("/").pop() ?? path;
-export const attachmentName = (item: Attachment) => item.kind === "image" ? item.name : item.path === "" ? "All notes" : short(item.path);
+/** The first words of a passage, on one line and without its Markdown signs in front. */
+function firstWords(text: string): string {
+  const line = text.replace(/^[\s#>*_~=`-]+/, "").replace(/\s+/g, " ").trim() || text.trim();
+  if ([...line].length <= 40) return line;
+  const cut = [...line].slice(0, 40).join("");
+  return `${cut.includes(" ") ? cut.slice(0, cut.lastIndexOf(" ")) : cut}…`;
+}
+export const attachmentName = (item: Attachment) => item.kind === "image" ? item.name
+  : item.kind === "selection" ? t("ai.selectedText", "Selected text: “{words}”", { words: firstWords(item.text) }) : item.path === "" ? "All notes" : short(item.path);
 export const attachmentKey = (item: Attachment) => item.kind === "image" ? `image:${item.path ?? item.name}` : `${item.kind}:${item.path}`;
 
 export function folderNotes(paths: readonly string[], folder: string): string[] {

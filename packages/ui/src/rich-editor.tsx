@@ -1762,6 +1762,29 @@ class NoteController {
     return { start, end, revision: base.revision };
   }
 
+  /** The bytes of whole selected blocks, without the empty lines after them. */
+  private blockBytes(): { start: number; end: number } | null {
+    const { base, editor: { state: { selection } } } = this;
+    if (!base || !(selection instanceof BlockSelection)) return null;
+    const units = this.entries.slice(selection.first, selection.last + 1).flatMap(({ unit }) => unit ? [unit] : []);
+    if (!units.length) return null;
+    const { start } = units[0];
+    let { end } = units[units.length - 1];
+    while (end > start && [10, 13, 32, 9].includes(base.bytes[end - 1])) end -= 1;
+    return end > start ? { start, end } : null;
+  }
+  blockText(): string | undefined {
+    const at = this.blockBytes();
+    return at ? decoder.decode(this.base!.bytes.subarray(at.start, at.end)) : undefined;
+  }
+  /** What is selected, as bytes of the saved note; null where that cannot be said. */
+  async selectedBytes(): Promise<CommentSelection | null> {
+    await this.flush();
+    if (this.cell) return null;
+    const at = this.blockBytes();
+    return at ? { ...at, revision: this.base!.revision } : this.commentSelection();
+  }
+
   /** The comment chosen in the list, by its anchor's first byte: its words are marked until the next click or key. */
   focusedComment: number | null = null;
   private paintedFocus: number | null = null;
@@ -5894,6 +5917,7 @@ export default function RichEditor(props: PreviewProps) {
       canWrite: canWrite && !!base, selectAll: () => controller.selectAll(), mark: formatActions.mark, active: controller.marksAtSelection(),
       undo: canWrite && controller.canUndo() ? formatActions.undo : undefined, redo: canWrite && controller.canRedo() ? formatActions.redo : undefined,
       comment: controller.commentSelection() ? formatActions.comment : undefined,
+      blocks: controller.blockText(), selectedBytes: () => controller.selectedBytes(),
     }));
   });
   const formatting = canWrite && base && <FormatBar {...formatActions} clearMarks={() => controller.clearMarks()} />;

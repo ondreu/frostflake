@@ -71,6 +71,7 @@ try {
       }
       await settings.getByRole("navigation", { name: "Settings sections" })
         .getByRole("button", { name: "Sync", exact: true }).click();
+      await settings.getByRole("button", { name: "Self-hosted", exact: true }).click();
       await settings.getByText("Enter the values by hand (advanced)").click();
       const start = settings.getByRole("button", { name: "Start sync", exact: true });
       await start.waitFor();
