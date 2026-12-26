@@ -295,7 +295,7 @@ The user approved the notebook choice from screenshots, with the choice that is 
 
 ## Graph as a map (December 25, 2026)
 
-`node scripts/web_graph_look_probe.mjs --shots DIR` opens the graph on desktop 1440×900 and phone 412×915, light and dark: areas and group names, crossing and resting on notes, zoom, Fit, every choice in Customize, the snowflake. Looked at: [the map](../testing/graph-map-2026-12-25/desktop-light-vault.png), [pointing, light](../testing/graph-map-2026-12-25/desktop-light-rest.png) and [dark](../testing/graph-map-2026-12-25/desktop-dark-rest.png), [Customize](../testing/graph-map-2026-12-25/desktop-light-customize.png), [phone](../testing/graph-map-2026-12-25/phone-light-vault.png), [10,000 notes](../testing/graph-map-2026-12-25/large-desktop-near.png).
+`node scripts/web_graph_look_probe.mjs --shots DIR` opens the graph on desktop 1440×900 and phone 412×915, light and dark: areas and group names, crossing and resting on notes, zoom, Fit, every choice in Customize. Looked at: [the map](../testing/graph-map-2026-12-25/desktop-light-vault.png), [pointing, light](../testing/graph-map-2026-12-25/desktop-light-rest.png) and [dark](../testing/graph-map-2026-12-25/desktop-dark-rest.png), [Customize](../testing/graph-map-2026-12-25/desktop-light-customize.png), [phone](../testing/graph-map-2026-12-25/phone-light-vault.png), [10,000 notes](../testing/graph-map-2026-12-25/large-desktop-near.png).
 
 ## Search index in Settings (December 24, 2026)
 
@@ -304,3 +304,7 @@ The user approved the notebook choice from screenshots, with the choice that is 
 ## Welcome screen (December 25, 2026)
 
 `node scripts/web_welcome.mjs` and `node scripts/web_import.mjs` drive the screen on desktop and phone, light and dark: the first run, the notebooks and their menu, deleting, the folder question and that it comes once, Snowbox and an earlier Guide, the arrow keys, and an import from Settings kept as is and turned into objects. Looked at: [desktop](../testing/welcome-2026-12-25/desktop-light-home.png), [desktop, dark](../testing/welcome-2026-12-25/desktop-dark-home.png), [first run](../testing/welcome-2026-12-25/desktop-light-first.png), [phone](../testing/welcome-2026-12-25/phone-light-home.png), [phone, first run](../testing/welcome-2026-12-25/phone-light-first.png), [folder question](../testing/welcome-2026-12-25/desktop-light-folder.png).
+
+## Canvas and graph (December 26, 2026)
+
+`node scripts/web_canvas_graph_probe.mjs` drives picture cards, pasted pictures, group names, the dots, the buttons of embeds, web cards and the graph in a browser: mouse on desktop 1440×900, touch on the phone, light and dark. Each reported fault was reproduced on the build before the change. Looked at: [a drawing before](../testing/canvas-graph-2026-12-26/before-embed-drawing.png) and [after](../testing/canvas-graph-2026-12-26/embed-drawing.png), [the graph before](../testing/canvas-graph-2026-12-26/before-graph.png) and [after](../testing/canvas-graph-2026-12-26/graph.png), [a web card](../testing/canvas-graph-2026-12-26/web.png), [renaming a group](../testing/canvas-graph-2026-12-26/group-rename.png), [a pasted picture](../testing/canvas-graph-2026-12-26/picture-pasted.png), [the phone](../testing/canvas-graph-2026-12-26/phone.png).

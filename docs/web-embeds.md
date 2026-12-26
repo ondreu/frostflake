@@ -95,21 +95,30 @@ event fires either way). So every embed has a bar with the title (or host)
 and "Open in browser". **Decision: no load-timeout heuristic.** A timeout
 would misreport slow pages and still miss refused ones.
 
-On a canvas a link is therefore a card, not a frame (user, December 24, 2026:
-"never a blank card"):
+On a canvas a link shows the page itself (user, December 26, 2026), and only a
+site that refuses frames is a card, which says so:
 
-- YouTube, X and addresses made for embedding (`player.`, `embed.`, `/embed/`)
-  are frames at once.
+- Well-known sites that refuse (`REFUSERS` in `web-embed-url.ts`) are cards on
+  every platform.
 - Desktop and Android ask the page itself (`page_card` in `web_page.rs`): its
   headers say whether it may be framed, its head gives title, sentence and
   picture. It uses the same guard as `fetch_page`: public addresses only, no
-  cookies, a size and a time limit. A page that may be framed is; the rest are
-  cards.
-- The browser lets no page read another site, so the web app shows the address
-  and "Show the page here". The answer is remembered for the site
-  (`framedSites` in the settings) and "Show as a card" takes it back.
-  Well-known sites that refuse (`REFUSERS` in `web-embed-url.ts`) get no such
-  button. Alternative: a probe on our server, which would tell it what is read.
+  cookies, a size and a time limit. The card stands there until the answer.
+- The browser lets no page read another site, so on the web a site that refuses
+  and is not in `REFUSERS` is a blank frame under its bar. "Show as a card"
+  settles it for the site (`cardSites` in the settings) and "Show the page
+  here" takes it back. Alternative: a probe on our server, which would tell it
+  what is read.
+- A page in a frame loads when its card comes into sight, so its site learns of
+  the visit. The setting below stops that.
+- **A native webview over the card on Linux: tried and left out** (December 26,
+  2026, Tauri 2.13 with `unstable`, `Window::add_child` under X11). It does show
+  a page that refuses frames, but it is a widget on top of the app's own page:
+  it covers the board's menus, toolbars and dialogs and the side panel, is not
+  cut off at the board's edge
+  ([picture](testing/canvas-graph-2026-12-26/native-webview-spike.png)), and is
+  placed by window coordinates, so it would have to follow every pan and zoom
+  from outside the page. Tauri also puts its IPC object into the foreign page.
 - With remote content off the card asks no site for anything and offers "Load":
   this one page, once, not remembered.
 - An `<iframe>` written into a note stays a frame: it was asked for.

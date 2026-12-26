@@ -178,9 +178,10 @@ for (const phone of [false, true]) {
       assert.match(await page.getByRole("button", { name: "Zoom to fit" }).getAttribute("title"), /5 cards, 3 connections/);
     });
     await check(`${name}: a faint dot grid that moves with panning and zoom (9)`, async () => {
-      const background = () => page.locator(".canvas-frame").evaluate((element) => {
+      const background = () => page.locator(".canvas-texture").evaluate((element) => {
         const style = getComputedStyle(element);
-        return { image: style.backgroundImage, position: style.backgroundPosition, size: style.backgroundSize };
+        const place = new DOMMatrix(style.transform);
+        return { image: style.backgroundImage, position: `${place.e} ${place.f}`, size: place.a };
       });
       const start = await background();
       assert.match(start.image, /radial-gradient/);

@@ -39,8 +39,8 @@ list is removed; the node buttons remain the accessible equivalent.
 - Areas (Customize, Look): each note owns the ground nearest to it, up to a
   limit, tinted with its group's color. The grounds touch, so the graph is one
   body; its outer edge is trimmed to a smooth outline. A note not created yet
-  stands on the ground of a note that links to it; a note without links has no
-  ground. A weak pull keeps the notes of a group together, weaker than links.
+  stands on the ground of a note that links to it; a note without links has a
+  ground of its own. A weak pull keeps the notes of a group together, weaker than links.
   Over 1,000 notes the areas appear once the notes stand and are painted once.
 - Pointing: links light up after 110 ms on a note (80 ms from another one) and
   are let go 220 ms after the pointer left. Every note, link and name has an
@@ -52,12 +52,11 @@ list is removed; the node buttons remain the accessible equivalent.
   seen while it is made. Look (color, names, note size, link width, arrows),
   Show (similar notes, notes not created yet, notes without links,
   attachments), Layout (repulsion, link length, link strength, pull to center;
-  in percent of the usual; or the snowflake below), and only these folders or tags. The choices are
+  in percent of the usual), and only these folders or tags. The choices are
   kept on the device, the folder and tag filters are not.
-- The page is called Flake. As a snowflake (Customize, Layout, Shape) the best
-  linked note is in the middle and every other note has a place on one of six
-  equal arms, next to the notes it links to. There is nothing to push or pull,
-  so those sliders are hidden. The same graph always gives the same snowflake.
+- The page is called Flake. The snowflake layout is gone (user, December 26,
+  2026); a saved one is the usual layout.
+- A note's color is that of its object type, by the nearest type folder it is in.
 - Similar notes come from the search model once it has read every note, else
   from the words notes share. They are lit for the note in focus, or always.
 - Colours and shape come from tokens; both themes. With reduced motion only the

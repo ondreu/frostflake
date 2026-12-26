@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   MIN_CARD, NOTHING, canvasColor, clickSelect, connectChange, deleteChanges, edgeGeometry, edgeSides, facing,
-  gridSpacing, groupsInOrder, nearestSide, wheelZoom, nodeAt, parseCanvas, rectSelect, resizeBox, snapMove, snapResize, type CanvasNode,
+  TEXTURE_TILE, gridSpacing, groupsInOrder, texturePlace, nearestSide, wheelZoom, nodeAt, parseCanvas, rectSelect, resizeBox, snapMove, snapResize, type CanvasNode,
 } from "../src/canvas.ts";
 
 const FIXTURES = new URL("../../../crates/pkm-core/tests/fixtures/canvas/", import.meta.url);
@@ -207,4 +207,18 @@ test("groups keep their labels and background images", () => {
     ["Literature", "Attachments/paper-texture.png", "repeat"]);
   const file = canvas.nodes.find((node) => node.id === "1a2b3c4d5e6f7a8b");
   assert.deepEqual(file && file.type === "file" && [file.file, file.subpath], ["Papers/Smith 2024.md", "#Results"]);
+});
+
+test("the dots stay on the board's grid at every zoom, on whole tiles", () => {
+  for (const scale of [0.05, 0.31, 0.59, 0.61, 1, 1.1, 1.331, 2.7, 4]) for (const x of [-731.25, 0, 13, 502.4]) {
+    const place = texturePlace({ x, y: 0, scale });
+    // The middle of a tile, where its dot is, in canvas units.
+    const dot = (tile: number) => (place.x + (tile + 0.5) * TEXTURE_TILE * place.scale - x) / scale;
+    for (const tile of [0, 1, 40]) assert.ok(Math.abs(dot(tile) / 20 - Math.round(dot(tile) / 20)) < 1e-6, `${scale}: a dot at ${dot(tile)}`);
+    // Dots that go when the board is zoomed out leave the ones on wider lines, counted from zero.
+    const wide = gridSpacing(scale) / scale;
+    assert.ok(Math.abs(dot(3) / wide - Math.round(dot(3) / wide)) < 1e-6);
+    // The layer covers the board: a tile before its edge, and past the other one.
+    assert.ok(place.x <= 0 && place.x + place.room * 400 * place.scale >= 400, `${scale}: ${JSON.stringify(place)}`);
+  }
 });

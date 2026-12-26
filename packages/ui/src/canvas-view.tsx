@@ -1,6 +1,6 @@
 import {
   lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState,
-  type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
+  type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
 import {
   GRID, NOTHING, anchor, bounds, canvasColor, clickSelect, connectChange, deleteChanges, edgeGeometry, edgeSides, fit, keepSame,
@@ -26,6 +26,8 @@ import {
   CanvasIcon, ColorSwatches, EdgeLabelField, LinkPicker, LivePicker, PathPicker, PRESETS, ToolButton, type ToolIcon,
 } from "./canvas-tools";
 import { CARDS, clipOf, copied, pasteChanges, readClip, wholeClip, wordsClip, type Clip } from "./canvas-clipboard";
+import { filesOfClipboard, pictureSize, systemFiles, wordsWereCopied } from "./canvas-paste";
+import { pasteInto } from "./menu-clipboard";
 import { PopMenu, pointBox, type PopItem } from "./pop-menu";
 import { cardHost, watchedHost } from "./canvas-card-host";
 import { writeCardText, type CardBase, type CardOutcome } from "./canvas-card-save";
@@ -185,7 +187,11 @@ const CONTROLS = ".canvas-toolbar, .canvas-zoombar, .canvas-selbar, .canvas-popo
 const TWICE = { ms: 500, px: 12 };
 /** How long after a press of the middle button what it pastes on Linux is no paste for the board. */
 const MIDDLE_PASTE = 400;
+/** How long a paste chosen in the menu may take to arrive: a desktop asks the system for it. */
+const MENU_PASTE = 3000;
 
+/** Room a group's label takes above it. */
+const LABEL_ROOM = 36;
 /** Room the phone's formatting tools take on the keyboard. */
 const PHONE_TOOLS = 64;
 
@@ -193,6 +199,10 @@ const PHONE_TOOLS = 64;
 const isNote = (node: CanvasNode): node is CanvasNode & { type: "file" } =>
   node.type === "file" && /\.md$/i.test(node.file) && !isDrawingPath(node.file) && !node.subpath;
 const editable = (node: CanvasNode) => node.type === "text" || isNote(node);
+
+/** The picture a press or a drag starts on, where the card is what is meant: not in text being written, on a button, or on something that is dragged itself. */
+const pictureUnder = (target: EventTarget): Element | null => (target instanceof HTMLImageElement
+  && !target.closest(`${CONTROLS}, a, button, [draggable="true"], [contenteditable="true"]`) ? target : null);
 
 const boxOf = (node: Rect): Rect => ({ x: node.x, y: node.y, width: node.width, height: node.height });
 
@@ -301,6 +311,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
   /** The note card being edited in place, and what its editor last wrote. */
   const [noteEdit, setNoteEdit] = useState<string | null>(null);
   const [written, setWritten] = useState<Snapshot | null>(null);
+  /** The group whose name is being written. */
+  const [naming, setNaming] = useState<string | null>(null);
   const [formatBar, setFormatBar] = useState<HTMLDivElement | null>(null);
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [panel, setPanel] = useState<"note" | "file" | "live" | "link" | "color" | null>(null);
@@ -310,6 +322,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
   const rightPress = useRef(false);
   /** Where the pointer last was over the board, for a paste. */
   const pointer = useRef<Point | null>(null);
+  /** Where the menu was opened that a paste comes from. */
+  const menuAt = useRef<{ at: Point; until: number } | null>(null);
   /** When the middle button was last down. */
   const middleAt = useRef(-Infinity);
   /** The last press on a corner that moved nothing. */
@@ -666,12 +680,71 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     if (!canWrite || !event.currentTarget.contains(event.target as HTMLElement) || !boardHas(event.target as HTMLElement)) return;
     // On Linux the middle button pastes what was last selected; on the board it pans.
     if (gesture.current?.kind === "pan" || performance.now() - middleAt.current < MIDDLE_PASTE) { event.preventDefault(); return; }
-    const words = event.clipboardData.getData("text/plain");
-    const found = readClip(event.clipboardData.getData(CARDS), words) ?? wordsClip(words);
-    if (!found) return;
-    event.preventDefault();
-    paste(found, pointer.current ?? viewCenter());
+    if (pasteFrom(event.clipboardData)) event.preventDefault();
   };
+  /** Adds what a clipboard holds where the pointer is, or where the menu was; false when there is nothing for a board. */
+  function pasteFrom(clipboard: DataTransfer): boolean {
+    const chosen = menuAt.current && performance.now() < menuAt.current.until ? menuAt.current.at : null;
+    menuAt.current = null;
+    const at = chosen ?? pointer.current ?? viewCenter();
+    const words = clipboard.getData("text/plain");
+    const cards = readClip(clipboard.getData(CARDS), words);
+    // A program that copies a picture may add words for it, such as its address: the picture is what was meant.
+    const files = cards || wordsWereCopied(words, clipboard.getData("text/html")) ? [] : filesOfClipboard(clipboard, !!host.clipboardPicture);
+    if (files.length && host.importAttachment) { void pasteFiles(at, async () => files); return true; }
+    const found = cards ?? wordsClip(words);
+    if (found) { paste(found, at); return true; }
+    // Some system webviews hand over nothing for a screenshot or a copied file; there the app asks the system.
+    if (!host.clipboardPicture || !host.importAttachment) return false;
+    void pasteFiles(at, () => systemFiles(host, note.path));
+    return true;
+  }
+  /** Puts files into the vault and a card for each on the board, in a row around `at`, as one step to undo. */
+  async function pasteFiles(at: Point, get: () => Promise<(File | string)[]>) {
+    try {
+      const found = await get();
+      if (!found.length) return;
+      onStatus(t("canvas.addingFiles", "Adding to the canvas…"));
+      const cards: { file: string; width: number; height: number }[] = [];
+      for (const item of found) {
+        const file = typeof item === "string" ? item
+          : (await host.importAttachment!({ bytes: new Uint8Array(await item.arrayBuffer()), name: item.name, notePath: note.path })).path;
+        cards.push({ file, ...(typeof item === "string" ? null : await pictureSize(item)) ?? fileCardSize(file) });
+      }
+      calls.current.onVaultChanged?.();
+      // The board may have changed while the files were stored.
+      const now = parseCanvas(latest.current.source);
+      const taken = new Set([...now.nodes, ...now.edges].map((item) => item.id));
+      let left = onGrid(at.x - (cards.reduce((sum, card) => sum + card.width + GRID, -GRID)) / 2);
+      const added = cards.map((card): CanvasNewNode => {
+        const id = newCanvasId(taken);
+        taken.add(id);
+        let [x, y] = [left, onGrid(at.y - card.height / 2)];
+        left += Math.ceil((card.width + GRID) / GRID) * GRID;
+        while (now.nodes.some((node) => node.x === x && node.y === y)) { x += 2 * GRID; y += 2 * GRID; }
+        return { ...card, id, type: "file", x, y };
+      });
+      save(added.map((node): CanvasChange => ({ op: "add", node })));
+      setSelection({ nodes: added.map((node) => node.id), edges: [] });
+      setPanel(null);
+    } catch (error) {
+      onStatus(errorMessage(error));
+    }
+  }
+  // A board that was just opened does not have the keys yet: a paste made with the pointer over it is still for it.
+  const strayPaste = useRef<(event: globalThis.ClipboardEvent) => void>(() => {});
+  strayPaste.current = (event) => {
+    const target = event.target;
+    if (!canWrite || event.defaultPrevented || !event.clipboardData || !pointer.current || !frame.current || !(target instanceof HTMLElement)
+      || frame.current.contains(target) || target.closest(".canvas-frame, textarea, input, select, [contenteditable], dialog, [role=dialog]")) return;
+    if (performance.now() - middleAt.current < MIDDLE_PASTE) return;
+    if (pasteFrom(event.clipboardData)) event.preventDefault();
+  };
+  useEffect(() => {
+    const heard = (event: globalThis.ClipboardEvent) => strayPaste.current(event);
+    document.addEventListener("paste", heard);
+    return () => document.removeEventListener("paste", heard);
+  }, []);
   /** The same from the menu, which has no clipboard event. */
   function menuCopy(cut = false) {
     const found = clip();
@@ -682,9 +755,12 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     navigator.clipboard.writeText(words).then(() => { if (cut) cutAway(found); }, refused);
   }
   function menuPaste(at: Point) {
-    const refused = () => onStatus(t("canvas.clipboardRefused", "The clipboard is not available."));
-    if (!navigator.clipboard?.readText) { refused(); return; }
-    navigator.clipboard.readText().then((words) => paste(readClip("", words) ?? wordsClip(words), at), refused);
+    const board = frame.current;
+    if (!board) return;
+    // The same event the keyboard makes, so a picture comes along too.
+    menuAt.current = { at, until: performance.now() + MENU_PASTE };
+    board.focus({ preventScroll: true });
+    void pasteInto(board);
   }
 
   /** Adds a node centred on `at` (the view's middle by default) and selects it. */
@@ -773,6 +849,27 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     frame.current?.focus();
   }
 
+  /** Writes a group's name on its label; the label comes into view first. */
+  function startName(id: string) {
+    const [node, element] = [byId.get(id), frame.current];
+    if (!canWrite || node?.type !== "group" || !element) return;
+    if (!selection.nodes.includes(id) || !single) select({ nodes: [id], edges: [] });
+    setNaming(id);
+    const high = 40 / viewRef.current.scale;
+    glide((current) => viewShowing(current, { x: node.x, y: node.y - high, width: Math.min(node.width, 240 / current.scale), height: high }, element.clientWidth, element.clientHeight), 160);
+  }
+  function endName(id: string, name: string | null) {
+    const node = saved.get(id);
+    const label = name?.trim() || null;
+    const close = () => setNaming((now) => (now === id ? null : now));
+    // The keys go back to the group, unless a press elsewhere has taken them.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest(".canvas-group-name")) active.closest<HTMLElement>(".canvas-node")?.focus({ preventScroll: true });
+    if (name === null || node?.type !== "group" || label === (node.label || null)) close();
+    // The field stays until the file has the name, so the old one does not flash.
+    else save([{ op: "edit", id, label }], [], close);
+  }
+
   /** What a move of `ids` takes along, with where each starts (the file's positions). */
   const alongWith = (ids: string[]) => [...movedWith(canvas?.nodes ?? [], ids)]
     .map((item) => saved.get(item))
@@ -817,8 +914,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
       press();
       return;
     }
-    // What is live in the selected card takes its own presses (in any other it is inert).
-    if (target.closest(`${CONTROLS}, .canvas-live, textarea, input`)) return;
+    // What is live in the selected card takes its own presses (in any other it is inert); a picture has none, so it moves its card.
+    if (target.closest(`${CONTROLS}, .canvas-live, textarea, input`) && !pictureUnder(target)) return;
     // A press anywhere else on the canvas closes the card being edited.
     if (editingRef.current) finishText(true);
     if (noteEdit) setNoteEdit(null);
@@ -1093,6 +1190,9 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     save(changed.map((id): CanvasChange => ({ op: "edit", id, ...fitted[id] })), changed);
   }
 
+  /** The board moves the card a picture is on: the browser must not carry the picture away instead, which would end the press. */
+  const onDragStart = (event: DragEvent<HTMLDivElement>) => { if (pictureUnder(event.target)) event.preventDefault(); };
+
   const onDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (!canWrite || !event.currentTarget.contains(target)
@@ -1195,6 +1295,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
       draftMove(alongWith(selection.nodes), nudge.current.dx, nudge.current.dy);
     } else if (canWrite && only && key === "Enter" && target.closest(".canvas-node") === target && editable(only)) {
       edit(only);
+    } else if (canWrite && only?.type === "group" && (key === "Enter" || key === "F2") && target.closest(".canvas-node") === target) {
+      startName(only.id);
     } else if (arrows[key]) {
       const [dx, dy] = arrows[key];
       glide((current) => ({ ...current, x: current.x - dx * 60, y: current.y - dy * 60 }), 140);
@@ -1239,6 +1341,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
   }
   useCanvasGlide(frame, nodes.map((node) => [node.id, boxOf(node)]), gliding);
   const editedId = editing?.id ?? noteEdit;
+  const named = naming ? byId.get(naming) : undefined;
   useBarPlace(formatBar, frame, editedId ? byId.get(editedId) : undefined, board);
   // A finger scrolls what the selected card holds only when there is more of it than fits.
   useEffect(() => {
@@ -1262,6 +1365,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     },
     edgeFocused: (id) => { if (!pressing.current && !selection.edges.includes(id)) select({ nodes: [], edges: [id] }); },
     hoverEdge,
+    startName,
+    name: endName,
     edit: (id, event) => {
       const [target, node] = [event.target as HTMLElement, byId.get(id)];
       // Twice on a corner fits the card, and on a connection dot is no wish to write.
@@ -1271,24 +1376,26 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
   };
   const cardCalls = useMemo<BoardCalls>(() => ({
     focused: (id) => latestCalls.current.focused(id), edgeFocused: (id) => latestCalls.current.edgeFocused(id),
+    startName: (id) => latestCalls.current.startName(id), name: (id, name) => latestCalls.current.name(id, name),
     hoverEdge: (id) => latestCalls.current.hoverEdge(id), edit: (id, event) => latestCalls.current.edit(id, event),
   }), []);
   // The keyboard on a phone covers half the board: the card being written stays above it.
   const showEdited = useRef(() => {});
   showEdited.current = () => {
-    const [board, shown, node] = [frame.current, window.visualViewport, editedId ? byId.get(editedId) : undefined];
+    // Of a group only its label is written.
+    const [board, shown, node] = [frame.current, window.visualViewport, editedId ? byId.get(editedId) : named && { ...boxOf(named), width: 1, height: 1 }];
     if (!board || !shown || !node) return;
     const top = board.getBoundingClientRect().top;
     const room = Math.min(board.clientHeight, shown.offsetTop + shown.height - top - PHONE_TOOLS);
     if (room < board.clientHeight - PHONE_TOOLS && room > 80) glide((current) => viewShowing(current, node, board.clientWidth, room, 16), 200);
   };
   useEffect(() => {
-    if (!editedId) return;
+    if (!editedId && !naming) return;
     const shown = window.visualViewport;
     const moved = () => showEdited.current();
     shown?.addEventListener("resize", moved);
     return () => shown?.removeEventListener("resize", moved);
-  }, [editedId]);
+  }, [editedId, naming]);
 
   if ("error" in parsed) return <p className="notice" role="alert">{parsed.error}</p>;
   const { problems } = parsed.canvas;
@@ -1332,7 +1439,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     const edited = editedId === node.id;
     const look: CardLook = {
       selected, edited, active: selected && single && !edited, corners: selected && single, moving: !!drafts[node.id],
-      aim: aim?.id === node.id ? aim.side : null, ready: seen.has(node.id), visible: near.has(node.id),
+      naming: naming === node.id && node.type === "group", aim: aim?.id === node.id ? aim.side : null, ready: seen.has(node.id), visible: near.has(node.id),
     };
     const editor = node.type === "text" && editing?.id === node.id
       ? <CardEditor host={host} canvasPath={note.path} id={node.id} text={editing.text} toolbar={formatBar}
@@ -1374,6 +1481,10 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     }
     return bounds(boxes);
   })();
+  // A group's label stands above it: the bar leaves it free, or the second click on a name would land on Delete.
+  const barAround = selectionBox && single && selectedNodes[0]?.type === "group"
+    ? { ...selectionBox, y: selectionBox.y - LABEL_ROOM * Math.max(1, 1 / view.scale), height: selectionBox.height + LABEL_ROOM * Math.max(1, 1 / view.scale) }
+    : selectionBox;
   const selectionColor = selectedNodes.length ? selectedNodes[0].color : selectedEdges[0]?.color;
   const applyColor = (color: string | null) => {
     save([
@@ -1415,6 +1526,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     ] };
     return [
       ...(canWrite && only && editable(only) ? [item("edit", "edit", t("canvas.editText", "Edit text"), () => edit(only))] : []),
+      ...(canWrite && only?.type === "group" ? [item("name", "edit", only.label ? t("canvas.renameGroup", "Rename the group") : t("canvas.nameGroup", "Name the group"), () => startName(only.id))] : []),
       ...(only?.type === "file" ? [item("open", "open", t("common.open", "Open"), () => onOpen(only.file + (only.subpath ?? "")))] : []),
       ...(only?.type === "link" ? [item("open", "open", t("common.open", "Open"), () => void host.openUrl(only.url))] : []),
       ...(selectedNodes.length ? [
@@ -1445,7 +1557,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
         onPointerLeave={() => { pointer.current = null; }} onContextMenu={onContextMenu}
         onMouseDown={noMiddle} onMouseUp={noMiddle} onAuxClick={noMiddle}
         onCopy={onCopy} onCut={(event) => onCopy(event, canWrite)} onPaste={onPaste}
-        onDoubleClick={onDoubleClick} onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
+        onDragStart={onDragStart} onDoubleClick={onDoubleClick} onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
+        <div className="canvas-texture" aria-hidden="true" />
         <div className="canvas-plane">
           {groupsInOrder(nodes).map(card)}
           {(box || pending) && (
@@ -1504,8 +1617,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
           </details>
         )}
 
-        {canWrite && selectionBox && !editedId && !gesture.current && (
-          <SelectionBar frame={frame} around={selectionBox} board={board}>
+        {canWrite && barAround && !editedId && !naming && !gesture.current && (
+          <SelectionBar frame={frame} around={barAround} board={board}>
             <ToolButton icon="trash" label={t("canvas.delete", "Delete")} onClick={removeSelection} />
             <ToolButton icon="palette" label={t("canvas.color", "Color")} pressed={panel === "color"}
               onClick={() => setPanel(panel === "color" ? null : "color")} />

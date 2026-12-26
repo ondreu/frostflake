@@ -11,10 +11,8 @@ export const LARGE = 1_000;
 
 export type GraphColor = "folder" | "tag" | "none";
 export type GraphNames = "auto" | "all" | "hover";
-export type GraphShape = "free" | "flake";
 export type GraphSimilar = "focus" | "always";
 export type GraphLook = {
-  shape: GraphShape;
   /** Links to notes that do not exist yet. */
   ghosts: boolean;
   /** The lines of the links between notes. */
@@ -44,7 +42,6 @@ export type GraphLook = {
 };
 
 export const DEFAULT_LOOK: GraphLook = {
-  shape: "free",
   ghosts: true, links: true, similar: true, similarWhen: "focus", unlinked: false, lonely: true, attachments: true, arrows: false,
   names: "auto", color: "folder", areas: true, dim: true,
   noteSize: 100, linkWidth: 100, repulsion: 100, linkLength: 100, linkStrength: 100, gravity: 100,
@@ -74,7 +71,6 @@ export function readLook(text: string | null): GraphLook {
   }
   if (["auto", "all", "hover"].includes(saved.names as string)) look.names = saved.names as GraphNames;
   if (["focus", "always"].includes(saved.similarWhen as string)) look.similarWhen = saved.similarWhen as GraphSimilar;
-  if (["free", "flake"].includes(saved.shape as string)) look.shape = saved.shape as GraphShape;
   if (["folder", "tag", "none"].includes(saved.color as string)) look.color = saved.color as GraphColor;
   for (const key of Object.keys(LOOK_RANGE) as LookSlider[]) {
     const value = saved[key];
@@ -92,7 +88,6 @@ export function forcesOf(look: GraphLook, large = false) {
     linkDistance: usual.linkDistance * look.linkLength / 100,
     linkStrength: usual.linkStrength * look.linkStrength / 100,
     gravity: usual.gravity * look.gravity / 100,
-    flake: look.shape === "flake",
   };
 }
 
@@ -106,13 +101,22 @@ export const slotToken = (slot: number) => slot === QUIET ? "--graph-plain" : `-
 export const typeSlots = (types: readonly ObjectType[]): Map<string, number> =>
   new Map(types.map((type) => [type.folder, TYPE_SLOTS[typeColor(type)]]));
 
-/** The folder at the top or the first tag; null for a note without one and for a note that does not exist. */
-export function groupOf(node: { id: string; tags: string[]; ghost: boolean }, color: GraphColor): string | null {
+/**
+ * The folder at the top or the first tag; null for a note without one and for a note that does not exist.
+ * `kinds` has the folders of object types: a note in one of them, however deep, is of that type and not of the top folder.
+ */
+export function groupOf(node: { id: string; tags: string[]; ghost: boolean }, color: GraphColor, kinds: ReadonlyMap<string, number> = new Map()): string | null {
   if (node.ghost || color === "none") return null;
   if (color === "tag") return node.tags[0]?.replace(/^#/, "").split("/")[0] || null;
+  for (let end = node.id.lastIndexOf("/"); end > 0; end = node.id.lastIndexOf("/", end - 1)) {
+    if (kinds.has(node.id.slice(0, end))) return node.id.slice(0, end);
+  }
   const slash = node.id.indexOf("/");
   return slash > 0 ? node.id.slice(0, slash) : null;
 }
+
+/** How a group is named to people: a folder inside others by its own name. */
+export const groupName = (group: string) => group.slice(group.lastIndexOf("/") + 1);
 
 /**
  * A color number for each group, the biggest groups first; -1 when the colors

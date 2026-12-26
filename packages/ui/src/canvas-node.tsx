@@ -1,4 +1,4 @@
-import { memo, type CSSProperties, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, type CSSProperties, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import {
   canvasColor, drawCurve, edgeCurve, edgeSides, looseEdgeCurve,
   type CanvasEdge, type CanvasNode, type Corner, type Curve, type EdgeEnd, type Point, type Rect, type Side,
@@ -31,6 +31,10 @@ export type BoardCalls = {
   hoverEdge: (id: string | null) => void;
   /** A double click on a card, not on something in it. */
   edit: (id: string, event: MouseEvent) => void;
+  /** Starts to name a group, on its label. */
+  startName: (id: string) => void;
+  /** The name written for a group; null when it was given up. */
+  name: (id: string, name: string | null) => void;
 };
 
 export type CardLook = {
@@ -44,10 +48,31 @@ export type CardLook = {
   /** An edge in the hand would land on it, on this side. */
   aim: Side | null;
   edited: boolean;
+  /** Its name is being written: a group. */
+  naming?: boolean;
   /** It has been in sight, and it is now. */
   ready: boolean;
   visible: boolean;
 };
+
+/** The field a group's name is written in, where the label stands: Enter and a press elsewhere keep the name, Escape gives it up. */
+function GroupName({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
+  const field = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  const finish = (value: string | null) => { if (!done.current) { done.current = true; onDone(value); } };
+  useLayoutEffect(() => { field.current?.focus({ preventScroll: true }); field.current?.select(); }, []);
+  return <input ref={field} className="canvas-group-label canvas-group-name" aria-label={t("canvas.groupName", "Group name")}
+    placeholder={t("canvas.groupName", "Group name")} defaultValue={name} size={Math.max(12, name.length + 2)}
+    onInput={(event) => { event.currentTarget.size = Math.min(60, Math.max(12, event.currentTarget.value.length + 2)); }}
+    onDoubleClick={(event) => event.stopPropagation()}
+    onBlur={(event) => finish(event.currentTarget.value)}
+    onKeyDown={(event) => {
+      if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish(event.key === "Enter" ? event.currentTarget.value : null);
+    }} />;
+}
 
 export const BoardCard = memo(function BoardCard({ node, text, look, host, ctx, canWrite, saved, editor, onText, calls }: {
   node: CanvasNode;
@@ -86,7 +111,9 @@ export const BoardCard = memo(function BoardCard({ node, text, look, host, ctx, 
     case "group":
       return <div {...common}>
         {node.background && <GroupBackground host={host} path={node.background} fill={node.backgroundStyle} />}
-        {node.label && <span className="canvas-group-label">{node.label}</span>}
+        {look.naming ? <GroupName name={node.label ?? ""} onDone={(name) => calls.name(node.id, name)} />
+          : node.label ? <span className="canvas-group-label" onDoubleClick={canWrite ? () => calls.startName(node.id) : undefined}>{node.label}</span>
+            : canWrite && active && <button type="button" className="canvas-group-label unnamed" onClick={() => calls.startName(node.id)}>{t("canvas.nameGroup", "Name the group")}</button>}
         {handles}
       </div>;
     case "text":

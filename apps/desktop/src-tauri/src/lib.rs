@@ -4420,6 +4420,7 @@ fn plan_canvas_edit(
         text,
         text_size: None,
         color: None,
+        label: None,
     };
     pkm_core::canvas::card_edit_json(&source, &id, &edit)
 }

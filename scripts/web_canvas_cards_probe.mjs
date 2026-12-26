@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The cards of a canvas as they are used by hand, in the built web app: a web
-// page that lets go of the pointer, sites that refuse frames shown as cards,
+// page that lets go of the pointer, pages shown in their cards and only the sites that refuse frames as cards,
 // YouTube with its referrer, the middle button that pans and never pastes, a
 // table with nothing typed in it, sharp drawing at rest, equal gaps, larger
 // text in new cards, a double click on a corner, an embedded canvas with its
@@ -192,20 +192,23 @@ async function webCards() {
       assert.equal(await at(page, id).locator("iframe").count(), 0, `${id} has no frame`);
       assert.match(await at(page, id).innerText(), new RegExp(address.replace(/[.]/g, "\\.")), id);
       await at(page, id).getByRole("button", { name: "Open in browser" }).waitFor();
+      await at(page, id).getByText("This site does not let other apps show its pages.").waitFor();
     }
     await shot(page, "web-cards-light");
   });
-  await check("any other page is a card that can show the page, and be a card again; the choice stays", async () => {
+  await check("any other page is shown itself, can be a card, and be the page again; the choice stays", async () => {
     const node = at(page, "page");
-    assert.equal(await node.locator("iframe").count(), 0);
-    await node.getByRole("button", { name: "Show the page here" }).click();
-    await node.frameLocator("iframe").getByText("Fresh snow").waitFor();
-    await page.reload();
-    await openFile(page, "Web.canvas");
     await node.frameLocator("iframe").getByText("Fresh snow").waitFor();
     await shot(page, "web-cards-page-shown");
     await node.getByRole("button", { name: "Show as a card" }).click();
     await node.locator("[data-page-card]").waitFor();
+    assert.doesNotMatch(await node.innerText(), /does not let/, "the card does not blame the site");
+    await page.reload();
+    await openFile(page, "Web.canvas");
+    await node.locator("[data-page-card]").waitFor();
+    assert.equal(await node.locator("iframe").count(), 0);
+    await node.getByRole("button", { name: "Show the page here" }).click();
+    await node.frameLocator("iframe").getByText("Fresh snow").waitFor();
   });
   await check("YouTube gets the app's address and nothing more, so its player works; no other site gets one", async () => {
     await at(page, "video").frameLocator("iframe").getByText("Playing").waitFor({ timeout: 5000 });

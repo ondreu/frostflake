@@ -3019,3 +3019,17 @@ bytes only and Undo restores them; timer and city survive a restart.
 that failed before: cards read only the newest 100 daily notes, so This week
 marked no older days and Look back never offered a year ago to somebody who
 writes daily.
+
+## December 26, 2026
+
+**Canvas and graph.** Branch `claude/vibrant-sagan-hrzgx6`.
+`web_canvas_graph_probe.mjs` (new, in `web_checks.sh`) was first run on the
+build before the change, where every one of the eight reports failed: the image
+was dragged instead of its card, a pasted picture did nothing, a label could
+not be renamed, the dots stood 10 px off the grid and jumped up to 13 px when
+the zoom halved them, "…" covered Edit on a drawing, a web card showed no page,
+notes without links had no ground and the snowflake was offered. All pass after
+it. Core: `a_group_is_named_renamed_and_loses_its_name` and the generated
+canvases hold that naming a group changes only its label. A native webview over
+the card was tried on Linux and left out; the reasons are in
+`docs/web-embeds.md`.
