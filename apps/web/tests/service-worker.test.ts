@@ -144,6 +144,10 @@ test("an optional workbook script is fetched on first use and available from the
   assert.equal(await (await getScript(script)).text(), "script");
   assert.equal(await (await getScript(script)).text(), "script");
   assert.equal(requests(), 1);
+  const mesh = await install(["index.html"], ["assets/pkm_mesh_web_bg-example.wasm"]);
+  await mesh.getScript("assets/pkm_mesh_web_bg-example.wasm");
+  await mesh.getScript("assets/pkm_mesh_web_bg-example.wasm");
+  assert.equal(mesh.requested.filter((url) => url.endsWith(".wasm")).length, 1, "so is an optional module");
   const optional = "assets/other.js";
   await getScript(optional);
   await getScript(optional);

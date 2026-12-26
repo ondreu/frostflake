@@ -1,0 +1,47 @@
+import type { DeviceMap } from "../../../packages/ui/src/devices.ts";
+import type { RelayStanding } from "../../../packages/ui/src/pairing-copy.ts";
+import type { StoreKind } from "./vaults.ts";
+
+/** Which vault's device: its id in this browser's list, and its files. */
+export type MeshVault = { id: string; kind: StoreKind; name: string };
+
+/** What `Mesh.status()` in pkm-mesh-web says. */
+export type MeshStatus = {
+  map: DeviceMap;
+  /** Null when the group uses no relay. */
+  relay: RelayStanding | null;
+  conflicts: number;
+  problem: string | null;
+};
+
+/** What the page asks of the worker, or of the tab that has the worker. */
+export type MeshCalls = {
+  wrote(): void;
+  online(): void;
+  conflicts(): unknown[];
+  resolve(path: string, choice: string): boolean;
+  versions(path: string): { revision: string; time: string; device: string; size: number }[];
+  readVersion(path: string, revision: string): Uint8Array | null;
+  removeDevices(fingerprints: string[]): void;
+  setRelay(link: string): void;
+};
+export type MeshCall = { [Name in keyof MeshCalls]: [name: Name, ...args: Parameters<MeshCalls[Name]>] }[keyof MeshCalls];
+
+/** What only the tab with the worker asks. */
+export type MeshRequest = MeshCall
+  | ["open", MeshVault]
+  | ["stop"]
+  | ["join", MeshVault, code: string, name: string, relay: string | null]
+  | ["joinStatus"]
+  | ["joinAnswer", boolean]
+  | ["joinCancel"]
+  | ["readCode", width: number, grey: Uint8Array];
+
+export type MeshEvent =
+  | { id: number; value: unknown }
+  | { id: number; error: string }
+  | { status: MeshStatus }
+  /** The device is saved: the notebook belongs on the list now. */
+  | { kept: string }
+  /** The worker cannot go on. `over`: nor may another one be started. */
+  | { failed: "crashed" | "not_owner" };

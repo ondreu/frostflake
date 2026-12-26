@@ -27,6 +27,13 @@ test("the search model's runtime is fetched with the model, never with the app",
   assert.equal(inOfflineShell("pkm_model.wasm"), false);
 });
 
+test("sync between devices is fetched by whoever joins a group", () => {
+  assert.equal(inOfflineShell("assets/pkm_mesh_web_bg-BZUlVrR6.wasm"), false);
+  assert.equal(inOfflineShell("assets/mesh-worker-CYjRedzv.js"), false);
+  assert.equal(inOfflineShell("assets/pkm_sync_web_bg-BZUlVrR6.wasm"), true);
+  assert.equal(inOfflineShell("assets/mesh-settings-CagbfG3t.js"), true);
+});
+
 test("Excel's codec and bridge are fetched on demand", () => {
   assert.equal(inOfflineShell("assets/exceljs.min-example.js"), false);
   assert.equal(inOfflineShell("assets/grid-excel-example.js"), false);

@@ -1,6 +1,7 @@
 import type {
   KitRestore, KitView, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
 } from "../../../packages/ui/src/sync-setup.tsx";
+import type { JoinHost } from "../../../packages/ui/src/pairing.tsx";
 import { loadSyncPublicConfig, saveSyncPublicConfig } from "./server-config.ts";
 
 /** Calls the dedicated setup worker; secrets stay there. */
@@ -36,14 +37,14 @@ class SetupWorker {
  * The browser's SyncSetupHost. The page passes only public settings and
  * user-entered words/codes; the worker owns the token and content key.
  */
-export function webSetupHost(stateKey: string, onStarted: () => void): SyncSetupHost {
+export function webSetupHost(stateKey: string, onStarted: () => void, joining?: JoinHost): SyncSetupHost {
   const worker = new SetupWorker();
   let kit: KitView | null = null;
   const save = async (server: string, vaultId: string, device: string) => {
     saveSyncPublicConfig(stateKey, { server, vault_id: vaultId, device });
   };
   const unsupported = async <T,>(): Promise<T> => {
-    throw new Error("Direct device sync is not available in the browser yet.");
+    throw new Error("A browser cannot do this. Use the app on your computer or phone.");
   };
   return {
     async state(): Promise<SetupState> {
@@ -56,6 +57,7 @@ export function webSetupHost(stateKey: string, onStarted: () => void): SyncSetup
         problem: null,
       };
     },
+    ...(joining ? { joining, joinsOnly: true } : {}),
     newKit: unsupported,
     createGroup: unsupported,
     addDevice: unsupported,

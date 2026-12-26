@@ -23,6 +23,16 @@ test("only a public domain name reaches the configuration", () => {
     'x".example.com', "-relay.example.com", "relay..example.com"]) assert.equal(relayDomain(bad), null, bad);
 });
 
+test("a browser has no home network to fall back on", () => {
+  for (const host of ["relay.example.com", PUBLIC_RELAY]) for (const state of ["refused", "unreachable", "failed"] as const) {
+    const line = relayLine({ host, state }, true);
+    assert.equal(line.tone, "trouble");
+    assert.doesNotMatch(line.text, /home network/, `${host} ${state}`);
+  }
+  assert.match(relayLine({ host: PUBLIC_RELAY, state: "unreachable" }, true).text, /nothing syncs here/);
+  assert.equal(relayLine({ host: PUBLIC_RELAY, state: "connected" }, true).tone, "ok");
+});
+
 test("each state of the relay says what to do", () => {
   const host = "relay.example.com";
   assert.deepEqual(relayLine({ host, state: "connected" }), { tone: "ok", text: "Connected to relay.example.com" });

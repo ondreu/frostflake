@@ -1,0 +1,235 @@
+// The device mesh in a dedicated worker: pkm-mesh-web over the vault's files,
+// the device's private storage (mesh-state.ts) and a relay. The page starts it
+// only while its tab may run the vault's device (mesh.ts). It writes no log.
+
+import init, { check_relay, Join, Mesh, read_code, relay_host, relay_text, type JoinStore, type MeshHost } from "./generated/pkm_mesh_web.js";
+import { hideRelayTokens } from "./mesh-socket.ts";
+import { Damaged, MeshState, NotOwner, readKey, readRelay, saveRelay, type SavedMesh } from "./mesh-state.ts";
+import type { MeshEvent, MeshRequest, MeshStatus, MeshVault } from "./mesh-types.ts";
+import { noCore } from "./no-core.ts";
+import { openWebSnapshots, withSnapshots } from "./snapshots.ts";
+import { IndexedDbStore, OpfsStore } from "./storage.ts";
+import { DEFAULT_MAX_FILE_BYTES, revisions } from "./vault-revisions.ts";
+
+const STATUS_EVERY_MS = 2000;
+const SETTINGS_FILE = ".frostflake/sync.json";
+
+const tell = (event: MeshEvent) => self.postMessage(event);
+
+hideRelayTokens(self);
+let loaded: Promise<unknown> | null = null;
+const load = () => loaded ??= init();
+
+const openFiles = (vault: MeshVault) => vault.kind === "opfs"
+  ? OpfsStore.open(noCore, vault.name) : IndexedDbStore.open(noCore, vault.name);
+
+/** Runs a save; losing the device to another tab ends this worker's part. */
+async function saving(save: Promise<void>): Promise<void> {
+  try {
+    await save;
+  } catch (error) {
+    if (error instanceof NotOwner) tell({ failed: "not_owner" });
+    throw error;
+  }
+}
+
+async function meshHost(vault: MeshVault, files: OpfsStore | IndexedDbStore, state: MeshState, generation: string,
+  onChange: () => void): Promise<MeshHost> {
+  // Whatever another device changes is kept in this browser's history first.
+  const snapshots = await openWebSnapshots(vault.name, vault.kind);
+  const store = snapshots ? withSnapshots(files, snapshots, undefined, "sync") : files;
+  const listing = revisions(files, DEFAULT_MAX_FILE_BYTES);
+  /** Names this browser's storage does not take. */
+  const refused = new Set<string>();
+  return {
+    async list() {
+      const listed = await listing.list();
+      // Asked last: files that went away with their vault are not deletions.
+      if (await files.currentGeneration() !== generation) throw new Error("The vault is no longer in this browser.");
+      return listed;
+    },
+    leftOut: async () => [...listing.oversized(), ...refused],
+    settings: () => files.readBytes(SETTINGS_FILE),
+    async read(path) {
+      const bytes = await files.readBytes(path);
+      if (bytes === null) throw new Error("The file was not found in this vault.");
+      return bytes;
+    },
+    async write(path, bytes, expected) {
+      try {
+        await store.writeIf(path, bytes, expected);
+      } catch (error) {
+        if (error instanceof TypeError && expected === null) refused.add(path);
+        throw error;
+      }
+    },
+    rename: (from, to, expected) => store.renameIf(from, to, expected),
+    remove: (path, expected) => store.removeIf(path, expected),
+    append: (offset, bytes) => saving(state.append(offset, bytes)),
+    rewrite: (bytes) => saving(state.rewrite(bytes)),
+    saveApplied: (applied, unsettled) => saving(state.saveApplied(applied, unsettled)),
+    saveContacts: (text) => saving(state.saveContacts(text)),
+    changed: onChange,
+  };
+}
+
+/** The running device. */
+let mesh: Mesh | null = null;
+let open: MeshVault | null = null;
+let timer: ReturnType<typeof setInterval> | undefined;
+
+const status = (running: Mesh) => JSON.parse(running.status()) as MeshStatus;
+
+async function run(vault: MeshVault, onChange: () => void): Promise<Mesh> {
+  const state = await MeshState.connect(vault.id);
+  const saved: SavedMesh | null = await state.open().catch((error) => {
+    throw new Error(error instanceof Damaged ? "broken" : String(error));
+  });
+  // Before the vault is opened, which would make one that was deleted.
+  if (!saved) throw new Error("not_a_device");
+  const files = await openFiles(vault);
+  const generation = await files.currentGeneration();
+  if (!generation) throw new Error("The vault is no longer in this browser.");
+  if (generation !== saved.generation) {
+    // Another vault under the same name: its files say nothing about what
+    // was deleted. The notes come back from the records.
+    await state.adopt(generation);
+    saved.applied = null;
+  }
+  const key = await readKey(vault.id);
+  if (!key) throw new Error("broken");
+  try {
+    const host = await meshHost(vault, files, state, generation, onChange);
+    const relay = await readRelay(vault.id);
+    try {
+      return new Mesh(host, key, relay, saved.log, saved.applied, saved.unsettled, saved.contacts);
+    } catch (error) {
+      throw error instanceof WebAssembly.RuntimeError ? error : new Error("broken");
+    }
+  } finally {
+    key.fill(0);
+  }
+}
+
+async function start(vault: MeshVault) {
+  let due = false;
+  const report = () => {
+    due = false;
+    if (mesh) tell({ status: status(mesh) });
+  };
+  // Never from inside the call that says something changed.
+  const soon = () => { if (!due) { due = true; setTimeout(report, 0); } };
+  const running = await run(vault, soon);
+  mesh = running;
+  open = vault;
+  running.start();
+  timer = setInterval(report, STATUS_EVERY_MS);
+}
+
+/** An attempt to join, and what became of it afterwards. */
+let joining: { join: Join; done: string | null } | null = null;
+
+async function join(vault: MeshVault, code: string, name: string, relay: string | null) {
+  joining?.join.cancel();
+  const state = await MeshState.connect(vault.id);
+  const store: JoinStore = {
+    countTry: (tag, step) => state.countTry(tag, step),
+    async keep(secret, log, link, notebook) {
+      const files = await openFiles(vault);
+      const generation = await files.currentGeneration();
+      if (!generation) throw new Error("This browser did not keep the new notebook. Try again.");
+      try {
+        await state.create(secret, link, generation, log);
+      } finally {
+        secret.fill(0);
+      }
+      tell({ kept: notebook });
+    },
+    append: (offset, bytes) => state.append(offset, bytes),
+    saveContacts: (text) => state.saveContacts(text),
+  };
+  const attempt: NonNullable<typeof joining> = { join: new Join(store, code, name, relay ?? undefined), done: null };
+  joining = attempt;
+  void (async () => {
+    await attempt.join.run();
+    const end = attempt.join.status();
+    state.close();
+    // The notes are in the device's records; they are copied once they are
+    // files in the notebook, too.
+    if (JSON.parse(end).state === "joined") await firstCopy(vault).catch(() => undefined);
+    attempt.done = end;
+  })();
+}
+
+async function firstCopy(vault: MeshVault) {
+  const first = await run(vault, () => {});
+  first.start();
+  while (status(first).map.state === "starting") await new Promise((next) => setTimeout(next, 50));
+  await first.stop();
+}
+
+function joinStatus(): unknown {
+  if (!joining) return null;
+  if (joining.done !== null) return JSON.parse(joining.done);
+  const now = JSON.parse(joining.join.status());
+  return now.state === "joined" ? { state: "copying" } : now;
+}
+
+const running = () => {
+  if (!mesh || !open) throw new Error("Sync is not running. Try again in a moment.");
+  return mesh;
+};
+
+async function setRelay(link: string) {
+  const text = relay_text(link);
+  if (!text) throw new Error("relay_link_invalid");
+  const answer = await check_relay(text);
+  if (answer !== "connected") throw new Error(`relay_${answer}:${relay_host(text) ?? ""}`);
+  const current = running();
+  await saveRelay(open!.id, text);
+  await current.set_relay(text);
+}
+
+async function answer(request: MeshRequest): Promise<unknown> {
+  await load();
+  switch (request[0]) {
+    case "open": return start(request[1]);
+    case "stop":
+      clearInterval(timer);
+      await mesh?.stop();
+      mesh = null;
+      return;
+    case "wrote": return running().round_soon(false);
+    case "online": return running().round_soon(true);
+    case "conflicts": return JSON.parse(await running().conflicts());
+    case "resolve": return running().resolve(request[1], request[2]);
+    case "versions": return JSON.parse(await running().versions(request[1]));
+    case "readVersion": return await running().read_version(request[1], request[2]) ?? null;
+    case "removeDevices": return running().remove_devices(request[1]);
+    case "setRelay": return setRelay(request[1]);
+    case "join": return join(request[1], request[2], request[3], request[4]);
+    case "joinStatus": return joinStatus();
+    case "joinAnswer": return joining?.join.answer(request[1]);
+    case "joinCancel": return joining?.join.cancel();
+    case "readCode": return read_code(request[1], request[2]) ?? null;
+  }
+}
+
+self.onmessage = async (event: MessageEvent<{ id: number; request: MeshRequest }>) => {
+  const { id, request } = event.data;
+  try {
+    tell({ id, value: await answer(request) });
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) tell({ failed: "crashed" });
+    tell({ id, error: error instanceof Error ? error.message : String(error) });
+  }
+};
+
+// The module cannot go on after a panic. What is saved is whole, so a new
+// worker carries on from there.
+const crashed = (event: Event) => {
+  event.preventDefault();
+  tell({ failed: "crashed" });
+};
+self.addEventListener("error", crashed);
+self.addEventListener("unhandledrejection", crashed);

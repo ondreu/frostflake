@@ -15,7 +15,7 @@ use pkm_mesh::{
     contacts::{Contacts, Via},
     handshake::{self, Gift, GreetError, Notice, PairError, Say},
     invite::{Invite, InviteError},
-    relay::{RelayChoice, RelayLink},
+    relay::{PUBLIC, RelayChoice, RelayLink},
     session::{NoSave, run_async},
 };
 use pkm_pairing::AsyncConn;
@@ -107,24 +107,33 @@ pub struct Join(Rc<Search>);
 
 #[wasm_bindgen]
 impl Join {
-    /// `code` is what was scanned or typed; `public` the link of the relay a
-    /// typed code can be found on. Rejects with `code_mistyped`,
-    /// `code_invalid`, or `needs_qr`: the code belongs to a group without
-    /// that relay, so only its QR code says where to look.
+    /// `code` is what was scanned or typed; `own` the link of the user's own
+    /// relay, when they gave one. Rejects with `code_mistyped`,
+    /// `code_invalid`, `relay_link_invalid`, or `needs_relay`: the code
+    /// belongs to a group that does not use the relay every app knows, so its
+    /// QR code or that link has to say where to look.
     #[wasm_bindgen(constructor)]
-    pub fn new(store: JoinStore, code: &str, name: String, public: &str) -> Result<Join, JsError> {
+    pub fn new(
+        store: JoinStore,
+        code: &str,
+        name: String,
+        own: Option<String>,
+    ) -> Result<Join, JsError> {
         let invite = Invite::parse(code).map_err(|error| {
             JsError::new(match error {
                 InviteError::Mistyped => "code_mistyped",
                 InviteError::NotACode => "code_invalid",
             })
         })?;
-        let link = match &invite.relay {
-            Some(link) => Some(link.clone()),
-            None if invite.code.on_known_relay() => RelayLink::parse(public),
-            None => None,
+        let own = own
+            .map(|link| RelayLink::parse(&link).ok_or_else(|| JsError::new("relay_link_invalid")))
+            .transpose()?;
+        let known = || {
+            let known = invite.code.on_known_relay();
+            known.then(|| RelayLink::parse(PUBLIC)).flatten()
         };
-        let link = link.ok_or_else(|| JsError::new("needs_qr"))?;
+        let link = invite.relay.clone().or(own).or_else(known);
+        let link = link.ok_or_else(|| JsError::new("needs_relay"))?;
         Ok(Self(Rc::new(Search {
             store,
             invite,

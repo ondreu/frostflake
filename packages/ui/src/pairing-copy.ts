@@ -7,10 +7,14 @@ import type { Translate } from "./sync-local-flow.ts";
 export type Way = "network" | "relay";
 export type RelayStanding = { host: string; state: "connecting" | "connected" | "refused" | "unreachable" };
 
-/** Mirrors `pkm_mesh_native::pair::JoinProblem`, and what the app adds. */
+/** Mirrors `pkm_mesh_native::pair::JoinProblem`, and what the app adds.
+ *  `network` is `none` in a browser, which meets other devices only through a relay. */
 export type JoinProblem =
-  | { problem: "not_found"; network: "answered" | "silent" | "blocked"; vpn: boolean; relay: RelayStanding | null }
+  | { problem: "not_found"; network: "answered" | "silent" | "blocked" | "none"; vpn: boolean; relay: RelayStanding | null }
   | { problem: "expired" | "wrong_code" | "too_many_wrong" | "declined" | "cancelled" | "left" };
+
+/** The code alone does not say where the other device is: the link of the user's own relay does. */
+export class NeedsRelay extends Error {}
 
 /** Mirrors `pkm_mesh_native::pair::HostProblem`. */
 export type HostProblem = "expired" | "too_many_wrong" | "declined" | "declined_there" | "not_a_member" | "not_saved";
@@ -37,6 +41,17 @@ export function joinFailure(problem: JoinProblem, t: Translate): Failure & { ste
       const steps = [
         t("pair.do.awake", "Keep the other device on, with its code on the screen."),
       ];
+      if (problem.network === "none") {
+        const relay = problem.relay && relayName(problem.relay, t);
+        if (problem.relay?.state === "connected") {
+          steps.push(t("pair.do.browserAlone", "This browser reached {relay}, but the other device is not there. Check that it is online and that the relay is on there, under Settings → Sync → Outside your home network.", { relay: relay! }));
+        } else if (problem.relay?.state === "refused") {
+          steps.push(t("pair.do.relayRefused", "{relay} does not accept its link any more. Set the relay again on the other device, then show a new code.", { relay: capital(relay!) }));
+        } else if (relay) {
+          steps.push(t("pair.do.browserRelayDown", "This browser could not reach {relay}. Check its internet connection.", { relay }));
+        }
+        return { step: 0, title: t("pair.failed.notFound", "Your other device was not found."), steps };
+      }
       if (problem.network === "blocked") {
         steps.push(t("pair.do.allowNetwork", "This device does not let Frostflake use the local network. Allow it in the system's settings, under the app's permissions (Nearby devices)."));
       }

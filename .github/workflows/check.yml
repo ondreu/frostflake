@@ -185,7 +185,7 @@ jobs:
           PKM_SPEC_DIR="$PWD/specs" cargo test --locked
 
   # Rootless harnesses, the debug binaries they drive, and the frontend type
-  # checks/unit tests. sync-wasm needs the wasm target and wasm-bindgen here.
+  # checks/unit tests. sync-wasm and mesh-wasm need the wasm target and wasm-bindgen here.
   check-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -541,7 +541,9 @@ jobs:
             apps/web/node_modules \
             target/debug/pkm-mcp \
             target/debug/pkm-sync-server \
-            target/debug/pkm-sync-client
+            target/debug/pkm-sync-client \
+            target/debug/examples/local_relay \
+            target/debug/examples/pair_probe
       - uses: actions/upload-artifact@v4
         with:
           name: web-build-output

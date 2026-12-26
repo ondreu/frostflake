@@ -24,6 +24,7 @@ if ((${#args[@]} > 0)); then set -- "${args[@]}"; else set --; fi
 
 build() {
   cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native
+  cargo build --locked -p pkm-relay --example local_relay -p pkm-mesh-iroh --example pair_probe
   [[ -d apps/web/node_modules ]] || npm --prefix apps/web ci --no-audit --no-fund
   npm --prefix apps/web run build
   node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_web.wasm
@@ -47,6 +48,7 @@ build() {
   node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
   node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_model.wasm
   node scripts/web_tasks_abi.mjs apps/web/public/pkm_tasks.wasm
+  node crates/pkm-syntax/harness/wasm-size.mjs apps/web/src/generated/pkm_mesh_web_bg.wasm
   node scripts/web_core_abi.mjs apps/web/public/pkm_web.wasm
   node --experimental-strip-types scripts/preview_parity.mjs apps/web/public/pkm_web.wasm
   node scripts/web_sw_manifest_headers.mjs
@@ -186,6 +188,9 @@ rest3() {
   node scripts/web_offline.mjs "$@"
   node --experimental-strip-types scripts/web_clear_site_data.mjs
   node scripts/web_conflict_resolver.mjs target/debug --store opfs
+  # Sync between devices, with a relay and a native device on this machine.
+  node scripts/web_mesh.mjs target/debug
+  node scripts/web_mesh.mjs target/debug --only desktop --store indexeddb
 }
 
 case "$part" in

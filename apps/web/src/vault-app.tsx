@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import type { Root } from "react-dom/client";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts, type ConflictStore } from "../../../packages/ui/src/conflict-review.tsx";
@@ -7,6 +7,7 @@ import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings.tsx";
 import { ServerAddDevice, ServerDevices, setupStart, SyncSetup, type SetupStart } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
+import { meshSummary, type DeviceMap } from "../../../packages/ui/src/devices.ts";
 import { SyncFold, SyncStatusCard } from "../../../packages/ui/src/sync-page.tsx";
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
 import { serverGlance, serverHost } from "../../../packages/ui/src/sync-view.ts";
@@ -42,6 +43,11 @@ import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, rotationTiming, type Syn
 import { loadSyncConfig, loadSyncPublicConfig, saveSyncConfig } from "./server-config.ts";
 import { createStarter, type SyncStarter } from "./sync-start.ts";
 import { webSetupHost } from "./setup-host.ts";
+import { lazyJoinHost } from "./mesh-lazy.ts";
+import { meshStore, useHasMesh, useMesh } from "./mesh-store.ts";
+import type { MeshVault } from "./mesh-types.ts";
+
+const MeshSettings = lazy(() => import("./mesh-settings.tsx"));
 
 const SYNC_FIELDS: { name: "server" | "vault_id" | "device" | "token" | "key"; label: string; hint: string; secret?: boolean; placeholder?: string }[] = [
   { name: "server", label: "Server address", hint: "The address of your sync server, for example https://sync.example.com.", placeholder: "https://sync.example.com" },
@@ -103,7 +109,8 @@ function useSyncProblem() {
 /** The one place the browser feeds its applied-write counter to the shared editor. */
 function SyncedEditor(props: ComponentProps<typeof Editor>) {
   const status = useWebSync();
-  return <Editor {...props} syncedVault={!!status} syncChanges={status ? status.pulled + status.pushed : undefined} />;
+  const mesh = useMesh();
+  return <Editor {...props} syncedVault={!!status || !!mesh} syncChanges={mesh ? mesh.map.writes : status ? status.pulled + status.pushed : undefined} />;
 }
 
 function syncSummary(status: SyncStatus): string {
@@ -111,8 +118,36 @@ function syncSummary(status: SyncStatus): string {
   return SYNC_STATES[status.state] ?? status.state;
 }
 
+/** Moves with every round, session and written file: each may change which conflicts there are. */
+const meshMoves = (map: DeviceMap) =>
+  (map.last_round_at ?? 0) + map.writes + map.devices.reduce((sum, device) => sum + device.sessions, 0);
+
 /** The top-bar pill: synced or not, and the error when there is one. */
-function WebSyncPill({ host, reread, conflicts }: {
+function WebSyncPill(props: { host: NoteHost; reread: () => void; conflicts: ConflictStore }) {
+  return useHasMesh() ? <MeshPill {...props} /> : <ServerSyncPill {...props} />;
+}
+
+function MeshPill({ host, reread, conflicts }: { host: NoteHost; reread: () => void; conflicts: ConflictStore }) {
+  const map = useMesh()?.map ?? null;
+  const copies = useConflicts(conflicts);
+  const pending = usePendingConflicts(host, map && meshMoves(map)).records;
+  const reviewCount = copies.length + pending.length;
+  const latest = useRef(reread);
+  latest.current = reread;
+  const writes = map?.writes ?? 0;
+  useEffect(() => {
+    // 0 is a mesh that has just started, not one that wrote something.
+    if (!writes) return;
+    void conflicts.refresh();
+    latest.current();
+  }, [writes, conflicts]);
+  if (!map) return null;
+  const summary = meshSummary(map);
+  const review = reviewCount > 0 && summary.tone !== "trouble";
+  return <SyncPill tone={review ? "trouble" : summary.tone} label={review ? reviewLabel(reviewCount) : summary.label} state={map.state} />;
+}
+
+function ServerSyncPill({ host, reread, conflicts }: {
   host: NoteHost;
   /** Shows the open notes again after sync changed them. */
   reread: () => void;
@@ -193,9 +228,13 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
 /** The browser has no folder preference: say so instead of pretending. */
 const vaultHostStub = { defaultFolder: async () => null };
 
-function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles, statePrefix, syncStart, setup }: {
+function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles, reread, statePrefix, syncStart, setup, meshVault }: {
   host: NoteHost; conflicts: ConflictStore; open: (path: string) => void; busy: boolean; canWrite: boolean;
   refreshFiles: () => void;
+  /** Shows the open notes again. */
+  reread: () => void;
+  /** The vault, when it can join a device group. */
+  meshVault: MeshVault | null;
   /** The sync state's name, before the server's vault ID. */
   statePrefix: string;
   setup?: SetupStart;
@@ -231,7 +270,14 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
     setConfigured(true);
     setMessage("");
   }
-  const setupHost = useMemo(() => webSetupHost(statePrefix, () => { void startSaved(); }), [statePrefix, syncStart]);
+  const hasMesh = useHasMesh();
+  const mesh = useMesh();
+  // Joining writes the first notes before the mesh here runs and can say so.
+  const joined = useRef(() => {});
+  joined.current = () => { refreshFiles(); reread(); };
+  const setupHost = useMemo(() => webSetupHost(statePrefix, () => { void startSaved(); }, meshVault ? lazyJoinHost(() =>
+    import("./mesh-join.ts").then(({ webJoinHost }) => webJoinHost(new VaultList(localStorage), () => {}, meshVault,
+      () => { joined.current(); void meshStore.start(meshVault); }))) : undefined), [statePrefix, syncStart, meshVault]);
   useEffect(() => {
     if (!configured || syncStore.sync()) return;
     let live = true;
@@ -267,12 +313,14 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
   }, [!status]);
   const live = status && (syncStore.sync()?.current() ?? status);
   const server = serverHost(loadSyncPublicConfig(statePrefix)?.server);
+  const rules = <SyncRules host={host} onSaved={refreshFiles} />;
   const reviews = <>
       <ConflictReview host={host} store={conflicts} canWrite={canWrite} busy={busy}
         open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
-      <PendingConflictReview host={host} refresh={status?.rounds} canWrite={canWrite && !busy}
+      <PendingConflictReview host={host} refresh={mesh ? meshMoves(mesh.map) : status?.rounds} canWrite={canWrite && !busy}
         open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
   </>;
+  if (hasMesh && meshVault) return <Suspense fallback={null}><MeshSettings vault={meshVault} reviews={reviews} rules={rules} /></Suspense>;
   return (
     <div className="sync-settings-view">
       {problem && <p className="sync-start-problem" role="alert">{problem}</p>}
@@ -310,7 +358,7 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
         {reviews}
         </>
       )}
-      <SyncRules host={host} onSaved={refreshFiles} />
+      {rules}
       {live && <SyncFold className="sync-card" title={t("sync.details", "Details")}>
         <dl className="sync-details">
           <dt>{t("sync.details.device", "This device")}</dt><dd>{live.device}</dd>
@@ -416,11 +464,16 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
   const vaultName = vault?.name ?? "Browser vault";
   const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync; reread?: () => void } =
     { core, store, fallbackReason, persisted };
-  const host = browserHost(core, store, () => syncStore.sync()?.notifyWrite(), {}, () => syncStore.sync(),
+  const host = browserHost(core, store, () => { syncStore.sync()?.notifyWrite(); meshStore.mesh()?.notifyWrite(); }, {},
+    () => syncStore.sync() ?? meshStore.mesh(),
     directory?.id ?? vault?.id ?? store.name, !!directory && !canWriteDirectory, snapshots);
   const conflicts = conflictStore(() => host.listConflicts());
   Object.defineProperty(spike, "sync", { get: () => syncStore.sync() ?? undefined, enumerable: true });
+  Object.defineProperty(spike, "mesh", { get: () => meshStore.mesh() ?? undefined, enumerable: true });
   Object.defineProperty(spike, "host", { value: host, enumerable: true });
+  // Only the notebook's own storage: a stand-in for it has other files.
+  const meshVault: MeshVault | null = vault && store.kind === vault.store
+    ? { id: vault.id, kind: vault.store, name: store.name } : null;
   const statePrefix = vault ? `${vault.id}-` : "vault-";
   const syncStart = createStarter<SyncSettings, WebSync>({
     load: () => loadSyncConfig(statePrefix),
@@ -441,6 +494,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
     else window.setTimeout(run, 1200);
   };
   defer(() => { performance.mark("ff:vault:sync-start"); void syncStart.start(); });
+  if (meshVault && "locks" in navigator) defer(() => { void meshStore.start(meshVault).catch(() => undefined); });
   defer(() => { performance.mark("ff:vault:conflicts-start"); void conflicts.refresh(); });
   root.render(
     <SyncedEditor host={host} subtitle={vaultName} initialSettings={setup ? "sync" : undefined} vaultKey={vault?.id ?? directory?.id ?? `spike-${store.kind}`}
@@ -456,8 +510,8 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
         {
           id: "sync", name: "Sync", icon: "sync",
           render: () => <SyncSettingsView host={host} conflicts={conflicts}
-            open={(path) => void context.openPath(path)} busy={context.busy} canWrite={context.capabilities.write} refreshFiles={context.refreshFiles}
-            statePrefix={statePrefix} syncStart={syncStart} setup={setup} />,
+            open={(path) => void context.openPath(path)} busy={context.busy} canWrite={context.capabilities.write} refreshFiles={context.refreshFiles} reread={context.reread}
+            statePrefix={statePrefix} syncStart={syncStart} setup={setup} meshVault={meshVault} />,
         },
         {
           id: "safety", name: t("safety.title", "Safety"), icon: "shield" as const,

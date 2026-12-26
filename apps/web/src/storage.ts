@@ -144,6 +144,21 @@ export class OpfsStore implements NoteStore {
     return new OpfsStore(root, core, name, { directory, pending, generation });
   }
 
+  /** The vault's generation as it is stored now; null once the vault was deleted. */
+  async currentGeneration(): Promise<string | null> {
+    try {
+      const origin = await navigator.storage.getDirectory();
+      await origin.getDirectoryHandle(this.name);
+      const side = await origin.getDirectoryHandle(`${this.name}-snapshots`);
+      const directory = await side.getDirectoryHandle(FOLDER_JOURNAL_DIR);
+      const file = await (await directory.getFileHandle(FOLDER_GENERATION_FILE)).getFile();
+      return (await file.text()).trim() || null;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "NotFoundError") return null;
+      throw error;
+    }
+  }
+
   /** Re-acquire handles from the origin root when Chromium invalidates them. */
   private async refreshHandles(): Promise<void> {
     const origin = await navigator.storage.getDirectory();
@@ -523,6 +538,15 @@ export class IndexedDbStore implements NoteStore {
       transaction.onabort = () => reject(transaction.error);
     });
     return new IndexedDbStore(db, core, name, generation);
+  }
+
+  /** The vault's generation as it is stored now; null once the vault was deleted. */
+  async currentGeneration(): Promise<string | null> {
+    const value = await this.transaction<unknown>("readonly", (store, done) => {
+      const request = store.get(["vault-generation"]);
+      request.onsuccess = () => done(request.result);
+    });
+    return typeof value === "string" && value ? value : null;
   }
 
   // A request handler reports a failure through `fail`, never by throwing:

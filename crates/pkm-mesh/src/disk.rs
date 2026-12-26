@@ -351,7 +351,7 @@ fn file_name(path: &str) -> &str {
 
 /// One pass: take disk changes into the mesh, save the device (`save`
 /// receives the new device bytes and must make them durable), then write
-/// the view to disk.
+/// the view to disk. A device that was removed leaves the folder alone.
 pub fn reconcile<D: Disk>(
     device: &mut Device,
     applied: &mut Applied,
@@ -375,6 +375,16 @@ pub async fn reconcile_async<D: AsyncDisk>(
     save: &mut impl AsyncFnMut(&[u8]) -> Result<(), String>,
 ) -> Result<Report, ReconcileError<D::Error>> {
     let mut report = Report::default();
+    // The others drop what a removed device writes, and so does its own view:
+    // written to disk, that view would undo the user's work here. The folder
+    // is the user's alone from now on.
+    if !device.roster.is_member(&device.member_key()) {
+        let bytes = device.sync();
+        if !bytes.is_empty() {
+            save(&bytes).await.map_err(ReconcileError::Save)?;
+        }
+        return Ok(report);
+    }
     // Asked before and after listing: the rules may change in between, and
     // whatever either of them keeps apart was not deleted.
     let mut apart: BTreeSet<String> = BTreeSet::new();

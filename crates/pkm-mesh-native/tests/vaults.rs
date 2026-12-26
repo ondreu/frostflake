@@ -219,3 +219,56 @@ fn files_that_stop_syncing_are_not_deleted_anywhere() {
         assert_eq!(node.get("Private/Other.md").unwrap(), b"new\n");
     }
 }
+
+#[test]
+fn a_removed_device_keeps_its_folder_as_it_is() {
+    let mut nodes = two_nodes();
+    nodes[0].put("Plan.md", b"one\n");
+    nodes[0].put("Old.md", b"old\n");
+    sync(&mut nodes);
+    let removed = nodes[1].device.member_key();
+    nodes[0].device.remove_each(&[removed]).unwrap();
+
+    // Before it hears of the removal: an edit, a new note and a deletion.
+    nodes[1].put("Plan.md", b"two\n");
+    nodes[1].put("Late.md", b"late\n");
+    fs::remove_file(nodes[1].path("Old.md")).unwrap();
+    nodes[1].reconcile();
+    let mine = tree(nodes[1].folder.path());
+    let theirs = tree(nodes[0].folder.path());
+    let meet = |nodes: &mut [Node; 2]| {
+        let [a, b] = nodes;
+        let _ = connect(&mut a.device, &mut b.device, None);
+        // As after every session, also one that failed.
+        a.device.refresh_cutoffs();
+        b.device.refresh_cutoffs();
+        nodes[0].reconcile();
+        nodes[1].reconcile();
+    };
+    meet(&mut nodes);
+    assert!(!nodes[1].device.roster.is_member(&removed), "it knows");
+    assert_eq!(tree(nodes[1].folder.path()), mine);
+
+    // And after it.
+    nodes[1].put("Later.md", b"later\n");
+    nodes[1].put("Plan.md", b"three\n");
+    let mine = tree(nodes[1].folder.path());
+    meet(&mut nodes);
+    meet(&mut nodes);
+    assert_eq!(tree(nodes[1].folder.path()), mine);
+    assert_eq!(tree(nodes[0].folder.path()), theirs);
+
+    // Joined again, with the same folder: all of it is shared.
+    let mut again = Device::joining(nodes[0].device.roster.create_op().clone()).unwrap();
+    nodes[0]
+        .device
+        .approve(again.member_key(), "Laptop")
+        .unwrap();
+    connect(&mut nodes[0].device, &mut again, None).unwrap();
+    nodes[1].device = again;
+    nodes[1].applied = Applied::default();
+    sync(&mut nodes);
+    assert_eq!(nodes[0].get("Late.md").unwrap(), b"late\n");
+    assert_eq!(nodes[0].get("Later.md").unwrap(), b"later\n");
+    assert_eq!(tree(nodes[0].folder.path()), tree(nodes[1].folder.path()));
+}

@@ -2,12 +2,13 @@
 //! (scripts/desktop_mesh_two_apps.mjs), which has no Docker or Caddy.
 //!
 //! `local_relay DIR` writes `DIR/link` and `DIR/ca.pem` (private files) and
-//! runs until it is killed.
+//! runs until it is killed. `local_relay DIR open` takes everyone, as the
+//! project's relay does; its link has zeros for a token.
 
 use std::{fs, io::Write, net::Ipv4Addr, path::Path};
 
 use iroh_relay::server::{
-    CertConfig, Server, TlsConfig, testing::self_signed_tls_certs_and_config,
+    CertConfig, RelayUrls, Server, TlsConfig, testing::self_signed_tls_certs_and_config,
 };
 
 fn write(path: &Path, text: &str) {
@@ -43,15 +44,30 @@ fn pem(der: &[u8]) -> String {
 fn main() {
     let dir = std::env::args().nth(1).expect("usage: local_relay DIR");
     let dir = Path::new(&dir);
-    let token = pkm_relay::new_token(dir).unwrap();
+    let open = std::env::args().nth(2).as_deref() == Some("open");
+    let token = if open {
+        "0".repeat(64)
+    } else {
+        pkm_relay::new_token(dir).unwrap()
+    };
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let (certs, server_config) = self_signed_tls_certs_and_config();
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let host = listener.local_addr().unwrap().to_string();
         let plain = (Ipv4Addr::LOCALHOST, 0).into();
-        let mut config =
-            pkm_relay::config(plain, &format!("https://{host}/"), token.clone()).unwrap();
+        let url = format!("https://{host}/");
+        let mut config = if open {
+            pkm_relay::open_config(plain, &url).unwrap()
+        } else {
+            pkm_relay::config(plain, &url, token.clone()).unwrap()
+        };
+        if open {
+            // A browser test sends the project's name here as well.
+            let urls =
+                [url, "https://relay.frostflake.dev/".into()].map(|url| url.parse().unwrap());
+            config.relay.as_mut().unwrap().relay_urls = Some(RelayUrls::new(urls).unwrap());
+        }
         config.relay.as_mut().unwrap().tls = Some(
             TlsConfig::from_https_listener(listener, CertConfig::Manual { server_config }).unwrap(),
         );

@@ -1,4 +1,5 @@
 import { seenAgo, type DeviceMap } from "./devices.ts";
+import type { RelayStanding } from "./pairing-copy.ts";
 import { t } from "./i18n.ts";
 
 // Settings → Sync at a glance: what the top card says for each sync state.
@@ -86,6 +87,21 @@ export function meshGlance(map: DeviceMap): SyncGlance {
     ? { tone: "ok", title: active.length === others.length ? t("sync.glance.synced", "Synced with your devices")
         : t("sync.glance.syncedSome", "Synced with {active} of {all} devices", { active: active.length, all: others.length }), lines }
     : { tone: "busy", title: t("sync.glance.waiting", "Waiting for your other devices"), lines: [...lines, t("sync.glance.waitingHint", "They sync when they are on and the app is open.")] };
+}
+
+/** The same for a browser, which has only the relay and only while its tab is open. */
+export function browserGlance(map: DeviceMap, relay: RelayStanding | null): SyncGlance {
+  const glance = meshGlance(map);
+  const others = map.devices.filter((device) => device.status === "member");
+  if (glance.tone === "trouble") return map.state === "error" && !map.this_removed && !map.removal_unsaved
+    ? { ...glance, title: t("sync.glance.browserProblem", "Sync could not read or write this browser's storage") } : glance;
+  if (map.state !== "starting" && !others.length) return { ...glance,
+    lines: [t("sync.glance.browserAlone", "Your other devices were removed from the group.")] };
+  const open = t("sync.glance.browserOpen", "Changes travel only while this tab and another device with the app open are online at the same time. Until then they wait here.");
+  if (relay?.state === "refused" || relay?.state === "unreachable") return { tone: "trouble",
+    title: t("sync.glance.browserNoRelay", "The relay cannot be reached"), lines: [open] };
+  const met = Math.max(...others.map((device) => device.last_session_at ?? -1));
+  return { ...glance, lines: [...(met < 0 ? [] : [lastSynced(Math.max(0, map.as_of - met))]), open] };
 }
 
 /** The host name of a server address, or null when it is not an address. */

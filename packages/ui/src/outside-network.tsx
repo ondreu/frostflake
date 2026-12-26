@@ -9,8 +9,8 @@ import {
 import { SyncSteps } from "./sync-page";
 
 // Settings → Sync → Outside your home network: off, the project's relay, or
-// the user's own with the steps to set it up.
-// with the steps to set one up. Only apps that sync between devices without
+// the user's own with the steps to set it up. A browser meets its devices
+// only through a relay, so there it is not a question of off. Only apps that sync between devices without
 // a server load this. Until the user chooses, none is marked, and the screen
 // says what that means for adding a device.
 
@@ -130,7 +130,7 @@ function RelayWizard({ host, start, onDone, onCancel }: {
 }
 
 /** `refresh` changes whenever the device map does, so the relay's state follows it. */
-export function OutsideNetwork({ host, refresh }: { host: RelayHost; refresh: unknown }) {
+export function OutsideNetwork({ host, refresh, browser = false }: { host: RelayHost; refresh: unknown; browser?: boolean }) {
   const [view, setView] = useState<RelayView | null | undefined>(undefined);
   const [wizard, setWizard] = useState<number | null>(null);
   const [message, setMessage] = useState("");
@@ -151,21 +151,22 @@ export function OutsideNetwork({ host, refresh }: { host: RelayHost; refresh: un
     setMessage("");
     void host.setRelay(null).then(load, (error) => setMessage(errorMessage(error)));
   };
-  const line = view && view.state !== "off" ? relayLine({ ...view, state: view.state }) : null;
+  const line = view && view.state !== "off" ? relayLine({ ...view, state: view.state }, browser) : null;
   return (
     <div className="outside-network">
-      <div role="radiogroup" aria-label={t("sync.outside", "Outside your home network")}>
-        <label className="sync-setup-choice">
+      {browser && <p className="instruction">{t("sync.outside.browser", "This browser meets your other devices only through a relay, so both sides must use the same one. It passes on data it cannot read and keeps no copy.")}</p>}
+      <div role="radiogroup" aria-label={browser ? t("sync.relayTitle", "Relay") : t("sync.outside", "Outside your home network")}>
+        {!browser && <label className="sync-setup-choice">
           <input type="radio" name="outside-network" checked={chosenOff} disabled={testing} onChange={off} />
           <span>{t("sync.outside.off", "Off")}<small>{t("sync.outside.offHint", "Your devices sync only when they are on the same network. No relay is used, also not to add a device.")}</small></span>
-        </label>
+        </label>}
         <label className="sync-setup-choice">
           <input type="radio" name="outside-network" checked={shared} disabled={testing} onChange={useShared} />
-          <span>{t("sync.outside.shared", "Frostflake relay")}<small>{t("sync.outside.sharedHint", "Your devices also sync from anywhere, with nothing to set up. Turn it on on each device. It passes on data it cannot read and keeps no copy, but it sees your devices' internet addresses and when they sync. Both devices must be on with the app open.")}</small></span>
+          <span>{t("sync.outside.shared", "Frostflake relay")}<small>{browser ? t("sync.outside.browserSharedHint", "Nothing to set up. It sees your devices' internet addresses and when they sync.") : t("sync.outside.sharedHint", "Your devices also sync from anywhere, with nothing to set up. Turn it on on each device. It passes on data it cannot read and keeps no copy, but it sees your devices' internet addresses and when they sync. Both devices must be on with the app open.")}</small></span>
         </label>
         <label className="sync-setup-choice">
-          <input type="radio" name="outside-network" checked={own} disabled={testing} onChange={() => setWizard(0)} />
-          <span>{t("sync.outside.own", "Own relay")}<small>{t("sync.outside.ownHint", "Your devices also sync from anywhere, through a small program on your own server. It passes on data it cannot read and keeps no copy. Both devices must be on with the app open.")}</small></span>
+          <input type="radio" name="outside-network" checked={own} disabled={testing} onChange={() => setWizard(browser ? 2 : 0)} />
+          <span>{t("sync.outside.own", "Own relay")}<small>{browser ? t("sync.outside.browserOwnHint", "A small program on your own server. Paste its link here, the same as on your other devices.") : t("sync.outside.ownHint", "Your devices also sync from anywhere, through a small program on your own server. It passes on data it cannot read and keeps no copy. Both devices must be on with the app open.")}</small></span>
         </label>
       </div>
       {view === null && wizard === null && !testing && <p className="instruction">

@@ -47,8 +47,10 @@ export interface SyncSetupHost extends ShowCodeHost {
   discardKit(): Promise<void>;
   /** Creates the group once the kit is saved, or `answers` repeat the asked words. */
   createGroup(name: string, answers: string[] | null): Promise<void>;
-  /** Joining another device without a server; missing where devices cannot reach each other (the browser). */
+  /** Joining another device without a server; missing where devices cannot reach each other. */
   joining?: JoinHost;
+  /** This device can join a group but not start one or let others in (the browser). */
+  joinsOnly?: boolean;
   /** Removes devices from the group, by the fingerprints the device map shows. */
   removeDevices(fingerprints: string[]): Promise<void>;
   /** Whether first server setup still needs the recovery-kit screen. */
@@ -617,7 +619,8 @@ export function SyncSetup({ host, onStarted, start }: {
   /** The step to begin with, when the start screen asked for it already. */
   start?: SetupStart;
 }) {
-  const peerAvailable = host.joining !== undefined;
+  const canJoin = host.joining !== undefined;
+  const peerAvailable = canJoin && !host.joinsOnly;
   const [state, setState] = useState<SetupState | null>(null);
   const [step, setStep] = useState<"choose" | "choose-start" | "create" | "join" | "restore" | "server-create" | "server-join">(start ?? "choose");
   const [message, setMessage] = useState("");
@@ -681,7 +684,7 @@ export function SyncSetup({ host, onStarted, start }: {
     return <ServerCreate host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep(peerAvailable ? "choose-start" : "choose")} />;
   }
   if (step === "server-join") {
-    return <ServerJoin host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep(peerAvailable ? "join" : "choose")} />;
+    return <ServerJoin host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep(canJoin ? "join" : "choose")} />;
   }
   return (
     <section className="sync-setup" aria-label="Set up sync">
@@ -691,14 +694,15 @@ export function SyncSetup({ host, onStarted, start }: {
       <SyncOptions options={[
         { icon: "device", title: t("sync.start", "Set up sync on this device"),
           hint: peerAvailable ? t("sync.startHint", "You do not sync this vault anywhere yet.")
+            : canJoin ? t("sync.startBrowserHint", "You do not sync this vault anywhere yet. From a browser this needs your own sync server; without one, start in the app on your computer or phone and join from here.")
             : t("sync.startServerHint", "You do not sync this vault anywhere yet. You need your own sync server."),
           onChoose: () => setStep(peerAvailable ? "choose-start" : "server-create") },
         { icon: "devices", title: t("sync.join", "Join a synced notebook"),
           hint: t("sync.joinHint", "The vault already syncs on another device."),
-          onChoose: () => setStep(peerAvailable ? "join" : "server-join") },
+          onChoose: () => setStep(canJoin ? "join" : "server-join") },
         restore,
       ]} />
-      {!peerAvailable && <p className="sync-setup-note">{labels.webNote}</p>}
+      {!canJoin && <p className="sync-setup-note">{labels.webNote}</p>}
     </section>
   );
 }

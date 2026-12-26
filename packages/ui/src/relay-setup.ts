@@ -84,9 +84,11 @@ export const relayCaddySite = (domain: string) => `${domain} {
 export const startCommand = "docker compose up -d";
 export const linkCommand = "docker compose exec relay pkm-relay /data link";
 
-/** How the relay is doing, in one line, and what to do about it. */
-export function relayLine(view: RelayView & { state: Exclude<RelayView["state"], "off"> }): { tone: "ok" | "busy" | "trouble"; text: string } {
+/** How the relay is doing, in one line, and what to do about it. A `browser` has no other way to sync. */
+export function relayLine(view: RelayView & { state: Exclude<RelayView["state"], "off"> }, browser = false): { tone: "ok" | "busy" | "trouble"; text: string } {
   const host = view.host ?? "";
+  if (browser && (view.state === "unreachable" || host === PUBLIC_RELAY && (view.state === "refused" || view.state === "failed"))) return { tone: "trouble",
+    text: t("sync.relay.browserDown", "This browser cannot use {host} right now. It keeps trying; until then nothing syncs here.", { host }) };
   if (host === PUBLIC_RELAY && (view.state === "refused" || view.state === "failed")) return { tone: "trouble",
     text: t("sync.relay.publicFull", "The Frostflake relay cannot take this device right now. Sync on your home network still works.") };
   switch (view.state) {

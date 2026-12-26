@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DeviceMap, MapDevice } from "../src/devices.ts";
-import { meshGlance, serverGlance, serverHost, type ServerSyncView } from "../src/sync-view.ts";
+import { browserGlance, meshGlance, serverGlance, serverHost, type ServerSyncView } from "../src/sync-view.ts";
 
 const status = (change: Partial<ServerSyncView> = {}): ServerSyncView => ({
   state: "idle", pending: false, last_success_seconds_ago: 120, last_error: null, retry_in_seconds: null, rewound: false, ...change,
@@ -50,4 +50,16 @@ test("only the host name of the server is shown", () => {
   assert.equal(serverHost("https://sync.example.com/v1/pairing/x"), "sync.example.com");
   assert.equal(serverHost("not an address"), null);
   assert.equal(serverHost(null), null);
+});
+
+test("a browser says that both must be online, and when its relay is away", () => {
+  const relay = (state: "connected" | "unreachable" | "refused") => ({ host: "relay.example.com", state });
+  const synced = browserGlance(map([me, device({ via: "relay" })]), relay("connected"));
+  assert.equal(synced.tone, "ok");
+  assert.match(synced.lines.join(" "), /only while this tab and another device with the app open are online at the same time/);
+  for (const state of ["unreachable", "refused"] as const) {
+    const away = browserGlance(map([me, device({ via: "relay" })]), relay(state));
+    assert.deepEqual([away.tone, away.title], ["trouble", "The relay cannot be reached"]);
+  }
+  assert.equal(browserGlance(map([me, device({ status: "removed", active: false })]), relay("connected")).lines[0], "Your other devices were removed from the group.");
 });
