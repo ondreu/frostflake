@@ -33,6 +33,9 @@ async function saving(save: Promise<void>): Promise<void> {
   }
 }
 
+/** Files that stay out, for the page to say so. */
+let leftOut = (): Pick<MeshStatus, "tooLarge" | "refused"> => ({ tooLarge: [], refused: [] });
+
 async function meshHost(vault: MeshVault, files: OpfsStore | IndexedDbStore, state: MeshState, generation: string,
   onChange: () => void): Promise<MeshHost> {
   // Whatever another device changes is kept in this browser's history first.
@@ -41,6 +44,7 @@ async function meshHost(vault: MeshVault, files: OpfsStore | IndexedDbStore, sta
   const listing = revisions(files, DEFAULT_MAX_FILE_BYTES);
   /** Names this browser's storage does not take. */
   const refused = new Set<string>();
+  leftOut = () => ({ tooLarge: listing.oversized(), refused: [...refused] });
   return {
     async list() {
       const listed = await listing.list();
@@ -78,7 +82,7 @@ let mesh: Mesh | null = null;
 let open: MeshVault | null = null;
 let timer: ReturnType<typeof setInterval> | undefined;
 
-const status = (running: Mesh) => JSON.parse(running.status()) as MeshStatus;
+const status = (running: Mesh): MeshStatus => ({ ...JSON.parse(running.status()), ...leftOut() });
 
 async function run(vault: MeshVault, onChange: () => void): Promise<Mesh> {
   const state = await MeshState.connect(vault.id);

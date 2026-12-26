@@ -101,6 +101,10 @@ struct Known {
     path: String,
     revision: String,
     shows: Vec<VersionId>,
+    /// It did not sync here at the last pass, so whether the file is still
+    /// there is not known: gone once it syncs again, it was not deleted for
+    /// the others.
+    apart: bool,
 }
 
 /// What one [`reconcile`] did.
@@ -138,6 +142,7 @@ impl Applied {
             for id in &known.shows {
                 out.extend(id.0);
             }
+            out.push(u8::from(known.apart));
         }
         out
     }
@@ -163,12 +168,14 @@ impl Applied {
             for _ in 0..count {
                 shows.push(Hash(take(32)?.try_into().ok()?));
             }
+            let apart = take(1)?[0] == 1;
             map.insert(
                 path_key(&path),
                 Known {
                     path,
                     revision,
                     shows,
+                    apart,
                 },
             );
         }
@@ -177,6 +184,41 @@ impl Applied {
 }
 
 impl Applied {
+    /// A browser makes a new file empty and fills it afterwards. One the mesh
+    /// was writing when the tab closed or the space ran out may still be
+    /// empty: not an edit, which would empty the note on every device, but a
+    /// file for the next reconcile to finish. Call it before the first
+    /// reconcile and before the one after a failed one. `listed` is what the
+    /// folder holds now, `empty` the revision of no bytes.
+    pub fn finish_begun(&mut self, device: &Device, listed: &[(String, String)], empty: &str) {
+        let begun: Vec<(String, &String)> = listed
+            .iter()
+            .filter(|(_, revision)| revision == empty)
+            .map(|(path, _)| (path_key(path), path))
+            .filter(|(key, _)| !self.0.contains_key(key))
+            .collect();
+        if begun.is_empty() {
+            return;
+        }
+        let view = device.replica.view();
+        let filled: BTreeSet<String> = view
+            .iter()
+            .filter(|(_, bytes)| !bytes.is_empty())
+            .map(|(path, _)| path_key(path))
+            .collect();
+        for (key, path) in begun {
+            if filled.contains(&key) {
+                let known = Known {
+                    path: path.clone(),
+                    revision: empty.to_owned(),
+                    shows: device.replica.shows(path),
+                    apart: false,
+                };
+                self.0.insert(key, known);
+            }
+        }
+    }
+
     /// Every file the mesh last agreed with, as spelled on disk.
     pub fn paths(&self) -> Vec<&str> {
         self.0.values().map(|known| known.path.as_str()).collect()
@@ -266,7 +308,7 @@ impl Unsettled {
                 Some(_) => {}
             }
         }
-        heal_begun(device, applied, listed, empty);
+        applied.finish_begun(device, listed, empty);
     }
 
     /// One line per file, for saving next to [`Applied`].
@@ -291,34 +333,6 @@ impl Unsettled {
                 })
                 .collect(),
         )
-    }
-}
-
-/// A browser makes a new file empty and fills it afterwards. One the mesh was
-/// writing when the tab closed is still empty: not an edit, but a file to
-/// finish.
-fn heal_begun(device: &Device, applied: &mut Applied, listed: &[(String, String)], empty: &str) {
-    if !listed.iter().any(|(_, revision)| revision == empty) {
-        return;
-    }
-    let view = device.replica.view();
-    let filled: BTreeSet<String> = view
-        .iter()
-        .filter(|(_, bytes)| !bytes.is_empty())
-        .map(|(path, _)| path_key(path))
-        .collect();
-    for (path, revision) in listed {
-        let key = path_key(path);
-        if revision == empty && !applied.0.contains_key(&key) && filled.contains(&key) {
-            applied.0.insert(
-                key,
-                Known {
-                    path: path.clone(),
-                    revision: revision.clone(),
-                    shows: device.replica.shows(path),
-                },
-            );
-        }
     }
 }
 
@@ -434,7 +448,11 @@ pub async fn reconcile_async<D: AsyncDisk>(
     for (key, (path, revision)) in &on_disk {
         let base = match applied.0.get(key) {
             Some(known) if known.path == *path && known.revision == *revision => {
-                scanned.0.insert(key.clone(), known.clone());
+                let known = Known {
+                    apart: false,
+                    ..known.clone()
+                };
+                scanned.0.insert(key.clone(), known);
                 continue;
             }
             Some(known) => known.shows.clone(),
@@ -458,6 +476,7 @@ pub async fn reconcile_async<D: AsyncDisk>(
                 path: path.clone(),
                 revision: revision.clone(),
                 shows,
+                apart: false,
             },
         );
         report.taken.push(path.clone());
@@ -468,7 +487,14 @@ pub async fn reconcile_async<D: AsyncDisk>(
         }
         if apart.contains(key) {
             // What it last agreed with stays the base for when it syncs again.
-            scanned.0.insert(key.clone(), known.clone());
+            let known = Known {
+                apart: true,
+                ..known.clone()
+            };
+            scanned.0.insert(key.clone(), known);
+            continue;
+        }
+        if known.apart {
             continue;
         }
         device.replica.write_based(&known.path, None, &known.shows);
@@ -557,6 +583,7 @@ pub async fn reconcile_async<D: AsyncDisk>(
                 path: target,
                 revision,
                 shows,
+                apart: false,
             },
         );
     }

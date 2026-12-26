@@ -859,3 +859,74 @@ fn a_file_that_was_only_begun_is_finished() {
         assert_eq!(node.folder.text("Empty.md").as_deref(), Some(""));
     }
 }
+
+/// A browser out of space: a new file is made, but its text does not fit, and
+/// the empty file cannot be taken away again.
+struct Full<'a>(&'a Folder);
+
+impl Disk for Full<'_> {
+    type Error = Refused;
+    fn list(&self) -> Result<Vec<(String, String)>, Refused> {
+        self.0.list()
+    }
+    fn read(&self, path: &str) -> Result<Vec<u8>, Refused> {
+        self.0.read(path)
+    }
+    fn write(&self, path: &str, _: &[u8], expected: Option<&str>) -> Result<(), Refused> {
+        if expected.is_none() {
+            self.0.put(path, "");
+        }
+        Err(Refused::Changed)
+    }
+    fn rename(&self, _: &str, _: &str, _: &str) -> Result<(), Refused> {
+        Err(Refused::Changed)
+    }
+    fn delete(&self, path: &str, expected: &str) -> Result<(), Refused> {
+        self.0.delete(path, expected)
+    }
+    fn revision(&self, bytes: &[u8]) -> String {
+        self.0.revision(bytes)
+    }
+}
+
+#[test]
+fn a_file_that_did_not_fit_never_empties_the_note_elsewhere() {
+    // Which side of a conflict is shown depends on the hashes.
+    for round in 0..16 {
+        let text = format!("new {round}\n");
+        let mut nodes = nodes(&[false, false]);
+        nodes[0].folder.put("New.md", &text);
+        nodes[0].reconcile();
+        meet(&mut nodes, 0, 1);
+        for _ in 0..3 {
+            let Node {
+                device,
+                folder,
+                applied,
+                ..
+            } = &mut nodes[1];
+            applied.finish_begun(device, &folder.list().unwrap(), &folder.revision(b""));
+            assert!(reconcile(device, applied, &Full(folder), &mut |_| Ok(())).is_err());
+            assert_eq!(folder.text("New.md").as_deref(), Some(""));
+            meet(&mut nodes, 0, 1);
+            nodes[0].reconcile();
+        }
+        // Space again. An empty note of the user's own stays one.
+        nodes[1].folder.put("Own.md", "");
+        let Node {
+            device,
+            folder,
+            applied,
+            ..
+        } = &mut nodes[1];
+        applied.finish_begun(device, &folder.list().unwrap(), &folder.revision(b""));
+        nodes[1].reconcile();
+        meet(&mut nodes, 0, 1);
+        nodes[0].reconcile();
+        for node in &nodes {
+            assert_eq!(node.folder.text("New.md"), Some(text.clone()));
+            assert_eq!(node.folder.text("Own.md").as_deref(), Some(""));
+            assert!(node.device.replica.pending_conflicts().is_empty());
+        }
+    }
+}

@@ -371,15 +371,26 @@ export class OpfsStore implements NoteStore {
 
   private async writeUnlocked(path: string, bytes: Uint8Array) {
     const { directory, name } = await this.parent(path, true);
-    const handle = await directory.getFileHandle(name, { create: true });
-    // The writable stream stages into a swap file and replaces the file on close.
-    const writable = await handle.createWritable({ keepExistingData: false });
+    let made = false;
+    const handle = await directory.getFileHandle(name).catch((error) => {
+      if (!isMissingFile(error)) throw error;
+      made = true;
+      return directory.getFileHandle(name, { create: true });
+    });
+    let writable: FileSystemWritableFileStream | null = null;
     try {
+      // The writable stream stages into a swap file and replaces the file on close.
+      writable = await handle.createWritable({ keepExistingData: false });
       await writable.write(bytes as Uint8Array<ArrayBuffer>);
       await writable.close();
     } catch (error) {
       // Discard the swap file so the stored note keeps its previous bytes.
-      await writable.abort().catch(() => undefined);
+      await writable?.abort().catch(() => undefined);
+      // A new file has none: left behind empty, it would pass for a note
+      // somebody emptied.
+      if (made) {
+        await handle.getFile().then((file) => file.size === 0 ? directory.removeEntry(name) : undefined).catch(() => undefined);
+      }
       throw error;
     }
   }

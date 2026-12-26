@@ -577,7 +577,9 @@ does not accept a relay with a certificate from a private CA.
 
 **Updating.** `docker compose build --pull relay && docker compose up -d`.
 A browser needs a relay built from December 26, 2026 or later: it sends the
-token in a way older ones do not read.
+token in a way older ones do not read. The token is then in the request header
+`Sec-WebSocket-Protocol`. Leave that one out if you turn on a proxy's access
+log (Caddy's is off by default, and holds the headers).
 
 **Limits.** The relay does not open iroh's UDP port 7842, with which devices
 learn their public address. Devices behind two home routers therefore

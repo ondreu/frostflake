@@ -55,6 +55,9 @@ struct State {
     unsettled: Unsettled,
     /// Whether [`Unsettled::heal`] ran since the start.
     healed: bool,
+    /// Whether the last pass stopped half way: it may have left a file it
+    /// made without its text.
+    stopped: bool,
     contacts: Contacts,
 }
 
@@ -124,7 +127,13 @@ impl State {
             self.unsettled
                 .heal(&self.device, &mut self.applied, &listed, &revision(b""));
             self.healed = true;
+        } else if self.stopped {
+            let listed = disk.list().await?;
+            self.applied
+                .finish_begun(&self.device, &listed, &revision(b""));
         }
+        // Until it ends well.
+        self.stopped = true;
         let before = self.applied.clone();
         let Self {
             device,
@@ -163,6 +172,7 @@ impl State {
         } else if self.unsettled.settle(now()) {
             self.save_applied(host).await.map_err(DiskError::Host)?;
         }
+        self.stopped = result.is_err();
         result.map_err(|error| match error {
             ReconcileError::Disk(error) => error,
             ReconcileError::Save(message) => DiskError::Host(message),
@@ -501,6 +511,7 @@ impl Mesh {
                 applied: applied.unwrap_or_default(),
                 unsettled,
                 healed: false,
+                stopped: false,
                 contacts,
             }),
             node: RefCell::new(None),

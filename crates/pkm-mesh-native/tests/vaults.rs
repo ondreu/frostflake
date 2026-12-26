@@ -220,6 +220,33 @@ fn files_that_stop_syncing_are_not_deleted_anywhere() {
     }
 }
 
+/// To free space, say: what a device does with files it keeps out of sync is
+/// its own matter, also once they sync again.
+#[test]
+fn a_file_deleted_while_it_did_not_sync_comes_back_and_stays_elsewhere() {
+    let mut nodes = two_nodes();
+    nodes[0].put("Private/Diary.md", b"mine\n");
+    nodes[0].put("Private/Kept.md", b"kept\n");
+    sync(&mut nodes);
+    nodes[1].put(".frostflake/sync.json", br#"{"exclude":["Private/"]}"#);
+    sync(&mut nodes);
+    fs::remove_file(nodes[1].path("Private/Diary.md")).unwrap();
+    sync(&mut nodes);
+    // Saved and read again in between, as after a restart.
+    nodes[1].applied = Applied::from_bytes(&nodes[1].applied.to_bytes()).unwrap();
+    nodes[1].put(".frostflake/sync.json", b"{}");
+    sync(&mut nodes);
+    for node in &nodes {
+        assert_eq!(node.get("Private/Diary.md").unwrap(), b"mine\n");
+        assert_eq!(node.get("Private/Kept.md").unwrap(), b"kept\n");
+    }
+
+    // Deleted while it syncs, it is deleted.
+    fs::remove_file(nodes[1].path("Private/Kept.md")).unwrap();
+    sync(&mut nodes);
+    assert_eq!(nodes[0].get("Private/Kept.md"), None);
+}
+
 #[test]
 fn a_removed_device_keeps_its_folder_as_it_is() {
     let mut nodes = two_nodes();

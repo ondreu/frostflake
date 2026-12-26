@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const { values: options, positionals } = parseArgs({ allowPositionals: true, options: {
-  only: { type: "string", default: "desktop,browsers,common" }, store: { type: "string", default: "opfs" }, shots: { type: "string" },
+  only: { type: "string", default: "desktop,browsers,common,full" }, store: { type: "string", default: "opfs" }, shots: { type: "string" },
   browser: { type: "string", default: "chromium" },
 } });
 const { chromium } = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
@@ -83,6 +83,19 @@ async function serveDist() {
     if (/mesh-worker-[^/]*\.js$/.test(path)) response.write(`{
       const here = (url) => String(url).replace("//relay.frostflake.dev/", "//${known.host}/");
       self.WebSocket = class extends self.WebSocket { constructor(url, protocols) { super(here(url), protocols); } };
+      // A browser without space, while the page says so; "stuck": nor can files be removed.
+      let full = "";
+      // Held on both ends, or it is collected as garbage before it says anything.
+      self.fullness = new BroadcastChannel("web-mesh-full");
+      self.fullness.onmessage = ({ data }) => { full = data; };
+      const { write } = FileSystemWritableFileStream.prototype;
+      FileSystemWritableFileStream.prototype.write = function (...args) {
+        return full ? Promise.reject(new DOMException("There is not enough space.", "QuotaExceededError")) : write.apply(this, args);
+      };
+      const { removeEntry } = FileSystemDirectoryHandle.prototype;
+      FileSystemDirectoryHandle.prototype.removeEntry = function (...args) {
+        return full === "stuck" ? Promise.reject(new DOMException("Not now.", "NoModificationAllowedError")) : removeEntry.apply(this, args);
+      };
       const { fetch } = self;
       self.fetch = (what, init) => what instanceof Request ? fetch(new Request(here(what.url), what), init) : fetch(here(what), init);
     }\n`);
@@ -454,6 +467,8 @@ const parts = {
     const page = await web.tab();
     // A notebook with notes joins: they are shared, and the other's come.
     await newNotebook(page, "Mine");
+    const earlier = await web.tab(new URL(page.url()).search);
+    await ready(earlier);
     await write(page, "Here before.md", "here before\n");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
@@ -470,7 +485,14 @@ const parts = {
     await until("the settings of the group", async () => /Synced with/.test(await glance(page).textContent()), 60_000);
     await until("notes both ways", async () => await native.read("Here before.md") === "here before\n" && await read(page, "Note.md") === "from the desk\n");
     await page.getByRole("button", { name: "Note", exact: true }).or(page.getByRole("treeitem", { name: "Note" })).first().waitFor({ timeout: 5000 });
+    await until("a tab that was open before to hear of it", () => earlier.evaluate(() => Boolean(window.pkmSpike.mesh?.current())));
+    await earlier.close();
     say(part, "a notebook with notes joined with a typed code");
+
+    // What stays behind is said.
+    await page.evaluate(() => window.pkmSpike.store.put("Attachments/huge.bin", new Uint8Array(100 * 1024 * 1024 + 1)));
+    await page.evaluate(() => window.pkmSpike.mesh.notifyWrite());
+    await page.locator(".sync-glance").getByText("1 file is too large to sync and stays on this device").waitFor({ timeout: 20_000 });
 
     assert.ok(web.line.bytes > 0, "through the relay on this machine");
 
@@ -513,6 +535,50 @@ const parts = {
     });
     assert.deepEqual(left, [0, 0, 0], "the device goes with its notebook");
     say(part, "deleting the notebook in the browser deletes nothing elsewhere");
+  },
+
+  /** No space for what arrives: nothing is emptied, here or there. */
+  async full(part) {
+    const native = await desk(join(work, "desk-f"));
+    const web = await openBrowser("F");
+    const page = await web.tab();
+    await joinAs(page, "Full browser", async (form) => {
+      const { code } = await native.shown();
+      await form.locator(".pair-input").fill(code);
+      await form.getByRole("button", { name: "Continue" }).click();
+      await form.getByLabel("Relay link").fill(link);
+      await form.getByRole("button", { name: "Continue" }).click();
+    });
+    const space = (state) => page.evaluate((state) => (window.fullness ??= new BroadcastChannel("web-mesh-full")).postMessage(state), state);
+    const problem = () => page.evaluate(() => window.pkmSpike.mesh.current().problem);
+    await until("the device to run", () => page.evaluate(() => Boolean(window.pkmSpike.mesh?.current())));
+    // Which side of a conflict is shown depends on hashes: more than one note.
+    const notes = Object.fromEntries(Array.from({ length: 6 }, (_, n) => [`Notes/New ${n}.md`, `the text of ${n}\n`]));
+    for (const [state, left] of [["yes", null], ["stuck", 0]]) {
+      if (options.store === "indexeddb") break; // It writes a note whole or not at all.
+      await space(state);
+      for (const [path, body] of Object.entries(notes)) await native.write(path.replace("New", state), body);
+      await sleep(3000);
+      for (let round = 0; round < 3; round++) {
+        await page.evaluate(() => window.pkmSpike.mesh.notifyWrite());
+        await sleep(1000);
+      }
+      for (const [path, body] of Object.entries(notes)) assert.equal(await native.read(path.replace("New", state)), body, "whole on the desk");
+      assert.match(await problem() ?? "", /space/);
+      // The first that did not fit; the rest wait behind it.
+      assert.equal(await size(page, `Notes/${state} 0.md`), left);
+      await space("");
+      for (const [path, body] of Object.entries(notes)) {
+        await page.evaluate(() => window.pkmSpike.mesh.notifyWrite());
+        const there = path.replace("New", state);
+        await until(`${there} in the browser`, async () => await read(page, there) === body);
+      }
+      await sleep(3000);
+      for (const [path, body] of Object.entries(notes)) assert.equal(await native.read(path.replace("New", state)), body);
+      assert.deepEqual(await page.evaluate(() => window.pkmSpike.host.listPendingConflicts()), []);
+    }
+    await secretsOf(page, web);
+    say(part, "a browser without space empties no note, and finishes once there is space");
   },
 };
 

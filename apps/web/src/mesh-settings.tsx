@@ -38,7 +38,8 @@ export default function MeshSettings({ vault, reviews, rules }: { vault: MeshVau
   const { map } = status;
   return (
     <div className="sync-settings-view">
-      <SyncStatusCard glance={browserGlance(map, status.relay)} />
+      <SyncStatusCard glance={browserGlance(map, status.relay)} tooLarge={status.tooLarge} />
+      {status.refused.length > 0 && <p className="instruction">{t("sync.mesh.refused", "This browser cannot store files with these names, so they are only on your other devices: {names}", { names: status.refused.join(", ") })}</p>}
       {map.this_removed && <>
         <p className="instruction">{t("sync.mesh.removedHint", "To sync here again, turn off sync in this browser, then join from another device as before.")}</p>
         <Leave vault={vault} />

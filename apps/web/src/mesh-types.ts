@@ -12,6 +12,9 @@ export type MeshStatus = {
   relay: RelayStanding | null;
   conflicts: number;
   problem: string | null;
+  /** Files too large to sync, and those this browser cannot store. */
+  tooLarge: string[];
+  refused: string[];
 };
 
 /** What the page asks of the worker, or of the tab that has the worker. */
