@@ -606,7 +606,7 @@ try {
   const { ok: nowhere } = await window.invoke("resolve_link", { source: DAILY, target: "Nope" });
   assert.equal(nowhere, null);
   // The note graph from the core over IPC: the daily note links to its sources.
-  const { ok: graph } = await window.invoke("note_graph", { center: DAILY, depth: 1 });
+  const { ok: graph } = await window.invoke("note_graph", { center: DAILY, depth: 1, id: "graph" });
   assert.deepEqual(graph.nodes.map((node) => node.id).sort(), [DAILY, "Research/Café sources.md"]);
   assert.equal(graph.edges.length, 1);
   await rm(join(vault, "Data"), { recursive: true });
