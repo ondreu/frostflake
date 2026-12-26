@@ -138,6 +138,8 @@ try {
   // 1. Create an object notebook at the chosen location.
   let window = await launch(places);
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
+  // The choices come once the known notebooks are read, after the heading.
+  await window.until("return !!document.querySelector('button.welcome-choice[data-primary=true]')");
   assert.equal(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.getAttribute('aria-label')"),
     "New notebook with objects", "a notebook of objects is the primary way in");
   assert.match(await window.run("return document.querySelector('button.welcome-choice[data-primary=true]')?.textContent"),
