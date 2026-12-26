@@ -371,6 +371,7 @@ try {
   secondSession = secondAgain.sessionId;
   await openRecent(secondAgain.window, "Second");
   await openSync(secondAgain.window);
+  await secondAgain.window.click(await secondAgain.window.button("Self-hosted"));
   await secondAgain.window.until("return document.querySelector('.settings-workspace')?.innerText.includes('removed from the vault')");
   // The driver allows one active window per application; release both
   // existing sessions before opening the restore window.

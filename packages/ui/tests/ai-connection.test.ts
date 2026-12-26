@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  addressOf, agentConfig, agentReady, agentWaits, aiKeyMoved, holdAiKey, providerPatch, readAgentLink, readAiConfig, readAiKey, setAiVault, setKeyVault, shareModeNow, writeAgentLink, writeAiConfig, writeAiKey, type AiConfig,
+  addressOf, agentConfig, agentReady, agentWaits, aiKeyMoved, holdAiKey, loadAiKey, providerPatch, readAgentLink, readAiConfig, readAiKey, setAiVault, setKeyVault, shareModeNow, writeAgentLink, writeAiConfig, writeAiKey, type AiConfig,
 } from "../src/ai-config.ts";
 import {
   acceptConnection, connectionText, declineConnection, parseConnection, plainAddress, proposalFor, publishConnection, refreshConnections, setConnectionHost, trashConnection,
@@ -326,4 +326,18 @@ test("a key typed for the new address never stands beside the old one, also when
   writeAiConfig({ baseUrl: "https://third.test/v1" });
   await writeAiKey("sk-third");
   assert.deepEqual([readAiKey(), aiKeyMoved()], ["", true]);
+});
+
+test("an old key that the disk will not let go is not taken for the new address after a restart", async () => {
+  const { device, on } = world({ [MAIN]: file(CLOUD, "huge") });
+  await on(device());
+  let disk: string | null = null;
+  const vault = { load: async () => disk, save: async (key: string) => { disk = key; }, clear: async () => { throw new Error("busy"); } };
+  setKeyVault(vault);
+  use({}); await writeAiKey("sk-home");
+  await refreshConnections();
+  await acceptConnection(proposalFor(null)!);
+  setKeyVault(vault);
+  await loadAiKey();
+  assert.deepEqual([readAiConfig().baseUrl, readAiKey(), aiKeyMoved()], [CLOUD, "", true]);
 });
