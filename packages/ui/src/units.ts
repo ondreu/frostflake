@@ -402,6 +402,12 @@ export function footnoteDefinition(text: string): { id: string; body: string } |
   return match ? { id: match[1], body: text.slice(match[0].length) } : null;
 }
 
+/** All of them, in order: footnotes on lines right under one another are one unit. */
+export function footnoteDefinitions(text: string): { id: string; body: string }[] {
+  if (!footnoteDefinition(text)) return [];
+  return text.split(/\r?\n(?=[^\S\n]{0,3}\[\^[^\]\s]+\]:)/).map((line) => footnoteDefinition(line)!);
+}
+
 /**
  * Whether an inline node is the `%%>%%` range-start marker (the core's
  * `CommentKind::Range` marker): an empty comment whose text is `>` with

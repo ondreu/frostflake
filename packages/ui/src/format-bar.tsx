@@ -43,7 +43,7 @@ function blockLabel(current: BlockKindTarget | null | undefined): string {
 type Tool = { id: string; icon: IconName; label: string; run: (trigger: HTMLButtonElement) => void; pressed?: boolean; disabled?: boolean };
 
 /** Which tools go into More first when the bar is too narrow for all of them. */
-const GOES_FIRST = ["clear", "comment", "code", "mark", "del", "redo", "link", "em", "undo", "strong"];
+const GOES_FIRST = ["clear", "footnote", "comment", "code", "mark", "del", "redo", "link", "em", "undo", "strong"];
 
 /** The tools in More, so that the bar is one row in `width`; `rest` is the bar without any tool, `step` one tool. */
 export function overflow(ids: string[], width: number, rest: number, step: number): Set<string> {
@@ -56,7 +56,7 @@ export function overflow(ids: string[], width: number, rest: number, step: numbe
 
 type Menu = "block" | "insert" | "more" | null;
 
-export function FormatBar({ mark, transform, insertBlock, applyLink, attach, comment, clearMarks,
+export function FormatBar({ mark, transform, insertBlock, applyLink, attach, comment, footnote, clearMarks,
   undo, redo, canUndo, canRedo, openBlockMenu, current, active, suggest }: {
   mark: (name: FormatMark) => void;
   transform: (target: BlockKindTarget) => void;
@@ -64,6 +64,8 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
   applyLink: (url: string, embed: boolean) => void;
   attach?: (files: File[]) => void;
   comment?: () => void;
+  /** Adds a footnote at the caret, or goes between one and its text. */
+  footnote?: () => void;
   clearMarks?: () => void;
   undo?: () => void;
   redo?: () => void;
@@ -138,6 +140,7 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
       { id: "link", icon: "link", label: t("format.link", "Link"), run: (trigger) => showLink("link", trigger) },
       ...(clearMarks ? [{ id: "clear", icon: "eraser" as const, label: t("format.clear", "Clear formatting"), run: clearMarks }] : []),
       ...(comment ? [{ id: "comment", icon: "comment" as const, label: t("comments.onSelection", "Comment on selection"), run: comment }] : []),
+      ...(footnote ? [{ id: "footnote", icon: "footnote" as const, label: t("footnotes.tool", "Footnote"), run: footnote }] : []),
     ],
     [
       { id: "undo", icon: "undo", label: t("format.undo", "Undo"), run: () => undo?.(), disabled: !canUndo || !undo },

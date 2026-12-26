@@ -14,7 +14,7 @@ import { plainSheet, readSheets, type NoteSheet } from "./sheet-book";
 import { useSheetFiles } from "./sheet-files";
 import { MarkdownGrid, type GridHandle } from "./markdown-grid";
 import { CsvCell, useCellMarkdown, useCellParts } from "./cell-markdown";
-import { planCsv, sameCell, type CsvChange } from "./cell-write";
+import { planCsv, sameCell, tryFormula, type CsvChange } from "./cell-write";
 import { ConvertTableDialog } from "./grid-dialog";
 import { InlineView, type PartsContext } from "./preview-parts";
 import { applyPatch, sliceBytes, wholeNotePatches } from "./units";
@@ -380,6 +380,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       undo={canWrite ? () => history("undo") : undefined}
       redo={canWrite ? () => history("redo") : undefined}
       onFormula={canWrite && !csv ? () => setConverting(active) : undefined}
+      preview={csv ? (at, formula) => tryFormula(host, { note: { ...note, source: book.source }, blockIndex: sheet.csvIndex }, at, formula) : undefined}
       onExportCsv={() => void files.exportCsv(`${sheets.length > 1 ? `${name} ${sheet.name.replace(/[\\/:*?"<>|]/g, " ").trim()}` : name}.csv`, csv ? sheet.rows : plainSheet(sheet).rows, csv ? values ?? [] : undefined)}
       workbookActions={<GridMenuItem icon="download" onClick={exportFile} disabled={busy}>{t("grid.exportWorkbook", "Export workbook as XLSX")}</GridMenuItem>}
       importAction={canWrite ? { onClick: () => fileInput.current?.click(), disabled: busy } : undefined} />

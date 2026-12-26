@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffec
 import { createPortal, flushSync } from "react-dom";
 import { Editor, Extension, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
-import { Plugin, PluginKey, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { Fragment, type Node as PMNode, type Mark as PMMark, type ResolvedPos, type Schema } from "@tiptap/pm/model";
@@ -20,7 +20,8 @@ import { mermaidFenceIndex, mermaidSourcePatch, sameText } from "./mermaid-edito
 import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
 import { createDrawing, drawingNameFor } from "./drawing-model";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft, unansweredDraftKey } from "./draft-store";
-import { dateLink, displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
+import { footnoteReads, hasFootnoteText, jumpToFootnote, nextFootnote, planFootnote } from "./footnotes";
+import { dateLink, displayMarkers, findUnit, footnoteDefinitions, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { addedBySave, undoPatches } from "./history";
 import { TaskActions, nextKeptText, sameTask, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
 import { PopMenu, type MenuPoint } from "./pop-menu";
@@ -464,6 +465,59 @@ class CodeUnitView implements NodeView {
   }
 }
 
+/** A footnote as it reads: its label, then its words with the marks they wear. */
+type FootnoteText = { id: string; text: string[][] };
+
+function drawFootnote(id: string, text: string[][]): HTMLElement {
+  const definition = document.createElement("div");
+  definition.className = "footnote-def";
+  definition.id = `fn-${id}`;
+  const label = document.createElement("span");
+  label.className = "footnote-label";
+  label.textContent = id;
+  const body = document.createElement("span");
+  body.append(" ");
+  for (const [words, ...marks] of text) {
+    body.append(marks.reduceRight<globalThis.Node>((inner, mark) => {
+      const element = document.createElement(mark === "link" ? "span" : mark);
+      element.append(inner);
+      return element;
+    }, document.createTextNode(words)));
+  }
+  body.append(" ");
+  const back = document.createElement("a");
+  back.className = "footnote-backref";
+  back.href = `#fnref-${id}`;
+  back.textContent = "↩";
+  back.setAttribute("aria-label", t("footnotes.back", "Back to the footnote reference"));
+  // The caret stays where it was: on a phone the note would scroll back to it over the keyboard.
+  back.addEventListener("mousedown", (event) => { event.preventDefault(); event.stopPropagation(); });
+  back.addEventListener("click", (event) => {
+    event.preventDefault();
+    jumpToFootnote(back, id, "reference");
+  });
+  definition.append(label, body, back);
+  return definition;
+}
+
+/** The words of a unit's footnotes, each without the label in front of it. */
+function footnoteTexts(ids: string[], pieces: string[][]): FootnoteText[] {
+  const out: FootnoteText[] = [];
+  for (const [words, ...marks] of pieces) {
+    let rest = words;
+    for (let next = ids[out.length]; next !== undefined; next = ids[out.length]) {
+      const at = rest.indexOf(`[^${next}]:`);
+      if (at < 0) break;
+      const before = rest.slice(0, at).trimEnd();
+      if (before && out.length) out[out.length - 1].text.push([before, ...marks]);
+      out.push({ id: next, text: [] });
+      rest = rest.slice(at + next.length + 4).trimStart();
+    }
+    if (rest && out.length) out[out.length - 1].text.push([rest, ...marks]);
+  }
+  return out;
+}
+
 /**
  * #26/#27: a read-only display unit drawn with plain DOM. Unlike the React
  * atom views these carry their own content, so a footnote definition or a $$
@@ -480,34 +534,9 @@ class DisplayUnitView implements NodeView {
     outer.className = `unit k-${kind}`;
     outer.dataset.unit = kind;
     if (kind === "footnote_definition") {
-      const id = String(node.attrs.id ?? "");
-      const definition = document.createElement("div");
-      definition.className = "footnote-def";
-      definition.id = `fn-${id}`;
-      const label = document.createElement("span");
-      label.className = "footnote-label";
-      label.textContent = id;
-      const body = document.createElement("span");
-      body.append(" ");
-      for (const [text, ...marks] of node.attrs.body as string[][]) {
-        body.append(marks.reduceRight<globalThis.Node>((inner, mark) => {
-          const element = document.createElement(mark === "link" ? "span" : mark);
-          element.append(inner);
-          return element;
-        }, document.createTextNode(text)));
-      }
-      body.append(" ");
-      const back = document.createElement("a");
-      back.className = "footnote-backref";
-      back.href = `#fnref-${id}`;
-      back.textContent = "↩";
-      back.setAttribute("aria-label", "Back to the footnote reference");
-      back.addEventListener("click", (event) => {
-        event.preventDefault();
-        document.querySelector(`[data-footnote-ref="${CSS.escape(id)}"]`)?.scrollIntoView();
-      });
-      definition.append(label, body, back);
-      outer.append(definition);
+      outer.title = t("footnotes.editHint", "Double-click to edit the footnote");
+      outer.addEventListener("dblclick", open);
+      for (const { id, text } of node.attrs.body as FootnoteText[]) outer.append(drawFootnote(id, text));
     } else {
       const box = document.createElement("div");
       box.className = "u-math-display";
@@ -2039,14 +2068,12 @@ class NoteController {
       const shownText = visibleOf(bytes, unit.start, unit.end);
       const mathTex = mathBlockOf(shownText);
       if (mathTex !== null) return atom({ kind: "math_block", content: mathTex });
-      const definition = footnoteDefinition(shownText);
-      if (definition) {
-        // Its text as it reads, without the label in front of it.
+      const notes = footnoteDefinitions(shownText);
+      if (notes.length) {
         const { pieces } = buildUnit(bytes, unit);
-        const first = pieces[0];
-        const body = (first?.kind === "text" ? [{ ...first, text: first.text.replace(/^\s*\[\^[^\]]+\]:\s*/, "") }, ...pieces.slice(1)] : pieces)
-          .map((piece) => piece.kind === "text" ? [piece.text, ...piece.marks.map((mark) => mark.type)] : [atomLabel(piece.node), ...(piece.marks ?? []).map((mark) => mark.type)]);
-        return atom({ kind: "footnote_definition", content: definition.body, body, id: definition.id });
+        const body = footnoteTexts(notes.map(({ id }) => id), pieces.map((piece) => piece.kind === "text" ? [piece.text, ...piece.marks.map((mark) => mark.type)]
+          : [atomLabel(piece.node), ...(piece.marks ?? []).map((mark) => mark.type)]));
+        return atom({ kind: "footnote_definition", content: shownText, body, id: notes[0].id });
       }
     }
     if (TEXT_KINDS.has(unit.kind)) {
@@ -4937,6 +4964,71 @@ class NoteController {
     this.env.changed();
   }
 
+  /**
+   * The footnote button: beside a reference it goes to its text, on a text back to the reference. Anywhere else it
+   * asks for the text of a new one; so it does for a reference that has none.
+   */
+  footnote(): void {
+    const { state, view } = this.editor;
+    const { selection } = state;
+    if (!this.env.canWrite || !this.base) return;
+    const place = t("footnotes.place", "Put the cursor in the text where the footnote belongs. Tables and code take none from here.");
+    if (this.cell) { this.env.onStatus(place); return; }
+    const chosen = selection instanceof NodeSelection ? selection.node : selection instanceof BlockSelection ? state.doc.maybeChild(selection.first) : null;
+    if (chosen?.attrs.kind === "footnote_definition") {
+      const drawn = view.nodeDOM(selection.from);
+      const back = drawn instanceof Element ? drawn.querySelector(".footnote-backref") : null;
+      if (!back || !jumpToFootnote(back, String(chosen.attrs.id), "reference")) this.env.onStatus(t("footnotes.unused", "Nothing in the note refers to this footnote."));
+      return;
+    }
+    const near = [selection.$from.nodeAfter, selection.$to.nodeBefore].map((node) => node?.attrs.node as Inline | undefined).find((node) => node?.t === "footnote");
+    // Without a text Markdown takes `[^1]` for plain words.
+    const words = selection.$to.parent.isTextblock ? textAndMarks(selection.$to.parent).text.slice(0, selection.$to.parentOffset) : "";
+    const id = near?.t === "footnote" ? near.id : /\[\^([^\]\s]+)\]$/.exec(words)?.[1] ?? "";
+    if (id && hasFootnoteText(this.base.source, this.base.units, id)) {
+      const reference = Array.from(view.dom.querySelectorAll(`[data-footnote-ref="${CSS.escape(id)}"]`))
+        .find((one) => { const at = view.posAtDOM(one, 0); return at >= selection.from - 2 && at <= selection.to + 1; });
+      jumpToFootnote(reference ?? view.dom, id, "text");
+      return;
+    }
+    if (!this.inOneBlock(selection) || this.entries[selection.$from.index(0)]?.kind !== "text" || !selection.$from.parent.textContent.trim()) {
+      this.env.onStatus(place);
+      return;
+    }
+    const { left, bottom } = view.coordsAtPos(selection.to);
+    this.askFootnote(id, "", { x: left, y: bottom });
+  }
+  private askFootnote(id: string, text: string, { x, y }: { x: number; y: number }): void {
+    this.menu = null;
+    this.awaitingTask = true;
+    this.card = { kind: "footnote", name: text, id: id || nextFootnote(this.base?.source ?? ""), known: !!id, x, y, at: this.editor.state.selection.to };
+    this.env.changed();
+  }
+
+  /** Writes a footnote as one step: its reference after the caret's place, and its text under the others. */
+  private addFootnote(card: InsertCard, text: string): void {
+    void this.enqueue(async () => {
+      await this.save();
+      const { base } = this;
+      const { selection } = this.editor.state;
+      if (!base || !this.env.canWrite) return false;
+      const again = () => { this.askFootnote(card.known ? card.id! : "", text, card); return false; };
+      const entry = this.entries[selection.$to.index(0)];
+      const at = card.known ? null : entry?.kind === "text" && entry.map && selection.$to.depth === 1
+        ? entry.map.right[mapPosition(entry.map, textAndMarks(selection.$to.parent).text, selection.$to.parentOffset)] : undefined;
+      const id = card.known ? card.id! : nextFootnote(base.source);
+      const nowhere = t("footnotes.nowhere", "A footnote cannot stand there, such as in code or a link. Nothing was written.");
+      if (at === undefined || (at !== null && !Number.isInteger(at))) { this.env.onStatus(nowhere); return again(); }
+      const { patches, caret } = planFootnote(base.source, base.units, at, id, text);
+      const next = applyPatches(base.source, patches);
+      if (!footnoteReads(next, await this.env.host.blocks(next), id)) { this.env.onStatus(nowhere); return again(); }
+      const saved = await this.commitPatches(patches, t("footnotes.conflict", "The note changed elsewhere, so the footnote was not written. Try again."), caret ?? undefined);
+      if (!saved) return again();
+      this.env.onStatus(t("footnotes.added", "Footnote {id} added.", { id }));
+      return true;
+    });
+  }
+
   /** A note was made from here: `@` and the file list know it at once. */
   noteCreated(): void {
     this.mentionPaths = null;
@@ -4953,7 +5045,8 @@ class NoteController {
     if (this.editor.isDestroyed) return;
     const { doc } = this.editor.state;
     const at = card.at <= doc.content.size && doc.resolve(card.at).depth === 1 ? card.at : this.editor.state.selection.from;
-    if (raw && this.env.canWrite) {
+    if (raw && this.env.canWrite && card.kind === "footnote") this.addFootnote(card, raw);
+    else if (raw && this.env.canWrite) {
       if (card.kind === "tasks") this.insertMarkdownAt(raw, at, at); else this.noteLink(raw, at, at);
       this.editor.view.dispatch(this.editor.state.tr.setSelection(Selection.near(this.editor.state.doc.resolve(at + 1), -1)).setMeta("frostflake", "local"));
     } else void this.flush();
@@ -5916,6 +6009,7 @@ export default function RichEditor(props: PreviewProps) {
       }
       setCommentSelection(selection);
     } : undefined,
+    footnote: () => controller.footnote(),
   };
   // The right-click menu on the text: through the editor's own functions, as the bar does it.
   useEffect(() => {

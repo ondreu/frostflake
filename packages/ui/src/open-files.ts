@@ -1,6 +1,6 @@
 import type { NoteHost } from "./host";
 import type { FileKind } from "./host.ts";
-import type { AnnotationPlace } from "./pdf-annotations.ts";
+import type { AnnotationPlace, PdfDocument } from "./pdf-annotations.ts";
 
 // The pictures and PDFs open in tabs, and the marks on them that no file has
 // yet. They are kept here, not in the page that draws them: a page goes when
@@ -43,6 +43,8 @@ export type FileState = {
   pictures: NotePicture[];
   /** A page of a PDF to go to, or an annotation on it; a new object goes there again. */
   go: AnnotationPlace | null;
+  /** The PDF as it was read last, for what stands beside its page. */
+  pdf: PdfDocument | null;
 };
 
 /** The place on the page at the middle of the top edge of the window: it stays there when the window changes. */
@@ -65,7 +67,7 @@ export class OpenFile {
 
   constructor(id: number, path: string) {
     this.id = id;
-    this.state = { path, annotating: false, unsaved: false, busy: false, gone: false, spot: null, pictures: [], go: null };
+    this.state = { path, annotating: false, unsaved: false, busy: false, gone: false, spot: null, pictures: [], go: null, pdf: null };
   }
 
   set(change: Partial<FileState>): void {
@@ -77,8 +79,7 @@ export class OpenFile {
 
   /** The person gave its marks up. */
   discard(): void {
-    this.work?.release();
-    this.work = null;
+    this.letGo();
     this.set({ unsaved: false, annotating: false });
   }
 
@@ -91,8 +92,16 @@ export class OpenFile {
   /** What was read for a page nobody looks at is let go, unless marks would go with it. */
   private rest(): void {
     if (this.pages || this.state.unsaved || this.state.busy) return;
+    this.letGo();
+  }
+
+  /** What was read of it goes, also for those beside the page. */
+  letGo(): void {
     this.work?.release();
     this.work = null;
+    if (!this.state.pdf) return;
+    this.state = { ...this.state, pdf: null };
+    tell();
   }
 }
 
@@ -171,8 +180,7 @@ export function fileMoved(from: string, to: string): void {
 export function forgetFile(file: OpenFile): void {
   if (!files.includes(file)) return;
   files = files.filter((one) => one !== file);
-  file.work?.release();
-  file.work = null;
+  file.letGo();
   tell();
 }
 

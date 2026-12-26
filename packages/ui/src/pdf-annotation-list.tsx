@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import "./pdf-annotation-list.css";
 import { useFileOpening } from "./file-opening";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
+import { filesVersion, findFile, watchFiles } from "./open-files";
 import { annotationLink, readAnnotations, type PdfAnnotation, type PdfDocument } from "./pdf-annotations";
 
 // A PDF's annotations under the file in its File object. They are read from the
@@ -30,7 +31,8 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 export const copyAnnotationLink = (path: string, one: PdfAnnotation) => navigator.clipboard.writeText(
   annotationLink(path, one, t("annotate.linkName", "{name}, page {page}", { name: nameOf(path).replace(/\.pdf$/i, ""), page: one.page })));
 
-export function PdfAnnotationList({ document, path }: { document: PdfDocument | null; path: string }) {
+/** `panel`: in the side panel of the open PDF, where it also says that there are none. `onOpened`: one was chosen. */
+export function PdfAnnotationList({ document, path, panel, onOpened }: { document: PdfDocument | null; path: string; panel?: boolean; onOpened?: () => void }) {
   const openFile = useFileOpening();
   const [found, setFound] = useState<PdfAnnotation[] | null>(null);
   const [all, setAll] = useState(false);
@@ -39,7 +41,9 @@ export function PdfAnnotationList({ document, path }: { document: PdfDocument | 
     if (!document) return;
     let live = true;
     // The list of the file as it was stays until the new one is read.
-    void readAnnotations(document, () => live).then((next) => { if (live) setFound(next); });
+    void readAnnotations(document, () => live).then((next) => { if (live) setFound(next); }, () => {
+      // The file was let go while it was read.
+    });
     return () => { live = false; };
   }, [document]);
   useEffect(() => {
@@ -47,16 +51,18 @@ export function PdfAnnotationList({ document, path }: { document: PdfDocument | 
     const timer = window.setTimeout(() => setSaid(null), 2500);
     return () => window.clearTimeout(timer);
   }, [said]);
-  if (!found?.length) return null;
+  if (!found || (!found.length && !panel)) return null;
   const keyOf = (one: PdfAnnotation) => `${one.id} ${one.mark}`;
-  return <section className="pdf-annotations" aria-label={t("annotate.list", "Annotations in this PDF")}>
-    <h2>{t("annotate.listTitle", "Annotations")} <span>{found.length}</span></h2>
+  const heading = <>{t("annotate.listTitle", "Annotations")} {found.length > 0 && <span>{found.length}</span>}</>;
+  return <section className={panel ? "pdf-annotations panel-section ctx-section" : "pdf-annotations"} aria-label={t("annotate.list", "Annotations in this PDF")}>
+    {panel ? <header><h3 className="panel-section-heading">{heading}</h3></header> : <h2>{heading}</h2>}
+    {!found.length && <p className="ctx-empty">{t("annotate.listEmpty", "No annotations yet.")}</p>}
     <ul>
       {found.slice(0, all ? undefined : FIRST).map((one) => {
         const label = t("annotate.listPlace", "Page {page} · {kind}", { page: one.page, kind: kindName(one.kind) });
         const copied = said?.key === keyOf(one) ? said : null;
         return <li key={keyOf(one)}>
-          <button type="button" className="pdf-annotation" data-annotation={one.id} onClick={() => openFile({ path, page: one.page, annotation: one })}>
+          <button type="button" className="pdf-annotation" data-annotation={one.id} onClick={() => { openFile({ path, page: one.page, annotation: one }); onOpened?.(); }}>
             <Icon name={iconOf(one.kind)} />
             <span><small>{label}</small>
               {one.words && <q>{one.words}</q>}
@@ -71,4 +77,10 @@ export function PdfAnnotationList({ document, path }: { document: PdfDocument | 
     </ul>
     {!all && found.length > FIRST && <button type="button" className="secondary" onClick={() => setAll(true)}>{t("annotate.showAll", "Show all {count}", { count: found.length })}</button>}
   </section>;
+}
+
+/** The same list beside the open PDF, from the file its page has read; a save there brings the new marks here. */
+export default function OpenPdfAnnotations({ path, onOpened }: { path: string; onOpened?: () => void }) {
+  useSyncExternalStore(watchFiles, filesVersion);
+  return <PdfAnnotationList key={path} panel document={findFile(path)?.state.pdf ?? null} path={path} onOpened={onOpened} />;
 }

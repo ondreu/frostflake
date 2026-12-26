@@ -677,7 +677,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .fullscreen-grid .fullscreen-body { padding: 0; overflow: hidden; }
 .fullscreen-grid .fullscreen-bar { background: var(--color-surface); border-color: var(--color-border); }
 .markdown-grid { display: flex; flex-direction: column; min-width: 0; height: 100%; }
-.markdown-grid > .fullscreen-table { flex: 1 1 0; min-height: 0; }
+.grid-stage { display: flex; flex: 1 1 0; min-height: 0; min-width: 0; }
+.grid-stage > .fullscreen-table { flex: 1 1 0; min-height: 0; min-width: 0; height: auto; }
 .sheet-formula-cell { color: var(--color-accent-ink); }
 .grid-toolbar { position: relative; z-index: 20; }
 .grid-toolbar, .table-context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4);
@@ -796,7 +797,8 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 /* What is being typed lies over its neighbours, also frozen ones. */
 .markdown-grid .sheet-grid tr td[data-editing] { z-index: 4; }
 .cell-bar:has(.grid-popout-open) { grid-template-columns: minmax(3em, auto) minmax(0, 1fr) auto; }
-.grid-popout-open { min-width: var(--control-height); min-height: var(--control-height); }
+.cell-bar:has(.grid-formula-open) { grid-template-columns: minmax(3em, auto) minmax(0, 1fr) auto auto; }
+:is(.grid-popout-open, .grid-formula-open) { min-width: var(--control-height); min-height: var(--control-height); }
 .grid-cf-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4);
   background: var(--color-surface-2); border-block-end: 1px solid var(--color-border); color: var(--color-text); }
 .grid-cf-form strong { font-size: var(--type-meta); }

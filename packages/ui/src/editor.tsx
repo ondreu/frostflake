@@ -2458,7 +2458,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
           {mobile && noteSheet && <NoteSheet onClose={() => setNoteSheet(false)}>
             <AttachmentSections host={host} path={shownAttachment.path} kind={shownAttachment.kind} refresh={filesVersion}
-              onOpen={(next) => { setNoteSheet(false); void openPath(next); }} />
+              onOpen={(next) => { setNoteSheet(false); void openPath(next); }} onPlace={() => setNoteSheet(false)} />
           </NoteSheet>}
         </section>
       )}

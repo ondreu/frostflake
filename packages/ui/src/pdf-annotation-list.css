@@ -17,3 +17,10 @@
 .pdf-annotation-said { flex-basis: 100%; padding: 0 var(--space-4) var(--space-3) calc(2 * var(--space-4) + var(--space-3)); }
 .pdf-annotation-said[role="alert"] { color: var(--color-danger); }
 .pdf-annotations > .secondary { margin: var(--space-3) var(--space-4); }
+/* In the side panel of the open PDF it is one of its sections. */
+.pdf-annotations.panel-section { margin: 0; border: 0; border-radius: 0; background: none; }
+.pdf-annotations.panel-section > ul { max-height: none; overflow: visible; }
+.pdf-annotations.panel-section li { padding-inline-end: 0; }
+.pdf-annotations.panel-section li:first-child { border-top: 0; }
+.pdf-annotations.panel-section .pdf-annotation { padding-inline: var(--space-2); border-radius: var(--radius-control); }
+.pdf-annotations .panel-section-heading span { margin-inline-start: var(--space-2); color: var(--color-text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }

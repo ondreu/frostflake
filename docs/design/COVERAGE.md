@@ -316,3 +316,6 @@ The user approved the notebook choice from screenshots, with the choice that is 
 ## Covers, pictures, galleries and a tag's list (December 26, 2026)
 
 `node scripts/web_object_media_probe.mjs` drives the cover and picture of a note and their window, galleries, the Files gallery, a tag's list and pinned notes on desktop 1440x900 and phone 412x915, light and dark, and saves a screenshot of each (`SHOTS=folder`). Looked at: all of them.
+## Grid and editor (December 26, 2026)
+
+`node scripts/web_grid_editor_probe.mjs` drives the formula helper, the row menu, footnotes and the annotations beside an open PDF in a browser: mouse and keyboard on desktop 1440×900, touch on the phone, light and dark. Looked at: [the list](../testing/grid-editor-2026-12-26/formula-list-phone-dark.png), [arguments](../testing/grid-editor-2026-12-26/formula-arguments.png), [on a phone](../testing/grid-editor-2026-12-26/formula-result-phone.png), [the row menu](../testing/grid-editor-2026-12-26/rows-menu.png), [a new footnote](../testing/grid-editor-2026-12-26/footnote-card.png), [the PDF panel](../testing/grid-editor-2026-12-26/pdf-place.png) and [on a phone](../testing/grid-editor-2026-12-26/pdf-panel-phone.png).

@@ -387,7 +387,7 @@ c("the bar is one row at any width, the rest is in More", two,
           names = names.concat(await bar.locator('[role="menu"] button').allInnerTexts());
           await page.keyboard.press("Escape");
         }
-        if (names.length !== 10) throw new Error(`at ${width} a tool is missing: ${names}`);
+        if (names.length !== 11) throw new Error(`at ${width} a tool is missing: ${names}`);
       }
     } finally { await page.locator(".format-stack").evaluate((node) => { node.style.width = ""; }); }
   }, two);

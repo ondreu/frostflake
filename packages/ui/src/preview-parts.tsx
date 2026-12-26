@@ -33,7 +33,8 @@ import { plainSnippet } from "./display-copy";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
 import type { FileKind, NoteHost, PropertyEdit, Snapshot, TableEdit, Unit } from "./host";
 import { csvFromTableFence, noteEol } from "./csv-fence";
-import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, visible, webHref, type Cell, type Inline } from "./units";
+import { jumpToFootnote } from "./footnotes";
+import { dateLink, footnoteDefinitions, mathBlockOf, relativeDate, safeHref, sliceBytes, visible, webHref, type Cell, type Inline } from "./units";
 import { artifactFence, fenceKind } from "./fence-info";
 import { sanitizeHtmlBlock } from "./sanitized-html";
 import { highlightedParts, highlightTokens, type HighlightToken } from "./highlight";
@@ -664,7 +665,7 @@ function FootnoteRef({ id, label }: { id: string; label: string }): ReactNode {
       <a href={`#fn-${id}`} aria-label={`Footnote ${label}`}
         onClick={(event) => {
           event.preventDefault();
-          document.getElementById(`fn-${id}`)?.scrollIntoView();
+          jumpToFootnote(event.currentTarget, id, "text");
         }}>{label}</a>
     </sup>
   );
@@ -677,8 +678,7 @@ function FootnoteDef({ id, body }: { id: string; body: string }): ReactNode {
       <a href={`#fnref-${id}`} className="footnote-backref" aria-label="Back to the footnote reference"
         onClick={(event) => {
           event.preventDefault();
-          const escaped = typeof CSS !== "undefined" ? CSS.escape(id) : id;
-          document.querySelector(`[data-footnote-ref="${escaped}"]`)?.scrollIntoView();
+          jumpToFootnote(event.currentTarget, id, "reference");
         }}>↩</a>
     </div>
   );
@@ -1089,9 +1089,9 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
     case "indented_code":
       return <CodeBlock code={content.replace(/^( {4}|\t)/gm, "")} info="" />;
     case "footnote_definition": {
-      const definition = footnoteDefinition(content);
-      return definition
-        ? <FootnoteDef id={definition.id} body={definition.body} />
+      const definitions = footnoteDefinitions(content);
+      return definitions.length
+        ? <>{definitions.map(({ id, body }) => <FootnoteDef key={id} id={id} body={body} />)}</>
         : <pre className="u-raw">{content}</pre>;
     }
     case "math_block": {

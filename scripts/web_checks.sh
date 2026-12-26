@@ -152,6 +152,8 @@ rest3() {
   node scripts/web_ai_workspace_probe.mjs "$@"
   node scripts/web_ai_agents_probe.mjs "$@"
   node scripts/web_csv_grid.mjs
+  # The formula helper, the row menu, footnotes and the annotations beside an open PDF.
+  node scripts/web_grid_editor_probe.mjs
   node scripts/web_ai_tools_probe.mjs "$@"
   node scripts/web_ai_requests_probe.mjs "$@"
   node scripts/web_grid_parity.mjs "$@"
