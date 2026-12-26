@@ -109,18 +109,18 @@ export async function writeExport(store: ExportStore, { includeTrash, onProgress
     const bytes = await store.readBytes(path);
     return bytes && new Blob([bytes as BlobPart]);
   };
-  const add = async (path: string) => {
+  /** False when the file is gone. */
+  const add = async (path: string): Promise<boolean> => {
     const name = encoder.encode(path);
     if (path.endsWith("/")) {
       const entry: Entry = { name, folder: true, size: 0, crc: 0, offset: at, modified: 0 };
       await put(localHeader(entry, large));
       entries.push(entry);
-      return;
+      return true;
     }
     for (let attempt = 1; ; attempt += 1) {
       const file = await read(path);
-      // Deleted or renamed meanwhile; the next round finds its new name.
-      if (!file) return;
+      if (!file) return false;
       try {
         // A file is one state of the bytes: reading it after a change fails, and it is taken again.
         let crc = 0xffffffff;
@@ -141,7 +141,7 @@ export async function writeExport(store: ExportStore, { includeTrash, onProgress
         if (again !== crc) throw new DOMException("changed", "NotReadableError");
         progress.bytes = before + file.size;
         entries.push(entry);
-        return;
+        return true;
       } catch (error) {
         const { name: kind } = error as DOMException;
         if (attempt >= TRIES || (kind !== "NotReadableError" && kind !== "NotFoundError")) throw error;
@@ -159,9 +159,13 @@ export async function writeExport(store: ExportStore, { includeTrash, onProgress
     // Sizes are not known before a file is read, so the files are counted instead.
     for (const path of fresh) {
       signal.throwIfAborted();
-      await add(path);
-      written.add(path);
-      if (!path.endsWith("/")) progress.files += 1;
+      if (await add(path)) {
+        written.add(path);
+        if (!path.endsWith("/")) progress.files += 1;
+      } else {
+        // Deleted, renamed, or about to be replaced: the next round takes what is there then.
+        progress.totalFiles -= 1;
+      }
       onProgress({ ...progress });
     }
   }
@@ -252,6 +256,7 @@ function download(file: Blob, name: string) {
 export async function exportVault(store: NoteStore, request: ExportRequest): Promise<ExportReport | null> {
   const pick = (globalThis as { showSaveFilePicker?: Picker }).showSaveFilePicker;
   if (pick) {
+    const asked = Date.now();
     let handle: FileSystemFileHandle;
     try {
       handle = await pick({ suggestedName: request.name, types: [{ description: "ZIP", accept: { "application/zip": [".zip"] } }] });
@@ -259,8 +264,11 @@ export async function exportVault(store: NoteStore, request: ExportRequest): Pro
       if ((error as DOMException).name === "AbortError") return null;
       throw error;
     }
-    // The picker made an empty file; one that had something in it is left as it was.
-    const drop = async () => { if ((await handle.getFile()).size === 0) await (handle as { remove?: () => Promise<void> }).remove?.(); };
+    // Only the empty ZIP file the picker has just made: an empty file that was there before may be somebody's note.
+    const drop = async () => {
+      const { size, name, lastModified } = await handle.getFile();
+      if (size === 0 && lastModified >= asked && /\.zip$/i.test(name)) await (handle as { remove?: () => Promise<void> }).remove?.();
+    };
     if (await store.holds?.(handle)) {
       await drop().catch(() => undefined);
       throw new Error("Choose a place outside the vault: the export would become part of it.");

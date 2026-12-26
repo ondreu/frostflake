@@ -8,7 +8,7 @@ import test from "node:test";
 import type { ExportProgress } from "../../../packages/ui/src/vault-export-model.ts";
 
 register(new URL("./ts-transform-loader.mjs", import.meta.url).href, import.meta.url);
-const { writeExport, checkExport } = await import("../src/vault-export.ts");
+const { writeExport, checkExport, exportVault } = await import("../src/vault-export.ts");
 
 const text = (value: string) => new TextEncoder().encode(value);
 const vault = (files: Record<string, Uint8Array>, folders: string[] = []) => ({
@@ -83,6 +83,45 @@ test("a file renamed meanwhile is found under its new name, a deleted one is no 
   const { record, file } = await run(store as never, false);
   await checkExport(record, file, quiet);
   assert.deepEqual(await read(file), { "a.md": 1, "0 new name.md": 1 });
+});
+
+test("a file that is back under its name a moment later is not missing", async () => {
+  const files: Record<string, Uint8Array> = { "a.md": text("a"), "b.md": text("b") };
+  const store = vault(files);
+  let away = true;
+  store.readBytes = async (path) => {
+    if (path !== "b.md" || !away) return files[path] ?? null;
+    away = false;
+    return null;
+  };
+  let last: ExportProgress | undefined;
+  const { record, file } = await run(store as never, false, undefined, undefined, (now) => { last = now; });
+  assert.equal((await checkExport(record, file, quiet)).files, 2);
+  assert.deepEqual(await read(file), { "a.md": 1, "b.md": 1 });
+  assert.deepEqual([last!.files, last!.totalFiles], [2, 2]);
+});
+
+test("an empty file that was there before the export stays, also when the export fails", async () => {
+  const removed: string[] = [];
+  const pick = (name: string, lastModified: number, inside: boolean) => {
+    Object.assign(globalThis, { showSaveFilePicker: async () => ({
+      getFile: async () => new File([], name, { lastModified }),
+      createWritable: async () => { throw new Error("no room"); },
+      remove: async () => { removed.push(name); },
+    }) });
+    return exportVault({ ...synthetic(), holds: async () => inside } as never, { ...quiet, name: "x.zip", includeTrash: false });
+  };
+  try {
+    const before = Date.now() - 60_000, now = Date.now() + 1000;
+    await assert.rejects(pick("Draft.md", before, true), /outside the vault/);
+    await assert.rejects(pick("Draft.md", now, true), /outside the vault/);
+    await assert.rejects(pick("old.zip", before, false), /no room/);
+    assert.deepEqual(removed, []);
+    await assert.rejects(pick("new.zip", now, false), /no room/);
+    assert.deepEqual(removed, ["new.zip"], "the picker's own empty file goes");
+  } finally {
+    Reflect.deleteProperty(globalThis, "showSaveFilePicker");
+  }
 });
 
 test("it stops when asked", async () => {

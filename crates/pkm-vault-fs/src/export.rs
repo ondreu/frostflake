@@ -143,7 +143,12 @@ pub fn export_vault(
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
             // A USB stick's file system may know neither way of not replacing a file.
-            Err(_) if fs::symlink_metadata(target).is_err() => fs::rename(&staged, target)?,
+            Err(_)
+                if fs::symlink_metadata(target)
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound) =>
+            {
+                fs::rename(&staged, target)?;
+            }
             Err(error) => return Err(error),
         }
         #[cfg(unix)]
@@ -209,13 +214,19 @@ fn write_with(
                 state.bytes = before.bytes + bytes.min(expected);
                 go_on(progress(&state))
             };
-            if let Some(entry) = add(&found, &mut out, zip64, &mut tick)? {
-                record.entries.push(entry);
-            }
+            let added = add(&found, &mut out, zip64, &mut tick)?;
             state = before;
-            state.bytes += expected;
-            state.files += usize::from(!found.folder);
-            written.insert(found.name);
+            if let Some(entry) = added {
+                record.entries.push(entry);
+                state.bytes += expected;
+                state.files += usize::from(!found.folder);
+                written.insert(found.name);
+            } else {
+                // Gone, or about to be replaced: a file that is back under
+                // this name in the next round is taken then.
+                state.total_files -= 1;
+                state.total_bytes -= expected;
+            }
             go_on(progress(&state))?;
         }
     }
@@ -716,6 +727,37 @@ mod tests {
         }
         bytes.pop();
         assert!(check_export(&record, &mut io::Cursor::new(&bytes), &mut quiet).is_err());
+    }
+
+    /// A note replaced by deleting it and writing it again is gone for a
+    /// moment. It must not be missing from an export that says it is done.
+    #[test]
+    fn a_file_that_is_back_a_moment_later_is_in_it() {
+        let root = vault();
+        let path = root.path().join("build/out.bin");
+        let mut bytes = Vec::new();
+        let mut last = ExportProgress::default();
+        let mut away = false;
+        let record = write_export(root.path(), false, &mut bytes, &mut |state| {
+            if state.files == 1 && !away {
+                away = true;
+                fs::remove_file(&path).unwrap();
+            } else if away && !path.exists() {
+                fs::write(&path, "again").unwrap();
+            }
+            last = *state;
+            true
+        })
+        .unwrap();
+        let report = check_export(&record, &mut io::Cursor::new(&bytes), &mut quiet).unwrap();
+        assert_eq!(report.files, 3);
+        assert!(
+            record
+                .entries
+                .iter()
+                .any(|entry| entry.name == b"build/out.bin" && entry.size == 5)
+        );
+        assert_eq!((last.files, last.total_files), (3, 3));
     }
 
     /// A file that changes between its two readings is written again, and the
