@@ -43,17 +43,29 @@ const inTurn = <T>(...steps: T[]) => async () => steps.length > 1 ? steps.shift(
 const hex = async (bytes: Uint8Array<ArrayBuffer>) => Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
 const at = (lastModified: number) => ({ lastModified }) as File;
 
-test("a file that is gone for a moment while it is read stays listed, at an unknown time", async () => {
+test("a file that is gone for a moment while it is read is neither left out nor given a guessed time", async () => {
   const files = async () => [{ path: "note.md", size: 3, modified: 1 }];
+  const bytes = new Uint8Array(4);
   // Gone at the look at its time, and gone at the second read.
   for (const vault of [
-    { files, readBytes: inTurn<Uint8Array | null>(new Uint8Array(4)), readFile: inTurn<File | null>(null) },
-    { files, readBytes: inTurn<Uint8Array | null>(new Uint8Array(4), null), readFile: inTurn<File | null>(at(5)) },
+    { files, readBytes: inTurn<Uint8Array | null>(bytes), readFile: inTurn<File | null>(null, at(1)) },
+    { files, readBytes: inTurn<Uint8Array | null>(bytes, null, bytes), readFile: inTurn<File | null>(at(5), at(1)) },
   ]) {
     const listing = revisions(vault, null);
-    assert.deepEqual(await listing.list(), [["note.md", await hex(new Uint8Array(4))]]);
-    assert.equal(listing.modified("note.md"), null, "never the time from before the write");
+    assert.deepEqual(await listing.list(), [["note.md", await hex(bytes)]]);
+    assert.equal(listing.modified("note.md"), 1);
   }
+  const never = revisions({ files, readBytes: inTurn<Uint8Array | null>(bytes), readFile: inTurn<File | null>(null) }, null);
+  await assert.rejects(never.list(), /changing right now/, "no list rather than one without the file");
+});
+
+test("a file deleted while it is read is left out", async () => {
+  const listing = revisions({
+    files: inTurn([{ path: "gone.md", size: 3, modified: 1 }], []),
+    readBytes: inTurn<Uint8Array | null>(new Uint8Array(3)),
+    readFile: inTurn<File | null>(null),
+  }, null);
+  assert.deepEqual(await listing.list(), []);
 });
 
 test("bytes of a later write are not remembered under the time of the listing", async () => {
