@@ -233,9 +233,7 @@ impl Vault {
             let Ok(mut pinned) = Pinned::parse(source.as_deref()) else {
                 return;
             };
-            let changed = paths
-                .iter()
-                .fold(false, |changed, path| pinned.remove(path) || changed);
+            let changed = paths.iter().filter(|path| pinned.remove(path)).count() > 0;
             let base = source.as_deref().map(|text| Revision::of(text.as_bytes()));
             if !changed
                 || self

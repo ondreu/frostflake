@@ -139,8 +139,9 @@ fn many_notes_change_as_one_by_one_and_undo_gives_the_exact_bytes_back() {
     }
     assert_eq!(together.all(), alone.all());
     assert!(together.others().is_empty(), "{:?}", together.others());
-    for at in 0..NOTES {
-        assert_eq!(done[at].path, path(at));
+    assert_eq!(done.len(), NOTES);
+    for (at, done) in done.iter().enumerate() {
+        assert_eq!(done.path, path(at));
         assert_eq!(kept(together.state.path(), &path(at)), [note(at)]);
     }
     // A second time there is nothing to change, and nothing is written.
@@ -184,9 +185,10 @@ fn a_note_that_cannot_be_saved_is_named_and_the_others_are_saved() {
     let fixture = Fixture::new();
     let vault = fixture.vault();
     let locked = fixture.root.path().join(path(40));
-    let mut permissions = fs::metadata(&locked).unwrap().permissions();
+    let writable = fs::metadata(&locked).unwrap().permissions();
+    let mut permissions = writable.clone();
     permissions.set_readonly(true);
-    fs::set_permissions(&locked, permissions.clone()).unwrap();
+    fs::set_permissions(&locked, permissions).unwrap();
     fs::remove_file(fixture.root.path().join(path(41))).unwrap();
     fs::write(
         fixture.root.path().join(path(42)),
@@ -223,8 +225,7 @@ fn a_note_that_cannot_be_saved_is_named_and_the_others_are_saved() {
         assert_eq!(fixture.text(&step.path) == "Someone else.\n", changed);
     }
     assert_eq!(fixture.text(&path(12)), note(12));
-    permissions.set_readonly(false);
-    fs::set_permissions(&locked, permissions).unwrap();
+    fs::set_permissions(&locked, writable).unwrap();
 }
 
 #[test]
