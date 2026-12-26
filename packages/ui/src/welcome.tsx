@@ -501,8 +501,6 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
       </div>}
       {asked !== null && <FolderQuestion folder={host.folderName?.(asked) ?? asked} busy={working} onAnswer={(edit) => void open(asked, { edit })} onCancel={() => setAsked(null)} />}
       <AppContextMenu />
-      <button type="button" className="secondary welcome-motion" aria-pressed={settings.welcomeSnow}
-        onClick={() => update({ welcomeSnow: !settings.welcomeSnow })}>{t("welcome.snowfall", "Snowfall")}</button>
     </main>
   );
 }

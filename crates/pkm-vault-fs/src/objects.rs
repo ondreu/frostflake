@@ -200,11 +200,11 @@ impl Vault {
                     continue;
                 }
                 if let Some(word) = registry.get(&property.key).and_then(Json::as_str) {
-                    property.kind = property_kind_from_registry(word);
+                    property.take_kind(property_kind_from_registry(word));
                 } else if property.default.is_none()
                     && let Some(word) = self.infer_property_type(&property.key)
                 {
-                    property.kind = property_kind_from_registry(word);
+                    property.take_kind(property_kind_from_registry(word));
                 }
                 property.drop_unfit_hints();
             }
@@ -296,9 +296,20 @@ impl Vault {
         let mut updates = Vec::new();
         if !dry_run {
             updates = self.inferred_type_updates(&kind)?;
+            let registry = self.property_types()?;
             for property in &mut kind.properties {
-                if let Some((_, word)) = updates.iter().find(|(key, _)| *key == property.key) {
-                    property.kind = property_kind_from_registry(word);
+                if property.kind == PropertyKind::Link {
+                    continue;
+                }
+                let word = registry
+                    .get(&property.key)
+                    .and_then(Json::as_str)
+                    .or_else(|| {
+                        let (_, word) = updates.iter().find(|(key, _)| *key == property.key)?;
+                        Some(word)
+                    });
+                if let Some(word) = word {
+                    property.take_kind(property_kind_from_registry(word));
                 }
             }
         }

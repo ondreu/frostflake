@@ -2,6 +2,7 @@ import { FileIcon, LinkIcon } from "./file-icon";
 import { createElement, createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { closesFence, readings } from "./edit-map";
+import { useSettings } from "./settings";
 import { createPortal } from "react-dom";
 import "./embeds.css";
 import { MermaidDiagram } from "./mermaid-view";
@@ -31,7 +32,7 @@ import { plainSnippet } from "./display-copy";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
 import type { FileKind, NoteHost, PropertyEdit, Snapshot, TableEdit, Unit } from "./host";
 import { csvFromTableFence, noteEol } from "./csv-fence";
-import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, webHref, type Cell, type Inline } from "./units";
+import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, visible, webHref, type Cell, type Inline } from "./units";
 import { artifactFence, fenceKind } from "./fence-info";
 import { sanitizeHtmlBlock } from "./sanitized-html";
 import { highlightedParts, highlightTokens, type HighlightToken } from "./highlight";
@@ -255,6 +256,17 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
     width={size.width} height={size.height} className="att-markdown" open={open} />;
 }
 
+/** A table of an embedded note: read, never edited from here. */
+function EmbeddedTable({ unit, ctx }: { unit: Unit; ctx: PartsContext }) {
+  const [head = [], ...rows] = unit.cells;
+  const row = (cells: Cell[], Tag: "th" | "td") => head.map((_, column) => <Tag key={column} style={{ textAlign: unit.aligns[column] ?? undefined }}>
+    {cells[column] && <InlineView nodes={cellInline(cells[column].inline)} ctx={ctx} />}</Tag>);
+  return <div className="embed-table"><table>
+    <thead><tr>{row(head, "th")}</tr></thead>
+    <tbody>{rows.map((cells, index) => <tr key={index}>{row(cells, "td")}</tr>)}</tbody>
+  </table></div>;
+}
+
 /** The read-only units of an embedded note, drawn with the same inline parts as the note itself. */
 function EmbeddedBlocks({ units, source, ctx, insideCallout = false, setMark }: {
   units: Unit[]; source: string; ctx: PartsContext; insideCallout?: boolean;
@@ -277,19 +289,16 @@ function EmbeddedBlocks({ units, source, ctx, insideCallout = false, setMark }: 
         <CalloutBlock raw={sliceBytes(source, unit.start, unit.end)} ctx={ctx} />
       </EmbedPlaceContext.Provider>;
     }
-    if (insideCallout && unit.kind === "quote") {
+    if (unit.kind === "quote") {
       return <blockquote key={index}><InlineView nodes={unit.inline} ctx={ctx} /></blockquote>;
     }
-    if (insideCallout && (unit.kind === "fence" || unit.kind === "rule" || unit.kind === "math_block")) {
-      return <BlockBody key={index} unit={unit} content={sliceBytes(source, unit.content_start, unit.content_end)} ctx={ctx} />;
+    if (unit.kind === "table") return <EmbeddedTable key={index} unit={unit} ctx={ctx} />;
+    if (["fence", "indented_code", "math_block", "rule", "html", "reference", "footnote_definition"].includes(unit.kind)) {
+      return <BlockBody key={index} unit={unit} content={visible(sliceBytes(source, unit.content_start, unit.content_end))} ctx={ctx} />;
     }
-    if (unit.kind === "fence" || unit.kind === "indented_code") {
-      return <pre key={index}><code>{sliceBytes(source, unit.start, unit.end)}</code></pre>;
-    }
-    if (unit.kind === "html") {
-      return <div key={index} className="u-html"
-        dangerouslySetInnerHTML={{ __html: sanitizeHtmlBlock(sliceBytes(source, unit.content_start, unit.content_end)) }} />;
-    }
+    // The parser gives a formula on lines of its own as a paragraph.
+    const tex = unit.kind === "paragraph" ? mathBlockOf(visible(sliceBytes(source, unit.content_start, unit.content_end))) : null;
+    if (tex) return <MathSpan key={index} tex={tex} display />;
     const { task } = unit;
     if (task) {
       const box = setMark ? null : place?.({ t: "text", text: "", start: task.offset - 1, end: task.offset + 2 });
@@ -331,7 +340,7 @@ export function CalloutBlock({ raw, ctx }: { raw: string; ctx: PartsContext }) {
     : body?.trim() ? <p role="status">{t("callout.loading", "Rendering callout…")}</p> : null;
   return callout.folding
     ? <details className="glacier-callout" data-kind={callout.name} open={callout.folding === "open"}>
-      <summary>{header}</summary><div>{content}</div>
+      <summary>{header}<Icon name="chevron" className="callout-fold" /></summary><div>{content}</div>
     </details>
     : <aside className="glacier-callout" data-kind={callout.name}><header>{header}</header><div>{content}</div></aside>;
 }
@@ -463,6 +472,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
   canWrite?: boolean;
 }) {
   const [found, setFound] = useState<FoundEmbed>(null);
+  const { settings } = useSettings();
   useEffect(() => {
     let live = true;
     setFound(null);
@@ -592,7 +602,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     && (found.kind === "note" || found.kind === "base")) {
     const ctx: PartsContext = {
       host, notePath: from,
-      settings: { relativeDates: false, loadRemote: false },
+      settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
       follow, openPath: open, canWrite,
     };
     return <FramedEmbed host={host} path={found.path} open={open}>{found.kind === "note"

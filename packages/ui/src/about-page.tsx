@@ -3,10 +3,13 @@ import { Row, SetCard } from "./settings";
 import mark from "../../../assets/brand/frostflake.svg?raw";
 
 const REPOSITORY = "https://github.com/ondreu/frostflake";
+declare const __APP_VERSION__: string;
+/** Put in by the build. */
+const VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "";
 /** A new issue with a few headings to fill in; nothing about the person, the device or the notes goes along. */
 const issue = (title: string, body: string) =>
   `${REPOSITORY}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
-const BUG = issue("Bug: ", "**What happened**\n\n\n**What I expected**\n\n\n**How to make it happen again**\n\n1. \n\n**Where** (web, Linux, Android; version)\n\n");
+const BUG = issue("Bug: ", "**What happened**\n\n\n**What I expected**\n\n\n**How to make it happen again**\n\n1. \n\n**Where** (web, Linux, Android)\n\n" + (VERSION ? `**Version** ${VERSION}\n` : ""));
 const FEATURE = issue("Idea: ", "**What I want to do**\n\n\n**What would help**\n\n");
 
 /** Settings → About: who the app is, and the way to its source and its issues. */
@@ -16,6 +19,7 @@ export function AboutPage() {
     <section className="about-hero" aria-label={t("app.name", "Frostflake")}>
       <span className="about-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: mark }} />
       <h3>{t("app.name", "Frostflake")}</h3>
+      {VERSION && <p className="about-version">{t("settings.about.version", "Version {version}", { version: VERSION })}</p>}
       <p className="about-motto">{t("app.motto", "Preserve your thoughts. Crystallize your knowledge.")}</p>
     </section>
     <SetCard>

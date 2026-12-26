@@ -22,6 +22,7 @@ mod frame_rate;
 mod imports;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod memory;
+mod outside;
 mod pairing;
 pub mod panic_log;
 mod search_model;
@@ -5252,12 +5253,8 @@ fn arguments() -> io::Result<Arguments> {
 /// string, so the address is checked again here.
 #[tauri::command]
 fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
-
     let url = web_url(&url).ok_or("Only web addresses open in the browser.")?;
-    app.opener()
-        .open_url(url.as_str(), None::<&str>)
-        .map_err(|error| error.to_string())
+    outside::open(&app, url.as_str())
 }
 
 /// The address as a web URL the system browser may open, or None. Only http

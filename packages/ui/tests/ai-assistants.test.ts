@@ -438,7 +438,7 @@ test("an error never repeats the message, a note, the instructions, the memory o
 });
 
 test("nothing a provider writes is shown or kept, however short", async () => {
-  for (const streamed of [false, true]) for (const said of ["cannot parse 'pin 1234'", "Unknown word: Jana", "zq"]) {
+  for (const streamed of [false, true]) for (const said of ["cannot parse 'pin 1234'", "Unknown word: Jana", "z~"]) {
     const error = { message: said, type: said, code: said, param: said };
     const { map, run } = setup([streamed ? stream([{ error }]) : new Response(JSON.stringify({ error }), { status: 400 })], { shareMode: "never", shareAddress: MAIN });
     const { host } = vault();
