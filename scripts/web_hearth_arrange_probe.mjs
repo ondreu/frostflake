@@ -114,17 +114,24 @@ async function desktop(colorScheme) {
   // Past the neighbour on a dashboard with no free row: they change places, before the button is up.
   await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 8, y, { steps: 2 });
   await drop.waitFor();
-  const seen = [];
+  // Noted in the page: on a slow machine a glide begins and ends between two looks from here.
+  await page.evaluate(() => {
+    window.glides = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, timing) {
+      if (this.dataset?.cardId === "notes") window.glides.push({ from: JSON.stringify(frames[0]), to: JSON.stringify(frames.at(-1)), ms: typeof timing === "number" ? timing : timing?.duration });
+      return animate.call(this, frames, timing);
+    };
+  });
   for (let step = 1; step <= 12; step++) {
     await page.mouse.move(x + (over[0] - x + 240) * step / 12, y + 30, { steps: 2 });
     assert.equal(await drop.count(), 1, "the drop place is in sight all the way");
-    seen.push(await page.evaluate(() => document.querySelector('[data-card-id="notes"]').getBoundingClientRect().left));
   }
-  const gliding = await page.evaluate(() => document.querySelector('[data-card-id="notes"]').getAnimations().length);
+  const glides = await page.evaluate(() => window.glides);
   await page.waitForTimeout(80);
   await shot("4-dragging");
   assert.deepEqual(await cell("notes"), ["1 / span 6", "1 / span 4"], "the neighbour has moved aside");
-  assert.ok(gliding || new Set(seen.map(Math.round)).size > 2, "it glides there");
+  assert.ok(glides.some(({ from, to, ms }) => from !== to && ms > 0), `it glides there: ${JSON.stringify(glides)}`);
   assert.equal((await read()).revision, saved.revision, "nothing is saved while the card is in the hand");
   await page.keyboard.press("Escape");
   await settled();
