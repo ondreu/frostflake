@@ -1537,7 +1537,8 @@ async function scenario(kind, url, workspace) {
   const baseCard = page.locator(`article.base-card[data-path="${OLD}"]`);
   await baseCard.waitFor();
   assert.deepEqual(await baseCard.locator(".bv-prop").allTextContents(), ["done"]);
-  assert.equal(await baseCard.locator(".bv-title").innerText(), "Old survey", "the card title drops the .md suffix");
+  // Not innerText: a card is drawn once it is on the screen, and has none before.
+  assert.equal(await baseCard.locator(".bv-title").textContent(), "Old survey", "the card title drops the .md suffix");
   // Board by groupBy, calendar by dateField. A pinboard hint from
   // an older file is no layout any more: its notes show as a table.
   await page.getByRole("tab", { name: "Done board" }).click();
