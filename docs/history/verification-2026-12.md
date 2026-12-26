@@ -3049,7 +3049,8 @@ Branch `claude/eloquent-ramanujan-4iur1y`, in a session container without
      (`a_file_deleted_while_it_did_not_sync_comes_back_and_stays_elsewhere`).
   5. A folder with notes that joins a group, cut off before its first session:
      the device did not know yet that it was let in, its view hid its own notes,
-     and they were deleted from the folder until it met the group again
+     and they were deleted from the folder until it met the group again. With
+     more than 32 MB, shortening the log gave up their bytes for good
      (`a_device_cut_off_before_its_approval_keeps_its_files`, and the part `cut`
      of `web_mesh.mjs`). Found by the review.
 - Known: one file that cannot be written, for lack of space say, holds up all

@@ -125,7 +125,7 @@ between the two devices (QUIC with their device keys).
   its cap are as before.
 
 A device that was let in but has not heard so, because the connection went
-first, has its notes taken in, and nothing in its folder is touched until then.
+first, treats its own notes as any member does, and shares them once it hears.
 Any device that learns it was removed leaves its folder alone from then on:
 what was written there since stays there, and nothing goes out.
 

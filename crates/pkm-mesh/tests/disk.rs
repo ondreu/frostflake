@@ -948,11 +948,20 @@ fn a_device_cut_off_before_its_approval_keeps_its_files() {
         applied: Applied::default(),
         saved: Vec::new(),
     };
-    node.folder.put("Mine.md", "mine\n");
+    first
+        .replica
+        .write_based("Both.md", Some(b"the desk's\n".to_vec()), &[]);
+    for path in ["Mine.md", "Never touched.md", "Both.md", "Gone.md"] {
+        node.folder.put(path, &format!("mine: {path}\n"));
+    }
+    node.reconcile();
     for round in 0..3 {
         node.reconcile();
         // As after a start, and after a session that failed.
         node.device.refresh_cutoffs();
+        // As a large folder's log is, which gives up bytes nobody can see.
+        node.device.compact(0).unwrap();
+        node.folder.remove("Gone.md");
         let text = format!("mine {round}\n");
         node.folder.put("Mine.md", &text);
         node.reconcile();
@@ -965,5 +974,18 @@ fn a_device_cut_off_before_its_approval_keeps_its_files() {
     assert_eq!(node.folder.text("Theirs.md").as_deref(), Some("theirs\n"));
     assert_eq!(node.folder.text("Mine.md").as_deref(), Some("mine 2\n"));
     assert_eq!(first.replica.view()["Mine.md"], b"mine 2\n");
-    assert!(first.replica.pending_conflicts().is_empty());
+    assert_eq!(
+        first.replica.view()["Never touched.md"],
+        b"mine: Never touched.md\n"
+    );
+    for replica in [&first.replica, &node.device.replica] {
+        assert!(!replica.view().contains_key("Gone.md"), "deleted here");
+        assert!(!replica.is_waiting("Mine.md") && !replica.is_waiting("Never touched.md"));
+        let [conflict] = &replica.pending_conflicts()[..] else {
+            panic!("one conflict");
+        };
+        let mut texts = [conflict.shown.clone(), conflict.other.clone()];
+        texts.sort();
+        assert_eq!(texts, ["mine: Both.md\n", "the desk's\n"], "both are there");
+    }
 }

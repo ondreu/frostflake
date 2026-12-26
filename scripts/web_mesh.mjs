@@ -552,6 +552,15 @@ const parts = {
     await newNotebook(page, "Mine");
     const mine = Array.from({ length: 4 }, (_, n) => [`Mine ${n}.md`, `my own note ${n}\n`]);
     for (const [path, body] of mine) await write(page, path, body);
+    // More than the records hold before they are shortened.
+    const [films, film] = [6, 6 * 1024 * 1024];
+    await page.evaluate(async ([films, film]) => {
+      for (let n = 0; n < films; n++) {
+        const bytes = new Uint8Array(film);
+        for (let at = 0; at < film; at += 65536) crypto.getRandomValues(bytes.subarray(at, at + 65536));
+        await window.pkmSpike.store.writeIf(`Films/${n}.bin`, bytes, null);
+      }
+    }, [films, film]);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
     await page.getByRole("button", { name: "Join a synced notebook" }).click();
@@ -578,6 +587,11 @@ const parts = {
     web.line.mend();
     await page.evaluate(() => dispatchEvent(new Event("online")));
     await until("the notes of both", async () => await native.read(mine[3][0]) === mine[3][1] && await read(page, "Note.md") === "from the desk\n", 60_000);
+    await until("the large files on the desk", async () => {
+      const sizes = await Promise.all(Array.from({ length: films }, (_, n) => stat(join(native.vault, `Films/${n}.bin`)).then(({ size }) => size, () => null)));
+      if (sizes.some((size) => size !== film)) throw new Error(JSON.stringify(sizes));
+      return true;
+    }, 90_000);
     await whole("once connected");
     for (const [path, body] of mine) assert.equal(await native.read(path), body);
     await secretsOf(page, web);
