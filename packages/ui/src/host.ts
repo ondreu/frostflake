@@ -1857,6 +1857,8 @@ export type CanvasCardEdit = {
   /** The size of a text card's words; `null` gives them the usual size. */
   textSize?: "large" | null;
   color?: CanvasColor | null;
+  /** The name of a group; `null` removes it. */
+  label?: string | null;
 };
 
 /** A node to add to a canvas, in JSON Canvas form; the caller chooses the id. */

@@ -128,10 +128,6 @@
 .welcome-choices .welcome-choice > span { display: grid; gap: var(--space-1); min-width: 0; }
 .welcome-choices b { font-size: 1.0625rem; font-weight: 600; letter-spacing: -.01em; }
 .welcome-choices small { color: var(--color-text-secondary); font-size: .875rem; font-weight: 400; line-height: 1.4; text-wrap: balance; }
-.quiet-welcome .welcome-motion { position: absolute; z-index: 1; inset: auto var(--space-5) var(--space-5) auto; background: var(--color-surface); color: var(--color-text-secondary); }
-.quiet-welcome .welcome-motion:hover:not(:disabled) { background: var(--color-surface-2); color: var(--color-text); }
-.quiet-welcome .welcome-motion::before { content: ""; width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: var(--radius-pill); }
-.quiet-welcome .welcome-motion[aria-pressed="true"]::before { border-color: var(--color-accent-ink); background: var(--color-accent-ink); }
 
 /* ---------- a step: it takes the place of the notebooks on the page ---------- */
 .quiet-welcome .welcome-card { width: min(640px, 100%); min-width: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; gap: var(--space-5); overflow-wrap: anywhere; animation: welcome-step var(--motion-slow) var(--ease-ui); }
@@ -232,7 +228,6 @@ dialog.folder-question .welcome-choice:hover:not(:disabled) { border-color: var(
   .quiet-welcome:not([data-first="true"]) .welcome-choices .welcome-choice:first-child { grid-column: 1 / -1; }
   .quiet-welcome:not([data-first="true"]) .welcome-choices .welcome-choice:not(:first-child, :disabled) small { display: none; }
   .quiet-welcome[data-first="true"] .welcome-choices { grid-template-columns: minmax(0, 1fr); }
-  .quiet-welcome .welcome-motion { display: none; }
   .quiet-welcome .welcome-back { margin-block-start: 0; }
   :root[data-keyboard] .welcome-page { padding-block-end: calc(var(--space-7) + var(--keyboard-inset)); }
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { curvePoint, drawCurve, gridSpacing, type EdgeEnd, type Rect } from "./canvas";
+import { curvePoint, drawCurve, texturePlace, type EdgeEnd, type Rect } from "./canvas";
 import { CanvasGlide, onPixels, viewBetween, type GlideEdge, type View } from "./canvas-glide";
 import { stillness } from "./motion";
 
@@ -90,9 +90,13 @@ export function useBoardView(frame: RefObject<HTMLElement | null>) {
     const [board, plane, { x, y, scale }] = [frame.current, planeOf(frame), shown.current];
     if (!board || !plane) return;
     plane.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
-    const spacing = gridSpacing(scale);
-    board.style.backgroundSize = `${spacing}px ${spacing}px`;
-    board.style.backgroundPosition = `${x}px ${y}px`;
+    const texture = board.querySelector<HTMLElement>(":scope > .canvas-texture");
+    if (texture) {
+      const dots = texturePlace(shown.current);
+      texture.style.transform = `translate(${dots.x}px, ${dots.y}px) scale(${dots.scale})`;
+      texture.style.setProperty("--dot", `${1 / dots.scale}px`);
+      texture.style.width = texture.style.height = `${dots.room * 100}%`;
+    }
     for (const follow of followers.current) follow(shown.current);
   }, [frame]);
 

@@ -797,3 +797,22 @@ export function gridSpacing(scale: number, grid = GRID): number {
   while (spacing > 0 && spacing < 12) spacing *= 2;
   return spacing;
 }
+
+/** The size of one tile of the board's texture, in whole pixels; canvas.css draws it. */
+export const TEXTURE_TILE = 40;
+
+/**
+ * Where the layer with the dots stands. Browsers round the tiles of a
+ * background to whole pixels, so dots sized by the zoom drift away from the
+ * cards; the layer keeps its tiles and is itself scaled and moved, as the
+ * cards are. A dot stands on every line of the grid that is shown, counted from
+ * the board's zero, so when every other dot goes the rest stay where they are.
+ */
+export function texturePlace(view: { x: number; y: number; scale: number }): { x: number; y: number; scale: number; room: number } {
+  const spacing = gridSpacing(view.scale);
+  // The first dot at or before the edge, and the half tile before it.
+  const along = (from: number) => ((from % spacing) + spacing) % spacing - 1.5 * spacing;
+  const scale = spacing / TEXTURE_TILE;
+  // How many boards wide the layer is to cover the board once scaled: in doublings, so it seldom changes while the view zooms.
+  return { x: along(view.x), y: along(view.y), scale, room: 2 ** Math.ceil(Math.log2(1.5 / scale)) };
+}

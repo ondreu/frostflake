@@ -60,6 +60,9 @@ try {
     let root = await open(OLD);
     const names = await nav(root).getByRole("button").evaluateAll((all) => all.map((one) => one.textContent.trim()).filter(Boolean));
     assert.deepEqual(names, [...PAGES, ...(phone ? [] : ["Keyboard"]), "About"], `${shell}: pages in order`);
+    await nav(root).getByRole("button", { name: "About" }).click();
+    assert.match(await root.locator(".about-version").textContent(), /^Version \d+\.\d+\.\d+/, `${shell}: About says which build this is`);
+    await back(root);
     for (const name of names) {
       await nav(root).getByRole("button", { name, exact: true }).click();
       await root.getByRole("heading", { name, exact: true, level: 2 }).waitFor();

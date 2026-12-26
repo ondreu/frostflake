@@ -353,6 +353,7 @@ pub fn canvas_edit(source: &[u8], request: &[u8]) -> (i32, String) {
                     text: edit.text,
                     text_size: None,
                     color: None,
+                    label: None,
                 },
             ),
         ),

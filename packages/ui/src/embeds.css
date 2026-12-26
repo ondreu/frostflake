@@ -20,6 +20,8 @@
 .embed-framed { position: relative; }
 .embed-framed:is(:hover, :focus-within) > .embed-bar { opacity: 1; pointer-events: auto; }
 .embed-framed:has(> :is(.embed-note, .base-embed)) > .embed-bar { inset: 0 0 auto auto; }
+/* An artifact has a button of its own: it stands before the bar, in one row with it. */
+.embed-framed:has(> .embed-bar) > .embed-window > .embed-full { inset: 12px 52px auto auto; }
 .media-resize[data-resizing] > .embed-bar { opacity: 0; }
 .media-resize[data-small] > .embed-bar { inset: 0 auto auto calc(100% + 18px); }
 .media-resize[data-small] > .embed-bar::after { content: ""; position: absolute; inset: 0 100% 0 auto; width: 18px; }
@@ -175,6 +177,7 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
 @media (hover: none) {
   .embed-bar { opacity: .8; pointer-events: auto; }
   .embed-bar .icobtn { width: 40px; height: 40px; }
+  .embed-framed:has(> .embed-bar) > .embed-window > .embed-full { inset-inline-end: 64px; width: 40px; height: 40px; }
   .media-resize[data-small] > .embed-bar { top: 50%; transform: translateY(-50%); padding: 0; background: none; box-shadow: none; }
   .media-resize > .embed-bar .icobtn:not(.embed-more), .media-handle, .table-handle, .table-edge-add { display: none; }
   .note-table > .embed-bar { position: static; display: flex; justify-content: flex-end; order: 9; box-shadow: none; background: none; padding: 0; }
@@ -196,3 +199,9 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
 .preview .web-embed-bar { min-height: 42px; padding: 0 var(--space-3) 0 var(--space-4); font-size: var(--type-ui); font-weight: 600; }
 .preview .web-embed-bar button { min-height: 30px; background: none; box-shadow: none; color: var(--color-text-secondary); font-weight: 500; }
 .preview .web-embed-off { padding: var(--space-3) var(--space-4) var(--space-4); }
+
+/* A table inside an embedded note: read only, so no handles. */
+.embed-table { margin: var(--space-2) 0; overflow-x: auto; }
+.embed-table table { border-collapse: collapse; }
+.embed-table :is(th, td) { padding: var(--space-1) var(--space-3); border: 1px solid var(--color-border); text-align: start; vertical-align: top; overflow-wrap: normal; }
+.embed-table th { font-weight: 650; }

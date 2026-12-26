@@ -570,7 +570,7 @@ asks for no typed date. The day's name stands once, above its note.
 
 ### Graph
 
-Notes as dots, wikilinks as thin solid lines, similar notes as dotted arcs. The color groups are adjoining, lightly tinted areas of one map with one outline; nothing glows and no gap separates them. Click opens the second editor; preserve graph state. Opening a note from the graph shows it as a peek in the side panel at the peek width (480 px by default, 360 to min(720, 50 % of the window)), which is remembered apart from the normal width (300 px by default, 240 to min(520, 40 % of the window)); double-clicking the grip resets either. Switching the main tab to another note closes the peek and restores the normal width.
+Notes as dots, wikilinks as thin solid lines, similar notes as dotted arcs. Every note, linked or not, stands on a soft ground in the color of its object type (or its folder or tag, where it has no type); grounds that meet are adjoining areas of one map with one outline. Click opens the second editor; preserve graph state. Opening a note from the graph shows it as a peek in the side panel at the peek width (480 px by default, 360 to min(720, 50 % of the window)), which is remembered apart from the normal width (300 px by default, 240 to min(520, 40 % of the window)); double-clicking the grip resets either. Switching the main tab to another note closes the peek and restores the normal width.
 
 - **Pointing.** The mouse takes a note only on it (its dot and 3 px around); a finger has more room. A click opens the note. On touch the first tap shows the note with its links, the second opens it, and a tap beside the notes lets go.
 - **Calm.** The note under the pointer gets its ring at once. Its links light up, and the others step back, only when the pointer rests on it for about a tenth of a second, and softly; a pointer that crosses the graph changes nothing, and from one note to the next the graph does not brighten in between. Customize switches the stepping back off.
@@ -605,11 +605,19 @@ know are kept.
 - **Text size.** New text cards have larger text (22 px at 100%), kept in the
   file as `"textSize": "large"`; other apps ignore the field. Cards without it
   look as they always did. The menu changes it.
-- **Web pages.** A link is a card: title, a sentence, address and picture as far
-  as the app can read them, "Open in browser" and, unless the site refuses,
-  "Show the page here", remembered for the site on this device. YouTube, X and
-  addresses made for embedding are shown at once. Never a blank frame by
-  itself (`docs/web-embeds.md`).
+- **Web pages.** A link shows the page itself. A site that refuses frames is a
+  card that says so, with title, address and "Open in browser". Any page can be
+  made a card ("Show as a card") and a page again; the choice is remembered for
+  the site on this device. With remote content off nothing is loaded before
+  "Load" (`docs/web-embeds.md`).
+- **Pictures.** A card moves by its picture too. Ctrl+V or Paste in the menu
+  makes a picture or a screenshot from the clipboard a picture card where the
+  pointer is, in the shape of the picture; the file goes where attachments go.
+- **Groups.** A double click on a group's label, Enter or F2 on the group, or
+  its menu names it there on the board. A selected group without a name shows
+  "Name the group" in the label's place. An empty name takes the label away.
+- **Dots.** They stand on the grid that cards snap to and stay where they are on
+  the board while it moves and zooms; zoomed far out, every other one goes.
 - **Order.** Cards lie over groups and a smaller group over a larger one, so
   everything can be selected and connected.
 

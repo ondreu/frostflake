@@ -197,21 +197,9 @@ async function run({ name, width, height, dark = false, still = false }) {
     }
     ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name}: nothing scrolls sideways`);
 
-    // As a snowflake: every note is in view, on one of six arms.
-    await panel.getByRole("button", { name: "Snowflake", exact: true }).click();
-    assert.equal(await panel.getByRole("slider", { name: "Repulsion" }).count(), 0, "nothing pushes notes that have a place");
-    await page.waitForTimeout(still ? 1500 : 5000);
-    await shot("flake");
-    ok(await panel.getByRole("button", { name: "Snowflake", exact: true, pressed: true }).count() === 1, `${name}: the shape can be picked`);
-    ok(inside(await places(), await graph.locator(".graph-stage").boundingBox()), `${name}: the whole snowflake is in view`);
-    const arms = await page.evaluate(() => {
-      const list = [...document.querySelectorAll(".graph-node")].map((node) => [Number(node.dataset.x), Number(node.dataset.y)]);
-      const far = Math.max(...list.map(([x, y]) => Math.hypot(x, y)));
-      return new Set(list.filter(([x, y]) => Math.hypot(x, y) > far / 3).map(([x, y]) => (Math.round((Math.atan2(y, x) + Math.PI / 2) / (Math.PI / 3)) + 6) % 6)).size;
-    });
-    ok(arms >= 5, `${name}: the notes stand on the arms (${arms})`);
-
-    await panel.getByRole("button", { name: "Free", exact: true }).click();
+    // The snowflake is gone from the choices, and from what an older version saved.
+    ok(await panel.getByText("Snowflake").count() === 0 && await panel.getByRole("group", { name: "Shape" }).count() === 0, `${name}: no layout to choose`);
+    await page.evaluate(() => { const key = "pkm-graph"; localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), shape: "flake" })); });
 
     // The choices are kept, and one button brings the usual look back.
     await page.reload();
