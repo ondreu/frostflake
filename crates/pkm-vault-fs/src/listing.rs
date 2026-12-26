@@ -112,6 +112,16 @@ pub(crate) fn is_sheet(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"))
 }
 
+/// Whether [`Vault::list_paths`] gives a file of this name.
+pub(crate) fn is_listed(name: &str) -> bool {
+    is_markdown(name)
+        || is_base(name)
+        || is_sheet(name)
+        || is_canvas(name)
+        || is_excalidraw(name)
+        || is_artifact(name)
+}
+
 /// Sort key: folders before notes, then by name. Other files sort with the
 /// notes.
 fn key(is_folder: bool, name: &str) -> String {
@@ -125,13 +135,7 @@ impl Vault {
     pub fn list_paths(&self) -> Result<Vec<String>, VaultError> {
         let mut paths = Vec::new();
         crate::search::visit_files(&self.root, "", &self.access, false, &mut |_, name, path| {
-            if is_markdown(name)
-                || is_base(name)
-                || is_sheet(name)
-                || is_canvas(name)
-                || is_excalidraw(name)
-                || is_artifact(name)
-            {
+            if is_listed(name) {
                 paths.push(path.to_owned());
             }
             Ok(())

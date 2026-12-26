@@ -1,5 +1,7 @@
 import { clickRefusal, type ClickRefusal } from "./artifact-gesture.ts";
+import { findPaths, isThere, pathsOf, pathsThere } from "./vault-paths.ts";
 import { undoPatches } from "./history.ts";
+import { baseViews, rowsOf, someRows } from "./base-rows.ts";
 import type { DailySettings, FolderEntry, NoteHost, Patch, PinnedEntry, SearchHit, VaultTask } from "./host";
 import { APPEND_NOTE, type ArtifactAction, type ArtifactQuery, type ArtifactCapability } from "./artifact-permissions.ts";
 import type { VaultManifest } from "./artifact-vault-api.ts";
@@ -160,11 +162,10 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
   async function todayEntry() {
     if (!options.host.listDailyNotes) throw new Error("Daily notes are unavailable.");
     const today = options.today?.() ?? localDate();
-    const [page, paths] = await Promise.all([
-      options.host.listDailyNotes(undefined, 20, options.dailySettings?.()), options.host.listPaths(),
-    ]);
-    const available = new Set(paths);
-    return page.notes.find((note) => note.date === today && isNotePath(note.path) && available.has(note.path)) ?? null;
+    const page = await options.host.listDailyNotes(undefined, 20, options.dailySettings?.());
+    const notes = page.notes.filter((note) => note.date === today && isNotePath(note.path));
+    const available = await pathsThere(options.host, notes.map((note) => note.path));
+    return notes.find((note) => available.has(note.path)) ?? null;
   }
   /** The daily notes from `from` on, newest first. A host gives at most 100 at a time. */
   async function dailySince(from: string) {
@@ -185,8 +186,8 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
   }
   async function safeRecent(source: (() => Promise<{ path: string; title: string }[]>) | undefined, capability: ArtifactCapability) {
     if (!source) throw new Error("This notes list is unavailable.");
-    const [notes, paths] = await Promise.all([source(), options.host.listPaths()]);
-    const available = new Set(paths);
+    const notes = await source();
+    const available = await pathsThere(options.host, notes.map((note) => note.path));
     return notes.filter((note) => isNotePath(note.path) && available.has(note.path)).slice(0, ARTIFACT_BRIDGE_LIMITS.rows)
       .map((note) => ({ token: rememberNote(note.path, capability), title: clip(note.title, 160) }));
   }
@@ -195,12 +196,14 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
    * a week ago, then the other notes in an order that changes once a day.
    * Works from the file list alone and opens nothing.
    */
-  async function resurfaceOrder(): Promise<{ path: string; reason: string | null }[]> {
+  async function resurfaceOrder(): Promise<{ picks: { path: string; reason: string | null }[]; total: number }> {
     const today = options.today?.() ?? localDate();
     const recent = new Set((await options.recentNotes?.() ?? []).slice(0, 12).map((note) => note.path));
-    const paths = (await options.host.listPaths()).filter(isNotePath);
-    const available = new Set(paths);
+    // Of a large vault some notes from all over it, others each day.
+    const [{ paths: found, total }] = await findPaths(options.host, [{ endings: [".md"], spread: mix(today) }]);
+    const paths = found.filter(isNotePath);
     const daily = options.host.listDailyNotes ? await dailySince(earlierDay(today, 12)).catch(() => []) : [];
+    const available = await pathsThere(options.host, daily.map((note) => note.path));
     const dailyPaths = new Set(daily.map((note) => note.path));
     const picks = ([["year", 12], ["month", 1], ["week", 0]] as const).flatMap(([reason, months]) => {
       const day = earlierDay(today, months);
@@ -209,7 +212,8 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     });
     const rest = paths.filter((path) => !dailyPaths.has(path) && !recent.has(path) && !/(?:^|\/)templates?\//i.test(path))
       .map((path) => ({ path, order: mix(`${today}:${path}`) })).sort((a, b) => a.order - b.order || a.path.localeCompare(b.path));
-    return [...picks, ...rest.map(({ path }) => ({ path, reason: null }))];
+    const all = [...picks, ...rest.map(({ path }) => ({ path, reason: null }))];
+    return { picks: all, total: all.length + total - found.length };
   }
   async function query(name: ArtifactQuery, args: Record<string, unknown>) {
     const capability: ArtifactCapability = `vault:query:${name}`;
@@ -252,7 +256,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     if (name === "frequent-notes") {
       if (!options.frequentNotes) throw new Error("Frequent notes are unavailable.");
       if (!await allowed(capability, "Allow this artifact to query frequent notes?")) throw new Error(NOT_ALLOWED);
-      const available = new Set(await options.host.listPaths());
+      const available = await pathsThere(options.host, options.frequentNotes);
       return options.frequentNotes.filter((path) => isNotePath(path) && available.has(path)).slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((path) => ({
         token: rememberNote(path, capability), title: safeNoteTitle(path),
       }));
@@ -260,8 +264,8 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     if (name === "pinned-notes") {
       if (!options.host.listPinned) throw new Error("Pinned notes are unavailable.");
       if (!await allowed(capability, "Allow this artifact to query pinned notes?")) throw new Error(NOT_ALLOWED);
-      const [pinned, paths] = await Promise.all([options.host.listPinned(), options.host.listPaths()]);
-      const available = new Set(paths);
+      const pinned = await options.host.listPinned();
+      const available = await pathsThere(options.host, pinned.map((pin) => pin.path));
       return pinned.filter((pin) => !pin.missing && isNotePath(pin.path) && available.has(pin.path)).slice(0, ARTIFACT_BRIDGE_LIMITS.rows)
         .map((pin) => ({ token: rememberNote(pin.path, capability), title: safeNoteTitle(pin.path) }));
     }
@@ -269,7 +273,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const path = options.selectedNotePath;
       if (!path || !isNotePath(path)) return null;
       if (!await allowed(capability, "Allow this artifact to query the selected note?")) throw new Error(NOT_ALLOWED);
-      if (!(await options.host.listPaths()).includes(path)) return null;
+      if (!await isThere(options.host, path)) return null;
       return { token: rememberNote(path, capability), title: safeNoteTitle(path) };
     }
     if (name === "daily-note") {
@@ -287,8 +291,8 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (!options.host.listDailyNotes) throw new Error("Daily notes are unavailable.");
       const { from, to } = days(args);
       if (!await allowed(capability, "Allow this artifact to see which days have a daily note?")) throw new Error(NOT_ALLOWED);
-      const [notes, paths] = await Promise.all([dailySince(from), options.host.listPaths()]);
-      const available = new Set(paths);
+      const notes = await dailySince(from);
+      const available = await pathsThere(options.host, notes.map((note) => note.path));
       return notes.filter((note) => note.date >= from && note.date <= to && isNotePath(note.path) && available.has(note.path))
         .slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((note) => ({ day: note.date, token: rememberNote(note.path, capability) }));
     }
@@ -307,7 +311,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const path = options.selectedNotePath;
       if (!path || !isNotePath(path)) return null;
       if (!await allowed(capability, "Allow this artifact to read the checkboxes of the chosen note?")) throw new Error(NOT_ALLOWED);
-      if (!(await options.host.listPaths()).includes(path)) return null;
+      if (!await isThere(options.host, path)) return null;
       const { source, revision } = await options.host.readNote(path);
       const [all, filter] = await Promise.all([noteTasks.call(options.host, source, path, ""), taskFilter?.call(options.host) ?? ""]);
       // A task of the vault is completed like everywhere else; any other checkbox only gets its mark.
@@ -331,10 +335,10 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const skip = args.skip === undefined ? 0 : args.skip;
       if (typeof skip !== "number" || !Number.isInteger(skip) || skip < 0 || skip > 10_000) throw new Error("Invalid position.");
       if (!await allowed(capability, "Allow this artifact to pick an older note from your vault?")) throw new Error(NOT_ALLOWED);
-      const picks = await resurfaceOrder();
+      const { picks, total } = await resurfaceOrder();
       if (!picks.length) return null;
       const pick = picks[skip % picks.length];
-      return { token: rememberNote(pick.path, capability), title: safeNoteTitle(pick.path), reason: pick.reason, total: picks.length };
+      return { token: rememberNote(pick.path, capability), title: safeNoteTitle(pick.path), reason: pick.reason, total };
     }
     if (name === "frontmatter") {
       const token = boundedString(args.token, 64);
@@ -353,17 +357,18 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     const byName = typeof rawView === "string" ? boundedString(rawView, 200) : null;
     if (!byName && (typeof rawView !== "number" || !Number.isInteger(rawView) || rawView < 0 || rawView >= 20)) throw new Error("Give view as its name, or its number from 0.");
     if (!await allowed(capability, "Allow this artifact to query a named Base view?")) throw new Error(NOT_ALLOWED);
-    if (!(await options.host.listPaths()).includes(baseName)) {
+    if (!await isThere(options.host, baseName)) {
       throw new Error("That base is unavailable.");
     }
-    let result = await options.host.queryBase(baseName, byName ? 0 : rawView as number);
+    let at = byName ? 0 : rawView as number;
     if (byName) {
-      const at = result.views.findIndex((entry) => entry.name === byName);
-      if (at < 0) throw new Error(`This base has no view “${byName}”. Its views are: ${result.views.map((entry) => clip(entry.name, 100)).join(", ")}.`);
-      if (at) result = await options.host.queryBase(baseName, at);
+      const { views } = await baseViews(options.host, baseName);
+      at = views.findIndex((entry) => entry.name === byName);
+      if (at < 0) throw new Error(`This base has no view “${byName}”. Its views are: ${views.map((entry) => clip(entry.name, 100)).join(", ")}.`);
     }
+    const result = await someRows(options.host, baseName, ARTIFACT_BRIDGE_LIMITS.rows, { view: at });
     return { columns: result.columns.slice(0, 30).map(({ id, name: label }) => ({ id: clip(id, 100), name: clip(label, 100) })),
-      rows: result.groups.flatMap((group) => group.rows).slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((row) => ({
+      rows: rowsOf(result).slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((row) => ({
         // A note can be opened with the user's press; any other file only has its name.
         token: isNotePath(row.path) ? rememberNote(row.path, capability) : null,
         title: safeNoteTitle(row.path), name: row.path.split("/").pop() ?? "", cells: row.cells.slice(0, 30),
@@ -379,7 +384,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     }
     const name = boundedString(args.note, 1_000)?.replace(/\.md$/i, "").normalize("NFC").toLowerCase();
     if (!name) throw new Error("Give note: the path or the name of a note.");
-    const notes = (await options.host.listPaths()).filter(isNotePath).map((path) => ({ path, plain: path.replace(/\.md$/i, "").normalize("NFC").toLowerCase() }));
+    const notes = (await pathsOf(options.host, { names: [name] })).filter(isNotePath).map((path) => ({ path, plain: path.replace(/\.md$/i, "").normalize("NFC").toLowerCase() }));
     const exact = notes.filter(({ plain }) => plain === name);
     const found = exact.length ? exact : name.includes("/") ? [] : notes.filter(({ plain }) => plain.split("/").pop() === name);
     if (!found.length) throw new Error(`There is no note “${clip(String(args.note), 160)}”. It may have been renamed or moved.`);

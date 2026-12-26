@@ -42,9 +42,11 @@ impl Drop for Done<'_> {
 }
 
 /// What `look` says about each regular file outside hidden folders, in no
-/// order. It is given the file's folder, name and path.
+/// order. It is given the file's folder, name and path. `enter` is asked about
+/// each folder. The first error of `look` ends the walk.
 pub(crate) fn walk<T: Send>(
     root: &Dir,
+    enter: impl Fn(&str) -> bool + Sync,
     look: impl Fn(&Dir, &str, &str) -> Result<Option<T>, VaultError> + Sync,
 ) -> Result<Vec<T>, VaultError> {
     let queue = Mutex::new(Queue {
@@ -82,6 +84,9 @@ pub(crate) fn walk<T: Send>(
             };
             let kind = entry.file_type()?;
             if kind.is_dir() {
+                if !enter(&format!("{}{name}", folder.1)) {
+                    continue;
+                }
                 let job = Job::Folder(Some(Arc::clone(&folder)), name.to_owned());
                 lock().jobs.push(job);
                 changed.notify_one();
@@ -171,18 +176,26 @@ mod tests {
         }
         std::fs::write(vault.path().join("A/.secret.md"), "").unwrap();
         let root = Dir::open_ambient_dir(vault.path(), ambient_authority()).unwrap();
-        let mut found = walk(&root, |folder, name, path| {
-            assert!(folder.symlink_metadata(name)?.is_file());
-            Ok(Some(path.to_owned()))
-        })
+        let mut found = walk(
+            &root,
+            |_| true,
+            |folder, name, path| {
+                assert!(folder.symlink_metadata(name)?.is_file());
+                Ok(Some(path.to_owned()))
+            },
+        )
         .unwrap();
         found.sort();
         made.sort();
         assert_eq!(found, made);
-        let failed = walk(&root, |_, _, path| match path {
-            "C/2999.md" => Err(VaultError::NotRegularFile),
-            _ => Ok(Some(())),
-        });
+        let failed = walk(
+            &root,
+            |folder| folder != "A",
+            |_, _, path| match path {
+                "C/2999.md" => Err(VaultError::NotRegularFile),
+                _ => Ok(Some(())),
+            },
+        );
         assert!(matches!(failed, Err(VaultError::NotRegularFile)));
     }
 }

@@ -691,6 +691,31 @@ async fn list_paths(session: tauri::State<'_, Session>) -> Result<Vec<String>, C
     vault_task(move || vault.list_paths()).await
 }
 
+/// Answers questions about the names of files: the first that fit and how many
+/// there are. Questions that name the same `list` are answered from one look
+/// through the vault.
+#[tauri::command]
+async fn find_paths(
+    session: tauri::State<'_, Session>,
+    list: String,
+    asks: Vec<pkm_vault_fs::PathAsk>,
+) -> Result<Vec<pkm_vault_fs::PathsFound>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.find_paths(&list, &asks)).await
+}
+
+/// Which of these paths `list_paths` would give now.
+#[tauri::command]
+async fn paths_there(
+    session: tauri::State<'_, Session>,
+    paths: Vec<String>,
+) -> Result<Vec<String>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.paths_there(&paths)).await
+}
+
 /// The conventions the open vault already uses. Read-only: the walk writes
 /// nothing, not even in `.frostflake/`, and needs no `allow_write` flag.
 #[tauri::command]
@@ -3777,6 +3802,16 @@ async fn list_tasks(
     vault_task(move || vault.index_tasks(global_filter.as_deref())).await
 }
 
+/// The tasks a view shows, with how many there are: of very many only some.
+#[tauri::command]
+async fn find_tasks(
+    session: tauri::State<'_, Session>,
+    ask: pkm_vault_fs::TaskAsk,
+) -> Result<pkm_vault_fs::TasksFound, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || vault.find_tasks(&ask)).await
+}
+
 /// Runs one `tasks` query block over the open vault with the shared
 /// core. `today` is `YYYY-MM-DD`; omitted uses the local date. `path` is
 /// the note the block stands in. An unsupported instruction is
@@ -4559,43 +4594,120 @@ async fn create_drawing(
     }
 }
 
-/// Evaluates a base over the notes this session may read: the `.base` file
-/// at `base`, or the automatic base. `now_ms` and `utc_offset_minutes` come
-/// from the window, so dates follow the user's clock.
-#[tauri::command]
-async fn query_base(
-    session: tauri::State<'_, Session>,
+/// The questions to bases and the graph that run, so that one nobody waits for ends.
+#[derive(Default)]
+struct Questions(std::sync::Mutex<std::collections::VecDeque<(String, Withdrawn)>>);
+
+type Withdrawn = Arc<std::sync::atomic::AtomicBool>;
+
+impl Questions {
+    /// More than run at once: a withdrawal of one that has ended stays here.
+    const KEPT: usize = 256;
+
+    /// Whether `question` is withdrawn, now or later.
+    fn of(&self, question: &str) -> Withdrawn {
+        let mut all = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, withdrawn)) = all.iter().find(|(id, _)| id == question) {
+            return Arc::clone(withdrawn);
+        }
+        let withdrawn = Withdrawn::default();
+        all.push_back((question.to_owned(), Arc::clone(&withdrawn)));
+        if all.len() > Self::KEPT {
+            all.pop_front();
+        }
+        withdrawn
+    }
+}
+
+/// What a window asks of a base: the `.base` file at `base`, or the automatic
+/// base, over the notes this session may read. The time comes from the window,
+/// so dates follow the user's clock. `changed` are the files the window knows
+/// to have changed since it last asked; without it every file is looked at.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BaseQuestion {
     base: Option<String>,
-    view: usize,
-    now_ms: i64,
-    utc_offset_minutes: i32,
     source: Option<String>,
     this_path: Option<String>,
-) -> Result<pkm_retrieval::bases::QueryResult, CommandError> {
-    let session = session.current()?;
-    let vault = Arc::clone(&session.vault);
-    let given = pkm_vault_fs::BaseSource {
-        source,
-        this: this_path,
-    };
+    ask: pkm_retrieval::bases::Ask,
+    now_ms: i64,
+    utc_offset_minutes: i32,
+    changed: Option<Vec<String>>,
+    /// Its name for `withdraw_question`.
+    id: String,
+}
+
+#[tauri::command]
+async fn ask_base(
+    session: tauri::State<'_, Session>,
+    questions: tauri::State<'_, Questions>,
+    question: BaseQuestion,
+) -> Result<pkm_retrieval::bases::Answer, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    let withdrawn = questions.of(&question.id);
     vault_task(move || {
-        vault.query_base_as(base.as_deref(), &given, view, now_ms, utc_offset_minutes)
+        let given = pkm_vault_fs::BaseSource {
+            source: question.source,
+            this: question.this_path,
+        };
+        let clock = pkm_vault_fs::BaseClock {
+            now_ms: question.now_ms,
+            utc_offset_minutes: question.utc_offset_minutes,
+        };
+        vault.ask_base(
+            question.base.as_deref(),
+            &given,
+            &question.ask,
+            clock,
+            question.changed.as_deref(),
+            &|| withdrawn.load(std::sync::atomic::Ordering::Relaxed),
+        )
     })
     .await
 }
 
+/// Ends a question whose answer nobody waits for any more.
+#[tauri::command]
+fn withdraw_question(questions: tauri::State<'_, Questions>, id: String) {
+    questions
+        .of(&id)
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// More of an answer of `ask_base`; None when the view has to be asked again.
+#[tauri::command]
+async fn base_page(
+    session: tauri::State<'_, Session>,
+    id: String,
+    ask: pkm_retrieval::bases::PageAsk,
+) -> Result<Option<pkm_retrieval::bases::Page>, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || Ok(vault.base_page(&id, &ask))).await
+}
+
 /// The note graph from explicit links over the notes this session may
 /// read: the whole vault, or the notes within `depth` links of `center`.
+/// `id` is its name for `withdraw_question`.
 #[tauri::command]
 async fn note_graph(
     session: tauri::State<'_, Session>,
+    questions: tauri::State<'_, Questions>,
     center: Option<String>,
     depth: usize,
+    id: String,
 ) -> Result<pkm_retrieval::graph::Graph, CommandError> {
-    let session = session.current()?;
-    let vault = Arc::clone(&session.vault);
+    let vault = Arc::clone(&session.current()?.vault);
     let options = pkm_retrieval::graph::GraphOptions::for_app(center, depth);
-    vault_task(move || vault.kept_graph(&options)).await
+    let withdrawn = questions.of(&id);
+    vault_task(move || {
+        vault.kept_graph_until(&options, &|| {
+            withdrawn.load(std::sync::atomic::Ordering::Relaxed)
+        })
+    })
+    .await
 }
 
 /// The top similar-note pairs over the notes this session may read
@@ -5398,6 +5510,7 @@ async fn clipboard_files(window: tauri::WebviewWindow) -> Result<Vec<String>, Co
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     let builder = builder
         .manage(imports::Imports::default())
+        .manage(Questions::default())
         .manage(pairing::Joining::default());
     builder.invoke_handler(tauri::generate_handler![
         open_url,
@@ -5583,6 +5696,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         syntax_tree,
         list_folder,
         list_paths,
+        find_paths,
+        paths_there,
         detect_conventions,
         note_graph,
         note_similar_pairs,
@@ -5596,6 +5711,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         query_tasks,
         add_task,
         list_tasks,
+        find_tasks,
         sheet_grid,
         sheet_formulas,
         check_cell,
@@ -5622,7 +5738,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         drawing_elements,
         create_drawing,
         resolve_link,
-        query_base,
+        ask_base,
+        base_page,
+        withdraw_question,
         sync_status,
         sync_confirm_restore,
         mesh_devices,

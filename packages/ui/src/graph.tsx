@@ -130,11 +130,12 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
     setError("");
     setHover(null);
     tappedRef.current = null;
-    host.graph(centre, depth).then(
+    const stop = new AbortController();
+    host.graph(centre, depth, stop.signal).then(
       (next) => { if (live) { setGraph(next); setError(""); } },
       (problem) => { if (live) { setGraph(null); setError(errorMessage(problem)); } },
     );
-    return () => { live = false; };
+    return () => { live = false; stop.abort(); };
   }, [host, centre, depth, refresh]);
 
   useEffect(() => {

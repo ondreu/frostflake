@@ -32,10 +32,7 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
 
   useEffect(() => {
     let live = true;
-    void host.listPaths().then((paths) => {
-      if (live) setObsidian(paths.some((path) => path.startsWith(".obsidian/") || path.startsWith(".trash/")));
-    }, () => {});
-    // Hidden folders may not be in the note list; their settings file is the tell.
+    // Hidden folders are not in the note list; their settings file is the tell.
     void host.readText(".obsidian/app.json").then(() => { if (live) setObsidian(true); }, () => {});
     return () => { live = false; };
   }, [host]);

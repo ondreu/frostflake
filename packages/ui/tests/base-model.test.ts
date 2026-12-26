@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { BaseDefinition, BaseFilter } from "../src/host.ts";
 import {
-  addMonths, firstRows, countFilters, dateLabel, filterLabel, freeName, isChoice, layoutDefaults, markdownTable, monthDays, newNoteLabel,
+  addMonths, countFilters, dateLabel, filterLabel, freeName, isChoice, layoutDefaults, markdownHead, markdownRow, monthDays, newNoteLabel,
   numberLabel, operatorsFor, planNewNote, propertyExpression, readExpression, readFilter, writeFilter, writeRow,
   type FilterRow, type PropertyChoice, type ValueKind,
 } from "../src/base-model.ts";
@@ -132,7 +132,7 @@ test("labels, names and copies", () => {
   assert.equal(numberLabel(2026), "2026");
   assert.equal(numberLabel(216500), "216\u202f500");
   assert.equal(freeName("Table", ["table", "Table 2"]), "Table 3");
-  assert.equal(markdownTable({ columns: [{ id: "a", name: "A|B" }], groups: [{ key: null, rows: [{ path: "x", cells: ["1|2\n3"] }] }] } as never),
+  assert.equal(`${markdownHead([{ id: "a", name: "A|B" }])}\n${markdownRow({ cells: ["1|2\n3"] })}`,
     "| A\\|B |\n| --- |\n| 1\\|2 3 |");
 });
 
@@ -147,15 +147,4 @@ test("conditions joined by && in one line are read one by one, and a new note me
   for (const whole of ['a == 1 && b == 2 || c == 3', 'title == "a && b"', "(a && b)", "/&&\"/.matches(title)", "a &&"]) {
     assert.equal(readFilter(whole).items.length, 1, whole);
   }
-});
-
-test("a long list says that there is more, and counts across its groups", () => {
-  const group = (key: string, count: number) => ({ key, rows: Array.from({ length: count }, (_, index) => `${key}${index}`) });
-  const long = firstRows([group("a", 1000)], 400);
-  assert.equal(long.groups[0].rows.length, 400);
-  assert.equal(long.more, true, "600 are left");
-  assert.equal(firstRows([group("a", 400)], 400).more, false);
-  const several = firstRows([group("a", 3), group("b", 4), group("c", 2)], 5);
-  assert.deepEqual(several.groups.map(({ rows }) => rows.length), [3, 2, 0]);
-  assert.equal(several.more, true);
 });

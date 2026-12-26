@@ -40,13 +40,21 @@ export type CellTable = {
   tells?: boolean;
   /** Another order of rows or columns: what was selected is no longer there. */
   order?: string;
+  /** Reads the rows of these blocks where a long table does not hold them all; those are `NOT_HERE`. Words say why it cannot. */
+  load?: (blocks: GridRange[]) => Promise<string[][] | string>;
+  /** Brings a row onto the screen that is not drawn. */
+  reveal?: (row: number) => void;
 };
+/** A row that a long table has not read. */
+export const NOT_HERE: string[] = [];
 
 const at = (element: Element | null | undefined): Position | null => {
   const place = element?.closest<HTMLElement>("[data-at]")?.dataset.at?.split(":").map(Number);
   return place ? { row: place[0], column: place[1] } : null;
 };
 const sameRows = (a: string[][], b: string[][]) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const countCells = (ranges: GridRange[]) => ranges.length === 1
+  ? (ranges[0].bottom - ranges[0].top + 1) * (ranges[0].right - ranges[0].left + 1) : selectedCells(ranges).length;
 const same = (a: Position, b: Position) => a.row === b.row && a.column === b.column;
 /** Its own press: an open cell, a field, a handle, or a link that the browser drags. */
 const OWN = "a[href], textarea, select, input:not([type=checkbox]), .bv-select, [contenteditable=true], [draggable=true], summary";
@@ -63,6 +71,8 @@ export function useCellSelection(table: CellTable) {
   latest.current = table;
   /** The press was a selection, so the click that follows opens nothing. */
   const taken = useRef(false);
+  /** The cell to go to once it is drawn, and the one that shows where the other corner is. */
+  const going = useRef<{ to: Position; seen: Position } | null>(null);
   /** Where the last click was: Shift goes on from there. */
   const anchor = useRef<Position | null>(null);
   const copied = useRef<{ text: string; row: number; column: number } | null>(null);
@@ -94,19 +104,32 @@ export function useCellSelection(table: CellTable) {
   const own = (target: Element) => { const found = target.closest(OWN); return !!found && !!box.current?.contains(found) && found !== box.current; };
   const element = (place: Position) => box.current?.querySelector<HTMLElement>(`[data-at="${place.row}:${place.column}"]`);
   const focus = (place: Position) => element(place)?.focus({ preventScroll: true });
+  function goTo(to: Position, seen: Position = to) {
+    going.current = null;
+    if (!element(seen) && table.reveal) { going.current = { to, seen }; table.reveal(seen.row); }
+    if (element(to)) focus(to); else if (table.reveal) box.current?.focus({ preventScroll: true });
+    element(seen)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  useEffect(() => {
+    if (!table.reveal || !live) return;
+    const wanted = going.current;
+    if (wanted) { if (element(wanted.seen)) goTo(wanted.to, wanted.seen); else table.reveal(wanted.seen.row); }
+    // The selected cell was scrolled away with the focus: the keys go on from the table itself.
+    else if (document.activeElement === document.body || document.activeElement === box.current) {
+      if (element(live.active)) focus(live.active); else box.current?.focus({ preventScroll: true });
+    }
+  });
   function select(place: Position, extra: GridRange[] = []) {
     setSaid(null);
     setSelection(cellSelection(place, extra));
     anchor.current = place;
-    focus(place);
-    element(place)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    goTo(place);
   }
   /** Moves the other corner; the active cell stays. */
   function extendTo(from: Position, to: Position, extra: GridRange[] = live?.extra ?? []) {
     setSaid(null);
     setSelection({ active: from, extent: to, kind: "cells", extra });
-    focus(from);
-    element(to)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    goTo(from, to);
   }
 
   // ---------- The pointer ----------
@@ -192,19 +215,33 @@ export function useCellSelection(table: CellTable) {
     setSaid({ text: t("grid.oneBlock", "This works on one block of cells. Select a single block.") });
     return null;
   }
-  async function copy(from: GridRange[], cut = false) {
+  /** Does something with whole blocks, once their rows are read: `run` gets the cells as they are then. */
+  async function withCells(blocks: GridRange[], run: (rows: string[][]) => void | Promise<void>) {
+    let here = rows;
+    if (table.load && blocks.some(({ top, bottom }) => { for (let row = top; row <= bottom; row += 1) if (rows[row] === NOT_HERE) return true; return false; })) {
+      const got = await table.load(blocks);
+      if (typeof got === "string") { setSaid({ text: got }); return; }
+      if (latest.current.order !== order) { setSaid({ text: t("grid.changed", "The table changed. Review the current cells and try again.") }); return; }
+      here = got;
+    }
+    await run(here);
+  }
+  const stale = (now: string[][]) => latest.current.order !== order || (!table.load && !sameRows(latest.current.rows, now));
+  function copy(from: GridRange[], cut = false) {
     const one = oneBlock(from);
-    if (!one) return;
+    return one ? withCells([one], (here) => copyBlock(here, one, cut)) : undefined;
+  }
+  async function copyBlock(rows: string[][], one: GridRange, cut: boolean) {
     const lines = blockLines(rows, one, fromStored);
     const count = selectedCells([one]);
     try { await writeGridClipboard(navigator.clipboard, lines); } catch {
       setSaid({ text: t("cells.clipboardBlocked", "The browser does not allow the clipboard here.") });
       return;
     }
-    if (cut && !sameRows(latest.current.rows, rows)) { setSaid({ text: t("grid.changed", "The table changed. Review the current cells and try again.") }); return; }
+    if (cut && stale(rows)) { setSaid({ text: t("grid.changed", "The table changed. Review the current cells and try again.") }); return; }
     // What was cut is moved, so its formulas stay as they are; a copy shifts them.
     copied.current = csv && !cut ? { text: toTsv(lines), row: one.top, column: one.left } : null;
-    table.onCopy?.(one);
+    latest.current.onCopy?.(one);
     const text = t("grid.copied", "Copied {count} cells.", { count: count.length });
     if (cut) write(count.map((place) => ({ at: place, value: "" })), "cut", one, text);
     else setSaid({ text });
@@ -220,7 +257,8 @@ export function useCellSelection(table: CellTable) {
     if (!cells.length) return;
     const all = tiled.reduce((sum, line) => sum + line.filter((value) => value !== "").length, 0);
     const text = t("grid.pasted", "Pasted {count} cells.", { count: cells.length });
-    write(cells, "paste", from, text, cells.length < all ? t("cells.noRoom", "{count} did not fit.", { count: all - cells.length }) : "");
+    void withCells([{ ...from, bottom: Math.max(...cells.map((cell) => cell.at.row)) }], () =>
+      write(cells, "paste", from, text, cells.length < all ? t("cells.noRoom", "{count} did not fit.", { count: all - cells.length }) : ""));
     const wide = tiled.reduce((most, line) => Math.max(most, line.length), 0);
     setSelection({ active: { row: from.top, column: from.left }, kind: "cells", extra: [],
       extent: { row: Math.min(rows.length, from.top + tiled.length) - 1, column: Math.min(columns, from.left + wide) - 1 } });
@@ -228,19 +266,23 @@ export function useCellSelection(table: CellTable) {
   async function pasteFrom(from: GridRange) {
     try {
       const pasted = await readGridClipboard(navigator.clipboard);
-      if (!sameRows(latest.current.rows, rows)) setSaid({ text: t("grid.changed", "The table changed. Review the current cells and try again.") });
+      if (stale(rows)) setSaid({ text: t("grid.changed", "The table changed. Review the current cells and try again.") });
       else paste(pasted, from);
     } catch { setSaid({ text: t("cells.clipboardBlocked", "The browser does not allow the clipboard here.") }); }
   }
   function clear(from: GridRange[]) {
-    const cells = selectedCells(from);
-    write(cells.map((place) => ({ at: place, value: "" })), "clear", from[from.length - 1], t("grid.cleared", "Cleared {count} cells.", { count: cells.length }));
+    void withCells(from, () => {
+      const cells = selectedCells(from);
+      write(cells.map((place) => ({ at: place, value: "" })), "clear", from[from.length - 1], t("grid.cleared", "Cleared {count} cells.", { count: cells.length }));
+    });
   }
   function fillDown(from: GridRange[]) {
     const one = oneBlock(from);
     if (!one) return;
-    const cells = fillDownCells(rows, one, csv);
-    write(cells, "fill", one, t("cells.filled", "Filled {count} cells.", { count: cells.length }));
+    void withCells([one], (rows) => {
+      const cells = fillDownCells(rows, one, csv);
+      write(cells, "fill", one, t("cells.filled", "Filled {count} cells.", { count: cells.length }));
+    });
   }
   function dragFill(event: PointerEvent) {
     const source = block;
@@ -250,8 +292,10 @@ export function useCellSelection(table: CellTable) {
     follow(event, (to) => { const target = fillTarget(source, to); setGoal(target && landing(target)); }, (to) => {
       const target = to && fillTarget(source, to);
       if (!target) return;
-      const cells = fillSeriesCells(rows, source, target, csv);
-      write(cells, "fill", source, t("cells.filled", "Filled {count} cells.", { count: cells.length }));
+      void withCells([landing(target)], (rows) => {
+        const cells = fillSeriesCells(rows, source, target, csv);
+        write(cells, "fill", source, t("cells.filled", "Filled {count} cells.", { count: cells.length }));
+      });
       const { top, left, bottom, right } = landing(target);
       setSelection({ active: { row: top, column: left }, extent: { row: bottom, column: right }, kind: "cells", extra: [] });
     });
@@ -260,7 +304,7 @@ export function useCellSelection(table: CellTable) {
   // ---------- Keys and the clipboard ----------
 
   /** The cell that has the focus itself, not something in it. */
-  const focused = (event: { target: EventTarget }) => (event.target as HTMLElement).matches?.("[data-at]") && !(event.target as HTMLElement).isContentEditable
+  const focused = (event: { target: EventTarget }) => event.target === box.current ? live?.active ?? null : (event.target as HTMLElement).matches?.("[data-at]") && !(event.target as HTMLElement).isContentEditable
     ? at(event.target as Element) : null;
   function key(event: KeyboardEvent) {
     const place = focused(event);
@@ -335,12 +379,12 @@ export function useCellSelection(table: CellTable) {
       ] satisfies PopItem[] : []),
     ];
   };
-  const bar = shown && <CellTools text={said?.text ?? (multi ? t("cells.count", "{count} cells", { count: selectedCells(ranges).length }) : t("cells.tapLast", "Tap the last cell"))}
+  const bar = shown && <CellTools text={said?.text ?? (multi ? t("cells.count", "{count} cells", { count: countCells(ranges) }) : t("cells.tapLast", "Tap the last cell"))}
     onUndo={said?.undo && table.undo ? () => { setSaid(null); table.undo!(); } : undefined}
     onCopy={() => void copy(ranges)} onPaste={canWrite ? () => void pasteFrom(ranges[ranges.length - 1]) : undefined}
     onFill={canWrite && block!.bottom > block!.top ? () => fillDown(ranges) : undefined} onClear={canWrite ? () => clear(ranges) : undefined} onClose={drop} />;
   return { cell, grip, items, bar, drop, selected: live ? block : null,
-    table: { ref: box, onPointerDownCapture: pointerDown, onMouseDownCapture: mouseDown, onClickCapture: clickCapture, onKeyDown: key, onPaste: pasteEvent } };
+    table: { ref: box, tabIndex: table.reveal ? -1 : undefined, onPointerDownCapture: pointerDown, onMouseDownCapture: mouseDown, onClickCapture: clickCapture, onKeyDown: key, onPaste: pasteEvent } };
 }
 
 /** What can be done with the selected cells: over the page on a wide window, along the bottom on a phone. */

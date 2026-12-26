@@ -1,4 +1,4 @@
-import type { CustomTaskStatus, NoteHost, Patch, TaskPriority, VaultTags, VaultTask } from "./host";
+import type { CustomTaskStatus, NoteHost, Patch, TaskPriority, TaskTally, VaultTags, VaultTask } from "./host";
 import { monthYear, shortDate, weekday } from "./date-format.ts";
 import { t } from "./i18n.ts";
 import type { Inline, Unit } from "./units";
@@ -157,9 +157,13 @@ export function isOpen(task: VaultTask): boolean {
   return !isDone(task) && !isCancelled(task);
 }
 
-export function openCount(tasks: VaultTask[]): number {
-  return tasks.filter(isOpen).length;
+/** How many are open; `cut` counts those of the whole vault when only some are here. */
+export function openCount(tasks: VaultTask[], cut?: TaskTally | null): number {
+  return cut ? cut.todo + cut.in_progress : tasks.filter(isOpen).length;
 }
+
+/** A number for the corner of an icon, where three letters have room. */
+export const badgeText = (count: number): string => count > 999 ? "1k+" : String(count);
 
 const PRIORITY_RANK: Record<TaskPriority, number> = { highest: 0, high: 1, medium: 2, low: 4, lowest: 5 };
 

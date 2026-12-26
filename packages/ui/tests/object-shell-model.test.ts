@@ -43,10 +43,9 @@ test("Objects lists each type with its count, then the file kinds; templates and
   ]);
   const files = rows.find((row) => row.id === "files");
   assert.equal(files?.kind === "files" && files.type?.name, "File");
-  assert.ok(!rows.some((row) => row.kind === "files" && row.paths.some((path) => path.startsWith("Templates/"))));
   // Without a File type, the loose attachments are the Files.
   const loose = objectRows([note], ["Attachments/a.pdf", "Notes/x.md"]).find((row) => row.id === "files");
-  assert.deepEqual(loose?.kind === "files" && loose.paths, ["Attachments/a.pdf"]);
+  assert.equal(loose?.count, 1);
 });
 
 test("the New menu offers only typed creation: last used type first, Note by default, then table, drawing, canvas and artifact", () => {

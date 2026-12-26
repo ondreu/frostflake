@@ -31,6 +31,7 @@ import { cardOf, pageOf } from "./embed-edit";
 import { linkShapes } from "./menu-targets";
 import { plainSnippet } from "./display-copy";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
+import { baseViews } from "./base-rows.ts";
 import type { FileKind, NoteHost, PropertyEdit, Snapshot, TableEdit, Unit } from "./host";
 import { csvFromTableFence, noteEol } from "./csv-fence";
 import { jumpToFootnote } from "./footnotes";
@@ -435,7 +436,7 @@ export function BaseEmbed({ host, path, view, ctx, own = false }: {
     setFound(null);
     host.readText(path).then(async () => {
       // `![[Projects.base#Board]]` opens on the view of that name.
-      const views = view ? await host.queryBase(path, 0).then((result) => result.views, () => []) : [];
+      const views = view ? await baseViews(host, path).then((result) => result.views, () => []) : [];
       const named = views.findIndex((item) => item.name.toLowerCase() === view?.toLowerCase());
       if (!live) return;
       setTarget({ base: path, view: Math.max(0, named) });

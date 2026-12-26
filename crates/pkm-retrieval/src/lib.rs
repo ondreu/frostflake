@@ -388,6 +388,30 @@ impl Bm25 {
         }
     }
 
+    /// These documents are only the likely ones of `count` parts of a vault:
+    /// how rare a word is goes by the whole, where `frequency` says how many
+    /// have it.
+    pub fn from_likely(
+        documents: impl IntoIterator<Item = Arc<TermCounts>>,
+        count: usize,
+        frequency: &HashMap<String, usize>,
+    ) -> Self {
+        let mut index = Self::from_counts(documents);
+        let mut here: HashMap<&str, usize> = HashMap::new();
+        for document in &index.documents {
+            for term in document.counts.keys() {
+                *here.entry(term.as_str()).or_default() += 1;
+            }
+        }
+        let count = count.max(index.documents.len()) as f64;
+        for (term, idf) in &mut index.idf {
+            let known = frequency.get(term).copied().unwrap_or(0);
+            let n = known.max(here[term.as_str()]) as f64;
+            *idf = (1.0 + (count - n + 0.5) / (n + 0.5)).ln();
+        }
+        index
+    }
+
     pub fn len(&self) -> usize {
         self.documents.len()
     }

@@ -178,7 +178,7 @@ try {
     assert.match(firstBase, /file\.ext == "md"/, "only notes, not attachments");
     await waitFor(page, "the new base view", () => page.waitForFunction(() =>
       document.querySelector(".base-title")?.textContent === "My Base"));
-    const parsed = await page.evaluate(() => window.pkmSpike.host.queryBase("My Base.base", 0));
+    const parsed = await page.evaluate(() => window.pkmSpike.host.askBase("My Base.base", {}));
     assert.ok(parsed.total >= 3, `the new base lists the vault's notes (got ${parsed.total})`);
     assert.ok(parsed.columns.some((column) => column.id === "file.name"));
   });
@@ -194,7 +194,7 @@ try {
     await createIn(page);
     folderBase = await waitForNewBase(page, beforeFolder, "Projects");
     assert.match(await text(page, folderBase), /file\.inFolder\("Projects"\)/, "a folder's base covers the folder");
-    const parsed = await page.evaluate((path) => window.pkmSpike.host.queryBase(path, 0), folderBase);
+    const parsed = await page.evaluate((path) => window.pkmSpike.host.askBase(path, { rows: 10 }), folderBase);
     assert.deepEqual(parsed.groups.flatMap((group) => group.rows.map((row) => row.path)), ["Projects/Plan.md"]);
   });
 
@@ -219,7 +219,7 @@ try {
     assert.deepEqual(await bytes(page, "Projects/Plan.md"), planBefore);
     assert.deepEqual(after.filter((path) => before.all.includes(path)).sort(), before.all.slice().sort());
     for (const path of ["New base.base", folderBase, "My Base.base"]) {
-      const parsed = await page.evaluate((wanted) => window.pkmSpike.host.queryBase(wanted, 0), path);
+      const parsed = await page.evaluate((wanted) => window.pkmSpike.host.askBase(wanted, {}), path);
       assert.ok(parsed.views.length > 0, `${path} still parses as a base`);
     }
     const beforeUnique = await paths(page);

@@ -5,8 +5,9 @@
 import type { NoteHost } from "./host";
 import type { InboxCandidate } from "./inbox-model.ts";
 import { learnTitles } from "./note-names.ts";
+import { pathsOf } from "./vault-paths.ts";
 
-type Reader = Pick<NoteHost, "listPaths" | "readNote" | "properties" | "listInbox">;
+type Reader = Pick<NoteHost, "listPaths" | "findPaths" | "pathsThere" | "readNote" | "properties" | "listInbox">;
 
 /** The notes that may be captures; without the host's own list, every note. */
 async function inboxPaths(host: Reader): Promise<{ path: string; listed?: InboxCandidate["listed"] }[]> {
@@ -19,7 +20,7 @@ async function inboxPaths(host: Reader): Promise<{ path: string; listed?: InboxC
       if ((error as { code?: string } | null)?.code === "invalid_rules") throw error;
     }
   }
-  return (await host.listPaths()).filter((path) => /\.md$/i.test(path)).map((path) => ({ path }));
+  return (await pathsOf(host, { endings: [".md"] })).map((path) => ({ path }));
 }
 
 /** Reads pages of 16 notes at a time so a large vault does not flood the host. */

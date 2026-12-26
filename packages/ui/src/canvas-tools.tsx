@@ -3,6 +3,8 @@ import type { NoteHost } from "./host";
 import { t } from "./i18n";
 import { hearthText, TASKS_TEXT } from "./canvas-embed";
 import { shownName } from "./note-names.ts";
+import { usePaths } from "./use-paths.ts";
+import { NOTES } from "./vault-paths.ts";
 
 // The canvas's floating controls: icon buttons with tooltips, the color
 // swatches of the selection bar, and the pickers for note, file and link
@@ -117,17 +119,19 @@ export async function vaultFiles(host: NoteHost, limit = 4000): Promise<string[]
 export function PathPicker({ host, kind, onPick, onClose }: {
   host: NoteHost; kind: "note" | "file"; onPick: (path: string) => void; onClose: () => void;
 }) {
-  const [paths, setPaths] = useState<string[] | null>(null);
+  const [files, setFiles] = useState<string[] | null>(null);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const notes = usePaths(host, kind === "note" ? NOTES : null, query);
   useEffect(() => {
+    if (kind === "note") return;
     let live = true;
-    const load = kind === "note"
-      ? host.listPaths().then((all) => all.filter((path) => /\.md$/i.test(path) && !/\.excalidraw\.md$/i.test(path)))
-      : vaultFiles(host).then((all) => all.filter((path) => !/\.md$/i.test(path) || /\.excalidraw\.md$/i.test(path)));
-    load.then((list) => { if (live) setPaths(list.sort((a, b) => a.localeCompare(b))); }, () => { if (live) setPaths([]); });
+    vaultFiles(host).then((all) => all.filter((path) => !/\.md$/i.test(path) || /\.excalidraw\.md$/i.test(path)))
+      .then((list) => { if (live) setFiles(list); }, () => { if (live) setFiles([]); });
     return () => { live = false; };
   }, [host, kind]);
+  const read = kind === "note" ? notes.paths : files;
+  const paths = useMemo(() => read && [...read].sort((a, b) => a.localeCompare(b)), [read]);
   const shown = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return (paths ?? []).filter((path) => words.every((word) => `${path} ${shownName(path)}`.toLowerCase().includes(word))).slice(0, 60);

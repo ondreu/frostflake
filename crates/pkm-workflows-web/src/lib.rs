@@ -15,6 +15,8 @@
 //! Status codes match `pkm_web::status`: 0 ok, 3 invalid UTF-8,
 //! 5 invalid request, 9 daily error, 10 object error.
 
+pub mod kept;
+
 use std::cell::RefCell;
 
 thread_local! {
@@ -861,6 +863,54 @@ pub extern "C" fn pkm_result_len() -> usize {
 pub unsafe extern "C" fn pkm_query_base(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = query_base(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The input is the JSON request of [`kept::update`].
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_base_update(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = kept::update(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The input is the JSON request of [`kept::ask`].
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_base_ask(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = kept::ask(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The input is the JSON request of [`kept::page`].
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_base_page(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = kept::page(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The input is the JSON request of [`kept::automatic_source`].
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_base_source(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = kept::automatic_source(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }

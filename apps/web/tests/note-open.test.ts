@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as noteOpenModule from "../src/note-open.ts";
-import { baseViewRows, breather, describeHostError, HOST_UNAVAILABLE_MESSAGE, readFileOrMissing, visibleFiles, visiblePaths } from "../src/note-open.ts";
+import { breather, describeHostError, HOST_UNAVAILABLE_MESSAGE, readFileOrMissing, visibleFiles, visiblePaths } from "../src/note-open.ts";
 
 const rawBrowserText = "A requested file or directory could not be found at the time an operation was processed.";
 const missing = () => new DOMException(rawBrowserText, "NotFoundError");
@@ -71,14 +71,6 @@ test("the stable missing-file failure keeps the NotFoundError name for callers",
   const name = await readFileOrMissing(async () => { throw missing(); }, "Gone.md")
     .then(() => "resolved", (error) => (error as Error).name);
   assert.equal(name, "NotFoundError");
-});
-
-test("a base view has files that are no notes by their facts alone", () => {
-  const row = (path: string, size: number, text = "") => ({ path, size, mtime_ms: null, ctime_ms: null, text });
-  assert.deepEqual(baseViewRows(
-    [{ path: "Notes/One.md", size: 6 }, { path: "Notes/Bad.md", size: 10 }, { path: "Attachments/pixel.png", size: 10 }],
-    [{ path: "Notes/One.md", source: "# One\n" }],
-  ), [row("Attachments/pixel.png", 10), row("Notes/One.md", 6, "# One\n")]);
 });
 
 test("a browser detail keeps the plain sentence but carries name, operation and elapsed time", () => {

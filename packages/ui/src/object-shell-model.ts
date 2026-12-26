@@ -7,7 +7,8 @@
 // properties through the host and apply the plans through its methods.
 
 import { typeColor } from "./type-color.ts";
-import type { Json, NotebookKind, ObjectProperty, ObjectType, TypeChangeMode } from "./host";
+import type { Json, NotebookKind, ObjectProperty, ObjectType, PathAsk, PathsFound, TypeChangeMode } from "./host";
+import { findIn, MOST } from "./vault-paths.ts";
 import { objectListName, templatesOf, typeHint } from "./object-props.ts";
 import { shownName } from "./note-names.ts";
 
@@ -43,7 +44,7 @@ export type FileKind = "tables" | "drawings" | "canvases" | "artifacts" | "views
 export type ObjectRow =
   /** `label` names several of them, as a person says it: Books, People. */
   | { kind: "type"; id: string; label: string; icon: string; count: number; type: ObjectType }
-  | { kind: "files"; id: FileKind; label: string; icon: string; count: number; paths: string[]; type?: ObjectType };
+  | { kind: "files"; id: FileKind; label: string; icon: string; count: number; type?: ObjectType };
 
 const TEMPLATES = /^Templates\//;
 const HIDDEN = /(^|\/)\./;
@@ -87,35 +88,54 @@ export function fileKindLabel(kind: FileKind, t: Translate = plain): { label: st
   }
 }
 
+/** Asks for the objects of a type; its own template may be among them. */
+export function objectAsk(type: ObjectType): PathAsk {
+  const folder = type.folder.replace(/\/+$/, "");
+  return !folder || folder.includes("{{") ? { names: [], limit: 0 }
+    : { folder, direct: true, endings: [".md"], without: [".excalidraw.md"], outside: "Templates", limit: 0 };
+}
+/** Asks whether the template is one of those files; null when it lies elsewhere. */
+const templateAsk = (type: ObjectType): PathAsk | null => type.template && type.template.startsWith(`${type.folder.replace(/\/+$/, "")}/`)
+  ? { ...objectAsk(type), names: [type.template], limit: MOST } : null;
+
+const WRITTEN = { tables: [".csv", ".tsv"], drawings: [".excalidraw", ".excalidraw.md"], canvases: [".canvas"], artifacts: [".artifact.html"], views: [".base"] };
+const KINDS = Object.keys(WRITTEN) as (keyof typeof WRITTEN)[];
+/** Asks for the files of each kind that the app writes. */
+export const KIND_ASKS: PathAsk[] = KINDS.map((kind) => ({ endings: WRITTEN[kind], outside: "Templates", limit: 200 }));
+const LOOSE: PathAsk = { without: [...Object.values(WRITTEN).flat(), ".md"], outside: "Templates", limit: 0 };
+/** Asks for every base. */
+export const BASES: PathAsk = { endings: [".base"], limit: MOST };
+
+/** What `objectRows` has to know of the vault. */
+export const objectAsks = (types: readonly ObjectType[]): PathAsk[] => [LOOSE, BASES, ...KIND_ASKS, ...types.flatMap((type) => [objectAsk(type), templateAsk(type) ?? []].flat())];
+
 /**
  * One row per type (name, count, icon), then Tables, Drawings, Canvases,
  * Artifacts, Views and Files. The built-in File type is the Files row (its wrappers are
  * the File objects); the Templates folder is never counted or listed.
+ * `found` answers one of `objectAsks`.
  */
-export function objectRows(types: readonly ObjectType[], paths: readonly string[], t: Translate = plain): ObjectRow[] {
-  const visible = paths.filter((path) => !TEMPLATES.test(path) && !HIDDEN.test(path));
+export function objectRowsOf(types: readonly ObjectType[], found: (ask: PathAsk) => PathsFound, t: Translate = plain): ObjectRow[] {
   const fileType = types.find((type) => type.name === "File");
   const own = types.filter((type) => type !== fileType);
+  const count = (type: ObjectType) => {
+    const template = templateAsk(type);
+    return found(objectAsk(type)).total - (template && found(template).paths.includes(type.template) ? 1 : 0);
+  };
   // What the app fills by itself comes after what a person makes.
   const last = (type: ObjectType) => APP_TYPES.indexOf(type.name);
-  const rows: ObjectRow[] = [...own].sort((a, b) => last(a) - last(b)).map((type) => ({
-    kind: "type", id: `type:${type.name}`, label: objectListName(type, t), icon: type.icon,
-    count: objectsOfType(type, visible).length, type,
-  }));
-  const of = (kind: Exclude<FileKind, "files">) => visible.filter((path) => fileKindOf(path) === kind).sort(byName);
-  const files = fileType ? objectsOfType(fileType, visible)
-    : visible.filter((path) => fileKindOf(path) === "attachment");
-  rows.push(
-    { kind: "files", id: "tables", ...fileKindLabel("tables", t), count: of("tables").length, paths: of("tables") },
-    { kind: "files", id: "drawings", ...fileKindLabel("drawings", t), count: of("drawings").length, paths: of("drawings") },
-    { kind: "files", id: "canvases", ...fileKindLabel("canvases", t), count: of("canvases").length, paths: of("canvases") },
-    { kind: "files", id: "artifacts", ...fileKindLabel("artifacts", t), count: of("artifacts").length, paths: of("artifacts") },
-    { kind: "files", id: "views", ...fileKindLabel("views", t), count: of("views").length, paths: of("views") },
-    { kind: "files", id: "files", ...fileKindLabel("files", t), count: files.length,
-      paths: [...files].sort(byName), ...(fileType ? { type: fileType } : {}) },
-  );
-  return rows;
+  return [
+    ...[...own].sort((a, b) => last(a) - last(b)).map((type): ObjectRow => ({
+      kind: "type", id: `type:${type.name}`, label: objectListName(type, t), icon: type.icon, count: count(type), type,
+    })),
+    ...KINDS.map((id, index): ObjectRow => ({ kind: "files", id, ...fileKindLabel(id, t), count: found(KIND_ASKS[index]).total })),
+    { kind: "files", id: "files", ...fileKindLabel("files", t), count: fileType ? count(fileType) : found(LOOSE).total, ...(fileType ? { type: fileType } : {}) },
+  ];
 }
+/** Whether a row's number is known: a type may come after the first answer, and one that is not counted yet is not empty. */
+export const isCounted = (row: ObjectRow, knows: (ask: PathAsk) => boolean): boolean => knows(row.type ? objectAsk(row.type) : LOOSE);
+export const objectRows = (types: readonly ObjectType[], paths: readonly string[], t: Translate = plain): ObjectRow[] =>
+  objectRowsOf(types, (ask) => findIn(paths.filter((path) => !HIDDEN.test(path)), ask), t);
 
 function fileName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
@@ -147,6 +167,9 @@ export function objectTypeLabel(path: string, types: readonly ObjectType[], t: T
   return objectTypeOf(path, types)?.name ?? t("objects.untyped", "Note");
 }
 
+/** What a link names, as `linkTypes` looks for it. */
+export const linkKey = (target: string): string => target.split("#")[0].trim().replace(/\.md$/i, "").toLowerCase();
+
 /** Finds the type a link leads to, by path or by name. Objects of one name but of different types give none. */
 export function linkTypes(paths: readonly string[], types: readonly ObjectType[]): (target: string) => ObjectType | undefined {
   const found = new Map<string, ObjectType | undefined>();
@@ -157,7 +180,7 @@ export function linkTypes(paths: readonly string[], types: readonly ObjectType[]
     if (full !== name) found.set(full, type);
     found.set(name, found.has(name) && found.get(name) !== type ? undefined : type);
   }
-  return (target) => found.get(target.split("#")[0].trim().replace(/\.md$/i, "").toLowerCase());
+  return (target) => found.get(linkKey(target));
 }
 
 /** The type of the object at `path`, by its folder, or the type whose overview it is. A template is neither. */

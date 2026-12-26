@@ -383,6 +383,14 @@ is the advanced way, never the first one. Active filters show as chips.
 - **The file.** It stays a `.base` file Obsidian opens. Calendar and timeline
   are stored as `table`, gallery as `cards`, with our hint in a `frostflake`
   block; keys, comments and view types we do not know are kept.
+- **Any number of notes** (user, December 26). A view counts, filters, sorts,
+  groups, summarises and searches every note, and draws those in sight; more
+  come while scrolling, and a row on its way is an empty line of its height.
+  "Select every note here", copying cells and an export take every note of the
+  view, not only those that were drawn. Notes with the same place in the sort,
+  and a view without one, stand by their path, notes before other files. A
+  board draws the first cards of each column; a view with more than 200 groups
+  gives the others by "Show more groups".
 
 ### Inbox
 
@@ -528,6 +536,11 @@ Dataview only when that task is edited.
   out. Dash on grey: cancelled, struck out. A vault's own statuses appear only
   there. A click completes or reopens; right-click or hold offers all of them.
   Cancelling a repeating task ends the repeat.
+- **More tasks than a list can hold** (December 26). The overview and a query
+  block take up to 20,000 tasks from the core and say so: "Showing 20,000 of
+  1,920,000 tasks. Filter to see the others." Counts and filters are of all
+  tasks, and each board column gets its share. A query function that reads
+  every task (`query.allTasks`) is refused in a vault with more than 100,000.
 - **As an object.** "Turn into an object" moves the task's fields into the
   frontmatter of a new note in `Tasks/` and leaves a wikilink. Nothing is
   mirrored: the note is the only copy. A link alone on its line shows the

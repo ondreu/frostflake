@@ -72,6 +72,7 @@ A date is `2026-12-22`, two dates (a range), `2026-W52`, `2026-12`, `2026-Q4`,
 JavaScript such lines use. It is not a JavaScript engine: a function sees the
 task, `query.file` and `query.allTasks`, and nothing else. There is no global
 object, file, network or clock behind it, and each run has a step limit.
+`query.allTasks` is refused in a vault with more than 100,000 tasks.
 
 - Language: arithmetic, comparison, logic, `?:`, `??`, `?.`, template strings,
   arrays, regular expressions, arrow functions, `const`/`let`, `if`/`else` and

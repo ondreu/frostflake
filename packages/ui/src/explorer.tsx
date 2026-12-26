@@ -21,6 +21,7 @@ import { movesAsNote, type ExplorerMenuCaps } from "./context-menu-model.ts";
 import { carryCount, ExplorerInlineRow, FolderConfirmDialog, MoveToDialog, PickedBar, NewFromTemplateDialog, NewMenu, useExplorerTouchDrag } from "./explorer-controls";
 import type { NotebookKind } from "./host";
 import { isArtifactPath, panelModes, resolvePanelMode, type FileKind, type PanelMode } from "./object-shell-model.ts";
+import { findPaths, foldersOfVault, MOST, numbered, pathsOf, pathsThere } from "./vault-paths.ts";
 
 // Objects (object notebooks) and Databases (folder notebooks) load on demand.
 const NewBaseDialog = lazy(() => import("./base-new").then((module) => ({ default: module.NewBaseDialog })));
@@ -395,9 +396,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
    *  checked write; the Undo toast reverses it at the returned revision. */
   async function moveTo(path: string, folder: string) {
     if (!host.moveNote || !editable) return;
-    let taken: string[] = [];
-    try { taken = await host.listPaths(); } catch { /* plan with what we know */ }
-    const plan = movePath(path, folder, taken);
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const taken = await pathsThere(host, [folder ? `${folder.replace(/\/+$/, "")}/${name}` : name]).catch(() => new Set<string>() /* plan with what we know */);
+    const plan = movePath(path, folder, [...taken]);
     if ("error" in plan) { onImported?.(plan.error); return; }
     if (movesWhole(path)) { await beginFolderOp("move", path, plan.path); return; }
     try {
@@ -581,7 +582,10 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   async function moveGroup(paths: string[], folder: string) {
     if (!editable || !host.moveNote || making) return;
     let taken: string[] = [];
-    try { taken = await host.listPaths(); } catch { /* plan with what we know */ }
+    try { 
+      const [files, folders] = await findPaths(host, [{ folder, direct: true, names: paths.map((path) => path.slice(path.lastIndexOf("/") + 1)), limit: MOST }, { folder, folders: true, limit: MOST }]);
+      taken = [...files.paths, ...folders.paths.map((path) => `${path}/`)];
+    } catch { /* plan with what we know */ }
     const planned = groupMoves(paths, folder, taken);
     if ("error" in planned) { onImported?.(planned.error); return; }
     const to = new Map(planned.moves.map((move) => [move.from, move.to]));
@@ -620,7 +624,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
 
   async function chooseFolder(paths: string[]) {
     const known = [...listings.values()].flatMap((listing) => listing.entries).filter((entry) => entry.kind === "folder").map((entry) => entry.path);
-    setMoving({ paths, folders: foldersOf(await host.listPaths().catch(() => []), known) });
+    setMoving({ paths, folders: foldersOf((await foldersOfVault(host).catch(() => [])).map((folder) => `${folder}/`), known) });
   }
 
   /** A click on a row: with Ctrl or Shift it picks, and nothing opens. */
@@ -697,7 +701,10 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     if (inline.kind === "folder") {
       if (!host.createNote) return;
       let taken: string[] = [];
-      try { taken = await host.listPaths(); } catch { /* plan with what we know */ }
+      try { 
+        const [there, notes] = await Promise.all([pathsOf(host, { folder: [inline.parent, value.trim()].filter(Boolean).join("/"), limit: 1 }), numbered(host, "New note")]);
+        taken = [...there, ...notes];
+      } catch { /* plan with what we know */ }
       const plan = planNewFolder(inline.parent, value, taken);
       if ("error" in plan) { setInlineProblem(plan.error); return; }
       setMaking(true);

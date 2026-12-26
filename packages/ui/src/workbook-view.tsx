@@ -48,7 +48,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
   const identity = useRef<WorkbookSheetIdentity | null | undefined>(undefined);
   const [gridKey, setGridKey] = useState(0);
   const [status, setStatus] = useState("");
-  const [suggestions, setSuggestions] = useState({ paths: [] as string[], tags: [] as string[] });
+  const [tags, setTags] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [converting, setConverting] = useState<number | null>(null);
   const files = useSheetFiles(host, setStatus);
@@ -112,9 +112,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
 
   useEffect(() => {
     let live = true;
-    const paths = host.listPaths().catch(() => [] as string[]);
-    const tags = host.tagTree?.().then((tree) => tree.tags.map((tag) => tag.name)).catch(() => [] as string[]) ?? Promise.resolve([]);
-    void Promise.all([paths, tags]).then(([paths, tags]) => { if (live) setSuggestions({ paths, tags }); });
+    void host.tagTree?.().then((tree) => tree.tags.map((tag) => tag.name)).then((all) => { if (live) setTags(all); }, () => {});
     return () => { live = false; };
   }, [host]);
 
@@ -371,7 +369,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
     </header>
     {status && <p className="grid-status" role="status">{status}</p>}
     {active !== null && sheet && !sheet.error && book ? <MarkdownGrid key={gridKey + ":" + String(csv)}
-      handle={grid} notePaths={suggestions.paths} tags={suggestions.tags} rows={sheet.rows} csv={csv} canWrite={canWrite} markdown={sliceBytes(book.source, sheet.unit.start, sheet.unit.end)}
+      handle={grid} noteHost={host} tags={tags} rows={sheet.rows} csv={csv} canWrite={canWrite} markdown={sliceBytes(book.source, sheet.unit.start, sheet.unit.end)}
       values={csv ? values : undefined} render={render}
       onEditing={onEditing}
       edit={(at, value) => writeCells([{ at, value }])}

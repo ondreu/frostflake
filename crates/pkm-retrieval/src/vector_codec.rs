@@ -2,24 +2,33 @@
 //! mobile, and web hosts share one codec and only differ in storage.
 //!
 //! Header: the magic `PKMVEC\0\0`, format major and minor (`u16` each), the
-//! element type (`1` = little-endian `f32`), three reserved bytes, the
-//! dimension (`u32`), the length of the model identity (`u32`), the identity
-//! in UTF-8, and a CRC-32 of everything before it. Records follow, each a
-//! 64-byte lowercase hex key (the SHA-256 of the chunk text), the vector, and
-//! a CRC-32 of key and vector. A reader rejects an unknown major version, a
-//! different identity, or a damaged header, skips records whose CRC fails,
-//! and ignores a torn record at the end.
+//! element type (`2` = `i8` times a factor), three reserved bytes, the
+//! dimension (`u32`), the length of the model identity (`u32`), a number
+//! (`u64`) that tells this file from the one it replaced, the identity in
+//! UTF-8, and a CRC-32 of everything before it. Records follow, each a
+//! 16-byte key (the start of the SHA-256 of the chunk text), the factor
+//! (`f32`), the vector, and a CRC-32 of all three. A reader rejects an unknown
+//! major version, a different identity, or a damaged header, skips records
+//! whose CRC fails, and ignores a torn record at the end.
+//!
+//! A byte per element is a quarter of an `f32` and changes a cosine by about
+//! 0.0005, far less than what makes two texts alike.
 
 /// Readers reject files with another major version.
-pub const FORMAT_MAJOR: u16 = 2;
+pub const FORMAT_MAJOR: u16 = 3;
 /// Minor versions add only what older readers of the same major can ignore.
 pub const FORMAT_MINOR: u16 = 0;
 
 const MAGIC: &[u8; 8] = b"PKMVEC\0\0";
-const DTYPE_F32_LE: u8 = 1;
-const KEY_BYTES: usize = 64;
+const DTYPE_I8: u8 = 2;
+/// Bytes before the vector: the key and the factor.
+const BEFORE: usize = KEY_BYTES + 4;
+pub const KEY_BYTES: usize = 16;
 /// Bytes before the identity.
-const FIXED_HEADER: usize = 8 + 2 + 2 + 1 + 3 + 4 + 4;
+const FIXED_HEADER: usize = 8 + 2 + 2 + 1 + 3 + 4 + 4 + 8;
+
+/// Tells one chunk text from another.
+pub type Key = [u8; KEY_BYTES];
 
 /// Why a header cannot be used. Every case means: start a new file.
 #[derive(Debug, PartialEq, Eq)]
@@ -33,76 +42,116 @@ pub enum HeaderError {
 }
 
 /// A decoded header.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Header {
     pub dim: usize,
     /// Header length in bytes; records start here.
     pub length: usize,
+    /// Another one for each file that replaces this one.
+    pub file: u64,
 }
 
-/// Decoded records.
-#[derive(Debug, Default)]
-pub struct Records {
-    pub entries: Vec<(String, Vec<f32>)>,
-    /// Records skipped because their checksum or key failed.
-    pub damaged: usize,
-    /// Bytes from the start of the file to the end of the last whole record.
-    pub aligned_length: usize,
-}
+const TABLE: [u32; 256] = {
+    let mut table = [0; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        let mut crc = byte as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+            bit += 1;
+        }
+        table[byte] = crc;
+        byte += 1;
+    }
+    table
+};
 
 /// CRC-32 (IEEE 802.3, reflected), as used by zlib and PNG.
 pub fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
+    !bytes.iter().fold(!0u32, |crc, byte| {
+        (crc >> 8) ^ TABLE[usize::from(crc as u8 ^ byte)]
+    })
 }
 
 /// Bytes per record for vectors of `dim` elements.
 pub fn record_size(dim: usize) -> usize {
-    KEY_BYTES + 4 * dim + 4
+    BEFORE + dim + 4
 }
 
-pub fn encode_header(identity: &str, dim: usize) -> Vec<u8> {
+pub fn encode_header(identity: &str, dim: usize, file: u64) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(FIXED_HEADER + identity.len() + 4);
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(&FORMAT_MAJOR.to_le_bytes());
     bytes.extend_from_slice(&FORMAT_MINOR.to_le_bytes());
-    bytes.push(DTYPE_F32_LE);
+    bytes.push(DTYPE_I8);
     bytes.extend_from_slice(&[0; 3]);
     bytes.extend_from_slice(&(dim as u32).to_le_bytes());
     bytes.extend_from_slice(&(identity.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&file.to_le_bytes());
     bytes.extend_from_slice(identity.as_bytes());
     let crc = crc32(&bytes);
     bytes.extend_from_slice(&crc.to_le_bytes());
     bytes
 }
 
-fn is_key(key: &[u8]) -> bool {
-    key.len() == KEY_BYTES
-        && key
-            .iter()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+/// Adds one record to `out`.
+pub fn encode_record(key: &Key, vector: &[f32], out: &mut Vec<u8>) {
+    let at = out.len();
+    let most = vector
+        .iter()
+        .fold(0.0_f32, |most, value| most.max(value.abs()));
+    let factor = if most.is_finite() { most / 127.0 } else { 0.0 };
+    out.extend_from_slice(key);
+    out.extend_from_slice(&factor.to_le_bytes());
+    out.extend(vector.iter().map(|value| {
+        let step = if factor > 0.0 { value / factor } else { 0.0 };
+        step.round() as i8 as u8
+    }));
+    let crc = crc32(&out[at..]);
+    out.extend_from_slice(&crc.to_le_bytes());
 }
 
-/// Encodes one record, or `None` for a malformed key or a wrong dimension.
-pub fn encode_record(key: &str, vector: &[f32], dim: usize) -> Option<Vec<u8>> {
-    if !is_key(key.as_bytes()) || vector.len() != dim {
-        return None;
+/// The key of a whole record; None when it is damaged.
+pub fn record_key(record: &[u8]) -> Option<Key> {
+    let (data, crc) = record.split_at_checked(record.len().checked_sub(4)?)?;
+    (crc32(data) == u32_at(crc, 0))
+        .then(|| data.first_chunk().copied())
+        .flatten()
+}
+
+/// The vector of a record.
+pub fn record_vector(record: &[u8]) -> Vec<f32> {
+    let (factor, values) = parts(record);
+    values
+        .iter()
+        .map(|value| f32::from(*value as i8) * factor)
+        .collect()
+}
+
+fn parts(record: &[u8]) -> (f32, &[u8]) {
+    let factor = f32::from_bits(u32_at(record, KEY_BYTES));
+    (factor, &record[BEFORE..record.len() - 4])
+}
+
+/// The dot product of `query` and the vector of a record, which is as long.
+pub fn record_dot(query: &[f32], record: &[u8]) -> f32 {
+    let (factor, values) = parts(record);
+    // Sixteen sums side by side, which the compiler turns into vector code.
+    let mut sums = [0.0_f32; 16];
+    let (left, left_rest) = query.as_chunks::<16>();
+    let (right, right_rest) = values.as_chunks::<16>();
+    for (a, b) in left.iter().zip(right) {
+        for at in 0..16 {
+            sums[at] += a[at] * f32::from(b[at] as i8);
+        }
     }
-    let mut bytes = Vec::with_capacity(record_size(dim));
-    bytes.extend_from_slice(key.as_bytes());
-    for value in vector {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    let crc = crc32(&bytes);
-    bytes.extend_from_slice(&crc.to_le_bytes());
-    Some(bytes)
+    let rest: f32 = left_rest
+        .iter()
+        .zip(right_rest)
+        .map(|(a, b)| a * f32::from(*b as i8))
+        .sum();
+    (sums.iter().sum::<f32>() + rest) * factor
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> u16 {
@@ -118,20 +167,21 @@ pub fn decode_header(bytes: &[u8], identity: &str) -> Result<Header, HeaderError
     if bytes.len() < FIXED_HEADER || &bytes[..8] != MAGIC {
         return Err(HeaderError::Damaged);
     }
-    let identity_length = u32_at(bytes, 20) as usize;
-    let length = FIXED_HEADER + identity_length + 4;
-    if bytes.len() < length {
-        return Err(HeaderError::Damaged);
-    }
-    let body = &bytes[..length - 4];
-    if crc32(body) != u32_at(bytes, length - 4) {
-        return Err(HeaderError::Damaged);
-    }
+    // The parts before these are the same in every version.
     let major = u16_at(bytes, 8);
     if major != FORMAT_MAJOR {
         return Err(HeaderError::UnknownMajor(major));
     }
-    if bytes[12] != DTYPE_F32_LE {
+    let identity_length = u32_at(bytes, 20) as usize;
+    let length = FIXED_HEADER
+        .checked_add(identity_length)
+        .and_then(|length| length.checked_add(4))
+        .filter(|length| bytes.len() >= *length)
+        .ok_or(HeaderError::Damaged)?;
+    if crc32(&bytes[..length - 4]) != u32_at(bytes, length - 4) {
+        return Err(HeaderError::Damaged);
+    }
+    if bytes[12] != DTYPE_I8 {
         return Err(HeaderError::UnsupportedType(bytes[12]));
     }
     let dim = u32_at(bytes, 16) as usize;
@@ -141,42 +191,13 @@ pub fn decode_header(bytes: &[u8], identity: &str) -> Result<Header, HeaderError
     if &bytes[FIXED_HEADER..FIXED_HEADER + identity_length] != identity.as_bytes() {
         return Err(HeaderError::OtherModel);
     }
-    Ok(Header { dim, length })
-}
-
-/// Decodes the records after `header`.
-pub fn decode_records(bytes: &[u8], header: &Header) -> Records {
-    let size = record_size(header.dim);
-    let body = bytes.get(header.length..).unwrap_or_default();
-    let mut records = Records {
-        aligned_length: header.length + body.len() / size * size,
-        ..Records::default()
-    };
-    for chunk in body.chunks_exact(size) {
-        let (data, crc) = chunk.split_at(size - 4);
-        if crc32(data) != u32_at(crc, 0) || !is_key(&data[..KEY_BYTES]) {
-            records.damaged += 1;
-            continue;
-        }
-        let key = String::from_utf8(data[..KEY_BYTES].to_vec()).expect("hex is UTF-8");
-        let vector = data[KEY_BYTES..]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|value| f32::from_le_bytes(*value))
-            .collect();
-        records.entries.push((key, vector));
-    }
-    records
+    let file = u64::from_le_bytes(bytes[24..32].try_into().unwrap());
+    Ok(Header { dim, length, file })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn key(n: u8) -> String {
-        format!("{n:064x}")
-    }
 
     #[test]
     fn crc32_matches_the_standard_check_value() {
@@ -184,27 +205,39 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_and_skips_damaged_and_torn_records() {
-        let mut file = encode_header("model@rev", 2);
-        file.extend(encode_record(&key(1), &[1.0, -2.0], 2).unwrap());
-        file.extend(encode_record(&key(2), &[3.0, 4.0], 2).unwrap());
-        file.extend(encode_record(&key(3), &[5.0, 6.0], 2).unwrap());
-        let header = decode_header(&file, "model@rev").unwrap();
-        // Flip one vector byte of the second record; length stays the same.
-        let second = header.length + record_size(2) + KEY_BYTES + 1;
-        file[second] ^= 0x40;
-        file.extend_from_slice(&[9; 7]);
-        let records = decode_records(&file, &header);
-        let keys: Vec<_> = records.entries.iter().map(|(key, _)| key.clone()).collect();
-        assert_eq!(keys, [key(1), key(3)]);
-        assert_eq!(records.entries[0].1, [1.0, -2.0]);
-        assert_eq!(records.damaged, 1);
-        assert_eq!(records.aligned_length, file.len() - 7);
+    fn a_record_keeps_its_key_and_almost_its_vector_and_shows_damage() {
+        let vector: Vec<f32> = (0..384)
+            .map(|at| ((at * 37 % 101) as f32 - 50.0) / 600.0)
+            .collect();
+        let query: Vec<f32> = (0..384)
+            .map(|at| ((at * 53 % 97) as f32 - 48.0) / 600.0)
+            .collect();
+        let mut record = Vec::new();
+        encode_record(&[7; 16], &vector, &mut record);
+        assert_eq!(record.len(), record_size(384));
+        assert_eq!(record_key(&record), Some([7; 16]));
+        let near = |a: f32, b: f32| (a - b).abs() < 0.001;
+        assert!(
+            record_vector(&record)
+                .iter()
+                .zip(&vector)
+                .all(|(a, b)| near(*a, *b))
+        );
+        let exact: f32 = query.iter().zip(&vector).map(|(a, b)| a * b).sum();
+        assert!(near(record_dot(&query, &record), exact));
+        record[100] ^= 0x40;
+        assert_eq!(record_key(&record), None);
+        assert_eq!(record_key(&[1, 2]), None);
+        let mut nothing = Vec::new();
+        encode_record(&[1; 16], &[0.0, f32::NAN], &mut nothing);
+        assert_eq!(record_vector(&nothing), [0.0, 0.0]);
     }
 
     #[test]
     fn rejects_other_models_versions_and_damaged_headers() {
-        let file = encode_header("model@rev", 4);
+        let file = encode_header("model@rev", 4, 9);
+        let header = decode_header(&file, "model@rev").unwrap();
+        assert_eq!((header.dim, header.length, header.file), (4, file.len(), 9));
         assert_eq!(
             decode_header(&file, "model@other"),
             Err(HeaderError::OtherModel)
@@ -213,20 +246,17 @@ mod tests {
         major[8] = 9;
         assert_eq!(
             decode_header(&major, "model@rev"),
-            Err(HeaderError::Damaged)
-        );
-        let mut resealed = major[..major.len() - 4].to_vec();
-        let crc = crc32(&resealed);
-        resealed.extend_from_slice(&crc.to_le_bytes());
-        assert_eq!(
-            decode_header(&resealed, "model@rev"),
             Err(HeaderError::UnknownMajor(9))
+        );
+        let mut flipped = file.clone();
+        flipped[16] ^= 1;
+        assert_eq!(
+            decode_header(&flipped, "model@rev"),
+            Err(HeaderError::Damaged)
         );
         assert_eq!(
             decode_header(b"PKMVEC", "model@rev"),
             Err(HeaderError::Damaged)
         );
-        assert!(encode_record("ABC", &[1.0; 4], 4).is_none());
-        assert!(encode_record(&key(1), &[1.0; 3], 4).is_none());
     }
 }

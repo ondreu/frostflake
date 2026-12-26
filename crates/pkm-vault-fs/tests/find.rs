@@ -285,3 +285,153 @@ fn similar_notes_follow_the_files() -> Outcome {
     assert_eq!(like("Bread.md")?, ["Later.md"]);
     Ok(())
 }
+
+/// A direction for each of some words: texts that share them are near.
+struct Topics;
+
+const TOPICS: [&str; 6] = ["pump", "garden", "tax", "bread", "music", "winter"];
+
+impl PassageEmbedder for Topics {
+    fn embed_document(&self, text: &str) -> Result<Vec<f32>, String> {
+        let text = text.to_lowercase();
+        let count = |topic: &&str| 0.05 + text.matches(topic).count() as f32;
+        let vector: Vec<f32> = TOPICS.iter().map(count).collect();
+        let length = vector.iter().map(|value| value * value).sum::<f32>().sqrt();
+        Ok(vector.iter().map(|value| value / length).collect())
+    }
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>, String> {
+        self.embed_document(text)
+    }
+    fn version(&self) -> String {
+        "topics-1".into()
+    }
+}
+
+/// A vault too large to compare all notes with each other, or to read them all
+/// for one question, answers as a small one does.
+#[test]
+fn a_large_vault_gives_the_answers_of_a_small_one() -> Outcome {
+    let (dir, index) = (tempfile::tempdir()?, tempfile::tempdir()?);
+    for note in 0..120 {
+        let (one, two) = (TOPICS[note % 6], TOPICS[(note / 6) % 6]);
+        // Each note has its own mix, so that no two are equally near.
+        let mix: String = TOPICS
+            .iter()
+            .enumerate()
+            .map(|(at, topic)| format!("{topic} ").repeat((note * (at * 2 + 3) + at) % 11))
+            .collect();
+        let text = format!(
+            "---\ntype: {}\n---\n# Note {note}\n\nAbout the {one} and {}, part {note}.\n\n\
+             Then the {two} {one} again.\n\n{mix}\n\nSee [[Note {}]].\n",
+            if note % 2 == 0 { "Plan" } else { "Log" },
+            two,
+            (note * 7) % 120,
+        );
+        write(
+            dir.path(),
+            &format!("Folder {}/Note {note}.md", note % 4),
+            &text,
+        );
+    }
+    let small = Vault::open(dir.path())?;
+    let large = Vault::open(dir.path())?;
+    large.keep_index(index.path())?;
+    large.large_from_for_tests(10);
+    for vault in [&small, &large] {
+        vault.set_embedder(Arc::new(Topics));
+    }
+    large.persist_vectors(index.path())?;
+    let same = |what: &str| -> Outcome {
+        for vault in [&small, &large] {
+            let read = vault.meaning_step(LONG)?;
+            assert_eq!((read.done, read.total), (120, 120), "{what}");
+        }
+        let round = |score: f64| (score * 200.0).round();
+        let near = |vault: &Vault| -> Result<Vec<f64>, VaultError> {
+            // A small vault leaves out a note that already has its share of
+            // pairs: with room for many, none is.
+            let hits = vault.similar_notes("Folder 1/Note 5.md", 50)?;
+            Ok(hits.iter().take(5).map(|hit| round(hit.score)).collect())
+        };
+        assert!(!near(&small)?.is_empty());
+        assert_eq!(near(&small)?, near(&large)?, "{what}");
+        // The best: a note compared once does not look for others when one
+        // of the 32 it keeps is gone, so the last pairs may differ.
+        let pairs = |vault: &Vault| -> Result<Vec<f64>, VaultError> {
+            let found = vault.similar_pairs(&Default::default())?;
+            Ok(found
+                .iter()
+                .take(50)
+                .map(|pair| round(pair.score))
+                .collect())
+        };
+        assert!(!pairs(&small)?.is_empty());
+        assert_eq!(pairs(&small)?, pairs(&large)?, "{what}");
+        let meaning = |vault: &Vault| -> Result<Vec<String>, VaultError> {
+            let found = vault.find_by_meaning(&ask("pump tax"), true)?.unwrap();
+            Ok(found
+                .hits
+                .into_iter()
+                .map(|hit| format!("{} {}", hit.path, hit.excerpt))
+                .collect())
+        };
+        assert!(!meaning(&small)?.is_empty());
+        assert_eq!(meaning(&small)?, meaning(&large)?, "{what}");
+        for (query, folder) in [("garden of winter", None), ("bread 27", Some("Folder 3"))] {
+            let best = |vault: &Vault| -> Result<(String, String), VaultError> {
+                let page = vault.search_in(query, folder, None, 5)?;
+                let hit = &page.hits[0];
+                Ok((
+                    page.ranking,
+                    format!("{} {}", hit.citation.path, hit.excerpt),
+                ))
+            };
+            assert_eq!(best(&small)?, best(&large)?, "{what}: {query}");
+        }
+        let plans = pkm_vault_fs::SearchCriteria {
+            note_type: Some("Plan".into()),
+            mode: pkm_vault_fs::SearchMode::Hybrid,
+            ..Default::default()
+        };
+        let page = large.search_criteria("bread", &plans, None, 20)?;
+        assert!(!page.hits.is_empty());
+        for hit in page.hits {
+            let text = fs::read_to_string(dir.path().join(&hit.citation.path))?;
+            assert!(text.contains("type: Plan"), "{}", hit.citation.path);
+        }
+        Ok(())
+    };
+    same("as written")?;
+    // One note changes, one goes and one comes.
+    write(
+        dir.path(),
+        "Folder 1/Note 5.md",
+        "# Bread\n\nBread, bread and music.\n",
+    );
+    fs::remove_file(dir.path().join("Folder 2/Note 6.md"))?;
+    write(
+        dir.path(),
+        "Folder 2/New.md",
+        "# New\n\nA pump, a tax and a pump.\n",
+    );
+    for vault in [&small, &large] {
+        vault.walk_again_for_tests();
+    }
+    same("changed")?;
+    // Only what may be read is told.
+    let mut scoped = large.view()?;
+    scoped.set_scopes(Some(FolderScope::new(&["Folder 1"])?), None)?;
+    let inside = |path: &str| path.starts_with("Folder 1/");
+    assert!(
+        scoped
+            .similar_notes("Folder 1/Note 5.md", 50)?
+            .iter()
+            .all(|hit| inside(&hit.path))
+    );
+    assert!(scoped.similar_notes("Folder 2/New.md", 50)?.is_empty());
+    let pairs = scoped.similar_pairs(&Default::default())?;
+    assert!(!pairs.is_empty() && pairs.iter().all(|pair| inside(&pair.a) && inside(&pair.b)));
+    let page = scoped.search("pump tax", None, 20)?;
+    assert!(!page.hits.is_empty() && page.hits.iter().all(|hit| inside(&hit.citation.path)));
+    Ok(())
+}

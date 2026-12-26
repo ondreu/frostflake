@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BaseResult, ObjectType, SchemaChangePlan } from "../src/host.ts";
+import type { NoteHost, ObjectType, SchemaChangePlan } from "../src/host.ts";
 import {
-  changedObjects, countOf, draftOf, incoming, lostValues, mentionQuery, presetValue, propertyChanges, withPreset, type PropertyDraft, propertyKey, propertyLabel, relationsOf, shownPair, shownValue, typedChoices, typeNameOf,
+  changedObjects, countOf, draftOf, incoming, lostValues, linkQueries, linksTo, moreLinks, presetValue, propertyChanges, withPreset, type PropertyDraft, propertyKey, propertyLabel, shownPair, shownValue, typedChoices, typeNameOf,
 } from "../src/object-props.ts";
 
 const type = (name: string, plural: string, properties: ObjectType["properties"] = [], extra: Partial<ObjectType> = {}): ObjectType => ({
@@ -106,20 +106,32 @@ test("an overview shows a type's properties by name, with their own controls", (
 
 test("links from a property show on the other object, apart from plain mentions", () => {
   assert.deepEqual(incoming(person, [person, book]).map(({ type: other, property }) => `${other.name}.${property.key}`), ["Book.author"]);
-  // A property's link is not among a note's links: without the type in the filter the relation stays empty.
-  assert.match(mentionQuery(person, [person, book]), /type == "Book"/);
-  assert.match(mentionQuery(person, [person, { ...book, name: "Child's book" }]), /type == "Child''s book"/);
-  const row = (path: string, links: string[], kind: string, author: unknown, status: unknown) => ({ path, cells: [path, links, kind, author, status] });
-  const result = { total: 5, columns: ["file.name", "file.links", "note.type", "note.author", "note.status"].map((id) => ({ id, name: id })), groups: [{ key: null, rows: [
-    row("Books/R.U.R..md", [], "Book", "[[People/Karel Čapek]]", "Read"),
-    row("Books/Krakatit.md", [], "Book", ["[[karel čapek|KČ]]"], "To read"),
-    row("Books/Other.md", [], "Book", "[[People/Someone]]", "Read"),
-    row("Notes/Club.md", ["Karel Čapek"], "Note", null, null),
-    row("Templates/Novel.md", [], "Book", "[[Karel Čapek]]", "Read"),
-  ] }] } as unknown as BaseResult;
-  const { relations, mentions } = relationsOf(result, "People/Karel Čapek.md", person, [person, book]);
-  assert.deepEqual(relations[0].items.map((item) => [item.name, item.note]), [["Krakatit", "To read"], ["R.U.R.", "Read"]]);
-  assert.deepEqual(mentions.map((item) => item.name), ["Club"]);
+  // A property's link is not among a note's links, so its text is looked at.
+  const asked = linkQueries("People/Karel Čapek.md", person, [person, book]);
+  assert.match(asked.relations[0].source, /type == "Book" && .*note\["author"\]/);
+  assert.match(asked.mentions, /file\.hasLink\(this\.file\)/);
+  assert.match(asked.mentions, /file\.path != "Templates\/Novel\.md"/, "a template is no object");
+  assert.match(linkQueries("a.md", person, [person, { ...book, name: "Child's book" }]).relations[0].source, /type == "Child''s book"/);
+});
+
+test("what links to an object comes a page at a time, with how many there are", async () => {
+  const rows = Array.from({ length: 150 }, (_, at) => ({ path: `Books/${String(at).padStart(3, "0")}.md`, cells: ["", "Book", "Read"] }));
+  const looks: unknown[] = [];
+  const host = {
+    askBase: async (_base: null, ask: { rows: number }, options: { source: string; changed?: string[] }) => {
+      looks.push(options.changed);
+      const own = options.source.includes("author") && !options.source.includes("hasLink") ? rows : [{ path: "Notes/Club.md", cells: ["", "Note"] }];
+      return { id: `${own.length}`, shown: own.length, groups: [{ key: null, count: own.length, rows: own.slice(0, ask.rows) }] };
+    },
+    basePage: async (_id: string, { windows: [{ group, from, count }] }: { windows: { group: number; from: number; count: number }[] }) =>
+      ({ windows: [{ group, from, rows: rows.slice(from, from + count) }] }),
+  } as unknown as NoteHost;
+  const { relations: [authors], mentions } = await linksTo(host, "People/Karel Čapek.md", person, [person, book]);
+  assert.deepEqual([authors.count, authors.items.length, authors.items[0].note], [150, 100, "Read"]);
+  assert.deepEqual(mentions.items.map((item) => item.name), ["Club"]);
+  assert.deepEqual(looks, [undefined, []], "the files are looked at once for both questions");
+  const more = await moreLinks(host, authors, true);
+  assert.deepEqual([more?.items.length, more?.items[149].name], [150, "149"]);
 });
 
 test("dates in a warning or a choice read as everywhere else", () => {

@@ -214,9 +214,10 @@ export function useNoteLinks(host: NoteHost, path: string, revision: string, ref
     // Another note starts empty rather than showing the previous note's lists.
     if (shown.current !== path) { shown.current = path; setLinks(null); setSimilar(null); }
     const request = ++latest.current;
-    const current = () => request === latest.current;
+    const stop = new AbortController();
+    const current = () => request === latest.current && !stop.signal.aborted;
     if (withLinks) {
-      host.graph(path, 1).then(
+      host.graph(path, 1, stop.signal).then(
         (graph) => { if (current()) setLinks(contextLinks(graph, path)); },
         () => { if (current()) setLinks({ backlinks: [], outgoing: [] }); },
       );
@@ -227,6 +228,7 @@ export function useNoteLinks(host: NoteHost, path: string, revision: string, ref
         () => { if (current()) setSimilar([]); },
       );
     }
+    return () => stop.abort();
   }, [host, path, revision, refresh, withLinks, withSimilar]);
   return { links, similar };
 }

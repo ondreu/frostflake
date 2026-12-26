@@ -14,7 +14,7 @@
 //! local wall-clock time.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,19 @@ use yaml_rust2::{Yaml, YamlLoader};
 use crate::bases_edit::yaml_scalar;
 pub use crate::bases_edit::{BasePatch, FilterEdit, GroupEdit, ViewEdit, ViewOp, plan_view_edit};
 use crate::metadata;
+
+mod rows;
+mod window;
+
+#[cfg(test)]
+mod reference;
+#[cfg(test)]
+mod tests;
+
+pub use rows::{Packer, Rows, Stopped};
+pub use window::{
+    Answer, Ask, Asked, Days, Moment, Only, Page, PageAsk, Part, Refused, Span, Views, Window,
+};
 
 /// A note as a base sees it: its file facts and its text.
 #[derive(Debug, Clone, Deserialize)]
@@ -257,13 +270,28 @@ fn names_path(target: &str, path: &str) -> bool {
     target == path || (!target.contains('/') && target == stem(&path))
 }
 
+/// A pattern, made once for all the notes one thread looks at.
 fn regex(source: &str, flags: &str) -> Result<regex_lite::Regex, String> {
-    regex_lite::RegexBuilder::new(source)
-        .case_insensitive(flags.contains('i'))
-        .multi_line(flags.contains('m'))
-        .dot_matches_new_line(flags.contains('s'))
-        .build()
-        .map_err(|_| format!("/{source}/ is not a supported pattern"))
+    type Known = Vec<(String, String, regex_lite::Regex)>;
+    thread_local! {
+        static KNOWN: std::cell::RefCell<Known> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    KNOWN.with_borrow_mut(|known| {
+        if let Some((_, _, regex)) = known.iter().find(|(s, f, _)| s == source && f == flags) {
+            return Ok(regex.clone());
+        }
+        let regex = regex_lite::RegexBuilder::new(source)
+            .case_insensitive(flags.contains('i'))
+            .multi_line(flags.contains('m'))
+            .dot_matches_new_line(flags.contains('s'))
+            .build()
+            .map_err(|_| format!("/{source}/ is not a supported pattern"))?;
+        if known.len() == 8 {
+            known.remove(0);
+        }
+        known.push((source.to_owned(), flags.to_owned(), regex.clone()));
+        Ok(regex)
+    })
 }
 
 fn title_case(text: &str) -> String {
@@ -1043,13 +1071,27 @@ impl Parser {
     }
 }
 
+/// The other files of the vault, which a formula may look at.
+trait Files: Sync {
+    /// The file at exactly this path.
+    fn at(&self, path: &str, found: &mut dyn FnMut(&RowRef));
+    /// The file a link target names: by its path, else the first by its name
+    /// or an alias.
+    fn named(&self, target: &str, found: &mut dyn FnMut(&RowRef));
+    /// The paths of the files that link to `row`.
+    fn linking_to(&self, row: &RowRef) -> Vec<String>;
+}
+
+/// A base's formulas, each parsed once; a refusal is said where one is used.
+type Formulas = BTreeMap<String, Result<Expr, String>>;
+
 /// What an expression is evaluated against.
 struct Scope<'a> {
     row: &'a RowRef<'a>,
-    rows: &'a [RowRef<'a>],
+    files: &'a dyn Files,
     /// The base file, which `this` refers to; `None` without a base file.
     this: Option<&'a RowRef<'a>>,
-    formulas: &'a BTreeMap<String, String>,
+    formulas: &'a Formulas,
     now_ms: i64,
     depth: usize,
     /// The implicit `value`, `index`, and `acc` inside a list method's
@@ -1140,14 +1182,14 @@ impl Scope<'_> {
     }
 
     fn formula(&self, name: &str) -> Eval {
-        let source = self
+        let formula = self
             .formulas
             .get(name)
             .ok_or_else(|| format!("there is no formula {name}"))?;
         if self.depth > 16 {
             return Err(format!("formula {name} refers to itself"));
         }
-        let expr = Parser::parse(source)?;
+        let expr = formula.as_ref().map_err(String::clone)?;
         // A formula is its own expression: it does not see a list method's
         // implicit variables, even when it is named inside one.
         Scope {
@@ -1155,7 +1197,7 @@ impl Scope<'_> {
             lambda: None,
             ..*self
         }
-        .eval(&expr)
+        .eval(expr)
     }
 
     /// Evaluates a list method's argument for one element, with `value` and
@@ -1259,10 +1301,9 @@ impl Scope<'_> {
                     _ => ms % 1000,
                 } as f64)
             }
-            (_, Value::File(_)) => match self.find_file(&value) {
-                Some(row) => self.file_field_of(row, name)?,
-                None => Value::Null,
-            },
+            (_, Value::File(_)) => self
+                .find_file(&value, |row| self.file_field_of(row, name))
+                .unwrap_or(Ok(Value::Null))?,
             (_, Value::Object(object)) => object.get(name).map_or(Value::Null, Value::from_json),
             // A missing property has no fields; that is empty, not an error.
             (_, Value::Null) => Value::Null,
@@ -1287,17 +1328,21 @@ impl Scope<'_> {
             .map_or(Value::Null, |row| Value::File(row.path.to_owned()))
     }
 
-    /// The vault file a path, link, or file value names.
-    fn find_file(&self, value: &Value) -> Option<&RowRef<'_>> {
+    /// What `ask` says of the vault file a path, link, or file value names.
+    fn find_file<T>(&self, value: &Value, mut ask: impl FnMut(&RowRef) -> T) -> Option<T> {
         let text = value.text();
         let target = link_target(&text);
         if target.is_empty() {
             return None;
         }
-        self.rows
-            .iter()
-            .find(|row| row.path == target)
-            .or_else(|| self.rows.iter().find(|row| row.is_named_by(target)))
+        let mut answer = None;
+        self.files.named(target, &mut |row| answer = Some(ask(row)));
+        answer
+    }
+
+    fn file_value(&self, value: &Value) -> Value {
+        self.find_file(value, |row| Value::File(row.path.to_owned()))
+            .unwrap_or(Value::Null)
     }
 
     /// `hasTag`, `inFolder`, `hasLink`, `hasProperty` and `asLink` of a file.
@@ -1370,10 +1415,10 @@ impl Scope<'_> {
             "embeds" => Value::List(row.embeds.iter().map(|link| text(link)).collect()),
             "links" => Value::List(row.links.iter().map(|link| text(link)).collect()),
             "backlinks" => Value::List(
-                self.rows
-                    .iter()
-                    .filter(|other| other.links.iter().any(|link| row.is_named_by(link)))
-                    .map(|other| text(other.path))
+                self.files
+                    .linking_to(row)
+                    .into_iter()
+                    .map(Value::Text)
                     .collect(),
             ),
             "properties" => Value::Object(row.properties.clone()),
@@ -1449,9 +1494,7 @@ impl Scope<'_> {
                         Value::Text(text) => text.trim().parse().map_or(Value::Null, Value::Number),
                         _ => Value::Null,
                     }),
-                    "file" => Ok(self
-                        .find_file(&first)
-                        .map_or(Value::Null, |row| Value::File(row.path.to_owned()))),
+                    "file" => Ok(self.file_value(&first)),
                     "link" => {
                         let text = first.text();
                         let shown = args.get(1).map(Value::text);
@@ -1519,10 +1562,11 @@ impl Scope<'_> {
                     if path == self.row.path {
                         return self.file_method(self.row, method, &args);
                     }
-                    return match self.rows.iter().find(|row| row.path == path) {
-                        Some(row) => self.file_method(row, method, &args),
-                        None => Ok(Value::Null),
-                    };
+                    let mut answer = Ok(Value::Null);
+                    self.files.at(path, &mut |row| {
+                        answer = self.file_method(row, method, &args);
+                    });
+                    return answer;
                 }
                 Ok(match (method.as_str(), &value) {
                     ("isEmpty", _) => Value::Bool(value.is_empty()),
@@ -1553,13 +1597,10 @@ impl Scope<'_> {
                     ("matches", Value::Pattern { source, flags }) => {
                         Value::Bool(regex(source, flags)?.is_match(&arg(0).text()))
                     }
-                    ("asFile", Value::Text(_)) => self
-                        .find_file(&value)
-                        .map_or(Value::Null, |row| Value::File(row.path.to_owned())),
-                    ("linksTo", Value::Text(_)) => match self.find_file(&value) {
-                        Some(row) => self.file_method(row, "hasLink", &args)?,
-                        None => Value::Bool(false),
-                    },
+                    ("asFile", Value::Text(_)) => self.file_value(&value),
+                    ("linksTo", Value::Text(_)) => self
+                        .find_file(&value, |row| self.file_method(row, "hasLink", &args))
+                        .unwrap_or(Ok(Value::Bool(false)))?,
                     ("containsAll", Value::Text(text)) => {
                         Value::Bool(args.iter().all(|wanted| text.contains(&wanted.text())))
                     }
@@ -2194,78 +2235,6 @@ impl Base {
         Ok(view)
     }
 
-    /// An automatic base for a vault: one table of every note, and one per
-    /// note type (the `type` property), with the properties those notes use
-    /// as columns, most used first.
-    pub fn automatic(notes: &[NoteInput]) -> Self {
-        let mut owned = ParsedRows::with_capacity(notes.len());
-        let rows = RowRef::from_inputs(notes, &mut owned);
-        Self::automatic_from_rows(&rows)
-    }
-
-    /// [`Self::automatic`] over rows whose derived data is already parsed.
-    pub fn automatic_from_rows(rows: &[RowRef<'_>]) -> Self {
-        let columns = |rows: &[&RowRef]| {
-            let mut counts: HashMap<&str, usize> = HashMap::new();
-            for row in rows {
-                for key in row.properties.keys() {
-                    *counts.entry(key.as_str()).or_default() += 1;
-                }
-            }
-            let mut keys: Vec<(&str, usize)> = counts.into_iter().collect();
-            keys.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-            let mut order = vec!["file.name".to_owned()];
-            order.extend(
-                keys.into_iter()
-                    .filter(|(key, _)| *key != "type" && *key != "frostflake")
-                    .take(8)
-                    .map(|(key, _)| format!("note.{key}")),
-            );
-            order
-        };
-        let all: Vec<&RowRef> = rows.iter().collect();
-        // The automatic base is of notes; a `.base` file sees every file.
-        let mut base = Self {
-            filters: Some(Filter::Expr("file.ext.lower() == \"md\"".into())),
-            ..Self::default()
-        };
-        let mut all_view = View {
-            kind: "table".into(),
-            layout: "table".into(),
-            name: "All notes".into(),
-            order: columns(&all),
-            sort: vec![("file.name".into(), true)],
-            ..View::default()
-        };
-        let mut types: BTreeMap<String, Vec<&RowRef>> = BTreeMap::new();
-        for row in rows {
-            if let Some(Json::String(kind)) = row.properties.get("type")
-                && !kind.trim().is_empty()
-            {
-                types.entry(kind.clone()).or_default().push(row);
-            }
-        }
-        if !types.is_empty() {
-            all_view.order.insert(1, "note.type".into());
-        }
-        base.views.push(all_view);
-        for (kind, members) in types {
-            base.views.push(View {
-                kind: "table".into(),
-                layout: "table".into(),
-                filters: Some(Filter::Expr(format!(
-                    "type == {}",
-                    Json::String(kind.clone())
-                ))),
-                order: columns(&members),
-                sort: vec![("file.name".into(), true)],
-                name: kind,
-                ..View::default()
-            });
-        }
-        base
-    }
-
     /// The `.base` source of one automatic view: the automatic base's own
     /// filter and the view's, its name, columns and sort. Saving an
     /// automatic view starts from exactly this text.
@@ -2309,36 +2278,15 @@ impl Base {
 // ---------------------------------------------------------------------------
 // Queries
 
-impl Base {
-    fn scope<'a>(
-        &'a self,
-        row: &'a RowRef<'a>,
-        rows: &'a [RowRef<'a>],
-        this: Option<&'a RowRef<'a>>,
-        now_ms: i64,
-    ) -> Scope<'a> {
-        Scope {
-            row,
-            rows,
-            this,
-            formulas: &self.formulas,
-            now_ms,
-            depth: 0,
-            lambda: None,
-            values: None,
-        }
-    }
-}
-
 /// One column of a result.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Column {
     pub id: String,
     pub name: String,
 }
 
 /// One row: the note's path and a typed value per column.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ResultRow {
     pub path: String,
     pub cells: Vec<Json>,
@@ -2348,14 +2296,14 @@ pub struct ResultRow {
     pub fields: Map<String, Json>,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Group {
     /// The group's value; null for notes without one.
     pub key: Json,
     pub rows: Vec<ResultRow>,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ViewInfo {
     pub name: String,
     /// The type in the file.
@@ -2367,7 +2315,7 @@ pub struct ViewInfo {
 }
 
 /// A column's summary over the rows shown.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Summary {
     pub column: String,
     pub name: String,
@@ -2375,7 +2323,7 @@ pub struct Summary {
 }
 
 /// A property the base's notes have, for choosing and editing.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct PropertyInfo {
     /// The column id, such as `note.status`.
     pub id: String,
@@ -2392,7 +2340,7 @@ pub struct PropertyInfo {
 }
 
 /// The settings of the evaluated view, as the file has them.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Definition {
     /// The filters all views share.
@@ -2438,89 +2386,6 @@ pub struct QueryResult {
 /// Values offered per property, and the longest one.
 const MAX_CHOICES: usize = 60;
 const MAX_CHOICE_CHARS: usize = 80;
-
-/// What kind of value a property holds, judged by one note.
-fn value_kind(name: &str, value: &Json) -> Option<&'static str> {
-    if matches!(name.to_ascii_lowercase().as_str(), "tags" | "tag") {
-        return Some("tags");
-    }
-    Some(match value {
-        Json::Null => return None,
-        Json::Bool(_) => "checkbox",
-        Json::Number(_) => "number",
-        Json::Array(_) => "list",
-        Json::Object(_) => return None,
-        Json::String(text) if text.is_empty() => return None,
-        Json::String(text) => match parse_date(text) {
-            Some(Value::Date { time: true, .. }) => "datetime",
-            Some(_) => "date",
-            None if is_wikilink(text) => "link",
-            None => "text",
-        },
-    })
-}
-
-/// The properties of `rows`, most used first.
-fn inventory(rows: &[&RowRef], display: &BTreeMap<String, String>) -> Vec<PropertyInfo> {
-    #[derive(Default)]
-    struct Seen<'a> {
-        kinds: BTreeMap<&'static str, usize>,
-        values: HashMap<&'a str, usize>,
-    }
-    let mut seen: HashMap<&str, Seen> = HashMap::new();
-    for row in rows {
-        for (name, value) in row.properties {
-            if name == "frostflake" {
-                continue;
-            }
-            let entry = seen.entry(name).or_default();
-            if let Some(kind) = value_kind(name, value) {
-                *entry.kinds.entry(kind).or_default() += 1;
-            }
-            let items = match value {
-                Json::Array(items) => items.as_slice(),
-                other => std::slice::from_ref(other),
-            };
-            for text in items.iter().filter_map(Json::as_str) {
-                if !text.is_empty() && text.chars().count() <= MAX_CHOICE_CHARS {
-                    *entry.values.entry(text).or_default() += 1;
-                }
-            }
-        }
-    }
-    let mut found: Vec<PropertyInfo> = seen
-        .into_iter()
-        .map(|(name, seen)| {
-            let kind = seen
-                .kinds
-                .iter()
-                .max_by_key(|(_, count)| **count)
-                .map_or("text", |(kind, _)| *kind);
-            let mut values: Vec<(&str, usize)> =
-                if matches!(kind, "text" | "list" | "tags" | "link") {
-                    seen.values.into_iter().collect()
-                } else {
-                    Vec::new()
-                };
-            values.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-            let id = format!("note.{name}");
-            PropertyInfo {
-                name: column_name(&id, display),
-                id,
-                kind,
-                count: seen.kinds.values().sum(),
-                distinct: values.len(),
-                values: values
-                    .into_iter()
-                    .take(MAX_CHOICES)
-                    .map(|(text, _)| text.to_owned())
-                    .collect(),
-            }
-        })
-        .collect();
-    found.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.id.cmp(&b.id)));
-    found
-}
 
 impl QueryResult {
     /// How the evaluated view is drawn.
@@ -2571,307 +2436,11 @@ fn column_expr(id: &str) -> Expr {
 }
 
 impl Base {
-    /// Evaluates view `view` (clamped to the views there are) over `notes`.
-    /// `now_ms` is the local wall-clock time for `now()` and `today()`.
+    /// Evaluates view `view` (clamped to the views there are) over `notes`,
+    /// with every row. `now_ms` is the local wall-clock time for `now()` and
+    /// `today()`.
     pub fn query(&self, view: usize, notes: &[NoteInput], now_ms: i64) -> QueryResult {
-        let mut owned = ParsedRows::with_capacity(notes.len());
-        let rows = RowRef::from_inputs(notes, &mut owned);
-        self.query_with_rows(view, &rows, now_ms)
-    }
-
-    /// Evaluates view `view` over notes whose derived data is already
-    /// parsed and cached (see [`CachedNote`]): no full-text clone and no
-    /// per-query frontmatter/tags/links parse. Results are identical to
-    /// [`Self::query`] over the same notes' texts.
-    pub fn query_with_rows(&self, view: usize, rows: &[RowRef<'_>], now_ms: i64) -> QueryResult {
-        let index = view.min(self.views.len().saturating_sub(1));
-        let fallback = View::default();
-        let view = self.views.get(index).unwrap_or(&fallback);
-        let mut unsupported: Vec<String> =
-            [self.unsupported.clone(), view.unsupported.clone()].concat();
-        let mut note = |message: String| {
-            if !unsupported.contains(&message) {
-                unsupported.push(message);
-            }
-        };
-        // The base file's row, for `this`: its facts when it is among the
-        // rows, otherwise its path alone (empty text parses to no
-        // properties/tags/links, as before).
-        let empty_properties = Map::new();
-        let this_row: Option<RowRef> =
-            self.path
-                .as_deref()
-                .map(|path| match rows.iter().find(|row| row.path == path) {
-                    Some(row) => row.clone(),
-                    None => RowRef {
-                        path,
-                        size: 0,
-                        mtime: None,
-                        ctime: None,
-                        properties: &empty_properties,
-                        tags: &[],
-                        links: &[],
-                        embeds: &[],
-                    },
-                });
-        let this = this_row.as_ref();
-        let mut parsed: HashMap<String, Result<Expr, String>> = HashMap::new();
-        let mut matches = |filter: &Filter, row: &RowRef, note: &mut dyn FnMut(String)| {
-            fn check(
-                filter: &Filter,
-                scope: &Scope,
-                parsed: &mut HashMap<String, Result<Expr, String>>,
-                note: &mut dyn FnMut(String),
-            ) -> bool {
-                match filter {
-                    Filter::And(items) => items.iter().all(|f| check(f, scope, parsed, note)),
-                    Filter::Or(items) => items.iter().any(|f| check(f, scope, parsed, note)),
-                    Filter::Not(items) => !items.iter().any(|f| check(f, scope, parsed, note)),
-                    Filter::Expr(source) => {
-                        let expr = parsed
-                            .entry(source.clone())
-                            .or_insert_with(|| Parser::parse(source));
-                        match expr {
-                            Ok(expr) => match scope.eval(expr) {
-                                Ok(value) => value.truthy(),
-                                Err(error) => {
-                                    note(format!("filter {source}: {error}"));
-                                    false
-                                }
-                            },
-                            Err(error) => {
-                                note(format!("filter {source}: {error}"));
-                                false
-                            }
-                        }
-                    }
-                }
-            }
-            check(
-                filter,
-                &self.scope(row, rows, this, now_ms),
-                &mut parsed,
-                note,
-            )
-        };
-        let mut kept: Vec<&RowRef> = Vec::new();
-        let mut covered: Vec<&RowRef> = Vec::new();
-        for row in rows {
-            let base_ok = self
-                .filters
-                .as_ref()
-                .is_none_or(|filter| matches(filter, row, &mut note));
-            if base_ok {
-                covered.push(row);
-            }
-            if base_ok
-                && view
-                    .filters
-                    .as_ref()
-                    .is_none_or(|filter| matches(filter, row, &mut note))
-            {
-                kept.push(row);
-            }
-        }
-        let order: Vec<String> = if view.order.is_empty() {
-            vec!["file.name".into()]
-        } else {
-            view.order.clone()
-        };
-        let mut problems: Vec<(String, String)> = Vec::new();
-        let mut value_of = |id: &str, row: &RowRef| -> Value {
-            match self.scope(row, rows, this, now_ms).eval(&column_expr(id)) {
-                Ok(value) => value,
-                Err(error) => {
-                    if !problems.contains(&(id.to_owned(), error.clone())) {
-                        problems.push((id.to_owned(), error));
-                    }
-                    Value::Null
-                }
-            }
-        };
-        // Sort by the view's keys, then by file name and path, so ties are
-        // stable.
-        let mut keyed: Vec<(Vec<Value>, Option<Value>, &RowRef)> = kept
-            .into_iter()
-            .map(|row| {
-                let keys = view.sort.iter().map(|(id, _)| value_of(id, row)).collect();
-                let group = view.group_by.as_ref().map(|(id, _)| value_of(id, row));
-                (keys, group, row)
-            })
-            .collect();
-        keyed.sort_by(|a, b| {
-            for (index, (_, ascending)) in view.sort.iter().enumerate() {
-                let order = sort_order(&a.0[index], &b.0[index]);
-                let order = if *ascending || a.0[index].is_empty() || b.0[index].is_empty() {
-                    order
-                } else {
-                    order.reverse()
-                };
-                if order.is_ne() {
-                    return order;
-                }
-            }
-            a.2.name()
-                .to_lowercase()
-                .cmp(&b.2.name().to_lowercase())
-                .then_with(|| a.2.path.cmp(b.2.path))
-        });
-        let total = keyed.len();
-        keyed.truncate(view.limit.unwrap_or(usize::MAX));
-        let hidden_fields: Vec<&String> = [&view.date_field, &view.end_field, &view.cover_image]
-            .into_iter()
-            .flatten()
-            .filter(|id| !order.contains(id))
-            .collect();
-        let mut shown: Vec<(Value, Vec<(ResultRow, &RowRef)>)> = Vec::new();
-        for (_, group, row) in keyed {
-            let cells = order.iter().map(|id| value_of(id, row).to_json()).collect();
-            let result = ResultRow {
-                path: row.path.to_string(),
-                cells,
-                fields: hidden_fields
-                    .iter()
-                    .map(|id| ((*id).clone(), value_of(id, row).to_json()))
-                    .collect(),
-            };
-            let key = group.unwrap_or(Value::Null);
-            let key = if key.is_empty() { Value::Null } else { key };
-            match shown.iter_mut().find(|(k, _)| equal(k, &key)) {
-                Some((_, rows)) => rows.push((result, row)),
-                None => shown.push((key, vec![(result, row)])),
-            }
-        }
-        if let Some((_, ascending)) = &view.group_by {
-            shown.sort_by(|a, b| {
-                let order = sort_order(&a.0, &b.0);
-                if *ascending || a.0.is_empty() || b.0.is_empty() {
-                    order
-                } else {
-                    order.reverse()
-                }
-            });
-        }
-        if view.group_by.is_some() {
-            let same = |item: &Json, key: &Value| {
-                let item = Value::from_json(item);
-                (item.is_empty() && key.is_empty())
-                    || equal(&item, key)
-                    || (!key.is_empty() && item.text() == key.text())
-            };
-            if let Some(wanted) = &view.group_order {
-                // Only the groups listed are shown, in that order; one that
-                // has no notes is shown empty, as in Obsidian.
-                let mut rest = std::mem::take(&mut shown);
-                for item in wanted {
-                    match rest.iter().position(|(key, _)| same(item, key)) {
-                        Some(at) => shown.push(rest.remove(at)),
-                        None if !shown.iter().any(|(key, _)| same(item, key)) => {
-                            shown.push((Value::from_json(item), Vec::new()));
-                        }
-                        None => {}
-                    }
-                }
-            } else if !view.board_order.is_empty() {
-                let place = |key: &Value| {
-                    view.board_order
-                        .iter()
-                        .position(|item| same(item, key))
-                        .unwrap_or(usize::MAX)
-                };
-                shown.sort_by_key(|(key, _)| place(key));
-            }
-        }
-        let mut summaries = Vec::new();
-        for (column, name) in &view.summaries {
-            let values: Vec<Value> = shown
-                .iter()
-                .flat_map(|(_, rows)| rows)
-                .map(|(_, row)| value_of(column, row))
-                .collect();
-            let value = match (self.summaries.get(name), rows.first()) {
-                (Some(source), Some(row)) => {
-                    let scope = Scope {
-                        values: Some(&values),
-                        ..self.scope(row, rows, this, now_ms)
-                    };
-                    match Parser::parse(source).and_then(|expr| scope.eval(&expr)) {
-                        Ok(value) => value,
-                        Err(error) => {
-                            note(format!("summary {name}: {error}"));
-                            continue;
-                        }
-                    }
-                }
-                (Some(_), None) => Value::Null,
-                (None, _) => match summary(name, &values) {
-                    Some(value) => value,
-                    None => {
-                        note(format!("the summary {name}"));
-                        continue;
-                    }
-                },
-            };
-            summaries.push(Summary {
-                column: column.clone(),
-                name: name.clone(),
-                value: value.to_json(),
-            });
-        }
-        for (id, error) in problems {
-            note(format!("{id}: {error}"));
-        }
-        let json = |filter: &Option<Filter>| filter.as_ref().map_or(Json::Null, Filter::to_json);
-        QueryResult {
-            views: self
-                .views
-                .iter()
-                .map(|view| ViewInfo {
-                    name: view.name.clone(),
-                    kind: view.kind.clone(),
-                    layout: view.layout.clone(),
-                })
-                .collect(),
-            view: index,
-            group_by: view.group_by.as_ref().map(|(property, _)| property.clone()),
-            columns: order
-                .iter()
-                .map(|id| Column {
-                    id: id.clone(),
-                    name: column_name(id, &self.display),
-                })
-                .collect(),
-            groups: shown
-                .into_iter()
-                .map(|(key, rows)| Group {
-                    key: key.to_json(),
-                    rows: rows.into_iter().map(|(row, _)| row).collect(),
-                })
-                .collect(),
-            summaries,
-            total,
-            unsupported,
-            definition: Definition {
-                base_filters: json(&self.filters),
-                filters: json(&view.filters),
-                sort: view.sort.clone(),
-                limit: view.limit,
-                group_by: view.group_by.as_ref().map(|(property, _)| property.clone()),
-                group_ascending: view
-                    .group_by
-                    .as_ref()
-                    .is_none_or(|(_, ascending)| *ascending),
-                group_order: view.group_order.clone(),
-                date_field: view.date_field.clone(),
-                end_field: view.end_field.clone(),
-                cover_image: view.cover_image.clone(),
-                image_fit: view.image_fit.clone(),
-                column_size: view.column_size.clone(),
-                formulas: self.formulas.clone(),
-                custom_summaries: self.summaries.keys().cloned().collect(),
-            },
-            properties: inventory(&covered, &self.display),
-        }
+        self.query_rows(view, &Rows::of_notes(notes), now_ms, 0)
     }
 }
 
@@ -2896,6 +2465,7 @@ pub struct QueryRequest {
 pub fn query_json(request: &str) -> Result<String, String> {
     let request: QueryRequest =
         serde_json::from_str(request).map_err(|error| format!("invalid request: {error}"))?;
+    let rows = Rows::of_notes(&request.notes);
     let base = match &request.base {
         Some(source) => {
             let base = Base::parse(source)?;
@@ -2904,9 +2474,9 @@ pub fn query_json(request: &str) -> Result<String, String> {
                 None => base,
             }
         }
-        None => Base::automatic(&request.notes),
+        None => Base::automatic(&rows),
     };
-    let result = base.query(request.view, &request.notes, request.now_ms);
+    let result = base.query_rows(request.view, &rows, request.now_ms, 0);
     serde_json::to_string(&result).map_err(|error| error.to_string())
 }
 
@@ -2914,7 +2484,12 @@ pub fn query_json(request: &str) -> Result<String, String> {
 /// (the same notes the automatic query saw), or an error in words when the
 /// view does not exist.
 pub fn automatic_view_source_for(notes: &[NoteInput], view: usize) -> Result<String, String> {
-    Base::automatic(notes)
+    automatic_view_source_of(&Rows::of_notes(notes), view)
+}
+
+/// The same over rows that are kept.
+pub fn automatic_view_source_of(rows: &Rows, view: usize) -> Result<String, String> {
+    Base::automatic(rows)
         .automatic_view_source(view)
         .ok_or_else(|| "this automatic base has no such view".to_owned())
 }

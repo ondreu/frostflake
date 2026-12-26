@@ -12,6 +12,7 @@
 import { undoPatches } from "./history.ts";
 import type { ArtifactCapability } from "./artifact-permissions.ts";
 import type { DailySettings, Json, NoteHost, Patch } from "./host.ts";
+import { isThere } from "./vault-paths.ts";
 
 export const VAULT_CAPABILITIES = [
   "vault:query:daily-properties", "vault:action:set-daily-property",
@@ -156,8 +157,8 @@ function dailyPath(path: string, settings: DailySettings, ruled: boolean): boole
   const folder = (settings.folder ?? "Daily").replace(/^\/+|\/+$/g, "");
   return visibleNotePath(path) && (folder ? path.startsWith(`${folder}/`) : !path.includes("/"));
 }
-function assertCsvScope(hostScope: Extract<VaultScope, { type: "csv-file" }>, paths: string[]): void {
-  if (!paths.includes(hostScope.path) || !validCsvPath(hostScope.path) || !hostScope.path.startsWith("Attachments/")) {
+async function assertCsvScope(host: NoteHost, hostScope: Extract<VaultScope, { type: "csv-file" }>): Promise<void> {
+  if (!validCsvPath(hostScope.path) || !hostScope.path.startsWith("Attachments/") || !await isThere(host, hostScope.path)) {
     throw new Error("That file is outside the attachments scope.");
   }
 }
@@ -200,7 +201,6 @@ export async function queryDailyProperties(
   }
   if (!host.listDailyNotes) throw new Error("Daily notes are unavailable.");
   const ruled = await ruledDaily(host);
-  const paths = new Set(await host.listPaths());
   const result: Record<string, Record<string, Json>> = {};
   const seen = new Set<string>();
   let entriesSeen = 0;
@@ -211,7 +211,7 @@ export async function queryDailyProperties(
       if (seen.has(entry.path) || entry.date < from || entry.date > to) continue;
       seen.add(entry.path);
       entriesSeen++;
-      if (!dailyPath(entry.path, settings, ruled) || !paths.has(entry.path)) {
+      if (!dailyPath(entry.path, settings, ruled) || !await isThere(host, entry.path)) {
         throw new Error("That note is outside the daily-notes scope.");
       }
       const snapshot = await host.readNote(entry.path);
@@ -249,14 +249,13 @@ export async function setDailyProperty(
   if (!(await host.capabilities()).write) throw new Error("The vault is read-only.");
   if (!host.dailyNote || !host.listDailyNotes || !host.planPropertyEdit) throw new Error("Daily-note writes are unavailable.");
   const ruled = await ruledDaily(host);
-  const paths = new Set(await host.listPaths());
   let path: string | null = null;
   let cursor: string | undefined;
   for (let pageNumber = 0; pageNumber < 10 && !path; pageNumber++) {
     const page = await host.listDailyNotes(cursor, 200, settings);
     const entry = page.notes.find((note) => note.date === day);
     if (entry) {
-      if (!dailyPath(entry.path, settings, ruled) || !paths.has(entry.path)) throw new Error("That note is outside the daily-notes scope.");
+      if (!dailyPath(entry.path, settings, ruled) || !await isThere(host, entry.path)) throw new Error("That note is outside the daily-notes scope.");
       path = entry.path;
     }
     if (!page.next) break;
@@ -265,10 +264,8 @@ export async function setDailyProperty(
   let created = false;
   if (!path) {
     const daily = await host.dailyNote(day, settings);
-    if (!dailyPath(daily.path, settings, ruled) || !paths.has(daily.path)) {
-      // A newly created note may not be in a stale listPaths snapshot; only its path shape is checked.
-      if (!dailyPath(daily.path, settings, ruled)) throw new Error("That note is outside the daily-notes scope.");
-    }
+    // It may be so new that no list has it: only the shape of its path is checked.
+    if (!dailyPath(daily.path, settings, ruled)) throw new Error("That note is outside the daily-notes scope.");
     path = daily.path;
     created = daily.created;
   }
@@ -295,7 +292,7 @@ export async function queryCsvRows(
     !requested.every((column) => typeof column === "string" && scope.columns.includes(column))) {
     throw new Error("That column is not declared in this artifact.");
   }
-  assertCsvScope(scope, await host.listPaths());
+  await assertCsvScope(host, scope);
   const snapshot = await host.readNote(scope.path);
   const grid = await host.sheet(snapshot.source);
   if ("error" in grid) throw new Error(grid.error);
@@ -347,7 +344,7 @@ export async function upsertCsvRow(
   if (!Object.keys(cells).length) return { key, created: false, changed: false, undoAvailable: false };
   if (!(await host.capabilities()).write) throw new Error("The vault is read-only.");
   if (!host.planCellEdit) throw new Error("CSV writes are unavailable.");
-  assertCsvScope(scope, await host.listPaths());
+  await assertCsvScope(host, scope);
   const snapshot = await host.readNote(scope.path);
   const grid = await host.sheet(snapshot.source);
   if ("error" in grid) throw new Error(grid.error);

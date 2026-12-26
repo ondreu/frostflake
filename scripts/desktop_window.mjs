@@ -402,7 +402,7 @@ try {
   await window.type(await window.css('dialog[aria-label="Version history"]'), ESCAPE);
   await window.until("return document.querySelector('dialog[aria-label=\"Version history\"]') === null");
 
-  // Bases: the automatic view, evaluated by the core's query_base command,
+  // Bases: the automatic view, evaluated by the core's ask_base command,
   // lists every note; reading it writes nothing.
   await openSwitcher(window);
   await window.type(await window.css("dialog.switcher input[aria-label='Find a note']"), "/open all notes view");
@@ -412,7 +412,7 @@ try {
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table.bv-table tbody tr[data-path]')].map((row) => row.dataset.path)"),
     [DAILY, "Drawings/Agent.excalidraw.md", "Research/Café sources.md", "Inbox/Decomposed accents.md",
       "Drawings/Drawing embeds.md", "Archive/Old survey.md", "Drawings/Pump.excalidraw.md"]);
-  const { ok: saved } = await window.invoke("query_base", { base: null, view: 0, nowMs: Date.now(), utcOffsetMinutes: 0 });
+  const { ok: saved } = await window.invoke("ask_base", { question: { base: null, source: null, thisPath: null, ask: { rows: 10 }, nowMs: Date.now(), utcOffsetMinutes: 0, changed: null, id: "check" } });
   assert.equal(saved.total, 7);
   assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "tags", "aliases", "excalidraw-plugin", "status", "updated"]);
   assert.deepEqual(await files(vault), original);
@@ -606,7 +606,7 @@ try {
   const { ok: nowhere } = await window.invoke("resolve_link", { source: DAILY, target: "Nope" });
   assert.equal(nowhere, null);
   // The note graph from the core over IPC: the daily note links to its sources.
-  const { ok: graph } = await window.invoke("note_graph", { center: DAILY, depth: 1 });
+  const { ok: graph } = await window.invoke("note_graph", { center: DAILY, depth: 1, id: "graph" });
   assert.deepEqual(graph.nodes.map((node) => node.id).sort(), [DAILY, "Research/Café sources.md"]);
   assert.equal(graph.edges.length, 1);
   await rm(join(vault, "Data"), { recursive: true });

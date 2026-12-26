@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { Json, ObjectType, Properties, PropertyEdit } from "./host";
-import { declaredRows, linkSuggestions, linkValueTitle, type DeclaredRow } from "./objects-model";
+import type { Json, ObjectType, PathAsk, Properties, PropertyEdit } from "./host";
+import { declaredRows, linkAsks, linkTitles, linkValueTitle, type DeclaredRow } from "./objects-model";
 import { t } from "./i18n";
 import { TagLink } from "./open-tag";
 import { Icon, iconFor } from "./icons";
@@ -38,7 +38,7 @@ type Props = {
   /** Vault paths for link suggestions; loaded by the card when omitted. */
   paths?: string[] | null;
   /** Loads the vault paths for link suggestions. */
-  loadPaths?: () => Promise<string[]>;
+  loadPaths?: (asks: PathAsk[]) => Promise<string[]>;
   /** The note's `type:` value when the vault does not declare it, so the card can say so. */
   unknownType?: string | null;
   /** The vault-wide property types (`.obsidian/types.json`), by key. */
@@ -209,7 +209,7 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
         <span>
           <TextField label={name} value={value === null ? "" : String(value)} onCommit={(next) => set(next)} />
           {suggestions && suggestions.length > 0 && (
-            <datalist id={listId}>{suggestions.map((title) => <option key={title} value={title} />)}</datalist>
+            <datalist id={listId}>{suggestions.slice(0, 200).map((title) => <option key={title} value={title} />)}</datalist>
           )}
           {broken && <span className="prop-relative" role="status">{
             t("properties.noSuchLink", "No such {target} note yet.", { target: declared.target ?? "linked" })
@@ -297,13 +297,17 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
   const list = properties.properties;
   const [loadedPaths, setLoadedPaths] = useState<string[] | null>(paths ?? null);
   useEffect(() => { if (paths) setLoadedPaths(paths); }, [paths]);
-  const needsPaths = Boolean(declaredType?.properties.some((property) => property.kind === "link"));
+  // The names that are written in, so that one of many objects is not taken for missing.
+  const asks = JSON.stringify((declaredType?.properties ?? []).filter((property) => property.kind === "link").flatMap((property) => {
+    const value = list?.find(([key]) => key === property.key)?.[1];
+    return linkAsks(types, property, typeof value === "string" && value.trim() ? [linkValueTitle(value)] : []);
+  }));
   useEffect(() => {
-    if (!needsPaths || paths || !loadPaths) return;
+    if (asks === "[]" || paths || !loadPaths) return;
     let live = true;
-    void loadPaths().then((next) => { if (live) setLoadedPaths(next); }, () => {});
+    void loadPaths(JSON.parse(asks) as PathAsk[]).then((next) => { if (live) setLoadedPaths(next); }, () => {});
     return () => { live = false; };
-  }, [needsPaths, paths, loadPaths]);
+  }, [asks, paths, loadPaths]);
 
   if (list === null) {
     return (
@@ -355,8 +359,7 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
           {rows.map((row) => {
             const name = row.key;
             const current = row.value;
-            const suggestions = row.declared?.kind === "link" && loadedPaths
-              ? linkSuggestions(loadedPaths, types, row.declared) : undefined;
+            const titles = row.declared?.kind === "link" && loadedPaths ? linkTitles(loadedPaths, types, row.declared) : undefined;
             const registered = propertyTypes?.[name];
             const mismatch = registered !== undefined && current !== null && current !== undefined && !valueFitsKind(current, registered);
             return (
@@ -380,7 +383,7 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
               </dt>
               <dd>
                 <Value name={name} value={current} canWrite={canWrite} relativeDates={relativeDates}
-                  declared={row.declared} suggestions={suggestions} registered={registered}
+                  declared={row.declared} suggestions={titles} registered={registered}
                   set={(next) => onEdit({ set: { [name]: next } })} />
                 {mismatch && (
                   <span className="prop-relative" role="status">

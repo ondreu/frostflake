@@ -1,6 +1,7 @@
 import { FileIcon } from "./file-icon";
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { errorMessage, type NoteHost, type SearchHit } from "./host";
+import { usePaths } from "./use-paths.ts";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { type NoteHost, type SearchHit } from "./host";
 import type { Anchor } from "./preview";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
@@ -59,8 +60,6 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   const id = useId();
   const mark = new URL("../../../assets/brand/frostflake.svg", import.meta.url).href;
   const dialog = useRef<HTMLDialogElement>(null);
-  const [paths, setPaths] = useState<string[] | null>(null);
-  const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
   const showResults = !anchored || expanded;
@@ -80,14 +79,9 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
     return () => element?.close?.();
   }, []);
 
-  useEffect(() => {
-    let live = true;
-    host.listPaths().then(
-      (next) => { if (live) setPaths(typeOf ? next.filter((path) => typeOf(path) !== null) : next); },
-      (problem) => { if (live) setError(errorMessage(problem)); },
-    );
-    return () => { live = false; };
-  }, [host, refresh]);
+  // What is typed is searched for; the paths are only for what was open lately and what comes first.
+  const { paths: read, error } = usePaths(host, {}, "", { keep: recent, refresh });
+  const paths = useMemo(() => read && (typeOf ? read.filter((path) => typeOf(path) !== null) : read), [read]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const commandMode = query.startsWith("/");
   const search = useSearch(host, commandMode ? "" : query, { recent, active: showResults });

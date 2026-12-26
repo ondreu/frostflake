@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { NoteHost, Snapshot } from "./host";
 import { forgetTitles, hasCaptureName, learnTitles, namesVersion, readTitles, watchNames } from "./note-names.ts";
+import { findPaths, listAt, MOST } from "./vault-paths.ts";
 
 /** Draws the caller again when a note's title becomes known or changes. */
 export const useNames = (): number => useSyncExternalStore(watchNames, namesVersion);
@@ -10,7 +11,7 @@ export function useNoteTitles(host: NoteHost, refresh: number, note: Snapshot | 
   useEffect(() => forgetTitles, [host]);
   useEffect(() => {
     let live = true;
-    void host.listPaths().then((paths) => readTitles(host, paths, () => live)).catch(() => undefined);
+    void findPaths(host, [{ captured: true, limit: MOST }], listAt(host, refresh)).then(([{ paths }]) => readTitles(host, paths, () => live)).catch(() => undefined);
     return () => { live = false; };
   }, [host, refresh]);
   // The open note says it itself, also when its title was just typed.

@@ -28,17 +28,6 @@ export function fileColumn(id: string): string {
   return key !== null && !/^(file|formula|note)\./.test(key) ? key : id;
 }
 
-/** The first `count` rows across the groups, and whether that leaves some out. */
-export function firstRows<R, G extends { rows: R[] }>(all: readonly G[], count: number): { groups: G[]; more: boolean } {
-  let left = count;
-  const groups = all.map((group) => {
-    const rows = group.rows.slice(0, left);
-    left -= rows.length;
-    return { ...group, rows };
-  });
-  return { groups, more: groups.some((group, index) => group.rows.length < all[index].rows.length) };
-}
-
 export const sameColumn = (a: string, b: string): boolean => columnId(a) === columnId(b);
 
 /** A row's value for a column, or for a property only the layout uses. */
@@ -105,22 +94,10 @@ export function propertyChoices(result: BaseResult, registry: Record<string, str
   }
   for (const formula of Object.keys(result.definition.formulas)) {
     const id = `formula.${formula}`;
-    found.set(id, { id, name: name(id, formula), values: [], kind: formulaKind(result, id) });
+    found.set(id, { id, name: name(id, formula), values: [], kind: result.kinds[id] ?? "text" });
   }
   for (const [id, label, kind] of FILE_FACTS) found.set(id, { id, name: name(id, t(`bases.${id}`, label)), values: [], kind });
   return [...found.values()];
-}
-
-/** What a formula gives, judged by the rows on screen. */
-function formulaKind(result: BaseResult, id: string): ValueKind {
-  const index = result.columns.findIndex((column) => column.id === id);
-  for (const group of result.groups) {
-    for (const row of group.rows) {
-      const kind = index < 0 ? null : kindOfValue(row.cells[index]);
-      if (kind) return kind;
-    }
-  }
-  return "text";
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -671,14 +648,9 @@ export function cellText(value: Json | undefined): string {
   return typeof value === "string" ? plainLink(value) : String(value);
 }
 
-/** The view as a Markdown table, for pasting into a note or a spreadsheet. */
-export function markdownTable(result: BaseResult): string {
-  const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
-  const line = (cells: string[]) => `| ${cells.map(cell).join(" | ")} |`;
-  const rows = result.groups.flatMap((group) => group.rows);
-  return [
-    line(result.columns.map((column) => column.name)),
-    line(result.columns.map(() => "---")).replace(/\\/g, ""),
-    ...rows.map((row) => line(row.cells.map((value) => typeof value === "string" ? value : cellText(value)))),
-  ].join("\n");
-}
+const mdLine = (cells: string[]) => `| ${cells.map((text) => text.replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ")).join(" | ")} |`;
+
+/** The head of a view as a Markdown table, for pasting into a note or a spreadsheet; its rows come after it. */
+export const markdownHead = (columns: BaseResult["columns"]): string =>
+  `${mdLine(columns.map((column) => column.name))}\n${mdLine(columns.map(() => "---"))}`;
+export const markdownRow = (row: { cells: Json[] }): string => mdLine(row.cells.map((value) => typeof value === "string" ? value : cellText(value)));

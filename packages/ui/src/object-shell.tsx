@@ -1,4 +1,5 @@
 import { typeColor } from "./type-color.ts";
+import { useFound } from "./use-paths.ts";
 import { useContext, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import "./object-shell.css";
 import { errorMessage, type NoteHost, type ObjectType } from "./host";
@@ -11,24 +12,12 @@ import { KnownObjects } from "./file-icon";
 import { inOrder, kindLook, movedRow, PLAIN } from "./object-look.ts";
 import { useReorder } from "./reorder.ts";
 import { savedFileBase } from "./file-bases.ts";
-import { databaseRows, objectFileTitle, objectRows, type DatabaseRow, type FileKind, type ObjectRow } from "./object-shell-model.ts";
+import { BASES, databaseRows, isCounted, objectAsks, objectFileTitle, objectRowsOf, type DatabaseRow, type FileKind, type ObjectRow } from "./object-shell-model.ts";
 import { shownPath } from "./note-names.ts";
 
 // The left panel of an object notebook (Objects: one row per type, then the
 // file kinds) and of a folder notebook's Databases mode. Loaded on demand:
 // a folder notebook's Files mode never pulls it in.
-
-/** Reads the vault's paths again whenever `refresh` changes. */
-function usePaths(host: NoteHost, refresh: number): { paths: string[] | null; error: string } {
-  const [state, setState] = useState<{ paths: string[] | null; error: string }>({ paths: null, error: "" });
-  useEffect(() => {
-    let live = true;
-    host.listPaths().then((paths) => { if (live) setState({ paths, error: "" }); },
-      (failure) => { if (live) setState((current) => ({ paths: current.paths, error: errorMessage(failure) })); });
-    return () => { live = false; };
-  }, [host, refresh]);
-  return state;
-}
 
 const isOpen = (id: string) => { try { return localStorage.getItem(`pkm-objects-${id}`) === "open"; } catch { return false; } };
 
@@ -50,18 +39,20 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
   /** A file was imported by a drop: the shell refreshes and says so. */
   onImported?: (message: string) => void;
 }) {
-  const { paths, error } = usePaths(host, refresh);
+  const { found: answers, knows, error } = useFound(host, objectAsks(types), refresh);
+  const found = answers ?? (() => ({ paths: [], total: 0 }));
   const [missing, setMissing] = useState<ObjectType | null>(null);
   const [problem, setProblem] = useState("");
   const [creating, setCreating] = useState(false);
   const [dropping, setDropping] = useState(false);
   const { arrangement = PLAIN, arrange } = useContext(KnownObjects);
-  const rows = inOrder(objectRows(types, paths ?? [], t), (row) => row.id, arrangement.order);
+  const rows = inOrder(objectRowsOf(types, found, t), (row) => row.id, arrangement.order);
   /** A base a person saved for a kind of file; without one the app's own list opens. */
-  const saved = (row: ObjectRow) => row.type?.base ?? (row.kind === "files" ? savedFileBase(row.id, paths ?? [], types.map((type) => type.base)) : undefined);
+  const saved = (row: ObjectRow) => row.type?.base ?? (row.kind === "files" ? savedFileBase(row.id, found(BASES).paths, types.map((type) => type.base)) : undefined);
   const here = (row: ObjectRow) => (row.kind === "files" && row.id === shown) || (current !== undefined && saved(row) === current);
   // A type without an object waits in a fold, unless it is open or nothing else would show.
-  const waiting = (row: ObjectRow) => !!paths && row.count === 0 && !here(row);
+  const counted = (row: ObjectRow) => isCounted(row, knows);
+  const waiting = (row: ObjectRow) => counted(row) && row.count === 0 && !here(row);
   const bare = rows.every((row) => row.kind === "files" || waiting(row));
   const filled = rows.filter((row) => !waiting(row) || (bare && row.kind === "type"));
   const empty = rows.filter((row) => !filled.includes(row));
@@ -122,7 +113,7 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
         data-object-place={at >= 0 && canArrange ? `${at}/${filled.length}` : undefined} aria-keyshortcuts={at >= 0 && canArrange ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
         data-base={target} data-open-path={target} data-open-list={target || row.kind !== "files" ? undefined : `files:${row.id}`} aria-current={on} onClick={() => choose(row)}>
         <Icon name={iconFor(look.icon)} color={look.color} /><span>{row.label}</span>
-        {paths && <em className="count" aria-label={t("objects.count", "{count} items", { count: row.count })}>{row.count}</em>}
+        {counted(row) && <em className="count" aria-label={t("objects.count", "{count} items", { count: row.count })}>{row.count}</em>}
       </button>
       {on && make && <button type="button" className="icobtn object-add" data-object-add={row.type?.name ?? row.id}
         aria-label={make.label} title={make.label} onClick={make.run}><Icon name="plus" /></button>}
@@ -136,7 +127,7 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
 
   async function openType(type: ObjectType) {
     setProblem("");
-    if (paths && !paths.includes(type.base)) { setMissing(type); return; }
+    if (answers && !found(BASES).paths.includes(type.base)) { setMissing(type); return; }
     setMissing(null);
     open(type.base);
   }
@@ -229,7 +220,8 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
 export function DatabasesList({ host, current, open, refresh, canWrite }: {
   host: NoteHost; current?: string; open: (path: string) => void; refresh: number; canWrite: boolean;
 }) {
-  const { paths, error } = usePaths(host, refresh);
+  const { found, error } = useFound(host, [BASES], refresh);
+  const paths = found?.(BASES).paths;
   const mobile = useIsMobile();
   const [creating, setCreating] = useState(false);
   const rows: DatabaseRow[] = databaseRows(paths ?? []);

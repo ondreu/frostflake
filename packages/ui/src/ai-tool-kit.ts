@@ -1,9 +1,10 @@
 // What the tool areas share: what they are given, finding the file the model
 // means, and showing what a change does.
 import { needs, resolvePath, str, type ChangePreview, type ProposedChange } from "./ai-change.ts";
+import { pathsOf } from "./vault-paths.ts";
 import type { ToolCall } from "./ai-providers.ts";
 import type { ProcessingMode } from "./inbox-model.ts";
-import type { DailySettings, NoteHost } from "./host.ts";
+import type { DailySettings, NoteHost, PathAsk } from "./host.ts";
 
 /** The latest change the AI made in this chat that can still be taken back. */
 export type LastChange = {
@@ -41,8 +42,9 @@ const bare = (path: string) => path.replace(/\.(excalidraw\.md|artifact\.html|[a
 const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 export const hidden = (path: string) => path.split("/").some((part) => part.startsWith("."));
 
-/** Every file of the vault outside hidden folders, pictures and PDFs too. */
-export async function allFiles(host: NoteHost): Promise<string[]> {
+/** The files of the vault outside hidden folders, pictures and PDFs too; `ask` says which are enough where the host can choose. */
+export async function allFiles(host: NoteHost, ask: PathAsk = {}): Promise<string[]> {
+  if (host.findPaths) return pathsOf(host, { every: true, ...ask });
   const found = new Set((await host.listPaths()).filter((path) => !hidden(path)));
   const folders = [""];
   // Bounded: a vault with more folders than this is searched by exact path.
@@ -61,9 +63,13 @@ export async function allFiles(host: NoteHost): Promise<string[]> {
   return [...found];
 }
 
+/** What `allFiles` has to give for `oneFile` to find this one. */
+export const namesOf = (named: unknown): PathAsk => ({ names: [nameIn(str(named))] });
+const nameIn = (named: string) => named.trim().replace(/^\[\[|\]\]$/g, "").split("|")[0].replace(/^\/+/, "");
+
 /** The one file the model means: its path, or its name with or without the extension. */
 export function oneFile(files: readonly string[], named: string, what: string): string {
-  const wanted = named.trim().replace(/^\[\[|\]\]$/g, "").split("|")[0].replace(/^\/+/, "");
+  const wanted = nameIn(named);
   needs(wanted, `Which ${what}? Give its path or name.`);
   const low = wanted.toLowerCase();
   const tries = [

@@ -1,8 +1,10 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
 import { Popover, boxOf } from "./base-popover";
 import { useDailySettings } from "./ai-daily";
-import { errorMessage, type NoteHost, type QuickTask, type TaskFields, type VaultTask } from "./host";
+import { errorMessage, type NoteHost, type QuickTask, type TaskAsk, type TaskFields, type TaskTally, type VaultTask } from "./host";
 import { t } from "./i18n";
+import { findTasks } from "./task-list.ts";
+import { useFoundTasks } from "./use-found-tasks.ts";
 import { carryCard } from "./drag-picture.ts";
 import { Icon } from "./icons";
 import type { Box } from "./menu-anchor";
@@ -39,8 +41,9 @@ const MODES: { id: TaskMode; label: string; icon: "list" | "board" | "matrix" }[
 export type TasksState = {
   /** Whether the host lists tasks at all. */
   enabled: boolean;
-  /** Null until the first load. */
+  /** Null until the first load. Of very many only some: then `cut` says how many there are. */
   tasks: VaultTask[] | null;
+  cut: TaskTally | null;
   error: string;
   /** Local calendar day, refreshed with every load. */
   today: string;
@@ -53,6 +56,7 @@ export type TasksState = {
 export function useTasks(host: NoteHost, refresh: number): TasksState {
   const enabled = typeof host.listTasks === "function" && typeof host.planTaskEdit === "function";
   const [tasks, setTasks] = useState<VaultTask[] | null>(null);
+  const [cut, setCut] = useState<TaskTally | null>(null);
   const [error, setError] = useState("");
   const [today, setToday] = useState(() => localDate(new Date()));
   const [filter, setFilter] = useState(GLOBAL_FILTER);
@@ -64,11 +68,12 @@ export function useTasks(host: NoteHost, refresh: number): TasksState {
     try {
       const settings = await host.taskSettings?.();
       const tag = settings?.filter ?? GLOBAL_FILTER;
-      const next = await host.listTasks({ globalFilter: tag || null });
+      const { tasks: next, total, counts } = await findTasks(host, { global_filter: tag || null, today: localDate(new Date()) });
       if (run !== latest.current) return;
       setVaultStatuses(settings?.statuses ?? []);
       // The same tasks stay the same object: every link in the open note looks here for its task.
       setTasks((before) => before && JSON.stringify(before) === JSON.stringify(next) ? before : next);
+      setCut(total > next.length ? counts : null);
       setFilter(tag);
       setToday(localDate(new Date()));
       setError("");
@@ -86,7 +91,7 @@ export function useTasks(host: NoteHost, refresh: number): TasksState {
     document.addEventListener("visibilitychange", look);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", look); };
   }, [enabled, reload, today]);
-  return { enabled, tasks, error, today, filter, reload };
+  return { enabled, tasks, cut, error, today, filter, reload };
 }
 
 const NO_TASKS: VaultTask[] = [];
@@ -99,13 +104,13 @@ export function useTaskStoreValue({ host, canWrite, state, onOpen, onChanged, on
 }): TaskStore | null {
   const latest = useRef({ onOpen, onChanged, onMoved });
   latest.current = { onOpen, onChanged, onMoved };
-  const { enabled, tasks, filter, today } = state;
+  const { enabled, tasks, cut, filter, today } = state;
   const actions = useMemo(() => new TaskActions(host, hostWriter(host, filter, (path) => latest.current.onChanged(path), (from, to) => latest.current.onMoved(from, to)), filter), [host, filter]);
   return useMemo(() => (enabled ? {
-    host, canWrite, tasks: tasks ?? NO_TASKS, filter, today, actions,
+    host, canWrite, tasks: tasks ?? NO_TASKS, cut, filter, today, actions,
     open: (task) => latest.current.onOpen(task),
     edit: (task, own) => openTaskDialog({ task, actions: own }),
-  } : null), [enabled, host, canWrite, tasks, filter, today, actions]);
+  } : null), [enabled, host, canWrite, tasks, cut, filter, today, actions]);
 }
 
 export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHost; canWrite: boolean; onSaved: () => void }) {
@@ -514,6 +519,24 @@ function FilterForm({ tasks, filter, value, onChange }: { tasks: VaultTask[]; fi
   </div>;
 }
 
+const OPEN: TaskAsk["columns"] = ["todo", "in_progress"];
+
+function filterAsk({ filter, today }: TasksState, { words, tag, priority, folder }: TaskFilters): TaskAsk {
+  return { global_filter: filter || null, today, words, tag, priority, folder };
+}
+
+/** The tasks a view shows, as `applyChip` and `boardColumns` pick them. */
+export function viewAsk(state: TasksState, mode: TaskMode, chip: FilterChip, day: string | null, filters: TaskFilters, withDone: boolean): TaskAsk {
+  const ask = filterAsk(state, filters);
+  const cancelled = filters.cancelled ? ["cancelled" as const] : [];
+  if (mode !== "list") return { ...ask, columns: mode === "board" ? [...OPEN!, "done", ...cancelled] : OPEN };
+  const until = chip === "today" ? state.today : chip === "week" ? addDays(state.today, 7) : undefined;
+  return {
+    ...ask, columns: [...(chip === "done" ? [] : OPEN!), ...(chip === "done" || (chip === "open" && withDone) ? ["done" as const] : []), ...cancelled],
+    due_from: day ?? undefined, due_to: day ?? until,
+  };
+}
+
 /** The view itself, over the shared task list. */
 export function TasksView({ state }: { state: TasksState }) {
   const store = useTaskStore();
@@ -524,7 +547,12 @@ export function TasksView({ state }: { state: TasksState }) {
   const [day, setDay] = useState<string | null>(null);
   const [filters, setFilters] = useState<TaskFilters>(NO_FILTERS);
   const [menu, setMenu] = useState<{ kind: "filter" | "group" | "sort"; at: Box } | null>(null);
-  const { reload } = state;
+  const { reload, cut } = state;
+  const mode = chosenMode ?? settings.tasksView;
+  // Of very many tasks only some are here: the core gives those this view shows.
+  const part = useFoundTasks(store?.host, store && cut ? viewAsk(state, mode, chip, day, filters, settings.tasksCompletedInList) : null, state.tasks);
+  const week = useFoundTasks(store?.host, store && cut && phone && mode === "list"
+    ? { ...filterAsk(state, filters), columns: OPEN, due_from: state.today, due_to: addDays(state.today, 6) } : null, state.tasks);
   useEffect(() => {
     const changed = () => void reload();
     window.addEventListener(TASKS_CHANGED_EVENT, changed);
@@ -532,10 +560,11 @@ export function TasksView({ state }: { state: TasksState }) {
   }, [reload]);
   if (!store) return null;
   const { today, canWrite } = store;
-  const mode = chosenMode ?? settings.tasksView;
   const all = state.tasks;
-  const tasks = all ? applyFilters(all, filters) : [];
-  const overdue = tasks.filter((task) => isOpen(task) && task.due && (daysFrom(today, task.due) ?? 0) < 0).length;
+  const tasks = cut ? part?.tasks ?? [] : all ? applyFilters(all, filters) : [];
+  const counts = cut ? part?.counts ?? cut : null;
+  const waiting = !!cut && !part;
+  const overdue = counts ? counts.overdue : tasks.filter((task) => isOpen(task) && task.due && (daysFrom(today, task.due) ?? 0) < 0).length;
   const inUse = filterCount(filters);
   const show = (kind: "filter" | "group" | "sort") => (event: React.MouseEvent<HTMLElement>) => setMenu({ kind, at: boxOf(event.currentTarget) });
   const groupLabel = GROUPS.find(({ id }) => id === settings.tasksGroup)?.label ?? "";
@@ -559,7 +588,7 @@ export function TasksView({ state }: { state: TasksState }) {
     <header className="tasks-top">
       <div className="tasks-head">
         <h2>{t("tasks.title", "Tasks")}</h2>
-        <span className="tsub">{t("tasks.openCount", "{count} open", { count: openCount(tasks) })}{overdue > 0 && <>, {t("tasks.overdueCount", "{count} overdue", { count: overdue })}</>}</span>
+        <span className="tsub">{t("tasks.openCount", "{count} open", { count: counts ? counts.todo + counts.in_progress : openCount(tasks) })}{overdue > 0 && <>, {t("tasks.overdueCount", "{count} overdue", { count: overdue })}</>}</span>
         <span className="grow" />
         {phone ? <>
           <button type="button" className="icobtn" aria-label={t("tasks.filterSort", "Filter and sort")} aria-pressed={inUse > 0} onClick={show("filter")}><Icon name="filter" /></button>
@@ -567,7 +596,7 @@ export function TasksView({ state }: { state: TasksState }) {
         </> : modes}
       </div>
       {!phone && canAdd && <QuickAdd />}
-      {phone && mode === "list" && <WeekStrip tasks={tasks} today={today} day={day} onDay={setDay} />}
+      {phone && mode === "list" && <WeekStrip tasks={cut ? week?.tasks ?? [] : tasks} today={today} day={day} onDay={setDay} />}
       <div className="tasks-tools">
         {mode === "list" && <div className="tfilter-row" role="group" aria-label={t("tasks.which", "Which tasks")}>
           {FILTER_CHIPS.map((entry) => <button key={entry.id} type="button" className="tfilter" aria-pressed={chip === entry.id} onClick={() => { setChip(entry.id); setDay(null); }}>{entry.label}</button>)}
@@ -580,8 +609,9 @@ export function TasksView({ state }: { state: TasksState }) {
         </>}
       </div>
     </header>
-    {!all && !state.error && <p className="instruction">{t("tasks.queryLoading", "Loading tasks…")}</p>}
-    {all && <div className="tasks-body">
+    {part && part.total > part.tasks.length && <p className="tasks-part" role="status">{t("tasks.part", "Showing {count} of {total} tasks. Filter to see the others.", { count: part.tasks.length.toLocaleString(), total: part.total.toLocaleString() })}</p>}
+    {(!all || waiting) && !state.error && <p className="instruction">{t("tasks.queryLoading", "Loading tasks…")}</p>}
+    {all && !waiting && <div className="tasks-body">
       {all.length === 0 && <div className="tasks-empty"><p><b>{t("tasks.empty", "No tasks yet.")}</b></p>
         <p>{t("tasks.emptyHow", "Add one above, or type /task in a note.")}</p></div>}
       {(all.length > 0 || mode !== "list") && (mode === "list" ? list() : mode === "board"

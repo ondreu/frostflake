@@ -3,6 +3,8 @@
 // fails takes back the ones before it. No React: node --test covers it.
 
 import type { DailySettings, InboxDone, Json, NewTaskDetails, NoteHost, Snapshot, VaultRules } from "./host";
+import { fileStem } from "./note-names.ts";
+import { numbered } from "./vault-paths.ts";
 import { appendCaptureBody, captureBody, finishedPath, hasCaptureName, inboxTitle, moveTarget, numberedTitle, shownTitle, titleFileName, type ProcessingMode } from "./inbox-model.ts";
 import { applyPatches } from "./history.ts";
 import { appendText } from "./object-shell-model.ts";
@@ -140,8 +142,9 @@ export async function finishCapture(host: NoteHost, path: string, done: InboxDon
     const named = hasCaptureName(path);
     // A host that cannot move notes can still mark one where it is.
     if (folder !== null || named && host.moveNote) {
-      const paths = await host.listPaths();
-      const target = named ? finishedPath(path, shownTitle(path, (await host.properties(before.source)).properties ?? []), folder, paths)
+      const title = named ? shownTitle(path, (await host.properties(before.source)).properties ?? []) : "";
+      const paths = await numbered(host, titleFileName(title) ?? fileStem(path));
+      const target = named ? finishedPath(path, title, folder, paths)
         : freePath(path, folder!, paths);
       if (target !== path) {
         const moved = await move(host, written, target, folder);

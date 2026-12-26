@@ -285,7 +285,7 @@ pub struct ConvertPlan {
 
 /// The words of a task as a note name: links keep their label, and
 /// emphasis marks go.
-fn plain_title(text: &str) -> String {
+pub fn plain_title(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(open) = rest.find("[[") {

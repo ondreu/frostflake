@@ -6,6 +6,7 @@ import { workbookSheets, type WorkbookRows } from "./grid-workbook.ts";
 import type { CsvBeside, NoteHost, SheetFormulas } from "./host.ts";
 import { t } from "./i18n.ts";
 import { sliceBytes } from "./units.ts";
+import { pathsOf } from "./vault-paths.ts";
 
 /** Not translated: formulas in the note name a table so, and the core names it the same. */
 const tableName = (index: number) => `Table ${index}`;
@@ -113,10 +114,10 @@ export type FilesBeside = Omit<CsvBeside, "files"> & { files: { name: string; pa
  * One that cannot be read has no `source`. One that is no text here (another encoding) is left out,
  * unless it may hold a formula that reads another file: that one could not follow.
  */
-export async function csvBeside(host: Pick<NoteHost, "listPaths" | "readNote" | "readAttachment">, path: string): Promise<FilesBeside> {
+export async function csvBeside(host: Pick<NoteHost, "listPaths" | "findPaths" | "pathsThere" | "readNote" | "readAttachment">, path: string): Promise<FilesBeside> {
   const folder = path.slice(0, path.lastIndexOf("/") + 1);
   const inFolder = (other: string) => other !== path && other.startsWith(folder) && !other.slice(folder.length).includes("/") && /\.csv$/i.test(other);
-  const files = await Promise.all((await host.listPaths()).filter(inFolder).map(async (other) => {
+  const files = await Promise.all((await pathsOf(host, { folder, direct: true, endings: [".csv"] })).filter(inFolder).map(async (other) => {
     const name = other.slice(folder.length);
     try {
       const { source, revision } = await host.readNote(other);

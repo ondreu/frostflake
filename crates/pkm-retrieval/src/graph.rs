@@ -86,6 +86,10 @@ pub trait Notes {
     fn read(&self, at: usize, visit: &mut dyn FnMut(&[String], &[Link]));
     /// The text its links were read from.
     fn text(&self, at: usize) -> Option<Arc<str>>;
+    /// Whether nobody waits for the graph any more; it is not finished then.
+    fn stopped(&self) -> bool {
+        false
+    }
 }
 
 impl Notes for [&ReadNote<'_>] {
@@ -257,6 +261,13 @@ pub fn build_from<N: Notes + ?Sized>(notes: &N, options: &GraphOptions) -> Graph
     let mut ghost_of: HashMap<String, u32> = HashMap::new();
     let mut hits: Vec<Hit> = Vec::new();
     for from in 0..count {
+        if notes.stopped() {
+            return Graph {
+                nodes: Vec::new(),
+                edges: Vec::new(),
+                total: 0,
+            };
+        }
         let path = notes.path(from);
         notes.read(from, &mut |_, links| {
             for link in links {

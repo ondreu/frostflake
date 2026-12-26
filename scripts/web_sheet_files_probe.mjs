@@ -158,7 +158,18 @@ async function journey(device, theme) {
     await field.press("Enter");
     await cell("C2").filter({ hasText: "$24.00" }).waitFor();
     await cell("C2").click();
+    // The clipboard may have the text long before the page hears of it; a paste in between still shifts the formula.
+    await page.evaluate(() => {
+      const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+      navigator.clipboard.writeText = async (text) => {
+        await write(text);
+        window.written = true;
+        await new Promise((done) => setTimeout(done, 1500));
+        navigator.clipboard.writeText = write;
+      };
+    });
     await page.keyboard.press("Control+c");
+    await page.waitForFunction(() => window.written);
     await cell("C3").click();
     await page.keyboard.press("Control+v");
     await cell("C3").filter({ hasText: "$68.10" }).waitFor();

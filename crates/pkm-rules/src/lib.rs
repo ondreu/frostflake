@@ -175,6 +175,8 @@ pub struct NoteFacts<'a> {
     pub path: &'a str,
     source: &'a str,
     fields: Map<String, Value>,
+    /// Known already; else they are read from the source.
+    tags: Option<&'a [String]>,
 }
 
 impl<'a> NoteFacts<'a> {
@@ -187,6 +189,18 @@ impl<'a> NoteFacts<'a> {
             path,
             source,
             fields,
+            tags: None,
+        }
+    }
+
+    /// Of a note whose text is not at hand: enough to say whether it meets a
+    /// rule.
+    pub fn known(path: &'a str, fields: Map<String, Value>, tags: &'a [String]) -> Self {
+        Self {
+            path,
+            source: "",
+            fields,
+            tags: Some(tags),
         }
     }
 
@@ -216,9 +230,12 @@ impl<'a> NoteFacts<'a> {
             Condition::Property(key, value) => self.has(key, value.as_deref()),
             Condition::Tag(tag) => {
                 let wanted = metadata::normalize_tag(tag);
-                metadata::tags(self.source)
-                    .iter()
-                    .any(|tag| metadata::tag_matches(tag, &wanted, TagMatch::Descendants))
+                let fits =
+                    |tag: &String| metadata::tag_matches(tag, &wanted, TagMatch::Descendants);
+                match self.tags {
+                    Some(tags) => tags.iter().any(fits),
+                    None => metadata::tags(self.source).iter().any(fits),
+                }
             }
         }
     }

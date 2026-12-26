@@ -129,7 +129,7 @@ export type TemplateInsertRequest = {
 /** The insert plan: byte patches for the target and the final caret byte. */
 export type TemplateInsertPlan = { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
 
-import type { Comment, Conventions, DailySettings, DrawingData, DrawingElements, DrawingElementsRequest, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, FileBacklinks, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchChoices, SearchHit, SearchPage, TableEdit, Step, SyntaxResult, Unit, BrokenLink } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, DrawingElements, DrawingElementsRequest, FileKind, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, FileBacklinks, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchChoices, SearchHit, SearchPage, TableEdit, Step, SyntaxResult, Unit, BrokenLink } from "../../../packages/ui/src/host.ts";
 
 /** Content hashes of the built `public/*.wasm` files, injected by vite.config.ts. */
 declare const __FF_WASM_VERSIONS__: Record<string, string> | undefined;
@@ -168,9 +168,6 @@ export type DetectionRequest = {
 
 /** How the apps open a vault file: defined once in the shared UI (host.ts). */
 export type { FileKind };
-
-/** A note for a base query: its path, size, times (local wall clock, ms), and text. */
-export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
 
 export type Core = {
   revision(bytes: Uint8Array): string;
@@ -242,11 +239,8 @@ export type Core = {
   findSimilar(path: string, limit: number): { path: string; score: number }[];
   /** The notes nearest in meaning, from passages compared by the caller: path, first and last byte, similarity. */
   findMeaning(request: SearchRequest, alone: boolean, scored: [string, number, number, number][]): SearchHit[];
-  /**
-   * Evaluates a base (`.base` text, or null for the automatic base); `nowMs`
-   * is the local wall-clock time. Throws `{message}` in words.
-   */
-  queryBase(base: string | null, view: number, nowMs: number, notes: BaseNote[], path?: string): Promise<BaseResult>;
+  /** Throws `{message}` in words when this text is no base. */
+  checkBase(base: string, path: string): Promise<void>;
   /** One byte patch for a Markdown table cell edit in the unit at `start..end`; throws `{message}`. */
   planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
   /** One byte patch for a structural Markdown table edit in the unit at `start..end`; throws `{message}`. */
@@ -663,6 +657,10 @@ type WorkflowsExports = {
   pkm_result_ptr(): number;
   pkm_result_len(): number;
   pkm_query_base(ptr: number, len: number): number;
+  pkm_base_update(ptr: number, len: number): number;
+  pkm_base_ask(ptr: number, len: number): number;
+  pkm_base_page(ptr: number, len: number): number;
+  pkm_base_source(ptr: number, len: number): number;
   pkm_graph(ptr: number, len: number): number;
   pkm_similar_pairs(ptr: number, len: number): number;
   pkm_file_backlinks(ptr: number, len: number): number;
@@ -1062,16 +1060,10 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
     findWords: (query) => ask(wasm.pkm_find_words, query),
     findSimilar: (path, limit) => ask(wasm.pkm_find_similar, JSON.stringify({ path, limit })),
     findMeaning: (request, alone, scored) => ask(wasm.pkm_find_meaning, JSON.stringify({ request, alone, scored })),
-    async queryBase(base, view, nowMs, notes, path) {
-      // `path` is the saved base's vault path, which `this` refers to; the
-      // automatic view has none and sends none.
-      const body = path === undefined ? { base, view, now_ms: nowMs, notes } : { base, path, view, now_ms: nowMs, notes };
-      const request = new TextEncoder().encode(JSON.stringify(body));
+    async checkBase(base, path) {
       const { call } = await loadWorkflows();
-      const [status, text] = call("pkm_query_base", [request]);
-      const output = JSON.parse(text);
-      if (status !== 0) throw { message: output?.message ?? "The base could not be evaluated." };
-      return output as BaseResult;
+      const [status, text] = call("pkm_query_base", [new TextEncoder().encode(JSON.stringify({ base, path, view: 0, now_ms: 0, notes: [] }))]);
+      if (status !== 0) throw { message: (JSON.parse(text) as { message?: string } | null)?.message ?? "The base could not be evaluated." };
     },
     async graph(notes, center, depth) {
       const [status, text] = await askVault("pkm_graph",

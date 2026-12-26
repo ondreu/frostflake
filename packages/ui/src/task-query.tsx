@@ -12,6 +12,7 @@ import {
   parseQuery, queryText, queryTitle, ruleFor, saysSomething, type QueryDraft, type QueryItem, type Rule, type RuleField, type RuleOp,
 } from "./task-query-model";
 import { groupTitle, isCancelled, isDone, localDate, noteName, plainTitle, priorityLabel, taskKey, urgency } from "./tasks-model";
+import { useFoundTasks } from "./use-found-tasks.ts";
 import { shownPath } from "./note-names.ts";
 
 // A `tasks` block in a note: a live list from the whole vault, and the window
@@ -96,11 +97,14 @@ function subtasks(task: VaultTask, all: VaultTask[]): VaultTask[] {
 function Rows({ tasks, result, store, canWrite }: { tasks: VaultTask[]; result: TasksQueryResult; store: TaskStore; canWrite: boolean }) {
   const hidden = useMemo(() => new Set(result.hide ?? []), [result]);
   const tree = !!result.show?.includes("tree");
+  // Of very many tasks the list has only some: those of these notes are asked for.
+  const beside = useFoundTasks(store.host, tree && store.cut ? { global_filter: store.filter || null, today: store.today, paths: [...new Set(tasks.map((task) => task.path))] } : null, store.tasks);
+  const all = store.cut ? beside?.tasks ?? [] : store.tasks;
   const nested = useMemo(() => {
     const under = new Map<string, VaultTask[]>();
-    if (tree) for (const task of tasks) under.set(taskKey(task), subtasks(task, store.tasks));
+    if (tree) for (const task of tasks) under.set(taskKey(task), subtasks(task, all));
     return under;
-  }, [tree, tasks, store.tasks]);
+  }, [tree, tasks, all]);
   const inside = new Set([...nested.values()].flat().map(taskKey));
   const { actions } = store;
   const row = (task: VaultTask, depth: number) => <li key={`${taskKey(task)}:${depth}`} className="trow" data-task={taskKey(task)}

@@ -124,6 +124,7 @@ textarea.task-panel-extra { box-sizing: border-box; width: calc(100% - var(--spa
 .tfilter[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .tfilter b { font-weight: 650; }
 .tasks-body { flex: 1; display: grid; align-content: start; gap: var(--space-4); min-width: 0; padding-block: var(--space-3) var(--space-7); }
+.tasks-part { margin: 0 var(--space-2) var(--space-2); color: var(--color-text-muted); }
 .tasks-empty { margin: var(--space-7) var(--space-2); color: var(--color-text-muted); }
 .tasks-empty p { margin: 0 0 var(--space-2); }
 .tgroup { min-width: 0; }

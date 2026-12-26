@@ -21,8 +21,12 @@ mod ai_files;
 mod app_vaults;
 mod attachments;
 mod audit;
+mod base_rows;
 mod bases;
-pub use bases::BaseSource;
+mod found_tasks;
+pub use base_rows::Stop;
+pub use bases::{BaseClock, BaseSource};
+pub use found_tasks::{Column, MOST_TASKS, TaskAsk, TaskTally, TasksFound};
 mod batch;
 #[cfg(any(windows, test))]
 mod busy;
@@ -57,9 +61,11 @@ mod mermaids;
 mod move_done;
 mod moves;
 mod note_cache;
+mod paths;
 #[cfg(feature = "fill-counters")]
 #[doc(hidden)]
 pub use note_cache::fill_count as fill_count_for_tests;
+pub use paths::{PathAsk, PathsFound};
 mod backup;
 mod export;
 mod note_info;
@@ -270,6 +276,8 @@ pub enum VaultError {
     /// The vault is open read-only, so a daily note that does not exist yet
     /// is not created.
     ReadOnly,
+    /// Whoever asked does not want to know any more.
+    Stopped,
     /// A daily-note setting or date is unusable.
     Daily(pkm_daily::DailyError),
     /// The shared write path refused a daily-note create; the message names
@@ -440,6 +448,7 @@ impl fmt::Display for VaultError {
             Self::ArtifactPlan(message) => formatter.write_str(message),
             Self::Hearth(message) => formatter.write_str(message),
             Self::ReadOnly => formatter.write_str("the vault is open in read-only mode"),
+            Self::Stopped => formatter.write_str("the question was withdrawn"),
             Self::Daily(error) => fmt::Display::fmt(error, formatter),
             Self::DailyRejected(reason) => {
                 write!(formatter, "the daily note was not written: {reason}")
@@ -579,6 +588,7 @@ impl VaultError {
             Self::NotUndoable(_) => "not_undoable",
             Self::NoteType { code, .. } => code,
             Self::ReadOnly => "read_only",
+            Self::Stopped => "stopped",
             Self::Daily(error) => error.code(),
             Self::DailyRejected(_) => "daily_refused",
             Self::Object { code, .. } => code,
@@ -682,6 +692,16 @@ pub struct Vault {
     tag_cache: Arc<tag_tree::TagCache>,
     /// Parsed notes by path under file stamps, shared by whole-vault scans.
     note_cache: Arc<note_cache::NoteParseCache>,
+    /// The rows of bases, for the folders this client may read.
+    base_rows: Arc<base_rows::BaseRows>,
+    /// What is known of the tasks, for the folders this client may read.
+    known_tasks: Arc<found_tasks::KnownTasks>,
+    known_inbox: Arc<Mutex<rules::KnownInbox>>,
+    /// The paths questions about names are answered from.
+    path_list: Arc<paths::PathList>,
+    /// Held by the one graph that is being made from the index on the disk.
+    #[cfg(feature = "disk-index")]
+    graphs: Arc<Mutex<()>>,
     /// Which notes this app session has already marked as updated.
     edit_sessions: Arc<edit_sessions::EditSessions>,
     /// The vault profile for typed creates; see [`Vault::set_profile`].
@@ -733,6 +753,12 @@ impl Vault {
             sync_hashes: Arc::clone(&self.sync_hashes),
             tag_cache: Arc::clone(&self.tag_cache),
             note_cache: Arc::clone(&self.note_cache),
+            base_rows: Arc::clone(&self.base_rows),
+            known_tasks: Arc::clone(&self.known_tasks),
+            known_inbox: Arc::clone(&self.known_inbox),
+            path_list: Arc::clone(&self.path_list),
+            #[cfg(feature = "disk-index")]
+            graphs: Arc::clone(&self.graphs),
             edit_sessions: Arc::clone(&self.edit_sessions),
             profile: Arc::clone(&self.profile),
             #[cfg(any(target_os = "linux", windows))]
@@ -784,6 +810,12 @@ impl Vault {
             sync_hashes: Arc::default(),
             tag_cache: Arc::default(),
             note_cache: Arc::default(),
+            base_rows: Arc::default(),
+            known_tasks: Arc::default(),
+            known_inbox: Arc::default(),
+            path_list: Arc::default(),
+            #[cfg(feature = "disk-index")]
+            graphs: Arc::default(),
             edit_sessions: Arc::default(),
             profile: Arc::new(typed::default_profile()),
             #[cfg(any(target_os = "linux", windows))]

@@ -117,9 +117,13 @@ const TASKS_BROTLI_CAP = 426_000;
 // decided by the same core as on the desktop, measured together
 // with the bulk changes at 2,611,439 raw / 590,128 Brotli bytes. A
 // copy of the rules in the app would be smaller and could disagree. Fetched
-// only in a vault that has rules, or for their settings. The cap is that
+// only in a vault that has rules, or for their settings. Raised from 602,000 on
+// December 26, 2026: the rows of a base stay packed in this module, which
+// filters, sorts, groups and searches them and gives the window only those it
+// shows, so a large vault no longer fills the page's memory; measured at
+// 2,859,022 raw / 637,809 Brotli bytes. The cap is that
 // plus 2%. WEB_BROTLI_CAP above is unchanged.
-const WORKFLOWS_BROTLI_CAP = 602_000;
+const WORKFLOWS_BROTLI_CAP = 650_500;
 // The lazy template module is fetched on first create or template use. It
 // now carries the typed-create planners, the note-template renderer (Knap),
 // the insert planner and the profile/menu surface. Measured on the Bazzite

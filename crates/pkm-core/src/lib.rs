@@ -69,6 +69,10 @@ impl Revision {
     pub fn of(bytes: &[u8]) -> Self {
         Revision(Sha256::digest(bytes).into())
     }
+
+    pub fn to_bytes(self) -> [u8; 32] {
+        self.0
+    }
 }
 
 impl fmt::Display for Revision {

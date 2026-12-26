@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 1747a70b8d5672048b6f57ce5437c4f3e0644a88e7601df6d71197b1ca843fc6 # shrinks to notes = [NoteInput { path: "2026-01-05.md", size: 23, mtime_ms: Some(1765876800000), ctime_ms: Some(1762680000000), text: "---\nstatus: doing\n---\n\n" }, NoteInput { path: "a.md", size: 44, mtime_ms: Some(1766654400000), ctime_ms: Some(1762680000000), text: "---\nstatus: doing\n---\n[[É]] [[2026-01-05]]\n" }], base = "filters:\n  and:\n    - 'note[\"status\"]'\nformulas:\n  twice: n * 2\n  bad: status.nothing()\n  other: file.backlinks.map(value.asFile().name)\nsummaries:\n  own: values.length\n  wrong: values.nothing()\nviews:\n  - type: table\n    name: V\n    filters:\n      or:\n        - 'status != \"done\"'\n        - n == 3\n    sort:\n      - property: file.backlinks\n        direction: DESC\n"
+cc f426f4620d3f0b19a55da325347cb241867316741d1ce6ac28ce3820fcdb770c # shrinks to notes = [NoteInput { path: "a.md", size: 27, mtime_ms: Some(1766654400000), ctime_ms: Some(1762680000000), text: "#work [[Folder/a]] [[nick]]" }], base = "filters:\n  and:\n    - 'file.hasLink(\"a\")'\nformulas:\n  twice: n * 2\n  bad: status.nothing()\n  other: file.backlinks.map(value.asFile().name)\nsummaries:\n  own: values.length\n  wrong: values.nothing()\nviews:\n  - type: table\n    name: V\n    filters:\n      or:\n        - 'status != \"done\"'\n        - n == 3\n"

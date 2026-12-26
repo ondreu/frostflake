@@ -318,11 +318,11 @@ try {
             // The rows come late: a name typed before them must not be lost.
             await page.evaluate(() => {
               const { host } = window.pkmSpike;
-              const query = host.queryBase;
+              const query = host.askBase;
               window.rowsLater = new Promise((show) => {
-                host.queryBase = async (...asked) => {
+                host.askBase = async (...asked) => {
                   await new Promise((done) => setTimeout(done, 1200));
-                  host.queryBase = query;
+                  host.askBase = query;
                   setTimeout(show, 300);
                   return query.apply(host, asked);
                 };

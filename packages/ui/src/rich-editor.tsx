@@ -1,4 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { BASES } from "./object-shell-model.ts";
+import { findPaths, PathFinder, pathsOf } from "./vault-paths.ts";
 import { createPortal, flushSync } from "react-dom";
 import { Editor, Extension, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
@@ -10,7 +12,7 @@ import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { focusLater } from "./focus-later";
 import { t } from "./i18n";
 import { typeWord } from "./object-props.ts";
-import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type VaultTask, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
+import { errorMessage, type NoteDraft, type NoteHost, type PathAsk, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type VaultTask, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
 
 /** One-time table calculations stay with their table, not in Comments. */
 const isTableFormula = (text: string): boolean => /^\s*=[A-Za-z]+\([^)]*\)\s*$/.test(text);
@@ -821,7 +823,7 @@ class NoteController {
   /** The slash card, open while the caret holds a "/query". */
   menu: MenuState | null = null;
   /** Vault notes for the @ menu; null until the first read. */
-  private mentionPaths: string[] | null = null;
+  private mentions: PathFinder | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   /** A save queued that has not read the document yet; a flush joins it. */
   private waiting: Promise<unknown> | null = null;
@@ -4704,25 +4706,23 @@ class NoteController {
       return;
     }
     if (mention) {
-      if (!this.mentionPaths) {
-        this.mentionPaths = [];
-        void this.env.host.listPaths().then((paths) => {
-          this.mentionPaths = paths.filter(isMentionable);
-          const menu = this.menu;
-          if (menu?.kind === "mentions") {
-            this.menu = { ...menu, paths: this.mentionPaths, selected: firstMention(mentionRows(this.mentionPaths, menu.query, !!menu.canCreate), menu.query) };
-          }
-          this.env.changed();
-        }, () => { /* leave the menu empty */ });
-      }
+      const finder = this.mentions ??= new PathFinder(this.env.host, { endings: [".md", ".canvas", ".artifact.html", ".excalidraw"] });
+      void finder.find(mention.query).then((other) => {
+        const menu = this.menu;
+        if (!other || menu?.kind !== "mentions" || finder !== this.mentions) return;
+        const paths = finder.paths!.filter(isMentionable);
+        this.menu = { ...menu, paths, selected: firstMention(mentionRows(paths, menu.query, !!menu.canCreate), menu.query) };
+        this.env.changed();
+      }, () => { /* leave the menu empty */ });
+      const mentioned = finder.paths?.filter(isMentionable) ?? [];
       const from = sel.from - before.length + mention.from;
       const coords = this.editor.view.coordsAtPos(sel.from);
       const previous = this.menu;
       const same = previous?.kind === "mentions" && previous.from === from && previous.query === mention.query;
       this.menu = {
-        kind: "mentions", paths: this.mentionPaths, from, to: sel.from + mention.closing, query: mention.query,
+        kind: "mentions", paths: mentioned, from, to: sel.from + mention.closing, query: mention.query,
         canCreate: this.canCreateNotes(),
-        selected: same ? previous.selected : firstMention(mentionRows(this.mentionPaths, mention.query, this.canCreateNotes()), mention.query),
+        selected: same ? previous.selected : firstMention(mentionRows(mentioned, mention.query, this.canCreateNotes()), mention.query),
         x: coords.left, y: coords.bottom + 6, lineTop: coords.top,
       };
       this.env.changed();
@@ -4917,7 +4917,7 @@ class NoteController {
       return true;
     }
     if (item.id === "base") {
-      void this.env.host.listPaths().catch(() => [] as string[]).then((paths) => {
+      void pathsOf(this.env.host, BASES).catch(() => [] as string[]).then((paths) => {
         if (!this.menu) return;
         this.menu = { ...this.menu, kind: "bases", query: "", selected: 0, cardOnly: !!this.env.host.cardOnly, bases: baseChoices(paths, "", !this.env.host.cardOnly) };
         this.env.changed();
@@ -5031,7 +5031,7 @@ class NoteController {
 
   /** A note was made from here: `@` and the file list know it at once. */
   noteCreated(): void {
-    this.mentionPaths = null;
+    this.mentions = null;
     this.env.onFilesImported?.();
   }
 
@@ -5295,6 +5295,7 @@ export default function RichEditor(props: PreviewProps) {
   const noteTypeValue = properties?.properties?.find(([key]) => key === "type")?.[1];
   const declaredObjectType = typeof noteTypeValue === "string"
     ? objectTypes.find((type) => type.name === noteTypeValue) : undefined;
+  const loadPaths = useCallback(async (asks: PathAsk[]) => (await findPaths(host, asks)).flatMap(({ paths }) => paths), [host]);
   const unknownObjectType = typeof noteTypeValue === "string" && objectTypes.length > 0 && !declaredObjectType
     ? noteTypeValue : null;
   const [comments, setComments] = useState<{ items: Comment[]; revision: string } | null>(null);
@@ -5728,7 +5729,7 @@ export default function RichEditor(props: PreviewProps) {
     <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined} inert={cardBefore}>
       {properties && <PropertiesCard key={propertiesOf} properties={properties} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
         declaredType={declaredObjectType} types={objectTypes}
-        loadPaths={() => host.listPaths()} unknownType={unknownObjectType}
+        loadPaths={loadPaths} unknownType={unknownObjectType}
         propertyTypes={propertyTypes}
         typeConflicts={declaredObjectType ? conflictLines(declaredObjectType, propertyTypes) : undefined}
         onSetPropertyType={async (property, kind) => {
@@ -5994,7 +5995,7 @@ export default function RichEditor(props: PreviewProps) {
     transform: (kind: BlockKindTarget) => controller.formatBlock(kind),
     insertBlock: (source: string) => controller.insertFormatted(source, true),
     applyLink: (url: string, embed: boolean) => controller.insertLink(url, embed),
-    suggest: host.listPaths ? () => host.listPaths() : undefined,
+    suggest: host,
     current: controller.currentBlockKind(), active: controller.marksAtSelection(),
     canUndo: controller.canUndo(), canRedo: controller.canRedo(),
     undo: () => { controller.undo(); }, redo: () => { controller.redo(); },

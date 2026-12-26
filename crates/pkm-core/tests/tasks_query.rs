@@ -578,3 +578,77 @@ fn explain_says_what_the_dates_mean_today() {
         ]
     );
 }
+
+/// A few tasks at a time give what all of them at once do.
+#[test]
+fn choosing_in_parts_is_the_same_as_all_at_once() {
+    let words = ["alpha", "beta", "gamma", "delta"];
+    let tasks: Vec<QueryTask> = (0..97usize)
+        .map(|at| QueryTask {
+            path: format!("Folder {}/Note {}.md", at % 5, at / 4),
+            line: at % 4 + 1,
+            status: ["open", "done", "in_progress", "cancelled"][(at * 7) % 4].into(),
+            text: format!("{} {}", words[at % 4], (at * 31) % 13),
+            due: (at % 3 > 0).then(|| format!("2026-0{}-1{}", at % 9 + 1, at % 7)),
+            priority: (at % 5 == 0).then(|| "high".into()),
+            id: (at % 6 == 0).then(|| format!("id{at}")),
+            depends_on: if at % 8 == 0 {
+                vec![format!("id{}", (at + 30) % 96)]
+            } else {
+                Vec::new()
+            },
+            tags: vec![format!("t{}", at % 2)],
+            ..QueryTask::default()
+        })
+        .collect();
+    let vault = pkm_core::tasks_query::Vault::default();
+    for source in [
+        "",
+        "not done",
+        "not done\nsort by due\nlimit 7",
+        "is blocked",
+        "NOT (is blocking)\nlimit 20\ngroup by folder",
+        "sort by description reverse\nlimit 11\ngroup by status.name\nlimit groups to 2",
+        "filter by function !task.isBlocked(query.allTasks)",
+        "tags include t1\nsort by priority\nlimit 5",
+        "limit 0",
+    ] {
+        let Ok(query) = parse(source) else { continue };
+        if query.all_tasks {
+            continue;
+        }
+        let whole = evaluate(&query, &tasks, "2026-05-05");
+        let mut links = pkm_core::tasks_query::Links::default();
+        if query.needs_links {
+            tasks.iter().for_each(|task| links.add(task, None));
+        }
+        for part in [1, 3, 10, 200] {
+            let (mut best, mut total) = (Vec::new(), 0);
+            for next in tasks.chunks(part) {
+                total += pkm_core::tasks_query::choose(
+                    &query,
+                    next.to_vec(),
+                    &mut best,
+                    "2026-05-05",
+                    &vault,
+                    &links,
+                )
+                .unwrap();
+                assert!(query.limit.is_none_or(|limit| best.len() <= limit));
+            }
+            let parts = pkm_core::tasks_query::evaluate_chosen(
+                &query,
+                &best,
+                total,
+                "2026-05-05",
+                &vault,
+                &links,
+            );
+            assert_eq!(
+                serde_json::to_value(&parts).unwrap(),
+                serde_json::to_value(&whole).unwrap(),
+                "{source} by {part}"
+            );
+        }
+    }
+}

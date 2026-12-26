@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use pkm_retrieval::find::FindRequest;
 use pkm_retrieval::graph::GraphOptions;
-use pkm_vault_fs::{FolderScope, TaskQuery, Vault, index_size, remove_index};
+use pkm_vault_fs::{FolderScope, TaskQuery, Vault, VaultError, index_size, remove_index};
 use proptest::prelude::*;
 use serde_json::json;
 
@@ -722,4 +722,62 @@ fn it_can_be_deleted_and_built_again() {
     remove_index(&index).unwrap();
     assert!(!index.exists());
     remove_index(&index).unwrap();
+}
+
+/// Each graph has the names of all notes: with one for every note that is
+/// opened, a million notes filled the memory.
+#[test]
+fn graphs_are_made_one_at_a_time_and_end_when_nobody_waits() {
+    use std::sync::{
+        atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
+        mpsc,
+    };
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("vault");
+    fs::create_dir(&root).unwrap();
+    vault_of(&root, 30);
+    let vault = Vault::open(&root).unwrap();
+    vault.keep_index(&home.path().join("index")).unwrap();
+    let options = GraphOptions::for_app(None, 1);
+    let whole = json!(vault.kept_graph(&options).unwrap());
+
+    let (at_work, working) = mpsc::channel();
+    let (go_on, wait) = mpsc::channel::<()>();
+    let (wait, asked) = (std::sync::Mutex::new(wait), AtomicU32::new(0));
+    // The first graph stands still in the middle of the notes.
+    let slow = || {
+        if asked.fetch_add(1, SeqCst) == 10 {
+            at_work.send(()).unwrap();
+            // Not for ever, so that a failure below is seen.
+            let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        }
+        false
+    };
+    let (withdrawn, second_done) = (AtomicBool::new(false), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| vault.kept_graph_until(&options, &slow));
+        working.recv().unwrap();
+        let second = scope.spawn(|| {
+            let graph = vault.kept_graph(&options);
+            second_done.store(true, SeqCst);
+            graph
+        });
+        let third = scope.spawn(|| {
+            let stop = || withdrawn.load(SeqCst);
+            vault.kept_graph_until(&options, &stop)
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!second_done.load(SeqCst), "two graphs at once");
+        withdrawn.store(true, SeqCst);
+        let third = third.join().unwrap();
+        assert!(matches!(third, Err(VaultError::Stopped)), "{third:?}");
+        go_on.send(()).unwrap();
+        for graph in [first, second] {
+            assert_eq!(json!(graph.join().unwrap().unwrap()), whole);
+        }
+    });
+    let asked = AtomicU32::new(0);
+    let stop = || asked.fetch_add(1, SeqCst) > 10;
+    let ended = vault.kept_graph_until(&options, &stop);
+    assert!(matches!(ended, Err(VaultError::Stopped)), "{ended:?}");
 }

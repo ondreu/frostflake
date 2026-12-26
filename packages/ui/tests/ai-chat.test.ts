@@ -261,6 +261,17 @@ test("resolvePath finds a waiting capture by its title, when only one has it", a
   assert.equal(await resolvePath(host, "Hub"), "Folder/Hub.md", "a file of that name comes first");
 });
 
+test("resolvePath takes no capture by its title when it was given only some of them", async () => {
+  const { host } = vault({ "Inbox/202612250905.md": "---\ntitle: Pay the rent\n---\n", "Folder/Hub.md": "" });
+  host.properties = async () => ({ revision: "r", properties: [["title", "Pay the rent"]], error: null }) as never;
+  let more = 0;
+  host.findPaths = async (_list, asks) => asks.map((ask) => ask.captured ? { paths: ["Inbox/202612250905.md"], total: 1 + more } : { paths: ask.names?.includes("Hub") ? ["Folder/Hub.md"] : [], total: 1 });
+  assert.equal(await resolvePath(host, "Pay the rent"), "Inbox/202612250905.md");
+  more = 50_000;
+  assert.equal(await resolvePath(host, "Pay the rent"), null, "another one may have the same title");
+  assert.equal(await resolvePath(host, "Hub"), "Folder/Hub.md");
+});
+
 test("read-only mode offers no write tools and refuses writes", async () => {
   const { host, notes } = vault({ "A.md": "one\n" });
   assert.ok(toolSpecs(host, "read").every((tool) => !/create|replace|append|move/.test(tool.name)));

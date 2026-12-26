@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties,
   type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type Ref, type SyntheticEvent } from "react";
+import { PathFinder } from "./vault-paths.ts";
 import { flushSync } from "react-dom";
 import { acceptSuggestion, columnName, flattenCellText, GRID_COLUMN_WIDTH, gridDisplayShape, gridViewportColumns, gridViewportRows, isLongCell, needsCsvForFormula, popoutEditorRows, reachAfterScroll, suggestGrid, type GridReach, type GridSuggestion } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
@@ -18,7 +19,7 @@ import {
   rangeCells, shownRow, splitCellComments, toTsv, unescapeCell, usedBounds,
   type Bounds, type ConditionalFormat, type ConditionalOp, type FilterMode, type GridRange, type Stat,
 } from "./grid-parity";
-import type { DraggedCells, TableEdit } from "./host";
+import type { DraggedCells, NoteHost, TableEdit } from "./host";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
@@ -43,7 +44,8 @@ type Props = {
   /** What the formulas of a CSV sheet come to; null for any other cell. */
   values?: (string | null)[][];
   handle?: Ref<GridHandle>;
-  notePaths?: string[];
+  /** Whose notes a `[[` in a cell offers. */
+  noteHost?: NoteHost;
   tags?: string[];
   /** Writes a whole pasted block as one undoable edit. */
   /** `moved`: the cells were dragged from there. */
@@ -88,7 +90,7 @@ const FIELD = "[data-grid-field]";
 
 /** The Grid: a Markdown table, or a CSV block or file with formulas. It works as a spreadsheet does and edits through the shared planners. */
 export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, handle, render, edit, editCells, plan, undo, redo, onFormula, preview,
-  onEditing, workbookActions, onExportCsv, importAction, notePaths, tags }: Props) {
+  onEditing, workbookActions, onExportCsv, importAction, noteHost, tags }: Props) {
   const [selection, setSelection] = useState<GridSelection>(() => cellSelection({ row: 0, column: 0 }));
   const [query, setQuery] = useState("");
   const [columnMenu, setColumnMenu] = useState<{ index: number; trigger: HTMLButtonElement } | null>(null);
@@ -140,6 +142,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   /** Writes not yet in the file. */
   const saving = useRef(0);
   const pendingClipboard = useRef<Promise<void>>(Promise.resolve());
+  /** Cells on their way to the clipboard: a paste takes these, not what was there before. */
+  const copying = useRef<string[][] | null>(null);
   const lastEdits = useRef<{ at: GridPosition; draft: string; value: string }[]>([]);
   /** The block copied last, so that its formulas shift when it is pasted here. */
   const copied = useRef<{ text: string; row: number; column: number } | null>(null);
@@ -333,9 +337,16 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     setDraft({ at: active, value, where, caret: caret ?? value.length, id: ++draftId.current, over: over !== undefined && caret === undefined });
     if (over !== undefined) refresh(value, caret ?? value.length);
   }
+  const linked = useRef<PathFinder | null>(null);
   function refresh(value: string, caret: number, forced = false) {
+    const link = csv && isFormula(value) ? null : /\[\[([^\[\]|#^]*)$/.exec(value.slice(0, caret));
+    if (link && noteHost) {
+      linked.current ??= new PathFinder(noteHost, {});
+      // More came than what is offered already, and the same words are still there.
+      void linked.current.find(link[1]).then((other) => { if (other && draftNow.current?.value === value) refresh(value, caret, forced); }, () => {});
+    }
     const items = csv && isFormula(value) ? suggestFunctions(value, caret) : suggestGrid(value, caret, {
-      paths: notePaths ?? [], tags: tags ?? [],
+      paths: linked.current?.paths ?? [], tags: tags ?? [],
       columnValues: columnValues(seen, viewActive ? shownRows : rows.map((_, index) => index), active.column),
     }, forced);
     setPicker(items.length ? { items, index: 0 } : null);
@@ -979,14 +990,17 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     if (!canWrite && mode !== "copy") return;
     try {
       if (mode === "paste") {
-        pasteSelection(await readGridClipboard(navigator.clipboard));
+        pasteSelection(copying.current ?? await readGridClipboard(navigator.clipboard));
         return;
       }
       if (!oneBlock()) return;
       const lines = blockLines(rows, block, fromStored);
-      await writeGridClipboard(navigator.clipboard, lines, format, block.top === 0);
       // What was cut is moved, so its formulas stay as they are; a copy shifts them.
+      // Known before the clipboard answers: a paste may come first.
       copied.current = mode === "copy" && csv ? { text: toTsv(lines), row: block.top, column: block.left } : null;
+      copying.current = mode === "copy" ? lines : null;
+      try { await writeGridClipboard(navigator.clipboard, lines, format, block.top === 0); }
+      finally { if (copying.current === lines) copying.current = null; }
       if (mode === "cut") writeCells(rangeCells(block).map((at) => ({ at, value: "" })));
       setStatus(t("grid.copied", "Copied {count} cells.", { count: rangeCells(block).length }));
     } catch {
@@ -1580,7 +1594,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
         onPaste={(event) => {
           if (!canWrite || !(event.target as HTMLElement).matches("[data-grid-cell]")) return;
           event.preventDefault();
-          pasteSelection(clipboardCells(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html")));
+          pasteSelection(copying.current ?? clipboardCells(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html")));
         }}>
         <colgroup><col className="grid-row-label" />{displayedWidths.map((width, index) =>
           <col key={index} style={{ width }} />)}</colgroup>

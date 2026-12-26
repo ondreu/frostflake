@@ -56,8 +56,8 @@ export function csvText(rows: string[][]): string {
   return rows.map((row) => row.map((field) => /[",\r\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field).join(",")).join("\r\n") + "\r\n";
 }
 
-export function downloadGrid(name: string, type: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+export function downloadGrid(name: string, type: string, text: string | string[]) {
+  const url = URL.createObjectURL(new Blob(typeof text === "string" ? [text] : text, { type }));
   const link = document.createElement("a");
   link.href = url;
   link.download = name;

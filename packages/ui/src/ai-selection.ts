@@ -84,7 +84,7 @@ export function locate(scope: SelectionScope, note: { path: string; source: stri
 export class OutsideSelection extends Error {}
 
 /** What finding a note and changing a passage of it reads. */
-const READS: ReadonlySet<string> = new Set(["readNote", "listPaths", "readText", "readTexts", "properties"]);
+const READS: ReadonlySet<string> = new Set(["readNote", "listPaths", "findPaths", "pathsThere", "readText", "readTexts", "properties"]);
 /**
  * The host the write tools get while a chat is kept to a selection. Of all
  * writes only `editNote` is there, and only for bytes inside the span; every

@@ -5,6 +5,7 @@ import type { NoteHost } from "./host.ts";
 import type { PickedText } from "./ai-selection.ts";
 import { t } from "./i18n.ts";
 import { shownName } from "./note-names.ts";
+import { pathsOf } from "./vault-paths.ts";
 
 export type Attachment =
   | { kind: "note"; path: string }
@@ -78,7 +79,7 @@ export async function prepareAttachments(host: NoteHost, attachments: readonly A
       out.documents.push(`The text the user selected in ${item.path}:\n${part.text}`);
       left -= part.size;
     } else {
-      const all = item.kind === "note" ? [item.path] : folderNotes(await host.listPaths(), item.path);
+      const all = item.kind === "note" ? [item.path] : folderNotes(await pathsOf(host, { folder: item.path, endings: [".md"] }), item.path);
       const sent: string[] = [], missing: string[] = [], texts: string[] = [];
       let size = 0;
       for (const path of all) {

@@ -1,4 +1,4 @@
-import type { CreateObjectRequest, DetectedObjectCandidate, Json, ObjectBase, ObjectProperty, ObjectReceipt, ObjectType } from "./host";
+import type { CreateObjectRequest, DetectedObjectCandidate, Json, ObjectBase, ObjectProperty, ObjectReceipt, ObjectType, PathAsk } from "./host";
 import { t } from "./i18n.ts";
 import { shownLink } from "./note-names.ts";
 
@@ -568,7 +568,11 @@ export function linkValueTitle(value: string): string {
  * Titles a link property can point at: the top-level notes of the target
  * type's folder when it has no variables (the create dialog's rule).
  */
-export function linkSuggestions(
+export const linkSuggestions = (paths: string[], types: ObjectType[], property: ObjectProperty): string[] =>
+  linkTitles(paths, types, property).slice(0, 200);
+
+/** Every one of them that is among the paths. */
+export function linkTitles(
   paths: string[],
   types: ObjectType[],
   property: ObjectProperty,
@@ -580,8 +584,15 @@ export function linkSuggestions(
   return paths
     .filter((path) => /\.md$/i.test(path) && path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
     .map((path) => path.slice(prefix.length).replace(/\.md$/i, ""))
-    .sort((a, b) => a.localeCompare(b))
-    .slice(0, 200);
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/** Asks for what they can point at, and for those `named` in the note; null without a folder of their own. */
+export function linkAsks(types: ObjectType[], property: ObjectProperty, named: string[]): PathAsk[] {
+  const target = property.kind === "link" && property.target ? types.find((type) => type.name === property.target) : undefined;
+  if (!target || target.folder.includes("{{")) return [];
+  const ask: PathAsk = { folder: target.folder, direct: true, endings: [".md"] };
+  return [ask, { ...ask, names: named }];
 }
 
 export type BulkValue =

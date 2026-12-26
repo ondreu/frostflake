@@ -67,7 +67,7 @@ function TaskListCard({ note, anchor, sheet, onDone }: { note: string; anchor: B
     <div className="bv-list task-list-choices" ref={list} role="listbox" aria-label={t("tasklist.lists", "Lists")}>
       {choices.map((choice, index) => <button key={choice.id} type="button" role="option" aria-selected={index === at} className="bv-item" data-task-list={choice.id}
         onPointerMove={() => setAt(index)} onClick={() => onDone(choice.source)}>
-        <span className="bv-item-label">{choice.label}</span>{choice.detail && <small>{choice.detail}</small>}<span className="count">{choice.count}</span></button>)}
+        <span className="bv-item-label">{choice.label}</span>{choice.detail && <small>{choice.detail}</small>}{!store?.cut && <span className="count">{choice.count}</span>}</button>)}
     </div>
     {!choices.length && <p role="status">{t("tasklist.none", "No open tasks there.")}</p>}
   </Popover>;

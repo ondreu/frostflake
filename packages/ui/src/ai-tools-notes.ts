@@ -12,6 +12,8 @@ import type { InboxDone, NoteHost, Snapshot } from "./host.ts";
 import { taskEnd } from "./task-actions.ts";
 import { carryMode, carryRows, carryTo, changeTypes } from "./type-changes.ts";
 import { sliceBytes, wholeNotePatches } from "./units.ts";
+import { findTasks } from "./task-list.ts";
+import { findPaths, MOST, NOTES } from "./vault-paths.ts";
 
 const core = <T,>(work: Promise<T>): Promise<T> => work.catch((error) => { throw new Error(problem(error)); });
 
@@ -46,7 +48,7 @@ async function moveDoneTasks(host: NoteHost, args: Record<string, unknown>): Pro
   const filter = args.every_checkbox ? null : await host.taskFilter?.() ?? "#task";
   const to = str(args.to).trim().replace(/^\[\[|\]\]$/g, "").replace(/^\/+/, "");
   needs(to, "Which note should get the done tasks?");
-  const notes = (await host.listPaths()).filter((path) => /\.md$/i.test(path) && !/\.excalidraw\.md$/i.test(path));
+  const notes = (await findPaths(host, [{ ...NOTES, names: [to], limit: MOST }]))[0].paths;
   const lower = to.toLowerCase().replace(/\.md$/, "");
   const named = notes.filter((path) => path.toLowerCase().replace(/\.md$/, "") === lower);
   const found = named.length ? named : notes.filter((path) => path.toLowerCase().replace(/\.md$/, "").split("/").pop() === lower);
@@ -58,7 +60,9 @@ async function moveDoneTasks(host: NoteHost, args: Record<string, unknown>): Pro
     needs(sources[0] !== target, "The done tasks are already in that note.");
   } else {
     const templates = (await host.listTemplates?.().catch(() => null))?.templates_folder;
-    const done = (await core(host.listTasks!({ globalFilter: filter }))).filter((task) => task.status === "done" && !task.object);
+    const found = await core(findTasks(host, { global_filter: filter, today: "", columns: ["done"] }));
+    needs(found.total === found.tasks.length, `This vault has ${found.total} done tasks, too many to move at once. Name the note to take them from.`);
+    const done = found.tasks.filter((task) => task.status === "done" && !task.object);
     sources = [...new Set(done.map((task) => task.path))].filter((path) => path !== target && !(templates && path.startsWith(`${templates}/`)));
     needs(sources.length, `There are no done tasks to move.${filter ? ` Only checkboxes tagged ${filter} count here; set every_checkbox to take every ticked box.` : ""}`);
   }

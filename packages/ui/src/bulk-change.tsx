@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import "./type-editor.css";
 import "./bulk-change.css";
 import { Popover } from "./base-popover";
 import { bulkProblem, DATE_KEYS, mergeTypesChange, missingDates, movesOf, noticeSentences, placeProperty, startingPlaces, undated, withoutCreated, type Moves, type Place } from "./bulk-model.ts";
+import { isStopped, rowsOf, someRows } from "./base-rows.ts";
 import type { BulkChange, BulkPick, BulkPlan, BulkSelection, NoteHost, ObjectType } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
@@ -15,6 +16,7 @@ import { pluralOf } from "./objects-model";
 import type { Said } from "./said";
 import { typeUsage, type Usage } from "./type-changes.ts";
 import { shownName } from "./note-names.ts";
+import { foldersOfVault } from "./vault-paths.ts";
 
 // Changes to many objects at once. Every window shows what will happen
 // before anything is written, writes all of it or nothing, and can be undone.
@@ -158,11 +160,7 @@ export function SplitType({ host, type, paths, onMoved, onClose, onDone }: {
   useEffect(() => {
     let live = true;
     typeUsage(host, type).then((next) => { if (live) setUsage(next); }, () => {});
-    host.listPaths().then((all) => {
-      const parents = all.filter((path) => /\.md$/i.test(path) && path.includes("/"))
-        .flatMap((path) => path.split("/").slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join("/")));
-      if (live) setFolders([...new Set(parents)].filter((path) => !`${path}/`.startsWith("Templates/")).sort());
-    }, () => {});
+    foldersOfVault(host, { endings: [".md"], outside: "Templates" }).then((all) => { if (live) setFolders(all); }, () => {});
     return () => { live = false; };
   }, [host, type]);
   const values = [...new Set([...(type.properties.find((property) => property.key === key)?.choices ?? []), ...(usage?.options.get(key)?.keys() ?? [])])];
@@ -268,27 +266,31 @@ const FOUND = 30;
 function PickObject({ host, types, path, onPick, onClose }: { host: NoteHost; types: readonly ObjectType[]; path: string; onPick: (path: string) => void; onClose: () => void }) {
   const mobile = useIsMobile();
   const [query, setQuery] = useState("");
-  const [paths, setPaths] = useState<string[] | null>(null);
+  const [found, setFound] = useState<{ paths: string[]; count: number } | null>(null);
   const [problem, setProblem] = useState("");
+  const own = useRef<Promise<string | undefined> | null>(null);
   useEffect(() => {
     let live = true;
+    const stop = new AbortController();
     void (async () => {
-      const own = ((await host.properties((await host.readNote(path)).source)).properties ?? []).find(([key]) => key === "type")?.[1];
-      const templates = new Set(types.flatMap((type) => [type.template, ...(type.templates ?? [])]));
-      const filter = own ? `type == ${JSON.stringify(String(own))}` : 'file.ext == "md" && !type';
-      const result = await host.queryBase(null, 0, { source: `filters: '${filter.replace(/'/g, "''")}'\nviews:\n  - type: table\n    name: All\n    order:\n      - file.name\n` });
-      const found = result.groups.flatMap((group) => group.rows.map((row) => row.path)).filter((item) => item !== path && !templates.has(item));
-      if (live) setPaths(found.sort((a, b) => shownName(a).localeCompare(shownName(b))));
-    })().catch((failure) => { if (live) setProblem(bulkProblem(failure, t)); });
-    return () => { live = false; };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+      own.current ??= (async () => { const own = ((await host.properties((await host.readNote(path)).source)).properties ?? []).find(([key]) => key === "type")?.[1]; return own ? String(own) : undefined; })();
+      const kind = await own.current;
+      const words = query.trim().toLowerCase();
+      const filter = [kind ? `type == ${JSON.stringify(kind)}` : 'file.ext == "md" && !type',
+        ...[path, ...types.flatMap((type) => [type.template, ...(type.templates ?? [])])].filter(Boolean).map((other) => `file.path != ${JSON.stringify(other)}`),
+        ...(words ? [`file.basename.lower().contains(${JSON.stringify(words)})`] : [])].join(" && ");
+      const result = await someRows(host, null, FOUND, {}, { signal: stop.signal,
+        source: `filters: '${filter.replace(/'/g, "''")}'\nviews:\n  - type: table\n    name: All\n    order:\n      - file.name\n    sort:\n      - property: file.name\n        direction: ASC\n` });
+      if (live) setFound({ count: result.shown, paths: rowsOf(result).map((row) => row.path).sort((a, b) => shownName(a).localeCompare(shownName(b))) });
+    })().catch((failure) => { if (live && !isStopped(failure)) setProblem(bulkProblem(failure, t)); });
+    return () => { live = false; stop.abort(); };
+  }, [query]); // eslint-disable-line react-hooks/exhaustive-deps
   const title = t("bulk.pickTitle", "Merge “{name}” with…", { name: shownName(path) });
-  const found = (paths ?? []).filter((item) => shownName(item).toLowerCase().includes(query.trim().toLowerCase()));
   return <Popover label={title} title={title} sheet={mobile} onClose={onClose}><div className="bv-form bulk-change">
     <input autoFocus data-autofocus data-merge-find aria-label={t("bulk.find", "Find an object")} placeholder={t("bulk.find", "Find an object")} value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
-    <div className="bv-menu bulk-found">{found.slice(0, FOUND).map((item) => <button type="button" key={item} className="ghost" data-merge-with={item} onClick={() => onPick(item)}><Icon name="file" /><span>{shownName(item)}</span></button>)}</div>
-    {found.length > FOUND && <p className="bv-faint">{t("bulk.findMore", "{count} more. Type a part of the name.", { count: found.length - FOUND })}</p>}
-    {paths && !found.length && <p className="bv-faint">{t("bulk.findNone", "There is no other object of this type with that name.")}</p>}
+    <div className="bv-menu bulk-found">{(found?.paths ?? []).map((item) => <button type="button" key={item} className="ghost" data-merge-with={item} onClick={() => onPick(item)}><Icon name="file" /><span>{shownName(item)}</span></button>)}</div>
+    {!!found && found.count > FOUND && <p className="bv-faint">{t("bulk.findMore", "{count} more. Type a part of the name.", { count: found.count - FOUND })}</p>}
+    {found && !found.count && <p className="bv-faint">{t("bulk.findNone", "There is no other object of this type with that name.")}</p>}
     {problem && <p className="bv-problem" role="alert">{problem}</p>}
   </div></Popover>;
 }

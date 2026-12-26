@@ -25,6 +25,7 @@ use pkm_import as imports;
 use pkm_mesh::RecoveryKit;
 use pkm_mesh_native::{service::MeshService, state::MeshState};
 use pkm_retrieval::PassageEmbedder;
+use pkm_retrieval::bases::{Ask, PageAsk, Span};
 use pkm_retrieval::metadata::TagMatch;
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus, config::read_private};
 use pkm_vault_fs::folders::FolderAction;
@@ -5568,44 +5569,58 @@ impl Server {
                 .map_or(0, |since| {
                     i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
                 });
-            let mut result = vault.query_base(
-                input.base.as_deref(),
-                input.view.unwrap_or(0),
+            let offset = input.offset.unwrap_or(0);
+            let limit = input.limit.unwrap_or(100).clamp(1, 500);
+            let clock = pkm_vault_fs::BaseClock {
                 now_ms,
-                input
+                utc_offset_minutes: input
                     .utc_offset_minutes
                     .unwrap_or(0)
                     .clamp(-14 * 60, 14 * 60),
-            )?;
-            let in_view: usize = result.groups.iter().map(|group| group.rows.len()).sum();
-            let offset = input.offset.unwrap_or(0).min(in_view);
-            let limit = input.limit.unwrap_or(100).clamp(1, 500);
-            let (mut skip, mut room) = (offset, limit);
-            for group in &mut result.groups {
-                let skipped = skip.min(group.rows.len());
-                group.rows.drain(..skipped);
-                skip -= skipped;
-                group.rows.truncate(room);
-                room -= group.rows.len();
-            }
-            result.groups.retain(|group| !group.rows.is_empty());
-            let returned = limit - room;
-            let truncated = offset + returned < in_view;
-            let mut value = serde_json::to_value(&result).map_err(io::Error::other)?;
-            // What the apps need for their menus; the file itself says it to
-            // an agent, in fewer words.
-            if let Some(object) = value.as_object_mut() {
-                object.remove("definition");
-                object.remove("properties");
-            }
-            value["returned"] = json!(returned);
-            value["truncated"] = json!(truncated);
-            value["next_offset"] = if truncated {
-                json!(offset + returned)
-            } else {
-                serde_json::Value::Null
             };
-            value["view_limited"] = json!(in_view < result.total);
+            let ask = Ask {
+                view: input.view.unwrap_or(0),
+                ..Ask::default()
+            };
+            let given = pkm_vault_fs::BaseSource::default();
+            // Another call may take this answer's place before its rows are
+            // taken from it: then it is asked again.
+            let (answer, groups) = loop {
+                let answer =
+                    vault.ask_base(input.base.as_deref(), &given, &ask, clock, None, &|| false)?;
+                let rows = PageAsk {
+                    rows: Some(Span {
+                        from: offset,
+                        count: limit,
+                    }),
+                    ..PageAsk::default()
+                };
+                let id = answer.id.as_deref().unwrap_or_default();
+                if let Some(page) = vault.base_page(id, &rows) {
+                    break (answer, page.rows);
+                }
+            };
+            let returned: usize = groups.iter().map(|group| group.rows.len()).sum();
+            let next = offset.min(answer.shown) + returned;
+            let truncated = next < answer.shown;
+            let groups: Vec<_> = groups
+                .into_iter()
+                .map(|group| json!({ "key": group.key, "rows": group.rows }))
+                .collect();
+            let value = json!({
+                "views": answer.views,
+                "view": answer.view,
+                "groupBy": answer.group_by,
+                "columns": answer.columns,
+                "groups": groups,
+                "summaries": answer.summaries,
+                "total": answer.total,
+                "unsupported": answer.unsupported,
+                "returned": returned,
+                "truncated": truncated,
+                "next_offset": truncated.then_some(next),
+                "view_limited": answer.shown < answer.total,
+            });
             Ok::<_, VaultError>(value)
         })
         .await

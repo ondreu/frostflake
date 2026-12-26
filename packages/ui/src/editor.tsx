@@ -98,6 +98,7 @@ import { SearchModelSettings } from "./search-model-card";
 import { SearchIndexSettings } from "./search-index-card";
 import { QuickSwitcher, QUICK_SWITCHER_SHORTCUT, isQuickSwitcherShortcut, quickSwitcherShortcutLabel, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
+import { findTasks } from "./task-list.ts";
 import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks } from "./tasks-view";
 import { TaskStoreContext, TaskToast } from "./task-parts";
 import { tagsOf } from "./note-tags.ts";
@@ -107,9 +108,10 @@ import { widgetTask, type WidgetNews, type WidgetOpening } from "./tasks-widget.
 import { TrashView } from "./trash-view";
 import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
 import { showBodyStatus } from "./editor-status.ts";
-import { openCount } from "./tasks-model";
+import { badgeText, openCount } from "./tasks-model";
 import { fileStem, hasCaptureName, shownName, shownPath, titleOf } from "./note-names.ts";
 import { onNoteMoved, useNames, useNoteTitles } from "./use-note-names.ts";
+import { isThere } from "./vault-paths.ts";
 
 export type PanelContext = {
   capabilities: Capabilities;
@@ -1036,7 +1038,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (target === path) return;
     setBusy(true);
     try {
-      if ((await host.listPaths()).includes(target)) {
+      if (await isThere(host, target)) {
         throw new Error(t("note.titleTaken", "A file with that name already exists."));
       }
       const moved = await withDrawingSaved(path, async (saved) =>
@@ -1570,7 +1572,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (opening.kind !== "task") return;
     try {
       // Asked now: the list on the screen can be older than the tick just made.
-      const task = widgetTask(await host.listTasks!({ globalFilter: tasks.filter || null }), opening);
+      const task = widgetTask((await findTasks(host, { global_filter: tasks.filter || null, today: tasks.today, paths: opening.task ? [opening.task.task.path] : [] })).tasks, opening);
       if (task) openTaskDialog({ task });
       else setStatus(t("tasks.widgetGone", "This task has changed since the home screen showed it. Look for it here."));
     } catch (problem) { setStatus(errorMessage(problem)); }
@@ -1735,7 +1737,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     },
     {
       id: "tasks", label: "Tasks", icon: "tasks", visible: tasks.enabled,
-      badge: tasks.tasks ? openCount(tasks.tasks) : undefined,
+      badge: tasks.tasks ? openCount(tasks.tasks, tasks.cut) : undefined,
       onSelect: () => void tasks.reload(),
       render: ({ showNote }) => (
         <TaskStoreContext.Provider value={taskStore && { ...taskStore, open: (task) => { taskStore.open(task); showNote(task.path); } }}>
@@ -1988,7 +1990,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <button type="button" className="row tasks-open" aria-current={tasksOn}
               onClick={() => { selectView(TASKS); void tasks.reload(); }}>
               <Icon name="tasks" /><span>Tasks</span>
-              {!!tasks.tasks && openCount(tasks.tasks) > 0 && <em className="count" aria-label={`${openCount(tasks.tasks)} open`}>{openCount(tasks.tasks)}</em>}
+              {!!tasks.tasks && openCount(tasks.tasks, tasks.cut) > 0 && <em className="count" aria-label={`${openCount(tasks.tasks, tasks.cut)} open`}>{badgeText(openCount(tasks.tasks, tasks.cut))}</em>}
             </button>
           )}
           {dailyEnabled && (
@@ -2426,7 +2428,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           onOpen={(next) => void openPath(next)} onTarget={pickBaseView} onChanged={refreshFiles} files={filesOverview}
           object={overviewType && { type: overviewType, types: objects.types, onChanged: refreshFiles, onMoved: objectsMoved, editing: typePanelOn,
             elsewhere: overviewType.name === "Task" && tasks.tasks ? { open: () => { selectView(TASKS); void tasks.reload(); },
-              label: t("objects.openTasks", "{count} open tasks in all notes", { count: openCount(tasks.tasks) }) } : undefined,
+              label: t("objects.openTasks", "{count} open tasks in all notes", { count: openCount(tasks.tasks, tasks.cut) }) } : undefined,
             onEditType: canEditTypes ? () => editType(overviewType.name) : undefined }}
           documentTitle={base.base ? <h1 className="base-title"><DocumentTitle key={base.base} name={noteName(base.base)}
             onRename={canWrite && host.moveNote ? (title) => renameTitle(base.base!, title) : undefined} /></h1> : undefined} />
