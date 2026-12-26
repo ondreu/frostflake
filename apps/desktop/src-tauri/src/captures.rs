@@ -68,6 +68,8 @@ struct Entry {
     ready: bool,
     /// The vault whose name the screen showed; empty when there was none.
     vault: String,
+    /// The user picked that vault, instead of taking the one opened last.
+    chosen: bool,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -538,12 +540,18 @@ fn save(
         remove(path).map_err(|error| error.to_string())?;
         return Ok((None, Vec::new()));
     }
-    let wanted = if state.vault.is_empty() {
+    let registry = Registry::new(config.to_path_buf());
+    // A choice made after a first attempt was cut short counts, not where that
+    // one went. Once the note is written, its files belong with it.
+    let choice = entry.chosen
+        && state.note.is_none()
+        && registry.list().iter().any(|vault| vault.id == entry.vault);
+    let wanted = if state.vault.is_empty() || choice {
         &entry.vault
     } else {
         &state.vault
     };
-    let known = target(&Registry::new(config.to_path_buf()), wanted)?;
+    let known = target(&registry, wanted)?;
     if state.vault != known.id {
         // What was imported so far is in a vault that is gone, and this one
         // may take what that one refused.

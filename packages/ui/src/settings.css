@@ -121,6 +121,11 @@
 .vault-settings-view :is(h3, p), .settings .safety-restore :is(h3, p) { margin: 0; }
 .vault-settings-view > section { display: grid; justify-items: start; gap: var(--space-3); }
 .vault-settings-view > section > :is(form, dl, div, .instruction) { justify-self: stretch; }
+.vault-export .set-row { padding-block: var(--space-3); }
+.vault-export .set-row:last-child { border-block-end: 0; padding-block-end: 0; }
+.vault-export .set-row:first-child { padding-block-start: 0; }
+.vault-export-progress { display: grid; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--type-meta); }
+.vault-export-progress progress { width: 100%; height: 6px; accent-color: var(--color-accent-strong); }
 .vault-settings-view .tag-rename { color: var(--color-text); }
 .vault-settings-view section h3, .settings .safety-restore h3 { font-size: var(--type-ui); font-weight: 600; }
 .vault-settings-view :is(.instruction, .at-rest-state) { color: var(--color-text-muted); font-size: var(--type-meta); line-height: 1.5; }

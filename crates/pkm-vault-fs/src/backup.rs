@@ -473,7 +473,7 @@ fn civil(now_ms: i64) -> (u16, u8, u8, u8, u8, u8) {
     )
 }
 
-fn dos_datetime(now_ms: i64) -> (u16, u16) {
+pub(crate) fn dos_datetime(now_ms: i64) -> (u16, u16) {
     let (year, month, day, hour, minute, second) = civil(now_ms);
     let year = year.max(1980);
     (

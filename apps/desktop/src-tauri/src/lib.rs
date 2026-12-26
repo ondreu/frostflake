@@ -30,6 +30,7 @@ mod secret_store;
 mod sync_setup;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod task_widget;
+mod vault_export;
 mod vaults;
 mod web_page;
 
@@ -5421,6 +5422,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         backup_status,
         backup_configure,
         backup_now,
+        vault_export::export_vault,
+        vault_export::stop_vault_export,
         backup_preview,
         backup_restore,
         trim_snapshots,

@@ -61,6 +61,7 @@ mod note_cache;
 #[doc(hidden)]
 pub use note_cache::fill_count as fill_count_for_tests;
 mod backup;
+mod export;
 mod note_info;
 mod object_transactions;
 mod objects;
@@ -127,6 +128,9 @@ pub use digest::{
     MAX_SUGGEST_LIMIT, ReviewTask, SeenTask, TaskAction, UndoItem, UndoPlan, WeeklyReview,
 };
 pub use durable::SYNC_POINTS;
+pub use export::{
+    ExportProgress, ExportRecord, ExportReport, check_export, export_vault, write_export,
+};
 pub use find::{Found, FoundByMeaning, Reading};
 pub use inbox::{ProcessedReceipt, capture_name};
 pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};

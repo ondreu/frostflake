@@ -61,6 +61,7 @@ spike() {
 rest1() {
   node scripts/web_safety_net.mjs "$@"
   node scripts/web_safety_backup.mjs "$@"
+  node scripts/web_vault_export_probe.mjs "$@"
   node scripts/web_drafts.mjs "$@"
   node scripts/web_drafts.mjs --store indexeddb "$@"
   node scripts/web_drafts.mjs --store indexeddb --throttle --burst-only "$@"

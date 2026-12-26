@@ -2,7 +2,8 @@ import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPlan, FolderReceipt } from "../../../packages/ui/src/host";
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { ExportProgress, ExportReport } from "../../../packages/ui/src/vault-export-model.ts";
 import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkEdits, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, RulePreview, VaultRules, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { searchRequest } from "../../../packages/ui/src/search-request.ts";
@@ -10,6 +11,7 @@ import { taskFailure, taskMethods, type TaskCall } from "../../../packages/ui/sr
 import { GLOBAL_FILTER, withoutTaskTag } from "../../../packages/ui/src/tasks-model.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions";
+import { keepAwake } from "./phone-shell";
 import { appPlatform } from "./tauri-vaults";
 
 /** Whether the running build is Android; known once the platform is read (at start, before the editor). */
@@ -536,6 +538,20 @@ export const tauriHost: NoteHost = {
   async readLocalVersion(path, revision) {
     const source = await invoke<string>("read_local_version", { path, revision });
     return { path, source, revision };
+  },
+  async exportVault({ name, includeTrash, onProgress, signal }) {
+    const progress = new Channel<ExportProgress>();
+    progress.onmessage = onProgress;
+    const stop = () => void invoke("stop_vault_export");
+    signal.addEventListener("abort", stop);
+    // A phone that turns its screen off would pause a long export.
+    keepAwake(true);
+    try {
+      return await invoke<ExportReport | null>("export_vault", { name, includeTrash, progress });
+    } finally {
+      signal.removeEventListener("abort", stop);
+      keepAwake(false);
+    }
   },
   backupStatus: () => invoke<BackupStatus>("backup_status"),
   backupConfigure: (settings: SafetySettings) => invoke<BackupStatus>("backup_configure", { settings }),

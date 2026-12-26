@@ -129,6 +129,7 @@ class CaptureActivity : Activity() {
             }
         })
         findViewById<View>(R.id.capture_refused).setOnClickListener { askAboutRefused() }
+        findViewById<View>(R.id.capture_where).setOnClickListener { chooseNotebook() }
         showNotebook()
         showFiles()
         field.requestFocus()
@@ -642,9 +643,35 @@ class CaptureActivity : Activity() {
     }
 
     private fun showNotebook() {
-        val name = entry.notebookName()
-        findViewById<TextView>(R.id.capture_where).text =
-            if (name == null) getString(R.string.frostflake_capture_no_notebook) else getString(R.string.frostflake_capture_where, name)
+        val name = entry.notebook()?.name
+        val where = findViewById<TextView>(R.id.capture_where)
+        where.text = if (name == null) getString(R.string.frostflake_capture_no_notebook) else getString(R.string.frostflake_capture_where, name)
+        // Not a button while there is nothing else to choose.
+        where.isClickable = choices().any { it.id != entry.notebook()?.id }
+        where.isFocusable = where.isClickable
+    }
+
+    private fun choices() = CaptureEntry.notebooks(this).filter { it.writable }
+
+    /** The Inbox of another notebook, for this capture only. */
+    private fun chooseNotebook() {
+        if (closed || !claimed) return
+        val entry = entry
+        val notebooks = choices()
+        val names = notebooks.map { if (it.here) it.name else getString(R.string.frostflake_capture_choice_away, it.name) }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.frostflake_capture_choose)
+            .setSingleChoiceItems(names.toTypedArray(), notebooks.indexOfFirst { it.id == entry.notebook()?.id }) { dialog, at ->
+                dialog.dismiss()
+                // Another capture may have taken this one's place under the question.
+                if (this.entry === entry && !closed) {
+                    entry.choose(notebooks[at])
+                    showNotebook()
+                    if (!isEmpty()) keep()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun showState() {

@@ -48,6 +48,10 @@ export interface NoteStore {
   files(): Promise<{ path: string; size: number; modified: number | null }[]>;
   /** Exact bytes of any file, or null when it is gone; attachments may not be UTF-8. */
   readBytes(path: string): Promise<Uint8Array | null>;
+  /** The file as the browser has it on the disk, read only as far as it is asked for; null when it is gone. */
+  readFile?(path: string): Promise<File | null>;
+  /** Whether a file the user picked is inside this vault's folder. */
+  holds?(file: FileSystemFileHandle): Promise<boolean>;
 }
 
 /** SHA-256 in hex, the revision of exact bytes. */
@@ -409,6 +413,22 @@ export class OpfsStore implements NoteStore {
   /** The exact bytes, also of files that are not UTF-8 (attachments). */
   readBytes(path: string) {
     return retryBrowserCall(() => this.withFreshHandles(() => this.lock(() => noteLock(path, () => this.bytesUnlocked(path)))), readRetry);
+  }
+
+  readFile(path: string) {
+    return retryBrowserCall(() => this.withFreshHandles(() => this.lock(async () => {
+      try {
+        const { directory, name } = await this.parent(path, false);
+        return await (await directory.getFileHandle(name)).getFile();
+      } catch (error) {
+        if (isMissingFile(error)) return null;
+        throw error;
+      }
+    })), readRetry);
+  }
+
+  async holds(file: FileSystemFileHandle) {
+    return (await this.root.resolve(file)) !== null;
   }
 
   private async bytesUnlocked(path: string): Promise<Uint8Array | null> {

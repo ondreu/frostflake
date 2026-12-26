@@ -1216,7 +1216,7 @@ pub async fn mesh_new_kit(session: tauri::State<'_, Session>) -> Result<KitView,
 }
 /// Asks where a new file goes; None when the user closed the dialog. Test
 /// launchers name the file with `PKM_TEST_SAVE_FILE` instead.
-async fn pick_new_file(
+pub(crate) async fn pick_new_file(
     app: &tauri::AppHandle,
     title: &str,
     name: &str,
