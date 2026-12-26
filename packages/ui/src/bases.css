@@ -142,11 +142,29 @@ label.bv-check { display: inline-flex; gap: var(--space-3); font-size: inherit; 
 .bv-cover[data-fit="contain"] { object-fit: contain; }
 /* A canvas or a drawing on its card: the whole picture, as it is. */
 .bv-pdf { object-fit: cover; object-position: top; background: #fff; }
-.bv-page { display: block; height: auto; min-height: 0; padding: var(--space-3) var(--space-4); overflow: hidden; border: 0; border-radius: 0; text-align: start; font: 400 var(--type-meta)/1.5 var(--font-ui); color: var(--color-text-secondary); white-space: normal; overflow-wrap: anywhere; cursor: pointer; mask-image: linear-gradient(#000 60%, transparent); }
+.bv-page { display: block; place-items: normal; height: auto; min-height: 0; padding: var(--space-3) var(--space-4); overflow: hidden; border: 0; border-radius: 0; text-align: start; font: 400 var(--type-meta)/1.5 var(--font-ui); color: var(--color-text-secondary); white-space: normal; overflow-wrap: anywhere; cursor: pointer; mask-image: linear-gradient(#000 60%, transparent); }
 .bv-picture { padding: var(--space-3); box-sizing: border-box; overflow: hidden; cursor: pointer; }
 .bv-picture > :is(svg, div) { display: block; width: 100%; height: 100%; min-height: 0; pointer-events: none; }
 .bv-picture svg { max-width: 100%; max-height: 100%; width: 100%; height: 100%; }
 .bv-picture .canvas-missing { margin: 0; }
+/* The beginning of a note as it reads, only smaller. */
+.bv-words { display: grid; align-content: start; gap: var(--space-2); }
+.bv-words .canvas-md { overflow-wrap: anywhere; }
+.bv-words .canvas-md > *, .bv-words .canvas-md :is(p, ul, ol, pre, blockquote) { margin: 0 0 var(--space-2); }
+.bv-words .canvas-md > :is(h1, h2, h3, h4, h5, h6) { margin: 0 0 var(--space-1); color: var(--color-text); font-size: var(--type-ui); font-weight: 650; line-height: 1.35; letter-spacing: 0; }
+.bv-words .canvas-md :is(ul, ol) { padding-inline-start: 1.3em; }
+.bv-words .canvas-md li:has(> input[type="checkbox"], > p:first-child > input[type="checkbox"]) { margin-inline-start: -1.3em; list-style: none; }
+.bv-words .canvas-md li input[type="checkbox"] { appearance: auto; width: 12px; height: 12px; min-width: 0; min-height: 0; margin: 0 var(--space-2) 0 0; padding: 0; vertical-align: -1px; }
+.bv-words .canvas-md mark { padding: 0 1px; border-radius: 3px; background: var(--color-accent-soft); color: inherit; }
+.bv-words .canvas-md blockquote { padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--color-border-strong); }
+.bv-words .canvas-md pre { padding: var(--space-2) var(--space-3); border-radius: var(--radius-subtle); background: var(--color-surface-3); font-family: var(--font-mono); font-size: .92em; white-space: pre; overflow: hidden; }
+.bv-words .canvas-md table { border-collapse: collapse; margin: 0 0 var(--space-2); font-size: .95em; }
+.bv-words .canvas-md :is(th, td) { padding: 1px var(--space-2); border: 1px solid var(--color-border); text-align: start; }
+.bv-words .canvas-md .wikilink, .bv-words .canvas-md a { display: inline; height: auto; min-height: 0; padding: 0; border: 0; background: none; color: var(--color-accent-ink); font: inherit; text-decoration: none; }
+.bv-words .canvas-md.pending { visibility: hidden; }
+/* Cards off the screen are not laid out or painted; each keeps the height it had. */
+.bv-cards > .bv-card { content-visibility: auto; contain-intrinsic-size: auto 160px; }
+.bv-gallery > .bv-card { contain-intrinsic-size: auto 240px; }
 .bv-nocover .icon { width: var(--icon-mobile); height: var(--icon-mobile); opacity: .5; }
 
 /* ---------- board ---------- */

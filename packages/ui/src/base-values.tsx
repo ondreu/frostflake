@@ -1,6 +1,8 @@
 import { LinkIcon } from "./file-icon";
+import { TagLink } from "./open-tag";
+import { mediaOf, mediaRole } from "./object-media.ts";
 import { typeColor } from "./type-color.ts";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   addDays, addMonths, dateLabel, dayOf, isBlank, kindOfValue, longDay, monthDays, monthLabel, numberLabel, plainLink, todayIso,
   toneOf, weekdayLabel, type PropertyChoice, type ValueKind,
@@ -11,6 +13,8 @@ import { t } from "./i18n";
 import { Icon, iconFor, type IconName } from "./icons";
 import { relativeDate } from "./units";
 import { shownName, shownPath } from "./note-names.ts";
+
+const MediaPicker = lazy(() => import("./media-picker").then((module) => ({ default: module.MediaPicker })));
 
 // How one property value looks in every layout, and the control that edits it.
 
@@ -24,7 +28,9 @@ export function Pill({ value }: { value: string }) {
 }
 
 /** A value as it reads: a pill, a date, chips, links or plain text. */
-export function Value({ value, kind, relative, onOpen, onUrl, stars }: {
+export function Value({ value, kind, relative, onOpen, onUrl, stars, tags = false }: {
+  /** The items are tags: each lists its notes. */
+  tags?: boolean;
   /** The most stars a number property shows. */
   stars?: number;
   value: Json | undefined; kind: ValueKind; relative: boolean; onOpen: (path: string) => void; onUrl?: (url: string) => void;
@@ -33,6 +39,7 @@ export function Value({ value, kind, relative, onOpen, onUrl, stars }: {
   if (Array.isArray(value)) {
     return <span className="bv-chips">{value.map((item, index) => typeof item === "string" && item.includes("[[")
       ? <Value key={index} value={item} kind="link" relative={relative} onOpen={onOpen} onUrl={onUrl} />
+      : (tags || kind === "tags") && typeof item === "string" ? <TagLink key={index} tag={item} className="bv-chip" />
       : <span key={index} className="bv-chip">{typeof item === "object" ? JSON.stringify(item) : String(item)}</span>)}</span>;
   }
   if (typeof value === "boolean") return <span>{value ? t("common.yes", "Yes") : t("common.no", "No")}</span>;
@@ -40,6 +47,7 @@ export function Value({ value, kind, relative, onOpen, onUrl, stars }: {
   if (typeof value === "number") return <span className="bv-num">{numberLabel(value)}</span>;
   if (typeof value === "object") return <span className="bv-faint">{t("bases.fields", "{count} fields", { count: Object.keys(value!).length })}</span>;
   const text = String(value);
+  if (tags) return <Value value={text.split(/[\s,]+/).filter(Boolean)} kind="tags" relative={relative} onOpen={onOpen} />;
   if (text.includes("[[")) {
     return <span>{cellParts(text).map((part, index) => part.kind === "link"
       ? <button key={index} type="button" className="bv-link base-wikilink" data-wikilink={part.path}
@@ -105,6 +113,11 @@ export function ValueEditor({ host, choice, kind, value: current, onSave: saved,
   // The value may change elsewhere meanwhile; what is edited is what was there at the start.
   const [value] = useState(current);
   const onSave = (next: Json) => saved(next, value);
+  const [typed, setTyped] = useState(false);
+  // A chosen picture is a link in the note; a link to a type of object is that.
+  const role = (kind === "text" || (kind === "link" && !choice.target)) && !typed && (isBlank(value) || mediaOf(value)) ? mediaRole(choice.id) : null;
+  if (role) return <Suspense fallback={<div className="media-picker" />}><MediaPicker host={host} role={role} value={value} onPick={onSave} />
+    <button type="button" className="ghost media-type" onClick={() => setTyped(true)}>{t("media.typeInstead", "Type text instead")}</button></Suspense>;
   if (choice.stars && kind === "number" && (isBlank(value) || Number.isInteger(value))) return <StarsEditor of={choice.stars} value={value} onSave={onSave} />;
   switch (kind) {
     case "date": case "datetime": return <DateEditor value={value} time={kind === "datetime"} onSave={onSave} flush={flush} />;

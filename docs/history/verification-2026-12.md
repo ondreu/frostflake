@@ -3056,3 +3056,18 @@ it. Core: `a_group_is_named_renamed_and_loses_its_name` and the generated
 canvases hold that naming a group changes only its label. A native webview over
 the card was tried on Linux and left out; the reasons are in
 `docs/web-embeds.md`.
+
+**How objects look.** Branch `claude/clever-noether-t9lc80`.
+`web_object_media_probe.mjs` (new, in `web_checks.sh`) was first run on the build
+before the change, where all but "no page errors" failed; all pass after it, on
+desktop and phone, light and dark. A cover was set to a ready-made one, a colour,
+a picture, an upload and a web address in a note with CRLF line ends, and removed:
+every other byte stayed (but the `updated` date the app keeps).
+Found on the way and fixed: a property of a type could not be emptied on the
+object's page (the core refuses `null` for a declared kind), and a list of more
+than 400 notes ended there without "Show more notes" (`firstRows` in
+`base-model.test.ts`). 1,000 cards with 500 pictures of 1600x1000: 18-21 ms a frame
+while scrolling the whole list, 5 pictures held. The build before drew 400 cards,
+kept every one of their 200 pictures, and took 27 ms.
+Run in a container without `systemd`, so the commands ran directly, one group at a
+time, with the job limits of `scripts/run_heavy.sh`.

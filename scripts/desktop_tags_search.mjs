@@ -105,8 +105,8 @@ try {
   await window.until("return !!document.querySelector('[data-tag=\"research\"]')");
   await window.until("return !!document.querySelector('[data-tag=\"research\"] [data-tag-link=\"research/source\"]')");
   await window.run("document.querySelector('[data-tag-link=\"research\"]').click()");
-  await window.until("return !!document.querySelector('[data-tag-note=\"Projects/Glacier.md\"]')");
-  assert.ok(await window.run("return document.querySelectorAll('[data-tag-note]').length >= 2"),
+  await window.until("return !!document.querySelector('.base-view tr[data-path=\"Projects/Glacier.md\"]')");
+  assert.ok(await window.run("return document.querySelectorAll('.base-view tr[data-path]').length >= 2"),
     "a parent tag lists notes carrying it and its descendants");
 
   await window.goTo("Similar A.md");

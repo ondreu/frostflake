@@ -66,8 +66,12 @@ try {
   await shot("sidebar-folded");
   for (const id of ["objects", "tags"]) await head(id).click();
   await part("tags").locator('[data-tag="garden"] > details > summary .icon').click();
-  await part("tags").locator('[data-tag-link="garden/roses"]').click();
-  await part("tags").locator('[data-tag-note="Notes/Alpha.md"]').click();
+  // A tag lists its notes in the page.
+  const alphaByTag = async () => {
+    await part("tags").locator('[data-tag-link="garden/roses"]').click();
+    await page.locator('.base-view tr[data-path="Notes/Alpha.md"] .base-open').click();
+  };
+  await alphaByTag();
   const tab = (path) => page.locator(`.workspace-tab[data-tab-path="${path}"]`);
   await page.locator('.workspace-tab[data-active="true"][data-tab-path="Notes/Alpha.md"]').waitFor();
 
@@ -88,7 +92,7 @@ try {
   for (const open of [() => page.locator(".side").getByRole("button", { name: "Tasks" }).first().click(),
     () => page.locator(".side").getByRole("button", { name: "Daily" }).first().click(),
     () => page.locator(".side").getByRole("button", { name: "Trash" }).first().click(),
-    () => page.locator('[data-tag-note="Notes/Alpha.md"]').click()]) {
+    () => page.locator('[data-tag-link="garden/roses"]').click()]) {
     await gear.click();
     await settings.waitFor();
     await open();
@@ -97,6 +101,8 @@ try {
   }
   await page.getByRole("button", { name: "Close tab: Settings" }).click();
   await settings.waitFor({ state: "detached" });
+  // The tag's list took a tab of its own; the note is still in the one before.
+  await tab("Notes/Alpha.md").getByRole("tab").click();
 
   // The side panel.
   const beside = page.locator(".beside-editor");
@@ -115,15 +121,13 @@ try {
   await shows("Beta");
   await beside.locator(".preview").waitFor();
   // One that was asked for stays while the main page goes on.
-  await part("tags").locator('[data-tag-link="garden/roses"]').click();
-  await page.locator('.ctx [data-note-path], .side [data-open-path]').first().waitFor({ state: "attached" });
   await link.click();
   await tab("Notes/Beta.md").waitFor();
   await shows("Beta");
   await closeBeside();
   // A tab goes there by its menu, and dragged.
   if (!await tab("Notes/Alpha.md").count()) {
-    await part("tags").locator('[data-tag-note="Notes/Alpha.md"]').click();
+    await alphaByTag();
     await tab("Notes/Alpha.md").waitFor();
   }
   const active = page.locator('.workspace-tab[data-active="true"]');
@@ -133,7 +137,7 @@ try {
   await shows(moved.split("/").pop().replace(".md", ""));
   assert.equal(await tab(moved).count(), 0, "the tab moved to the panel");
   await closeBeside();
-  await part("tags").locator('[data-tag-note="Notes/Alpha.md"]').click();
+  await alphaByTag();
   await tab("Notes/Alpha.md").waitFor();
   await tab("Notes/Alpha.md").getByRole("tab").dragTo(page.locator(".right-col"));
   await shows("Alpha");

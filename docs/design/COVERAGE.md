@@ -308,3 +308,7 @@ The user approved the notebook choice from screenshots, with the choice that is 
 ## Canvas and graph (December 26, 2026)
 
 `node scripts/web_canvas_graph_probe.mjs` drives picture cards, pasted pictures, group names, the dots, the buttons of embeds, web cards and the graph in a browser: mouse on desktop 1440×900, touch on the phone, light and dark. Each reported fault was reproduced on the build before the change. Looked at: [a drawing before](../testing/canvas-graph-2026-12-26/before-embed-drawing.png) and [after](../testing/canvas-graph-2026-12-26/embed-drawing.png), [the graph before](../testing/canvas-graph-2026-12-26/before-graph.png) and [after](../testing/canvas-graph-2026-12-26/graph.png), [a web card](../testing/canvas-graph-2026-12-26/web.png), [renaming a group](../testing/canvas-graph-2026-12-26/group-rename.png), [a pasted picture](../testing/canvas-graph-2026-12-26/picture-pasted.png), [the phone](../testing/canvas-graph-2026-12-26/phone.png).
+
+## Covers, pictures, galleries and a tag's list (December 26, 2026)
+
+`node scripts/web_object_media_probe.mjs` drives the cover and picture of a note and their window, galleries, the Files gallery, a tag's list and pinned notes on desktop 1440x900 and phone 412x915, light and dark, and saves a screenshot of each (`SHOTS=folder`). Looked at: all of them.

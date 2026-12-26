@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { BaseDefinition, BaseFilter } from "../src/host.ts";
 import {
-  addMonths, countFilters, dateLabel, filterLabel, freeName, isChoice, layoutDefaults, markdownTable, monthDays, newNoteLabel,
+  addMonths, firstRows, countFilters, dateLabel, filterLabel, freeName, isChoice, layoutDefaults, markdownTable, monthDays, newNoteLabel,
   numberLabel, operatorsFor, planNewNote, propertyExpression, readExpression, readFilter, writeFilter, writeRow,
   type FilterRow, type PropertyChoice, type ValueKind,
 } from "../src/base-model.ts";
@@ -147,4 +147,15 @@ test("conditions joined by && in one line are read one by one, and a new note me
   for (const whole of ['a == 1 && b == 2 || c == 3', 'title == "a && b"', "(a && b)", "/&&\"/.matches(title)", "a &&"]) {
     assert.equal(readFilter(whole).items.length, 1, whole);
   }
+});
+
+test("a long list says that there is more, and counts across its groups", () => {
+  const group = (key: string, count: number) => ({ key, rows: Array.from({ length: count }, (_, index) => `${key}${index}`) });
+  const long = firstRows([group("a", 1000)], 400);
+  assert.equal(long.groups[0].rows.length, 400);
+  assert.equal(long.more, true, "600 are left");
+  assert.equal(firstRows([group("a", 400)], 400).more, false);
+  const several = firstRows([group("a", 3), group("b", 4), group("c", 2)], 5);
+  assert.deepEqual(several.groups.map(({ rows }) => rows.length), [3, 2, 0]);
+  assert.equal(several.more, true);
 });
