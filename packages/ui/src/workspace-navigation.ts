@@ -1,15 +1,16 @@
 import type { IconName } from "./icons";
 import type { FileKind } from "./object-shell-model.ts";
 
-type TabLocation = { id: string; label: string; icon: IconName; path?: string; baseView?: number; /** A list of files that no base in the vault holds. */ files?: FileKind; workbook?: { start: number; hash: string } };
+type TabLocation = { id: string; label: string; icon: IconName; path?: string; baseView?: number; /** A list of files that no base in the vault holds. */ files?: FileKind; /** The list of the notes with this tag. */ tag?: string; workbook?: { start: number; hash: string } };
 export type Tab = TabLocation & { history?: { entries: TabLocation[]; index: number } };
 
 export function historyTarget(tab: Tab, delta: number) {
   return tab.history?.entries[tab.history.index + delta];
 }
 
-/** What a tab shows that Back can return to: a file, or a list of files. */
-const place = (tab: TabLocation) => tab.path ?? (tab.files ? `files:${tab.files}` : undefined);
+/** What a tab shows that Back can return to: a file, a list of files, or the notes with a tag. */
+export const place = (tab: Pick<TabLocation, "path" | "files" | "tag">): string | undefined =>
+  tab.path ?? (tab.files ? `files:${tab.files}` : tab.tag ? `tag:${tab.tag}` : undefined);
 
 export function navigateTab(workspace: Workspace, target: Tab, index?: number): Workspace {
   const active = workspace.tabs.find((tab) => tab.id === workspace.active);

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from "react";
-import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths.ts";
+import { isImageName } from "./attachment-paths.ts";
 import {
   addDays, addMonths, columnProperty, dateLabel, dayOf, daysBetween, isBlank, longDay, monthDays, monthLabel, readFilter, sameColumn,
   summaryLabel, todayIso, weekdayLabel, weekStart, cellOf, cellText, type PropertyChoice, type ValueKind,
@@ -17,10 +17,16 @@ import { t } from "./i18n";
 import { carryCard } from "./drag-picture.ts";
 import { FileIcon } from "./file-icon";
 import { Icon, iconFor } from "./icons";
+import { isTagsKey } from "./open-tag";
+import { MediaValue, MediaView, useNear } from "./media-view";
+import { beginningOf, firstPicture } from "./note-beginning.ts";
+import { mediaOf, mediaRole, ownPicture, type Media } from "./object-media.ts";
 
 const CanvasPicture = lazy(() => import("./canvas-picture").then((module) => ({ default: module.CanvasPicture })));
-const PdfCover = lazy(() => import("./pdf-cover").then((module) => ({ default: module.PdfCover })));
+const NoteBeginning = lazy(() => import("./note-beginning-view").then((module) => ({ default: module.NoteBeginning })));
 const DrawingPicture = lazy(() => import("./drawing-embed").then((module) => ({ default: module.DrawingPicture })));
+
+const isPdf = (name: string) => /\.pdf$/i.test(name);
 
 // The seven layouts. They draw rows and say what was clicked; saving,
 // menus and settings belong to BaseView.
@@ -75,6 +81,12 @@ function Checkbox({ row, column, name, value, disabled, onSet }: { row: Row; col
     onChange={(event) => onSet(row, column, event.currentTarget.checked)} />;
 }
 
+/** A cover or a picture shows itself beside its words. */
+function MediaCell({ row, column, value, props, children }: { row: Row; column: string; value: Json; props: LayoutProps; children: ReactNode }) {
+  const media = mediaRole(column) ? mediaOf(value) : null;
+  return media ? <MediaValue host={props.host} from={row.path} media={media} loadRemote={props.loadRemote}>{children}</MediaValue> : <>{children}</>;
+}
+
 /** A property in a card or list row: shown when it has a value, edited by a click on it. */
 function Prop({ row, index, named = false, props }: { row: Row; index: number; named?: boolean; props: LayoutProps }) {
   const column = props.result.columns[index];
@@ -86,7 +98,7 @@ function Prop({ row, index, named = false, props }: { row: Row; index: number; n
     return <label className="bv-prop bv-check"><Checkbox row={row} column={column.id} name={column.name} value={value} disabled={!edits} onSet={props.onSet} /><span>{column.name}</span></label>;
   }
   const stars = starsOf(props.choices, column.id);
-  const shown = <Value value={value} kind={kind} stars={stars} relative={props.relative} onOpen={props.onOpen} onUrl={(url) => void props.host.openUrl(url)} />;
+  const shown = <MediaCell row={row} column={column.id} value={value} props={props}><Value value={value} kind={kind} tags={isTagsKey(column.id)} stars={stars} relative={props.relative} onOpen={props.onOpen} onUrl={(url) => void props.host.openUrl(url)} /></MediaCell>;
   return <span className="bv-prop" title={column.name}>
     {(named || (kind === "number" && !stars)) && <span className="bv-prop-name">{column.name}</span>}
     {edits ? <span role="button" tabIndex={0} className="bv-edit" aria-label={t("bases.editCell", "Edit {column} of {row}", { column: column.name, row: rowTitle(row) })}
@@ -259,7 +271,7 @@ export function TableLayout(props: LayoutProps) {
                     if (event.target === event.currentTarget && (event.key === "Enter" || event.key === "F2")) { event.preventDefault(); props.onEdit(row, column.id, event.currentTarget); }
                   } : undefined}>
                   <div className="bv-cell">{isBlank(value) ? edits && <span className="bv-add">{t("bases.addValue", "Add")}</span>
-                    : <Value value={value} kind={kind} stars={starsOf(choices, column.id)} relative={props.relative} onOpen={props.onOpen} onUrl={(url) => void props.host.openUrl(url)} />}</div>{picked.grip(place)}</td>;
+                    : <MediaCell row={row} column={column.id} value={value} props={props}><Value value={value} kind={kind} tags={isTagsKey(column.id)} stars={starsOf(choices, column.id)} relative={props.relative} onOpen={props.onOpen} onUrl={(url) => void props.host.openUrl(url)} /></MediaCell>}</div>{picked.grip(place)}</td>;
               })}<td className="bv-fill" />
             </tr>)}
           </tbody>))}
@@ -299,96 +311,77 @@ export function ListLayout(props: LayoutProps) {
 // ---------------------------------------------------------------------------
 // Cards and gallery
 
-type Preview = { text: string; image: string | null };
+type Preview = { text: string; image: Media | null; own: { key: string; media: Media | null } | null };
 
 /** The note's own words and first image, read only when its card comes near the screen. */
-function usePreview(host: NoteHost, path: string, wanted: boolean, stamp: unknown) {
-  const ref = useRef<HTMLElement>(null);
-  const [near, setNear] = useState(false);
+function usePreview(host: NoteHost, path: string, wanted: boolean, stamp: unknown, rendered: boolean) {
+  const { ref, near } = useNear<HTMLElement>("600px");
   const [preview, setPreview] = useState<Preview | null>(null);
+  const words = useNoteWords();
+  const read = useRef<unknown>(null);
   useEffect(() => {
-    if (!ref.current || near) return;
-    const watch = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) setNear(true); }, { rootMargin: "400px" });
-    watch.observe(ref.current);
-    return () => watch.disconnect();
-  }, [near]);
-  useEffect(() => {
-    if (!near || !wanted || !/\.md$/i.test(path)) return;
+    // Scrolled away and back, it is not read again.
+    if (!near || !wanted || read.current === stamp || !/\.md$/i.test(path)) return;
     let live = true;
     host.readNote(path).then(({ source }) => {
-      const body = source.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "");
-      const image = [...body.matchAll(/!\[\[([^\]|#]+)[^\]]*\]\]|!\[[^\]]*\]\(<?([^)>\s]+)/g)]
-        .map((match) => (match[1] ?? match[2]).trim()).find((name) => isRemoteSource(name) || isImageName(name) || isPdf(name)) ?? null;
-      // The title is already on the card.
-      const text = plainSnippet(source.replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, "").replace(/^#\s+.*$/m, ""), 320);
-      if (live) setPreview({ text, image });
+      if (!live) return;
+      read.current = stamp;
+      const own = ownPicture(source);
+      setPreview({ image: mediaOf(firstPicture(source)), own: own && { key: own.key, media: mediaOf(own.value) },
+        // The title is already on the card.
+        text: rendered ? words(beginningOf(source)) : words(plainSnippet(source.replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, "").replace(/^#\s+.*$/m, ""), 320)) });
     }, () => {});
     return () => { live = false; };
-  }, [host, path, near, wanted, stamp]);
+  }, [host, path, near, wanted, stamp, rendered]);
   return { ref, near, preview };
 }
 
-const isPdf = (name: string) => /\.pdf$/i.test(name);
-
-/** `[[cover.png]]`, `![[cover.png]]`, a path or an address, from a property. */
-function imageName(value: Json | undefined): string | null {
-  const text = Array.isArray(value) ? value[0] : value;
-  if (typeof text !== "string" || !text.trim()) return null;
-  return text.trim().replace(/^!?\[\[/, "").replace(/\]\]$/, "").replace(/^!\[[^\]]*\]\((.*)\)$/, "$1").split("|")[0].trim();
-}
-
-function Cover({ host, from, name, fit, loadRemote }: { host: NoteHost; from: string; name: string; fit: string | null; loadRemote: boolean }) {
-  const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const pdf = isPdf(name) && !isRemoteSource(name);
-  useEffect(() => {
-    let live = true;
-    let release: (() => void) | undefined;
-    setUrl(null);
-    setFailed(false);
-    if (isRemoteSource(name)) { if (loadRemote) setUrl(name); return; }
-    if (hasScheme(name)) return;
-    const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase() ?? "png";
-    const mime = extension === "pdf" ? "application/pdf" : extension === "svg" ? "image/svg+xml" : extension === "jpg" ? "image/jpeg" : `image/${extension}`;
-    const load = async () => {
-      const linked = await host.resolveLink(from, name).catch(() => null);
-      return host.attachmentUrl(linked?.path ?? imageSrcToVaultPath(from, name) ?? name, mime);
-    };
-    load().then((next) => { if (live) { release = next.release; setUrl(next.url); } else next.release(); }, () => { if (live) setFailed(true); });
-    return () => { live = false; release?.(); };
-  }, [host, from, name, loadRemote]);
-  if (failed || !url) return <span className="bv-cover bv-nocover"><Icon name={pdf ? "file" : "image"} /></span>;
-  if (pdf) return <Suspense fallback={<span className="bv-cover" />}><PdfCover url={url} onError={() => setFailed(true)} /></Suspense>;
-  return <img className="bv-cover" data-fit={fit === "contain" ? "contain" : undefined} src={url} alt="" onError={() => setFailed(true)} />;
+/** The column a card's picture is in, when the view names none: a cover, a picture, or the file a File object is about. */
+function pictureColumn(result: BaseResult, row: Row): string | null {
+  let best: { id: string; rank: number } | null = null;
+  result.columns.forEach(({ id }, index) => {
+    const key = columnProperty(id);
+    const role = key && mediaRole(key);
+    const rank = role === "cover" ? 0 : role ? 1 : key === "file" ? 2 : 3;
+    const value = row.cells[index];
+    if (rank < (best?.rank ?? 3) && (rank === 2 ? /^!?\[\[.+\]\]$/.test(String(value ?? "").trim()) : mediaOf(value))) best = { id, rank };
+  });
+  return (best as { id: string } | null)?.id ?? null;
 }
 
 function Card({ row, gallery, props, drag, tools }: {
   row: Row; gallery: boolean; props: LayoutProps; drag?: (event: DragEvent) => void; tools?: ReactNode;
 }) {
-  const words = useNoteWords();
-  const { result } = props;
-  const cover = result.definition.coverImage;
+  const { result, host } = props;
   const board = result.views[result.view]?.layout === "board";
-  const { ref, near, preview } = usePreview(props.host, row.path, !board, result);
-  const own = !board && !(cover && imageName(cellOf(result, row, cover)));
+  const named = result.definition.coverImage;
+  const cover = named ?? (gallery ? pictureColumn(result, row) : null);
+  const { ref, near, preview } = usePreview(host, row.path, !board, result, gallery);
+  const from = cover ? cellOf(result, row, cover) : null;
+  const chosen = useMemo(() => mediaOf(from), [JSON.stringify(from)]);
+  const own = !board && !chosen;
   // A canvas, a drawing and a picture show themselves, unless the view has a cover for them.
   const picture = own && /\.(canvas|excalidraw|excalidraw\.md)$/i.test(row.path);
   const ownImage = own && (isImageName(row.path) || isPdf(row.path));
   const covers = !board && !picture && !ownImage && (gallery || !!cover);
-  const image = !covers ? null : (cover ? imageName(cellOf(result, row, cover)) : null) ?? (gallery ? preview?.image ?? null : null);
+  const media = !covers ? null : chosen ?? (gallery ? preview?.own?.media ?? preview?.image ?? null : null);
+  const whole = useMemo((): Media => ({ kind: "file", target: `/${row.path.split("/").map(encodeURIComponent).join("/")}` }), [row.path]);
+  const none = (about: string | undefined, state?: string) => <span className="bv-cover bv-nocover" data-state={state}><FileIcon path={about ?? row.path} name={about && (isImageName(about) || isPdf(about)) ? "image" : "file"} /></span>;
+  const about = media?.kind === "file" ? media.target : undefined;
   return <article ref={ref} className="bv-card base-card" data-path={row.path} draggable={!!drag} onDragStart={drag}>
-    {covers && (image && near ? <Cover host={props.host} from={row.path} name={image} fit={result.definition.imageFit} loadRemote={props.loadRemote} />
-      : gallery && (preview?.text ? <button type="button" className="bv-cover bv-page" tabIndex={-1} aria-hidden="true" onClick={() => props.onOpen(row.path)}>{words(preview.text)}</button>
-        : <span className="bv-cover bv-nocover"><FileIcon path={row.path} /></span>))}
+    {covers && (media ? <MediaView host={host} from={row.path} media={media} loadRemote={props.loadRemote} on={near} className="bv-cover" contain={result.definition.imageFit === "contain"} fallback={(state) => none(about, state)} />
+      : gallery && (preview?.text ? <div className="bv-cover bv-page" aria-hidden="true" onClick={() => props.onOpen(row.path)}><Suspense fallback={null}><NoteBeginning host={host} path={row.path} text={preview.text} /></Suspense></div>
+        : none(undefined)))}
     {picture && <div className="bv-cover bv-picture" onClick={() => props.onOpen(row.path)}>{near && <Suspense fallback={null}>
-      {/\.canvas$/i.test(row.path) ? <CanvasPicture host={props.host} path={row.path} /> : <DrawingPicture host={props.host} path={row.path} />}</Suspense>}</div>}
-    {ownImage && (near ? <Cover host={props.host} from={row.path} name={row.path.split("/").pop()!} fit="contain" loadRemote={false} /> : <span className="bv-cover" />)}
+      {/\.canvas$/i.test(row.path) ? <CanvasPicture host={host} path={row.path} /> : <DrawingPicture host={host} path={row.path} />}</Suspense>}</div>}
+    {ownImage && <MediaView host={host} from={row.path} media={whole} loadRemote={false} on={near} className="bv-cover" contain fallback={(state) => none(row.path, state)} />}
     <div className="bv-card-in">
       <span className="bv-name">
         {props.selected && props.selected.size > 0 && <input type="checkbox" className="prop-check" checked={props.selected.has(row.path)}
           aria-label={t("bases.select", "Select {name}", { name: rowTitle(row) })} onChange={(event) => props.onSelect(row.path, event.currentTarget.checked)} />}
         <Title row={row} onOpen={props.onOpen} />{tools}</span>
-      {!gallery && !board && preview?.text && <p className="bv-snippet">{words(preview.text)}</p>}
+      {!gallery && !board && preview?.text && <p className="bv-snippet">{preview.text}</p>}
+      {/* What the picture shows is not said again under it. */}
       <div className="bv-props">{shownProps(result, board ? result.groupBy : cover).map((item) => <Prop key={item.index} row={row} index={item.index} props={props} />)}</div>
     </div>
   </article>;

@@ -23,12 +23,14 @@ import { ExplorerPanel } from "./explorer";
 import { useArrangement } from "./use-arrangement.ts";
 import { renamedRow, typesInOrder } from "./object-look.ts";
 import { chosenFileView, fileKindOfBase, keepFileView } from "./file-bases.ts";
+import { OpenTag, TagLink } from "./open-tag";
+import { chosenTagView, keepTagView, plainTag } from "./tag-bases.ts";
 import { NewNoteDialog, NewObjectButton, NewObjectDialog, entryId } from "./new-object";
 import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
 import { initialNoteFolder, moveTargetPath, retargetTabs } from "./note-actions-model";
 import { InsertTemplateDialog } from "./templates";
 import { BrokenTypes, useObjectTypes } from "./objects-view";
-import { reopenTab } from "./workspace-navigation";
+import { place, reopenTab } from "./workspace-navigation";
 import { movedRecent, openedRecent, RECENT } from "./recent-model.ts";
 import { NotebookKindContext, useNotebookKind } from "./notebook-kind";
 import { typeNameOf, typeWord } from "./object-props.ts";
@@ -342,7 +344,7 @@ function DocHeader({ path, name, hideName = false, fileName = false, source, onR
         ? fileName && <p className="note-file-name"><DocumentTitle key={path} name={name} onRename={onRename} /></p>
         : <h1><DocumentTitle key={path} name={name} onRename={onRename} /></h1>}
       {tags.length > 0 && <div className="note-tags" aria-label="Tags">
-        {tags.map((tag) => <span className="tag" key={tag}>#{tag}</span>)}
+        {tags.map((tag) => <TagLink className="tag" key={tag} tag={tag} />)}
       </div>}
     </header>
   );
@@ -401,6 +403,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [contextRequest, setContextRequest] = useState(0);
   const [graphSummary, setGraphSummary] = useState<{ notes: number; links: number; similar: number } | null>(null);
   const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
+  const [mediaTarget, setMediaTarget] = useState<HTMLDivElement | null>(null);
   const [blockDrafts, setBlockDrafts] = useState<Record<string, string[]>>({});
   const keepBlockDraft = useCallback((path: string, text: string) => {
     setBlockDrafts((existing) => {
@@ -478,7 +481,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   useNoteTitles(host, filesVersion, note);
   useEffect(() => onNoteMoved(captureMoved));
   const base: BaseTarget | null = activeTab.icon === "table" && activeTab.baseView !== undefined
-    ? { base: activeTab.path ?? null, view: activeTab.baseView, ...(activeTab.files ? { files: activeTab.files } : {}) } : null;
+    ? { base: activeTab.path ?? null, view: activeTab.baseView, ...(activeTab.files ? { files: activeTab.files } : {}), ...(activeTab.tag ? { tag: activeTab.tag } : {}) } : null;
   /** Where in the opened note to go: a heading or block a link named. */
   const [anchor, setAnchor] = useState<(Anchor & { nonce: number }) | undefined>();
   /** The page of its PDF a link to a File object names. */
@@ -876,9 +879,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   function goHistory(delta: number) {
     const target = historyTarget(activeTab, delta);
-    if (!target || !(target.path || target.files) || busy) return false;
+    if (!target || !place(target) || busy) return false;
     const index = activeTab.history!.index + delta;
-    if (target.files) { openFileTab(target, index); return true; }
+    if (target.files || target.tag) { openFileTab(target, index); return true; }
     if (!target.path) return false;
     void openPath(target.path, undefined, index);
     return true;
@@ -888,9 +891,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   function returnTo(path: string) {
     if (busy || activeTab.workbook) return false;
     const { entries, index } = activeTab.history ?? { entries: [], index: 0 };
-    const steps = entries.flatMap((entry, at) => (entry.path ?? `files:${entry.files}`) === path && at !== index ? [at - index] : []).sort((a, b) => Math.abs(a) - Math.abs(b));
+    const steps = entries.flatMap((entry, at) => place(entry) === path && at !== index ? [at - index] : []).sort((a, b) => Math.abs(a) - Math.abs(b));
     if (steps.length) return goHistory(steps[0]);
     if (path.startsWith("files:")) { openFiles(path.slice(6) as ListedKind); return true; }
+    if (path.startsWith("tag:")) { openTag(path.slice(4)); return true; }
     const tab = workspace.tabs.find((each) => each.path === path && !each.workbook) ?? [GRAPH, TASKS, INBOX, DAILY, TRASH].find(({ id }) => id === path);
     // Its tab was closed since: it gets one again, and the tab that is open keeps its own.
     const base = /\.base$/i.test(path);
@@ -927,9 +931,21 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setBase({ base: null, view: chosenFileView(files, localStorage), files });
   }
 
+  /** Every note with a tag, as a base; where a tag is clicked does not matter. */
+  function openTag(tag: string) {
+    if (busy) return;
+    const target = { base: null, view: chosenTagView(localStorage), tag: plainTag(tag) };
+    if (mobile) setAsked({ path: `tag:${target.tag}` });
+    setBase(target);
+  }
+  const tagOpener = useRef(openTag);
+  tagOpener.current = openTag;
+  const openTagNow = useCallback((tag: string) => tagOpener.current(tag), []);
+
   /** A view chosen in a list the app makes is kept: no base holds it. */
   function pickBaseView(target: BaseTarget) {
     if (!target.base && target.files) keepFileView(target.files, target.view, localStorage);
+    else if (!target.base && target.tag) keepTagView(target.view, localStorage);
     setBase(target);
   }
 
@@ -938,9 +954,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       settingsBridge.current.leave?.();
       openFileTab(fileTab(target.base, "table", target.view));
     }
-    else if (target.files) {
-      // A list of files opens in the tab, like the list of a type does, and Back leads to it.
-      const tab: Tab = { id: `files:${target.files}`, label: fileKindLabel(target.files, t).label, icon: "table", baseView: target.view, files: target.files };
+    else if (target.files || target.tag) {
+      // A list of files, or of the notes with a tag, opens in the tab, like the list of a type does, and Back leads to it.
+      const tab: Tab = target.files
+        ? { id: `files:${target.files}`, label: fileKindLabel(target.files, t).label, icon: "table", baseView: target.view, files: target.files }
+        : { id: `tag:${target.tag}`, label: `#${target.tag}`, icon: "table", baseView: target.view, tag: target.tag };
       if (busy) return;
       settingsBridge.current.leave?.();
       if (activeTab.workbook) void saveWorkbook().then((saved) => { if (saved) openFileTab(tab); });
@@ -1362,7 +1380,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     workspace,
     choose: (tab) => {
       if (busy) return;
-      setAsked({ path: tab.path ?? (tab.files ? `files:${tab.files}` : tab.id === SEARCH.id ? "deep-search" : tab.id) });
+      setAsked({ path: place(tab) ?? (tab.id === SEARCH.id ? "deep-search" : tab.id) });
       void restoreTab(tab);
     },
     close: (tab) => removeTab(tab.id),
@@ -1489,7 +1507,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const drawingFrom = drawing ? historyTarget(activeTab, -1) : undefined;
   function leaveDrawing() {
     if (busy || !drawingFrom) return;
-    if (drawingFrom.files) { goHistory(-1); return; }
+    if (!drawingFrom.path) { goHistory(-1); return; }
     const open = workspace.tabs.find((tab) => tab.id !== activeTab.id && tab.path === drawingFrom.path);
     if (!open) { goHistory(-1); return; }
     setWorkspace((current) => ({ ...current, tabs: current.tabs.filter((tab) => tab.id !== activeTab.id) }));
@@ -1603,7 +1621,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {pins?.map((pin, index) => <div className="pin-row" key={pin.path}>
         <button type="button" className="row" title={shownPath(pin.path)} disabled={busy || pin.missing}
           aria-current={pin.path === note?.path} onClick={(event) => chooseFile(pin.path, event.ctrlKey)}>
-          <Icon name="pin" /><span>{noteName(pin.path)}</span>
+          <FileIcon path={pin.path} name={isArtifactPath(pin.path) ? "artifact" : undefined} /><span>{noteName(pin.path)}</span>
           {pin.missing && <small>{t("pins.missing", "Missing")}</small>}
         </button>
         {canPin && <details>
@@ -1881,7 +1899,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
     <NotebookKindContext.Provider value={notebook}>
     <TaskStoreContext.Provider value={taskStore}>
-    <KnownObjects.Provider value={known}><FileOpening.Provider value={showFileNow}>
+    <KnownObjects.Provider value={known}><OpenTag.Provider value={openTagNow}><FileOpening.Provider value={showFileNow}>
     <Shell
       explorerLabel={objectShell ? t("objects.title", "Objects") : undefined}
       mobileDock={phoneDock}
@@ -1893,9 +1911,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
       mobileTitle={searchOn ? SEARCH.label : graphOn ? GRAPH.label : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
-        : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : base.files ? fileKindLabel(base.files, t).label : "Views")
+        : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : base.files ? fileKindLabel(base.files, t).label : base.tag ? `#${base.tag}` : "Views")
         : shownAttachment ? isArtifactPath(shownAttachment.path) ? noteName(shownAttachment.path) : baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
-      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (base?.files ? `files:${base.files}` : undefined) ?? (searchOn ? "deep-search" : graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
+      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (base ? place(base) : undefined) ?? (searchOn ? "deep-search" : graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
       mobilePanels={phonePanels}
       titleBar={titleBar}
       initialSettings={initialSettings}
@@ -1988,7 +2006,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       sidebar={(
         <>
-          <ExplorerPanel host={host} files={base?.files} onFiles={openFiles} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
+          <ExplorerPanel host={host} files={base?.files} tag={base?.tag} onFiles={openFiles} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             canWrite={canWrite} newDrawing={(folder) => void newDrawingIn(folder)}
             objects={objects.available && !objects.error ? objects.types : null} notebook={notebook}
             onNewObject={canCreateObject ? (type) => { rememberObjectType(type); setCreating({ type, ask: true }); } : undefined}
@@ -2453,6 +2471,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <section onBlur={(event) => {
           if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
+          <div ref={setMediaTarget} />
           {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} source={note.source}
             chip={noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
               onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
@@ -2484,7 +2503,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               <DrawingEditor key={note.path} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
                 title={<h1><DocumentTitle key={note.path} name={noteName(note.path)}
                   onRename={canWrite && host.moveNote ? (title) => renameTitle(note.path, title) : undefined} /></h1>}
-                back={drawingFrom?.path || drawingFrom?.files ? { label: drawingFrom.path ? noteName(drawingFrom.path) : drawingFrom.label, run: leaveDrawing } : undefined}
+                back={drawingFrom && place(drawingFrom) ? { label: drawingFrom.path ? noteName(drawingFrom.path) : drawingFrom.label, run: leaveDrawing } : undefined}
                 onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} />
             </Suspense>
           )}
@@ -2493,7 +2512,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               onChangeType={canWrite && objectShell && host.previewTypeChange ? () => setChangingType(true) : undefined}
               objects={objectShell && objects.types.length ? { types: objects.types, onTypeChanged: canEditTypes ? (next) => { setSaid(next); typesChanged(); } : undefined } : undefined}
-              propertiesTarget={mobile ? undefined : propertiesTarget} taskRefresh={filesVersion}
+              propertiesTarget={mobile ? undefined : propertiesTarget} mediaTarget={mediaTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} onOpenWorkbook={openWorkbook} openPath={openFromNote} />
           )}
@@ -2566,7 +2585,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
     </Shell>
-    </FileOpening.Provider></KnownObjects.Provider>
+    </FileOpening.Provider></OpenTag.Provider></KnownObjects.Provider>
     </TaskStoreContext.Provider>
     </NotebookKindContext.Provider>
     </ArtifactRuntimeContext.Provider>

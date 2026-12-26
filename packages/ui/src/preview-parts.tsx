@@ -21,6 +21,7 @@ import { Icon } from "./icons";
 import { shownLink, shownName, shownPath } from "./note-names.ts";
 import { useNames } from "./use-note-names.ts";
 import { t } from "./i18n";
+import { TagLink } from "./open-tag";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
 import { pictureData, pictureEntries, picturesAround, useFileOpening } from "./file-opening";
 import { type BarButton, EmbedActionsContext, EmbedPlaceContext, type EmbedPlace, EmbedBar, FileRow, FramedEmbed, MediaFrame, shapeItems, MissingFile, useFileItems, useNear, waitingStyle } from "./embed-frame";
@@ -740,7 +741,7 @@ export function InlineAtomView({ node, ctx }: { node: Inline; ctx: PartsContext 
 
 /** A tag; the one that only marks tasks for the app is never shown. */
 function TagChip({ tag }: { tag: string }) {
-  return useHiddenTag()(tag) ? null : <span className="u-tag">#{tag}</span>;
+  return useHiddenTag()(tag) ? null : <TagLink tag={tag} className="u-tag" />;
 }
 
 /** Draws a link given whether it is all its line says: a task's own note then shows as a panel. Null: it never is. */

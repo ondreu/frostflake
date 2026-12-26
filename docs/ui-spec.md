@@ -93,8 +93,8 @@ event itself (the canvas, tasks).
 | Inbox | The inbox base (below), with the unprocessed count. Hidden when the inbox is off. |
 | Tasks | The tasks view, with the open count. |
 | Daily | Today's daily note; its title says the date. |
-| Pinned | Pinned notes, shown once there is one; stored in the vault (`.frostflake/` settings) so they sync. |
-| Explorer: Files / Objects / Tags | Files is the folder tree: a file stands under the icons of the folders beside it, one step in for each folder it is in. One New control on the heading's line makes things and imports a folder. Objects lists object types, each opening its base. Tags is the nested tag tree. Bases are also ordinary files in the tree, so Obsidian sees them. |
+| Pinned | Pinned notes, shown once there is one, each with the icon and colour of its object; stored in the vault (`.frostflake/` settings) so they sync. |
+| Explorer: Files / Objects / Tags | Files is the folder tree: a file stands under the icons of the folders beside it, one step in for each folder it is in. One New control on the heading's line makes things and imports a folder. Objects lists object types, each opening its base. Tags is the nested tag tree; a tag opens the list of its notes. Bases are also ordinary files in the tree, so Obsidian sees them. |
 | Graph | Opens the graph view in a tab. |
 | Settings | Appearance contains theme and density. The sync pill stays in navigation. |
 
@@ -357,6 +357,12 @@ is the advanced way, never the first one. Active filters show as chips.
 - **New.** "New" makes a note that meets the view's filters and says what it
   still lacks. "New base" asks for a name and which notes, and starts with the
   properties those notes use.
+- **A tag's list** (user, December 26). A click on a tag, wherever one is shown
+  (text, properties, a task, a table, the tag tree), opens a base with every
+  note that has it or a tag under it, as a table, cards or a gallery; the choice
+  is kept on the device. It is not a file until **Save as a base**. A new note
+  made there has the tag. A task's tags are changed under **Add detail** and in
+  its window.
 - **The file.** It stays a `.base` file Obsidian opens. Calendar and timeline
   are stored as `table`, gallery as `cards`, with our hint in a `frostflake`
   block; keys, comments and view types we do not know are kept.
@@ -689,8 +695,19 @@ In an object notebook (user, December 22):
 - **Ready-made types** (user, December 25): a new object notebook also has
   Recipe, Place and Bookmark. **Add ready-made types…** in Settings, and the
   New type window, offer more with their properties, each added in one click.
-- **A gallery** shows the picture, the first page of a PDF, or how the note
-  begins when there is neither.
+- **A gallery** shows the picture (of a File, the file itself), the first page of
+  a PDF, or how the note begins, as it reads and not as Markdown. The property a
+  card draws is not written under it again; a view need not say so. Pictures
+  away from the window are let go, so a list of 1,000 stays quick.
+- **Cover and picture** (user, December 26): `cover` (or `banner`) is a band
+  above the note; `picture`, `photo`, `logo`, `poster`, `portrait`, `headshot` or
+  `avatar` is a tile above the title, over the band's lower edge. Both are
+  chosen, never typed: a picture of the vault, an upload or a web address, and
+  for a cover also a colour or a ready-made one. An empty one is a quiet "Add
+  cover". They are not listed among the properties again. A cover whose shape
+  does not fit the band is shown whole, on a blurred copy of itself. A picture
+  that cannot be found says so. Emptying a property takes its line out of the
+  note, here as in a table.
 - **Several files in the Explorer** (user, December 25): Ctrl+click picks one
   more, Shift+click and Shift+arrows a range, Ctrl+A every row that is open to
   see; on a phone, hold a row and choose Select, then tap. Move to…, a drag and

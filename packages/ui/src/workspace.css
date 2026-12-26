@@ -520,9 +520,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .tag-row > .tag-gap { flex: none; width: 15px; }
 .tag-link[aria-current="true"], .tag-link:hover { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .tag-rename { color: var(--color-text-muted); font-size: var(--type-meta); }
-.tag-notes, .tag-rename { margin: var(--space-2) var(--space-3); padding-block: var(--space-2); border-top: 1px solid var(--color-border); min-width: 0; }
-.tag-notes h3, .tag-rename h3 { font-size: var(--type-subheading); margin-block: var(--space-1); overflow-wrap: anywhere; }
-.tag-notes .tree-row small { color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-rename { margin: var(--space-2) var(--space-3); padding-block: var(--space-2); border-top: 1px solid var(--color-border); min-width: 0; }
+.tag-rename h3 { font-size: var(--type-subheading); margin-block: var(--space-1); overflow-wrap: anywhere; }
 .tag-rename label { display: grid; gap: var(--space-1); margin-block: var(--space-2); font-size: var(--type-meta); }
 .tag-rename input { width: 100%; min-width: 0; }
 .tag-rename-preview { margin-top: var(--space-2); font-size: var(--type-meta); overflow-wrap: anywhere; }

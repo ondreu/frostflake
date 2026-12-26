@@ -289,6 +289,20 @@ calendar by its first date. Later changes to the properties never change the
 kind, the order or the choice of views that are there
 (`replan_type_base` in `pkm-objects`).
 
+## Covers and pictures
+
+The note keeps one line of text, which other apps read too:
+
+| Chosen | In the note |
+| --- | --- |
+| A picture of the vault, or an upload | `cover: "[[name.jpg]]"`, with the folder when the name alone is not enough |
+| A web address | `cover: "https://…"` |
+| A colour | `cover: "#a596dc"` |
+| A ready-made cover | `cover: "frostflake:dawn"`; the names are in `packages/ui/src/object-media.ts` |
+
+A bare path and `![[…]]` are read as well. Any other text stays an ordinary
+property. Nothing is written until something is chosen.
+
 ## The object list
 
 `.frostflake/objects.json` holds the order of the list on the left and the

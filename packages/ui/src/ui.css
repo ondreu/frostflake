@@ -497,6 +497,13 @@ svg.icon.link-icon.link-icon { display: inline-block; width: .95em; height: .95e
 .chip, .u-tag { display: inline-flex; align-items: center; padding: 0 var(--space-3); border-radius: var(--pill); font-size: .86em; line-height: 1.7; }
 .chip { background: var(--panel-3); color: var(--ink-2); }
 .u-tag { background: var(--accent-soft); color: var(--accent-ink); font-weight: 500; }
+/* A tag that lists its notes looks like the tag it is; only the pointer and the line under it tell. */
+.tag-open { min-width: 0; min-height: 0; height: auto; border: 0; font-family: inherit; text-align: start; cursor: pointer; }
+button.tag-open.tag-open:not(.tchip) { position: relative; min-height: 0; height: auto; }
+/* A finger needs more room than the word takes; the line keeps its height. */
+@media (pointer: coarse) { .tag-open::after { content: ""; position: absolute; inset: -10px -2px; } .tchip.tag-open { position: relative; } }
+.tag-open.u-tag-name { padding: 0; background: none; font: inherit; color: inherit; }
+.tag-open:hover { text-decoration: underline; text-underline-offset: 2px; }
 .u-empty { color: var(--faint); }
 .u-props input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; padding: 0; accent-color: var(--color-accent-ink); }
 .wikilink.date { text-decoration-style: dotted; }

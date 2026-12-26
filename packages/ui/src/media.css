@@ -1,0 +1,88 @@
+/* The cover and the picture of a note, the control that chooses them, and the
+   covers that come with the app. */
+
+/* ---------- ready-made covers ---------- */
+[data-media="ready"] { --c1: #bfe9f2; --c2: #6fb7cf; --c3: #3f7f9c; background: radial-gradient(120% 140% at 12% 0%, var(--c1), transparent 60%), radial-gradient(120% 160% at 90% 100%, var(--c3), transparent 65%), var(--c2); }
+[data-ready="aurora"] { --c1: #b6f0d3; --c2: #6fc0c4; --c3: #7a6fd0; }
+[data-ready="dawn"] { --c1: #ffe3c2; --c2: #f5b3a4; --c3: #b58fc9; }
+[data-ready="dusk"] { --c1: #f0a8a0; --c2: #8f7dbb; --c3: #3f4c86; }
+[data-ready="meadow"] { --c1: #e6efb0; --c2: #9cc48a; --c3: #4e9384; }
+[data-ready="sand"] { --c1: #f8ecd4; --c2: #e2c79c; --c3: #b98f67; }
+[data-ready="ember"] { --c1: #ffd08a; --c2: #e5815b; --c3: #97405c; }
+[data-ready="lagoon"] { --c1: #a9ecdf; --c2: #45a9b4; --c3: #22597f; }
+[data-ready="slate"] { --c1: #dbe4ea; --c2: #9db0bd; --c3: #5c7485; }
+[data-ready="night"] { --c1: #45658a; --c2: #26385a; --c3: #131b32; }
+:root[data-theme="dark"] [data-media="ready"] { filter: brightness(.78) saturate(.95); }
+
+/* ---------- above a note's title ---------- */
+.note-media { display: grid; margin-block: var(--space-3) calc(-1 * var(--space-2)); font-family: var(--font-ui); }
+.note-cover { position: relative; height: 176px; border-radius: var(--radius-card); overflow: hidden; background: var(--color-surface-2); isolation: isolate; }
+.note-cover-face { display: block; width: 100%; height: 100%; object-fit: cover; }
+.note-cover-face[data-fit="contain"] { position: relative; object-fit: contain; }
+.note-cover .media-backdrop { position: absolute; inset: -24px; width: calc(100% + 48px); height: calc(100% + 48px); object-fit: cover; filter: blur(18px) saturate(1.1); opacity: .55; }
+.note-cover-change { position: absolute; inset-block-start: var(--space-3); inset-inline-end: var(--space-3); z-index: 1; opacity: 0; box-shadow: var(--elevation-panel); }
+.note-cover:hover .note-cover-change, .note-cover-change:focus-visible, .note-cover-change[aria-expanded="true"] { opacity: 1; }
+.note-media-open { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; background: none; }
+.note-media .note-media-open:hover { background: none; }
+.note-media-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--space-3); min-width: 0; }
+.note-picture { position: relative; flex: none; display: grid; width: auto; height: 104px; min-width: 72px; max-width: min(220px, 60%); padding: 0; border: 3px solid var(--color-surface); border-radius: var(--radius-card); background: var(--color-surface-2); overflow: hidden; }
+.note-media .note-picture:hover:not(:disabled) { background: var(--color-surface-3); }
+.note-media[data-has-cover] .note-picture { margin: -52px 0 0 var(--space-5); z-index: 2; }
+.note-picture-face { display: block; min-width: 0; height: 98px; max-width: 100%; object-fit: contain; border-radius: calc(var(--radius-card) - 3px); }
+.note-picture-face[data-media="file"], .note-picture-face[data-media="url"] { width: auto; }
+.note-media-add { height: 28px; min-height: 28px; padding-inline: var(--space-3); color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 450; }
+.note-media-add:first-child { margin-inline-start: calc(-1 * var(--space-3)); }
+.note-media-add .icon { width: 14px; height: 14px; }
+.media-missing { display: flex; align-items: center; justify-content: center; gap: var(--space-3); width: 100%; height: 100%; padding: var(--space-3); color: var(--color-text-muted); font-size: var(--type-meta); text-align: center; }
+.note-picture .media-missing { width: 150px; }
+.note-picture .media-missing:not(:has(span)) { width: 72px; }
+/* A card on a canvas has no room for them. */
+.canvas-card-editor .note-media { display: none; }
+@media (pointer: coarse) {
+  .note-cover-change { opacity: 1; width: var(--target-touch); height: var(--target-touch); padding: 0; justify-content: center; }
+  .note-cover-change > span { display: none; }
+  .note-media-add { height: var(--target-touch); min-height: var(--target-touch); }
+}
+@media (max-width: 820px) {
+  .note-cover { height: 128px; }
+  .note-picture { height: 88px; }
+  .note-picture-face { height: 82px; }
+  .note-media[data-has-cover] .note-picture { margin: -44px 0 0 var(--space-4); }
+}
+
+/* ---------- choosing one ---------- */
+.bv-pop:has(.media-picker):not(.bv-sheet) { width: min(420px, calc(100vw - 16px)); max-width: none; }
+.media-picker { display: grid; gap: var(--space-3); min-width: 0; align-content: start; }
+.bv-sheet .media-picker { min-height: 46dvh; }
+.media-picker > p { margin: 0; padding: var(--space-3); }
+.media-line { display: flex; align-items: center; gap: var(--space-3); }
+.media-line > input[type="search"] { flex: 1; min-width: 0; }
+.media-line > button { flex: none; }
+.media-line > label { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); font-size: var(--type-meta); font-weight: 500; }
+.media-line input[type="color"] { flex: none; width: 52px; height: var(--control-height); padding: var(--space-1); }
+.media-swatches { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--space-3); }
+.media-picker .media-swatch { display: grid; place-items: center; height: 44px; min-height: 44px; padding: 0; border: 1px solid color-mix(in srgb, var(--color-text) 14%, transparent); border-radius: var(--radius-control); color: #101820; }
+.media-swatch .icon { padding: 2px; border-radius: var(--radius-pill); background: #fff; box-sizing: content-box; }
+.media-picker :is(.media-swatch, .media-ready-pick > span, .media-thumb-face)[aria-pressed="true"], .media-swatch[aria-pressed="true"],
+:is(.media-ready-pick, .media-thumb)[aria-pressed="true"] > span:first-child { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.media-ready-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--space-3); }
+.media-picker .media-ready-pick, .media-picker .media-thumb { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); height: auto; min-height: 0; padding: var(--space-1); border-radius: var(--radius-control); background: none; justify-items: stretch; align-content: start; text-align: start; }
+.media-ready-pick > span { display: block; height: 52px; border-radius: var(--radius-subtle); }
+.media-ready-pick > small { color: var(--color-text-secondary); font-size: var(--type-meta); }
+.media-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--space-2); max-height: min(340px, 44dvh); overflow: auto; overscroll-behavior: contain; padding: var(--space-1); }
+.media-thumb-face { display: grid; place-items: center; height: 76px; border-radius: var(--radius-subtle); overflow: hidden; background: var(--color-surface-2); color: var(--color-text-muted); }
+.media-thumb-face img { width: 100%; height: 76px; object-fit: cover; }
+.media-thumb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 450; }
+.media-more { grid-column: 1 / -1; }
+.media-address { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); }
+.media-address > :is(p, .media-try) { grid-column: 1 / -1; margin: 0; }
+.media-try { display: grid; place-items: center; min-height: 96px; max-height: 200px; border-radius: var(--radius-control); background: var(--color-surface-2); overflow: hidden; }
+.media-try img { max-width: 100%; max-height: 200px; object-fit: contain; }
+
+/* ---------- a picture as the value of a property ---------- */
+.media-value { display: inline-flex; align-items: center; gap: var(--space-3); min-width: 0; max-width: 100%; vertical-align: middle; }
+.media-value-face { flex: none; display: grid; place-items: center; width: 32px; height: 22px; border-radius: var(--radius-subtle); overflow: hidden; background: var(--color-surface-2); color: var(--color-text-muted); }
+.media-value-face > :is(img, span, canvas) { width: 100%; height: 100%; object-fit: cover; }
+.media-value > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.media-type { justify-self: start; margin-inline-start: 0; color: var(--color-text-muted); font-size: var(--type-meta); }
