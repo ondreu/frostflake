@@ -262,7 +262,7 @@ test("undoing several notes goes on after one fails and names the ones not undon
 test("the open note takes its own part of a change back, and says when it cannot", async () => {
   const host = { readNote: async () => { throw new Error("not through the file"); } } as never;
   const step = (undone: boolean) => ({ path: "Home.md", revision: "r1", patch: { startByte: 0, endByte: 0, replacement: "" }, own: async () => undone });
-  assert.deepEqual(await baseWrite.undoSteps(host, [step(true)]), { refused: [], failed: [], left: [] });
+  assert.deepEqual(await baseWrite.undoSteps(host, [step(true)]), { refused: [], failed: [], left: [], again: [] });
   assert.deepEqual((await baseWrite.undoSteps(host, [step(false)])).refused, ["Home.md"]);
 });
 
@@ -292,9 +292,17 @@ test("a stopped undo that some notes refused names them and can go on with the r
   assert.deepEqual([refused.undo?.map((step) => step.path), refused.problem, refused.stays], [["a.md", "b.md", "c.md"], true, true]);
   const failed = notice(await baseWrite.undoSteps(flaky, refused.undo!, async (done) => done === 1));
   assert.match(failed.text, /c\.md: No room.*2 notes are still changed/);
-  assert.deepEqual(failed.undo?.map((step) => step.path), ["a.md", "b.md"]);
+  // What failed may go another time, so it stays with what was not reached.
+  assert.deepEqual([failed.undo?.map((step) => step.path), failed.stays], [["a.md", "b.md", "c.md"], true]);
   assert.deepEqual(notice(await baseWrite.undoSteps(host, failed.undo!)), { text: "Undone." });
-  assert.deepEqual(files, { "a.md": "v: 1\n", "b.md": "v: 1\n", "c.md": "v: 2\n", "d.md": "v: 2\nother: changed\n" });
+  assert.deepEqual(files, { "a.md": "v: 1\n", "b.md": "v: 1\n", "c.md": "v: 1\n", "d.md": "v: 2\nother: changed\n" });
+});
+
+test("a change that went only partly says how much was done, what was left and what failed", () => {
+  assert.equal(baseWrite.partlyDone("Changed 998 notes.", ["A: not found"], "Stopped: 3 notes were not changed."),
+    "Changed 998 notes. Stopped: 3 notes were not changed. Not saved – A: not found");
+  assert.equal(baseWrite.partlyDone("", ["A: not found"], ""), "Not saved – A: not found");
+  assert.equal(baseWrite.partlyDone("Changed 2 notes.", [], ""), "Changed 2 notes.");
 });
 
 /** The same notes, for a host that writes many in one call as the core does. */
@@ -342,7 +350,7 @@ test("many notes go to the core in batches, and Stop ends between two of them", 
   assert.equal(left.length, 200);
   assert.equal(files["399.md"], "v: 1\n");
   assert.equal(files["0.md"], "v: 2\n");
-  assert.deepEqual(await baseWrite.undoSteps(host, left), { refused: [], failed: [], left: [] });
+  assert.deepEqual(await baseWrite.undoSteps(host, left), { refused: [], failed: [], left: [], again: [] });
   assert.deepEqual(files, many(450));
 });
 

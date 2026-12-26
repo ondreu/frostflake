@@ -16,7 +16,7 @@ import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPa
 import { noteEdits, type CellEdit } from "./base-cells.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { editorKind, ValueEditor } from "./base-values";
-import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, undoSteps, forMany, writeProperties, writeProperty, writeView, type UndoStep } from "./base-write.ts";
+import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, partlyDone, undoSteps, forMany, writeProperties, writeProperty, writeView, type UndoStep } from "./base-write.ts";
 import { errorMessage, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
 import { t } from "./i18n";
@@ -259,8 +259,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       }
     });
     const stopped = left ? t("bases.stoppedAt", "Stopped: {count} notes were not changed.", { count: left }) : "";
-    if (failed.length) setNotice({ text: [t("bases.notSaved", "Not saved – {failed}", { failed: named(failed, "; ") }), stopped].filter(Boolean).join(" "), problem: true, undo: steps.length ? steps : undefined });
-    else if (steps.length || left) setNotice({ text: [steps.length ? said(steps.length) : "", stopped].filter(Boolean).join(" "), undo: steps.length ? steps : undefined, stays: stays || !!left });
+    if (failed.length || steps.length || left) setNotice({ text: partlyDone(steps.length ? said(steps.length) : "", failed, stopped), problem: !!failed.length || undefined,
+      undo: steps.length ? steps : undefined, stays: stays || !!left });
     refreshRows(edits.map((item) => item.path));
     return !failed.length;
   }
@@ -304,12 +304,14 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   /** Puts objects in the trash; one that is refused is named, and what went there can come back. */
   async function trash(paths: string[]) {
     let gone: string[] = [];
+    let left = 0;
     const failed: string[] = [];
     await inOrder(async () => {
       const notes = notePaths(paths);
       const going = progress(notes.length, (done, all) => t("objects.trashing", "Moving {done} of {all} to the trash…", { done, all }));
       const answers = await forMany(notes, async (path) => (await host.deleteNote!({ path, expectedRevision: (await host.readNote(path)).revision })).trashPath,
         host.trashMany && ((batch) => host.trashMany!(batch)), going);
+      left = notes.length - answers.length;
       for (const [index, answer] of answers.entries()) {
         if ("problem" in answer) failed.push(`${rowTitle({ path: notes[index], cells: [] })}: ${errorMessage(answer.problem)}`);
         else if (answer.done) gone.push(answer.done);
@@ -325,7 +327,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       gone = back.filter((_, index) => "problem" in answers[index]).reverse();
       if (problems.length) throw problems[0];
     };
-    setNotice({ text: failed.length ? `${text} ${t("bases.notSaved", "Not saved – {failed}", { failed: named(failed, "; ") })}`.trim() : text, problem: !!failed.length || undefined,
+    const stopped = left ? t("objects.trashStopped", "Stopped: {count} were not moved.", { count: left }) : "";
+    setNotice({ text: partlyDone(text, failed, stopped), problem: !!failed.length || undefined, stays: !!left,
       ...(gone.length ? { revert } : {}) });
     object?.onChanged();
     refreshRows(null);

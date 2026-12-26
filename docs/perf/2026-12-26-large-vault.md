@@ -153,7 +153,8 @@ are still three syncs a note; they no longer wait for one another.
   middle of a batch and by syncs that fail; a real power cut was not.
 - Stop ends between two calls, so up to 200 notes later.
 - Notes that failed are named, the others are saved. Undo takes back what was
-  done, also after a Stop, and keeps what it could not take back.
+  done, also after a Stop, and what then fails can be tried again. A note that
+  changed elsewhere since is named and stays as it is.
 - The syncs are the price of the second point: with 5 ms added to each flush
   they are about 11 of the 14 s for 10,000 notes.
 
