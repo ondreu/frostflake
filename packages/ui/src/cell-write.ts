@@ -14,7 +14,7 @@ export type Position = { row: number; column: number };
 /** One version of the text, and which of its CSV blocks is meant (none: the whole file). */
 export type CellPlace = { note: Snapshot; blockIndex?: number };
 type CellHost = Pick<NoteHost, "readNote" | "editNote" | "planCellEdit" | "planCsvBlockEdit" | "csvBlock" | "sheet"
-  | "blocks" | "listPaths" | "readAttachment" | "sheetFormulas" | "workbookFormulas">;
+  | "blocks" | "listPaths" | "findPaths" | "pathsThere" | "readAttachment" | "sheetFormulas" | "workbookFormulas">;
 type Rows = string[][];
 
 /** The cell no longer holds what the user saw, or cannot be told apart. Nothing was written. */

@@ -15,7 +15,7 @@ use pkm_retrieval::{
     duplicate_key, fuse_zscore, parse_note,
 };
 
-use crate::vector_store::{Entries, Persisted, VectorStore};
+use crate::vector_store::{Key, Vectors, key_of};
 use crate::{Vault, VaultError, load_note};
 
 #[derive(Debug, Deserialize, JsonSchema, Serialize)]
@@ -104,23 +104,10 @@ pub(crate) fn fold(text: &str) -> String {
 /// keyed by the SHA-256 of their chunk text. Derived data, never in the vault.
 pub(crate) struct DenseIndex {
     pub(crate) embedder: Arc<dyn PassageEmbedder>,
-    vectors: Mutex<HashMap<String, Arc<[f32]>>>,
-    /// Optional persistent copy outside the vault. Failures to write it never
-    /// fail a search; they are counted in `store_errors`.
-    store: Mutex<StoreState>,
-    store_errors: std::sync::atomic::AtomicUsize,
+    /// On the disk, outside the vault, once [`Vault::persist_vectors`] says
+    /// where. Failures to write them never fail a search; they are counted.
+    vectors: Mutex<Vectors>,
 }
-
-#[derive(Default)]
-struct StoreState {
-    store: Option<VectorStore>,
-    /// Vectors not yet written because another process held the lock.
-    unsaved: Entries,
-}
-
-/// Compact the vector file when it holds more than this many times the live
-/// passages.
-const COMPACT_FACTOR: usize = 2;
 
 /// BM25 terms of chunks seen so far, keyed like vectors by chunk text hash,
 /// and the per-note search candidates behind them. Both are derived data,
@@ -157,113 +144,124 @@ struct CachedNote {
 #[derive(Default)]
 pub(crate) struct CandidateCache(Mutex<HashMap<String, Arc<CachedNote>>>);
 
+/// One passage of a note.
 struct Candidate {
-    /// SHA-256 of `chunk`, the key for cached terms and vectors.
-    key: String,
+    note: Arc<CachedNote>,
+    /// Which of the note's passages.
+    at: usize,
     /// The note carries every tag the search requires.
     tagged: bool,
     /// The note passes every non-tag criterion (folder/type/property/dates).
     criteria_ok: bool,
     path: Arc<str>,
-    revision: Arc<str>,
-    meta: Arc<NoteMeta>,
-    passage: Passage,
-    chunk: String,
 }
 
 impl DenseIndex {
-    /// The vectors of `passages` (key and text), in their order; embeds and
-    /// stores those that are missing.
-    pub(crate) fn vectors_of(
-        &self,
-        passages: &[(String, &str)],
-    ) -> Result<Vec<Arc<[f32]>>, String> {
-        let mut slots: Vec<Option<Arc<[f32]>>> = {
-            let vectors = self
-                .vectors
-                .lock()
-                .map_err(|_| "embedding cache poisoned")?;
-            passages
-                .iter()
-                .map(|(key, _)| vectors.get(key).cloned())
-                .collect()
-        };
-        let mut computed: HashMap<&str, Arc<[f32]>> = HashMap::new();
-        for (slot, (key, chunk)) in slots.iter_mut().zip(passages) {
-            if slot.is_none() {
-                let vector = match computed.get(key.as_str()) {
-                    Some(vector) => Arc::clone(vector),
-                    None => {
-                        let vector: Arc<[f32]> = self.embedder.embed_document(chunk)?.into();
-                        computed.insert(key, Arc::clone(&vector));
-                        vector
-                    }
-                };
-                *slot = Some(vector);
-            }
-        }
-        if !computed.is_empty() {
-            let computed: Vec<(String, Arc<[f32]>)> = computed
-                .into_iter()
-                .map(|(key, vector)| (key.to_owned(), vector))
-                .collect();
-            self.vectors
-                .lock()
-                .map_err(|_| "embedding cache poisoned")?
-                .extend(computed.iter().cloned());
-            self.save(computed, None);
-        }
-        Ok(slots.into_iter().flatten().collect())
+    fn vectors(&self) -> std::sync::MutexGuard<'_, Vectors> {
+        self.vectors
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Forgets the vectors of every passage but `live`.
-    pub(crate) fn keep_only(&self, live: &std::collections::HashSet<String>) {
-        let Ok(mut vectors) = self.vectors.lock() else {
-            return;
+    /// The slots of the vectors of `chunks`, in their order; embeds those that
+    /// are missing.
+    pub(crate) fn slots_of(&self, chunks: &[&str]) -> Result<Vec<u32>, String> {
+        let keys: Vec<Key> = chunks.iter().map(|chunk| key_of(chunk)).collect();
+        let known: Vec<Option<u32>> = {
+            let vectors = self.vectors();
+            keys.iter().map(|key| vectors.slot(key)).collect()
         };
-        vectors.retain(|key, _| live.contains(key));
-        let entries = vectors
-            .iter()
-            .map(|(key, vector)| (key.clone(), Arc::clone(vector)))
-            .collect();
-        drop(vectors);
-        self.save(Vec::new(), Some(entries));
+        let mut computed: HashMap<Key, u32> = HashMap::new();
+        let mut slots = Vec::with_capacity(chunks.len());
+        for ((known, key), chunk) in known.into_iter().zip(&keys).zip(chunks) {
+            slots.push(match known.or_else(|| computed.get(key).copied()) {
+                Some(slot) => slot,
+                None => {
+                    // The model works outside the lock.
+                    let vector = self.embedder.embed_document(chunk)?;
+                    let slot = self.vectors().add(key, &vector)?;
+                    computed.insert(*key, slot);
+                    slot
+                }
+            });
+        }
+        Ok(slots)
     }
 
-    /// Appends `computed` to the file, and rewrites it once most of it is not
-    /// in `live`.
-    fn save(&self, computed: Vec<(String, Arc<[f32]>)>, live: Option<Vec<(String, Arc<[f32]>)>>) {
-        let Ok(mut state) = self.store.lock() else {
-            return;
-        };
-        let StoreState { store, unsaved } = &mut *state;
-        let Some(store) = store.as_mut() else {
-            return;
-        };
-        unsaved.extend(computed);
-        let mut outcome = store.append(unsaved);
-        if matches!(outcome, Ok(Persisted::Written)) {
-            unsaved.clear();
-            if let Some(live) = live
-                && store.records() > COMPACT_FACTOR * live.len().max(1)
-            {
-                outcome = store.rewrite(&live);
-            }
-        }
-        // A busy lock is not an error: the vectors stay in memory and a later
-        // call writes them.
-        if outcome.is_err() {
-            self.store_errors
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
+    /// How many of `chunks` have no vector yet, each counted once per place.
+    fn missing(&self, chunks: &[&str]) -> usize {
+        let vectors = self.vectors();
+        let missing = |chunk: &&&str| vectors.slot(&key_of(chunk)).is_none();
+        chunks.iter().filter(missing).count()
+    }
+
+    pub(crate) fn reading(&self) -> crate::vector_store::Reading {
+        self.vectors().reading()
+    }
+
+    /// Forgets the vectors in every slot but `live`.
+    pub(crate) fn keep_only(&self, live: impl IntoIterator<Item = u32>) {
+        self.vectors().keep_only(live);
+    }
+
+    /// Writes what is not in the file yet.
+    pub(crate) fn write(&self) {
+        self.vectors().write();
     }
 }
 
 impl Candidate {
     fn id(&self) -> String {
-        format!("{}:{}", self.path, self.passage.line)
+        format!("{}:{}", self.path, self.passage().line)
+    }
+
+    fn passage(&self) -> &Passage {
+        &self.note.passages[self.at].1
+    }
+
+    fn chunk(&self) -> &str {
+        &self.note.passages[self.at].2
+    }
+
+    /// SHA-256 of the chunk, the key for cached terms.
+    fn key(&self) -> &str {
+        &self.note.passages[self.at].0
     }
 }
+
+impl CachedNote {
+    fn read(path: &str, note: &pkm_core::Note, stamp: crate::sync_replica::Stamp) -> Self {
+        let parsed = parse_note(path, note.source());
+        let passages = parsed
+            .passages
+            .iter()
+            .map(|passage| {
+                let chunk = parsed.chunk_text(passage);
+                let key = pkm_core::Revision::of(chunk.as_bytes()).to_string();
+                (key, passage.clone(), chunk)
+            })
+            .collect();
+        Self {
+            stamp,
+            passages,
+            revision: note.revision().to_string().into(),
+            meta: Arc::new(parsed.meta.clone()),
+            tags: pkm_retrieval::metadata::tags(note.source()).into(),
+            source: Arc::<str>::from(note.source()),
+        }
+    }
+}
+
+/// What a question is answered from in a large vault.
+pub(crate) struct Likely {
+    pub(crate) paths: Vec<String>,
+    /// How many notes there are, and with each word.
+    pub(crate) notes: usize,
+    pub(crate) frequency: HashMap<String, usize>,
+}
+
+/// Notes that are read for one question in a large vault.
+pub(crate) const LIKELY: usize = 2_000;
 
 impl Vault {
     /// Enables hybrid search with a local embedding model. Without it, search
@@ -271,10 +269,8 @@ impl Vault {
     /// app can load the model after the vault opened.
     pub fn set_embedder(&self, embedder: Arc<dyn PassageEmbedder>) {
         self.replace_dense(Some(Arc::new(DenseIndex {
+            vectors: Mutex::new(Vectors::new(embedder.identity())),
             embedder,
-            vectors: Mutex::new(HashMap::new()),
-            store: Mutex::new(StoreState::default()),
-            store_errors: std::sync::atomic::AtomicUsize::new(0),
         })));
     }
 
@@ -309,31 +305,16 @@ impl Vault {
         let Some(dense) = self.dense() else {
             return Ok(0);
         };
-        let (store, entries) =
-            VectorStore::open(dir, &dense.embedder.version(), &dense.embedder.identity())?;
-        let loaded = entries.len();
-        dense
-            .vectors
-            .lock()
-            .map_err(|_| io::Error::other("embedding cache poisoned"))?
-            .extend(entries);
-        *dense
-            .store
-            .lock()
-            .map_err(|_| io::Error::other("vector store poisoned"))? = StoreState {
-            store: Some(store),
-            unsaved: Vec::new(),
-        };
+        let model = &dense.embedder;
+        let vectors = Vectors::open(dir, &model.version(), model.identity())?;
+        let loaded = vectors.len();
+        *dense.vectors() = vectors;
         Ok(loaded)
     }
 
     /// Writes to the persistent vector store that failed since opening.
     pub fn vector_store_errors(&self) -> usize {
-        self.dense().map_or(0, |dense| {
-            dense
-                .store_errors
-                .load(std::sync::atomic::Ordering::Relaxed)
-        })
+        self.dense().map_or(0, |dense| dense.vectors().errors)
     }
 
     /// The ranking that `search` uses when every passage can be embedded.
@@ -402,18 +383,6 @@ impl Vault {
                             }
                             Err(error) => return Err(error),
                         };
-                        let parsed = parse_note(path, note.source());
-                        let passages: Vec<(String, Passage, String)> = parsed
-                            .passages
-                            .iter()
-                            .map(|passage| {
-                                let chunk = parsed.chunk_text(passage);
-                                let key = pkm_core::Note::from_source(chunk.clone())
-                                    .revision()
-                                    .to_string();
-                                (key, passage.clone(), chunk)
-                            })
-                            .collect();
                         // A note that changed while it was read is re-read
                         // next time, never served stale.
                         let after = crate::sync_replica::Stamp::of_file(&file)?;
@@ -422,14 +391,7 @@ impl Vault {
                         } else {
                             crate::sync_replica::Stamp::NEVER
                         };
-                        let entry = Arc::new(CachedNote {
-                            stamp: kept,
-                            passages,
-                            revision: note.revision().to_string().into(),
-                            meta: Arc::new(parsed.meta.clone()),
-                            tags: pkm_retrieval::metadata::tags(note.source()).into(),
-                            source: Arc::<str>::from(note.source()),
-                        });
+                        let entry = Arc::new(CachedNote::read(path, &note, kept));
                         cache.insert(path.to_owned(), Arc::clone(&entry));
                         entry
                     }
@@ -439,18 +401,13 @@ impl Vault {
                 let criteria_ok =
                     note_passes_criteria(path, &entry.source, &folder, &properties, criteria);
                 let path: Arc<str> = path.into();
-                for (key, passage, chunk) in &entry.passages {
-                    candidates.push(Candidate {
-                        key: key.clone(),
-                        tagged,
-                        criteria_ok,
-                        path: Arc::clone(&path),
-                        revision: Arc::clone(&entry.revision),
-                        meta: Arc::clone(&entry.meta),
-                        passage: passage.clone(),
-                        chunk: chunk.clone(),
-                    });
-                }
+                candidates.extend((0..entry.passages.len()).map(|at| Candidate {
+                    note: Arc::clone(&entry),
+                    at,
+                    tagged,
+                    criteria_ok,
+                    path: Arc::clone(&path),
+                }));
                 Ok(())
             },
         )?;
@@ -465,22 +422,21 @@ impl Vault {
         Ok(candidates)
     }
 
-    /// Embeds every passage not yet cached. Returns vectors in candidate order,
+    /// Embeds every passage not yet cached. Returns slots in candidate order,
     /// or the embedding error. With `prune`, forgets passages no longer present.
-    fn passage_vectors(
+    fn passage_slots(
         dense: &DenseIndex,
-        candidates: &[&Candidate],
+        passages: &[&Candidate],
         prune: bool,
-    ) -> Result<Vec<Arc<[f32]>>, String> {
-        let passages: Vec<(String, &str)> = candidates
-            .iter()
-            .map(|candidate| (candidate.key.clone(), candidate.chunk.as_str()))
-            .collect();
-        let vectors = dense.vectors_of(&passages)?;
+    ) -> Result<Vec<u32>, String> {
+        let chunks: Vec<&str> = passages.iter().map(|passage| passage.chunk()).collect();
+        let slots = dense.slots_of(&chunks)?;
         if prune {
-            dense.keep_only(&passages.into_iter().map(|(key, _)| key).collect());
+            dense.keep_only(slots.iter().copied());
+        } else {
+            dense.write();
         }
-        Ok(vectors)
+        Ok(slots)
     }
 
     /// Candidates from the given vault-relative notes; missing notes are skipped.
@@ -500,25 +456,16 @@ impl Vault {
                 Err(VaultError::NotRegularFile) => continue,
                 Err(error) => return Err(error),
             };
-            let parsed = parse_note(path, note.source());
-            let shared: Arc<str> = (*path).into();
-            let revision: Arc<str> = note.revision().to_string().into();
-            let meta = Arc::new(parsed.meta.clone());
-            for passage in &parsed.passages {
-                let chunk = parsed.chunk_text(passage);
-                candidates.push(Candidate {
-                    key: pkm_core::Note::from_source(chunk.clone())
-                        .revision()
-                        .to_string(),
-                    tagged: true,
-                    criteria_ok: true,
-                    path: Arc::clone(&shared),
-                    revision: Arc::clone(&revision),
-                    meta: Arc::clone(&meta),
-                    chunk,
-                    passage: passage.clone(),
-                });
-            }
+            let stamp = crate::sync_replica::Stamp::NEVER;
+            let note = Arc::new(CachedNote::read(path, &note, stamp));
+            let path: Arc<str> = (*path).into();
+            candidates.extend((0..note.passages.len()).map(|at| Candidate {
+                note: Arc::clone(&note),
+                at,
+                tagged: true,
+                criteria_ok: true,
+                path: Arc::clone(&path),
+            }));
         }
         Ok(candidates)
     }
@@ -534,14 +481,8 @@ impl Vault {
             });
         };
         let candidates = self.note_candidates(paths)?;
-        let vectors = dense
-            .vectors
-            .lock()
-            .map_err(|_| io::Error::other("embedding cache poisoned"))?;
-        let pending = candidates
-            .iter()
-            .filter(|candidate| !vectors.contains_key(&candidate.key))
-            .count();
+        let chunks: Vec<&str> = candidates.iter().map(Candidate::chunk).collect();
+        let pending = dense.missing(&chunks);
         Ok(IndexStatus {
             ranking: self.ranking(),
             dense: if pending == 0 {
@@ -561,13 +502,25 @@ impl Vault {
         let candidates = self.note_candidates(paths)?;
         let before = self.index_status(paths)?.pending_passages;
         let all: Vec<&Candidate> = candidates.iter().collect();
-        Self::passage_vectors(&dense, &all, false).map_err(io::Error::other)?;
+        Self::passage_slots(&dense, &all, false).map_err(io::Error::other)?;
         Ok(before)
     }
 
     /// Builds BM25 over the candidates from cached terms, tokenizing only new
     /// chunks, and forgets terms of chunks no longer in the vault.
-    fn bm25(&self, candidates: &[Candidate]) -> Result<Bm25, VaultError> {
+    /// `likely`: how many notes there are, and with each word, when these are
+    /// only some of them.
+    fn bm25(
+        &self,
+        candidates: &[Candidate],
+        likely: Option<(usize, HashMap<String, usize>)>,
+    ) -> Result<Bm25, VaultError> {
+        if let Some((count, frequency)) = likely {
+            let counts = candidates
+                .iter()
+                .map(|candidate| Arc::new(TermCounts::new(candidate.chunk())));
+            return Ok(Bm25::from_likely(counts, count, &frequency));
+        }
         let mut cache = self
             .terms
             .terms
@@ -578,16 +531,14 @@ impl Vault {
             .map(|candidate| {
                 Arc::clone(
                     cache
-                        .entry(candidate.key.clone())
-                        .or_insert_with(|| Arc::new(TermCounts::new(&candidate.chunk))),
+                        .entry(candidate.key().to_owned())
+                        .or_insert_with(|| Arc::new(TermCounts::new(candidate.chunk()))),
                 )
             })
             .collect();
         if cache.len() > 2 * candidates.len().max(1) {
-            let live: std::collections::HashSet<&str> = candidates
-                .iter()
-                .map(|candidate| candidate.key.as_str())
-                .collect();
+            let live: std::collections::HashSet<&str> =
+                candidates.iter().map(Candidate::key).collect();
             cache.retain(|key, _| live.contains(key.as_str()));
         }
         Ok(Bm25::from_counts(documents))
@@ -600,24 +551,31 @@ impl Vault {
         let Some(dense) = self.dense() else {
             return Ok(WarmedIndex::default());
         };
+        if self.is_large()? {
+            // One note after the other, as the app does: not all at once.
+            while {
+                let read = self.meaning_step(std::time::Duration::from_secs(1))?;
+                read.done < read.total
+            } {}
+            return Ok(WarmedIndex {
+                passages: dense.vectors().len(),
+                embedded: 0,
+            });
+        }
         let candidates = self.candidates()?;
         let all: Vec<&Candidate> = candidates.iter().collect();
         let embedded = {
-            let vectors = dense
-                .vectors
-                .lock()
-                .map_err(|_| io::Error::other("embedding cache poisoned"))?;
+            let vectors = dense.vectors();
             let missing: std::collections::HashSet<&str> = all
                 .iter()
-                .map(|candidate| candidate.key.as_str())
-                .filter(|key| !vectors.contains_key(*key))
+                .filter(|candidate| vectors.slot(&key_of(candidate.chunk())).is_none())
+                .map(|candidate| candidate.key())
                 .collect();
             missing.len()
         };
         // A scoped client sees part of the vault and must not prune the
         // vectors other clients share.
-        Self::passage_vectors(&dense, &all, self.access.read.is_none())
-            .map_err(io::Error::other)?;
+        Self::passage_slots(&dense, &all, self.access.read.is_none()).map_err(io::Error::other)?;
         Ok(WarmedIndex {
             passages: all.len(),
             embedded,
@@ -686,14 +644,32 @@ impl Vault {
             .validate()
             .map_err(|_| VaultError::InvalidSearchCriteria)?;
         let limit = limit.clamp(1, 20);
-        let (folder, tags, _properties) = normalized_parts(criteria);
+        let (folder, tags, properties) = normalized_parts(criteria);
         let tag_match = criteria.tag_match;
-        let candidates = if query.trim().is_empty() {
-            Vec::new()
+        let mut mode = criteria.mode;
+        let (candidates, likely) = if query.trim().is_empty() {
+            (Vec::new(), None)
+        } else if self.is_large()? {
+            // What the model has not read is not read for one question.
+            if !self.meaning_ready() {
+                mode = SearchMode::Bm25;
+            }
+            let likely = self.likely_notes(query, criteria, mode)?;
+            let paths: Vec<&str> = likely.paths.iter().map(String::as_str).collect();
+            let known = (likely.notes, likely.frequency);
+            let mut candidates = self.note_candidates(&paths)?;
+            for one in &mut candidates {
+                one.tagged = tags.is_empty() || tags_pass(&one.note.tags, &tags, tag_match);
+                let source = &one.note.source;
+                one.criteria_ok =
+                    note_passes_criteria(&one.path, source, &folder, &properties, criteria);
+            }
+            (candidates, Some(known))
         } else {
-            self.criteria_candidates(criteria)?
+            (self.criteria_candidates(criteria)?, None)
         };
-        let index = self.bm25(&candidates)?;
+        let in_part = likely.is_some();
+        let index = self.bm25(&candidates, likely)?;
         let keyword = index.scores(query);
         let scope: Vec<usize> = (0..candidates.len())
             .filter(|&index| {
@@ -714,17 +690,22 @@ impl Vault {
             .filter(|&&index| keyword[index] > 0.0)
             .map(|&index| (keyword[index], index))
             .collect();
-        if criteria.mode == SearchMode::Hybrid
+        if mode == SearchMode::Hybrid
             && let Some(dense) = self.dense()
             && !scope.is_empty()
         {
             let in_scope: Vec<&Candidate> = scope.iter().map(|&index| &candidates[index]).collect();
             let dense_scores = dense.embedder.embed_query(query).and_then(|vector| {
-                let whole_vault = folder.is_none() && tags.is_empty() && self.access.read.is_none();
-                let vectors = Self::passage_vectors(&dense, &in_scope, whole_vault)?;
-                Ok(vectors
+                let whole_vault =
+                    !in_part && folder.is_none() && tags.is_empty() && self.access.read.is_none();
+                let slots = Self::passage_slots(&dense, &in_scope, whole_vault)?;
+                let scores = dense
+                    .reading()
+                    .scores(&vector)
+                    .map_err(|error| error.to_string())?;
+                Ok(slots
                     .iter()
-                    .map(|passage| vector.iter().zip(passage.iter()).map(|(a, b)| a * b).sum())
+                    .map(|slot| scores.get(*slot).unwrap_or(0.0))
                     .collect::<Vec<f32>>())
             });
             // A failed embedding degrades to BM25; the ranking tag says so.
@@ -742,11 +723,11 @@ impl Vault {
         let mut seen = std::collections::HashSet::new();
         let hits: Vec<SearchHit> = scored
             .into_iter()
-            .filter(|(_, index)| seen.insert(duplicate_key(&candidates[*index].passage.text)))
+            .filter(|(_, index)| seen.insert(duplicate_key(&candidates[*index].passage().text)))
             .take(MAX_RESULTS)
             .map(|(score, index)| {
                 let candidate = &candidates[index];
-                let text = &candidate.passage.text;
+                let text = &candidate.passage().text;
                 let mut cut = text.len().min(MAX_EXCERPT_BYTES);
                 while !text.is_char_boundary(cut) {
                     cut -= 1;
@@ -754,16 +735,16 @@ impl Vault {
                 SearchHit {
                     citation: Citation {
                         path: candidate.path.to_string(),
-                        revision: candidate.revision.to_string(),
-                        start_byte: candidate.passage.start,
-                        end_byte: candidate.passage.start + cut,
+                        revision: candidate.note.revision.to_string(),
+                        start_byte: candidate.passage().start,
+                        end_byte: candidate.passage().start + cut,
                     },
                     excerpt: text[..cut].to_owned(),
                     score: (score * 1e6).round() / 1e6,
-                    title: candidate.meta.title.clone(),
-                    heading_path: candidate.passage.headings.clone(),
-                    note_updated: candidate.meta.updated.clone(),
-                    note_archived: candidate.meta.archived,
+                    title: candidate.note.meta.title.clone(),
+                    heading_path: candidate.passage().headings.clone(),
+                    note_updated: candidate.note.meta.updated.clone(),
+                    note_archived: candidate.note.meta.archived,
                 }
             })
             .collect();

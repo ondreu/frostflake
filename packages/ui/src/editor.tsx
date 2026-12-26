@@ -98,6 +98,7 @@ import { SearchModelSettings } from "./search-model-card";
 import { SearchIndexSettings } from "./search-index-card";
 import { QuickSwitcher, QUICK_SWITCHER_SHORTCUT, isQuickSwitcherShortcut, quickSwitcherShortcutLabel, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
+import { findTasks } from "./task-list.ts";
 import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks } from "./tasks-view";
 import { TaskStoreContext, TaskToast } from "./task-parts";
 import { tagsOf } from "./note-tags.ts";
@@ -110,6 +111,7 @@ import { showBodyStatus } from "./editor-status.ts";
 import { openCount } from "./tasks-model";
 import { fileStem, hasCaptureName, shownName, shownPath, titleOf } from "./note-names.ts";
 import { onNoteMoved, useNames, useNoteTitles } from "./use-note-names.ts";
+import { isThere } from "./vault-paths.ts";
 
 export type PanelContext = {
   capabilities: Capabilities;
@@ -1036,7 +1038,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (target === path) return;
     setBusy(true);
     try {
-      if ((await host.listPaths()).includes(target)) {
+      if (await isThere(host, target)) {
         throw new Error(t("note.titleTaken", "A file with that name already exists."));
       }
       const moved = await withDrawingSaved(path, async (saved) =>
@@ -1570,7 +1572,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (opening.kind !== "task") return;
     try {
       // Asked now: the list on the screen can be older than the tick just made.
-      const task = widgetTask(await host.listTasks!({ globalFilter: tasks.filter || null }), opening);
+      const task = widgetTask((await findTasks(host, { global_filter: tasks.filter || null, today: tasks.today, paths: opening.task ? [opening.task.task.path] : [] })).tasks, opening);
       if (task) openTaskDialog({ task });
       else setStatus(t("tasks.widgetGone", "This task has changed since the home screen showed it. Look for it here."));
     } catch (problem) { setStatus(errorMessage(problem)); }

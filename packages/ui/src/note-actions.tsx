@@ -3,6 +3,7 @@ import { errorMessage, type BrokenLink, type NoteHost, type Snapshot } from "./h
 import { withDrawingDeleted, withDrawingSaved } from "./drawing-model";
 import { t } from "./i18n";
 import { initialNoteFolder, moveTargetPath } from "./note-actions-model";
+import { foldersOfVault } from "./vault-paths.ts";
 
 // Rename or move, and delete with its link preview: the organising actions
 // the host already provides (web and desktop rewrite inbound links in
@@ -42,7 +43,7 @@ export function RenameMoveDialog({ host, note, onClose, onMoved }: {
     const trigger = document.activeElement;
     dialog.current?.showModal();
     let live = true;
-    void host.listPaths().then((items) => { if (live) setPaths(items); }, () => {});
+    void foldersOfVault(host).then((items) => { if (live) setPaths(items.map((folder) => `${folder}/`)); }, () => {});
     return () => { live = false; if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus(); };
   }, [host]);
   const target = moveTargetPath(note.path, folder, title);

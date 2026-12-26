@@ -2,10 +2,11 @@
 // same core planners and host calls the app and MCP use. Reads return at
 // once; every write is a proposed change with a card.
 import { bytes, changeId, list, needs, patchChange, planReplace, record, removeCreated, resolvePath, str, type ProposedChange } from "./ai-change.ts";
+import { findPaths, pathsOf } from "./vault-paths.ts";
 import { ARTIFACT_RULES, DATA_RULES } from "./ai-artifact-rules.ts";
 import type { ToolCall, ToolSpec } from "./ai-providers.ts";
 import type { CanvasChange, CanvasNewEdge, CanvasNewNode, DailySettings, Json, NewTaskDetails, NoteHost, ObjectProperty, Patch, TaskFields, VaultTask } from "./host.ts";
-import { fileKindOf, objectsOfType } from "./object-shell-model.ts";
+import { fileKindOf, KIND_ASKS, objectAsk, objectsOfType } from "./object-shell-model.ts";
 import { foldCompletion, localDate } from "./tasks-model.ts";
 
 type Tool = { spec: ToolSpec; offered: (host: NoteHost) => unknown };
@@ -82,14 +83,15 @@ const EXTENSION = /\.(canvas|excalidraw\.md|excalidraw|artifact\.html|html)$/i;
 const LIMIT = 40_000;
 const cut = (value: string) => value.length > LIMIT ? `${value.slice(0, LIMIT)}\n[…cut: it is longer]` : value;
 
+const bareName = (path: string) => path.replace(EXTENSION, "").toLowerCase();
+
 /** The one file of a kind the model named, by path or by name. */
 export async function resolveFile(host: NoteHost, named: string, kind: keyof typeof KINDS): Promise<string> {
   const wanted = named.trim().replace(/^\[\[|\]\]$/g, "").split("|")[0].replace(/^\/+/, "");
-  const files = (await host.listPaths()).filter((path) => KINDS[kind].test(path) && !path.split("/").some((part) => part.startsWith(".")));
-  const bare = (path: string) => path.replace(EXTENSION, "").toLowerCase();
+  const files = (await pathsOf(host, { names: [wanted, bareName(wanted)] })).filter((path) => KINDS[kind].test(path) && !path.split("/").some((part) => part.startsWith(".")));
   const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-  const found = files.includes(wanted) ? [wanted] : files.filter((path) => bare(path) === bare(wanted));
-  const matches = found.length ? found : files.filter((path) => bare(base(path)) === bare(wanted));
+  const found = files.includes(wanted) ? [wanted] : files.filter((path) => bareName(path) === bareName(wanted));
+  const matches = found.length ? found : files.filter((path) => bareName(base(path)) === bareName(wanted));
   needs(matches.length, `No ${kind} matches “${named}”. Use list_files to find it.`);
   needs(matches.length === 1, `More than one ${kind} is named “${named}”: ${matches.slice(0, 5).join(", ")}. Give the whole path.`);
   return matches[0];
@@ -122,7 +124,8 @@ export async function runVaultRead(call: ToolCall, context: { host: NoteHost; re
     case "list_files": {
       const kind = str(args.kind);
       const found: Record<string, string[]> = {};
-      for (const path of await host.listPaths()) {
+      const asked = await findPaths(host, KIND_ASKS);
+      for (const path of asked.flatMap(({ paths }) => paths)) {
         const of = fileKindOf(path);
         if (of && of !== "attachment" && (!kind || of === kind)) (found[of] ??= []).push(path);
       }
@@ -159,13 +162,15 @@ export async function runVaultRead(call: ToolCall, context: { host: NoteHost; re
       const { types } = await host.objectTypes!();
       const type = types.find((item) => item.name.toLowerCase() === str(args.type).trim().toLowerCase());
       needs(type, `There is no type “${str(args.type)}”. The types are: ${types.map((item) => item.name).join(", ") || "none"}.`);
-      const paths = objectsOfType(type, await host.listPaths());
+      const [found] = await findPaths(host, [{ ...objectAsk(type), limit: 2_000 }]);
+      const paths = objectsOfType(type, found.paths);
+      const total = paths.length + found.total - found.paths.length;
       const rows = await Promise.all(paths.slice(0, 60).map(async (path) => {
         const { properties } = await host.properties((await host.readNote(path)).source);
         return { path, properties: Object.fromEntries(properties ?? []) };
       }));
       read(`Listed the objects of type ${type.name}`);
-      return cut(json({ total: paths.length, objects: rows }));
+      return cut(json({ total, objects: rows }));
     }
     case "query_tasks": {
       const found = await host.queryTasks!(str(args.query), localDate(new Date()));

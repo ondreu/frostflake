@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { MenuItem, Popover, boxOf } from "./base-popover";
 import "./bases.css";
 import "./tasks.css";
-import type { NoteHost, TaskFields, VaultTask } from "./host";
+import type { NoteHost, TaskFields, TaskTally, VaultTask } from "./host";
+import { useFoundTasks } from "./use-found-tasks.ts";
 import { t } from "./i18n";
 import { OpenTag, TagLink } from "./open-tag";
 import { Icon, type IconName } from "./icons";
@@ -25,7 +26,9 @@ import {
 export type TaskStore = {
   host: NoteHost;
   canWrite: boolean;
+  /** All of the vault, or only some when `cut` says how many there are. */
   tasks: VaultTask[];
+  cut: TaskTally | null;
   /** The tag that makes a checkbox a task; hidden wherever a tag is shown. */
   filter: string;
   today: string;
@@ -403,15 +406,17 @@ export function TagPicker({ value, onChange }: { value: string[]; onChange: (tag
 function WaitPicker({ value, task, onWait, onRemove }: {
   value: string[]; task?: VaultTask; onWait: (other: VaultTask) => void; onRemove: (id: string) => void;
 }) {
-  const all = useTaskStore()?.tasks ?? [];
+  const store = useTaskStore();
   const [words, setWords] = useState("");
+  const part = useFoundTasks(store?.host, store?.cut ? { global_filter: store.filter || null, today: store.today, words, columns: ["todo", "in_progress"], most: 200 } : null, store?.tasks);
+  const all = store?.tasks ?? [];
   const current = value.map((id) => ({ id, other: all.find((candidate) => candidate.id === id) }));
-  const found = all.filter((other) => isOpen(other) && (!task || taskKey(other) !== taskKey(task)) && !(other.id && value.includes(other.id))
+  const found = (store?.cut ? part?.tasks ?? [] : all).filter((other) => isOpen(other) && (!task || taskKey(other) !== taskKey(task)) && !(other.id && value.includes(other.id))
     // Two tasks that wait for each other would never be free.
     && !(task?.id && other.depends_on?.includes(task.id))
     && plainTitle(other).toLowerCase().includes(words.trim().toLowerCase())).slice(0, 30);
   return <div className="ttags">
-    {current.map(({ id, other }) => <MenuItem key={id} icon="x" label={other ? plainTitle(other) : t("tasks.missingTask", "A task that is gone")}
+    {current.map(({ id, other }) => <MenuItem key={id} icon="x" label={other ? plainTitle(other) : store?.cut ? t("tasks.otherTask", "Another task") : t("tasks.missingTask", "A task that is gone")}
       detail={t("common.remove", "Remove")} onClick={() => onRemove(id)} />)}
     <input data-autofocus aria-label={t("tasks.findTask", "Find a task")} value={words} placeholder={t("tasks.findTask", "Find a task")}
       onChange={(event) => setWords(event.currentTarget.value)} />

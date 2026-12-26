@@ -5,9 +5,10 @@ import { TemplatePicker, templateFolder, useTemplates } from "./templates";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { useNotebook } from "./notebook-kind";
-import { createdObjectSentence, createdSentence, directCreateRequest, objectErrorMessage, selectCreatedTitle, startingTypeName } from "./objects-model";
+import { createdObjectSentence, createdSentence, directCreateRequest, newObjectTitle, objectErrorMessage, selectCreatedTitle, startingTypeName } from "./objects-model";
 import type { NewEntry } from "./object-shell-model.ts";
 import { objectName, templatesOf, typeWord } from "./object-props.ts";
+import { foldersOfVault, numbered } from "./vault-paths.ts";
 
 // "New object": a button with a type menu for the sidebar, and the dialog
 // that asks for a type, a title, and the type's properties.
@@ -118,7 +119,7 @@ export function NewNoteDialog({ host, onClose, onCreated, onCreatedReceipt }: {
   const [title, setTitle] = useState("");
   const [folder, setFolder] = useState("");
   const [template, setTemplate] = useState("");
-  const [paths, setPaths] = useState<string[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
   const templates = useTemplates(host);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -126,14 +127,9 @@ export function NewNoteDialog({ host, onClose, onCreated, onCreatedReceipt }: {
     const trigger = document.activeElement;
     dialog.current?.showModal();
     let live = true;
-    host.listPaths().then((items) => { if (live) setPaths(items); }, () => {});
+    foldersOfVault(host).then((items) => { if (live) setFolders(items); }, () => {});
     return () => { live = false; if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus(); };
   }, [host]);
-  const directories = paths.flatMap((path) => {
-    const parts = path.split("/");
-    return parts.slice(1).map((_, index) => parts.slice(0, index + 1).join("/"));
-  });
-  const folders = [...new Set(directories)].sort();
   const label = t("note.new", "New note");
   return (
     <dialog ref={dialog} className="new-object" aria-label={label} onClose={onClose}
@@ -236,7 +232,7 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
     setBusy(true);
     setProblem("");
     try {
-      const paths = await host.listPaths?.() ?? [];
+      const paths = await numbered(host, newObjectTitle(chosen.name));
       const request = directCreateRequest(chosen, paths);
       const receipt = await host.createObject(from ? { ...request, template: from } : request);
       selectCreatedTitle(request.title, document, window, (fn) => { requestAnimationFrame(fn); });

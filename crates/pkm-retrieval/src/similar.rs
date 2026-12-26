@@ -374,9 +374,9 @@ impl NearNotes {
     }
 }
 
-/// Models differ in how close unrelated texts are, the graph does not know
+/// The score a caller sees. Models differ in how close unrelated texts are, the graph does not know
 /// that: `floor..=1` becomes [`MIN_SIMILARITY`]`..=1`.
-fn shown(score: f32, floor: f32) -> f64 {
+pub fn shown(score: f32, floor: f32) -> f64 {
     let part = f64::from((score - floor) / (1.0 - floor).max(f32::EPSILON)).clamp(0.0, 1.0);
     round6(MIN_SIMILARITY + part * (1.0 - MIN_SIMILARITY))
 }

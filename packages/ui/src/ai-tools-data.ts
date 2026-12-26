@@ -1,7 +1,9 @@
 // Tables and CSV sheets, bases, comments and Mermaid diagrams: each change is
 // planned by the shared core, the same planners the app's views use.
+import { baseViews, rowsOf as rowsIn, someRows } from "./base-rows.ts";
+import { pathsOf } from "./vault-paths.ts";
 import { bytes, changeId, list, needs, patchChange, planReplace, problem, record, removeCreated, rewriteChange, str, type ProposedChange } from "./ai-change.ts";
-import { allFiles, changedLines, noteNamed, oneFile, type AreaContext, type AreaModule } from "./ai-tool-kit.ts";
+import { allFiles, changedLines, namesOf, noteNamed, oneFile, type AreaContext, type AreaModule } from "./ai-tool-kit.ts";
 import { checkDiagrams } from "./ai-diagram-check.ts";
 import { fileColumn } from "./base-model.ts";
 import { composeBase } from "./base-write.ts";
@@ -37,7 +39,7 @@ async function rowsOf(host: NoteHost, note: Snapshot, table: Table): Promise<str
 }
 
 async function tableNamed(host: NoteHost, args: Record<string, unknown>) {
-  const files = (await allFiles(host)).filter((path) => /\.(md|csv|tsv)$/i.test(path));
+  const files = (await allFiles(host, namesOf(args.path))).filter((path) => /\.(md|csv|tsv)$/i.test(path));
   const path = oneFile(files, str(args.path), "note or sheet");
   const note = await host.readNote(path);
   const tables = await tablesIn(host, path, note.source);
@@ -202,7 +204,7 @@ async function editTable(host: NoteHost, args: Record<string, unknown>): Promise
 
 // ---------- Bases ----------
 
-const baseFile = async (host: NoteHost, named: unknown) => oneFile((await allFiles(host)).filter((path) => /\.base$/i.test(path)), str(named), "base");
+const baseFile = async (host: NoteHost, named: unknown) => oneFile((await allFiles(host, namesOf(named))).filter((path) => /\.base$/i.test(path)), str(named), "base");
 
 const filtersOf = (value: unknown): BaseFilter[] => list(value).map(str).map((item) => item.trim()).filter(Boolean);
 const columnsOf = (value: unknown) => list(value).map((item) => fileColumn(str(item).trim())).filter(Boolean);
@@ -223,7 +225,7 @@ const withFormulas = (order: string[], formulas: BaseViewEdit["formulas"]) =>
   [...order, ...Object.keys(formulas ?? {}).filter((name) => formulas![name] && !order.includes(`formula.${name}`)).map((name) => `formula.${name}`)];
 
 async function viewNumber(host: NoteHost, path: string, value: unknown): Promise<number> {
-  const { views } = await core(host.queryBase(path, 0));
+  const { views } = await core(baseViews(host, path));
   if (value === undefined || value === null || value === "") return 0;
   const named = views.findIndex((view) => view.name.toLowerCase() === str(value).trim().toLowerCase());
   const at = named >= 0 ? named : Number(value) - 1;
@@ -246,9 +248,12 @@ function viewFields(args: Record<string, unknown>): Omit<BaseViewEdit, "view" | 
   };
 }
 
+/** Notes whose computed values are said after a change. */
+const SAMPLE = 5;
+
 /** A base the core can read in full, or why not. */
 async function checked(host: NoteHost, source: string, view = 0): Promise<BaseResult> {
-  const result = await core(host.queryBase(null, view, { source }));
+  const result = await core(someRows(host, null, SAMPLE, { view }, { source }));
   needs(!result.unsupported.length, `This cannot be shown: ${result.unsupported.join("; ")}. Nothing was written; load_tools with bases tells the expressions and functions.`);
   return result;
 }
@@ -263,7 +268,7 @@ function shownRows(result: BaseResult, limit: number) {
 /** What the computed columns give in the first rows, so that a wrong one is seen at once. */
 function formulaSample(result: BaseResult): string {
   const at = result.columns.flatMap((column, index) => column.id.startsWith("formula.") ? [index] : []);
-  const rows = result.groups.flatMap((group) => group.rows).slice(0, 5);
+  const rows = rowsIn(result).slice(0, SAMPLE);
   if (!at.length || !rows.length) return "";
   const shown = (value: unknown) => value === null || value === "" ? "empty" : typeof value === "string" ? value : JSON.stringify(value);
   return ` Computed now: ${rows.map((row) => `${row.path.slice(row.path.lastIndexOf("/") + 1)}: ${at.map((index) => `${result.columns[index].name} ${shown(row.cells[index])}`).join(", ")}`).join("; ")}.`;
@@ -274,7 +279,7 @@ async function createBase(host: NoteHost, args: Record<string, unknown>): Promis
   needs(title && !/[\\/:*?"<>|#^[\]]/.test(title) && !title.startsWith("."), "The title is empty or has a character a file name cannot hold.");
   const folder = str(args.folder).trim().replace(/^\/+|\/+$/g, "");
   const path = `${folder ? `${folder}/` : ""}${title}.base`;
-  needs(!(await host.listPaths()).some((other) => other.toLowerCase() === path.toLowerCase()), `${path} already exists.`);
+  needs(!(await pathsOf(host, { names: [path] })).some((other) => other.toLowerCase() === path.toLowerCase()), `${path} already exists.`);
   const { kind, order, sort, groupBy, formulas } = viewFields(args);
   const source = await core(composeBase(host, { kind: kind ?? "table", name: str(args.view_name).trim() || "Table", baseFilters: { and: ['file.ext == "md"', ...filtersOf(args.filters)] },
     order: withFormulas(order?.length ? order : ["file.name"], formulas), ...(formulas ? { formulas } : {}), ...(sort ? { sort } : {}), ...(groupBy ? { groupBy } : {}) }));
@@ -297,11 +302,11 @@ async function changeBase(host: NoteHost, args: Record<string, unknown>): Promis
   const note = await host.readNote(path);
   const op = str(args.op) || "change";
   needs(["change", "add", "delete"].includes(op), `There is no change “${op}”.`);
-  const view = op === "add" ? (await core(host.queryBase(path, 0))).views.length : await viewNumber(host, path, args.view);
+  const view = op === "add" ? (await core(baseViews(host, path))).views.length : await viewNumber(host, path, args.view);
   const fields = viewFields(args);
   needs(op !== "change" || Object.keys(fields).length, "Say what changes: name, layout, filters, columns, formulas, sort, group_by or limit.");
   if (fields.formulas) {
-    const shown = op === "add" ? ["file.name"] : (await core(host.queryBase(path, view))).columns.map((column) => fileColumn(column.id));
+    const shown = op === "add" ? ["file.name"] : (await core(host.askBase(path, { view, only: "views" }))).columns.map((column) => fileColumn(column.id));
     const gone = Object.keys(fields.formulas).filter((name) => fields.formulas![name] === null).map((name) => `formula.${name}`);
     const order = withFormulas((fields.order ?? shown).filter((id) => !gone.includes(id)), fields.formulas);
     if (order.join("\n") !== shown.join("\n")) fields.order = order;
@@ -364,14 +369,14 @@ export const read: AreaModule["read"] = async (call, { host, report }: AreaConte
       const limit = Math.min(Math.max(1, Math.floor(Number(args.limit) || 50)), 200);
       if (str(args.path).trim()) {
         const path = await baseFile(host, args.path);
-        const result = await core(host.queryBase(path, await viewNumber(host, path, args.view)));
+        const result = await core(someRows(host, path, limit, { view: await viewNumber(host, path, args.view) }));
         report?.({ kind: "read", label: "Looked through the base", paths: [path] });
         return cut(JSON.stringify({ path, ...shownRows(result, limit) }));
       }
       const filters = filtersOf(args.filters), columns = columnsOf(args.columns), sort = sortOf(args.sort);
       const source = filters.length || columns.length || sort.length ? await core(composeBase(host, { kind: "table", name: "Query",
         ...(filters.length ? { baseFilters: { and: filters } } : {}), order: columns.length ? columns : ["file.name"], ...(sort.length ? { sort } : {}) })) : undefined;
-      const result = await core(host.queryBase(null, 0, source ? { source } : undefined));
+      const result = await core(someRows(host, null, limit, {}, source ? { source } : undefined));
       needs(!source || !result.unsupported.length, `This cannot be queried: ${result.unsupported.join("; ")}. load_tools with bases tells the expressions and functions.`);
       report?.({ kind: "read", label: "Queried the notes", paths: [] });
       return cut(JSON.stringify(shownRows(result, limit)));

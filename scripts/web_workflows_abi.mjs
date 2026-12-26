@@ -11,7 +11,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_workflows.was
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the workflows module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_query_base", "pkm_graph", "pkm_similar_pairs", "pkm_file_backlinks", "pkm_tag_tree", "pkm_tag_notes", "pkm_tag_rename_plan", "pkm_conflicts", "pkm_compare", "pkm_kinship", "pkm_moved_note", "pkm_daily_path", "pkm_daily_plan", "pkm_daily_dates", "pkm_rules_call", "pkm_object_types", "pkm_create_object", "pkm_detect_conventions", "pkm_seed_plan"]) {
+for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_query_base", "pkm_base_update", "pkm_base_ask", "pkm_base_page", "pkm_base_source", "pkm_graph", "pkm_similar_pairs", "pkm_file_backlinks", "pkm_tag_tree", "pkm_tag_notes", "pkm_tag_rename_plan", "pkm_conflicts", "pkm_compare", "pkm_kinship", "pkm_moved_note", "pkm_daily_path", "pkm_daily_plan", "pkm_daily_dates", "pkm_rules_call", "pkm_object_types", "pkm_create_object", "pkm_detect_conventions", "pkm_seed_plan"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -173,6 +173,23 @@ assert.equal(`${baseResults.join("\n")}\n`,
   readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases.json", import.meta.url), "utf8"),
   "WASM base results differ from the native golden JSON");
 assert.deepEqual(callRaw("pkm_query_base", JSON.stringify({ base: "filters: [\n", now_ms: 0, notes: [] }))[0], 5);
+// The rows a page keeps give the same view, and more of it by its id.
+for (const [at, { notes, ...request }] of baseRequests.entries()) {
+  const whole = JSON.parse(baseResults[at]);
+  const files = notes.map((note) => ({ size: 0, mtime_ms: null, ctime_ms: null, text: "", ...note }));
+  assert.equal(callRaw("pkm_base_update", JSON.stringify({ clear: true, files }))[0], 0);
+  const { view = 0, ...rest } = request;
+  const [askCode, answer] = callRaw("pkm_base_ask", JSON.stringify({ ...rest, ask: { view, rows: 1000, properties: true } }));
+  assert.equal(askCode, 0, JSON.stringify(answer));
+  for (const part of ["total", "columns", "views", "summaries", "properties", "definition", "groupBy", "unsupported"]) assert.deepEqual(answer[part], whole[part], `kept rows: ${part}`);
+  const rowsOf = ({ groups }) => groups.map(({ key, rows }) => ({ key, rows }));
+  assert.deepEqual(rowsOf(answer), rowsOf(whole));
+  const [pageCode, page] = callRaw("pkm_base_page", JSON.stringify({ id: answer.id, ask: { paths: { from: 0, count: 1000 } } }));
+  assert.equal(pageCode, 0);
+  assert.deepEqual(page.paths, whole.groups.flatMap((group) => group.rows.map((row) => row.path)));
+}
+assert.deepEqual(callRaw("pkm_base_page", JSON.stringify({ id: "none", ask: {} })), [0, null]);
+assert.equal(callRaw("pkm_base_ask", "{}")[0], 5);
 // A saved base's path gives `this` its file: this.file.folder is "Views".
 const [thisCode, thisResult] = callRaw("pkm_query_base", JSON.stringify({
   base: "formulas:\n  folder: 'this.file.folder'\nviews:\n  - type: table\n    name: T\n    order: [formula.folder]\n",

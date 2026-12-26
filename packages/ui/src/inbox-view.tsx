@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { foldersOfVault } from "./vault-paths.ts";
 import { errorMessage, type NoteHost, type ObjectType } from "./host";
 import { Popover, MenuItem, boxOf } from "./base-popover";
 import { Icon } from "./icons";
@@ -328,7 +329,7 @@ export function InboxDetails({ host, note, canWrite, onOpen, onClose }: {
   useEffect(() => {
     setFolder("");
     let live = true;
-    void host.listPaths().then((paths) => { if (live) setFolders([...new Set(paths.filter((path) => path.includes("/") && !path.startsWith(".")).map((path) => path.slice(0, path.lastIndexOf("/"))))].sort()); }, () => {});
+    void foldersOfVault(host).then((all) => { if (live) setFolders(all.filter((folder) => !folder.startsWith("."))); }, () => {});
     return () => { live = false; };
   }, [host, note.path]);
 

@@ -5,34 +5,20 @@
 use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::path::{Component, Path};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
-use pkm_retrieval::bases::{Base, CachedNote, QueryResult, RowRef};
+use pkm_retrieval::bases::{
+    Answer, Ask, Asked, Base, Moment, Only, Page, PageAsk, QueryResult, Refused, Rows,
+};
 use pkm_retrieval::graph::{Graph, GraphNote, GraphOptions};
 use pkm_retrieval::similar::{SimilarNote, SimilarOptions, SimilarPair};
 
-use crate::note_cache::ParsedNote;
-use crate::search::visit_files;
+use crate::base_rows::Stop;
 use crate::{Vault, VaultError, load_note};
 
 /// Largest `.base` file read, in bytes.
 const MAX_BASE_BYTES: u64 = 1 << 20;
-
-fn millis(time: io::Result<SystemTime>, offset_ms: i64) -> Option<i64> {
-    let time = time.ok()?;
-    let since = time.duration_since(UNIX_EPOCH).ok()?;
-    i64::try_from(since.as_millis())
-        .ok()
-        .map(|ms| ms + offset_ms)
-}
-
-fn is_note(name: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-}
 
 /// Files directly in the configured templates folder are shapes, not
 /// objects: a template must not appear as a row in a Bases view or as a task.
@@ -47,14 +33,11 @@ pub(crate) fn is_template_file(path: &str, templates_folder: &str) -> bool {
     parent.eq_ignore_ascii_case(folder)
 }
 
-/// Facts collected for one note during the walk: the cached parse plus
-/// the live file facts the evaluator row reads.
-struct NoteFact {
-    path: String,
-    parsed: std::sync::Arc<ParsedNote>,
-    size: u64,
-    mtime_ms: Option<i64>,
-    ctime_ms: Option<i64>,
+/// The caller's clock: the time since the epoch, and how far its wall clock is ahead of UTC.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BaseClock {
+    pub now_ms: i64,
+    pub utc_offset_minutes: i32,
 }
 
 /// What the caller knows better than the vault about a base.
@@ -66,12 +49,18 @@ pub struct BaseSource {
     pub this: Option<String>,
 }
 
+/// How many notes of a large vault are compared with each other. The time
+/// grows with their square.
+const PAIRED: usize = 5_000;
+
 impl Vault {
     /// Evaluates view `view` of the base at `base_path` (a vault-relative
     /// `.base` file), or of the automatic base when `None`, over every file
-    /// this client may read (other files than notes with file facts only). `now_ms` is the current time since the epoch
-    /// and `utc_offset_minutes` the local offset, so `today()` and file
-    /// times use the caller's wall clock.
+    /// this client may read (other files than notes with file facts only),
+    /// and gives every row: for few files, or to write all of them out.
+    /// `now_ms` is the current time since the epoch and `utc_offset_minutes`
+    /// the local offset, so `today()` and file times use the caller's wall
+    /// clock.
     pub fn query_base(
         &self,
         base_path: Option<&str>,
@@ -100,103 +89,77 @@ impl Vault {
         utc_offset_minutes: i32,
     ) -> Result<QueryResult, VaultError> {
         let offset_ms = i64::from(utc_offset_minutes) * 60_000;
-        let templates_folder = Some(self.templates_folder());
-        let source = match &given.source {
-            Some(source) => Some(source.clone()),
-            None => base_path.map(|path| self.read_base(path)).transpose()?,
+        let source = self.base_text(base_path, given)?;
+        let base = source
+            .as_deref()
+            .map(Base::parse)
+            .transpose()
+            .map_err(VaultError::InvalidBase)?;
+        let rows = self.base_rows(None, &|| false)?.0;
+        let base = match (base, given.this.as_deref().or(base_path)) {
+            (Some(base), Some(this)) => base.with_path(this),
+            (Some(base), None) => base,
+            (None, _) => Base::automatic(&rows),
         };
-        let this = given.this.as_deref().or(base_path);
-        // Notes borrow their parsed data from the stamp-keyed parse cache;
-        // other files contribute file facts only (empty derived data, as
-        // their empty text parsed to before). The walk only collects
-        // facts and Arcs; rows borrowing from them are built after it, so
-        // no borrow escapes the walk closure.
-        let empty_properties = serde_json::Map::new();
-        let mut note_facts: Vec<NoteFact> = Vec::new();
-        let mut file_facts: Vec<(String, u64, Option<i64>, Option<i64>)> = Vec::new();
-        let mut visited: Vec<String> = Vec::new();
-        self.read_ahead("bases", |_, note| {
-            note.properties();
-            note.tags();
-        });
-        visit_files(
-            &self.root,
-            "",
-            &self.access,
-            false,
-            &mut |directory, name, path| {
-                if templates_folder
-                    .as_deref()
-                    .is_some_and(|folder| is_template_file(path, folder))
-                {
-                    return Ok(());
-                }
-                if !is_note(name) {
-                    // Other files are rows too, with file facts only.
-                    let metadata = match directory.symlink_metadata(name) {
-                        Ok(metadata) if metadata.is_file() => metadata,
-                        Ok(_) => return Ok(()),
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-                        Err(error) => return Err(error.into()),
-                    };
-                    file_facts.push((
-                        path.to_owned(),
-                        metadata.len(),
-                        millis(metadata.modified().map(|t| t.into_std()), offset_ms),
-                        millis(metadata.created().map(|t| t.into_std()), offset_ms),
-                    ));
-                    return Ok(());
-                }
-                // Notes come through the parse cache (source and stamp);
-                // file facts still come from the live file, so a same-size
-                // edit shows fresh times.
-                let Some(parsed) = self.cached_facts(directory, OsStr::new(name), path)? else {
-                    return Ok(());
-                };
-                visited.push(path.to_owned());
-                let metadata = directory.symlink_metadata(name)?;
-                note_facts.push(NoteFact {
-                    path: path.to_owned(),
-                    parsed,
-                    size: metadata.len(),
-                    mtime_ms: millis(metadata.modified().map(|t| t.into_std()), offset_ms),
-                    ctime_ms: millis(metadata.created().map(|t| t.into_std()), offset_ms),
-                });
-                Ok(())
-            },
-        )?;
-        self.evict_note_cache(&visited)?;
-        let cached: Vec<CachedNote<'_>> = note_facts
-            .iter()
-            .map(|fact| {
-                fact.parsed
-                    .cached_bases_note(&fact.path, fact.size, fact.mtime_ms, fact.ctime_ms)
+        Ok(base.query_rows(view, &rows, now_ms + offset_ms, offset_ms))
+    }
+
+    /// Asks a view of a base for what a window shows of it: the counts, the
+    /// groups, the summaries and the first rows. More of the same answer comes
+    /// from [`Self::base_page`]. Only files that changed are read. Who knows
+    /// which `changed` since it last asked names them: a large vault is then not
+    /// looked through, and [`Answer::old`] says when it is time to.
+    /// Ends with [`VaultError::Stopped`] soon after `stop` says so.
+    pub fn ask_base(
+        &self,
+        base_path: Option<&str>,
+        given: &BaseSource,
+        ask: &Ask,
+        clock: BaseClock,
+        changed: Option<&[String]>,
+        stop: Stop,
+    ) -> Result<Answer, VaultError> {
+        let source = self.base_text(base_path, given)?;
+        let asked = Asked {
+            source: source.as_deref(),
+            this: given.this.as_deref().or(base_path),
+        };
+        let offset_ms = i64::from(clock.utc_offset_minutes) * 60_000;
+        let moment = Moment {
+            now_ms: clock.now_ms + offset_ms,
+            offset_ms,
+        };
+        // What the file says of itself needs no note.
+        let (rows, old) = if ask.only == Some(Only::Views) && !ask.properties && source.is_some() {
+            (Rows::default(), false)
+        } else {
+            self.base_rows(changed, stop)?
+        };
+        self.base_rows
+            .views
+            .ask(asked, &rows, ask, moment, stop)
+            .map(|answer| Answer { old, ..answer })
+            .map_err(|refused| match refused {
+                Refused::Stopped => VaultError::Stopped,
+                Refused::Invalid(message) => VaultError::InvalidBase(message),
             })
-            .collect();
-        let mut rows: Vec<RowRef<'_>> = cached.iter().map(RowRef::from_cached).collect();
-        for (path, size, mtime_ms, ctime_ms) in &file_facts {
-            rows.push(RowRef::from_cached(&CachedNote {
-                path,
-                size: *size,
-                mtime_ms: *mtime_ms,
-                ctime_ms: *ctime_ms,
-                properties: &empty_properties,
-                tags: &[],
-                links: &[],
-                embeds: &[],
-            }));
+    }
+
+    /// More of the answer `id` of [`Self::ask_base`]; None when it is not kept
+    /// any more, and the view has to be asked for again.
+    pub fn base_page(&self, id: &str, ask: &PageAsk) -> Option<Page> {
+        self.base_rows.views.page(id, ask)
+    }
+
+    fn base_text(
+        &self,
+        base_path: Option<&str>,
+        given: &BaseSource,
+    ) -> Result<Option<String>, VaultError> {
+        match &given.source {
+            Some(source) => Ok(Some(source.clone())),
+            None => base_path.map(|path| self.read_base(path)).transpose(),
         }
-        let base = match source {
-            Some(source) => {
-                let base = Base::parse(&source).map_err(VaultError::InvalidBase)?;
-                match this {
-                    Some(path) => base.with_path(path),
-                    None => base,
-                }
-            }
-            None => Base::automatic_from_rows(&rows),
-        };
-        Ok(base.query_with_rows(view, &rows, now_ms + offset_ms))
     }
 
     /// Materialises automatic view `view` as a new `.base` file at `path`
@@ -210,74 +173,8 @@ impl Vault {
         view: usize,
     ) -> Result<crate::NoteReceipt, VaultError> {
         let path = &self.new_base_path(path)?;
-        // Materialise over the same rows the automatic query evaluates:
-        // cached notes plus file facts for the rest.
-        let empty_properties: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
-        let mut note_facts: Vec<NoteFact> = Vec::new();
-        let mut file_facts: Vec<(String, u64, Option<i64>, Option<i64>)> = Vec::new();
-        let mut visited: Vec<String> = Vec::new();
-        self.read_ahead("bases", |_, note| {
-            note.properties();
-            note.tags();
-        });
-        visit_files(
-            &self.root,
-            "",
-            &self.access,
-            false,
-            &mut |directory, name, path| {
-                if !is_note(name) {
-                    let metadata = match directory.symlink_metadata(name) {
-                        Ok(metadata) if metadata.is_file() => metadata,
-                        Ok(_) => return Ok(()),
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-                        Err(error) => return Err(error.into()),
-                    };
-                    file_facts.push((
-                        path.to_owned(),
-                        metadata.len(),
-                        millis(metadata.modified().map(|t| t.into_std()), 0),
-                        millis(metadata.created().map(|t| t.into_std()), 0),
-                    ));
-                    return Ok(());
-                }
-                let Some(parsed) = self.cached_facts(directory, OsStr::new(name), path)? else {
-                    return Ok(());
-                };
-                visited.push(path.to_owned());
-                let metadata = directory.symlink_metadata(name)?;
-                note_facts.push(NoteFact {
-                    path: path.to_owned(),
-                    parsed,
-                    size: metadata.len(),
-                    mtime_ms: millis(metadata.modified().map(|t| t.into_std()), 0),
-                    ctime_ms: millis(metadata.created().map(|t| t.into_std()), 0),
-                });
-                Ok(())
-            },
-        )?;
-        self.evict_note_cache(&visited)?;
-        let cached: Vec<CachedNote<'_>> = note_facts
-            .iter()
-            .map(|fact| {
-                fact.parsed
-                    .cached_bases_note(&fact.path, fact.size, fact.mtime_ms, fact.ctime_ms)
-            })
-            .collect();
-        let mut rows: Vec<RowRef<'_>> = cached.iter().map(RowRef::from_cached).collect();
-        for (path, size, mtime_ms, ctime_ms) in &file_facts {
-            rows.push(RowRef::from_cached(&CachedNote {
-                path,
-                size: *size,
-                mtime_ms: *mtime_ms,
-                ctime_ms: *ctime_ms,
-                properties: &empty_properties,
-                tags: &[],
-                links: &[],
-                embeds: &[],
-            }));
-        }
-        let base = Base::automatic_from_rows(&rows);
+        // Over the same rows the automatic query evaluates.
+        let base = Base::automatic(&self.base_rows(None, &|| false)?.0);
         let source = base.automatic_view_source(view).ok_or_else(|| {
             VaultError::InvalidBase("this automatic base has no such view".into())
         })?;
@@ -359,8 +256,13 @@ impl Vault {
 
     /// The top similar pairs over every note this client may read
     /// (see [`pkm_retrieval::similar`]): by meaning once a model has read
-    /// them, else by their words. Read-only: nothing is written.
+    /// them, else by their words. In a large
+    /// vault only the notes with the most links are compared.
+    /// Read-only: nothing is written.
     pub fn similar_pairs(&self, options: &SimilarOptions) -> Result<Vec<SimilarPair>, VaultError> {
+        if self.is_large()? {
+            return self.similar_pairs_of_many(options);
+        }
         if let Some(pairs) = self.near_pairs(options) {
             return Ok(pairs);
         }
@@ -386,6 +288,31 @@ impl Vault {
                 Ok(())
             },
         )?;
+        Ok(pkm_retrieval::similar::similar_pairs(&notes, options))
+    }
+
+    /// The same in a vault with too many notes to compare them all: among those
+    /// with the most links, which the graph shows too.
+    fn similar_pairs_of_many(
+        &self,
+        options: &SimilarOptions,
+    ) -> Result<Vec<SimilarPair>, VaultError> {
+        let graph = self.kept_graph(&GraphOptions {
+            limit: PAIRED,
+            ..GraphOptions::for_app(None, 1)
+        })?;
+        let shown = graph.nodes.into_iter().filter(|node| !node.ghost);
+        let paths: Vec<String> = shown.map(|node| node.id).collect();
+        if let Some(pairs) = self.near_pairs_of(options, &paths)? {
+            return Ok(pairs);
+        }
+        let notes: Vec<SimilarNote> = paths
+            .into_iter()
+            .filter_map(|path| {
+                let text = self.read_note(&path).ok()?.source().to_owned();
+                Some(SimilarNote { path, text })
+            })
+            .collect();
         Ok(pkm_retrieval::similar::similar_pairs(&notes, options))
     }
 

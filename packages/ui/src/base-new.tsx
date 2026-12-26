@@ -3,36 +3,37 @@ import { propertyChoices, type PropertyChoice } from "./base-model.ts";
 import { Popover } from "./base-popover";
 import { errorMessage, type NoteHost } from "./host";
 import { t } from "./i18n";
-import { newBasePath, newBaseSource, type BaseCovers } from "./new-base.ts";
+import { baseNames, newBasePath, newBaseSource, type BaseCovers } from "./new-base.ts";
 
 /** Name a new base and say which notes belong in it; the columns come from those notes. */
 export function NewBaseDialog({ host, folder, mobile, onClose, onCreated }: {
   host: NoteHost; folder: string; mobile: boolean; onClose: () => void; onCreated: (path: string) => void;
 }) {
   const [name, setName] = useState("");
-  const [paths, setPaths] = useState<string[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
   const [choices, setChoices] = useState<PropertyChoice[]>([]);
   const [covers, setCovers] = useState<BaseCovers>(folder ? { by: "folder", value: folder } : { by: "all", value: "" });
   const [preview, setPreview] = useState<{ total: number; columns: string[] } | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    host.listPaths().then(setPaths, () => {});
-    host.queryBase(null, 0).then((result) => setChoices(propertyChoices(result)), () => {});
+    void host.askBase(null, { properties: true }).then(async (result) => {
+      setChoices(propertyChoices(result));
+      if (result.id) setFolders((await host.basePage(result.id, { folders: true }))?.folders ?? []);
+    }).catch(() => {});
   }, [host]);
   const offers = useMemo(() => {
-    const folders = [...new Set(paths.filter((path) => /\.md$/i.test(path)).flatMap((path) => path.split("/").slice(0, -1).map((_, at, parts) => parts.slice(0, at + 1).join("/"))))].sort();
     return {
       folder: folders,
       type: choices.find((choice) => choice.id === "note.type")?.values ?? [],
       tag: (choices.find((choice) => choice.id === "note.tags")?.values ?? []).map((tag) => tag.replace(/^#/, "")),
     };
-  }, [paths, choices]);
+  }, [folders, choices]);
   const ready = covers.by === "all" || !!covers.value;
   useEffect(() => {
     if (!ready) { setPreview(null); return; }
     let live = true;
-    newBaseSource(host, covers).then((source) => host.queryBase(null, 0, { source })).then(
+    newBaseSource(host, covers).then((source) => host.askBase(null, { only: "count" }, { source })).then(
       (result) => { if (live) setPreview({ total: result.total, columns: result.columns.map((column) => column.name) }); }, () => { if (live) setPreview(null); });
     return () => { live = false; };
   }, [host, covers.by, covers.value]);
@@ -41,7 +42,7 @@ export function NewBaseDialog({ host, folder, mobile, onClose, onCreated }: {
     if (!ready || busy) return;
     setBusy(true);
     try {
-      const made = await host.createBaseFile!({ path: newBasePath(folder, paths, name.trim() || undefined), source: await newBaseSource(host, covers) });
+      const made = await host.createBaseFile!({ path: newBasePath(folder, await baseNames(host), name.trim() || undefined), source: await newBaseSource(host, covers) });
       onCreated(made.path);
     } catch (failure) {
       setProblem(errorMessage(failure));

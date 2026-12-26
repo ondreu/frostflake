@@ -114,6 +114,30 @@ fn links_to_notes(movable_links: &Arc<[Link]>) -> Arc<[Link]> {
     }
 }
 
+/// What the index on the disk has of a note, not unpacked yet.
+#[cfg(feature = "disk-index")]
+pub(crate) struct KeptRecord(pub(crate) crate::disk_index::PackedRecord);
+
+#[cfg(not(feature = "disk-index"))]
+pub(crate) enum KeptRecord {}
+
+impl KeptRecord {
+    /// None when it is damaged: then the file is read.
+    pub(crate) fn note(self, stamp: Stamp) -> Option<Arc<ParsedNote>> {
+        #[cfg(feature = "disk-index")]
+        {
+            // Its tasks are not asked for, whatever the filter was.
+            let record = self.0.open()?;
+            Some(Arc::new(ParsedNote::of_record(record, stamp, "")))
+        }
+        #[cfg(not(feature = "disk-index"))]
+        {
+            let _ = stamp;
+            match self {}
+        }
+    }
+}
+
 /// What a scan of the vault wants to know of its notes.
 #[derive(Clone, Copy)]
 pub(crate) enum Need<'a> {
@@ -146,6 +170,49 @@ impl NoteScan<'_> {
         }
     }
 
+    /// Goes through the notes in their order. `visit` gets each one's place, its
+    /// path and a mark that is another one when the file is (0 when that is not
+    /// known), and reads it only if it asks for it; None is a note that is gone.
+    pub(crate) fn each_marked(
+        &self,
+        mut visit: impl FnMut(usize, &str, u64, &mut Reader<'_>) -> Result<(), VaultError>,
+    ) -> Result<(), VaultError> {
+        match self {
+            Self::Read(notes) => {
+                for (at, (path, note)) in notes.iter().enumerate() {
+                    visit(at, path, note.mark(), &mut || Ok(Some(Arc::clone(note))))?;
+                }
+            }
+            #[cfg(feature = "disk-index")]
+            Self::Kept(vault, notes) => {
+                for (at, known) in notes.iter().enumerate() {
+                    visit(at, &known.path, known.mark, &mut || vault.facts(known))?;
+                }
+            }
+            #[cfg(not(feature = "disk-index"))]
+            Self::Kept(never, _) => match *never {},
+        }
+        Ok(())
+    }
+
+    /// The note in this place, unless it is gone.
+    pub(crate) fn one(
+        &self,
+        at: usize,
+        visit: impl FnOnce(&str, &ParsedNote) -> Result<(), VaultError>,
+    ) -> Result<(), VaultError> {
+        match self {
+            Self::Read(notes) => visit(&notes[at].0, &notes[at].1),
+            #[cfg(feature = "disk-index")]
+            Self::Kept(vault, notes) => match vault.facts(&notes[at])? {
+                Some(note) => visit(&notes[at].path, &note),
+                None => Ok(()),
+            },
+            #[cfg(not(feature = "disk-index"))]
+            Self::Kept(never, _) => match *never {},
+        }
+    }
+
     pub(crate) fn each(
         &self,
         mut visit: impl FnMut(&str, &ParsedNote) -> Result<(), VaultError>,
@@ -166,6 +233,9 @@ impl NoteScan<'_> {
         }
     }
 }
+
+/// Reads the note a scan has come to.
+pub(crate) type Reader<'r> = dyn FnMut() -> Result<Option<Arc<ParsedNote>>, VaultError> + 'r;
 
 /// The tasks of one note under one filter.
 #[derive(Clone)]
@@ -281,26 +351,29 @@ impl Vault {
         name: &std::ffi::OsStr,
         path: &str,
     ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
-        self.cached(directory, name, path, true)
+        self.load(directory, name, path, true, true)
     }
 
-    /// [`Vault::cached_note`] for a scan that needs no text: the index on
-    /// the disk may know the rest.
-    pub(crate) fn cached_facts(
+    /// A note's facts for a scan that needs no text, and has a place of its
+    /// own to keep them: the index on the disk may know them. `keep` puts them
+    /// in the shared cache too.
+    pub(crate) fn note_facts(
         &self,
         directory: &Dir,
         name: &std::ffi::OsStr,
         path: &str,
+        keep: bool,
     ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
-        self.cached(directory, name, path, false)
+        self.load(directory, name, path, false, keep)
     }
 
-    fn cached(
+    fn load(
         &self,
         directory: &Dir,
         name: &std::ffi::OsStr,
         path: &str,
         text: bool,
+        keep: bool,
     ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
         let stamp = match Stamp::read(directory, &name.to_string_lossy()) {
             Ok(stamp) => stamp,
@@ -341,7 +414,9 @@ impl Vault {
         #[cfg(feature = "fill-counters")]
         FILLS.with(|c| c.set(c.get() + 1));
         let entry = Arc::new(ParsedNote::read(&note, kept));
-        self.note_cache.insert(path, Arc::clone(&entry))?;
+        if keep {
+            self.note_cache.insert(path, Arc::clone(&entry))?;
+        }
         Ok(Some(entry))
     }
 
@@ -495,6 +570,17 @@ impl Vault {
 }
 
 impl ParsedNote {
+    /// The file it was read from in few bytes; 0 when that changed meanwhile.
+    fn mark(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hasher};
+        if self.stamp == Stamp::NEVER {
+            return 0;
+        }
+        let mut hasher = DefaultHasher::new();
+        hasher.write(&self.stamp.to_bytes());
+        hasher.finish().max(1)
+    }
+
     /// Reads a note; `stamp` is that of the file with this text.
     pub(crate) fn read(note: &pkm_core::Note, stamp: Stamp) -> Self {
         // One link extraction instead of two: `movable_links` (the move

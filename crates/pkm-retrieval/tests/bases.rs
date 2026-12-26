@@ -1,7 +1,7 @@
 //! Bases on a synthetic vault: filters, columns, sorting, grouping, dates,
 //! unsupported parts, and the automatic base.
 
-use pkm_retrieval::bases::{Base, NoteInput, QueryResult, query_json};
+use pkm_retrieval::bases::{Base, NoteInput, QueryResult, Rows, query_json};
 use serde_json::{Value, json};
 
 const DAY: i64 = 86_400_000;
@@ -316,7 +316,7 @@ views:
 #[test]
 fn the_automatic_base_has_a_view_per_type() {
     let notes = vault();
-    let base = Base::automatic(&notes);
+    let base = Base::automatic(&Rows::of_notes(&notes));
     let all = base.query(0, &notes, NOW);
     let views: Vec<&str> = all.views.iter().map(|view| view.name.as_str()).collect();
     assert_eq!(views, ["All notes", "person", "project"]);

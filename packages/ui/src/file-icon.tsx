@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { NoteHost, ObjectType } from "./host";
 import { Icon, iconFor, type IconName } from "./icons";
-import { fileKindLabel, fileKindOf, linkTypes, objectTypeOf } from "./object-shell-model.ts";
+import { fileKindLabel, fileKindOf, linkKey, linkTypes, objectTypeOf } from "./object-shell-model.ts";
+import { findPaths, listAt, MOST } from "./vault-paths.ts";
 import { fileLook } from "./object-look.ts";
 import type { Arranging } from "./use-arrangement.ts";
 import { typeColor } from "./type-color.ts";
@@ -12,18 +13,42 @@ const NONE: Known = { types: [], linked: () => undefined };
 /** The types of an object notebook and what its links lead to; empty in a plain one. */
 export const KnownObjects = createContext<Known>(NONE);
 
-/** Reads the names once and after files changed, so that a link shows its icon without asking for each. */
-export function useKnownObjects(host: Pick<NoteHost, "listPaths">, types: readonly ObjectType[] | null, refresh: number, arranging: Arranging): Known {
-  const [names, setNames] = useState("");
+/**
+ * Knows the types of the objects that links on the screen lead to. A link asks
+ * when it is drawn; all that ask together get one answer. After files changed
+ * the known ones are asked again, and only another type draws anything again.
+ */
+export function useKnownObjects(host: Pick<NoteHost, "listPaths" | "findPaths" | "pathsThere">, types: readonly ObjectType[] | null, refresh: number, arranging: Arranging): Known {
+  const [known, setKnown] = useState<ReadonlyMap<string, ObjectType | undefined>>(new Map());
+  const wanted = useRef(new Set<string>());
+  const timer = useRef(0);
+  const asking = useRef(async (_keys: string[]) => {});
+  asking.current = async (keys) => {
+    if (!types?.length || !keys.length) return;
+    const [{ paths }] = await findPaths(host, [{ names: keys, endings: [".md"], limit: MOST }], listAt(host, refresh));
+    const of = linkTypes(paths, types);
+    setKnown((now) => keys.every((key) => now.has(key) && now.get(key) === of(key)) ? now : new Map([...now, ...keys.map((key) => [key, of(key)] as const)]));
+  };
   const on = !!types?.length;
   useEffect(() => {
-    if (!on) return;
-    let live = true;
-    // One text: when no name changed, nothing is drawn again.
-    host.listPaths().then((paths) => { if (live) setNames(paths.filter((path) => /\.md$/i.test(path)).join("\n")); }, () => {});
-    return () => { live = false; };
-  }, [host, on, refresh]);
-  return useMemo(() => types?.length ? { types, linked: linkTypes(names ? names.split("\n") : [], types), ...arranging } : NONE, [names, types, arranging]);
+    if (on) void asking.current([...known.keys()]).catch(() => undefined);
+  }, [host, on, types, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return useMemo(() => {
+    if (!types?.length) return NONE;
+    const linked = (target: string) => {
+      const key = linkKey(target);
+      if (key && !known.has(key) && !wanted.current.has(key)) {
+        wanted.current.add(key);
+        if (wanted.current.size === 1) timer.current = window.setTimeout(() => {
+          const keys = [...wanted.current];
+          void asking.current(keys).catch(() => undefined).finally(() => { for (const one of keys) wanted.current.delete(one); });
+        }, 0);
+      }
+      return known.get(key);
+    };
+    return { types, linked, ...arranging };
+  }, [known, types, arranging]);
 }
 
 /** The icon beside the name of a note or a file: an object has its type's, in the type's colour. */

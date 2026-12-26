@@ -1,4 +1,5 @@
 import { FileIcon } from "./file-icon";
+import { pathsThere } from "./vault-paths.ts";
 import { Fragment, useEffect, useState } from "react";
 import type { NoteHost } from "./host";
 import type { Anchor } from "./preview";
@@ -23,19 +24,19 @@ export function MobileSearch({ host, open, back, recent = [], commands = [], typ
   onDeepSearch?: (query: string) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [paths, setPaths] = useState<string[] | null>(null);
+  const [there, setThere] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     let live = true;
-    void host.listPaths().then((next) => { if (live) setPaths(next); }, () => { if (live) setPaths([]); });
+    void pathsThere(host, recent).then((next) => { if (live) setThere(next); }, () => {});
     return () => { live = false; };
-  }, [host]);
+  }, [host]); // eslint-disable-line react-hooks/exhaustive-deps
   const command = query.startsWith("/");
   const term = command ? "" : query.trim();
   const { groups: all, pending, error, reading } = useSearch(host, term, { recent });
   const shown = (path: string) => !typeOf || typeOf(path) !== null;
   const groups = all.map(({ by, hits }) => ({ by, hits: hits.filter(({ path }) => shown(path)) })).filter(({ hits }) => hits.length);
   const best = groups[0]?.hits[0];
-  const last = !query ? recent.filter((path) => paths?.includes(path) && shown(path)).slice(0, 8) : [];
+  const last = !query ? recent.filter((path) => there.has(path) && shown(path)).slice(0, 8) : [];
   const actions = command ? matchCommands(commands, query.slice(1)) : term ? matchCommands(commands, term).slice(0, 4) : [];
   const where = (path: string) => typeOf ? typeOf(path) : folderOf(path);
   const [entered, setEntered] = useState(false);

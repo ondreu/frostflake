@@ -1,7 +1,7 @@
 // Earlier versions, the Trash, and taking the last change back: the same
 // snapshots, sync history and Trash the app's own views use.
 import { changeId, needs, record, rewriteChange, str, type ProposedChange } from "./ai-change.ts";
-import { allFiles, changedLines, localTime, noteNamed, oneFile, type AreaContext, type AreaModule } from "./ai-tool-kit.ts";
+import { allFiles, changedLines, namesOf, localTime, noteNamed, oneFile, type AreaContext, type AreaModule } from "./ai-tool-kit.ts";
 import { mergeDeleted } from "./deleted-model.ts";
 import { keepUpdated } from "./history.ts";
 import type { DeletedEntry, NoteHost, Snapshot } from "./host.ts";
@@ -29,7 +29,7 @@ async function versionOf(host: NoteHost, path: string, id: string): Promise<{ sa
 async function deletedFiles(host: NoteHost): Promise<DeletedEntry[]> {
   const trash = await host.listTrash?.() ?? [];
   const kept = await host.listRecentlyDeleted?.() ?? [];
-  const present = new Set(await allFiles(host));
+  const present = new Set(await allFiles(host, { names: kept.map((row) => row.path) }));
   return mergeDeleted(kept, trash).filter((row) => row.source === "trash" || !present.has(row.path));
 }
 
@@ -110,7 +110,7 @@ export const propose: AreaModule["propose"] = async (call, context) => {
         `Restore ${path} as saved ${saved}`, { path, ...changedLines(current.source, next) });
     }
     case "trash_file": {
-      const path = oneFile(await allFiles(host), str(call.args.path), "file");
+      const path = oneFile(await allFiles(host, namesOf(call.args.path)), str(call.args.path), "file");
       const revision = await revisionOf(host, path);
       const broken = await host.planDelete?.(path).catch(() => []) ?? [];
       const linking = [...new Set(broken.map((link) => link.path))];

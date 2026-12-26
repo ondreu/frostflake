@@ -114,16 +114,16 @@ fn search_criteria_validate_dates_shape_and_order() {
 
 #[test]
 fn vector_codec_boundaries_reject_zero_dim_and_truncation() {
-    assert_eq!(record_size(0), 68);
-    assert_eq!(record_size(3), 80);
+    assert_eq!(record_size(0), 24);
+    assert_eq!(record_size(3), 27);
     // Zero dimension header is damaged on decode (resealed CRC not needed:
     // encode_header writes a valid CRC, decode rejects dim==0).
-    let zero = encode_header("model", 0);
+    let zero = encode_header("model", 0, 1);
     assert_eq!(
         decode_header(&zero, "model"),
         Err(pkm_retrieval::vector_codec::HeaderError::Damaged)
     );
-    let good = encode_header("model", 4);
+    let good = encode_header("model", 4, 1);
     assert!(decode_header(&good, "model").is_ok());
     assert_eq!(
         decode_header(&good, "other"),

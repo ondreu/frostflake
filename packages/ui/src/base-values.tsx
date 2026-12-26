@@ -1,4 +1,6 @@
 import { LinkIcon } from "./file-icon";
+import { usePaths } from "./use-paths.ts";
+import { pathsOf } from "./vault-paths.ts";
 import { TagLink } from "./open-tag";
 import { mediaOf, mediaRole } from "./object-media.ts";
 import { typeColor } from "./type-color.ts";
@@ -241,24 +243,22 @@ function ListEditor({ name, options, value, onSave, flush }: {
 
 function LinkEditor({ host, name, target, value, onSave }: { host: NoteHost; name: string; target?: ObjectType; value: Json | undefined; onSave: (value: Json) => void }) {
   const [text, setText] = useState("");
-  const [every, setPaths] = useState<string[]>([]);
   // A link to a type offers that type's objects; without a folder of its own, every note.
   const folder = target && target.folder && !target.folder.includes("{{") ? `${target.folder}/` : "";
-  const paths = folder ? every.filter((path) => path.startsWith(folder) && !path.slice(folder.length).includes("/")) : every;
+  const paths = usePaths(host, { endings: [".md"], ...(folder ? { folder, direct: true } : {}) }, text).paths ?? [];
   const [problem, setProblem] = useState("");
-  useEffect(() => {
-    let live = true;
-    host.listPaths().then((all) => { if (live) setPaths(all.filter((path) => /\.md$/i.test(path))); }, () => {});
-    return () => { live = false; };
-  }, [host]);
   const query = text.trim().toLowerCase();
   const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
   const shown = paths.filter((path) => (leaf(path).toLowerCase().includes(query) || shownName(path).toLowerCase().includes(query)))
     .sort((a, b) => Number(!leaf(a).toLowerCase().startsWith(query)) - Number(!leaf(b).toLowerCase().startsWith(query)) || leaf(a).localeCompare(leaf(b)))
     .slice(0, 30);
   // A name two notes share is linked by its whole path.
-  const link = (path: string) => every.filter((other) => leaf(other).toLowerCase() === leaf(path).toLowerCase()).length > 1
-    ? `[[${path.replace(/\.md$/i, "")}|${leaf(path)}]]` : `[[${leaf(path)}]]`;
+  const link = async (path: string) => {
+    const named = await pathsOf(host, { endings: [".md"], names: [leaf(path)] }).catch(() => []);
+    return named.filter((other) => leaf(other).toLowerCase() === leaf(path).toLowerCase()).length > 1
+      ? `[[${path.replace(/\.md$/i, "")}|${leaf(path)}]]` : `[[${leaf(path)}]]`;
+  };
+  const choose = (path: string) => void link(path).then(onSave);
   const create = async () => {
     try {
       const made = target && host.createObject ? await host.createObject({ type: target.name, title: text.trim() })
@@ -271,10 +271,10 @@ function LinkEditor({ host, name, target, value, onSave }: { host: NoteHost; nam
   return <div className="bv-menu" onKeyDown={arrows}>
     <input autoFocus data-autofocus aria-label={name} value={text} placeholder={target ? t("objects.findOrCreate", "Find or add…") : t("bases.findNote", "Find a note…")}
       onChange={(event) => setText(event.currentTarget.value)}
-      onKeyDown={(event) => { if (event.key === "Enter" && shown[0]) { event.preventDefault(); onSave(link(shown[0])); } }} />
+      onKeyDown={(event) => { if (event.key === "Enter" && shown[0]) { event.preventDefault(); choose(shown[0]); } }} />
     <div className="bv-list">
       {!isBlank(value) && !query && <PickRow label={plainLink(String(value))} on onClick={() => onSave(value!)} />}
-      {shown.map((path) => <button key={path} type="button" className="bv-item" title={shownPath(path)} onClick={() => onSave(link(path))}>
+      {shown.map((path) => <button key={path} type="button" className="bv-item" title={shownPath(path)} onClick={() => choose(path)}>
         <Icon name={target ? iconFor(target.icon) : "file"} color={target && typeColor(target)} /><span className="bv-item-label">{shownName(path)}</span>
         {!folder && path.includes("/") && <span className="bv-item-detail">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>)}
       {query && host.createNote && !paths.some((path) => leaf(path).toLowerCase() === query) && <button type="button" className="bv-item"

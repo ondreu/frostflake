@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { usePaths } from "./use-paths.ts";
 import { boxOf } from "./base-popover";
 import { useDailySettings } from "./ai-daily";
 import type { VaultTask } from "./host.ts";
@@ -56,7 +57,6 @@ export function TaskDialog({ quick }: {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [field, setField] = useState<{ id: TaskField; at: Box } | null>(null);
-  const [paths, setPaths] = useState<string[]>([]);
   const objects = useNotebook() === "objects";
   /** A capture's task: a note of its own, or a line in a note. */
   const [ownNote, setOwnNote] = useState(false);
@@ -83,12 +83,7 @@ export function TaskDialog({ quick }: {
   useEffect(() => () => request?.closed?.(), [request]);
   const choosesNote = request !== null && !request.task && !request.insert;
   const { host } = store ?? {};
-  useEffect(() => {
-    if (!choosesNote || !host) return;
-    let live = true;
-    void host.listPaths().then((all) => { if (live) setPaths(all.filter((path) => /\.md$/i.test(path))); }, () => {});
-    return () => { live = false; };
-  }, [choosesNote, host]);
+  const paths = usePaths(host!, choosesNote && host ? { endings: [".md"] } : null, draft.target).paths ?? [];
 
   function close() {
     dialog.current?.close();

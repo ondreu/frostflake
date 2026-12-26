@@ -1,0 +1,97 @@
+import { useEffect, useRef, useState } from "react";
+import { BaseRows, Gone, isStopped } from "./base-rows.ts";
+import { errorMessage, type BaseResult, type NoteHost } from "./host";
+
+/** Rows that come with an answer; the others follow when they are scrolled to. */
+const FIRST = 200;
+/** Rows on paper. */
+export const PRINTED = 5_000;
+/** Groups that come with an answer, and that a button adds. */
+export const GROUPS = 200;
+
+export type Asked = {
+  /** Names what is open, also where it is no file. */
+  opened: string | null;
+  base: string | null;
+  /** The view as it is named outside, and where it is in the text. */
+  view: number;
+  at: number;
+  search: string;
+  source: string | null;
+  thisPath?: string;
+  /** Another number when files changed elsewhere. */
+  refresh: number;
+  print: boolean;
+};
+export type Loaded = { opened: string | null; view: number; search: string; result: BaseResult; rows: BaseRows; automatic: boolean };
+
+/**
+ * One view of a base, asked again whenever it may have changed. A question
+ * that another one overtakes is withdrawn, and what is on the screen stays
+ * until the new rows are here.
+ */
+export function useBaseRows(host: NoteHost, asked: Asked) {
+  const { opened, base, view, at, search, source, thisPath, refresh, print } = asked;
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
+  /** Counts the rows that came in, to draw them. */
+  const [, setCame] = useState(0);
+  /** The files written here since the last answer; null when others may have changed too. */
+  const written = useRef<Set<string> | null>(null);
+  const seen = useRef(refresh);
+  if (seen.current !== refresh) { seen.current = refresh; written.current = null; }
+  const options = { ...(source !== null ? { source } : {}), ...(thisPath ? { thisPath } : {}) };
+
+  /** Asks again: after writing these files, or when any may have changed. */
+  function again(paths: readonly string[] | null) {
+    written.current = paths && written.current && new Set([...written.current, ...paths]);
+    setVersion((count) => count + 1);
+  }
+
+  useEffect(() => {
+    let live = true;
+    let answered = false;
+    const stop = new AbortController();
+    const before = loaded?.opened === opened && loaded.view === view && loaded.search === search ? loaded.rows : null;
+    const told = written.current;
+    written.current = new Set();
+    host.askBase(base, { view: at, search, rows: print ? PRINTED : FIRST, groups: Math.max(GROUPS, before?.groups.length ?? 0), properties: true, windows: before?.windows() ?? [] },
+      { ...options, ...(told ? { changed: [...told] } : {}), signal: stop.signal }).then(
+      (result) => {
+        if (!live) return;
+        answered = true;
+        before?.end();
+        const rows = new BaseRows(host, result, () => setCame((count) => count + 1), (problem) => {
+          if (!live) return;
+          if (isStopped(problem)) again([]); else setError(errorMessage(problem));
+        }, before);
+        setLoaded({ opened, view, search, result, rows, automatic: base === null && source === null });
+        setError("");
+        // What was shown at once may be from before a change made elsewhere.
+        if (result.old) again(null);
+      },
+      (problem) => { if (live) { setLoaded(null); setError(errorMessage(problem)); } },
+    );
+    return () => {
+      live = false;
+      if (answered) return;
+      stop.abort();
+      // Nothing came of this question, so the next one says what it said.
+      written.current = told && written.current && new Set([...told, ...written.current]);
+    };
+  }, [host, opened, view, at, refresh, version, source, thisPath, search, print]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * Does something with every row of the view. An answer that is not kept any
+   * more is asked again once, and `work` starts over. `found` keeps to what was searched for.
+   */
+  async function withRows<T>(work: (rows: BaseRows) => Promise<T>, found = true): Promise<T> {
+    if (loaded && (found || !loaded.search)) {
+      try { return await work(loaded.rows); } catch (problem) { if (!(problem instanceof Gone)) throw problem; }
+    }
+    return work(new BaseRows(host, await host.askBase(base, { view: at, search: found ? search : "" }, options)));
+  }
+
+  return { loaded, error, again, withRows };
+}

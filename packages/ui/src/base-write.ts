@@ -156,17 +156,18 @@ export const canDragRow = (row: { path: string }, writable: boolean, mobile = fa
   writable && !mobile && isNotePath(row.path);
 
 /** Takes back every step it can; a refusal or failure names that note and leaves the others to be undone. */
-export async function undoSteps(host: NoteHost, steps: readonly UndoStep[]): Promise<{ refused: string[]; failed: { path: string; problem: unknown }[] }> {
+export async function undoSteps(host: NoteHost, steps: readonly UndoStep[], stopped?: (done: number) => Promise<boolean>): Promise<{ refused: string[]; failed: { path: string; problem: unknown }[]; /** What it was stopped before. */ left: UndoStep[] }> {
   const refused: string[] = [];
   const failed: { path: string; problem: unknown }[] = [];
-  for (const step of [...steps].reverse()) {
+  for (const [index, step] of [...steps].reverse().entries()) {
+    if (await stopped?.(index)) return { refused, failed, left: steps.slice(0, steps.length - index) };
     try {
       if (!await undoWrite(host, step)) refused.push(step.path);
     } catch (problem) {
       failed.push({ path: step.path, problem });
     }
   }
-  return { refused, failed };
+  return { refused, failed, left: [] };
 }
 
 /** Takes back one write. False when the file has changed since: then nothing is written. */

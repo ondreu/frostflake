@@ -137,6 +137,7 @@ rest2() {
   node scripts/web_run13_probe.mjs "$@"
   node scripts/web_bases.mjs "$@"
   node scripts/web_new_base.mjs "$@"
+  node scripts/web_large_base_probe.mjs
   node scripts/web_type_view_probe.mjs "$@"
   node scripts/web_object_shell_probe.mjs
   node scripts/web_objects_explorer_probe.mjs

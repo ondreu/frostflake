@@ -1,6 +1,6 @@
 // The Home dashboard, pins, saving an attachment and reading a PDF.
 import { bytes, changeId, needs, problem, str, type ProposedChange } from "./ai-change.ts";
-import { allFiles, noteNamed, oneFile, type AreaContext, type AreaModule } from "./ai-tool-kit.ts";
+import { allFiles, namesOf, noteNamed, oneFile, type AreaContext, type AreaModule } from "./ai-tool-kit.ts";
 import { addCardGeometry, EMPTY_HEARTH } from "./hearth-grid.ts";
 import { removeCardFromLayout } from "./hearth-layout-flow.ts";
 import { cardArtifact, followed } from "./hearth-link.ts";
@@ -214,7 +214,7 @@ export const read: AreaModule["read"] = async (call, context: AreaContext) => {
       return pins.length ? JSON.stringify(pins.map((pin, at) => ({ position: at + 1, path: pin.path, ...(pin.missing ? { missing: true } : {}) }))) : "Nothing is pinned.";
     }
     case "read_pdf": {
-      const path = oneFile((await allFiles(host)).filter((item) => /\.pdf$/i.test(item)), str(args.path), "PDF");
+      const path = oneFile((await allFiles(host, namesOf(args.path))).filter((item) => /\.pdf$/i.test(item)), str(args.path), "PDF");
       const from = Math.max(1, Math.floor(Number(args.from_page) || 1)), to = Math.floor(Number(args.to_page) || from + 99);
       needs(to >= from, "The last page comes before the first.");
       const file = await core(host.readAttachment!(path));

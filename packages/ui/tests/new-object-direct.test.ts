@@ -1,3 +1,4 @@
+import { numbered } from "../src/vault-paths.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -83,7 +84,8 @@ async function runHandler(): Promise<Calls> {
     busy: false,
     canWrite: true,
     started: { current: "" },
-    paths: ["People/New Person.md"],
+    numbered,
+    newObjectTitle: (model as Record<string, unknown>).newObjectTitle,
     setBusy: () => {},
     setProblem: (value: string) => { calls.problem = value; },
     precheckObject: model.precheckObject,

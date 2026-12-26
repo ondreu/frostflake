@@ -502,3 +502,53 @@ fn a_title_changed_in_the_inbox_names_the_file_only_when_it_is_finished() {
     assert_eq!(listed(&vault), [path.as_str()]);
     assert_eq!(finish(&vault, &path, "done", ""), "Inbox/Better idea.md");
 }
+
+/// What is in the Inbox is remembered between listings, and with an index on
+/// the disk known without the notes: both say what a first look says.
+#[test]
+fn a_repeated_inbox_listing_follows_the_files_and_the_rule() {
+    let (root, _state, vault) = fixture(&[
+        (
+            "Inbox/One.md",
+            "---\ninbox: phone\ntitle: First\n---\nCall #later\n",
+        ),
+        ("Two.md", "Body with #later in it\n"),
+        ("Three.md", "nothing\n"),
+        ("Done.md", "---\ninbox: phone\nprocessed: true\n---\n"),
+    ]);
+    let kept = tempfile::tempdir().unwrap();
+    let index = tempfile::tempdir().unwrap();
+    let on_disk = Vault::open_with_batch_state(root.path(), kept.path()).unwrap();
+    #[cfg(feature = "disk-index")]
+    on_disk.keep_index(index.path()).unwrap();
+    let _ = &index;
+    let same = |wanted: &[&str]| {
+        let fresh_state = tempfile::tempdir().unwrap();
+        let fresh = Vault::open_with_batch_state(root.path(), fresh_state.path()).unwrap();
+        for vault in [&vault, &on_disk, &fresh] {
+            #[cfg(feature = "fill-counters")]
+            vault.walk_again_for_tests();
+            assert_eq!(listed(vault), wanted);
+        }
+        let json = |vault: &Vault| serde_json::to_value(vault.list_inbox().unwrap()).unwrap();
+        assert_eq!(json(&vault), json(&fresh));
+        assert_eq!(json(&on_disk), json(&fresh));
+    };
+    same(&["Inbox/One.md"]);
+    same(&["Inbox/One.md"]);
+    fs::write(
+        root.path().join("Three.md"),
+        "---\ninbox: web\n---\nnow it is\n",
+    )
+    .unwrap();
+    fs::write(root.path().join("Inbox/One.md"), "taken out of it\n").unwrap();
+    same(&["Three.md"]);
+    vault
+        .save_rules(change(
+            json!({"inbox": {"rule": {"conditions": [{"tag": "later"}]}}}),
+        ))
+        .unwrap();
+    same(&["Two.md"]);
+    fs::remove_file(root.path().join("Two.md")).unwrap();
+    same(&[]);
+}

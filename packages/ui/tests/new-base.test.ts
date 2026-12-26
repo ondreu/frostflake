@@ -20,7 +20,7 @@ function fakeHost(taken: string[]) {
       calls.push({ path, view });
       // The bytes the core's automatic-view materialiser writes. A fake
       // store cannot parse YAML: the browser probe checks this source with
-      // the real core through host.queryBase(path, 0).
+      // the real core through host.askBase(path).
       written.set(path, "views:\n  - type: table\n    name: All notes\n    order:\n      - file.name\n");
       return { path, revision: "r1" };
     },

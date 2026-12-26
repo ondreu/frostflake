@@ -5,6 +5,7 @@
 import { fileColumn, isChoice } from "./base-model.ts";
 import { composeBase } from "./base-write.ts";
 import type { BaseFilter, BaseResult, NoteHost } from "./host";
+import { pathsOf } from "./vault-paths.ts";
 
 export type NewBaseReceipt = { path: string; revision: string };
 
@@ -27,6 +28,9 @@ export function newBasePath(folder: string, taken: readonly string[], wanted = "
   }
   return at(name);
 }
+
+/** The files a new base may not be named like. */
+export const baseNames = (host: NoteHost): Promise<string[]> => pathsOf(host, { endings: [".base"] });
 
 /** A saved base opens in its own folder; the automatic base starts at the root. */
 export function newBaseFolder(base: string | null): string {
@@ -63,7 +67,7 @@ export function defaultColumns(properties: BaseResult["properties"], total: numb
 export async function newBaseSource(host: NoteHost, covers: BaseCovers): Promise<string> {
   const baseFilters = coversFilter(covers);
   const first = await composeBase(host, { kind: "table", name: "Table", baseFilters, order: ["file.name"] });
-  const { properties, total } = await host.queryBase(null, 0, { source: first });
+  const { properties, total } = await host.askBase(null, { properties: true }, { source: first });
   return composeBase(host, { kind: "table", name: "Table", baseFilters, order: defaultColumns(properties, total, covers) });
 }
 
@@ -71,7 +75,7 @@ export async function newBaseSource(host: NoteHost, covers: BaseCovers): Promise
 export async function createNewBase(host: NoteHost, folder: string): Promise<NewBaseReceipt> {
   if (!host.createBaseFile) throw new Error("This host cannot create base files.");
   let taken: string[] = [];
-  try { taken = await host.listPaths(); } catch { /* plan with what we know */ }
+  try { taken = await baseNames(host); } catch { /* plan with what we know */ }
   const path = newBasePath(folder, taken);
   if (!host.planBaseViewEdit) return host.createBaseFile({ path, view: 0 });
   return host.createBaseFile({ path, source: await newBaseSource(host, folder ? { by: "folder", value: folder } : { by: "all", value: "" }) });

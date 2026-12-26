@@ -28,7 +28,7 @@ export type NoteChanges = { changed: NoteText[]; gone: string[]; /** Every file 
 export type NoteStep = {
   /** Every file outside hidden folders; only in the first step. */
   files?: Listed[];
-  changed: (NoteText & { modified: number | null })[];
+  changed: (NoteText & { size: number; modified: number | null })[];
   gone: string[];
   /** Notes still to be read. */
   left: number;
@@ -87,7 +87,7 @@ export function noteSteps(store: Source, clock: () => number = Date.now, first?:
           // Kept only when the time says for sure that these are the bytes of that listing.
           if (modified !== null && started - modified > SETTLED_MS && size !== null && stored.bytes.length === size) kept.set(path, { size, modified });
           try {
-            step.changed.push({ path, source: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes), revision: stored.revision, modified });
+            step.changed.push({ path, source: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes), revision: stored.revision, size: size ?? stored.bytes.length, modified });
             told.add(path);
             return;
           } catch { /* not a note */ }

@@ -50,6 +50,14 @@
 .bv-empty { display: grid; justify-items: center; gap: var(--space-3); padding: var(--space-9) var(--space-5); color: var(--color-text-muted); text-align: center; }
 .bv-empty p { margin: 0; }
 .bv-show-more { align-self: center; }
+/* Rows that are still being read keep their place. */
+.bv-rows .bv-wait, .bv-tl-row.bv-wait, .bv-table .bv-wait td { height: var(--row-height); }
+.bv-card.bv-wait { min-height: 96px; }
+.bv-undated-item.bv-wait { width: 140px; min-height: var(--row-height); }
+.bv-cards > [data-space], .bv-col-cards > [data-space] { grid-column: 1 / -1; }
+.bv-rows > li[data-space] { min-height: 0; padding: 0; border: 0; }
+.bv-stretch { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding-block: var(--space-3); color: var(--color-text-muted); font-size: var(--type-meta); font-variant-numeric: tabular-nums; }
+.bv-progress { font-variant-numeric: tabular-nums; }
 
 /* ---------- values ---------- */
 .bv-pill { display: inline-flex; align-items: center; gap: var(--space-3); max-width: 100%; padding: 1px var(--space-3); border-radius: var(--radius-pill); font-size: var(--type-meta); font-weight: 600; line-height: 1.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -170,6 +178,7 @@ label.bv-check { display: inline-flex; gap: var(--space-3); font-size: inherit; 
 /* ---------- board ---------- */
 .bv-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 300px); align-items: start; gap: var(--space-3); min-width: 0; overflow-x: auto; padding-bottom: var(--space-3); scroll-snap-type: x proximity; }
 .bv-col { display: grid; align-content: start; gap: var(--space-3); min-height: 120px; padding: var(--space-3); border-radius: var(--radius-card); background: var(--color-surface-2); scroll-snap-align: start; }
+.bv-col-cards { display: grid; gap: var(--space-3); min-width: 0; }
 .bv-col[data-over] { box-shadow: inset 0 0 0 2px var(--color-accent-strong); }
 .bv-col h3 { display: flex; align-items: center; gap: var(--space-3); margin: 0; padding: var(--space-2); font-size: var(--type-ui); font-weight: 600; min-width: 0; }
 .bv-card[draggable="true"] { cursor: grab; }

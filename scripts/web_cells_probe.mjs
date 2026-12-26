@@ -353,7 +353,7 @@ async function walk(browser, view) {
       const { host } = window.pkmSpike;
       const { types } = await host.objectTypes();
       const out = {};
-      for (const type of types) out[type.name] = (await host.queryBase(type.base, 0)).views[0].layout;
+      for (const type of types) out[type.name] = (await host.askBase(type.base, { only: "views" })).views[0].layout;
       return out;
     });
     assert.deepEqual([layouts.Daily, layouts.File, layouts.Book], ["cards", "gallery", "gallery"], JSON.stringify(layouts));

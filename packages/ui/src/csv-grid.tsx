@@ -24,7 +24,7 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
   openPath: PartsContext["openPath"];
 }) {
   const [editing, setEditing] = useState(false);
-  const [suggestions, setSuggestions] = useState({ paths: [] as string[], tags: [] as string[] });
+  const [tags, setTags] = useState<string[]>([]);
   const saved = (next: Snapshot, index: number | undefined, written: boolean, followed: string[] = []) => {
     onNote(next, index);
     if (written) onStatus?.(followed.length ? t("csv.savedFollowed", "Saved. Formulas in {files} follow.", { files: followed.map((path) => path.slice(path.lastIndexOf("/") + 1)).join(", ") })
@@ -41,9 +41,7 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
   }, [mark, writer]);
   useEffect(() => {
     let live = true;
-    const paths = host.listPaths?.().catch(() => [] as string[]) ?? [];
-    const tags = host.tagTree?.().then((tree) => tree.tags.map((tag) => tag.name)).catch(() => [] as string[]) ?? [];
-    void Promise.all([paths, tags]).then(([paths, tags]) => { if (live) setSuggestions({ paths, tags }); });
+    void host.tagTree?.().then((tree) => tree.tags.map((tag) => tag.name)).then((all) => { if (live) setTags(all); }, () => {});
     return () => { live = false; };
   }, [host]);
   const values = useMemo(() => rows?.map((row, r) => row.map((raw, c) =>
@@ -72,7 +70,7 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
       plan={canWrite ? (edit) => writer.structure(edit, rows) : undefined}
       undo={writer.canUndo() ? () => void writer.undo() : undefined} redo={writer.canRedo() ? () => void writer.redo() : undefined}
       preview={(at, formula) => tryFormula(host, { note, blockIndex }, at, formula)}
-      notePaths={suggestions.paths} tags={suggestions.tags}
+      noteHost={host} tags={tags}
       onExportCsv={() => void files.exportCsv(`${name}.csv`, rows, values)}
       workbookActions={<>
         {host.sheetExchange && <GridMenuItem icon="download" onClick={() => void exportXlsx()}>{t("grid.exportXlsx", "Export XLSX")}</GridMenuItem>}

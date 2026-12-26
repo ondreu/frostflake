@@ -12,7 +12,6 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -29,6 +28,7 @@ use crate::disk_index::{self, DiskIndex, Trouble};
 use crate::listing::{is_artifact, is_base, is_canvas, is_excalidraw, is_markdown, is_sheet};
 #[cfg(feature = "disk-index")]
 use crate::note_cache::ParsedNote;
+use crate::search::{LIKELY, Likely};
 use crate::sync_replica::Stamp;
 use crate::walk::walk;
 use crate::{Vault, VaultError, load_note};
@@ -70,12 +70,88 @@ pub struct FoundByMeaning {
     pub read: Reading,
 }
 
-struct ReadPassage {
-    range: Range<usize>,
-    /// Too short to be shown as found by its meaning.
-    brief: bool,
-    key: String,
-    vector: Arc<[f32]>,
+/// Notes up to this many are compared with each other as the model reads them,
+/// which takes the square of the time and keeps a list for each. In a larger
+/// vault a note is compared with the others when it is asked for.
+const COMPARED: usize = 20_000;
+
+/// What the model has read, by the notes' numbers in the index.
+#[derive(Default)]
+struct ReadByModel {
+    notes: Vec<Option<ReadNoteOf>>,
+    done: usize,
+    /// The notes before this one are read or no notes.
+    next: u32,
+}
+
+struct ReadNoteOf {
+    /// The slot of each passage's vector, in their order.
+    passages: Box<[u32]>,
+    /// Which text it was: see [`Kept::mark`].
+    mark: u64,
+    /// One over the length of all its vectors together, which is what it is
+    /// compared with the others by; 0 when they say nothing.
+    scale: f32,
+}
+
+/// Marks a passage that is too short to be shown as found by its meaning.
+const BRIEF: u32 = 1 << 31;
+
+impl ReadByModel {
+    fn get(&self, number: u32) -> Option<&ReadNoteOf> {
+        self.notes.get(number as usize)?.as_ref()
+    }
+
+    fn insert(&mut self, number: u32, note: ReadNoteOf) {
+        let at = number as usize;
+        if self.notes.len() <= at {
+            self.notes.resize_with(at + 1, || None);
+        }
+        self.done += usize::from(self.notes[at].replace(note).is_none());
+    }
+
+    fn remove(&mut self, number: u32) {
+        if let Some(known) = self.notes.get_mut(number as usize)
+            && known.take().is_some()
+        {
+            self.done -= 1;
+        }
+        self.next = self.next.min(number);
+    }
+
+    /// Forgets the notes that are other ones now.
+    #[cfg(feature = "disk-index")]
+    fn check(&mut self, mark: impl Fn(u32) -> Option<u64>) -> bool {
+        let gone: Vec<u32> = self
+            .iter()
+            .filter(|(number, note)| mark(*number) != Some(note.mark))
+            .map(|(number, _)| number)
+            .collect();
+        gone.iter().for_each(|number| self.remove(*number));
+        !gone.is_empty()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (u32, &ReadNoteOf)> {
+        self.notes
+            .iter()
+            .enumerate()
+            .filter_map(|(number, note)| Some((number as u32, note.as_ref()?)))
+    }
+}
+
+/// The sum of a note's vectors and one over its length.
+fn together(vectors: &[Vec<f32>]) -> (Vec<f32>, f32) {
+    let mut sum = vectors.first().cloned().unwrap_or_default();
+    for vector in vectors.iter().skip(1) {
+        sum.iter_mut().zip(vector).for_each(|(a, b)| *a += b);
+    }
+    let length = sum.iter().map(|value| value * value).sum::<f32>().sqrt();
+    let scale = if length > f32::EPSILON {
+        1.0 / length
+    } else {
+        0.0
+    };
+    (sum, scale)
 }
 
 /// When a file was last written, as the index keeps it.
@@ -176,6 +252,14 @@ impl Known<'_> {
 }
 
 impl Known<'_> {
+    fn number(&self, path: &str) -> Option<u32> {
+        match self {
+            Self::Memory(memory) => memory.index.number(path),
+            #[cfg(feature = "disk-index")]
+            Self::Disk(table) => table.number(path),
+        }
+    }
+
     /// The stamp a file had when the vault was last looked through, for the
     /// index in memory.
     fn stamp(&self, path: &str) -> Option<Stamp> {
@@ -215,28 +299,37 @@ impl Kept {
         }
     }
 
+    /// Tells the file at a number, as it is now, from any other.
+    fn mark(&self, number: u32) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let stamp = match self {
+            Self::Memory(memory) => memory.stamps.get(number as usize)?.to_bytes(),
+            #[cfg(feature = "disk-index")]
+            Self::Disk(index) => index.table().stamp(number)?,
+        };
+        let mut hasher = std::hash::DefaultHasher::new();
+        (self.path(number)?, stamp).hash(&mut hasher);
+        Some(hasher.finish())
+    }
+
+    fn number(&self, path: &str) -> Option<u32> {
+        self.known().number(path)
+    }
+
+    fn is_note(&self, number: u32) -> bool {
+        match self {
+            Self::Memory(memory) => memory.index.card(number).is_some_and(Card::is_note),
+            #[cfg(feature = "disk-index")]
+            Self::Disk(index) => index.card(number).is_some_and(Card::is_note),
+        }
+    }
+
     fn files(&self) -> usize {
         match self {
             Self::Memory(memory) => memory.index.files(),
             #[cfg(feature = "disk-index")]
             Self::Disk(index) => index.files(),
         }
-    }
-
-    /// The notes whose text was read.
-    fn notes(&self) -> impl Iterator<Item = &str> {
-        (0..self.numbers()).filter_map(|number| match self {
-            Self::Memory(memory) => memory
-                .index
-                .card(number)
-                .filter(|card| card.is_note())
-                .map(Card::path),
-            #[cfg(feature = "disk-index")]
-            Self::Disk(index) => index
-                .card(number)
-                .filter(|card| card.is_note())
-                .map(Card::path),
-        })
     }
 
     fn has_note(&self, path: &str) -> bool {
@@ -314,13 +407,16 @@ struct State {
     #[cfg(feature = "disk-index")]
     repairs: u32,
     /// Those the model has read.
-    read: HashMap<String, Vec<ReadPassage>>,
-    /// Those of them that mean much the same.
+    read: ReadByModel,
+    /// Those of them that mean much the same, while there are not too many.
     near: NearNotes,
     /// When the last walk ended and how long it took.
     walked: Option<(Instant, Duration)>,
     /// Whether vectors of passages that are gone were dropped since the last change.
     pruned: bool,
+    /// Instead of [`COMPARED`].
+    #[cfg(feature = "fill-counters")]
+    compared: Option<usize>,
     /// Texts read into the index so far.
     #[cfg(feature = "fill-counters")]
     texts: u64,
@@ -360,7 +456,7 @@ impl Finder {
 
     pub(crate) fn forget_vectors(&self) {
         let mut state = self.lock();
-        state.read.clear();
+        state.read = ReadByModel::default();
         state.near.clear();
         state.pruned = false;
     }
@@ -378,6 +474,15 @@ enum Look {
 }
 
 impl State {
+    /// Whether the notes are too many to be compared with each other.
+    fn is_large(&self) -> bool {
+        #[cfg(feature = "fill-counters")]
+        if let Some(compared) = self.compared {
+            return self.kept.files() > compared;
+        }
+        self.kept.files() > COMPARED
+    }
+
     /// Forgets everything that is derived from the notes; the file on the
     /// disk, if there is one, is as good as before.
     fn forget(&mut self) {
@@ -415,7 +520,7 @@ impl State {
         self.waiting.clear();
         self.queued.clear();
         self.walked = None;
-        self.read.clear();
+        self.read = ReadByModel::default();
         self.near.clear();
         self.pruned = false;
         // They hold tasks under the filter of before.
@@ -525,32 +630,36 @@ impl State {
         let known = self.kept.known();
         // Every client shares this index, so it holds the whole vault; what a
         // client may read is decided for each answer.
-        let looks = walk(&vault.root, |directory, name, path| {
-            let note = is_markdown(name);
-            if !(note
-                || is_base(name)
-                || is_sheet(name)
-                || is_canvas(name)
-                || is_excalidraw(name)
-                || is_artifact(name))
-            {
-                return Ok(None);
-            }
-            let stamp = match Stamp::read(directory, name) {
-                Ok(stamp) => stamp,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(error) => return Err(error.into()),
-            };
-            Ok(Some(match known.look(path, &stamp) {
-                (Some(number), true) => Look::Same(number),
-                (number, _) => Look::Changed {
-                    number,
-                    path: path.to_owned(),
-                    stamp,
-                    note,
-                },
-            }))
-        })?;
+        let looks = walk(
+            &vault.root,
+            |_| true,
+            |directory, name, path| {
+                let note = is_markdown(name);
+                if !(note
+                    || is_base(name)
+                    || is_sheet(name)
+                    || is_canvas(name)
+                    || is_excalidraw(name)
+                    || is_artifact(name))
+                {
+                    return Ok(None);
+                }
+                let stamp = match Stamp::read(directory, name) {
+                    Ok(stamp) => stamp,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                    Err(error) => return Err(error.into()),
+                };
+                Ok(Some(match known.look(path, &stamp) {
+                    (Some(number), true) => Look::Same(number),
+                    (number, _) => Look::Changed {
+                        number,
+                        path: path.to_owned(),
+                        stamp,
+                        note,
+                    },
+                }))
+            },
+        )?;
         let mut there = vec![false; self.kept.numbers() as usize];
         let mut changed = Vec::new();
         for look in looks {
@@ -616,8 +725,8 @@ impl State {
                         if std::mem::replace(&mut self.queued[number], true) {
                             continue;
                         }
+                        self.read.remove(number as u32);
                     }
-                    self.read.remove(&path);
                     self.near.remove(&path);
                     self.pruned = false;
                 }
@@ -644,8 +753,17 @@ impl State {
             if self.begin_again(vault).is_err() {
                 self.kept = Kept::default();
             }
-        } else if let Err(trouble) = index.take_over() {
-            self.repair(vault, trouble);
+            return;
+        }
+        match index.take_over() {
+            Ok(false) => {}
+            Ok(true) => {
+                if self.read.check(|number| self.kept.mark(number)) {
+                    self.near.clear();
+                    self.pruned = false;
+                }
+            }
+            Err(trouble) => self.repair(vault, trouble),
         }
     }
 
@@ -667,7 +785,7 @@ impl State {
                 }
             }
         }
-        self.read.remove(path);
+        self.read.remove(number);
         self.near.remove(path);
         self.pruned = false;
     }
@@ -709,7 +827,9 @@ impl State {
             memory.index.put(file);
             memory.links.remove(path);
         }
-        self.read.remove(path);
+        if let Some(number) = self.kept.number(path) {
+            self.read.remove(number);
+        }
         self.near.remove(path);
         self.pruned = false;
         Ok(())
@@ -741,7 +861,7 @@ impl State {
                 }
             }
         }
-        self.read.remove(path);
+        self.read.remove(number);
         self.near.remove(path);
         self.pruned = false;
         Ok(())
@@ -794,10 +914,17 @@ impl State {
                 .count(),
         };
         Reading {
-            done: self.read.len(),
+            done: self.read.done,
             total: self.kept.note_count() + waiting,
         }
     }
+}
+
+/// The first [`LIKELY`] paths that `fits` leaves.
+fn fitting(near: &[(f32, &str)], fits: impl Fn(&str) -> bool) -> Vec<String> {
+    let paths = near.iter().map(|(_, path)| *path);
+    let fitting = paths.filter(|path| fits(path)).take(LIKELY);
+    fitting.map(str::to_owned).collect()
 }
 
 /// A note whose text cannot be read is found by its name.
@@ -945,6 +1072,12 @@ impl Vault {
     pub fn similar_notes(&self, path: &str, limit: usize) -> Result<Vec<SimilarHit>, VaultError> {
         self.finder.lock().refresh(self, PIECE)?;
         self.read_all()?;
+        if self.is_large()? {
+            if let Some(near) = self.near_to(path, limit)? {
+                return Ok(near);
+            }
+            return self.like_by_words(path, limit);
+        }
         let near = self.near_pairs(&SimilarOptions {
             per_note: limit.max(DEFAULT_PER_NOTE),
             max_pairs: MAX_PAIRS,
@@ -961,6 +1094,10 @@ impl Vault {
                 })
                 .collect());
         }
+        self.like_by_words(path, limit)
+    }
+
+    fn like_by_words(&self, path: &str, limit: usize) -> Result<Vec<SimilarHit>, VaultError> {
         loop {
             let mut state = self.finder.lock();
             if let Some(hits) = ask!(state, self, |search| search.similar_to(
@@ -1059,26 +1196,34 @@ impl Vault {
                     .map_err(io::Error::other)?,
             )
         };
+        // So does the look at all vectors, which are on the disk.
+        let scores = match &query {
+            None => None,
+            Some(query) => Some(dense.reading().scores(query)?),
+        };
         let mut state = self.finder.lock();
-        let hits = match query {
+        let hits = match scores {
             None => Vec::new(),
-            Some(query) => loop {
+            Some(scores) => loop {
                 let found = ask!(state, self, |search| {
-                    let scored = state.read.iter().flat_map(|(path, passages)| {
-                        let query = &query;
-                        passages
-                            .iter()
-                            .filter(|passage| !passage.brief)
-                            .map(move |passage| {
-                                let score = query
-                                    .iter()
-                                    .zip(passage.vector.iter())
-                                    .map(|(a, b)| a * b)
-                                    .sum();
-                                (path.as_str(), passage.range.clone(), score)
-                            })
+                    let nearest = state.read.iter().filter_map(|(number, note)| {
+                        let long = note.passages.iter().enumerate();
+                        let (passage, score) = long
+                            .filter(|(_, slot)| *slot & BRIEF == 0)
+                            .filter_map(|(at, slot)| Some((at, scores.get(*slot)?)))
+                            .reduce(|best, one| if one.1 > best.1 { one } else { best })?;
+                        Some((state.kept.path(number)?, passage, score))
                     });
-                    search.by_meaning(request, scored, alone, |path| self.access.can_read(path))
+                    search.by_meaning_at(
+                        request,
+                        nearest,
+                        alone,
+                        |path| self.access.can_read(path),
+                        |path, text, passage| {
+                            let passages = pkm_retrieval::find::model_passages(path, text);
+                            Some(passages.get(*passage)?.range.clone())
+                        },
+                    )
                 });
                 if let Some(found) = found {
                     break found.map_err(|_| VaultError::InvalidSearchCriteria)?;
@@ -1105,19 +1250,14 @@ impl Vault {
         loop {
             let next = {
                 let mut state = self.finder.lock();
-                let path = state
-                    .kept
-                    .notes()
-                    .find(|path| !state.read.contains_key(*path))
-                    .map(str::to_owned);
+                let unread = (state.read.next..state.kept.numbers()).find(|number| {
+                    state.read.get(*number).is_none() && state.kept.is_note(*number)
+                });
+                state.read.next = unread.unwrap_or_else(|| state.kept.numbers());
+                let path = unread.and_then(|number| state.kept.path(number).map(str::to_owned));
                 if path.is_none() && state.waiting.is_empty() && !state.pruned {
-                    let live = state
-                        .read
-                        .values()
-                        .flatten()
-                        .map(|passage| passage.key.clone())
-                        .collect();
-                    dense.keep_only(&live);
+                    let read = state.read.iter().flat_map(|(_, note)| &note.passages);
+                    dense.keep_only(read.map(|slot| slot & !BRIEF));
                     state.pruned = true;
                 }
                 path.map(|path| {
@@ -1131,26 +1271,14 @@ impl Vault {
             let Some((path, source, passages)) = next else {
                 break;
             };
-            let keys: Vec<(String, &str)> = passages
+            let chunks: Vec<&str> = passages.iter().map(|one| one.chunk.as_str()).collect();
+            let slots = dense.slots_of(&chunks).map_err(io::Error::other)?;
+            let vectors = dense.reading().vectors(&slots)?;
+            let (sum, scale) = together(&vectors);
+            let read = slots
                 .iter()
-                .map(|passage| {
-                    let key = pkm_core::Note::from_source(passage.chunk.clone())
-                        .revision()
-                        .to_string();
-                    (key, passage.chunk.as_str())
-                })
-                .collect();
-            let vectors = dense.vectors_of(&keys).map_err(io::Error::other)?;
-            let read: Vec<ReadPassage> = passages
-                .iter()
-                .zip(keys)
-                .zip(vectors)
-                .map(|((passage, (key, _)), vector)| ReadPassage {
-                    range: passage.range.clone(),
-                    brief: passage.brief,
-                    key,
-                    vector,
-                })
+                .zip(&passages)
+                .map(|(slot, passage)| slot | if passage.brief { BRIEF } else { 0 })
                 .collect();
             let mut state = self.finder.lock();
             // The model or the note may have changed meanwhile.
@@ -1158,16 +1286,30 @@ impl Vault {
                 break;
             }
             let now = state.kept.text(&path, self).unwrap_or_else(|| "".into());
-            if now == source && state.kept.has_note(&path) {
-                let vectors = read.iter().map(|passage| &*passage.vector);
-                state.near.set(&path, vectors, dense.embedder.unrelated());
-                state.read.insert(path, read);
+            if now == source
+                && let Some(number) = state.kept.number(&path)
+                && state.kept.is_note(number)
+                && let Some(mark) = state.kept.mark(number)
+            {
+                if state.is_large() {
+                    state.near.clear();
+                } else {
+                    let vectors = Some(&*sum).filter(|sum| !sum.is_empty());
+                    state.near.set(&path, vectors, dense.embedder.unrelated());
+                }
+                let note = ReadNoteOf {
+                    passages: read,
+                    mark,
+                    scale,
+                };
+                state.read.insert(number, note);
             }
             drop(state);
             if started.elapsed() >= budget {
                 break;
             }
         }
+        dense.write();
         Ok(self.finder.lock().read_by_model())
     }
 
@@ -1185,6 +1327,160 @@ impl Vault {
         )
     }
 
+    /// Whether there are too many notes to read or compare them all for one
+    /// answer.
+    pub(crate) fn is_large(&self) -> Result<bool, VaultError> {
+        let mut state = self.finder.lock();
+        if state.walked.is_none() {
+            state.walk(self)?;
+        }
+        Ok(state.is_large())
+    }
+
+    /// The notes that hold most of the words of `query`, and with the model
+    /// those nearest to it in meaning. See [`Search::likely`].
+    pub(crate) fn likely_notes(
+        &self,
+        query: &str,
+        criteria: &pkm_retrieval::search::SearchCriteria,
+        mode: pkm_retrieval::search::SearchMode,
+    ) -> Result<Likely, VaultError> {
+        let readable = |path: &str| self.access.can_read(path);
+        let mut state = self.finder.lock();
+        let (mut paths, frequency) = loop {
+            state.refresh(self, PIECE)?;
+            if let Some(found) = ask!(state, self, |search| search
+                .likely(query, criteria, LIKELY, readable))
+            {
+                break found;
+            }
+        };
+        let notes = state.kept.note_count();
+        drop(state);
+        if mode == pkm_retrieval::search::SearchMode::Hybrid
+            && let Some(dense) = self.dense()
+            && let Ok(query) = dense.embedder.embed_query(query)
+        {
+            let scores = dense.reading().scores(&query)?;
+            let state = self.finder.lock();
+            let mut near: Vec<(f32, &str)> = state
+                .read
+                .iter()
+                .filter_map(|(number, note)| {
+                    let near = note
+                        .passages
+                        .iter()
+                        .filter_map(|slot| scores.get(slot & !BRIEF));
+                    let path = state.kept.path(number).filter(|path| readable(path))?;
+                    Some((near.reduce(f32::max)?, path))
+                })
+                .collect();
+            near.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
+            // None when the index began again: then the words have to do.
+            let near = match &state.kept {
+                Kept::Memory(memory) => {
+                    fitting(&near, |path| Search(&memory.index).fits(path, criteria))
+                }
+                #[cfg(feature = "disk-index")]
+                Kept::Disk(index) => {
+                    let text =
+                        |path: &str, stamp: &[u8; Stamp::BYTES]| self.text_under(path, stamp);
+                    index
+                        .ask(&text, |shelf| {
+                            fitting(&near, |path| Search(shelf).fits(path, criteria))
+                        })
+                        .unwrap_or_default()
+                }
+            };
+            let known: std::collections::HashSet<String> = paths.iter().cloned().collect();
+            paths.extend(near.into_iter().filter(|path| !known.contains(path)));
+        }
+        Ok(Likely {
+            paths,
+            notes,
+            frequency,
+        })
+    }
+
+    /// The notes most like the one at `path` in meaning, when they are too many
+    /// to be compared with each other beforehand. None as in [`Self::near_pairs`].
+    fn near_to(&self, path: &str, limit: usize) -> Result<Option<Vec<SimilarHit>>, VaultError> {
+        let Some(dense) = self.dense().filter(|_| self.meaning_ready()) else {
+            return Ok(None);
+        };
+        let slots: Vec<u32> = {
+            let state = self.finder.lock();
+            let number = state
+                .kept
+                .number(path)
+                .filter(|_| self.access.can_read(path));
+            let Some(note) = number.and_then(|number| state.read.get(number)) else {
+                return Ok(Some(Vec::new()));
+            };
+            note.passages.iter().map(|slot| slot & !BRIEF).collect()
+        };
+        let reading = dense.reading();
+        let (mut sum, scale) = together(&reading.vectors(&slots)?);
+        sum.iter_mut().for_each(|value| *value *= scale);
+        let scores = reading.scores(&sum)?;
+        let floor = dense.embedder.unrelated();
+        let state = self.finder.lock();
+        let mut near: Vec<(f32, &str)> = state
+            .read
+            .iter()
+            .filter_map(|(number, note)| {
+                let parts = note
+                    .passages
+                    .iter()
+                    .filter_map(|slot| scores.get(slot & !BRIEF));
+                let score = parts.sum::<f32>() * note.scale;
+                let other = state.kept.path(number)?;
+                (score >= floor && other != path && self.access.can_read(other))
+                    .then_some((score, other))
+            })
+            .collect();
+        near.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
+        let hits = near
+            .into_iter()
+            .take(limit)
+            .map(|(score, path)| SimilarHit {
+                path: path.to_owned(),
+                score: pkm_retrieval::similar::shown(score, floor),
+            });
+        Ok(Some(hits.collect()))
+    }
+
+    /// The pairs among some notes, as [`Self::near_pairs`] gives them.
+    pub(crate) fn near_pairs_of(
+        &self,
+        options: &SimilarOptions,
+        paths: &[String],
+    ) -> Result<Option<Vec<SimilarPair>>, VaultError> {
+        let Some(dense) = self.dense().filter(|_| self.meaning_ready()) else {
+            return Ok(None);
+        };
+        let of: Vec<(&String, Vec<u32>)> = {
+            let state = self.finder.lock();
+            let read = |path| state.read.get(state.kept.number(path)?);
+            paths
+                .iter()
+                .filter_map(|path| {
+                    let passages = read(path)?.passages.iter();
+                    Some((path, passages.map(|slot| slot & !BRIEF).collect()))
+                })
+                .collect()
+        };
+        let (reading, floor) = (dense.reading(), dense.embedder.unrelated());
+        let mut near = NearNotes::default();
+        for (path, slots) in of {
+            let vectors = reading.vectors(&slots)?;
+            near.set(path, vectors.iter().map(Vec::as_slice), floor);
+        }
+        Ok(Some(
+            near.pairs(options, floor, |path| self.access.can_read(path)),
+        ))
+    }
+
     /// Whether the model has read every note this process knows of.
     pub fn meaning_ready(&self) -> bool {
         let state = self.finder.lock();
@@ -1196,6 +1492,7 @@ impl Vault {
 /// What the index on the disk adds to a vault.
 #[cfg(feature = "disk-index")]
 mod on_disk {
+    use crate::note_cache::KeptRecord;
     use std::path::{Path, PathBuf};
 
     use pkm_retrieval::graph;
@@ -1209,6 +1506,8 @@ mod on_disk {
     pub(crate) struct KeptPath {
         pub(crate) path: Box<str>,
         number: u32,
+        /// Another one when the file is.
+        pub(crate) mark: u64,
     }
 
     /// Notes for the graph, read from the disk one after another.
@@ -1322,8 +1621,23 @@ mod on_disk {
             self.finder.lock().walked = None;
         }
 
+        /// From now on a vault with more files is a large one, test builds only.
+        #[cfg(feature = "fill-counters")]
+        #[doc(hidden)]
+        pub fn large_from_for_tests(&self, files: usize) {
+            self.finder.lock().compared = Some(files);
+        }
+
         /// Reads what changed, if the index is on the disk; else false.
         pub(crate) fn finish_reading(&self) -> Result<bool, VaultError> {
+            self.finish_reading_until(&|| false)
+        }
+
+        /// The same, until `stop` says that nobody waits for it any more.
+        pub(crate) fn finish_reading_until(
+            &self,
+            stop: &(dyn Fn() -> bool + Sync),
+        ) -> Result<bool, VaultError> {
             {
                 let mut state = self.finder.lock();
                 if matches!(state.kept, Kept::Memory(_)) {
@@ -1332,6 +1646,9 @@ mod on_disk {
                 state.walk(self)?;
             }
             while {
+                if stop() {
+                    return Err(VaultError::Stopped);
+                }
                 let mut state = self.finder.lock();
                 // A note that cannot be read is found by its name only.
                 let _ = state.read_waiting(self, PIECE);
@@ -1366,6 +1683,7 @@ mod on_disk {
                 .map(|(number, card)| KeptPath {
                     path: card.path().into(),
                     number,
+                    mark: state.kept.mark(number).unwrap_or(0),
                 })
                 .collect();
             notes.sort_unstable_by(|a, b| a.path.cmp(&b.path));
@@ -1402,6 +1720,32 @@ mod on_disk {
                     })
                     .collect(),
             ))
+        }
+
+        /// What the index on the disk has of these files, as they were under
+        /// these stamps; None for each it does not have.
+        pub(crate) fn kept_records<'a>(
+            &self,
+            wanted: impl Iterator<Item = (&'a str, &'a Stamp)>,
+        ) -> Vec<Option<KeptRecord>> {
+            let mut state = self.finder.lock();
+            let mut found = Vec::new();
+            for (path, stamp) in wanted {
+                let Kept::Disk(index) = &state.kept else {
+                    return Vec::new();
+                };
+                let number = index
+                    .number(path)
+                    .filter(|number| index.is_current(*number, stamp));
+                match number.map_or(Ok(None), |number| index.packed_record(number)) {
+                    Ok(record) => found.push(record.map(KeptRecord)),
+                    Err(trouble) => {
+                        state.repair(self, trouble);
+                        return Vec::new();
+                    }
+                }
+            }
+            found
         }
 
         /// What is known of a note without its text; None when it is gone.
@@ -1472,6 +1816,20 @@ pub(crate) use on_disk::KeptPath;
 impl Vault {
     pub(crate) fn finish_reading(&self) -> Result<bool, VaultError> {
         Ok(false)
+    }
+
+    pub(crate) fn finish_reading_until(
+        &self,
+        _: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, VaultError> {
+        Ok(false)
+    }
+
+    pub(crate) fn kept_records<'a>(
+        &self,
+        _: impl Iterator<Item = (&'a str, &'a Stamp)>,
+    ) -> Vec<Option<crate::note_cache::KeptRecord>> {
+        Vec::new()
     }
 }
 
