@@ -219,6 +219,10 @@ export const tauriHost: NoteHost = {
       "restore_from_trash", { trashPath });
     return { path: receipt.path, originalPath: receipt.original_path, taken: receipt.taken };
   },
+  changeProperties: (changes) => invoke("change_properties", { changes }),
+  undoChanges: (steps) => invoke("undo_changes", { steps: steps.map(({ path, revision, patch }) => ({ path, revision, patch })) }),
+  trashMany: (paths) => invoke("trash_many", { paths }),
+  restoreMany: (trashPaths) => invoke("restore_many", { trashPaths }),
   async deleteForever(trashPath: string) {
     await invoke<void>("delete_forever", { trashPath });
   },

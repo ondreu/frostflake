@@ -19,24 +19,29 @@ pub const TRASH_FOLDER: &str = ".trash";
 /// the deleted file and itself taken) — the counter is a suffix, never
 /// a rewrite of the user's name.
 pub fn trash_path_for(path: &str, taken: &[String]) -> String {
-    let base = format!("{TRASH_FOLDER}/{path}");
-    if !taken
-        .iter()
-        .any(|t| crate::paths::path_key(t) == crate::paths::path_key(&base))
-    {
-        return base;
+    free_trash_path(path, |candidate| in_list(taken, candidate))
+}
+
+/// [`trash_path_for`] for a caller that looks up what is taken itself.
+pub fn free_trash_path(path: &str, taken: impl FnMut(&str) -> bool) -> String {
+    numbered(&format!("{TRASH_FOLDER}/{path}"), taken)
+}
+
+fn in_list(taken: &[String], candidate: &str) -> bool {
+    let key = crate::paths::path_key(candidate);
+    taken.iter().any(|path| crate::paths::path_key(path) == key)
+}
+
+/// `path`, or it with the first counter that is free.
+fn numbered(path: &str, mut taken: impl FnMut(&str) -> bool) -> String {
+    if !taken(path) {
+        return path.to_owned();
     }
     let (stem, ext) = split_extension(path);
-    for n in 2.. {
-        let candidate = format!("{TRASH_FOLDER}/{stem} ({n}){ext}");
-        if !taken
-            .iter()
-            .any(|t| crate::paths::path_key(t) == crate::paths::path_key(&candidate))
-        {
-            return candidate;
-        }
-    }
-    unreachable!("the counter always finds a free name")
+    (2..)
+        .map(|n: u32| format!("{stem} ({n}){ext}"))
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_else(|| unreachable!("the counter always finds a free name"))
 }
 
 /// Splits a vault-relative path into its stem (folder + name without the
@@ -115,23 +120,12 @@ fn unstrip_counter(path: &str) -> String {
 /// original stem numbered (`Note (2).md`, …) until free. `taken` holds
 /// vault-relative paths (folded here), never the trashed entry itself.
 pub fn restore_target_for(original: &str, taken: &[String]) -> String {
-    if !taken
-        .iter()
-        .any(|t| crate::paths::path_key(t) == crate::paths::path_key(original))
-    {
-        return original.to_owned();
-    }
-    let (stem, ext) = split_extension(original);
-    for n in 2.. {
-        let candidate = format!("{stem} ({n}){ext}");
-        if !taken
-            .iter()
-            .any(|t| crate::paths::path_key(t) == crate::paths::path_key(&candidate))
-        {
-            return candidate;
-        }
-    }
-    unreachable!("the counter always finds a free name")
+    free_restore_target(original, |candidate| in_list(taken, candidate))
+}
+
+/// [`restore_target_for`] for a caller that looks up what is taken itself.
+pub fn free_restore_target(original: &str, taken: impl FnMut(&str) -> bool) -> String {
+    numbered(original, taken)
 }
 
 /// One trashed file as the Trash view and the MCP list show it. The

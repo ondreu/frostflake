@@ -5239,6 +5239,81 @@ async fn edit_note(
     result
 }
 
+/// The answer for each of many files, in the order they were named: what
+/// became of it, or why it was left as it is.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Answer<T> {
+    Done {
+        done: T,
+        /// The disk did not confirm it. It can be undone all the same.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        unconfirmed: bool,
+    },
+    Problem {
+        problem: CommandError,
+    },
+}
+
+impl<T> From<Result<pkm_vault_fs::Written<T>, VaultError>> for Answer<T> {
+    fn from(answer: Result<pkm_vault_fs::Written<T>, VaultError>) -> Self {
+        match answer {
+            Ok(pkm_vault_fs::Written { done, unconfirmed }) => Self::Done { done, unconfirmed },
+            Err(error) => Self::Problem {
+                problem: error.into(),
+            },
+        }
+    }
+}
+
+async fn many<T: Send + 'static>(
+    session: tauri::State<'_, Session>,
+    work: impl FnOnce(&Vault) -> pkm_vault_fs::Each<T> + Send + 'static,
+) -> Result<Vec<Answer<T>>, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || Ok(work(&vault))).await;
+    session.wrote();
+    Ok(result?.into_iter().map(Answer::from).collect())
+}
+
+/// Sets or removes properties in many notes (see `Vault::change_properties`).
+#[tauri::command]
+async fn change_properties(
+    session: tauri::State<'_, Session>,
+    changes: Vec<pkm_vault_fs::PropertyChange>,
+) -> Result<Vec<Answer<Option<pkm_vault_fs::ChangedNote>>>, CommandError> {
+    many(session, move |vault| vault.change_properties(&changes)).await
+}
+
+/// Takes back what `change_properties` answered, in the order given.
+#[tauri::command]
+async fn undo_changes(
+    session: tauri::State<'_, Session>,
+    steps: Vec<pkm_vault_fs::ChangedNote>,
+) -> Result<Vec<Answer<Option<pkm_vault_fs::ChangedNote>>>, CommandError> {
+    many(session, move |vault| vault.undo_changes(&steps)).await
+}
+
+/// Moves many notes to the Trash; the answers are their paths there.
+#[tauri::command]
+async fn trash_many(
+    session: tauri::State<'_, Session>,
+    paths: Vec<String>,
+) -> Result<Vec<Answer<String>>, CommandError> {
+    many(session, move |vault| vault.trash_many(&paths)).await
+}
+
+/// Brings many files back from the Trash.
+#[tauri::command]
+async fn restore_many(
+    session: tauri::State<'_, Session>,
+    trash_paths: Vec<String>,
+) -> Result<Vec<Answer<pkm_vault_fs::RestoreReceipt>>, CommandError> {
+    many(session, move |vault| vault.restore_many(&trash_paths)).await
+}
+
 /// Plans an editor transaction (its steps against `source`) as byte patches,
 /// sorted and non-overlapping. Errors carry `PlanError`'s code (for example
 /// `stale_unit`); the editor writes the patches with `edit_note`.
@@ -5648,6 +5723,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         preview_schema_change,
         list_trash,
         restore_from_trash,
+        change_properties,
+        undo_changes,
+        trash_many,
+        restore_many,
         delete_forever,
         daily_note,
         list_daily_notes,
@@ -6395,6 +6474,35 @@ mod closed_stderr_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod many_answer_tests {
+    use super::*;
+
+    /// What `Answer` in the UI's host.ts reads: a change that the disk did not
+    /// confirm still carries what Undo needs.
+    #[test]
+    fn an_unconfirmed_change_is_an_answer_with_what_was_done() {
+        let json = |answer: Result<pkm_vault_fs::Written<&str>, VaultError>| {
+            serde_json::to_value(Answer::from(answer)).unwrap()
+        };
+        let written = |unconfirmed| pkm_vault_fs::Written {
+            done: ".trash/A.md",
+            unconfirmed,
+        };
+        assert_eq!(
+            json(Ok(written(false))),
+            serde_json::json!({ "done": ".trash/A.md" })
+        );
+        assert_eq!(
+            json(Ok(written(true))),
+            serde_json::json!({ "done": ".trash/A.md", "unconfirmed": true })
+        );
+        let refused = json(Err(VaultError::InvalidNotePath));
+        assert_eq!(refused["problem"]["code"], "invalid_note_path");
+        assert_eq!(refused.get("done"), None);
     }
 }
 

@@ -96,7 +96,7 @@ async function journey(device, theme) {
       for (const [path, content] of Object.entries(files)) await window.pkmSpike.store.put(path, new TextEncoder().encode(content));
       await window.pkmSpike.store.put("Office plan.xlsx", new Uint8Array(office));
       await window.pkmSpike.store.put("Bomb.xlsx", new Uint8Array(bomb));
-    }, { bomb: [...await bombFile()], files: { [NOTE]: TRIP, "Money/Year.csv": YEAR, "Money/Costs.csv": COSTS }, office: [...office] });
+    }, { bomb: [...await bombFile()], files: { [NOTE]: TRIP, "Money/Year.csv": YEAR, "Money/Costs.csv": COSTS, "Money/Moved.csv": "A,B,C\n1,=A2*2,\n3,,\n" }, office: [...office] });
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
 
@@ -251,6 +251,43 @@ async function journey(device, theme) {
       await waitText("Money/Costs.csv", /^Item,Price,From\nRent,\$900/);
       await waitText("Money/Year.csv", /'Costs'!B2\*12/);
       assert.deepEqual([await text("Money/Costs.csv"), await text("Money/Year.csv")], [COSTS, YEAR]);
+    }
+
+    // The clipboard refuses, is slow, or never answers.
+    if (!phone) {
+      await open("Money/Moved.csv");
+      const moved = page.locator(".csv-grid").filter({ visible: true }).filter({ has: page.locator('[data-grid-cell="A1"]').filter({ hasText: /^A$/ }) }).first();
+      const at = (name) => moved.locator(`[data-grid-cell="${name}"]`);
+      const press = async (name, keys) => { await at(name).click(); await page.keyboard.press(keys); };
+      await at("B2").waitFor();
+      await press("B2", "Control+c");
+      await page.waitForFunction(() => navigator.clipboard.readText().then((held) => held.trim() === "=A2*2"));
+      await page.evaluate(() => {
+        window.writeText = navigator.clipboard.writeText.bind(navigator.clipboard);
+        navigator.clipboard.writeText = () => { window.refused = true; return Promise.reject(new DOMException("No", "NotAllowedError")); };
+      });
+      await press("A3", "Control+c");
+      await page.waitForFunction(() => window.refused);
+      await press("B3", "Control+v");
+      await waitText("Money/Moved.csv", /^A,B,C\n1,=A2\*2,\n3,=A3\*2,\n$/);
+      // Cut, and pasted before the clipboard has it: the cell moves, once.
+      await page.evaluate(() => { navigator.clipboard.writeText = () => new Promise((done) => { window.answer = done; }); });
+      await press("A2", "Control+x");
+      await page.waitForFunction(() => window.answer);
+      await press("C2", "Control+v");
+      await waitText("Money/Moved.csv", /^A,B,C\n,=A2\*2,1\n3,=A3\*2,\n$/);
+      await page.evaluate(() => window.answer());
+      await page.waitForTimeout(300);
+      assert.equal(await text("Money/Moved.csv"), "A,B,C\n,=A2*2,1\n3,=A3*2,\n");
+      // No answer: after a while a paste takes what the clipboard has.
+      await page.evaluate(() => { navigator.clipboard.writeText = () => { window.asked = true; return new Promise(() => {}); }; });
+      await press("C2", "Control+c");
+      await page.waitForFunction(() => window.asked);
+      await page.evaluate(() => window.writeText("77"));
+      await page.waitForTimeout(5_500);
+      await press("C3", "Control+v");
+      await waitText("Money/Moved.csv", /^A,B,C\n,=A2\*2,1\n3,=A3\*2,77\n$/);
+      await page.evaluate(() => { navigator.clipboard.writeText = window.writeText; });
     }
 
     // A small file that would fill the memory is refused before it is opened.

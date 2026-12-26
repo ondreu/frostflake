@@ -158,6 +158,7 @@ for (const phone of [false, true]) for (const mode of ["light", "dark"]) {
     assert.match(await bar.innerText(), /^1 selected/);
     await find.fill("");
     await page.waitForFunction(() => document.querySelectorAll(".base-view [data-path]").length > 1);
+    assert.equal(await bar.count(), 0, "a new search starts with nothing selected");
     await find.press("Escape");
     await overtake(null);
     await page.waitForTimeout(1500);
@@ -183,7 +184,30 @@ for (const phone of [false, true]) for (const mode of ["light", "dark"]) {
       select.click();
     });
     await page.locator(".bv-bar").waitFor();
-    assert.match((await page.locator(".bv-bar").innerText()).replace(/[\s,.]/g, ""), new RegExp(`^${NOTES}selected`));
+    const bar = page.locator(".bv-bar");
+    const selected = async () => Number((await bar.innerText()).replace(/[\s,.]/g, "").match(/^\d+/)[0]);
+    const shown = (count) => page.waitForFunction((count) => document.querySelector(".bv-total")?.textContent.replace(/\D/g, "") === String(count), count, { timeout: 40_000 });
+    assert.equal(await selected(), NOTES);
+    // A selection is of the notes on the screen: another filter starts with none, and so does taking that back.
+    await page.locator(".bv-toast [data-undo]").click();
+    await shown(ideas);
+    assert.equal(await bar.count(), 0, "nothing is selected once the filter is back");
+    await page.getByRole("button", { name: "Base options" }).first().click();
+    await page.locator("[data-select-all] button").click();
+    await bar.waitFor();
+    assert.equal(await selected(), ideas);
+    // Files that change keep it, without the note that left the view. The view looks for what others did 15 seconds after its own change.
+    const put = (from, to) => page.evaluate(async ({ from, to }) => {
+      const { store } = window.pkmSpike, path = "Notes/Report 00003.md";
+      await store.put(path, new TextEncoder().encode(new TextDecoder().decode(await store.readBytes(path)).replace(from, to)));
+    }, { from, to });
+    await put("status: Idea", "status: Done");
+    await shown(ideas - 1);
+    await page.waitForFunction((count) => document.querySelector(".bv-bar")?.textContent.replace(/[\s,.]/g, "").startsWith(`${count}selected`), ideas - 1);
+    await page.locator(".base-view .bv-x").first().click();
+    await shown(NOTES);
+    assert.equal(await bar.count(), 0, "nothing is selected once the filter is gone");
+    await put("status: Done", "status: Idea");
     await open("All reports.base");
     await page.locator(".bv-table tbody tr[data-path]").first().waitFor();
   });

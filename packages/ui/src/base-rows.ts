@@ -2,6 +2,7 @@
 // are the blocks around what is on the screen, and what was shown last goes
 // first when there are too many. Nothing here draws, so it is tested alone.
 
+import { t } from "./i18n.ts";
 import type { BaseAsk, BaseOptions, BasePage, BasePageAsk, BaseResult, BaseRow, BaseWindow, Json, NoteHost } from "./host";
 
 /** Rows that are asked for together. */
@@ -304,22 +305,36 @@ const sameWish = (one: Question, other: Question): boolean => one.opened === oth
 /** Whether the answer to one is the answer to the other. */
 export const sameQuestion = (one: Question, other: Question): boolean => sameWish(one, other) && one.refresh === other.refresh && one.version === other.version;
 
+/** How often the paths are asked for while files or the view keep changing. */
+const TRIES = 8;
+
 /**
  * The path of every row of what is asked `now`. Null when the user asked for
  * something else before they were here; asked again when only files changed.
- * `changing` is a change of the view that is being made, whose rows are meant.
+ * `changing` gives the change or undo of the view that is being made, if any:
+ * the rows after it are meant, also when it began while this was waiting.
  */
-export async function pathsNow(now: () => { question: Question; withRows: (work: (rows: BaseRows) => Promise<string[]>) => Promise<string[]> }, changing?: Promise<unknown>): Promise<string[] | null> {
+export async function pathsNow(now: () => { question: Question; withRows: (work: (rows: BaseRows) => Promise<string[]>) => Promise<string[]> }, changing: () => Promise<unknown> | undefined = () => undefined): Promise<string[] | null> {
   const { opened, view, search } = now().question;
-  await changing;
-  if (!answers(now().question, opened, view, search)) return null;
-  for (;;) {
+  for (let tries = 0; tries < TRIES; tries += 1) {
+    const change = changing();
+    await change;
+    if (!answers(now().question, opened, view, search)) return null;
+    if (changing() !== change) continue;
     const { question, withRows } = now();
     const paths = await withRows((rows) => rows.paths());
+    if (changing() !== change) continue;
     const next = now().question;
     if (sameQuestion(question, next)) return paths;
     if (!sameWish(question, next)) return null;
   }
+  throw new Error(t("bases.keepsChanging", "The notes here keep changing. Try again in a moment."));
+}
+
+/** What stays selected when the notes of a view are read again: those it still has. */
+export function stillThere(selected: ReadonlySet<string>, paths: readonly string[]): Set<string> {
+  const there = new Set(paths);
+  return new Set([...selected].filter((path) => there.has(path)));
 }
 
 /** Whether an answer on the screen is of the same view and search: an older one stays there until the next is here. */

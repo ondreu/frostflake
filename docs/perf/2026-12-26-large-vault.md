@@ -90,6 +90,132 @@ answered one after another, and one that is left ends.
   vectors, and similar pairs are looked for among the 5,000 notes with the
   most links.
 
+## Changing many notes at once
+
+A property set on many notes of a list, its Undo, the Trash and bringing them
+back went one note at a time. Now the core takes 200 in one call.
+
+The Linux release build, driven as a user does, on a synthetic list of notes
+in one folder; ext4 on a virtual disk, 4 cores. A flush of that disk takes
+about 0.4 ms, which is faster than an ordinary SSD, so the same was measured
+with 2 and 5 ms added to each flush (syncs that wait at the same moment share
+one, as they do in a disk). "Before" is one run, "after" the median of three.
+After every step each note was compared to the byte.
+
+| 10,000 notes | Before | After | Before, +2 ms | After, +2 ms | After, +5 ms |
+|---|---|---|---|---|---|
+| Set a property | 100.7 s | 2.9 s | 224.1 s | 7.0 s | 14.0 s |
+| Undo | 37.0 s | 2.4 s | 141.0 s | 6.9 s | 13.5 s |
+| Move to trash | 64 notes in 61 s | 1.4 s | 65 notes in 61 s | 4.8 s | 10.4 s |
+| Undo of that | | 1.6 s | | 1.9 s | 2.4 s |
+
+| 1,000 notes | Before | After | Before, +2 ms | After, +2 ms |
+|---|---|---|---|---|
+| Set a property | 6.3 s | 0.6 s | 17.7 s | 0.8 s |
+| Undo | 3.8 s | 0.4 s | 14.1 s | 0.8 s |
+| Move to trash | 37.6 s | 0.2 s | 57.4 s | 0.5 s |
+| Undo of that | 5.0 s | 0.3 s | 9.9 s | 0.3 s |
+
+The app and its window held at most 673 MB with 10,000 notes, the file cache
+included.
+
+### Where the time went
+
+Measured inside every sync, 1,000 notes before the change:
+
+| | Whole | Waiting for the disk | With +2 ms |
+|---|---|---|---|
+| Set a property | 3.8 s | 0.7 s | 9.3 of 14.2 s |
+| Undo | 2.6 s | 0.7 s | 9.1 of 12.6 s |
+| Move to trash | 33.0 s | 1.4 s | 16.2 of 47.8 s |
+
+- Each note waited for the disk four times, one after another: its old text, the
+  list of versions, the new text, the folder. In the Trash seven times.
+- The Trash read the whole vault several times for each note, to find a free
+  name and the links that would break. That grows with the square of the
+  notes, so 10,000 would have taken hours.
+- The rest was a call from the window for each step of each note, and reading
+  the templates again for each.
+
+Now the notes of a batch are read and planned on all cores and written by 32
+threads, so their syncs share flushes, and each folder is synced once. There
+are still three syncs a note; they no longer wait for one another.
+
+### What is kept, and what it costs
+
+- The revision of each note is compared when it is read and again right before it is
+  replaced. One that changed meanwhile is planned again on its new text, three
+  times at most, and is then named.
+- The old text and the new one are on the disk before the note is replaced. If
+  the old text cannot be kept, the note is not changed; a single save goes on
+  in that case.
+- A crash leaves each note old or new. Tested by ending the process in the
+  middle of a batch and by syncs that fail; a real power cut was not.
+- If the folder cannot be synced after the rename, the note is changed all the
+  same. It is counted as done, Undo is offered, and the message says by itself
+  that the disk did not confirm it. This holds for the change, its undo, the
+  Trash and what comes back from it.
+- Two names that are one file on some disks (`Note.md` and `note.md`, or an
+  accent written in two ways) are never in one batch, so the second change is
+  planned on the first. `Folder//Note.md` is refused.
+- Stop ends between two calls, so up to 200 notes later.
+- Notes that failed are named, the others are saved. Undo takes back what was
+  done, also after a Stop, and what then fails can be tried again. A note that
+  changed elsewhere since is named and stays as it is.
+- The syncs are the price of the second point: with 5 ms added to each flush
+  they are about 11 of the 14 s for 10,000 notes.
+
+Not measured: Android, which has the same core, and a hard disk.
+
+## Everyday tasks in 10,000, 100,000 and 1,000,000 files
+
+The Linux release build with the changes on this page, in a window of 960 × 700,
+driven through WebDriver; a time ends when the page shows the result. The vaults
+have the shape described at the top (96% notes). 4 cores, 16 GB, files in the
+page cache, core and window in a control group of 3,072 MB, in which nothing was
+killed. **No search model**, so search goes by words. The median of three runs,
+each with a new window; the lowest and highest in brackets where they differ much.
+
+| Task | 10,000 | 100,000 | 1,000,000 |
+|---|---|---|---|
+| First start: window is there | 1.3 s | 1.4 s | 1.5 s |
+| First start: index made, search complete (one run) | 1.5 s | 14 s | 166 s |
+| Later start: window is there | 1.4 s | 1.4 s | 1.7 s |
+| Later start: search complete | 1.6 s | 1.5 s | 4.2 s |
+| Find a note by name | 0.12 s | 0.19 s | 1.2 s (0.2–2.8) |
+| Open it | 0.42 s | 0.52 s | 0.54 s |
+| Type a word, until it is in the file | 0.39 s | 0.29 s | 0.25 s |
+| Search two words | 0.14 s | 0.16 s | 1.6 s (0.7–5.1) |
+| Search one common word | 0.11 s | 0.15 s | 1.3 s |
+| Open Databases, all notes | 0.24 s | 0.96 s | 8.1 s |
+| Jump to another place in it | 0.16 s | 0.20 s | 0.18 s |
+| Sort by name | 0.23 s | 0.39 s | 0.58 s |
+| Open it again after one note changed | 0.15 s | 0.41 s | 3.2 s |
+| Tags with their counts | 0.13 s | 0.21 s | 1.9 s |
+| Tasks | 0.32 s | 0.94 s | 3.4 s |
+| Flake, whole vault | 0.26 s | 0.62 s | 7.1 s |
+
+| Memory, core and window together | 10,000 | 100,000 | 1,000,000 |
+|---|---|---|---|
+| Right after a later start | 408 MB | 432 MB | 879 MB |
+| Most, during all of the above | 740 MB | 1,076 MB | 2,048 MB |
+| Most, while the index is made | 416 MB | 680 MB | 2,033 MB |
+| Ten seconds after the last task | 672 MB | 920 MB | 1,552 MB |
+| Index on the disk | 17 MB | 95 MB | 861 MB |
+
+Memory is the proportional share (PSS), read about every 0.15 s, so a shorter
+peak can be missed. The model needs about 0.4 GB more.
+
+- Up to 100,000 files everything answers within a second. At a million, opening
+  and editing a note, and moving and sorting in an open database, stay quick.
+- At a million these are slow: Databases and Flake the first time (7 to 8 s),
+  and finding or searching, which mostly takes 1 to 3 s and at worst 5.
+- With a cold disk the first start and the first reading take longer; that was
+  not measured, nor were Android and the web app.
+
+This measuring also found a note that did not appear when it was opened from
+Flake: its tab could keep the name of the view. Fixed, with a test.
+
 ## Not covered
 
 - Android was not measured; it has the same core. In the web app the rows are
@@ -97,7 +223,7 @@ answered one after another, and one that is left ends.
   question that is being worked on cannot be stopped, only those behind it.
 - The real model reads about 280 notes a minute on this machine: a million
   take more than two days. Until it is done, search goes by words.
-- A bulk change writes and keeps a version of each note: about 12 a second in
-  the browser under load. Nobody should change 960,000 at once.
+- In the browser a bulk change still goes one note at a time: about 12 a second
+  under load. Several files put in the Trash from Explorer do too, everywhere.
 - Memory outside this vault's shape: long notes, or many properties, make the
   rows larger.

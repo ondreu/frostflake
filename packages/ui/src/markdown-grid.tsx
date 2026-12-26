@@ -4,6 +4,7 @@ import { PathFinder } from "./vault-paths.ts";
 import { flushSync } from "react-dom";
 import { acceptSuggestion, columnName, flattenCellText, GRID_COLUMN_WIDTH, gridDisplayShape, gridViewportColumns, gridViewportRows, isLongCell, needsCsvForFormula, popoutEditorRows, reachAfterScroll, suggestGrid, type GridReach, type GridSuggestion } from "./grid";
 import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
+import { CopiedCells, type Held } from "./grid-copied";
 import { blockLines, clipboardCells, readGridClipboard, writeGridClipboard } from "./grid-clipboard";
 import { CellBar, closeMenu, csvText, FieldHelp, GridMenu, GridMenuItem, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
 import { GridDialog } from "./grid-dialog";
@@ -142,11 +143,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   /** Writes not yet in the file. */
   const saving = useRef(0);
   const pendingClipboard = useRef<Promise<void>>(Promise.resolve());
-  /** Cells on their way to the clipboard: a paste takes these, not what was there before. */
-  const copying = useRef<string[][] | null>(null);
   const lastEdits = useRef<{ at: GridPosition; draft: string; value: string }[]>([]);
-  /** The block copied last, so that its formulas shift when it is pasted here. */
-  const copied = useRef<{ text: string; row: number; column: number } | null>(null);
+  const [copied] = useState(() => new CopiedCells());
   const frozenRows = useRef(0);
   useEffect(() => () => stopDrag.current?.(), []);
   useLayoutEffect(() => {
@@ -948,8 +946,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     }
   }
 
-  function pasteSelection(pasted: string[][]) {
-    const from = copied.current;
+  /** `held` is what the clipboard has not answered for yet. If it was cut, its cells are emptied with the paste, in one step. */
+  function pasteSelection(pasted: string[][], held: Held | null = null) {
+    const from = copied.from();
     // Formulas copied here shift with the copy; those from elsewhere stay as written.
     const own = csv && from !== null && from.text === toTsv(pasted) ? from : null;
     const tiled = tilePasted(pasted, block);
@@ -962,8 +961,11 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     // In a sorted or filtered view the lines go to the rows shown one under another, never to a hidden one.
     const cells = viewActive ? onShownRows(rows, shownRows, block.top, (shown, top) => put({ rows: shown.length, columns: bounds.columns }, top))
       : put({ rows: Math.min(GRID_MAX_ROWS, Math.max(bounds.rows, block.top + tiled.length)), columns: bounds.columns }, block.top);
-    const batch = cells.map(({ row, column, value }) => ({ at: { row, column }, value }));
-    if (!canWrite || !batch.length) return;
+    if (!canWrite || !cells.length) return;
+    const filled = new Set(cells.map(({ row, column }) => `${row}:${column}`));
+    const emptied = (held?.cut ?? []).filter(({ row, column }) => !filled.has(`${row}:${column}`));
+    const batch = [...emptied.map((at) => ({ at, value: "" })), ...cells.map(({ row, column, value }) => ({ at: { row, column }, value }))];
+    if (held) held.cut = [];
     commitCells(conditionalCells(batch));
     setStatus(t("grid.pasted", "Pasted {count} cells.", { count: cells.length }));
   }
@@ -990,18 +992,17 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     if (!canWrite && mode !== "copy") return;
     try {
       if (mode === "paste") {
-        pasteSelection(copying.current ?? await readGridClipboard(navigator.clipboard));
+        const held = copied.waiting();
+        pasteSelection(held?.lines ?? await readGridClipboard(navigator.clipboard), held);
         return;
       }
       if (!oneBlock()) return;
       const lines = blockLines(rows, block, fromStored);
       // What was cut is moved, so its formulas stay as they are; a copy shifts them.
       // Known before the clipboard answers: a paste may come first.
-      copied.current = mode === "copy" && csv ? { text: toTsv(lines), row: block.top, column: block.left } : null;
-      copying.current = mode === "copy" ? lines : null;
-      try { await writeGridClipboard(navigator.clipboard, lines, format, block.top === 0); }
-      finally { if (copying.current === lines) copying.current = null; }
-      if (mode === "cut") writeCells(rangeCells(block).map((at) => ({ at, value: "" })));
+      const left = await copied.put({ lines, from: mode === "copy" && csv ? { text: toTsv(lines), row: block.top, column: block.left } : null,
+        cut: mode === "cut" ? rangeCells(block) : [] }, () => writeGridClipboard(navigator.clipboard, lines, format, block.top === 0));
+      writeCells(left.map((at) => ({ at, value: "" })));
       setStatus(t("grid.copied", "Copied {count} cells.", { count: rangeCells(block).length }));
     } catch {
       setStatus(t("grid.clipboardBlocked", "The browser blocked clipboard access; use the cell bar instead."));
@@ -1594,7 +1595,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
         onPaste={(event) => {
           if (!canWrite || !(event.target as HTMLElement).matches("[data-grid-cell]")) return;
           event.preventDefault();
-          pasteSelection(copying.current ?? clipboardCells(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html")));
+          const held = copied.waiting();
+          pasteSelection(held?.lines ?? clipboardCells(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html")), held);
         }}>
         <colgroup><col className="grid-row-label" />{displayedWidths.map((width, index) =>
           <col key={index} style={{ width }} />)}</colgroup>

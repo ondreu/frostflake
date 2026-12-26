@@ -32,7 +32,12 @@ export function navigateTab(workspace: Workspace, target: Tab, index?: number): 
   const next = index !== undefined && history
     ? { entries: history.entries, index }
     : { entries: [...entries, destination], index: entries.length };
-  const id = workspace.tabs.some((tab) => tab !== active && tab.id === destination.id) ? active.id : destination.id;
+  const taken = (id: string) => workspace.tabs.some((tab) => tab !== active && tab.id === id);
+  let { id } = destination;
+  // A tab may still have the name of what it showed before. A view is known by
+  // its own (Flake, Tasks): a file in its place must not keep that one.
+  if (taken(id) && place(active)) id = active.id;
+  for (let count = 2; taken(id); count += 1) id = `${destination.id}:${count}`;
   return { tabs: workspace.tabs.map((tab) => tab === active ? { ...destination, id, history: next } : tab), active: id };
 }
 export type Workspace = { tabs: Tab[]; active: string };

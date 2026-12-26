@@ -10,13 +10,13 @@ import {
   BoardLayout, CalendarLayout, canEdit, CardsLayout, ListLayout, rowTitle, TableLayout, TimelineLayout, type LayoutProps, type Row,
 } from "./base-layouts";
 import { NewBaseDialog } from "./base-new";
-import { baseViews, pathsNow } from "./base-rows.ts";
+import { baseViews, pathsNow, sameQuestion, stillThere } from "./base-rows.ts";
 import { GROUPS, PRINTED, useBaseRows } from "./use-base-rows.ts";
 import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPanel, LayoutPicker, PropertiesPanel, SortPanel, SummarySelect, type Change } from "./base-panels";
 import { noteEdits, type CellEdit } from "./base-cells.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { editorKind, ValueEditor } from "./base-values";
-import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, undoSteps, writeProperty, writeView, type UndoStep } from "./base-write.ts";
+import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, partlyDone, notConfirmed, undoSteps, forMany, writeProperties, writeProperty, writeView, type UndoStep } from "./base-write.ts";
 import { errorMessage, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
 import { t } from "./i18n";
@@ -54,7 +54,9 @@ type Panel = { at?: Box } & (
   | { kind: "new"; preset: Record<string, Json> } | { kind: "rename" | "kind"; key: string; name: string }
   | { kind: "cell"; row: Row; id: string }
 );
-type Notice = { text: string; /** Many files are being written: this ends it after the one under way. */ stop?: () => void; undo?: UndoStep[]; /** An undo of more than values. */ revert?: () => Promise<void>; open?: string; problem?: boolean; /** Until it is closed: many notes changed at once. */ stays?: boolean };
+/** What an undo could not take back, and what is to be said beside "Undone." */
+type Reverted = { problem?: unknown; doubt?: string };
+type Notice = { text: string; /** Many files are being written: this ends it after the one under way. */ stop?: () => void; undo?: UndoStep[]; /** An undo of more than values. */ revert?: () => Promise<Reverted | void>; open?: string; problem?: boolean; /** Until it is closed: many notes changed at once. */ stays?: boolean };
 /** Changes that are only on screen: the base cannot be saved, or has no file yet. */
 type Draft = { base: string | null; view: number; source: string };
 
@@ -149,7 +151,19 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       if (!found) setNotice({ text: t("bases.createdElsewhere", "Created “{name}”, but this view’s filters leave it out.", { name: rowTitle({ path, cells: [] }) }), open: path });
     }, () => {});
   }, [loaded]);
-  useEffect(() => { setSelected(new Set()); }, [opened, target.view]);
+  // What was selected were the notes of this view, search and filter. Another one starts with none,
+  // before it is drawn: a change must not reach notes that are not shown.
+  const [filtered, setFiltered] = useState(0);
+  const selectedIn = JSON.stringify([opened, target.view, search, source, filtered]);
+  const [selectedFor, setSelectedFor] = useState(selectedIn);
+  if (selectedFor !== selectedIn) { setSelectedFor(selectedIn); setSelected(new Set()); }
+  useEffect(() => {
+    // Files changed: those that left the view are not selected any more.
+    if (!loaded || !selected.size) return;
+    void withRows((rows) => rows.paths()).then((paths) => {
+      if (sameQuestion(loaded.question, asked.current.question)) setSelected((now) => stillThere(now, paths));
+    }, () => {});
+  }, [loaded]);
   useEffect(() => { setQuery(""); setFinding(false); setNotice(null); setPanel(null); setDraft(null); }, [opened]);
   useEffect(() => {
     let live = true;
@@ -206,6 +220,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       // At once, so whoever waited for this change asks by it.
       flushSync(() => {
         if (source !== null) setDraft({ base: opened, view: target.view, source });
+        if (edit.op || "filters" in edit || "baseFilters" in edit) setFiltered((count) => count + 1);
         after?.();
         refreshRows([]);
       });
@@ -249,21 +264,20 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     const steps: UndoStep[] = [];
     const failed: string[] = [];
     let left = 0;
+    let doubt = "";
     await inOrder(async () => {
       const going = progress(edits.length, (done, all) => t("bases.saving", "Changing {done} of {all} notes…", { done, all }));
-      for (const [index, { path, edit }] of edits.entries()) {
-        if (await going(index)) { left = edits.length - index; break; }
-        try {
-          const step = await (applyProperty ? applyProperty(path, edit) : writeProperty(host, path, edit));
-          if (step) steps.push(step);
-        } catch (problem) {
-          failed.push(`${rowTitle({ path, cells: [] })}: ${errorMessage(problem)}`);
-        }
+      const answers = await (applyProperty ? forMany(edits, ({ path, edit }) => applyProperty(path, edit), undefined, going) : writeProperties(host, edits, going));
+      left = edits.length - answers.length;
+      for (const [index, answer] of answers.entries()) {
+        if ("problem" in answer) failed.push(`${rowTitle({ path: edits[index].path, cells: [] })}: ${errorMessage(answer.problem)}`);
+        else if (answer.done) steps.push(answer.done);
       }
+      doubt = notConfirmed(answers, steps.length);
     });
     const stopped = left ? t("bases.stoppedAt", "Stopped: {count} notes were not changed.", { count: left }) : "";
-    if (failed.length) setNotice({ text: [t("bases.notSaved", "Not saved – {failed}", { failed: named(failed, "; ") }), stopped].filter(Boolean).join(" "), problem: true, undo: steps.length ? steps : undefined });
-    else if (steps.length || left) setNotice({ text: [steps.length ? said(steps.length) : "", stopped].filter(Boolean).join(" "), undo: steps.length ? steps : undefined, stays: stays || !!left });
+    if (failed.length || steps.length || left) setNotice({ text: partlyDone(steps.length ? said(steps.length) : "", failed, stopped, doubt), problem: !!failed.length || !!doubt || undefined,
+      undo: steps.length ? steps : undefined, stays: stays || !!left || !!doubt });
     refreshRows(edits.map((item) => item.path));
     return !failed.length;
   }
@@ -278,11 +292,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   }
 
   function undo(steps: UndoStep[]) {
-    const work = undoNow(steps);
-    if (steps.some((step) => step.path === target.base)) changing.current = Promise.all([changing.current, work]);
+    const ofView = steps.some((step) => step.path === target.base);
+    const work = undoNow(steps, ofView);
+    if (ofView) changing.current = Promise.all([changing.current, work]);
     return work;
   }
-  async function undoNow(steps: UndoStep[]) {
+  async function undoNow(steps: UndoStep[], ofView: boolean) {
     setNotice(null);
     try {
       const outcome = await inOrder(() => {
@@ -293,36 +308,55 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     } catch (problem) {
       setNotice({ text: errorMessage(problem), problem: true });
     }
-    flushSync(() => refreshRows(steps.map((step) => step.path)));
+    flushSync(() => {
+      if (ofView) setFiltered((count) => count + 1);
+      refreshRows(steps.map((step) => step.path));
+    });
   }
 
-  async function revert(work: () => Promise<void>) {
+  async function revert(work: () => Promise<Reverted | void>) {
     setNotice(null);
-    try { await inOrder(work); setNotice({ text: t("bases.undone", "Undone.") }); }
+    try {
+      const { problem, doubt } = await inOrder(work) ?? {};
+      const text = [problem ? operationProblem(problem, t) : t("bases.undone", "Undone."), doubt].filter(Boolean).join(" ");
+      setNotice({ text, ...(problem || doubt ? { problem: true, stays: true } : {}), ...(problem ? { revert: work } : {}) });
+    }
     catch (problem) { setNotice({ text: operationProblem(problem, t), problem: true, revert: work }); }
     (object?.onChanged ?? onChanged)?.();
     refreshRows(null);
   }
 
-  /** Puts objects in the trash one by one; what went there before a refusal can still come back. */
+  /** Puts objects in the trash; one that is refused is named, and what went there can come back. */
   async function trash(paths: string[]) {
-    const gone: string[] = [];
-    let refused = "";
+    let gone: string[] = [];
+    let left = 0;
+    let doubt = "";
+    const failed: string[] = [];
     await inOrder(async () => {
       const notes = notePaths(paths);
       const going = progress(notes.length, (done, all) => t("objects.trashing", "Moving {done} of {all} to the trash…", { done, all }));
-      for (const [index, path] of notes.entries()) {
-        if (await going(index)) break;
-        try {
-          const { trashPath } = await host.deleteNote!({ path, expectedRevision: (await host.readNote(path)).revision });
-          if (trashPath) gone.push(trashPath);
-        } catch (problem) { refused = `${rowTitle({ path, cells: [] })}: ${errorMessage(problem)}`; break; }
+      const answers = await forMany(notes, async (path) => (await host.deleteNote!({ path, expectedRevision: (await host.readNote(path)).revision })).trashPath,
+        host.trashMany && ((batch) => host.trashMany!(batch)), going);
+      left = notes.length - answers.length;
+      for (const [index, answer] of answers.entries()) {
+        if ("problem" in answer) failed.push(`${rowTitle({ path: notes[index], cells: [] })}: ${errorMessage(answer.problem)}`);
+        else if (answer.done) gone.push(answer.done);
       }
+      doubt = notConfirmed(answers, gone.length);
     });
     setSelected(new Set());
     const text = gone.length ? t("objects.trashed", "Moved {count} to the trash.", { count: countOf(gone.length, object!.type) }) : "";
-    setNotice({ text: refused ? `${text} ${t("bases.notSaved", "Not saved – {failed}", { failed: refused })}`.trim() : text, problem: !!refused || undefined,
-      ...(gone.length ? { revert: async () => { while (gone.length) { await host.restoreFromTrash!(gone[gone.length - 1]); gone.pop(); } } } : {}) });
+    /** What does not come back stays to be tried again. */
+    const revert = async () => {
+      const back = [...gone].reverse();
+      const answers = await forMany<string, unknown>(back, (path) => host.restoreFromTrash!(path), host.restoreMany && ((batch) => host.restoreMany!(batch)));
+      const problems = answers.flatMap((answer) => "problem" in answer ? [answer.problem] : []);
+      gone = back.filter((_, index) => "problem" in answers[index]).reverse();
+      return { problem: problems[0], doubt: notConfirmed(answers, answers.length) };
+    };
+    const stopped = left ? t("objects.trashStopped", "Stopped: {count} were not moved.", { count: left }) : "";
+    setNotice({ text: partlyDone(text, failed, stopped, doubt), problem: !!failed.length || !!doubt || undefined, stays: !!left || !!doubt,
+      ...(gone.length ? { revert } : {}) });
     object?.onChanged();
     refreshRows(null);
   }
@@ -412,7 +446,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   /** Every note of the view, on the screen or not. */
   async function selectAll() {
     try {
-      const paths = await pathsNow(() => asked.current, changing.current);
+      const paths = await pathsNow(() => asked.current, () => changing.current);
       // Null: another view, search or filter was asked for meanwhile, and they are not its notes.
       if (paths) setSelected(new Set(paths));
     } catch (problem) { setNotice({ text: errorMessage(problem), problem: true }); }
