@@ -296,6 +296,7 @@ try {
   await first.click(await first.button("Add Laptop"));
   await second.until("return document.querySelector('header .subtitle')?.textContent === 'First notes'");
   await openSync(second);
+  await second.click(await second.button("Mesh sync"));
   await second.until("return [...document.querySelectorAll('.device-list .device-name')].some((item) => item.textContent === 'Laptop (this device)')");
   await first.until("return document.querySelector(\"section[aria-label='Add a device'] [role=status][data-state=added]\") !== null");
   await first.until("return [...document.querySelectorAll('.device-list .device-name')].some((item) => item.textContent === 'Laptop')");

@@ -327,6 +327,7 @@ try {
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Notes'");
   await window.until("return document.querySelector('.sync-state') !== null");
   await openSync(window);
+  await window.click(await window.button("Mesh sync"));
   await window.until("return [...document.querySelectorAll('.device-list .device-name')].some((name) => name.textContent === 'Laptop')");
   // The page never shows where the desktop listens; the test reads its log.
   const log = await readFile(desktopConfig + ".log", "utf8");
@@ -371,6 +372,7 @@ try {
   await waitFor(async () => sameFiles(await files(joined), await files(laptop.vault)), "the laptop's notes in the joined notebook");
   assert.deepEqual(await files(joined), await files(laptop.vault));
   await openSync(window);
+  await window.click(await window.button("Mesh sync"));
   await window.until("return [...document.querySelectorAll('.device-list .device-name')].some((name) => name.textContent === 'Phone (this device)')");
 
   // 5. Saving the kit to a file instead of typing words.
