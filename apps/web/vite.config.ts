@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { excalidrawFonts } from "../../packages/ui/build/excalidraw-fonts";
 import { startScreen } from "../../packages/ui/build/start-screen";
+import { appVersion } from "../../packages/ui/build/app-version";
 import { inOfflineShell, isOnDemand } from "./src/offline-shell.ts";
 
 /**
@@ -111,7 +112,7 @@ function modelRuntimeBytes(): number {
 }
 
 export default defineConfig({
-  define: { __FF_WASM_VERSIONS__: JSON.stringify(wasmVersions()), __FF_MODEL_RUNTIME_BYTES__: JSON.stringify(modelRuntimeBytes()) },
+  define: { ...appVersion(), __FF_WASM_VERSIONS__: JSON.stringify(wasmVersions()), __FF_MODEL_RUNTIME_BYTES__: JSON.stringify(modelRuntimeBytes()) },
   build: { target: "es2022", assetsInlineLimit: 0 },
   plugins: [contentSecurityPolicy(), startScreen(), excalidrawFonts(fileURLToPath(new URL(".", import.meta.url))), offlineShell()],
   // The shared UI lives in packages/ui; resolve React and Pele from this app only.

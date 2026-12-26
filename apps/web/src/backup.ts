@@ -69,34 +69,46 @@ export async function buildBackup(
   const manifestBytes = UTF8.encode(JSON.stringify(manifest));
   const dosTime = ((now.getUTCHours() & 31) << 11) | ((now.getUTCMinutes() & 63) << 5) | (now.getUTCSeconds() >> 1);
   const dosDate = ((Math.max(now.getUTCFullYear(), 1980) - 1980) << 9) | ((now.getUTCMonth() + 1) << 5) | now.getUTCDate();
-  const out: number[] = [];
+  // Each file's bytes are taken as they are: one by one as numbers, a picture was too much for the call.
+  const parts: Uint8Array[] = [];
+  let length = 0;
+  const put = (bytes: Uint8Array) => { parts.push(bytes); length += bytes.length; };
   const central: { name: Uint8Array; crc: number; size: number; offset: number }[] = [];
   const add = (name: string, bytes: Uint8Array, crc: number) => {
     const nameBytes = UTF8.encode(name);
-    const offset = out.length;
+    const offset = length;
+    const out: number[] = [];
     u32(out, 0x04034b50); u16(out, 20); u16(out, 0x0800); u16(out, 0);
     u16(out, dosTime); u16(out, dosDate);
     u32(out, crc); u32(out, bytes.length); u32(out, bytes.length);
     u16(out, nameBytes.length); u16(out, 0);
-    out.push(...nameBytes, ...bytes);
+    out.push(...nameBytes);
+    put(Uint8Array.from(out));
+    put(bytes);
     central.push({ name: nameBytes, crc, size: bytes.length, offset });
   };
   add(MANIFEST_NAME, manifestBytes, crc32(manifestBytes));
   for (const source of sources) add(source.path, source.bytes, source.crc);
-  const directoryOffset = out.length;
+  const directoryOffset = length;
   for (const entry of central) {
+    const out: number[] = [];
     u32(out, 0x02014b50); u16(out, 20); u16(out, 20); u16(out, 0x0800); u16(out, 0);
     u16(out, dosTime); u16(out, dosDate);
     u32(out, entry.crc); u32(out, entry.size); u32(out, entry.size);
     u16(out, entry.name.length); u16(out, 0); u16(out, 0); u16(out, 0); u16(out, 0);
     u32(out, 0); u32(out, entry.offset);
     out.push(...entry.name);
+    put(Uint8Array.from(out));
   }
-  const directorySize = out.length - directoryOffset;
+  const directorySize = length - directoryOffset;
+  const out: number[] = [];
   u32(out, 0x06054b50); u16(out, 0); u16(out, 0);
   u16(out, central.length); u16(out, central.length);
   u32(out, directorySize); u32(out, directoryOffset); u16(out, 0);
-  const bytes = Uint8Array.from(out);
+  put(Uint8Array.from(out));
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  for (const part of parts) { bytes.set(part, at); at += part.length; }
   if (!await verifyBackupZip(bytes, manifest)) throw new Error("backup verification failed");
   const name = downloadName(now);
   return {

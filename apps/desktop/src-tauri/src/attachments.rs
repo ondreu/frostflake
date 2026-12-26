@@ -178,9 +178,8 @@ pub async fn open_external(
         });
     }
     let file = vault_task(move || resolve_external(&vault, &path)).await?;
-    app.opener()
-        .open_path(file.to_string_lossy(), None::<&str>)
-        .map_err(opener_error)?;
+    crate::outside::open(&app, &file.to_string_lossy())
+        .map_err(|error| failed("open_failed", error))?;
     Ok(OpenExternal::Opened)
 }
 

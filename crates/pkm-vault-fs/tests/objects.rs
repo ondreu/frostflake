@@ -986,3 +986,40 @@ fn types_json_edits_preserve_unknown_keys_byte_for_byte() {
         Some("text")
     );
 }
+
+#[test]
+fn a_type_takes_the_kind_the_vault_already_uses() {
+    for (note, registry) in [
+        ("status: [a, b]", None),
+        ("status: true", None),
+        ("rating: good", None),
+        (
+            "other: 1",
+            Some(r#"{"types":{"status":"multitext","rating":"text"}}"#),
+        ),
+    ] {
+        let fixture = fixture();
+        let old = format!("---\n{note}\n---\nText\n");
+        fs::write(fixture.root.path().join("Old.md"), &old).unwrap();
+        if let Some(registry) = registry {
+            fs::create_dir(fixture.root.path().join(".obsidian")).unwrap();
+            fs::write(fixture.root.path().join(".obsidian/types.json"), registry).unwrap();
+        }
+        let vault = open(&fixture);
+        let gift = serde_json::from_value(serde_json::json!({
+            "name": "Gift", "plural": "Gifts", "icon": "heart", "template": "Templates/Gift.md",
+            "properties": [
+                { "key": "status", "kind": "text", "choices": ["Idea", "Bought"], "default": "Idea" },
+                { "key": "rating", "kind": "number", "stars": 5 },
+            ],
+        }))
+        .unwrap();
+        vault
+            .create_type(gift, false)
+            .unwrap_or_else(|error| panic!("{note} {registry:?}: {error}"));
+        let types = vault.object_types().unwrap();
+        assert!(types.get("Gift").is_some(), "{note} {registry:?}");
+        let read = fs::read_to_string(fixture.root.path().join("Old.md")).unwrap();
+        assert_eq!(read, old, "the note stays as it was");
+    }
+}

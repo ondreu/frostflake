@@ -82,12 +82,9 @@ try {
     assert.equal(await page.getByRole("button", { name: "Open a folder · Planned" }).isDisabled(), true);
     assert.match(await page.getByRole("button", { name: "Open a folder · Planned" }).textContent(), /Planned/);
   }
-  const snow = page.getByRole("button", { name: "Snowfall" });
-  await snow.click();
-  assert.equal(await snow.getAttribute("aria-pressed"), "false");
+  assert.equal(await page.getByRole("button", { name: "Snowfall" }).count(), 0, "the snow has its switch in Settings");
   await page.reload();
-  await snow.waitFor();
-  assert.equal(await snow.getAttribute("aria-pressed"), "false", "snowfall preference survives a restart");
+  await page.getByRole("button", { name: "New notebook" }).waitFor();
 
   // Until the notebooks are listed the screen does not guess: a way in that
   // is taken away again swallows the press that was on its way to it, and one
@@ -458,7 +455,6 @@ try {
       await page.locator("form.welcome-card").waitFor();
       assert.deepEqual(await place(".welcome-mark"), mark, `${width}: the mark stays for ${step}`);
       assert.deepEqual(await place("form.welcome-card"), column, `${width}: ${step} takes the place of the choices`);
-      assert.equal(await page.getByRole("button", { name: "Snowfall" }).isVisible(), width > 820, "the snow stays under the same switch; a phone has it in Settings");
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}: nothing scrolls sideways`);
       await page.getByRole("button", { name: "Back" }).click();
       await page.getByRole("button", { name: "New notebook" }).waitFor();

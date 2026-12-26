@@ -92,7 +92,9 @@ const LONG = "# Long note\n\n" + Array.from({ length: 40 }, (_, i) => `Step ${i 
 const PLACES = "# Místa 🚰\r\n\r\n> [!note] Čerpadlo\r\n> Žluť ![[pump.png|300]] tady.\r\n>\r\n> > [!tip]\r\n> > **![Ventil](valve.png)**\r\n>\r\n> ![[Attachments/contract.docx]]\r\n>\r\n> ![[není.png]]\r\n\r\n| Díl | Obrázek |\r\n| --- | --- |\r\n| Těsnění | ![[pump.png\\|200]] |\r\n| Ventil | ![V\\|180](valve.png) a ![[pump.png\\|90]] |\r\n| Smlouva | ![[Attachments/contract.docx]] |\r\n\r\nKonec.\r\n";
 const BLOCKS = "# Bloky\n\n```csv\nDíl,Kusů\nTěsnění,2\nŠroub,4\n```\n\nZa 🚰.\n";
 const TYPED = "# Psaní\n\nPrvní řádek ![[pump.png|300]] konec.\n\n![Tlak\\|300](valve.png)\n";
+const MIXED = "Before\n\n> A quote\n\n| Part | Count |\n| --- | ---: |\n| **seal** | 2 |\n\n```js\nconst a = 1;\n```\n\n---\n\n$$\nx^2\n$$\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n![[pump.png]]\n\n> [!note]- Folded\n> Inside\n";
 const vault = {
+  "Mixed.md": MIXED, "Holder.md": "![[Mixed]]\n",
   "Places.md": PLACES, "Blocks.md": BLOCKS, "Typed.md": TYPED, "Parts.md": "![[parts.csv]]\n", "parts.csv": "part,count\nseal,2\nbolt,4\n",
   "Pictures.md": PICTURES, "Table.md": TABLE, "Sheets.md": SHEETS, "Files.md": FILES, "Long note.md": LONG,
   "pump.png": png(640, 360, [50, 110, 131]), "valve.png": png(500, 300, [153, 61, 77]),
@@ -183,6 +185,25 @@ async function run(phone, dark) {
   let pictures = PICTURES;
   const step = async (from, to, what) => { const at = pictures.lastIndexOf(from); assert.ok(at >= 0); pictures = pictures.slice(0, at) + to + pictures.slice(at + from.length); await same(page, "Pictures.md", pictures, what); };
 
+  await check("an embedded note draws tables, code, lines, formulas, diagrams and pictures", async () => {
+    await openNote(page, "Holder.md", phone);
+    const inside = page.locator('[data-embed-path="Mixed.md"]');
+    await inside.locator(".embed-table td", { hasText: "seal" }).waitFor();
+    assert.equal(await inside.locator(".embed-table td").nth(1).evaluate((cell) => getComputedStyle(cell).textAlign), "right");
+    for (const part of [".embed-table strong", "blockquote", "hr", ".u-math-display", ".u-code code"]) await inside.locator(part).first().waitFor({ state: "attached" });
+    assert.ok(!(await inside.textContent()).includes("```"), "no fence shows as text");
+    const showAll = inside.getByRole("button", { name: "Show all" });
+    if (await showAll.isVisible()) await showAll.click();
+    await inside.locator(".mermaid-frame svg").first().waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-embed-path="Mixed.md"] img')].some((image) => image.naturalWidth > 0));
+    // A folded callout says that it is folded, and turns its arrow when it opens.
+    const fold = inside.locator(".callout-fold");
+    await shot("embedded-note");
+    assert.equal(await fold.evaluate((arrow) => getComputedStyle(arrow).transform), "none");
+    await inside.locator("details.glacier-callout > summary").click();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector(".callout-fold")).transform !== "none");
+    assert.equal(await read(page, "Mixed.md"), MIXED, "looking changes nothing");
+  });
   await check("a picture is bare at rest and its bar is one place", async () => {
     await openNote(page, "Pictures.md", phone);
     await page.waitForFunction(() => [...document.querySelectorAll(".media-resize img")].filter((image) => image.naturalWidth > 0).length === 3);

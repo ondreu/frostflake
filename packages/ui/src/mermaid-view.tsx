@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { renderAsync } from "pele/lazy";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -19,6 +19,8 @@ export function MermaidDiagram({ code, id, editor, autoOpen, onAutoOpened }: {
   autoOpen?: boolean; onAutoOpened?: () => void;
 }) {
   const frame = useRef<HTMLDivElement>(null);
+  // The same diagram can stand on a page twice: in a note and in an embed of it.
+  const own = useId().replace(/\W/g, "");
   const [drawn, setDrawn] = useState<Drawn>(null);
   const [open, setOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -34,7 +36,7 @@ export function MermaidDiagram({ code, id, editor, autoOpen, onAutoOpened }: {
     let current = true;
     setDrawn(null);
     const font = frame.current ? getComputedStyle(frame.current).fontFamily : undefined;
-    renderAsync(code, { idPrefix: `mermaid-${id}-`, links: false, images: false, fontFamily: font })
+    renderAsync(code, { idPrefix: `mermaid-${id}-${own}-`, links: false, images: false, fontFamily: font })
       .then(({ svg }) => {
         const node = svgNode(svg);
         if (current) setDrawn(node ? { svg: node } : { error: t("mermaid.failed", "The diagram could not be drawn.") });
@@ -42,7 +44,7 @@ export function MermaidDiagram({ code, id, editor, autoOpen, onAutoOpened }: {
         if (current) setDrawn({ error: describe(error) });
       });
     return () => { current = false; };
-  }, [code, id]);
+  }, [code, id, own]);
 
   useEffect(() => {
     const target = frame.current;

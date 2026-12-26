@@ -118,7 +118,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "search", label: t("searchIndex.size", "Saved for search"), words: "search index rebuild size disk space cache reindex" },
   { page: "privacy", label: t("settings.loadRemote", "Load remote content (images and web embeds)"), words: "internet tracking youtube external" },
   { page: "privacy", label: t("artifactPermissions.askAgain", "Ask again when code changes"), words: "artifact permissions grants" },
-  { page: "about", label: t("settings.about.source", "Source code"), words: "github license agpl" },
+  { page: "about", label: t("settings.about.source", "Source code"), words: "github license agpl version build number" },
   { page: "about", label: t("settings.about.bug", "Report a bug"), words: "github issue problem error help" },
   { page: "about", label: t("settings.about.feature", "Suggest a feature"), words: "github issue idea request feedback" },
 ];
