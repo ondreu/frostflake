@@ -420,7 +420,7 @@ export const tauriHost: NoteHost = {
     return output.markdown as string;
   },
   sheetExchange: async (request) => JSON.parse(await invoke<string>("sheet_exchange", { request: JSON.stringify(request) })),
-  saveFile: (name, bytes) => invoke<boolean>("save_file", { name, bytes: Array.from(bytes) }),
+  saveFile: (name, bytes) => invoke<boolean>("save_file", { name, bytesBase64: base64(bytes) }),
   async templateFromFields(typeName: string, properties: [string, string][]) {
     return invoke<string>("template_from_fields", { typeName, properties });
   },

@@ -6,7 +6,8 @@
    Legacy aliases remain temporarily compatible with the existing UI. */
 @font-face { font-family: Inter; src: url("../fonts/InterVariable.woff2") format("woff2"), local("Inter"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url("../fonts/JetBrainsMono-Regular.woff2") format("woff2"), local("JetBrains Mono"); font-weight: 400; font-display: swap; }
-:root {
+/* An exported page is always light: its colours are worked out again from the light theme. */
+:root, .pdf-paper {
   --font-ui: Inter, system-ui, sans-serif;
   --font-editor: var(--font-ui);
   --font-mono: "JetBrains Mono", ui-monospace, monospace;

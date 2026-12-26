@@ -684,8 +684,15 @@ fn a_chosen_notebook_gets_the_capture_and_the_open_one_stays_open() {
     let note = String::from_utf8(kept["Inbox/202612221405.md"].clone()).unwrap();
     assert!(note.contains("For the other one"), "{note}");
     assert!(!note.contains("elsewhere"), "{note}");
-    assert!(kept.values().any(|bytes| bytes == PHOTO), "the photo came too");
+    assert!(
+        kept.values().any(|bytes| bytes == PHOTO),
+        "the photo came too"
+    );
     assert!(tree(&open).is_empty());
     assert!(phone.queue_is_empty());
-    assert_eq!(registry.list(), before, "the open notebook stays the open one");
+    assert_eq!(
+        registry.list(),
+        before,
+        "the open notebook stays the open one"
+    );
 }

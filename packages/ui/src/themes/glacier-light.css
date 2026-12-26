@@ -1,5 +1,5 @@
 /* Factory theme: Glacier Light */
-:root, :root[data-theme="light"] {
+:root, :root[data-theme="light"], .pdf-paper {
   color-scheme: light;
   --color-canvas: #E3EDF2;
   --color-canvas-deep: #D5E3EB;

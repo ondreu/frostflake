@@ -3056,3 +3056,20 @@ it. Core: `a_group_is_named_renamed_and_loses_its_name` and the generated
 canvases hold that naming a group changes only its label. A native webview over
 the card was tried on Linux and left out; the reasons are in
 `docs/web-embeds.md`.
+
+**PDF export, vault export and quick capture.** Branch `claude/upbeat-euler-ybdzx8`.
+`web_pdf_export_probe.mjs` (new, in `web_checks.sh`) opens the dialog from the
+note's menu on a desktop and a phone, light and dark, with a note that holds
+everything a note can show; PDF.js reads the saved file: words (Czech, 氷, 🧊),
+links, bookmarks, paper size. A 157-page note is shown after 3.3 s and saved
+after 3.9 s. `desktop_export.mjs` (new, in `desktop_checks.sh`) does the same in
+the Linux window and exports the vault. Found by these checks and fixed: the
+preview ignored the text size; WebKitGTK sets letters on whole pixels, which
+spread them by 25/1000 em on average (now 5); a callout at the top of a page
+lost its upper edge; "Cover" left an empty dialog; a long note was drawn anew for
+every page saved. Vault export: `crates/pkm-vault-fs/tests/export.rs`,
+`web_vault_export_probe.mjs` (OPFS and IndexedDB, read back by Python); a
+synthetic vault of 4.5 GB and 70,000 notes took 14.9 s and 28 MB of memory, and
+`unzip -t` found no fault. Quick capture: `captures_tests.rs`, and the capture
+screen under Robolectric (2 tests, outside the repository). **Not run:** a real
+phone or emulator, Windows by hand.

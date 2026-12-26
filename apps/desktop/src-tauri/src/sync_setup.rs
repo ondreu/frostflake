@@ -1245,8 +1245,9 @@ pub(crate) async fn pick_new_file(
 pub async fn save_file(
     app: tauri::AppHandle,
     name: String,
-    bytes: Vec<u8>,
+    bytes_base64: String,
 ) -> Result<bool, CommandError> {
+    let bytes = crate::decode_base64(&bytes_base64)?;
     let Some(picked) = pick_new_file(&app, "Save the file", &name).await? else {
         return Ok(false);
     };
