@@ -61,8 +61,12 @@ async function journey(name, viewport, phone, colorScheme) {
   const card = (template) => hearth.locator(`article[data-card="${template}"]`);
   const shot = async (label) => { if (shots) { await page.waitForTimeout(400); await page.screenshot({ path: join(shots, `${name}-${label}.png`) }); } };
   const show = async (template) => {
-    await card(template).scrollIntoViewIfNeeded();
-    await card(template).locator('.artefact-frame:not([inert]) > main[aria-busy="false"]').waitFor();
+    // The cards above may still grow and push this one off the screen, where a card sleeps.
+    const awake = card(template).locator('.artefact-frame:not([inert]) > main[aria-busy="false"]');
+    for (const until = Date.now() + 12_000; ;) {
+      await card(template).scrollIntoViewIfNeeded();
+      try { return await awake.waitFor({ timeout: 1_000 }); } catch (error) { if (Date.now() > until) throw error; }
+    }
   };
   const undo = async () => { await toast.getByRole("button", { name: "Undo" }).click(); await toast.getByText("Undone.").waitFor(); };
   const add = async (title) => {
