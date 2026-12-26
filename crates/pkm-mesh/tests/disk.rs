@@ -930,3 +930,40 @@ fn a_file_that_did_not_fit_never_empties_the_note_elsewhere() {
         }
     }
 }
+
+/// Let in, but cut off before the first session brought word of it: nobody
+/// takes its writes yet, not even its own view.
+#[test]
+fn a_device_cut_off_before_its_approval_keeps_its_files() {
+    let root = RecoveryKit::generate().root_key("pass");
+    let mut first = Device::first(&root, "Desk");
+    let new = Device::joining(first.roster.create_op().clone()).unwrap();
+    first.approve(new.member_key(), "New").unwrap();
+    first
+        .replica
+        .write_based("Theirs.md", Some(b"theirs\n".to_vec()), &[]);
+    let mut node = Node {
+        device: new,
+        folder: Folder::new(false),
+        applied: Applied::default(),
+        saved: Vec::new(),
+    };
+    node.folder.put("Mine.md", "mine\n");
+    for round in 0..3 {
+        node.reconcile();
+        // As after a start, and after a session that failed.
+        node.device.refresh_cutoffs();
+        let text = format!("mine {round}\n");
+        node.folder.put("Mine.md", &text);
+        node.reconcile();
+        assert_eq!(node.folder.text("Mine.md"), Some(text));
+    }
+    connect(&mut first, &mut node.device, None).unwrap();
+    node.device.refresh_cutoffs();
+    node.reconcile();
+    connect(&mut first, &mut node.device, None).unwrap();
+    assert_eq!(node.folder.text("Theirs.md").as_deref(), Some("theirs\n"));
+    assert_eq!(node.folder.text("Mine.md").as_deref(), Some("mine 2\n"));
+    assert_eq!(first.replica.view()["Mine.md"], b"mine 2\n");
+    assert!(first.replica.pending_conflicts().is_empty());
+}

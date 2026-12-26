@@ -124,6 +124,8 @@ between the two devices (QUIC with their device keys).
   by a browser that joins and kept for offline use from then on. `pkm_web` and
   its cap are as before.
 
+A device that was let in but has not heard so, because the connection went
+first, has its notes taken in, and nothing in its folder is touched until then.
 Any device that learns it was removed leaves its folder alone from then on:
 what was written there since stays there, and nothing goes out.
 

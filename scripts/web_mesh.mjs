@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const { values: options, positionals } = parseArgs({ allowPositionals: true, options: {
-  only: { type: "string", default: "desktop,browsers,common,full" }, store: { type: "string", default: "opfs" }, shots: { type: "string" },
+  only: { type: "string", default: "desktop,browsers,common,full,cut" }, store: { type: "string", default: "opfs" }, shots: { type: "string" },
   browser: { type: "string", default: "chromium" },
 } });
 const { chromium } = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
@@ -95,6 +95,11 @@ async function serveDist() {
       const { removeEntry } = FileSystemDirectoryHandle.prototype;
       FileSystemDirectoryHandle.prototype.removeEntry = function (...args) {
         return full === "stuck" ? Promise.reject(new DOMException("Not now.", "NoModificationAllowedError")) : removeEntry.apply(this, args);
+      };
+      const { postMessage } = self;
+      self.postMessage = (message, ...rest) => {
+        if (message?.kept) console.log("web-mesh: kept");
+        postMessage.call(self, message, ...rest);
       };
       const { fetch } = self;
       self.fetch = (what, init) => what instanceof Request ? fetch(new Request(here(what.url), what), init) : fetch(here(what), init);
@@ -535,6 +540,48 @@ const parts = {
     });
     assert.deepEqual(left, [0, 0, 0], "the device goes with its notebook");
     say(part, "deleting the notebook in the browser deletes nothing elsewhere");
+  },
+
+  /** A notebook with notes joins, and the connection goes as soon as it is a device. */
+  async cut(part) {
+    const native = await desk(join(work, "desk-x"));
+    const web = await openBrowser("X");
+    const page = await web.tab();
+    let kept = false;
+    page.on("console", (message) => { if (message.text() === "web-mesh: kept") { kept = true; web.line.cut(); } });
+    await newNotebook(page, "Mine");
+    const mine = Array.from({ length: 4 }, (_, n) => [`Mine ${n}.md`, `my own note ${n}\n`]);
+    for (const [path, body] of mine) await write(page, path, body);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
+    await page.getByRole("button", { name: "Join a synced notebook" }).click();
+    const form = page.getByRole("form", { name: "Join a synced notebook" });
+    const { code } = await native.shown();
+    await form.locator(".pair-input").fill(code);
+    await form.getByRole("button", { name: "Continue" }).click();
+    await form.getByLabel("Relay link").fill(link);
+    await form.getByRole("button", { name: "Continue" }).click();
+    await page.getByText("Join Garden from Desk?").waitFor({ timeout: 40_000 });
+    await page.getByRole("button", { name: "Join", exact: true }).click();
+    const running = () => page.evaluate(() => Boolean(window.pkmSpike.mesh?.current()));
+    const whole = async (when) => { for (const [path, body] of mine) assert.equal(await read(page, path), body, `${path} ${when}`); };
+    await until("the device to run", running, 90_000);
+    assert.ok(kept, "cut as soon as the device was kept");
+    await sleep(3000);
+    await whole("without a connection");
+    await page.reload();
+    await ready(page);
+    await until("the device to run again", running);
+    await sleep(3000);
+    await whole("after a reload without a connection");
+    assert.equal(await native.read(mine[0][0]), null, "it was cut before anything was sent");
+    web.line.mend();
+    await page.evaluate(() => dispatchEvent(new Event("online")));
+    await until("the notes of both", async () => await native.read(mine[3][0]) === mine[3][1] && await read(page, "Note.md") === "from the desk\n", 60_000);
+    await whole("once connected");
+    for (const [path, body] of mine) assert.equal(await native.read(path), body);
+    await secretsOf(page, web);
+    say(part, "a notebook cut off while it joins keeps its notes, and shares them later");
   },
 
   /** No space for what arrives: nothing is emptied, here or there. */

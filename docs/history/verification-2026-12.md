@@ -3029,7 +3029,7 @@ Branch `claude/eloquent-ramanujan-4iur1y`, in a session container without
   endpoint and to another browser, 667,870 Brotli bytes alone.
 - The module: 4,393,948 raw / 1,202,968 Brotli bytes, cap 1,262,000. It is not
   part of the offline shell; whoever joins a group fetches and then keeps it.
-- `web_mesh.mjs`, four parts side by side in about two minutes. The browser
+- `web_mesh.mjs`, five parts side by side in about two minutes. The browser
   reaches the relay through a wire of its own that the test cuts. A container's
   proxy took the name of the project's relay to the real one in the first runs
   (made-up keys, no notes); the test now rewrites that name itself.
@@ -3047,6 +3047,11 @@ Branch `claude/eloquent-ramanujan-4iur1y`, in a session container without
   4. A file deleted on a device that keeps its folder out of sync was deleted
      everywhere once the folder synced again
      (`a_file_deleted_while_it_did_not_sync_comes_back_and_stays_elsewhere`).
+  5. A folder with notes that joins a group, cut off before its first session:
+     the device did not know yet that it was let in, its view hid its own notes,
+     and they were deleted from the folder until it met the group again
+     (`a_device_cut_off_before_its_approval_keeps_its_files`, and the part `cut`
+     of `web_mesh.mjs`). Found by the review.
 - Known: one file that cannot be written, for lack of space say, holds up all
   sync of that browser until there is space; Settings shows the error.
 - Also fixed on the way: a notebook that joined while open kept saying "No notes

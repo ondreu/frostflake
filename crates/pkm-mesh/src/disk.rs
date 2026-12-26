@@ -392,9 +392,10 @@ pub async fn reconcile_async<D: AsyncDisk>(
     // The others drop what a removed device writes, and so does its own view:
     // written to disk, that view would undo the user's work here. The folder
     // is the user's alone from now on. One that has not heard yet that it was
-    // let in is no member either, but its notes are taken.
+    // let in is no member either, but its notes are taken (below).
     let me = device.member_key();
-    if device.roster.named().contains_key(&me) && !device.roster.is_member(&me) {
+    let member = device.roster.is_member(&me);
+    if !member && device.roster.named().contains_key(&me) {
         let bytes = device.sync();
         if !bytes.is_empty() {
             save(&bytes).await.map_err(ReconcileError::Save)?;
@@ -509,6 +510,11 @@ pub async fn reconcile_async<D: AsyncDisk>(
     let bytes = device.sync();
     if !bytes.is_empty() {
         save(&bytes).await.map_err(ReconcileError::Save)?;
+    }
+    // Until this device hears that it was let in, its view hides even its own
+    // writes: a folder made to match it would lose them.
+    if !member {
+        return Ok(report);
     }
     // 3. The view is written to disk. A path whose bytes are not all here is
     // left as it is, and what it held stays the base of the next edit there:
