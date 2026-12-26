@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { inOfflineShell } from "../src/offline-shell.ts";
+import { assetFileName, inOfflineShell } from "../src/offline-shell.ts";
 
 test("the offline shell lists the app's files and never the signed-out page", async () => {
   assert.equal(inOfflineShell("index.html"), true);
@@ -38,4 +38,10 @@ test("Excel's codec and bridge are fetched on demand", () => {
   assert.equal(inOfflineShell("assets/exceljs.min-example.js"), false);
   assert.equal(inOfflineShell("assets/grid-excel-example.js"), false);
   assert.equal(inOfflineShell("assets/workbook-view-example.js"), true);
+});
+
+test("no built file ends in .mjs, which many web servers send as a plain download", () => {
+  assert.equal(assetFileName("pdf.worker.min.mjs"), "assets/[name]-[hash].js");
+  assert.equal(assetFileName("pkm_core_bg.wasm"), "assets/[name]-[hash][extname]");
+  assert.equal(assetFileName(undefined), "assets/[name]-[hash][extname]");
 });

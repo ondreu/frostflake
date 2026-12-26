@@ -21,16 +21,19 @@ export function freeName(list: Pick<VaultList, "list">, wanted: string): string 
   return name;
 }
 
+/** An attempt of this tab that was just ended lets go of the lock a moment later. */
+const PATIENCE_MS = 3000;
+
 /** Holds the vault's lock for as long as this device is being made. */
 async function hold(vault: string): Promise<() => void> {
+  const patience = new AbortController();
+  const timer = setTimeout(() => patience.abort(), PATIENCE_MS);
   return new Promise((resolve, reject) => {
-    void navigator.locks.request(meshLock(vault), { ifAvailable: true }, (lock) => {
-      if (!lock) {
-        reject(new Error(t("pair.otherTab", "Another tab is adding this vault. Finish it there, or close that tab.")));
-        return undefined;
-      }
+    void navigator.locks.request(meshLock(vault), { signal: patience.signal }, () => {
+      clearTimeout(timer);
       return new Promise<void>((release) => resolve(release));
-    }).catch(reject);
+    }).catch((error) => reject(patience.signal.aborted
+      ? new Error(t("pair.otherTab", "Another tab is adding this vault. Finish it there, or close that tab.")) : error));
   });
 }
 
@@ -54,6 +57,8 @@ export function webJoinHost(list: VaultList, go: (location: string) => void, her
   let location: string | null = null;
   let kept = false;
   let crashed = false;
+  /** Counts the attempts: one that was replaced while it waited for the lock gives it back. */
+  let turn = 0;
   /** How the attempt ended, for whoever asks after that. */
   let last: JoinStatus | null = null;
   const end = () => {
@@ -72,12 +77,18 @@ export function webJoinHost(list: VaultList, go: (location: string) => void, her
     deviceName: async () => t("sync.browserName", "Browser"),
     async start(code, name, into, relay) {
       end();
+      const mine = ++turn;
       [crashed, kept, location, last] = [false, false, null, null];
       intoHere = into && here !== null;
       const id = intoHere ? here!.id : newId();
       const vault: MeshVault = intoHere ? here!
         : { id, kind: opfsUnavailableReason() ? "indexeddb" : "opfs", name: `notes-${id}` };
-      release = await hold(id);
+      const held = await hold(id);
+      if (mine !== turn) {
+        held();
+        throw new Error(t("pair.replaced", "This attempt was ended. Try again."));
+      }
+      release = held;
       worker((event) => {
         // On the list as soon as the device is kept, so a tab that is closed
         // now leaves a notebook that goes on by itself.
@@ -88,7 +99,8 @@ export function webJoinHost(list: VaultList, go: (location: string) => void, her
       try {
         await client!.call(["join", vault, code, name, relay ?? null]);
       } catch (error) {
-        end();
+        // Not when another attempt runs by now: it would be ended with this one.
+        if (mine === turn) end();
         throw startProblem(error instanceof Error ? error.message : "");
       }
     },
@@ -109,6 +121,7 @@ export function webJoinHost(list: VaultList, go: (location: string) => void, her
     },
     answer: async (join) => client?.call(["joinAnswer", join]),
     async cancel() {
+      turn++;
       const leaving = client;
       if (!leaving) return;
       const state = () => leaving.call<JoinStatus | null>(["joinStatus"]).then((status) => status?.state, () => undefined);

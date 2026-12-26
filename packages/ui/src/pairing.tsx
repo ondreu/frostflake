@@ -256,6 +256,9 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
   const [relay, setRelay] = useState<string | null>(null);
   const [status, setStatus] = useState<JoinStatus | null>(null);
   const [running, setRunning] = useState(false);
+  /** The host was asked and has not answered yet; a second start would end the first. */
+  const starting = useRef(false);
+  const [waiting, setWaiting] = useState(false);
   const [message, setMessage] = useState("");
   const busy = running && status?.state !== "joined" && status?.state !== "failed" && status?.state !== "not_saved";
 
@@ -278,6 +281,9 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
   }, [status, host, onJoined]);
 
   const start = async (text: string) => {
+    if (starting.current) return;
+    starting.current = true;
+    setWaiting(true);
     setScanning(false);
     setMessage("");
     setStatus(null);
@@ -287,6 +293,9 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
     } catch (error) {
       if (error instanceof NeedsRelay) setRelay((given) => given ?? "");
       setMessage(errorMessage(error));
+    } finally {
+      starting.current = false;
+      setWaiting(false);
     }
   };
   const act = (step: () => Promise<unknown>) => {
@@ -403,7 +412,8 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
       </>}
       {alert}
       {!scanning && <div className="sync-setup-actions">
-        <button type="submit" className={host.readCode ? "secondary" : "primary"} disabled={code.length < 11 || !name.trim()}>{t("pair.continue", "Continue")}</button>
+        <button type="submit" className={host.readCode ? "secondary" : "primary"} disabled={waiting || code.length < 11 || !name.trim()}>
+          {waiting ? t("pair.connecting", "Connecting…") : t("pair.continue", "Continue")}</button>
         <button type="button" className="ghost" onClick={onBack}>{t("common.back", "Back")}</button>
       </div>}
       {!scanning && children}

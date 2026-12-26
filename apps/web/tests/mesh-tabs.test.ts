@@ -8,8 +8,8 @@ register(new URL("./ts-transform-loader.mjs", import.meta.url).href, import.meta
 class Locks {
   private held = new Map<string, { lose: () => void }>();
   private waiting = new Map<string, (() => void)[]>();
-  request(name: string, second: { steal?: boolean; signal?: AbortSignal } | (() => Promise<unknown>), third?: () => Promise<unknown>): Promise<unknown> {
-    const [options, run] = third ? [second as { steal?: boolean; signal?: AbortSignal }, third] : [{}, second as () => Promise<unknown>];
+  request(name: string, second: { steal?: boolean; ifAvailable?: boolean; signal?: AbortSignal } | (() => Promise<unknown>), third?: () => Promise<unknown>): Promise<unknown> {
+    const [options, run] = third ? [second as { steal?: boolean; ifAvailable?: boolean; signal?: AbortSignal }, third] : [{}, second as () => Promise<unknown>];
     return new Promise((resolve, reject) => {
       const take = () => {
         const mine = { lose: () => reject(new DOMException("stolen", "AbortError")) };
@@ -22,6 +22,8 @@ class Locks {
       };
       if (options.steal) this.held.get(name)?.lose();
       else if (this.held.has(name)) {
+        if (options.ifAvailable) return void (third as (lock: null) => unknown)(null);
+        options.signal?.addEventListener("abort", () => reject(options.signal!.reason));
         this.waiting.set(name, [...this.waiting.get(name) ?? [], take]);
         return;
       }
@@ -32,10 +34,13 @@ class Locks {
 
 /** Which workers were told to open the vault, and are still running. */
 const opened: FakeWorker[] = [];
+/** Which workers look for another device; they answer when a test says so. */
+const joins: FakeWorker[] = [];
 class FakeWorker {
   onmessage: ((event: { data: unknown }) => void) | null = null;
   over = false;
   postMessage({ id, request }: { id: number; request: [string] }) {
+    if (request[0] === "join") return void joins.push(this);
     if (request[0] === "open") opened.push(this);
     queueMicrotask(() => this.say({ id, value: undefined }));
   }
@@ -52,6 +57,7 @@ put("document", { addEventListener() {}, visibilityState: "visible" });
 put("window", globalThis);
 const { WebMesh } = await import("../src/mesh.ts");
 const { withoutMesh } = await import("../src/mesh-state.ts");
+const { webJoinHost } = await import("../src/mesh-join.ts");
 
 const settled = async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); };
 const later = async (ms: number) => { mock.timers.tick(ms); await settled(); };
@@ -94,4 +100,18 @@ test("a tab that lost the vault to another does not take it back while that one 
   assert.equal(alive().length, 1, "it goes on if the vault stayed");
   first.stop();
   mock.timers.reset();
+});
+
+test("a second try to join takes the place of the first in this tab, and is not taken for another tab", async () => {
+  const here = { id: "two", kind: "opfs", name: "notes" } as const;
+  const host = webJoinHost({ list: () => [] } as never, () => {}, here);
+  const first = host.start("ABC-DEF-GHJ", "Browser", true).then(() => null, (error: Error) => error.message);
+  await settled();
+  assert.equal(joins.length, 1);
+  const second = host.start("ABC-DEF-GHJ", "Browser", true).then(() => null, (error: Error) => error.message);
+  await settled();
+  assert.deepEqual([joins.length, joins[0].over, joins[1]?.over], [2, true, false], "the second runs, and the end of the first does not end it");
+  assert.notEqual(await first, null);
+  joins[1].say({ id: 0, value: undefined });
+  assert.equal(await second, null);
 });
