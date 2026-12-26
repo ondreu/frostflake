@@ -5,9 +5,12 @@
     <string name="frostflake_capture_photo_name">Photo to the Inbox</string>
     <string name="frostflake_capture_prompt">What’s on your mind?</string>
     <string name="frostflake_capture_where">To the Inbox of %1$s</string>
+    <string name="frostflake_capture_choose">Save to the Inbox of</string>
+    <string name="frostflake_capture_choice_away">%1$s (not available now: waits on this phone)</string>
     <string name="frostflake_capture_no_notebook">Kept on this phone until you open a notebook</string>
     <string name="frostflake_capture_save">Save to Inbox</string>
     <string name="frostflake_capture_saved">Saved to your Inbox</string>
+    <string name="frostflake_capture_saved_in">Saved to the Inbox of %1$s</string>
     <string name="frostflake_capture_waiting">Kept on this phone. Open a notebook to move it to its Inbox.</string>
     <string name="frostflake_capture_retry">Kept on this phone. Frostflake will try again to move it to the Inbox.</string>
     <string name="frostflake_capture_away">Kept on this phone until its notebook can be written again.</string>

@@ -7,6 +7,7 @@ import { errorMessage } from "../../../packages/ui/src/host";
 import { AtRestSection, checkingAtRest, type AtRestStatus } from "../../../packages/ui/src/at-rest";
 import { TagRenameTool } from "../../../packages/ui/src/tag-rename-tool";
 import { BackupGuidance } from "../../../packages/ui/src/backup-guidance";
+import { VaultExport } from "../../../packages/ui/src/vault-export";
 import { SafetySettings } from "../../../packages/ui/src/safety-settings";
 import { t } from "../../../packages/ui/src/i18n";
 import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings";
@@ -97,6 +98,7 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
         </div>
         {!confirming && error && <p role="alert">{error}</p>}
       </section>
+      <VaultExport host={tauriHost} vaultName={vault.name} />
       <VaultAtRest vaultKey={vault.id ?? vault.path} />
       <TagRenameTool host={tauriHost} />
       <BackupGuidance onOpenKit={() => open("sync")} />

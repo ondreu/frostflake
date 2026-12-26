@@ -47,6 +47,7 @@ import { TaskQueryBlock } from "./task-query";
 import { CheckStatus, TaskInline, TaskPanel, useHold, useHiddenTag, useTaskStore } from "./task-parts";
 import { attachTasks, linkedObject } from "./tasks-model";
 import type { Anchor } from "./preview";
+import { PrintContext } from "./print-context";
 import { calloutIcon, calloutLabel } from "./callout-form";
 import { calloutByte, calloutSource } from "./callouts";
 
@@ -277,6 +278,8 @@ function EmbeddedBlocks({ units, source, ctx, insideCallout = false, setMark }: 
 }) {
   const place = useContext(EmbedPlaceContext);
   const store = useTaskStore();
+  const print = useContext(PrintContext);
+  if (print) return print({ units, source, ctx });
   return <>{units.map((unit, index) => {
     if (unit.vaultTask && store) return <TaskPanel key={index} task={unit.vaultTask} actions={store.actions}
       canWrite={insideCallout && store.canWrite && !!ctx.canWrite} setsStatus={store.canWrite && !!ctx.setsStatus} title={unit.titleInline && <InlineView nodes={unit.titleInline} ctx={ctx} />} />;
@@ -325,6 +328,7 @@ export function CalloutBlock({ raw, ctx }: { raw: string; ctx: PartsContext }) {
   } : null;
   const [parsed, setParsed] = useState<{ body: string; units: Unit[] } | null>(null);
   const [failed, setFailed] = useState(false);
+  const print = useContext(PrintContext) !== null;
   const { host, notePath } = ctx;
   const filter = useTaskStore()?.filter ?? null;
   useEffect(() => {
@@ -340,7 +344,7 @@ export function CalloutBlock({ raw, ctx }: { raw: string; ctx: PartsContext }) {
     <EmbeddedBlocks units={parsed.units} source={parsed.body} insideCallout ctx={{ ...ctx, editBaseProperty: undefined, editBlock: undefined }} />
   </EmbedPlaceContext.Provider> : failed ? <pre>{body}</pre>
     : body?.trim() ? <p role="status">{t("callout.loading", "Rendering callout…")}</p> : null;
-  return callout.folding
+  return callout.folding && !print
     ? <details className="glacier-callout" data-kind={callout.name} open={callout.folding === "open"}>
       <summary>{header}<Icon name="chevron" className="callout-fold" /></summary><div>{content}</div>
     </details>
@@ -352,6 +356,7 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
   host: NoteHost; path: string; anchor: EmbedAnchor; ctx: PartsContext;
 }) {
   const depth = useContext(EmbedDepth);
+  const print = useContext(PrintContext) !== null;
   const [note, setNote] = useState<{ path: string; revision: string; source: string; units: Unit[] } | "missing" | null>(null);
   const store = useTaskStore();
   const filter = store?.filter ?? null;
@@ -385,7 +390,7 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
         : note === null ? <p className="att-pending">Loading {path}…</p>
           : note === "missing" ? <p className="att-missing">No file named “{path}” yet.</p>
             : shown.length === 0 ? <p className="att-missing">Nothing found in {path}.</p>
-              : <Clamped whole={depth > 0}>
+              : <Clamped whole={depth > 0 || print}>
                 <EmbedDepth.Provider value={depth + 1}>
                   <EmbedPlaceContext.Provider value={null}>
                     <EmbedActionsContext.Provider value={null}>
@@ -647,7 +652,8 @@ function NoteCard({ host, path, heading, words, open }: { host: NoteHost; path: 
 /** A PDF embed (`![[file.pdf]]`, `![[file.pdf#page=3]]`), read once it is near the visible part of the note. */
 export function PdfEmbed({ host, path, page, open }: { host: NoteHost; path: string; page: number; open: (path: string) => void }) {
   const [box, near] = useNear<HTMLSpanElement>();
-  return <span ref={box} className="pdf-room">{near && <PdfFile host={host} path={path} page={page} open={open} />}</span>;
+  const print = useContext(PrintContext) !== null;
+  return <span ref={box} className="pdf-room">{(near || print) && <PdfFile host={host} path={path} page={page} open={open} />}</span>;
 }
 
 function PdfFile({ host, path, page, open }: { host: NoteHost; path: string; page: number; open: (path: string) => void }) {
@@ -781,7 +787,7 @@ function PlacedEmbed({ node, ctx }: { node: Inline; ctx: PartsContext }): ReactN
 }
 
 /** In a table's cell a wiki link's own `|` is written `\|`; the parser leaves that `\` on the word before it. */
-function cellInline(nodes: Inline[]): Inline[] {
+export function cellInline(nodes: Inline[]): Inline[] {
   const clean = (text: string) => text.replace(/\\(?=\||$)/g, "");
   return nodes.map((node) => "children" in node ? { ...node, children: cellInline(node.children) }
     : node.t === "embed" || node.t === "wikilink" ? { ...node, target: clean(node.target), label: clean(node.label) } : node);

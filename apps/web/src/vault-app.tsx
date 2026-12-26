@@ -12,6 +12,7 @@ import { SyncFold, SyncStatusCard, SyncWays } from "../../../packages/ui/src/syn
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
 import { browserSummary, offGlance, serverGlance, serverHost } from "../../../packages/ui/src/sync-view.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
+import { VaultExport } from "../../../packages/ui/src/vault-export.tsx";
 import { SafetySettings } from "../../../packages/ui/src/safety-settings.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
@@ -198,6 +199,7 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
           </button>
         )}
       </section>
+      <VaultExport host={host} vaultName={directory?.name ?? vault?.name ?? "Vault"} />
       <AtRestSection status={webAtRest()} vaultKey={vault?.id ?? directory?.id ?? "browser"} />
       <TagRenameTool host={host} />
       <BackupGuidance onOpenKit={() => open("sync")} />

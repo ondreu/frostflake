@@ -7,6 +7,7 @@ import { workerFailedMessage } from "./worker-failed";
 import type { FileKind, FolderPage } from "./tree";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import type { HearthLayout, HearthSnapshot } from "./hearth-types";
+import type { ExportReport, ExportRequest } from "./vault-export-model";
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "./safety-backup-model";
 import type { Patch, Step, Unit } from "./units";
 import type { ConflictExit } from "./conflict-exits";
@@ -1627,6 +1628,11 @@ export interface NoteHost {
   listRecentlyDeleted?(): Promise<DeletedEntry[]>;
   /** Restores a deleted file additively at its original or next free path. */
   restoreDeleted?(path: string, id: string): Promise<RestoreResult>;
+  /**
+   * Settings → Vault: the whole vault as one ZIP, written file by file and read back before it settles.
+   * Null when the user chose no place. It never replaces a file by itself and never prunes a backup.
+   */
+  exportVault?(request: ExportRequest): Promise<ExportReport | null>;
   /** Settings → Safety: choices, last outcome and our own backup files. */
   backupStatus?(): Promise<BackupStatus>;
   backupConfigure?(settings: SafetySettings): Promise<BackupStatus>;

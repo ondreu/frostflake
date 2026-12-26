@@ -65,6 +65,8 @@ disk. No account, no subscription, no lock-in.
 - **Hearth.** A home page made of cards, which you or an AI can build. A card can
   follow a page in your notes and always shows its newest version.
 - **Looks.** Light and dark, and more than thirty colour themes.
+- **Export.** A note as a carefully typeset PDF, with a preview where you move
+  the page breaks, and the whole vault as one ZIP.
 - **Import.** Bring a folder of Markdown or an export from another app. You see
   a preview first, and an honest list of what could not be carried over.
 

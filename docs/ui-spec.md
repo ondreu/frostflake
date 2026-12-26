@@ -452,6 +452,12 @@ under the box and is still there after a look elsewhere.
 Agents capture with the MCP tool `capture` and read the rules with
 `vault_rules`.
 
+**Android's quick capture.** "To the inbox of …" is a button: it lists the vaults
+that can be written to, and the choice holds for this one capture. The vault that
+is open stays open. When the chosen vault cannot be reached, the capture waits on
+the phone and is saved there later; if that vault was taken out of the app's list,
+it goes to the last one opened.
+
 ### Search
 
 Decided with the user on December 23, 2026.
@@ -666,6 +672,29 @@ know are kept.
 - **While the view moves** only the plane moves; at rest it stands on whole
   pixels so that words and lines are sharp.
 
+### Export to PDF
+
+"Export to PDF…" is in a note's options, in the phone's menu of the note and in
+the command palette (user, December 26). It shows the real pages: what is seen
+is what is saved. The note itself is never changed.
+
+- **Pages.** Paper (A4, A5, Letter, Legal), margins, text size, the title on top,
+  on a cover or not at all, and page numbers. The choice is kept on the device.
+- **Breaks.** A heading stays with what follows it, a table is cut between rows
+  and repeats its heading row, code and callouts are cut between lines, pictures,
+  diagrams and formulas are not cut. A click (or a tap, then "New page here")
+  between two lines starts a page; a break is dragged, or moved with the up and
+  down arrows, and removed with × or Delete. Breaks are kept on the device for
+  the note, beside the words they stand at. A page break written in the note as
+  `<div style="page-break-after: always"></div>` is followed, and can be left
+  out of the export.
+- **In the file.** Always light, on white. Text can be selected, copied and
+  searched; web links, links to a heading and footnotes work; headings are
+  bookmarks. A link to another note is plain text, because the file cannot open
+  it. Letters the app's fonts lack (emoji, Chinese, handwriting in a drawing) are
+  small pictures with the text behind them. Videos and web pages are a card with
+  the address. Collapsed callouts are open, and tables show every row.
+
 ### Diagrams and drawings
 
 The diagram editor is a window over the note on desktop and fills the phone's
@@ -826,6 +855,13 @@ with the line for an error in its code, and has **Run again** (December 24;
   one. The notes are always in a new notebook.
 
 ### Settings
+
+**Vault → Export my vault** saves everything as one ZIP: also folders the daily
+backup skips (`build`, `dist`) and hidden files, without temporary ones; "Include
+the Trash" is a choice. "Exported and checked" appears only after the finished
+ZIP was read back against what was put in. An older ZIP or a backup is never
+removed or written over. In server mode the vault is on the server and this is
+not offered.
 
 Pages stand in groups (`settings-catalog.ts`); a page an app adds lands in its
 group by id, and an unknown id shows under More, so nothing is ever hidden:

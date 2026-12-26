@@ -89,6 +89,8 @@ rest1_scripts() {
   node scripts/desktop_embeds.mjs "$desktop"
   step "desktop csv conversion"
   node scripts/desktop_csv_convert.mjs "$desktop"
+  step "desktop PDF and vault export"
+  node scripts/desktop_export.mjs "$desktop"
   step "desktop full-grid parity"
   node scripts/desktop_grid_parity.mjs "$desktop"
   step "desktop object notebook preview, apply and Undo"

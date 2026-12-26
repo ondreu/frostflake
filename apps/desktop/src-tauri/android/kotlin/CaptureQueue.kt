@@ -26,7 +26,9 @@ class CaptureEntry private constructor(
     val id: String,
     private val created: String,
     /** The notebook named on the screen; null when there was none. */
-    private val vault: String?,
+    @Volatile private var vault: String?,
+    /** The user picked it. */
+    @Volatile private var chosen: Boolean,
 ) {
     private val folder = File(root(context), id)
     private val files = File(folder, "files")
@@ -61,7 +63,7 @@ class CaptureEntry private constructor(
     fun write(text: String, ready: Boolean, durable: Boolean) {
         mark()
         if (!folder.isDirectory && !folder.mkdirs() && !folder.isDirectory) throw IOException("no folder for the capture")
-        val json = JSONObject().put("text", text).put("created", created).put("ready", ready).put("vault", vault ?: "").toString()
+        val json = JSONObject().put("text", text).put("created", created).put("ready", ready).put("vault", vault ?: "").put("chosen", chosen).toString()
         val temporary = File(folder, ".$ENTRY.tmp")
         FileOutputStream(temporary).use { stream ->
             stream.write(json.toByteArray(Charsets.UTF_8))
@@ -159,16 +161,22 @@ class CaptureEntry private constructor(
         if (file.parentFile == files) file.delete()
     }
 
-    /** The name of the notebook this capture goes to, as captures.rs chooses it. */
-    fun notebookName(): String? =
-        notebooks(context).firstOrNull { it.optString("id") == vault }?.optString("name") ?: notebook(context)?.name
+    /** The notebook this capture goes to, as captures.rs chooses it. */
+    fun notebook(): Notebook? = notebooks(context).firstOrNull { it.id == vault } ?: opened(context)
+
+    /** Another notebook for this capture only; the next write puts it on disk. The app keeps the one it has open. */
+    fun choose(notebook: Notebook) {
+        vault = notebook.id
+        chosen = true
+    }
 
     /** What to tell the user after a pass over the queue: about this capture, not about others still waiting. */
     fun outcome(result: FrostflakeCore.Collected?): String {
         val refused = result?.refused?.firstOrNull { it.id == id }
         return when {
             refused != null -> context.getString(R.string.frostflake_capture_saved_without, refused.name)
-            result != null && !exists -> context.getString(R.string.frostflake_capture_saved)
+            result != null && !exists -> notebook()?.takeIf { chosen }
+                ?.let { context.getString(R.string.frostflake_capture_saved_in, it.name) } ?: context.getString(R.string.frostflake_capture_saved)
             result?.problem?.startsWith("no_vault") == true -> context.getString(R.string.frostflake_capture_waiting)
             result?.problem?.startsWith("vault_") == true -> context.getString(R.string.frostflake_capture_away)
             else -> context.getString(R.string.frostflake_capture_retry)
@@ -201,12 +209,12 @@ class CaptureEntry private constructor(
         fun root(context: Context) = File(context.filesDir, "captures")
 
         fun create(context: Context): CaptureEntry =
-            CaptureEntry(context.applicationContext, UUID.randomUUID().toString().replace("-", ""), now(), notebook(context)?.id)
+            CaptureEntry(context.applicationContext, UUID.randomUUID().toString().replace("-", ""), now(), opened(context)?.id, false)
 
         /** An entry from before, or null when it is no longer waiting. */
         fun open(context: Context, id: String): CaptureEntry? = try {
             val json = JSONObject(File(File(root(context), id), ENTRY).readText())
-            CaptureEntry(context.applicationContext, id, json.optString("created").ifEmpty { now() }, json.optString("vault"))
+            CaptureEntry(context.applicationContext, id, json.optString("created").ifEmpty { now() }, json.optString("vault"), json.optBoolean("chosen"))
         } catch (error: Exception) {
             null
         }
@@ -258,18 +266,18 @@ class CaptureEntry private constructor(
         }
 
         /** The known notebooks, the one opened last first. */
-        private fun notebooks(context: Context): List<JSONObject> = try {
+        fun notebooks(context: Context): List<Notebook> = try {
             val vaults = org.json.JSONArray(File(context.dataDir, "vaults.json").readText())
             (0 until vaults.length()).map { vaults.getJSONObject(it) }.sortedByDescending { it.optLong("last_opened") }
+                .map { Notebook(it.optString("id"), it.optString("name"), it.optBoolean("writable"), File(it.optString("location")).isDirectory) }
         } catch (error: Exception) {
             emptyList()
         }
 
-        class Notebook(val id: String, val name: String)
+        /** [here] is false while its folder cannot be reached: a capture for it waits on the phone. */
+        class Notebook(val id: String, val name: String, val writable: Boolean, val here: Boolean)
 
         /** The notebook a new capture goes to: the writable one opened last. */
-        fun notebook(context: Context): Notebook? = notebooks(context)
-            .firstOrNull { it.optBoolean("writable") && File(it.optString("location")).isDirectory }
-            ?.let { Notebook(it.optString("id"), it.optString("name")) }
+        private fun opened(context: Context): Notebook? = notebooks(context).firstOrNull { it.writable && it.here }
     }
 }

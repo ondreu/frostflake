@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { CsvCell, useCellMarkdown, useCellParts } from "./cell-markdown";
 import { useCellSelection } from "./cell-selection";
 import type { CellMark, Position } from "./cell-write";
@@ -10,6 +10,7 @@ import { inPlaceCellEditable, selectsCell } from "./grid-tools";
 import { GRID_MAX_COLUMNS, GRID_MAX_ROWS } from "./grid-growth";
 import type { NoteHost, Snapshot, TableEdit } from "./host";
 import { t } from "./i18n";
+import { PrintContext } from "./print-context";
 import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
 import type { PartsContext } from "./preview-parts";
 import { EdgeAdd, LineHandle, lineItems, TableDock, useLineDrag, type Line } from "./table-parts";
@@ -42,7 +43,7 @@ export function CsvTable({ host, note, canWrite, onNote, blockIndex, name, menu:
   const [cell, setCellState] = useState<Position & { before: string; mark: CellMark } | null>(null);
   /** The open menu: of a row, of a column, or of both for a cell. */
   const [menu, setMenu] = useState<{ row?: number; column?: number; at: MenuPoint } | null>(null);
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(useContext(PrintContext) !== null);
   const [large, setLarge] = useState(false);
   const [status, setStatus] = useState("");
   const token = useRef(0);

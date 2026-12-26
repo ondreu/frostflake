@@ -1,5 +1,5 @@
 import { typeColor } from "./type-color.ts";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import "./bases.css";
 import { firstRows,
   cellOf, cellText, columnProperty, countFilters, fileColumn, filterLabel, freeName, isBlank, LAYOUTS, markdownTable, newNoteLabel, planNewNote,
@@ -17,6 +17,7 @@ import { applyPatch, composeBase, createRow, definitionEdit, notePaths, undoStep
 import { errorMessage, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
 import { t } from "./i18n";
+import { PrintContext } from "./print-context";
 import { Icon, iconFor } from "./icons";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
@@ -113,7 +114,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [registry, setRegistry] = useState<{ types: Record<string, string>; revision: string | null }>({ types: {}, revision: null });
   const [autoTabs, setAutoTabs] = useState<BaseResult["views"]>([]);
-  const [shown, setShown] = useState(PAGE);
+  const page = useContext(PrintContext) ? Infinity : PAGE;
+  const [shown, setShown] = useState(page);
   const flush = useRef<(() => void) | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   /** The template picked for the object being made. */
@@ -152,7 +154,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     );
     return () => { live = false; };
   }, [host, opened, target.view, refresh, version, activeDraft?.source, thisPath]);
-  useEffect(() => { setSelected(new Set()); setShown(PAGE); }, [opened, target.view]);
+  useEffect(() => { setSelected(new Set()); setShown(page); }, [opened, target.view, page]);
   useEffect(() => { setQuery(""); setFinding(false); setNotice(null); setPanel(null); setDraft(null); }, [opened]);
   useEffect(() => {
     let live = true;

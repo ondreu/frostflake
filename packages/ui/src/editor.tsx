@@ -187,6 +187,7 @@ function whenIdle(run: () => void, later: number): () => void {
 }
 const { Part: SourceEditor, load: loadSourceEditor } = loadedAhead(() => import("./source-highlight-view"));
 const FindBar = lazy(() => import("./find-bar"));
+const PdfExport = lazy(() => import("./pdf-export"));
 /** The text Ctrl+F looks through, when the open view has one (see `findRoot` in find-bar). */
 const hasFindText = () => Array.from(document.querySelectorAll(".doc-scroll:not([hidden]) :is(.source-layer, .preview .ProseMirror)")).some((node) => node.getClientRects().length > 0);
 // The object notebook's dialogs (schema, type change, its Inbox) load on demand.
@@ -438,6 +439,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // The phone's "Links & info" sheet closes when another note opens.
   useEffect(() => setNoteSheet(false), [note?.path]);
   const [historyPath, setHistoryPath] = useState<string | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [noteActivation, setNoteActivation] = useState(0);
   /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
   const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
@@ -685,6 +687,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   if (canWrite && note && typeof host.insertTemplate === "function") switcherCommands.push({
     id: "insert-template", label: t("templates.insertCommand", "Insert template…"), icon: "file",
     run: () => setInsertingTemplate(true),
+  });
+  if (note && /\.md$/i.test(note.path) && !isDrawing(note.source)) switcherCommands.push({
+    id: "export-pdf", label: t("pdf.command", "Export to PDF…"), icon: "download", run: () => setExportingPdf(true),
   });
   if (canCapture) switcherCommands.push({
     id: "capture-note", label: t("inbox.captureCommand", "Capture to Inbox…"), icon: "inbox", run: () => setCapturing(true),
@@ -1687,7 +1692,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const previewLabel = note ? (isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview") : "Preview";
   const phoneMenu: MobileMenuItem[] = phoneNote ? [
     { id: "links-info", label: linksAndInfo(), icon: "link", onSelect: () => setNoteSheet(true) },
-    ...(/\.md$/i.test(note.path) && !drawing ? [{ id: "find", label: t("find.title", "Find in note"), icon: "search" as const, onSelect: () => setFinding((count) => count + 1) }] : []),
+    ...(/\.md$/i.test(note.path) && !drawing ? [{ id: "find", label: t("find.title", "Find in note"), icon: "search" as const, onSelect: () => setFinding((count) => count + 1) },
+      { id: "export-pdf", label: t("pdf.command", "Export to PDF…"), icon: "download" as const, onSelect: () => setExportingPdf(true) }] : []),
     { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
     { id: "view-source", label: "Source", icon: "type", checked: view === "source", onSelect: () => setView("source") },
     ...(host.listLocalVersions || host.listNoteVersions ? [{
@@ -2106,6 +2112,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     if (options) options.open = false;
                     setFinding((count) => count + 1);
                   }}><Icon name="search" />{t("find.title", "Find in note")}</button>}
+                  {/\.md$/i.test(note.path) && !drawing && <button type="button" className="secondary" data-export-pdf onClick={(event) => {
+                    const options = event.currentTarget.closest("details");
+                    if (options) { options.open = false; options.querySelector("summary")?.focus(); }
+                    setExportingPdf(true);
+                  }}><Icon name="download" />{t("pdf.command", "Export to PDF…")}</button>}
                   {host.listNoteVersions && host.readNoteVersion && <button type="button" className="secondary"
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
@@ -2257,6 +2268,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <TaskDialog quick={(done) => <QuickAdd autoFocus roomy onAdded={done} />} />
           <TaskToast />
           {finding > 0 && note && <Suspense fallback={null}><FindBar again={finding} phone={mobile} onClose={closeFind} /></Suspense>}
+          {exportingPdf && note && <Suspense fallback={null}><PdfExport key={note.path} host={host} note={note} vaultKey={vaultKey} phone={mobile} onClose={() => setExportingPdf(false)} /></Suspense>}
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
             onCreatedReceipt={(receipt) => { pendingCursor.current = receipt.cursor_byte; }}
