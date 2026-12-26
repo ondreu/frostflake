@@ -142,6 +142,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   /** Writes not yet in the file. */
   const saving = useRef(0);
   const pendingClipboard = useRef<Promise<void>>(Promise.resolve());
+  /** Cells on their way to the clipboard: a paste takes these, not what was there before. */
+  const copying = useRef<string[][] | null>(null);
   const lastEdits = useRef<{ at: GridPosition; draft: string; value: string }[]>([]);
   /** The block copied last, so that its formulas shift when it is pasted here. */
   const copied = useRef<{ text: string; row: number; column: number } | null>(null);
@@ -988,14 +990,17 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     if (!canWrite && mode !== "copy") return;
     try {
       if (mode === "paste") {
-        pasteSelection(await readGridClipboard(navigator.clipboard));
+        pasteSelection(copying.current ?? await readGridClipboard(navigator.clipboard));
         return;
       }
       if (!oneBlock()) return;
       const lines = blockLines(rows, block, fromStored);
-      await writeGridClipboard(navigator.clipboard, lines, format, block.top === 0);
       // What was cut is moved, so its formulas stay as they are; a copy shifts them.
+      // Known before the clipboard answers: a paste may come first.
       copied.current = mode === "copy" && csv ? { text: toTsv(lines), row: block.top, column: block.left } : null;
+      copying.current = mode === "copy" ? lines : null;
+      try { await writeGridClipboard(navigator.clipboard, lines, format, block.top === 0); }
+      finally { if (copying.current === lines) copying.current = null; }
       if (mode === "cut") writeCells(rangeCells(block).map((at) => ({ at, value: "" })));
       setStatus(t("grid.copied", "Copied {count} cells.", { count: rangeCells(block).length }));
     } catch {
@@ -1589,7 +1594,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
         onPaste={(event) => {
           if (!canWrite || !(event.target as HTMLElement).matches("[data-grid-cell]")) return;
           event.preventDefault();
-          pasteSelection(clipboardCells(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html")));
+          pasteSelection(copying.current ?? clipboardCells(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html")));
         }}>
         <colgroup><col className="grid-row-label" />{displayedWidths.map((width, index) =>
           <col key={index} style={{ width }} />)}</colgroup>
