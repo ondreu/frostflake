@@ -42,7 +42,7 @@ pub(crate) struct BaseRows {
     read: std::sync::atomic::AtomicU64,
     /// Looks at every file count as slow, as in a large vault.
     #[cfg(feature = "fill-counters")]
-    slow: AtomicBool,
+    slow: Mutex<Option<bool>>,
 }
 
 #[derive(Default)]
@@ -87,19 +87,20 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl BaseRows {
     fn is_slow(&self, took: Duration) -> bool {
         #[cfg(feature = "fill-counters")]
-        if self.slow.load(Ordering::Relaxed) {
-            return true;
+        if let Some(slow) = *locked(&self.slow) {
+            return slow;
         }
         took > SLOW
     }
 }
 
 impl Vault {
-    /// Bases do as in a vault that takes long to look through, test builds only.
+    /// Bases do as in a vault that takes long to look through, or does not,
+    /// however fast this machine is; test builds only.
     #[cfg(feature = "fill-counters")]
     #[doc(hidden)]
-    pub fn look_slowly_for_tests(&self) {
-        self.base_rows.slow.store(true, Ordering::Relaxed);
+    pub fn look_slowly_for_tests(&self, slowly: bool) {
+        *locked(&self.base_rows.slow) = Some(slowly);
     }
 
     /// How many notes were read for bases, test builds only.

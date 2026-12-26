@@ -90,6 +90,8 @@ fn same_as_whole(vault: &Vault, answer: &Answer) {
 }
 
 fn only_what_changed_is_read(vault: &Vault, root: &Path) {
+    // A slow disk takes longer for these than others for a large vault.
+    vault.look_slowly_for_tests(false);
     let first = ask(vault, None);
     assert_eq!(vault.base_notes_read_for_tests(), 3_000);
     same_as_whole(vault, &first);
@@ -255,7 +257,7 @@ fn a_large_vault_is_not_looked_through_for_a_change_that_is_named() {
     let root = tempfile::tempdir().unwrap();
     build(root.path(), 300);
     let vault = Vault::open(root.path()).unwrap();
-    vault.look_slowly_for_tests();
+    vault.look_slowly_for_tests(true);
     let first = ask(&vault, Some(&[]));
     assert_eq!(first.total, 300);
     let write = |path: &str| fs::write(root.path().join(path), "---\nstatus: new\n---\n").unwrap();

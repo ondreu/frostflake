@@ -51,6 +51,12 @@ real search model reading notes meanwhile. Second start.
 The first start, which makes the index, took 201 s and at most 1,959 MB; the
 Flake after it 2,356 MB. The model needs about 0.4 GB for itself.
 
+Twenty minutes more, Databases opened again each minute while the model went on
+reading (687 to 5,782 notes): the core between 1,316 and 1,518 MB, 1,347 MB at
+the end, both at most 2,222 MB. It does not grow. (A second, small copy of the
+app ran beside it for about two of the first six minutes and is in their
+numbers.)
+
 ## How
 
 - The core keeps the rows of the bases packed and shared, about 280 bytes a
@@ -73,8 +79,8 @@ Flake after it 2,356 MB. The model needs about 0.4 GB for itself.
 - Android was not measured; it has the same core. In the web app the rows are
   packed too, but the file list and Tasks are still whole in the page, and a
   question that is being worked on cannot be stopped, only those behind it.
-- The real model reads a few hundred notes a minute on this machine: a million
-  take days. Until it is done, search goes by words.
+- The real model reads about 280 notes a minute on this machine: a million
+  take more than two days. Until it is done, search goes by words.
 - A bulk change writes and keeps a version of each note: about 12 a second in
   the browser under load. Nobody should change 960,000 at once.
 - Memory outside this vault's shape: long notes, or many properties, make the
