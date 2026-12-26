@@ -10,7 +10,7 @@ import {
   BoardLayout, CalendarLayout, canEdit, CardsLayout, ListLayout, rowTitle, TableLayout, TimelineLayout, type LayoutProps, type Row,
 } from "./base-layouts";
 import { NewBaseDialog } from "./base-new";
-import { baseViews, pathsNow } from "./base-rows.ts";
+import { baseViews, pathsNow, sameQuestion, stillThere } from "./base-rows.ts";
 import { GROUPS, PRINTED, useBaseRows } from "./use-base-rows.ts";
 import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPanel, LayoutPicker, PropertiesPanel, SortPanel, SummarySelect, type Change } from "./base-panels";
 import { noteEdits, type CellEdit } from "./base-cells.ts";
@@ -149,7 +149,19 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       if (!found) setNotice({ text: t("bases.createdElsewhere", "Created “{name}”, but this view’s filters leave it out.", { name: rowTitle({ path, cells: [] }) }), open: path });
     }, () => {});
   }, [loaded]);
-  useEffect(() => { setSelected(new Set()); }, [opened, target.view]);
+  // What was selected were the notes of this view, search and filter. Another one starts with none,
+  // before it is drawn: a change must not reach notes that are not shown.
+  const [filtered, setFiltered] = useState(0);
+  const selectedIn = JSON.stringify([opened, target.view, search, source, filtered]);
+  const [selectedFor, setSelectedFor] = useState(selectedIn);
+  if (selectedFor !== selectedIn) { setSelectedFor(selectedIn); setSelected(new Set()); }
+  useEffect(() => {
+    // Files changed: those that left the view are not selected any more.
+    if (!loaded || !selected.size) return;
+    void withRows((rows) => rows.paths()).then((paths) => {
+      if (sameQuestion(loaded.question, asked.current.question)) setSelected((now) => stillThere(now, paths));
+    }, () => {});
+  }, [loaded]);
   useEffect(() => { setQuery(""); setFinding(false); setNotice(null); setPanel(null); setDraft(null); }, [opened]);
   useEffect(() => {
     let live = true;
@@ -206,6 +218,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       // At once, so whoever waited for this change asks by it.
       flushSync(() => {
         if (source !== null) setDraft({ base: opened, view: target.view, source });
+        if (edit.op || "filters" in edit || "baseFilters" in edit) setFiltered((count) => count + 1);
         after?.();
         refreshRows([]);
       });
@@ -275,11 +288,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   }
 
   function undo(steps: UndoStep[]) {
-    const work = undoNow(steps);
-    if (steps.some((step) => step.path === target.base)) changing.current = Promise.all([changing.current, work]);
+    const ofView = steps.some((step) => step.path === target.base);
+    const work = undoNow(steps, ofView);
+    if (ofView) changing.current = Promise.all([changing.current, work]);
     return work;
   }
-  async function undoNow(steps: UndoStep[]) {
+  async function undoNow(steps: UndoStep[], ofView: boolean) {
     setNotice(null);
     try {
       const outcome = await inOrder(() => {
@@ -290,7 +304,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     } catch (problem) {
       setNotice({ text: errorMessage(problem), problem: true });
     }
-    flushSync(() => refreshRows(steps.map((step) => step.path)));
+    flushSync(() => {
+      if (ofView) setFiltered((count) => count + 1);
+      refreshRows(steps.map((step) => step.path));
+    });
   }
 
   async function revert(work: () => Promise<void>) {
@@ -419,7 +436,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   /** Every note of the view, on the screen or not. */
   async function selectAll() {
     try {
-      const paths = await pathsNow(() => asked.current, changing.current);
+      const paths = await pathsNow(() => asked.current, () => changing.current);
       // Null: another view, search or filter was asked for meanwhile, and they are not its notes.
       if (paths) setSelected(new Set(paths));
     } catch (problem) { setNotice({ text: errorMessage(problem), problem: true }); }

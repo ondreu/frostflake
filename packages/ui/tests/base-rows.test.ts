@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answers, BLOCK, BaseRows, Gone, pathsNow, sameQuestion, type Question } from "../src/base-rows.ts";
+import { answers, BLOCK, BaseRows, Gone, pathsNow, sameQuestion, stillThere, type Question } from "../src/base-rows.ts";
 import type { BasePage, BasePageAsk, BaseResult, BaseRow } from "../src/host.ts";
 
 const row = (at: number): BaseRow => ({ path: `Note ${at}.md`, cells: [], formulas: {} }) as unknown as BaseRow;
@@ -143,8 +143,43 @@ test("the paths wait for a filter that is being changed, and are nobody's when a
   for (const [change, expected, asks] of [[{ source: "filters: x" }, ["New.md"], 1], [{ opened: "Other.base" }, null, 0], [{ search: "tax" }, null, 0]] as const) {
     let question = asked;
     let count = 0;
+    const changing = Promise.resolve().then(() => { question = { ...question, ...change }; });
     const paths = await pathsNow(() => ({ question, withRows: async () => { count += 1; return [question === asked ? "Old.md" : "New.md"]; } }),
-      Promise.resolve().then(() => { question = { ...question, ...change }; }));
+      () => changing);
     assert.deepEqual([paths, count], [expected, asks]);
   }
+});
+
+test("a change or an undo of the view that begins while the paths are waited for is waited for too", async () => {
+  // While the first change is being made, and while the notes are asked for.
+  for (const during of ["change", "ask"]) {
+    let question = asked;
+    let asks = 0;
+    let changing: Promise<unknown> = Promise.resolve();
+    const second = () => { changing = settled().then(() => { question = { ...question, source: "filters: new", version: 1 }; }); };
+    if (during === "change") changing = Promise.resolve().then(second);
+    const paths = await pathsNow(() => ({ question, withRows: async () => {
+      asks += 1;
+      const given = question.source ? ["New.md"] : ["Old.md"];
+      if (during === "ask" && asks === 1) { second(); await changing; }
+      return given;
+    } }), () => changing);
+    assert.deepEqual([paths, asks], [["New.md"], during === "ask" ? 2 : 1], during);
+  }
+});
+
+test("notes that keep changing are given up with a message", async () => {
+  let question = asked;
+  let asks = 0;
+  await assert.rejects(pathsNow(() => ({ question, withRows: async () => {
+    asks += 1;
+    if (asks > 1000) return Promise.reject(new Error("for ever"));
+    question = { ...question, refresh: question.refresh + 1 };
+    return ["Old.md"];
+  } })), /keep changing\. Try again/);
+  assert.ok(asks < 20, `${asks}`);
+});
+
+test("after files changed only the notes the view still has stay selected", () => {
+  assert.deepEqual([...stillThere(new Set(["A.md", "B.md", "C.md"]), ["C.md", "D.md", "A.md"])], ["A.md", "C.md"]);
 });
