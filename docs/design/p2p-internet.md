@@ -1,7 +1,8 @@
 # Device-to-device sync beyond the local network
 
 Agreed with the user on December 21, 2026. Builds on [p2p.md](../p2p.md).
-Steps 1 to 3 are built (step 3 on December 24); the rest is design.
+Steps 1 to 3 are built (step 3 on December 24), and the browser on December 26;
+the rest is design.
 
 ## Order
 
@@ -85,10 +86,41 @@ up only when a device is added. Both people confirm. The state lock is not held
 while waiting for them. Without a relay of the user's own the project's relay is
 the meeting place, and both devices keep it if they needed it.
 
-## Kept open for Android and the web
+## In the browser
 
-Session messages do not change; transports sit behind an interface; tokens
-work from a browser; the relay has a publicly trusted certificate. iroh 1.7
-compiles for `wasm32`, about 750 kB compressed on its own (December 21), so it
-must be a lazy module; the session needs a non-blocking form and the content
-security policy needs `wss:`.
+Built December 26. The web app joins a group with the same QR or typed code and
+is a device like any other: the same session, membership checks, merging and
+conflicts (`pkm-mesh`), in WebAssembly (`crates/pkm-mesh-web`). It has no local
+network and no direct path, so everything goes through the relay, encrypted
+between the two devices (QUIC with their device keys).
+
+- **Joins only.** A group is made, and devices are added, in the apps. The
+  browser can remove devices, change its relay link and answer conflicts.
+- **Both online at once.** It syncs only while its tab is open; Settings, the
+  start screen and the state card say so. A closed tab catches up when opened.
+- **A typed code** is enough when the group uses the Frostflake relay. A group
+  with its own relay needs the QR code, which names it, or its link.
+- **One browser, one device.** Tabs of a vault elect one by a Web Lock; the
+  others send their calls to it. Each start also takes ownership of the records
+  in IndexedDB, and a write by an earlier owner is refused, so a tab that slept
+  cannot write over the one that took over.
+- **Keys.** The device key and the relay link are sealed with a WebCrypto key
+  that cannot be exported ([crypto.md](../crypto.md)). The relay's token goes in
+  a WebSocket subprotocol, never in an address: browsers and proxies log those.
+  A relay of one's own must be updated for that.
+- **Lost browser data.** Without its key or with damaged records a browser stops
+  and asks to join again; it never starts as an empty device under the old name.
+  A vault whose storage was emptied or replaced takes the notes from the group
+  and does not pass the emptiness on as deletions.
+- **Cut connections.** A file is written only when it is complete, records are
+  saved before anything is sent, and a session that broke off is repeated. After
+  a cut in the middle of a session it can take half a minute to go on.
+- **Size.** 4.39 MB, 1,203,914 bytes compressed (iroh alone: 667,870), fetched
+  by a browser that joins and kept for offline use from then on. `pkm_web` and
+  its cap are as before.
+
+Any device that learns it was removed leaves its folder alone from then on:
+what was written there since stays there, and nothing goes out.
+
+Checked by `scripts/web_mesh.mjs` with real browsers, a relay and a native
+device. Not covered: Firefox, Safari, Android and the public relay itself.

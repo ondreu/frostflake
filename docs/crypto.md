@@ -270,6 +270,7 @@ standard input.
 6. History: frontiers, then entries, each side saving before it sends and after it receives (`session.rs:348-390`).
    Noise transport messages are at most 65535 bytes. The session message length is a u64, capped at 2^32 (`noise.rs:21-25,126-144`).
 Internet path: the same session messages over one iroh QUIC stream. The binding is TLS exported keying material, label `"pkm-mesh session binding"` (`pkm-mesh-iroh/src/lib.rs:37,217-219`). The iroh secret key is the device key.
+In a browser it is the same path from `crates/pkm-mesh-web/src/net.rs`, always through the relay. The device key and the relay link are sealed like the other web secrets (`server-keys.ts`, scope `mesh:<vault>`); the membership list, the log and the notes are plain in the browser's storage, as on a computer. The relay's token is sent as the WebSocket subprotocol `frostflake-token.<token>` instead of in the address (`mesh-socket.ts`, `pkm-relay`).
 
 ### 4.8 Discovery
 - UDP broadcast on port 7421: `"pkm-mesh" || version || instance(8) || tag(16) || port(2)` = 35 bytes (`discovery.rs:210-239`).

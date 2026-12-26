@@ -3019,3 +3019,26 @@ bytes only and Undo restores them; timer and city survive a restart.
 that failed before: cards read only the newest 100 daily notes, so This week
 marked no older days and Look back never offered a year ago to somebody who
 writes daily.
+
+## Sync between devices in the browser (December 26, 2026)
+
+Branch `claude/eloquent-ramanujan-4iur1y`, in a session container without
+`scripts/run_heavy.sh`'s lock folder; the commands ran directly.
+
+- First a proof: iroh 1.7 in Chromium connects through `pkm-relay` to a native
+  endpoint and to another browser, 667,870 Brotli bytes alone.
+- The module: 4,392,512 raw / 1,203,914 Brotli bytes, cap 1,262,000. It is not
+  part of the offline shell; whoever joins a group fetches and then keeps it.
+- `web_mesh.mjs`, three parts side by side in about two minutes. The browser
+  reaches the relay through a wire of its own that the test cuts. A container's
+  proxy took the name of the project's relay to the real one in the first runs
+  (made-up keys, no notes); the test now rewrites that name itself.
+- Data loss found and fixed, in the core all devices share:
+  1. A folder newly excluded in `.frostflake/sync.json` counted as deleted, and
+     the other devices deleted it (`files_that_stop_syncing_are_not_deleted_anywhere`).
+  2. A device that heard of its removal wrote the group's view over its folder:
+     notes written since the removal were deleted and edits undone, also those
+     made offline before it heard (`a_removed_device_keeps_its_folder_as_it_is`).
+- Also fixed on the way: a notebook that joined while open kept saying "No notes
+  yet"; the corner said "Synced" while the relay was away.
+- Known: after a cut in the middle of a session the next one can take 30 s.

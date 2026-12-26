@@ -7,10 +7,10 @@ import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings.tsx";
 import { ServerAddDevice, ServerDevices, setupStart, SyncSetup, type SetupStart } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
-import { meshSummary, type DeviceMap } from "../../../packages/ui/src/devices.ts";
+import type { DeviceMap } from "../../../packages/ui/src/devices.ts";
 import { SyncFold, SyncStatusCard } from "../../../packages/ui/src/sync-page.tsx";
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
-import { serverGlance, serverHost } from "../../../packages/ui/src/sync-view.ts";
+import { browserSummary, serverGlance, serverHost } from "../../../packages/ui/src/sync-view.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
 import { SafetySettings } from "../../../packages/ui/src/safety-settings.tsx";
 import "../../../packages/ui/src/tokens.css";
@@ -128,7 +128,8 @@ function WebSyncPill(props: { host: NoteHost; reread: () => void; conflicts: Con
 }
 
 function MeshPill({ host, reread, conflicts }: { host: NoteHost; reread: () => void; conflicts: ConflictStore }) {
-  const map = useMesh()?.map ?? null;
+  const status = useMesh();
+  const map = status?.map ?? null;
   const copies = useConflicts(conflicts);
   const pending = usePendingConflicts(host, map && meshMoves(map)).records;
   const reviewCount = copies.length + pending.length;
@@ -142,7 +143,7 @@ function MeshPill({ host, reread, conflicts }: { host: NoteHost; reread: () => v
     latest.current();
   }, [writes, conflicts]);
   if (!map) return null;
-  const summary = meshSummary(map);
+  const summary = browserSummary(map, status?.relay ?? null);
   const review = reviewCount > 0 && summary.tone !== "trouble";
   return <SyncPill tone={review ? "trouble" : summary.tone} label={review ? reviewLabel(reviewCount) : summary.label} state={map.state} />;
 }

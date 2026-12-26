@@ -80,8 +80,12 @@ async function serveDist() {
     response.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
     // The project's relay is the one on this machine. Not by a rule for the
     // browser's names: one with a proxy would still find the real relay.
-    if (/mesh-worker-[^/]*\.js$/.test(path)) response.write(`self.WebSocket = class extends self.WebSocket {
-      constructor(url, protocols) { super(String(url).replace("//relay.frostflake.dev/", "//${known.host}/"), protocols); } };\n`);
+    if (/mesh-worker-[^/]*\.js$/.test(path)) response.write(`{
+      const here = (url) => String(url).replace("//relay.frostflake.dev/", "//${known.host}/");
+      self.WebSocket = class extends self.WebSocket { constructor(url, protocols) { super(here(url), protocols); } };
+      const { fetch } = self;
+      self.fetch = (what, init) => what instanceof Request ? fetch(new Request(here(what.url), what), init) : fetch(here(what), init);
+    }\n`);
     createReadStream(path).pipe(response);
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -142,7 +146,7 @@ async function openBrowser(name, { camera, viewport, relay = own } = {}) {
       ...(camera ? ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-video-capture=${camera}`] : [])],
   });
   closing.push(() => browser.close());
-  const context = await browser.newContext({ viewport: viewport ?? { width: 1280, height: 860 }, ...(camera ? { permissions: ["camera"] } : {}) });
+  const context = await browser.newContext({ viewport: viewport ?? { width: 1280, height: 860 }, deviceScaleFactor: options.shots ? 2 : 1, ...(camera ? { permissions: ["camera"] } : {}) });
   if (options.store === "indexeddb") await context.addInitScript(() => { StorageManager.prototype.getDirectory = undefined; });
   const tab = async (path = "/") => {
     const page = await context.newPage();
@@ -160,7 +164,12 @@ async function openBrowser(name, { camera, viewport, relay = own } = {}) {
 const shot = async (page, name) => {
   if (!options.shots) return;
   await mkdir(options.shots, { recursive: true });
-  await page.screenshot({ path: join(options.shots, `${name}.png`) });
+  await sleep(400);
+  for (const colorScheme of ["dark", "light"]) {
+    await page.emulateMedia({ colorScheme });
+    await sleep(150);
+    await page.screenshot({ path: join(options.shots, `${name}-${colorScheme}.png`), mask: [page.locator(".pair-input")] });
+  }
 };
 
 /** From the welcome screen: `start` gives the code, then both agree. */
@@ -170,7 +179,7 @@ async function joinAs(page, name, begin, cutOff = false) {
   await form.getByLabel("Name of this device").fill(name);
   await begin(form);
   await page.getByText("Join Garden from Desk?").waitFor({ timeout: 40_000 });
-  await shot(page, `confirm-${name}`);
+  await shot(page, `confirm-${name.toLowerCase().replaceAll(" ", "-")}`);
   await page.getByRole("button", { name: "Join", exact: true }).click();
   if (cutOff) {
     await page.getByText("This device was added, but the copy was interrupted.").waitFor({ timeout: 90_000 });
@@ -269,6 +278,7 @@ const parts = {
     await native.write("Plan.md", lines("browser", "desk while the browser was offline"));
     await settings(page);
     await until("the relay to be missed", async () => await glance(page).textContent() === "The relay cannot be reached", 60_000);
+    assert.equal(await page.locator(".sync-state").textContent(), "Relay not reached", "not green while nothing syncs");
     await shot(page, "offline");
     await sleep(6000);
     assert.equal(await native.read("Browser.md"), "made in the browser\n");
@@ -349,6 +359,7 @@ const parts = {
       await form.locator(".pair-input").fill(code);
       await form.getByRole("button", { name: "Continue" }).click();
       await form.getByText("Your devices do not use the Frostflake relay").waitFor();
+      await shot(form.page(), `needs-relay-${which || 1}`);
       await form.getByLabel("Relay link").fill(link);
       await form.getByRole("button", { name: "Continue" }).click();
     };
@@ -574,6 +585,8 @@ try {
     assert.ok(!line, `a secret was seen: ${line?.slice(0, 40)}`);
   }
   assert.ok(heard.some((entry) => entry.includes(" storage: ")) || failed.length || options.only === "common");
+  const outside = heard.find((entry) => / request: /.test(entry) && !/ request: (blob:|data:)?https?:\/\/(localhost|127\.0\.0\.1):/.test(entry) && !/ request: (blob|data):/.test(entry));
+  assert.ok(!outside, `a request left this machine: ${outside}`);
   assert.ok(!heard.some((entry) => entry.includes("key true")), "stored keys cannot be taken out");
   if (failed.length) process.exitCode = 1;
   else say("all", `passed (${options.only}, ${options.store})`);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DeviceMap, MapDevice } from "../src/devices.ts";
-import { browserGlance, meshGlance, serverGlance, serverHost, type ServerSyncView } from "../src/sync-view.ts";
+import { browserGlance, browserSummary, meshGlance, serverGlance, serverHost, type ServerSyncView } from "../src/sync-view.ts";
 
 const status = (change: Partial<ServerSyncView> = {}): ServerSyncView => ({
   state: "idle", pending: false, last_success_seconds_ago: 120, last_error: null, retry_in_seconds: null, rewound: false, ...change,
@@ -27,11 +27,12 @@ test("a failed sync says when it tries again, that changes are safe, and why", (
   assert.match(serverGlance(status({ state: "stopped", last_error: "bad key" })).lines[0]!, /restart the app/);
 });
 
+const device = (change: Partial<MapDevice>): MapDevice => ({ name: "Laptop", fingerprint: "a", status: "member", added_by: "Desk", added: [],
+  last_session_at: 940, sessions: 1, via: "lan", active: true, ...change });
+const map = (devices: MapDevice[], state: DeviceMap["state"] = "running"): DeviceMap => ({ as_of: 1000, state, this_removed: false, removal_unsaved: false, devices, last_round_at: 990, next_round_at: null, writes: 0 });
+const me = device({ name: "Desk", status: "this", last_session_at: null, via: null, active: false });
+
 test("device-to-device sync names the state of the other devices", () => {
-  const device = (change: Partial<MapDevice>): MapDevice => ({ name: "Laptop", fingerprint: "a", status: "member", added_by: "Desk", added: [],
-    last_session_at: 940, sessions: 1, via: "lan", active: true, ...change });
-  const map = (devices: MapDevice[], state: DeviceMap["state"] = "running"): DeviceMap => ({ as_of: 1000, state, this_removed: false, removal_unsaved: false, devices, last_round_at: 990, next_round_at: null, writes: 0 });
-  const me = device({ name: "Desk", status: "this", last_session_at: null, via: null, active: false });
   assert.equal(meshGlance(map([me])).title, "Only this device so far");
   assert.deepEqual([meshGlance(map([me, device({})])).tone, meshGlance(map([me, device({})])).lines[0]], ["ok", "Last synced 1 min ago · directly between your devices"]);
   assert.equal(meshGlance(map([me, device({}), device({ active: false })])).title, "Synced with 1 of 2 devices");
@@ -56,10 +57,12 @@ test("a browser says that both must be online, and when its relay is away", () =
   const relay = (state: "connected" | "unreachable" | "refused") => ({ host: "relay.example.com", state });
   const synced = browserGlance(map([me, device({ via: "relay" })]), relay("connected"));
   assert.equal(synced.tone, "ok");
+  assert.equal(browserSummary(map([me, device({ via: "relay" })]), relay("connected")).label, "Synced");
   assert.match(synced.lines.join(" "), /only while this tab and another device with the app open are online at the same time/);
   for (const state of ["unreachable", "refused"] as const) {
     const away = browserGlance(map([me, device({ via: "relay" })]), relay(state));
     assert.deepEqual([away.tone, away.title], ["trouble", "The relay cannot be reached"]);
+    assert.deepEqual(browserSummary(map([me, device({ via: "relay" })]), relay(state)), { tone: "trouble", label: "Relay not reached" });
   }
   assert.equal(browserGlance(map([me, device({ status: "removed", active: false })]), relay("connected")).lines[0], "Your other devices were removed from the group.");
 });

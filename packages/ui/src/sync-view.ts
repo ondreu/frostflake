@@ -1,4 +1,4 @@
-import { seenAgo, type DeviceMap } from "./devices.ts";
+import { meshSummary, seenAgo, type DeviceMap } from "./devices.ts";
 import type { RelayStanding } from "./pairing-copy.ts";
 import { t } from "./i18n.ts";
 
@@ -102,6 +102,13 @@ export function browserGlance(map: DeviceMap, relay: RelayStanding | null): Sync
     title: t("sync.glance.browserNoRelay", "The relay cannot be reached"), lines: [open] };
   const met = Math.max(...others.map((device) => device.last_session_at ?? -1));
   return { ...glance, lines: [...(met < 0 ? [] : [lastSynced(Math.max(0, map.as_of - met))]), open] };
+}
+
+/** The same in the corner: never "Synced" while nothing can sync. */
+export function browserSummary(map: DeviceMap, relay: RelayStanding | null): ReturnType<typeof meshSummary> {
+  const summary = meshSummary(map);
+  return summary.tone !== "trouble" && (relay?.state === "refused" || relay?.state === "unreachable")
+    ? { tone: "trouble", label: t("sync.pill.noRelay", "Relay not reached") } : summary;
 }
 
 /** The host name of a server address, or null when it is not an address. */

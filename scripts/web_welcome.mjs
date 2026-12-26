@@ -224,13 +224,12 @@ try {
   // The sidebar header carries the vault's name, not its storage.
   assert.equal(await page.locator("header .subtitle").textContent(), "Field notes");
 
-  // Local device sync needs the desktop mesh transport. The browser explains
-  // that plainly instead of offering a disabled "Planned" control.
+  // A browser joins a device group but cannot start one, and says so instead
+  // of offering what it cannot do.
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
-  await page.locator(".sync-setup-note").waitFor();
-  assert.equal(await page.locator(".sync-setup-note").textContent(),
-    "To use your notes on your phone or another computer, set up a sync server here, then open the join link there.");
+  assert.match(await page.locator(".sync-options").textContent(),
+    /From a browser this needs your own sync server; without one, start in the app on your computer or phone and join from here\./);
   assert.equal(await page.getByRole("button", { name: "Between my devices" }).count(), 0);
   await page.locator('.settings-workspace button[aria-label="Close settings"]').click();
 
@@ -355,10 +354,15 @@ try {
   assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), [...newFiles, created, "Templates/Entry.md"].sort());
   assert.equal(await page.getByRole("dialog", { name: "New note" }).count(), 0, "no untyped New note dialog");
 
-  // 9. Join goes straight to the sync server's form in an empty notebook: a
-  // browser cannot reach another device itself.
+  // 9. Join asks for another device's code; leaving it makes no notebook. A
+  // sync server's link is one step further, in an empty notebook.
   await page.goto(welcome);
   await page.getByRole("button", { name: "Join a synced notebook", exact: true }).click();
+  await page.getByRole("form", { name: "Join a synced notebook" }).getByText("Both must be on at the same time").waitFor();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  assert.deepEqual((await vaultList()).map(({ name }) => name).sort(), ["Garden", "Scratch"]);
+  await page.getByRole("button", { name: "Join a synced notebook", exact: true }).click();
+  await page.getByRole("button", { name: "I have a join link from a sync server" }).click();
   await page.getByRole("form", { name: "Join a server vault" }).waitFor();
   assert.deepEqual((await vaultList()).map(({ name }) => name).sort(), ["Garden", "Notes", "Scratch"]);
   assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), []);
@@ -701,7 +705,7 @@ try {
             if (await back.count()) await back.click();
           }
           await panel.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
-          await app.locator(".sync-setup-note").waitFor();
+          await app.locator(".sync-options").waitFor();
           await panel.screenshot({ path: join(evidence, `${name}-sync-app.png`), animations: "disabled" });
           await sample.close();
         }

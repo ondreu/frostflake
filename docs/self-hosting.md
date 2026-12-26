@@ -576,6 +576,8 @@ must have a public certificate (`SYNC_TLS` set to an email address): the app
 does not accept a relay with a certificate from a private CA.
 
 **Updating.** `docker compose build --pull relay && docker compose up -d`.
+A browser needs a relay built from December 26, 2026 or later: it sends the
+token in a way older ones do not read.
 
 **Limits.** The relay does not open iroh's UDP port 7842, with which devices
 learn their public address. Devices behind two home routers therefore
