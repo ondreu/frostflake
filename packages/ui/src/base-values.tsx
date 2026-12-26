@@ -1,6 +1,6 @@
 import { LinkIcon } from "./file-icon";
 import { usePaths } from "./use-paths.ts";
-import { pathsOf } from "./vault-paths.ts";
+import { noteLink } from "./vault-paths.ts";
 import { TagLink } from "./open-tag";
 import { mediaOf, mediaRole } from "./object-media.ts";
 import { typeColor } from "./type-color.ts";
@@ -252,13 +252,7 @@ function LinkEditor({ host, name, target, value, onSave }: { host: NoteHost; nam
   const shown = paths.filter((path) => (leaf(path).toLowerCase().includes(query) || shownName(path).toLowerCase().includes(query)))
     .sort((a, b) => Number(!leaf(a).toLowerCase().startsWith(query)) - Number(!leaf(b).toLowerCase().startsWith(query)) || leaf(a).localeCompare(leaf(b)))
     .slice(0, 30);
-  // A name two notes share is linked by its whole path.
-  const link = async (path: string) => {
-    const named = await pathsOf(host, { endings: [".md"], names: [leaf(path)] }).catch(() => []);
-    return named.filter((other) => leaf(other).toLowerCase() === leaf(path).toLowerCase()).length > 1
-      ? `[[${path.replace(/\.md$/i, "")}|${leaf(path)}]]` : `[[${leaf(path)}]]`;
-  };
-  const choose = (path: string) => void link(path).then(onSave);
+  const choose = (path: string) => void noteLink(host, path).then(onSave);
   const create = async () => {
     try {
       const made = target && host.createObject ? await host.createObject({ type: target.name, title: text.trim() })

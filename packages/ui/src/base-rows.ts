@@ -285,3 +285,7 @@ export const someRows = (host: NoteHost, base: string | null, rows: number, ask:
 
 /** The rows of an answer, without their groups. */
 export const rowsOf = (result: BaseResult): BaseRow[] => result.groups.flatMap((group) => group.rows);
+
+/** Whether an answer on the screen is the one to this question: an older one stays there until the next is here. */
+export const answers = (shown: { opened: string | null; view: number; search: string } | null, opened: string | null, view: number, search: string): boolean =>
+  shown?.opened === opened && shown.view === view && shown.search === search;

@@ -276,3 +276,23 @@ test("undoing many notes can be stopped, and what is left can be undone later", 
   await baseWrite.undoSteps(host, left);
   assert.deepEqual(files, { "a.md": "v: 1\n", "b.md": "v: 1\n", "c.md": "v: 1\n" });
 });
+
+test("a stopped undo that some notes refused names them and can go on with the rest", async () => {
+  const { host, files } = memory({ "a.md": "v: 1\n", "b.md": "v: 1\n", "c.md": "v: 1\n", "d.md": "v: 1\n" });
+  const notice = (outcome: Parameters<typeof baseWrite.undoNotice>[0]) => baseWrite.undoNotice(outcome, (problem) => (problem as Error).message);
+  const steps = [];
+  for (const path of Object.keys(files)) steps.push((await writeProperty(host, path, { set: { v: "2" } }))!);
+  files["d.md"] = "v: 2\nother: changed\n";
+  const flaky = { ...host, async editNote(args: { path: string }) {
+    if (args.path === "c.md") throw { kind: "failed", code: "io", message: "No room" };
+    return host.editNote(args as never);
+  } } as unknown as NoteHost;
+  const refused = notice(await baseWrite.undoSteps(host, steps, async (done) => done === 1));
+  assert.match(refused.text, /d\.md changed in the meantime.*3 notes are still changed/);
+  assert.deepEqual([refused.undo?.map((step) => step.path), refused.problem, refused.stays], [["a.md", "b.md", "c.md"], true, true]);
+  const failed = notice(await baseWrite.undoSteps(flaky, refused.undo!, async (done) => done === 1));
+  assert.match(failed.text, /c\.md: No room.*2 notes are still changed/);
+  assert.deepEqual(failed.undo?.map((step) => step.path), ["a.md", "b.md"]);
+  assert.deepEqual(notice(await baseWrite.undoSteps(host, failed.undo!)), { text: "Undone." });
+  assert.deepEqual(files, { "a.md": "v: 1\n", "b.md": "v: 1\n", "c.md": "v: 2\n", "d.md": "v: 2\nother: changed\n" });
+});

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NoteHost, PathAsk } from "../src/host.ts";
-import { findIn, numbered, PathFinder, pathsThere } from "../src/vault-paths.ts";
+import { findIn, noteLink, numbered, PathFinder, pathsThere } from "../src/vault-paths.ts";
 
 const PATHS = ["Bases/Work.base", "Café/Déjà vu.md", "Inbox/202612261030.md", "Plan 2.md", "Plan.md", "Plans/Plan 3.md", "Sketch.excalidraw.md", "pic.PNG"];
 const found = (ask: PathAsk) => findIn(PATHS, ask).paths;
@@ -54,4 +54,12 @@ test("a picker in a small vault asks once, in a large one for what is typed", as
   await two.find("8765");
   assert.deepEqual(two.paths, ["Note 8765.md"]);
   assert.equal(two.total, 1);
+});
+
+test("a link is a name only when no other note has it, and the whole path when nobody can say", async () => {
+  const host = (paths: string[]) => ({ listPaths: async () => paths }) as unknown as NoteHost;
+  assert.equal(await noteLink(host(["Work/Plan.md", "Home/Tax.md"]), "Work/Plan.md"), "[[Plan]]");
+  assert.equal(await noteLink(host(["Work/Plan.md", "Home/plan.md"]), "Work/Plan.md"), "[[Work/Plan|Plan]]");
+  const broken = { listPaths: async () => { throw new Error("busy"); } } as unknown as NoteHost;
+  assert.equal(await noteLink(broken, "Work/Plan.md"), "[[Work/Plan|Plan]]");
 });

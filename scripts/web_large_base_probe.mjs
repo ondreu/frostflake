@@ -121,6 +121,37 @@ for (const phone of [false, true]) for (const mode of ["light", "dark"]) {
     await page.waitForFunction(() => document.querySelectorAll(".base-view [data-path]").length > 1);
   });
 
+  // The menu is open and the click comes before the answer to what was just typed or opened.
+  await check(page, `${label}: "Select every note here" takes the notes of the search, not those still on the screen`, async () => {
+    const find = page.getByRole("textbox", { name: "Find in this view" });
+    const overtake = async (first) => {
+      await page.getByRole("button", { name: "Base options" }).first().click();
+      await page.locator("[data-select-all] button").waitFor();
+      return page.evaluate(async (search) => {
+        const select = document.querySelector("[data-select-all] button");
+        const field = document.querySelector('.base-view input[aria-label="Find in this view"]');
+        const type = () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, search); field.dispatchEvent(new Event("input", { bubbles: true })); };
+        if (search !== null) { type(); await null; select.click(); }
+        else { select.click(); await null; document.querySelectorAll('.base-view [role="tab"]')[1].click(); }
+        return document.querySelectorAll(".base-view tr[data-path]").length;
+      }, first);
+    };
+    await page.getByRole("button", { name: "Find in this view" }).first().click();
+    await find.waitFor();
+    assert.ok(await overtake("Report 00777") > 1, "the rows of the old answer are still there");
+    const bar = page.locator(".bv-bar");
+    await bar.waitFor();
+    assert.match(await bar.innerText(), /^1 selected/);
+    await find.fill("");
+    await page.waitForFunction(() => document.querySelectorAll(".base-view [data-path]").length > 1);
+    await find.press("Escape");
+    await overtake(null);
+    await page.waitForTimeout(1500);
+    assert.equal(await bar.count(), 0, "the notes of a view that was left are not selected in the next");
+    await page.getByRole("tab", { name: VIEWS[0] }).click();
+    await page.locator(".bv-table tbody tr[data-path]").first().waitFor();
+  });
+
   for (const view of VIEWS.slice(1)) await check(page, `${label}: ${view} holds only what is in sight`, async () => {
     await page.getByRole("tab", { name: view }).click();
     await page.waitForFunction((name) => document.querySelector('.bv-tablist [aria-selected="true"]')?.textContent.includes(name) && document.querySelector(".base-view [data-path]"), view);

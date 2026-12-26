@@ -15,7 +15,7 @@ import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPa
 import { noteEdits, type CellEdit } from "./base-cells.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { editorKind, ValueEditor } from "./base-values";
-import { applyPatch, composeBase, createRow, definitionEdit, notePaths, undoSteps, writeProperty, writeView, type UndoStep } from "./base-write.ts";
+import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, undoSteps, writeProperty, writeView, type UndoStep } from "./base-write.ts";
 import { errorMessage, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
 import { t } from "./i18n";
@@ -129,6 +129,9 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const activeDraft = draft && draft.base === opened && (draft.base !== null || draft.view === target.view) ? draft : null;
   const canPlan = !!host.planBaseViewEdit;
   const search = query.trim();
+  const place = JSON.stringify([opened, target.view]);
+  const placeNow = useRef(place);
+  placeNow.current = place;
   const source = activeDraft?.source ?? own;
   /** View changes go to the file. */
   const saves = canPlan && canWrite && target.base !== null && !host.cardOnly;
@@ -265,22 +268,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
 
   async function undo(steps: UndoStep[]) {
     setNotice(null);
-    const kept: string[] = [];
-    let failed = 0;
-    let rest: UndoStep[] = [];
     try {
-      await inOrder(async () => {
+      const outcome = await inOrder(() => {
         const going = progress(steps.length, (done, all) => t("bases.undoing", "Undoing {done} of {all}…", { done, all }));
-        const outcome = await undoSteps(host, steps, going);
-        for (const path of outcome.refused) kept.push(path);
-        rest = outcome.left;
-        for (const item of outcome.failed) { failed += 1; kept.push(`${item.path}: ${errorMessage(item.problem)}`); }
+        return undoSteps(host, steps, going);
       });
-      setNotice(kept.length
-        ? { text: failed
-          ? t("bases.undoFailed", "Not undone: {files}", { files: named(kept) })
-          : t("bases.undoRefused", "Not undone: {files} changed in the meantime.", { files: named(kept) }), problem: true }
-        : rest.length ? { text: t("bases.undoStopped", "Stopped: {count} notes are still changed.", { count: rest.length }), undo: rest, stays: true } : { text: t("bases.undone", "Undone.") });
+      setNotice(undoNotice(outcome, errorMessage));
     } catch (problem) {
       setNotice({ text: errorMessage(problem), problem: true });
     }
@@ -402,18 +395,23 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
 
   /** Every note of the view, on the screen or not. */
   async function selectAll() {
-    try { setSelected(new Set(await withRows((rows) => rows.paths()))); }
-    catch (problem) { setNotice({ text: errorMessage(problem), problem: true }); }
+    const here = place;
+    try {
+      const paths = await withRows((rows) => rows.paths());
+      // Another view was opened meanwhile: they are not its notes.
+      if (placeNow.current === here) setSelected(new Set(paths));
+    } catch (problem) { setNotice({ text: errorMessage(problem), problem: true }); }
   }
   async function copyTable() {
     try {
-      const all = loaded!.rows.everyRow() ?? await withRows(async (rows) => {
+      const { all, shown } = await withRows(async (rows) => {
         const read: Row[] = [];
-        for await (const parts of rows.pages(COPIED)) for (const part of parts) read.push(...part.rows);
-        return read;
+        const here = rows.everyRow();
+        if (!here) for await (const parts of rows.pages(COPIED)) for (const part of parts) read.push(...part.rows);
+        return { all: here ?? read, shown: rows.result.shown };
       });
       await navigator.clipboard.writeText([markdownHead(fresh!.columns), ...all.map(markdownRow)].join("\n"));
-      setNotice({ text: all.length < fresh!.shown ? t("bases.copiedFirst", "Copied the first {most} of {count} rows. Export as CSV to have them all.", { most: all.length, count: fresh!.shown }) : t("bases.copied", "Copied as a table.") });
+      setNotice({ text: all.length < shown ? t("bases.copiedFirst", "Copied the first {most} of {count} rows. Export as CSV to have them all.", { most: all.length, count: shown }) : t("bases.copied", "Copied as a table.") });
     } catch { setNotice({ text: t("bases.copyFailed", "The clipboard is not available."), problem: true }); }
   }
   async function exportCsv() {
@@ -643,10 +641,6 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     }
   }
 }
-
-/** The first few of many names, and how many more there are. */
-const named = (all: readonly string[], between = ", "): string =>
-  all.length > 20 ? `${all.slice(0, 20).join(between)}${between}${t("bases.andMore", "and {count} more", { count: all.length - 20 })}` : all.join(between);
 
 function ViewMenu({ name, onRename, children }: { name: string; onRename: (name: string) => void; children: ReactNode }) {
   const [text, setText] = useState(name);

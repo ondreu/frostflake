@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BaseRows, Gone, isStopped } from "./base-rows.ts";
+import { answers, BaseRows, Gone, isStopped } from "./base-rows.ts";
 import { errorMessage, type BaseResult, type NoteHost } from "./host";
 
 /** Rows that come with an answer; the others follow when they are scrolled to. */
@@ -56,7 +56,7 @@ export function useBaseRows(host: NoteHost, asked: Asked) {
     let answered = false;
     let later: ReturnType<typeof setTimeout> | undefined;
     const stop = new AbortController();
-    const before = loaded?.opened === opened && loaded.view === view && loaded.search === search ? loaded.rows : null;
+    const before = loaded && answers(loaded, opened, view, search) ? loaded.rows : null;
     const told = written.current;
     written.current = new Set();
     host.askBase(base, { view: at, search, rows: print ? PRINTED : FIRST, groups: Math.max(GROUPS, before?.groups.length ?? 0), properties: true, windows: before?.windows() ?? [] },
@@ -90,13 +90,15 @@ export function useBaseRows(host: NoteHost, asked: Asked) {
 
   /**
    * Does something with every row of the view. An answer that is not kept any
-   * more is asked again once, and `work` starts over. `found` keeps to what was searched for.
+   * more is asked again once, and `work` starts over. `found` keeps to what is
+   * searched for now, also while the rows on the screen are of the search before.
    */
   async function withRows<T>(work: (rows: BaseRows) => Promise<T>, found = true): Promise<T> {
-    if (loaded && (found || !loaded.search)) {
+    const wanted = found ? search : "";
+    if (loaded && answers(loaded, opened, view, wanted)) {
       try { return await work(loaded.rows); } catch (problem) { if (!(problem instanceof Gone)) throw problem; }
     }
-    return work(new BaseRows(host, await host.askBase(base, { view: at, search: found ? search : "" }, options)));
+    return work(new BaseRows(host, await host.askBase(base, { view: at, search: wanted }, options)));
   }
 
   return { loaded, error, again, withRows };

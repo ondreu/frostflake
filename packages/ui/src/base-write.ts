@@ -3,6 +3,7 @@
 // while the file is still exactly as the write left it.
 
 import type { BaseResult, BaseViewEdit, Json, NoteHost, Patch, PropertyEdit } from "./host";
+import { t } from "./i18n.ts";
 import { fileColumn } from "./base-model.ts";
 import { undoPatches } from "./history.ts";
 
@@ -168,6 +169,21 @@ export async function undoSteps(host: NoteHost, steps: readonly UndoStep[], stop
     }
   }
   return { refused, failed, left: [] };
+}
+
+/** The first few of many names, and how many more there are. */
+export const named = (all: readonly string[], between = ", "): string =>
+  all.length > 20 ? `${all.slice(0, 20).join(between)}${between}${t("bases.andMore", "and {count} more", { count: all.length - 20 })}` : all.join(between);
+
+/** What is said once `undoSteps` is through. What it did not come to can still be undone from there. */
+export function undoNotice({ refused, failed, left }: Awaited<ReturnType<typeof undoSteps>>, errorMessage: (problem: unknown) => string): { text: string; undo?: UndoStep[]; problem?: boolean; stays?: boolean } {
+  const kept = [...refused, ...failed.map((item) => `${item.path}: ${errorMessage(item.problem)}`)];
+  const text = [
+    failed.length ? t("bases.undoFailed", "Not undone: {files}", { files: named(kept) })
+      : kept.length ? t("bases.undoRefused", "Not undone: {files} changed in the meantime.", { files: named(kept) }) : "",
+    left.length ? t("bases.undoStopped", "Stopped: {count} notes are still changed.", { count: left.length }) : "",
+  ].filter(Boolean).join(" ");
+  return { text: text || t("bases.undone", "Undone."), ...(kept.length ? { problem: true } : {}), ...(left.length ? { undo: left, stays: true } : {}) };
 }
 
 /** Takes back one write. False when the file has changed since: then nothing is written. */

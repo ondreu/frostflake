@@ -63,7 +63,7 @@ export function problem(error: unknown): string {
 export async function resolvePath(host: NoteHost, named: string): Promise<string | null> {
   const wanted = named.trim().replace(/^\/+/, "").replace(/^\[\[|\]\]$/g, "").split("|")[0].split("#")[0];
   if (!wanted) return null;
-  const [{ paths }, { paths: captured }] = await findPaths(host, [{ names: [wanted], limit: MOST }, { captured: true, limit: MOST }]);
+  const [{ paths }, { paths: captured, total }] = await findPaths(host, [{ names: [wanted], limit: MOST }, { captured: true, limit: MOST }]);
   const set = new Set(paths);
   if (set.has(wanted)) return wanted;
   if (set.has(`${wanted}.md`)) return `${wanted}.md`;
@@ -74,6 +74,8 @@ export async function resolvePath(host: NoteHost, named: string): Promise<string
   if (byPath.length === 1) return byPath[0];
   if (byName.length || byPath.length) return null;
   // A capture's file is a number; people, and so the model, say its title.
+  // Among some of them the only one of that title may not be the only one.
+  if (total > captured.length) return null;
   await readTitles(host, captured, () => true);
   const title = named.trim().replace(/^\[\[|\]\]$/g, "").toLowerCase();
   const titled = captured.filter((path) => titleOf(path)?.toLowerCase() === title);

@@ -84,6 +84,14 @@ export async function numbered(host: Host, name: string): Promise<string[]> {
   }
 }
 
+/** A link to a note by its name; by its whole path when two notes share the name, or nobody can say. */
+export async function noteLink(host: Host, path: string): Promise<string> {
+  const leaf = (of: string) => of.slice(of.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+  const named = await pathsOf(host, { endings: [".md"], names: [leaf(path)] }).catch(() => null);
+  const only = named && named.filter((other) => leaf(other).toLowerCase() === leaf(path).toLowerCase()).length <= 1;
+  return only ? `[[${leaf(path)}]]` : `[[${path.replace(/\.md$/i, "")}|${leaf(path)}]]`;
+}
+
 /** Which of these files the vault has. */
 export async function pathsThere(host: Host, paths: readonly string[]): Promise<Set<string>> {
   if (!paths.length) return new Set();

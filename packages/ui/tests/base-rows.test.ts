@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BLOCK, BaseRows, Gone } from "../src/base-rows.ts";
+import { answers, BLOCK, BaseRows, Gone } from "../src/base-rows.ts";
 import type { BasePage, BasePageAsk, BaseResult, BaseRow } from "../src/host.ts";
 
 const row = (at: number): BaseRow => ({ path: `Note ${at}.md`, cells: [], formulas: {} }) as unknown as BaseRow;
@@ -99,4 +99,15 @@ test("a view that was left says nothing any more", async () => {
   rows.end();
   await settled();
   assert.equal(said, 0);
+});
+
+test("the rows on the screen are not the answer to a search typed after them", () => {
+  const shown = { opened: "All.base", view: 0, search: "" };
+  assert.equal(answers(shown, "All.base", 0, ""), true);
+  assert.equal(answers(shown, "All.base", 0, "tax"), false, "a search is typed");
+  assert.equal(answers({ ...shown, search: "tax" }, "All.base", 0, "taxes"), false, "another one is");
+  assert.equal(answers({ ...shown, search: "tax" }, "All.base", 0, ""), false, "it is cleared");
+  assert.equal(answers(shown, "All.base", 1, ""), false, "another view");
+  assert.equal(answers(shown, "Other.base", 0, ""), false, "another base");
+  assert.equal(answers(null, null, 0, ""), false, "nothing is here yet");
 });
