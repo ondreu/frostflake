@@ -57,6 +57,19 @@ the end, both at most 2,222 MB. It does not grow. (A second, small copy of the
 app ran beside it for about two of the first six minutes and is in their
 numbers.)
 
+### Notes opened quickly one after another
+
+The measurements above open few notes, and missed this: a longer run (find and
+open three notes, search, Databases, sort, Tags) was killed at 3,072 MB. The side
+panel asks for the links around each note, for which the core lists all notes. A
+question nobody waited for any more went on, and five ran at once. Now they are
+answered one after another, and one that is left ends.
+
+| 1M files | Before | After |
+|---|---|---|
+| Core after four notes were opened | 2,007–2,122 MB | 1,257 MB |
+| The longer run, with the Flake | killed at 3,072 MB | both at most 1,927 MB |
+
 ## How
 
 - The core keeps the rows of the bases packed and shared, about 280 bytes a

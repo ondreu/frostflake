@@ -699,6 +699,9 @@ pub struct Vault {
     known_inbox: Arc<Mutex<rules::KnownInbox>>,
     /// The paths questions about names are answered from.
     path_list: Arc<paths::PathList>,
+    /// Held by the one graph that is being made from the index on the disk.
+    #[cfg(feature = "disk-index")]
+    graphs: Arc<Mutex<()>>,
     /// Which notes this app session has already marked as updated.
     edit_sessions: Arc<edit_sessions::EditSessions>,
     /// The vault profile for typed creates; see [`Vault::set_profile`].
@@ -754,6 +757,8 @@ impl Vault {
             known_tasks: Arc::clone(&self.known_tasks),
             known_inbox: Arc::clone(&self.known_inbox),
             path_list: Arc::clone(&self.path_list),
+            #[cfg(feature = "disk-index")]
+            graphs: Arc::clone(&self.graphs),
             edit_sessions: Arc::clone(&self.edit_sessions),
             profile: Arc::clone(&self.profile),
             #[cfg(any(target_os = "linux", windows))]
@@ -809,6 +814,8 @@ impl Vault {
             known_tasks: Arc::default(),
             known_inbox: Arc::default(),
             path_list: Arc::default(),
+            #[cfg(feature = "disk-index")]
+            graphs: Arc::default(),
             edit_sessions: Arc::default(),
             profile: Arc::new(typed::default_profile()),
             #[cfg(any(target_os = "linux", windows))]

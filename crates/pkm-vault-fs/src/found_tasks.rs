@@ -192,6 +192,20 @@ impl Vault {
             .paths
             .as_ref()
             .map(|paths| paths.iter().map(String::as_str).collect());
+        let under = format!("{filter:?} {:?}", settings.statuses);
+        // Held to the end: those who ask at the same time read nothing twice, and
+        // only one of them has the list of the notes.
+        let mut known = self
+            .known_tasks
+            .known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if known.under != under {
+            *known = Known {
+                under,
+                ..Known::default()
+            };
+        }
         let notes = self.scan_notes(Need::Tasks(filter), |path| {
             !is_template_file(path, &templates)
                 && wanted.as_ref().is_none_or(|wanted| wanted.contains(path))
@@ -220,19 +234,6 @@ impl Vault {
                 && (words.is_empty() || title().contains(&words) || name().contains(&words))
         };
 
-        let under = format!("{filter:?} {:?}", settings.statuses);
-        // Held to the end: those who ask at the same time read nothing twice.
-        let mut known = self
-            .known_tasks
-            .known
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if known.under != under {
-            *known = Known {
-                under,
-                ..Known::default()
-            };
-        }
         let today = day(Some(&ask.today));
         let mut counts = TaskTally::default();
         // Which task of which note, with its rank and column.

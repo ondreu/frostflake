@@ -4594,13 +4594,13 @@ async fn create_drawing(
     }
 }
 
-/// The questions to bases that run, so that one nobody waits for ends.
+/// The questions to bases and the graph that run, so that one nobody waits for ends.
 #[derive(Default)]
-struct BaseQuestions(std::sync::Mutex<std::collections::VecDeque<(String, Withdrawn)>>);
+struct Questions(std::sync::Mutex<std::collections::VecDeque<(String, Withdrawn)>>);
 
 type Withdrawn = Arc<std::sync::atomic::AtomicBool>;
 
-impl BaseQuestions {
+impl Questions {
     /// More than run at once: a withdrawal of one that has ended stays here.
     const KEPT: usize = 256;
 
@@ -4636,14 +4636,14 @@ struct BaseQuestion {
     now_ms: i64,
     utc_offset_minutes: i32,
     changed: Option<Vec<String>>,
-    /// Its name for `withdraw_base`.
+    /// Its name for `withdraw_question`.
     id: String,
 }
 
 #[tauri::command]
 async fn ask_base(
     session: tauri::State<'_, Session>,
-    questions: tauri::State<'_, BaseQuestions>,
+    questions: tauri::State<'_, Questions>,
     question: BaseQuestion,
 ) -> Result<pkm_retrieval::bases::Answer, CommandError> {
     let vault = Arc::clone(&session.current()?.vault);
@@ -4671,7 +4671,7 @@ async fn ask_base(
 
 /// Ends a question whose answer nobody waits for any more.
 #[tauri::command]
-fn withdraw_base(questions: tauri::State<'_, BaseQuestions>, id: String) {
+fn withdraw_question(questions: tauri::State<'_, Questions>, id: String) {
     questions
         .of(&id)
         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -4690,16 +4690,24 @@ async fn base_page(
 
 /// The note graph from explicit links over the notes this session may
 /// read: the whole vault, or the notes within `depth` links of `center`.
+/// `id` is its name for `withdraw_question`.
 #[tauri::command]
 async fn note_graph(
     session: tauri::State<'_, Session>,
+    questions: tauri::State<'_, Questions>,
     center: Option<String>,
     depth: usize,
+    id: String,
 ) -> Result<pkm_retrieval::graph::Graph, CommandError> {
-    let session = session.current()?;
-    let vault = Arc::clone(&session.vault);
+    let vault = Arc::clone(&session.current()?.vault);
     let options = pkm_retrieval::graph::GraphOptions::for_app(center, depth);
-    vault_task(move || vault.kept_graph(&options)).await
+    let withdrawn = questions.of(&id);
+    vault_task(move || {
+        vault.kept_graph_until(&options, &|| {
+            withdrawn.load(std::sync::atomic::Ordering::Relaxed)
+        })
+    })
+    .await
 }
 
 /// The top similar-note pairs over the notes this session may read
@@ -5502,7 +5510,7 @@ async fn clipboard_files(window: tauri::WebviewWindow) -> Result<Vec<String>, Co
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     let builder = builder
         .manage(imports::Imports::default())
-        .manage(BaseQuestions::default())
+        .manage(Questions::default())
         .manage(pairing::Joining::default());
     builder.invoke_handler(tauri::generate_handler![
         open_url,
@@ -5732,7 +5740,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         resolve_link,
         ask_base,
         base_page,
-        withdraw_base,
+        withdraw_question,
         sync_status,
         sync_confirm_restore,
         mesh_devices,

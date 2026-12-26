@@ -1592,8 +1592,8 @@ export interface NoteHost {
   unpin?(path: string): Promise<PinnedEntry[]>;
   /** Moves `path` to `toIndex` (0-based) in the pin list. Returns the list afterwards. */
   movePinned?(path: string, toIndex: number): Promise<PinnedEntry[]>;
-  /** The note graph: the whole vault, or the notes within `depth` links of `center`. */
-  graph(center: string | null, depth: number): Promise<GraphData>;
+  /** The note graph: the whole vault, or the notes within `depth` links of `center`. With `signal` the core may stop once nobody waits. */
+  graph(center: string | null, depth: number, signal?: AbortSignal): Promise<GraphData>;
   /** Notes similar to `path`, best first, when the host has an embedding index. */
   similar?(path: string, limit: number): Promise<{ path: string; score: number }[]>;
   /**

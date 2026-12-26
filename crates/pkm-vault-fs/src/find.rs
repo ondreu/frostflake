@@ -1129,12 +1129,46 @@ impl Vault {
     /// is there; reading is done a little at a time, so that a search
     /// meanwhile is answered.
     pub fn kept_graph(&self, options: &GraphOptions) -> Result<Graph, VaultError> {
+        self.kept_graph_until(options, &|| false)
+    }
+
+    /// The same; ends with [`VaultError::Stopped`] soon after `stop` says so.
+    pub fn kept_graph_until(
+        &self,
+        options: &GraphOptions,
+        #[cfg_attr(not(feature = "disk-index"), allow(unused_variables))] stop: &(
+             dyn Fn() -> bool + Sync
+         ),
+    ) -> Result<Graph, VaultError> {
         #[cfg(feature = "disk-index")]
-        if let Some(notes) = self.kept_notes(None)? {
-            return Ok(pkm_retrieval::graph::build_from(
-                &KeptNotes { vault: self, notes },
-                options,
-            ));
+        {
+            // One after another: each needs the names of all notes, and a
+            // question for every note that is opened must not add them up.
+            let one = loop {
+                if stop() {
+                    return Err(VaultError::Stopped);
+                }
+                match self.graphs.try_lock() {
+                    Ok(one) => break one,
+                    Err(std::sync::TryLockError::Poisoned(one)) => break one.into_inner(),
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        std::thread::sleep(Duration::from_millis(3));
+                    }
+                }
+            };
+            if self.finish_reading_until(stop)?
+                && let Some(notes) = self.kept_notes(None)?
+            {
+                let vault = self;
+                let graph =
+                    pkm_retrieval::graph::build_from(&KeptNotes { vault, notes, stop }, options);
+                return if stop() {
+                    Err(VaultError::Stopped)
+                } else {
+                    Ok(graph)
+                };
+            }
+            drop(one);
         }
         self.finder.lock().walk(self)?;
         loop {
@@ -1143,7 +1177,7 @@ impl Vault {
             if state.reading().is_none() && state.read_links(PIECE) {
                 let Kept::Memory(memory) = &state.kept else {
                     drop(state);
-                    return self.kept_graph(options);
+                    return self.kept_graph_until(options, stop);
                 };
                 let Memory { index, links, .. } = &**memory;
                 let mut notes: Vec<ReadNote> = index
@@ -1514,6 +1548,7 @@ mod on_disk {
     pub(super) struct KeptNotes<'v> {
         pub(super) vault: &'v Vault,
         pub(super) notes: Vec<KeptPath>,
+        pub(super) stop: &'v (dyn Fn() -> bool + Sync),
     }
 
     impl graph::Notes for KeptNotes<'_> {
@@ -1531,6 +1566,9 @@ mod on_disk {
         fn text(&self, at: usize) -> Option<Arc<str>> {
             let note = self.vault.facts(&self.notes[at]).ok()??;
             self.vault.text_of(&self.notes[at].path, &note)
+        }
+        fn stopped(&self) -> bool {
+            (self.stop)()
         }
     }
 

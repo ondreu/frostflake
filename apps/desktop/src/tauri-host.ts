@@ -67,6 +67,15 @@ const taskCall: TaskCall = async (source, request) => {
   }
 };
 
+/** Asks under a name, by which the core ends the question once nobody waits for the answer. */
+async function question<T>(signal: AbortSignal | undefined, ask: (id: string) => Promise<T>): Promise<T> {
+  if (signal?.aborted) throw { kind: "failed", code: "stopped", message: "Another question took the place of this one." };
+  const id = crypto.randomUUID();
+  const withdraw = () => void invoke("withdraw_question", { id }).catch(() => undefined);
+  signal?.addEventListener("abort", withdraw, { once: true });
+  try { return await ask(id); } finally { signal?.removeEventListener("abort", withdraw); }
+}
+
 export const tauriHost: NoteHost = {
   notebookKind: () => invoke("notebook_kind"),
   findFileWrapper: (path) => invoke("find_file_wrapper", { path }),
@@ -280,7 +289,7 @@ export const tauriHost: NoteHost = {
     remove: () => invoke("search_model_remove"),
     find: (query, criteria, alone) => invoke("find_by_meaning", { request: searchRequest(query, criteria), alone }),
   },
-  graph: (center, depth) => invoke<GraphData>("note_graph", { center, depth }),
+  graph: (center, depth, signal) => question(signal, (id) => invoke<GraphData>("note_graph", { center, depth, id })),
   similarPairs: (perNote, maxPairs) => invoke<SimilarPair[]>("note_similar_pairs", { perNote: perNote ?? null, maxPairs: maxPairs ?? null }),
   async dailyNote(date, settings) {
     return invoke<DailyNote>("daily_note", { date, settings: settings ?? null });
@@ -385,11 +394,7 @@ export const tauriHost: NoteHost = {
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
   askBase: (base, ask, options) => {
     const { source = null, thisPath = null, changed = null, signal } = options ?? {};
-    const stopped = { kind: "failed", code: "stopped", message: "Another question took the place of this one." };
-    if (signal?.aborted) return Promise.reject(stopped);
-    const id = crypto.randomUUID();
-    signal?.addEventListener("abort", () => void invoke("withdraw_base", { id }).catch(() => undefined), { once: true });
-    return invoke<BaseResult>("ask_base", { question: { base, source, thisPath, ask, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(), changed, id } });
+    return question(signal, (id) => invoke<BaseResult>("ask_base", { question: { base, source, thisPath, ask, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(), changed, id } }));
   },
   basePage: (id, ask) => invoke<BasePage | null>("base_page", { id, ask }),
   properties: async (source) => JSON.parse(await invoke<string>("note_properties", { source })) as Properties,
