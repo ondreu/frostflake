@@ -395,7 +395,7 @@ test("two agents share no answer about a model that works", async () => {
 // ----- what is happening -----
 
 test("the chat says what it is doing: waiting, thinking, a tool, writing, and then nothing", async () => {
-  const think = stream([{ choices: [{ delta: { reasoning: "hm" } }] }, { choices: [{ delta: { reasoning: "more" } }] },
+  const think = stream([{ choices: [{ delta: { reasoning: "first thought" } }] }, { choices: [{ delta: { reasoning: "second thought" } }] },
     { choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "list_folder", arguments: "{}" } }] }, finish_reason: "tool_calls" }] }]);
   const { run } = setup([think, say("Here.")], { shareMode: "never", shareAddress: MAIN });
   const { host } = vault();
@@ -409,7 +409,7 @@ test("the chat says what it is doing: waiting, thinking, a tool, writing, and th
   await sendMessage({ host, text: "look", fetch: run });
   stop();
   assert.deepEqual(seen.filter((item, index) => item !== "-" || index), ["waiting", "thinking", "tool:list_folder", "waiting", "writing", "-"]);
-  assert.doesNotMatch(JSON.stringify(chatState()), /hm|"more"/, "what it thinks is not kept");
+  assert.doesNotMatch(JSON.stringify(chatState()), /thought/, "what it thinks is not kept");
 });
 
 test("an Anthropic answer that thinks says so", async () => {
@@ -438,7 +438,7 @@ test("an error never repeats the message, a note, the instructions, the memory o
 });
 
 test("nothing a provider writes is shown or kept, however short", async () => {
-  for (const streamed of [false, true]) for (const said of ["cannot parse 'pin 1234'", "Unknown word: Jana", "zq"]) {
+  for (const streamed of [false, true]) for (const said of ["cannot parse 'pin 1234'", "Unknown word: Jana", "z~"]) {
     const error = { message: said, type: said, code: said, param: said };
     const { map, run } = setup([streamed ? stream([{ error }]) : new Response(JSON.stringify({ error }), { status: 400 })], { shareMode: "never", shareAddress: MAIN });
     const { host } = vault();

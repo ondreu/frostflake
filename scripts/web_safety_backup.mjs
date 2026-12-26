@@ -35,7 +35,10 @@ try {
       const backup = await import("/src/backup.ts");
       const store = new MemoryStore();
       await store.put("Poznámka — červenec.md", new TextEncoder().encode("první\r\ndruhý\r\n"));
-      await store.put("Přílohy/obrázek 🔒.png", new Uint8Array([137, 80, 78, 71, 0, 13, 10, 26]));
+      // As large as a real screenshot: its bytes must not go through one call as arguments.
+      const picture = new Uint8Array(700_000).fill(7);
+      picture.set([137, 80, 78, 71, 0, 13, 10, 26]);
+      await store.put("Přílohy/obrázek 🔒.png", picture);
       await store.put(".git/config", new TextEncoder().encode("remote origin"));
       await store.put(".trash/gone.md", new TextEncoder().encode("gone"));
       const before = await store.files();

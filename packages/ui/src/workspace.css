@@ -292,6 +292,9 @@
   border-inline-start: 2px solid var(--color-accent-ink); background: var(--color-accent-soft); }
 .glacier-callout > :is(header, summary) { display: flex; align-items: center; gap: var(--space-2); font-weight: 650; color: var(--color-accent-ink); }
 .glacier-callout > summary { cursor: pointer; min-height: var(--control-height); }
+.glacier-callout > summary::-webkit-details-marker { display: none; }
+.glacier-callout .callout-fold { margin-inline-start: auto; transition: transform var(--motion-fast); }
+.glacier-callout[open] > summary .callout-fold { transform: rotate(90deg); }
 .glacier-callout > div { min-width: 0; }
 .glacier-callout p + p { margin-block-start: var(--space-2); }
 .phone-shell .base-head { flex-wrap: nowrap; }
