@@ -3126,6 +3126,7 @@ while scrolling the whole list, 5 pictures held. The build before drew 400 cards
 kept every one of their 200 pictures, and took 27 ms.
 Run in a container without `systemd`, so the commands ran directly, one group at a
 time, with the job limits of `scripts/run_heavy.sh`.
+
 **Grid and editor.** Branch `claude/charming-brown-k0ybpa`.
 `web_grid_editor_probe.mjs` (new, in `web_checks.sh`) reads the file after every
 step and after every Undo. The row menu was already there for a mouse; what it
@@ -3137,6 +3138,7 @@ line. The way back from a footnote on a phone was undone by the note scrolling
 to the caret; the caret now stays where it was. Unit tests:
 `formula-helper.test.ts`, `real-core/formula-try.test.ts`,
 `real-core/footnotes.test.ts`, `open-files.test.ts`, `units.test.ts`.
+
 **PDF export, vault export and quick capture.** Branch `claude/upbeat-euler-ybdzx8`.
 `web_pdf_export_probe.mjs` (new, in `web_checks.sh`) opens the dialog from the
 note's menu on a desktop and a phone, light and dark, with a note that holds
