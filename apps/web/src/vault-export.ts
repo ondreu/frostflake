@@ -91,8 +91,8 @@ async function listing(store: ExportStore, includeTrash: boolean) {
   const files = every.filter((path) => !isTemporary(path.slice(path.lastIndexOf("/") + 1)));
   const nodes = await store.withFolders?.((session) => session.inventory()) ?? [];
   // A folder with something in it is there because of that.
-  const empty = nodes.filter(({ path, directory }) => directory && (includeTrash || !isTrash(path))
-    && !nodes.some((other) => other.path.startsWith(`${path}/`))).map(({ path }) => `${path}/`);
+  const full = new Set(nodes.map(({ path }) => path.slice(0, Math.max(path.lastIndexOf("/"), 0))));
+  const empty = nodes.filter(({ path, directory }) => directory && (includeTrash || !isTrash(path)) && !full.has(path)).map(({ path }) => `${path}/`);
   return { paths: [...files, ...empty].sort(), temporary: every.length - files.length };
 }
 

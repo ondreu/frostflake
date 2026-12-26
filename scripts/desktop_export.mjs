@@ -94,7 +94,7 @@ try {
   await writeFile(pdfFile, await readFile(out));
   await rename(out, join(workspace, "first.pdf"));
 
-  const pdfjs = await import(pathToFileURL(createRequire(join(root, "apps/web/package.json")).resolve("pdfjs-dist/legacy/build/pdf.mjs")));
+  const pdfjs = await import(pathToFileURL(createRequire(join(root, "apps/desktop/package.json")).resolve("pdfjs-dist/legacy/build/pdf.mjs")));
   const pdf = await pdfjs.getDocument({ data: new Uint8Array(await readFile(pdfFile)), verbosity: 0 }).promise;
   let words = "", links = 0, shifted = 0, letters = 0, inPicture;
   for (let index = 1; index <= pdf.numPages; index++) {
