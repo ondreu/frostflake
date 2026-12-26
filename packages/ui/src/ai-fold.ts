@@ -12,8 +12,8 @@ function folds(entry: Entry): boolean {
     case "assistant": return !entry.streaming;
     case "activity": return true;
     case "search": return entry.status !== "pending";
-    // A note on a change says that something did not work; so does what a test run found.
-    case "change": return (entry.status === "applied" || entry.status === "declined" || entry.status === "undone") && !entry.note && !entry.problem;
+    // One that is not in the vault must be seen, whatever the answer says. A note says that something did not work; so does what a test run found.
+    case "change": return entry.status === "applied" && !entry.note && !entry.problem;
     default: return false;
   }
 }

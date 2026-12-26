@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  addressOf, agentConfig, agentReady, agentWaits, readAgentLink, readAiConfig, readAiKey, setAiVault, setKeyVault, shareModeNow, writeAgentLink, writeAiConfig, writeAiKey, type AiConfig,
+  addressOf, agentConfig, agentReady, agentWaits, aiKeyMoved, holdAiKey, providerPatch, readAgentLink, readAiConfig, readAiKey, setAiVault, setKeyVault, shareModeNow, writeAgentLink, writeAiConfig, writeAiKey, type AiConfig,
 } from "../src/ai-config.ts";
 import {
   acceptConnection, connectionText, declineConnection, parseConnection, plainAddress, proposalFor, publishConnection, refreshConnections, setConnectionHost, trashConnection,
@@ -191,4 +191,56 @@ test("a device that uses its own AI app is left alone", async () => {
   writeAiConfig({ provider: "mcp" });
   await refreshConnections();
   assert.equal(proposalFor(null), null);
+});
+
+test("the key in Settings goes only to the address it was saved for", async () => {
+  const phone = world().device();
+  await world().on(phone);
+  await writeAiKey("sk-first");
+  use({});
+  assert.equal(readAiKey(), "sk-first", "typed before the address");
+  holdAiKey();
+  // Every letter typed is an address of its own.
+  for (const baseUrl of [`${HOME}x`, "h", CLOUD]) {
+    writeAiConfig({ baseUrl });
+    assert.equal(readAiKey(), "", baseUrl);
+  }
+  assert.equal(aiKeyMoved(), true);
+  const { sent, run } = model();
+  await sendMessage({ host: phone.host, text: "hello", fetch: run });
+  assert.equal(sent.at(-1)!.auth, null, "a message to the new address has no key");
+  writeAiConfig({ baseUrl: `${HOME}/` });
+  assert.equal(readAiKey(), "sk-first", "a slip that was put right loses nothing");
+  writeAiConfig(providerPatch("mcp", readAiConfig()));
+  writeAiConfig(providerPatch("openai", readAiConfig()));
+  assert.equal(readAiKey(), "sk-first", "the user's own AI app in between");
+  writeAiConfig({ provider: "anthropic" });
+  assert.equal(readAiKey(), "", "another provider at the same address");
+  await writeAiKey("sk-second");
+  assert.deepEqual([readAiKey(), aiKeyMoved()], ["sk-second", false]);
+});
+
+test("an address that comes back from another device asks again before it sends", async () => {
+  const { shared, device, on } = world({ [MAIN]: file(HOME, "big") });
+  const phone = device();
+  await on(phone);
+  // Never asked for HOME once; the device has moved on since.
+  use({ baseUrl: CLOUD, shareMode: "never", shareAddress: HOME });
+  await refreshConnections();
+  await acceptConnection(proposalFor(null)!);
+  assert.equal(readAiConfig().baseUrl, HOME);
+  assert.equal(shareModeNow(readAiConfig()), "each");
+  shared.set(MAIN, connectionText({ own: false, provider: "openai", baseUrl: CLOUD, model: "" }));
+  await refreshConnections();
+  assert.equal(proposalFor(null), null, "only an agent can follow Settings");
+});
+
+test("the card shows no secret of the address in use", async () => {
+  const phone = world().device();
+  const { on } = world({ [MAIN]: file(HOME, "big") });
+  await on(phone);
+  use({ baseUrl: "https://user:pw-secret@cloud.test/v1?key=sk-query" });
+  setConnectionHost(null); setConnectionHost(world({ [MAIN]: file(HOME, "big") }).device().host);
+  await refreshConnections();
+  assert.equal(proposalFor(null)?.now, "cloud.test");
 });

@@ -36,6 +36,8 @@ export type AiConfig = {
   shareMode: AiShareMode;
   /** The one address `shareMode` was chosen for; every other address asks each time. */
   shareAddress: string;
+  /** The provider and address the saved key was used with (`keyPlace`), once either was about to change; "" while nothing changed. */
+  heldAddress: string;
   searchMode: AiSearchMode;
   searcher: AiSearcher;
   /** The user's own SearXNG. */
@@ -46,7 +48,7 @@ export type AiConfig = {
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
   provider: "openai", lastProvider: "openai", baseUrl: "", model: "", writeMode: "confirm", attachOpenNote: true,
-  shareMode: "each", shareAddress: "", searchMode: "ask", searcher: "basic", searchUrl: "", showTyping: true,
+  shareMode: "each", shareAddress: "", heldAddress: "", searchMode: "ask", searcher: "basic", searchUrl: "", showTyping: true,
 };
 
 /** The usual address of each kind, offered as a starting point. */
@@ -119,6 +121,7 @@ function normalise(value: unknown): AiConfig {
     attachOpenNote: saved.attachOpenNote !== false,
     shareMode: one(saved.shareMode, ["each", "chat", "never"], "each"),
     shareAddress: typeof saved.shareAddress === "string" ? saved.shareAddress : "",
+    heldAddress: typeof saved.heldAddress === "string" ? saved.heldAddress : "",
     searchMode: one(saved.searchMode, ["off", "ask", "never"], "ask"),
     searcher: one(saved.searcher, ["basic", "tavily", "exa", "searxng", "anthropic"], "basic"),
     searchUrl: typeof saved.searchUrl === "string" ? saved.searchUrl.trim() : "",
@@ -260,6 +263,20 @@ export function writeAiConfig(next: Partial<AiConfig>, store: Storage | null = s
   changed();
 }
 
+/** Whom a key belongs to. The user's own AI app keeps the provider before it. */
+const keyPlace = (config: AiConfig) => `${config.provider === "mcp" ? config.lastProvider : config.provider} ${addressOf(config.baseUrl)}`;
+
+/** Before the provider or address is edited: the saved key stays with the one in use now and is sent to no other. */
+export function holdAiKey() {
+  const config = readAiConfig();
+  if (!config.heldAddress && config.baseUrl) writeAiConfig({ heldAddress: keyPlace(config) });
+}
+
+/** Whether a key is saved here that belongs to another address than the one in Settings now. */
+export function aiKeyMoved(): boolean {
+  return !!keyStates[slot("provider")]?.key && !hasAiKey();
+}
+
 /** Where a remembered key is kept: encrypted on this device, or nowhere (memory only). */
 export type KeyStorage = "encrypted" | "memory";
 
@@ -372,8 +389,12 @@ export function loadAiKey(name: AiKeyName = "provider"): Promise<void> {
   })();
 }
 
-/** The key, for the request headers only. Never render it. Empty until loadAiKey has finished. */
+/** The key, for the request headers only. Never render it. Empty until loadAiKey has finished, and for an address it was not saved for. */
 export function readAiKey(name: AiKeyName = "provider"): string {
+  if (name === "provider") {
+    const config = readAiConfig();
+    if (config.heldAddress && config.heldAddress !== keyPlace(config)) return "";
+  }
   return keyStates[slot(name)]?.key ?? "";
 }
 
@@ -404,6 +425,8 @@ export async function writeAiKey(key: string, remember = true, name: AiKeyName =
       state.remembered = true;
     } else await state.vault?.clear();
   } catch { state.remembered = false; }
+  // The old key is gone by now: the new one is for the address in Settings.
+  if (name === "provider" && at === slot(name) && readAiConfig().heldAddress) writeAiConfig({ heldAddress: "" });
   changed();
 }
 

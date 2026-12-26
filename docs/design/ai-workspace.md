@@ -359,8 +359,8 @@ The app and MCP differ in these, for these reasons:
   connections. The app's own chats are kept on the device (`pkm-ai-chats:`) and
   do not sync.
 - **A finished turn folds** (`ai-fold.ts`): its interim messages, reads and
-  settled changes become one line, "3 steps, 1 change". Errors, changes and
-  questions that wait or failed, charts and artifacts stay in the open, and
+  applied changes become one line, "3 steps, 1 change". Errors, changes that
+  are not in the vault (waiting, failed, refused, undone), open questions, charts and artifacts stay in the open, and
   nothing folds while a turn runs.
 - **Settings.** Sync: the status, then Frostflake sync (Planned), Mesh sync,
   Self-hosted. AI: Frostflake AI (Planned), Your own key, MCP. Each opens only

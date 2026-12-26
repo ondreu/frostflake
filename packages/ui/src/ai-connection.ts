@@ -77,11 +77,18 @@ type Store = { host: NoteHost | null; vault: string; files: Map<string, File>; l
 let store: Store = { host: null, vault: "", files: new Map(), loaded: false };
 let proposals: Proposal[] = [];
 
+/** An address for the card: only its host when the rest may hold a secret. */
+function shown(address: string): string {
+  try { return plainAddress(address) ?? new URL(address.trim()).host; } catch { return ""; }
+}
+
 /** Compares the files with this device. Only a model for an address already in use here is taken without asking. */
 function settle() {
   const next: Proposal[] = [];
   for (const [name, { connection }] of store.files) {
     const agent = name === MAIN ? null : name.slice("agent-".length);
+    // Only an agent can follow the provider in Settings.
+    if (agent === null && !connection.own) continue;
     const seen = readSeen(name);
     if (seen === connectionText(connection)) continue;
     const here = mine(agent);
@@ -106,7 +113,7 @@ function settle() {
     const before = seen === null ? null : parseConnection(seen);
     if (before && before.own === connection.own && sameAddress(before, connection)) { see(name, connection); continue; }
     const config = agent === null ? readAiConfig() : agentConfig(agent);
-    next.push({ agent, connection, now: addressOf(config.baseUrl) });
+    next.push({ agent, connection, now: shown(config.baseUrl) });
   }
   if (JSON.stringify(next) === JSON.stringify(proposals)) return;
   proposals = next;
@@ -157,7 +164,8 @@ export async function acceptConnection(proposal: Proposal, key = "", remember = 
     // The old key goes first: nothing may be sent to the new address with it in between.
     if (key || !here || !sameAddress(here, connection)) await writeAiKey(key, remember, "provider");
     if (aiVaultId() !== vault) return;
-    writeAiConfig({ provider: connection.provider, lastProvider: connection.provider, baseUrl: connection.baseUrl, model: connection.model });
+    writeAiConfig({ provider: connection.provider, lastProvider: connection.provider, baseUrl: connection.baseUrl, model: connection.model,
+      shareMode: "each", shareAddress: connection.baseUrl });
   } else {
     const link = readAgentLink(agent);
     if (key || !link.own || !connection.own || !here || !sameAddress(here, connection)) await writeAiKey(connection.own ? key : "", remember, `agent:${agent}`);

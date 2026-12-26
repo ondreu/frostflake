@@ -329,7 +329,7 @@ try {
         assert.doesNotMatch(log[log.length - 1].body, /<note path=/, `${label}: Don't send keeps the open note on this device`);
         await card.getByRole("button", { name: "Discard" }).click();
         await ws.locator(".ai-msg.assistant").filter({ hasText: "Understood, I left it." }).waitFor({ timeout: 10000 });
-        await unfold(ws);
+        // A change that was refused stays in sight: only what is in the vault goes under the line.
         await card.getByText("Not applied").waitFor();
         assert.equal(await bytesOf(page, "Hub.md"), HUB, `${label}: Discard writes nothing`);
         return "declined, model told, note unchanged";
@@ -342,7 +342,6 @@ try {
         await openWorkspace(page);
         const history = page.locator(".ai-history-list");
         await history.getByRole("button", { name: "Add a task to water the plants", exact: true }).click();
-        await unfold(page.locator(".ai-workspace"));
         await page.locator(".ai-change").filter({ hasText: "Add to Hub.md" }).first().waitFor();
         const cards = await page.locator(".ai-workspace .ai-change").evaluateAll((nodes) => nodes.map((node) => node.querySelector("header")?.textContent));
         assert.deepEqual(cards, ["Add to Hub.mdUndone"], `${label}: the reopened conversation shows its one change, undone`);

@@ -28,7 +28,7 @@ test("nothing folds while the turn runs; earlier turns stay folded", () => {
 
 test("errors and whatever waits for the user never fold, nor do results", () => {
   const chart = { kind: "chart", id: "chart", chart: {} } as unknown as Entry, artifact = { kind: "artifact", id: "art", title: "", source: "" } as Entry;
-  const stay = [change("p", "pending"), change("w", "applying"), change("f", "failed"), change("n", "applied", { note: "changed after" }), change("x", "applied", { problem: "broken" }),
+  const stay = [change("p", "pending"), change("w", "applying"), change("f", "failed"), change("d", "declined"), change("z", "undone"), change("n", "applied", { note: "changed after" }), change("x", "applied", { problem: "broken" }),
     search("s", "pending"), share("q", "pending"), error("e"), chart, artifact];
   assert.deepEqual(rows(foldTurns([user("u"), read("a"), read("b"), ...stay, said("answer")], false)), ["u", ["a", "b"], ...stay.map((entry) => entry.id), "answer"]);
 });

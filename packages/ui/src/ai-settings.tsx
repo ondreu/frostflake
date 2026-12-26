@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  addressOf, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
+  addressOf, aiKeyMoved, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, holdAiKey, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
   aiShared, providerPatch, shareAi, shareModeNow, subscribeAiConfig, writeAiConfig, writeAiKey, type AiConfig, type AiKeyName, type AiPreset, type AiProviderKind, type AiSearcher,
 } from "./ai-config";
 import { chatVault } from "./ai-chat-store";
@@ -167,6 +167,7 @@ function KeySettings() {
   const remembered = useSyncExternalStore(subscribeAiConfig, () => aiKeyRemembered(), () => false);
   const canRemember = useSyncExternalStore(subscribeAiConfig, () => aiKeyStorage() === "encrypted", () => false);
   const shared = useSyncExternalStore(subscribeAiConfig, aiShared, () => true);
+  const moved = useSyncExternalStore(subscribeAiConfig, aiKeyMoved, () => false);
   const own = config.provider === "mcp";
   const [models, setModels] = useState<string[] | null>(null);
   const [check, setCheck] = useState<{ ok: boolean; text: string } | null>(null);
@@ -181,10 +182,11 @@ function KeySettings() {
       setKept(said === "secret" ? t("connection.secret", "This address holds a password or a key, so it stays on this device only.") : "");
     } catch (error) { setKept(t("connection.notSynced", "Saved here. Your other devices were not told: {reason}", { reason: (error as Error)?.message ?? String((error as { kind?: string })?.kind ?? error) })); }
   }
-  const field = { onFocus: () => { before.current = written(); }, onBlur: () => { if (before.current !== written()) void tell(); } };
+  const field = { onFocus: () => { holdAiKey(); before.current = written(); }, onBlur: () => { if (before.current !== written()) void tell(); } };
 
   function setProvider(provider: AiProviderKind) {
-    writeAiConfig(providerPatch(provider, config));
+    holdAiKey();
+    writeAiConfig(providerPatch(provider, readAiConfig()));
     setModels(null); setCheck(null);
   }
 
@@ -224,6 +226,7 @@ function KeySettings() {
       <SetRow title={t("ai.key", "API key")} hint={hasKey
         ? remembered ? t("ai.key.saved", "Saved on this device, encrypted. It is never shown again.")
           : t("ai.key.session", "Kept until this tab closes. It is never shown again.")
+        : moved ? t("assistants.keyMoved", "The address changed. The saved key is not sent there: type the key for the new address.")
         : <>{config.provider === "openai" ? t("ai.key.optional", "Optional; local servers need none.") : t("ai.key.required", "Required.")}
           {" "}{canRemember ? "" : t("ai.key.memoryOnly", "This browser keeps it only until the tab closes.")}</>}>
         <KeyField name="provider" label={t("ai.key", "API key")} saved={hasKey} onSaved={() => setCheck(null)} />

@@ -113,7 +113,9 @@ function script(body) {
 const bytesOf = (page, path) => page.evaluate(async (path) => {
   try { return new TextDecoder().decode((await window.pkmSpike.store.read(path)).bytes); } catch { return null; }
 }, path);
-const pathsOf = (page) => page.evaluate(async () => (await window.pkmSpike.store.list()).map((entry) => typeof entry === "string" ? entry : entry.path));
+const pathsOf = (page) => page.evaluate(async () => (await window.pkmSpike.store.list()).map((entry) => typeof entry === "string" ? entry : entry.path)
+  // The first answer writes down the connection for the other devices, at its own time.
+  .filter((path) => !path.startsWith(".frostflake/connections/")));
 const put = (page, path, text) => page.evaluate(async ([path, text]) => { await window.pkmSpike.store.put(path, new TextEncoder().encode(text)); }, [path, text]);
 async function eventually(check, message, ms = 10000) {
   const end = Date.now() + ms;

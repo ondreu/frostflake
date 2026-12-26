@@ -195,6 +195,7 @@ try {
 
   // A changed address is asked about again; until then the old one goes on, and the new one hears nothing.
   await setUp(second.url);
+  assert.ok(second.calls.length > 0 && second.calls.every((call) => !call.key), "the key saved for the first address is not sent to the second");
   await reaches(phone, main, (now) => now.includes(second.url));
   second.calls.length = 0;
   await ask.waitFor({ timeout: 40_000 });
