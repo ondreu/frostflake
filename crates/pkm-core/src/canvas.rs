@@ -101,6 +101,8 @@ pub struct CardEdit {
     /// `Some(Some(c))` sets the color (a preset or hex, as for [`NewNode`]);
     /// `Some(None)` removes the `color` member.
     pub color: Option<Option<String>>,
+    /// `Some(Some(s))` names a group; `Some(None)` removes its `label`.
+    pub label: Option<Option<String>>,
 }
 
 /// The size of a text card's text, kept in the member `textSize`. JSON Canvas
@@ -320,6 +322,10 @@ pub enum Change {
         /// color; `null` removes it; a missing field leaves it.
         #[serde(default, deserialize_with = "nullable")]
         color: Option<Option<String>>,
+        /// The name of a group; `null` removes it; a missing field leaves
+        /// it. Only a group has one.
+        #[serde(default, deserialize_with = "nullable")]
+        label: Option<Option<String>>,
     },
     /// Move nodes by an offset. A listed group also moves every node
     /// entirely inside it (nested groups with their contents); each node
@@ -405,6 +411,7 @@ impl Change {
                 text,
                 text_size,
                 color,
+                label,
             } => CanvasOp::Edit {
                 id,
                 edit: CardEdit {
@@ -415,6 +422,7 @@ impl Change {
                     text,
                     text_size,
                     color,
+                    label,
                 },
             },
             Self::Move { ids, dx, dy } => CanvasOp::Move { ids, dx, dy },
@@ -1067,6 +1075,15 @@ fn edit_pieces(
         }
         Some(None) => removes.push("color"),
         None => {}
+    }
+    if let Some(label) = &edit.label {
+        if !is_group(node) {
+            return Err(CanvasError::InvalidValue("label"));
+        }
+        match label {
+            Some(label) => changes.push(("label", json_string(label))),
+            None => removes.push("label"),
+        }
     }
     Ok(object_pieces(source, node, changes, &removes))
 }
@@ -1853,6 +1870,45 @@ mod tests {
         assert_eq!(
             card_edit_json(CANVAS, "zz", &edit),
             "{\"error\":\"node_not_found\",\"message\":\"The card zz is no longer on the canvas.\"}"
+        );
+    }
+
+    #[test]
+    fn a_group_is_named_renamed_and_loses_its_name() {
+        let source = "{ \"nodes\": [\n  {\"id\":\"g\",\"type\":\"group\",\"theirs\":[1, 2.50],\"x\":0,\"y\":0,\"width\":9,\"height\":9 },\n  {\"id\":\"t\",\"type\":\"text\",\"text\":\"\"}\n] }";
+        let plan = |source: &str, op: &str| -> String {
+            let change: Change = serde_json::from_str(op).unwrap();
+            match plan_changes(source, &[change.into_op().unwrap()]).unwrap() {
+                Some(patch) => patched(source, &patch),
+                None => source.to_owned(),
+            }
+        };
+        let named = plan(source, r#"{"op":"edit","id":"g","label":"Zima \"A\""}"#);
+        assert_eq!(
+            named,
+            source.replace(
+                "\"height\":9 }",
+                "\"height\":9,\"label\":\"Zima \\\"A\\\"\" }"
+            )
+        );
+        let renamed = plan(&named, r#"{"op":"edit","id":"g","label":"Ice"}"#);
+        assert_eq!(renamed, named.replace("Zima \\\"A\\\"", "Ice"));
+        assert_eq!(
+            plan(&renamed, r#"{"op":"edit","id":"g","x":0}"#),
+            renamed,
+            "a missing label stays"
+        );
+        assert_eq!(
+            plan(&renamed, r#"{"op":"edit","id":"g","label":null}"#),
+            source
+        );
+        let card = CardEdit {
+            label: Some(Some("no".into())),
+            ..CardEdit::default()
+        };
+        assert_eq!(
+            edit_card(source, "t", &card),
+            Err(CanvasError::InvalidValue("label"))
         );
     }
 
@@ -3274,6 +3330,9 @@ mod tests {
                             text: rng.chance(15).then(|| rng.pick(&TEXTS).to_string()),
                             text_size: (words && serial.is_multiple_of(3))
                                 .then_some((serial.is_multiple_of(2)).then_some(TextSize::Large)),
+                            label: (holds.is_some_and(|node| node["type"] == "group")
+                                && serial.is_multiple_of(4))
+                            .then(|| serial.is_multiple_of(8).then(|| "Shelf \"é\"".to_string())),
                             color: rng.chance(10).then(|| color_change(rng)),
                         },
                     }
@@ -3454,6 +3513,15 @@ mod tests {
                         }
                         Some(None) => {
                             node.remove("textSize");
+                        }
+                        None => {}
+                    }
+                    match &edit.label {
+                        Some(Some(label)) => {
+                            node.insert("label".into(), json!(label));
+                        }
+                        Some(None) => {
+                            node.remove("label");
                         }
                         None => {}
                     }

@@ -3,7 +3,7 @@
 // the graph's own units and are kept while no note moves. Loaded with the drawing.
 
 import type { ForceNode } from "./graph-force";
-import { MANY } from "./graph-look.ts";
+import { MANY, groupName } from "./graph-look.ts";
 
 type Point = { x: number; y: number };
 /** A corner of a note's ground, and the note on the other side of the edge that starts there; -1 is the outside. */
@@ -88,7 +88,7 @@ export function groupSpots(points: readonly Point[], groups: readonly (string | 
       const far = Math.hypot(note.x - middle.x, note.y - middle.y);
       if (groups[index] === name && far < least) { least = far; home = note; }
     });
-    const half = (name.length * 4.8 + 6) * unit; const high = 12 * unit;
+    const half = (groupName(name).length * 4.8 + 6) * unit; const high = 12 * unit;
     let best = Infinity; let spot = { x: 0, y: 0 };
     for (let dx = -110; dx <= 110; dx += 10) for (let dy = -110; dy <= 110; dy += 10) {
       const x = home.x + dx * unit; const y = home.y + dy * unit;
@@ -136,8 +136,7 @@ export function areaKeeper(edges: readonly { source: number; target: number }[],
   // The forces of a large graph keep its notes further apart.
   const reach = many ? 130 : 84;
   const trim = many ? 76 : 48;
-  // A note without links has no ground: it would be an island beside the graph.
-  const linked = [...new Set(edges.flatMap(({ source, target }) => [source, target]))];
+  // Every note has its ground, also one without links.
   // A note that does not exist yet stands on the ground of a note that links to it.
   const host = ghosts.map((ghost, index) => ghost ? -1 : index);
   for (const { source, target } of edges) {
@@ -163,14 +162,14 @@ export function areaKeeper(edges: readonly { source: number; target: number }[],
     // The ground of thousands of notes waits until they stand.
     if (many && moving) { shapes = null; placed = false; work = null; return null; }
     if (moving || !shapes || !rim) {
-      work ??= { find: groundFinder(linked.map((index) => at[index]), reach), next: 0, lines: new Map(), edge: new Path2D() };
+      work ??= { find: groundFinder(at, reach), next: 0, lines: new Map(), edge: new Path2D() };
       const { find, lines, edge } = work;
       const until = performance.now() + SLICE;
-      for (; work.next < linked.length; work.next += 1) {
+      for (; work.next < at.length; work.next += 1) {
         // A large graph is worked out over many frames, so nothing stands still meanwhile.
         if (many && performance.now() > until) return UNFINISHED;
         const ground = find(work.next);
-        const index = linked[work.next];
+        const index = work.next;
         if (!ground.length) continue;
         const group = groups[host[index] >= 0 ? host[index] : index];
         const slot = group === null ? -1 : slots.get(group) ?? -1;

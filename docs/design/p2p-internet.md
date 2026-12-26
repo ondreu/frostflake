@@ -120,7 +120,7 @@ between the two devices (QUIC with their device keys).
   there is space that browser's sync stops and says so.
 - **Left out.** Files over 100 MB, and names the browser cannot store, stay
   where they are; Settings lists them.
-- **Size.** 4.39 MB, 1,203,914 bytes compressed (iroh alone: 667,870), fetched
+- **Size.** 4.39 MB, 1,202,968 bytes compressed (iroh alone: 667,870), fetched
   by a browser that joins and kept for offline use from then on. `pkm_web` and
   its cap are as before.
 

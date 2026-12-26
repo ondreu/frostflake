@@ -295,7 +295,7 @@ The user approved the notebook choice from screenshots, with the choice that is 
 
 ## Graph as a map (December 25, 2026)
 
-`node scripts/web_graph_look_probe.mjs --shots DIR` opens the graph on desktop 1440×900 and phone 412×915, light and dark: areas and group names, crossing and resting on notes, zoom, Fit, every choice in Customize, the snowflake. Looked at: [the map](../testing/graph-map-2026-12-25/desktop-light-vault.png), [pointing, light](../testing/graph-map-2026-12-25/desktop-light-rest.png) and [dark](../testing/graph-map-2026-12-25/desktop-dark-rest.png), [Customize](../testing/graph-map-2026-12-25/desktop-light-customize.png), [phone](../testing/graph-map-2026-12-25/phone-light-vault.png), [10,000 notes](../testing/graph-map-2026-12-25/large-desktop-near.png).
+`node scripts/web_graph_look_probe.mjs --shots DIR` opens the graph on desktop 1440×900 and phone 412×915, light and dark: areas and group names, crossing and resting on notes, zoom, Fit, every choice in Customize. Looked at: [the map](../testing/graph-map-2026-12-25/desktop-light-vault.png), [pointing, light](../testing/graph-map-2026-12-25/desktop-light-rest.png) and [dark](../testing/graph-map-2026-12-25/desktop-dark-rest.png), [Customize](../testing/graph-map-2026-12-25/desktop-light-customize.png), [phone](../testing/graph-map-2026-12-25/phone-light-vault.png), [10,000 notes](../testing/graph-map-2026-12-25/large-desktop-near.png).
 
 ## Search index in Settings (December 24, 2026)
 
@@ -308,3 +308,7 @@ The user approved the notebook choice from screenshots, with the choice that is 
 ## Sync between devices in the browser (December 26, 2026)
 
 `node scripts/web_mesh.mjs target/debug --shots DIR` joins from the start screen on desktop 1280×860 and phone 390×844 and from Settings, and takes each state in light and dark: joining, a relay link that is needed, confirming, a copy that was interrupted, synced, the relay away, this device removed. Looked at: [synced](../testing/web-mesh-2026-12-26/synced-light.png), [relay away](../testing/web-mesh-2026-12-26/offline-dark.png), [removed](../testing/web-mesh-2026-12-26/removed-light.png), [phone, light](../testing/web-mesh-2026-12-26/phone-settings-light.png) and [dark](../testing/web-mesh-2026-12-26/phone-settings-dark.png), [joining](../testing/web-mesh-2026-12-26/join-light.png), [interrupted](../testing/web-mesh-2026-12-26/interrupted-dark.png). Not checked: compact density and a physical phone.
+
+## Canvas and graph (December 26, 2026)
+
+`node scripts/web_canvas_graph_probe.mjs` drives picture cards, pasted pictures, group names, the dots, the buttons of embeds, web cards and the graph in a browser: mouse on desktop 1440×900, touch on the phone, light and dark. Each reported fault was reproduced on the build before the change. Looked at: [a drawing before](../testing/canvas-graph-2026-12-26/before-embed-drawing.png) and [after](../testing/canvas-graph-2026-12-26/embed-drawing.png), [the graph before](../testing/canvas-graph-2026-12-26/before-graph.png) and [after](../testing/canvas-graph-2026-12-26/graph.png), [a web card](../testing/canvas-graph-2026-12-26/web.png), [renaming a group](../testing/canvas-graph-2026-12-26/group-rename.png), [a pasted picture](../testing/canvas-graph-2026-12-26/picture-pasted.png), [the phone](../testing/canvas-graph-2026-12-26/phone.png).

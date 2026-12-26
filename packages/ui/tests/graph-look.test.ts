@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_LOOK, colorSlots, drawnRadius, fitCamera, keepPlace, forcesOf, groupOf, namesAt, noteAt, readLook, roomForNames, withoutLinks, zoomAt } from "../src/graph-look.ts";
+import { DEFAULT_LOOK, colorSlots, drawnRadius, fitCamera, keepPlace, forcesOf, groupName, groupOf, namesAt, noteAt, readLook, roomForNames, typeSlots, withoutLinks, zoomAt } from "../src/graph-look.ts";
 import { createSimulation } from "../src/graph-force.ts";
 
 test("a saved look is read back, and a damaged one falls back to the usual", () => {
@@ -9,6 +9,25 @@ test("a saved look is read back, and a damaged one falls back to the usual", () 
   assert.deepEqual(readLook(null), DEFAULT_LOOK);
   assert.deepEqual(readLook("{broken"), DEFAULT_LOOK);
   assert.deepEqual(readLook('{"repulsion":99999,"names":"loud","arrows":"yes","color":null,"similarWhen":"never","areas":1}'), DEFAULT_LOOK);
+});
+
+test("a saved snowflake is the usual look: that layout is gone", () => {
+  assert.deepEqual(readLook('{"shape":"flake"}'), DEFAULT_LOOK);
+  assert.deepEqual(readLook('{"shape":"flake","repulsion":200}'), { ...DEFAULT_LOOK, repulsion: 200 });
+  assert.ok(!("shape" in DEFAULT_LOOK) && !("flake" in forcesOf(DEFAULT_LOOK)));
+});
+
+test("a note in the folder of a type is of that type, however deep the folder is", () => {
+  const kinds = typeSlots([{ name: "Book", folder: "Library/Books", icon: "book", color: "amber" }, { name: "Person", folder: "People", icon: "user" }] as never);
+  const of = (id: string) => groupOf({ id, tags: [], ghost: false }, "folder", kinds);
+  assert.equal(of("Library/Books/Ice.md"), "Library/Books");
+  assert.equal(of("Library/Books/Old/Ice.md"), "Library/Books");
+  assert.equal(of("Library/Shelf.md"), "Library");
+  assert.equal(of("People/Ada.md"), "People");
+  const slots = colorSlots(["Library/Books", "Library", "People"].map(String), new Map(), kinds);
+  assert.equal(slots.get("Library/Books"), 5, "amber, the color of the type");
+  assert.equal(slots.get("People"), 3, "violet, the color of a person");
+  assert.equal(groupName("Library/Books"), "Books");
 });
 
 test("a note's group is its top folder or its first tag", () => {

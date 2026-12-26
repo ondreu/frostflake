@@ -246,18 +246,14 @@ try {
       ?.textContent.includes('Guest globals isolated');
   `);
 
-  // 3. The canvas link card shows an inert frame of the linked page, once that is asked for.
+  // 3. The canvas link card shows an inert frame of the linked page by itself; the app reads only
+  // public addresses, so for a page of this device it does not know whether it may be framed.
   await window.open("Board.canvas");
-  await window.until(`return [...document.querySelectorAll('.canvas-node[data-id="l1"] .canvas-page button')].some((button) => button.textContent === "Show the page here")`);
-  assert.equal(await window.run(`return document.querySelector('.canvas-node[data-id="l1"] iframe') === null`), true, "no frame that could be blank");
-  // The app reads only public addresses, so a page of this device keeps its address for a title.
-  assert.match(await window.run(`return document.querySelector('.canvas-node[data-id="l1"] .canvas-page').textContent`), /127\.0\.0\.1:\d+\/page\.html/);
   const player = await window.until(`return document.querySelector('.canvas-node[data-id="y1"] iframe')?.getAttribute('src')`);
   assert.match(player, /^http:\/\/127\.0\.0\.1:\d+\/youtube\/AAAAAAAAAAA\?start=5$/, "the player's own page");
   const held = await (await fetch(player)).text();
   assert.match(held, /src="https:\/\/www\.youtube-nocookie\.com\/embed\/AAAAAAAAAAA\?/, "it holds that one video");
   assert.equal((await fetch(new URL("/", player))).status, 404, "and nothing else is served");
-  await window.run(`[...document.querySelectorAll('.canvas-node[data-id="l1"] .canvas-page button')].find((button) => button.textContent === "Show the page here").click()`);
   const card = await window.until(`
     const frame = document.querySelector('.canvas-node[data-id="l1"] figure.canvas-web iframe.web-embed-frame');
     return frame ? { src: frame.getAttribute('src'), className: frame.className } : null;

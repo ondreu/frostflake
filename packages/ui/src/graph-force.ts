@@ -3,7 +3,6 @@
 // grid-based collision pass keep 2,000 nodes interactive. The module is
 // imported lazily by the graph view, so the core bundle never pays for it.
 
-import { flakePlaces } from "./graph-flake.ts";
 import { startPlaces } from "./graph-start.ts";
 
 export type ForceOptions = {
@@ -17,8 +16,6 @@ export type ForceOptions = {
   damping?: number;
   /** The number of each note's group, -1 for none; the notes of a group stay near one another. */
   groups?: number[] | null;
-  /** Lay the notes out as a snowflake. */
-  flake?: boolean;
   /** Where notes were before, so a filter does not scatter the picture. */
   start?: Map<string, { x: number; y: number }>;
 };
@@ -46,14 +43,12 @@ export type Simulation = {
 
 const DEFAULTS = {
   seed: 1, repulsion: 5200, linkDistance: 115, linkStrength: 0.02, gravity: 0.0035,
-  collision: 34, damping: 0.82, flake: false, groups: null as number[] | null,
+  collision: 34, damping: 0.82, groups: null as number[] | null,
 };
 const THETA = 0.85;
 const MAX_STEP = 13;
 /** How much a note is drawn to the middle of its group. Links stay stronger, so the groups remain one graph. */
 const COHESION = 0.007;
-/** The part of the way to its place in the snowflake a note goes in one step. */
-const GLIDE = 0.09;
 /** Above this many notes the groups are laid out first. */
 const USUAL = 1_000;
 
@@ -270,7 +265,6 @@ export function createSimulation(
   const grip = links.map(({ source, target }) => large ? Math.min(12, 24 / Math.min(ends[source], ends[target]))
     : Math.min(1, 3 / Math.min(ends[source], ends[target])));
   const calm = large ? USUAL / specs.length / 4 : 1;
-  let flake: { x: number; y: number }[] | null = null;
   const tree = new Quadtree();
   const x = new Float64Array(nodes.length);
   const y = new Float64Array(nodes.length);
@@ -283,17 +277,6 @@ export function createSimulation(
       for (let round = 0; round < times; round += 1) {
         if (!nodes.length) return;
         const alpha = sim.alpha;
-        if (settings.flake) {
-          // Every note has its place, so nothing pushes or pulls.
-          flake ??= flakePlaces(nodes.length, links);
-          nodes.forEach((node, index) => {
-            if (node.pinned) return;
-            node.vx = (flake![index].x - node.x) * GLIDE; node.vy = (flake![index].y - node.y) * GLIDE;
-            node.x += node.vx; node.y += node.vy;
-          });
-          sim.alpha = Math.max(0.01, alpha * 0.96);
-          continue;
-        }
         for (let index = 0; index < nodes.length; index += 1) { x[index] = nodes[index].x; y[index] = nodes[index].y; }
         forceX.fill(0); forceY.fill(0);
         tree.build(x, y);

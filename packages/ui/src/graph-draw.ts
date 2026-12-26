@@ -1,7 +1,7 @@
 import type { Areas } from "./graph-areas";
 import type { ForceNode } from "./graph-force";
 import type { Motion } from "./graph-motion";
-import { GROUP_COLORS, MANY, drawnRadius, namesAt, roomForNames, slotToken, type Camera, type GraphLook, type LabelBox } from "./graph-look.ts";
+import { GROUP_COLORS, MANY, drawnRadius, groupName, namesAt, roomForNames, slotToken, type Camera, type GraphLook, type LabelBox } from "./graph-look.ts";
 
 // Draws one frame of the graph. Loaded with the layout, on the first open.
 
@@ -234,13 +234,16 @@ export function drawGraph(canvas: HTMLCanvasElement, frame: Frame): void {
       dots(batch); ctx.fill();
     }
   }
-  ctx.strokeStyle = ctx.fillStyle = accent;
+  ctx.strokeStyle = accent;
   ctx.lineWidth = 2 * px;
   for (let index = 0; index < at.length; index += 1) {
     const ring = open(index) ? 1 : motion.over[index];
     if (ring < 0.01) continue;
-    // The note in the side panel stands in a filled halo, the open one in a ring.
-    if (at[index].id === beside) { ctx.globalAlpha = 0.28; dots([index], 9 * px); ctx.fill(); }
+    // The note in the side panel stands in a filled halo of its own color, the open one in a ring.
+    if (at[index].id === beside) {
+      ctx.globalAlpha = 0.28; ctx.fillStyle = slots[index] >= 0 ? colors[slots[index]] : plain;
+      dots([index], 9 * px); ctx.fill();
+    }
     ctx.globalAlpha = ring;
     dots([index], 4 * px); ctx.stroke();
   }
@@ -255,7 +258,8 @@ export function drawGraph(canvas: HTMLCanvasElement, frame: Frame): void {
     ctx.textBaseline = "middle";
     ctx.lineWidth = 4 * px;
     ctx.strokeStyle = back;
-    for (const { name, slot, x, y } of areas.names) {
+    for (const { name: group, slot, x, y } of areas.names) {
+      const name = groupName(group);
       const long = ctx.measureText(short(name)).width;
       const box = { index: -1, x: x - long / 2, y: y - high / 2, width: long, height: high };
       if (roomForNames([...taken, box]).length === taken.length) continue;

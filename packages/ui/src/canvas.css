@@ -15,9 +15,12 @@
   /* clip: focus in a card out of sight must not make the browser scroll the board under its own view. */
   position: relative; flex: 1; min-height: 0; overflow: hidden; overflow: clip; outline: none; touch-action: none; cursor: default;
   background-color: var(--color-canvas, var(--panel-2));
-  background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.2px);
   user-select: none; -webkit-user-select: none;
 }
+/* The dots: a layer that is moved and scaled with the cards (texturePlace in canvas.ts), never a background sized by the zoom. */
+.canvas-texture { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; pointer-events: none;
+  background: radial-gradient(circle, var(--canvas-dot) var(--dot, 1px), transparent calc(var(--dot, 1px) * 1.2)) 0 0 / 40px 40px; }
+.canvas-frame[data-moving] .canvas-texture { will-change: transform; }
 .canvas-frame:focus-visible { box-shadow: inset 0 0 0 2px var(--color-focus); }
 .canvas-frame[data-panning], .canvas-frame[data-panning] * { cursor: grabbing; }
 /* While a press on the board lasts, a page in a frame must not take the pointer from it. */
@@ -147,6 +150,7 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-page-words b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 16px; font-weight: 650; line-height: 1.35; }
 .canvas-page-words p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 4px 0 0; color: var(--ink-2, var(--ink)); font-size: 13px; }
 .canvas-page-words small { display: block; margin-top: 4px; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-page-why { flex: none; margin: 8px 0 0; padding: 0 16px; color: var(--ink-2, var(--ink)); font-size: 13px; }
 .canvas-page-tools { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; }
 
 /* Groups: a tinted area with its label above the top-left corner. A group's
@@ -157,7 +161,14 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-group-label { position: absolute; bottom: 100%; left: 0; margin-bottom: 6px; padding: 2px 10px;
   border-radius: 8px; background: var(--panel-3, var(--panel)); color: var(--ink-2, var(--ink));
   font-size: calc(15px * max(1, var(--inv, 1) * .6)); white-space: nowrap; transform-origin: 0 100%; }
-.canvas-node.group.colored .canvas-group-label { background: color-mix(in oklab, var(--card) 22%, var(--panel)); }
+.canvas-group-name { width: auto; max-width: none; min-height: 0; border: 0; font: inherit; line-height: inherit;
+  font-size: calc(15px * max(1, var(--inv, 1))); color: var(--ink); user-select: text; -webkit-user-select: text; cursor: text; }
+/* Clear of the group's corners, which are as large on the screen at every zoom. */
+:is(.canvas-group-name, .canvas-group-label.unnamed) { margin-bottom: calc(10px * max(1, var(--inv, 1))); }
+.canvas-node .canvas-group-name, .canvas-node .canvas-group-name:focus { outline: none; box-shadow: 0 0 0 calc(2px * var(--inv, 1)) var(--sel); }
+.canvas-group-label.unnamed { min-height: 0; border: 1px dashed var(--line-2); background: var(--panel); box-shadow: none; font-weight: 400; line-height: inherit; color: var(--muted);
+  font-size: calc(13px * max(1, var(--inv, 1))); cursor: pointer; }
+.canvas-node.group.colored .canvas-group-label:not(.unnamed) { background: color-mix(in oklab, var(--card) 22%, var(--panel)); }
 
 /* Connection dots on each side of a hovered or selected card. */
 .canvas-dot { position: absolute; z-index: 2; width: calc(12px * var(--inv, 1)); height: calc(12px * var(--inv, 1));

@@ -6,8 +6,8 @@ import { useTemplates } from "./templates";
 import type { Simulation } from "./graph-force";
 import type { FarSimulation } from "./graph-far";
 import {
-  DEFAULT_LOOK, LARGE, LOOK_RANGE, RESTED, colorSlots, slotToken, typeSlots, fitCamera, forcesOf, groupOf, keepPlace, noteAt, reachOf, readLook, withoutLinks, zoomAt,
-  type Camera, type GraphColor, type GraphLook, type GraphNames, type GraphShape, type GraphSimilar, type LookSlider,
+  DEFAULT_LOOK, LARGE, LOOK_RANGE, RESTED, colorSlots, groupName, slotToken, typeSlots, fitCamera, forcesOf, groupOf, keepPlace, noteAt, reachOf, readLook, withoutLinks, zoomAt,
+  type Camera, type GraphColor, type GraphLook, type GraphNames, type GraphSimilar, type LookSlider,
 } from "./graph-look";
 import { answerAfter, createMotion, type Motion } from "./graph-motion";
 import { Icon } from "./icons";
@@ -195,11 +195,13 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
   }, [graph, pairs, look.similar, look.unlinked]);
   /** The links that are drawn. */
   const links = useMemo(() => graph && look.links ? graph.edges : [], [graph, look.links]);
-  const groups = useMemo(() => graph?.nodes.map((node) => groupOf(node, look.color)) ?? [], [graph, look.color]);
+  /** The colors of the object types, by folder. */
+  const kinds = useMemo(() => look.color === "folder" ? typeSlots(types) : undefined, [look.color, types]);
+  const groups = useMemo(() => graph?.nodes.map((node) => groupOf(node, look.color, kinds)) ?? [], [graph, look.color, kinds]);
   const slots = useMemo(() => {
     if (colorsRef.current.by !== look.color) colorsRef.current = { by: look.color, known: new Map() };
-    return colorSlots(groups, colorsRef.current.known, look.color === "folder" ? typeSlots(types) : undefined);
-  }, [groups, look.color, types]);
+    return colorSlots(groups, colorsRef.current.known, kinds);
+  }, [groups, look.color, kinds]);
   /** Which notes stand together: those of one color group. */
   const together = useMemo(() => {
     if (!look.areas || look.color === "none") return null;
@@ -235,13 +237,13 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
     if (graph) onSummary?.({ notes: graph.nodes.length, links: links.length, similar: similar.length });
   }, [graph, links.length, similar.length, onSummary]);
 
-  const { shape, repulsion, linkLength, linkStrength, gravity } = look;
+  const { repulsion, linkLength, linkStrength, gravity } = look;
   useEffect(() => {
     const sim = simRef.current;
     if (!sim) return;
     sim.setOptions({ ...forcesOf(viewRef.current.look, sim.nodes.length > LARGE), groups: viewRef.current.together });
     sim.reheat(0.8);
-  }, [together, shape, repulsion, linkLength, linkStrength, gravity]);
+  }, [together, repulsion, linkLength, linkStrength, gravity]);
 
   // The engine is rebuilt only when the visible notes or the centre change.
   // Sliders use setOptions; dragging uses pin/release.
@@ -336,7 +338,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
         dirtyRef.current = false;
         drawnAt = now;
         const camera = cameraRef.current;
-        const found = view.together && view.look.shape === "free" ? areasOf(sim.nodes, view.groups, view.slots, moving) : null;
+        const found = view.together ? areasOf(sim.nodes, view.groups, view.slots, moving) : null;
         const areas = found === "unfinished" ? null : found;
         if (found === "unfinished" || areas?.gliding) dirtyRef.current = true;
         drawGraph(canvas, {
@@ -661,7 +663,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
           {legend.length > 0 && <div className="graph-legend" ref={legendRef} role="group" aria-label={t("graph.legend", "Color groups")}>
             {legend.map(([name, slot]) => <button key={name} type="button" className="ghost" aria-pressed={shownGroup === name}
               onClick={() => setPicked(shownGroup === name ? null : name)}>
-              <i style={{ background: `var(${slotToken(slot)})` }} aria-hidden="true" />{name}</button>)}
+              <i style={{ background: `var(${slotToken(slot)})` }} aria-hidden="true" />{groupName(name)}</button>)}
             {others && <span><i aria-hidden="true" />{t("graph.otherNotes", "Other notes")}</span>}
           </div>}
         </div>
@@ -694,14 +696,10 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
           {check("attachments", t("graph.attachments", "Attachments"))}
         </fieldset>
         <fieldset><legend>{t("graph.layout", "Layout")}</legend>
-          {choice<GraphShape>(t("graph.shape", "Shape"), look.shape, [["free", t("graph.shapeFree", "Free")],
-            ["flake", t("graph.shapeFlake", "Snowflake")]], (next) => { change({ shape: next }); fit(); })}
-          {look.shape === "free" && <>
-            {slider("repulsion", t("graph.repulsion", "Repulsion"))}
-            {slider("linkLength", t("graph.linkLength", "Link length"))}
-            {slider("linkStrength", t("graph.linkStrength", "Link strength"))}
-            {slider("gravity", t("graph.gravity", "Pull to center"))}
-          </>}
+          {slider("repulsion", t("graph.repulsion", "Repulsion"))}
+          {slider("linkLength", t("graph.linkLength", "Link length"))}
+          {slider("linkStrength", t("graph.linkStrength", "Link strength"))}
+          {slider("gravity", t("graph.gravity", "Pull to center"))}
         </fieldset>
         {!!folders.length && <details><summary>{folderFilter.length ? t("graph.onlyFoldersCount", "Only these folders ({count})", { count: folderFilter.length })
           : t("graph.onlyFolders", "Only these folders")}</summary>
