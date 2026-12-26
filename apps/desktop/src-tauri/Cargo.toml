@@ -38,9 +38,9 @@ pkm-sync-native = { path = "../../../crates/pkm-sync-native" }
 pkm-mesh = { path = "../../../crates/pkm-mesh" }
 pkm-mesh-iroh = { path = "../../../crates/pkm-mesh-iroh" }
 pkm-mesh-native = { path = "../../../crates/pkm-mesh-native" }
+pkm-pairing = { path = "../../../crates/pkm-pairing", features = ["camera"] }
 # The QR code that adds a device: one crate draws it, the other reads it.
 qrcodegen = "1.8"
-rqrr = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", default-features = false, features = ["wry", "x11", "compression"] }
@@ -68,7 +68,6 @@ jni = "0.21"
 ndk-context = "0.1"
 
 [dev-dependencies]
-pkm-pairing = { path = "../../../crates/pkm-pairing" }
 tempfile = "3"
 
 [features]

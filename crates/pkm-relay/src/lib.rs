@@ -41,7 +41,9 @@ impl std::fmt::Debug for TokenRequired {
 
 impl AccessControl for TokenRequired {
     async fn on_connect(&self, request: &ClientRequest) -> Access {
-        let sent = request.auth_token().unwrap_or_default();
+        let sent = subprotocol_token(request.headers())
+            .or_else(|| request.auth_token())
+            .unwrap_or_default();
         if bool::from(sent.as_bytes().ct_eq(self.0.as_bytes())) {
             Access::Allow
         } else {
@@ -50,6 +52,21 @@ impl AccessControl for TokenRequired {
             }
         }
     }
+}
+
+/// How a browser sends the token: among the WebSocket's subprotocols. It can
+/// set no other header, and in the address the token would be printed in its
+/// console and in the log of a proxy.
+pub const TOKEN_PROTOCOL: &str = "frostflake-token.";
+
+fn subprotocol_token(headers: &http::HeaderMap) -> Option<String> {
+    headers
+        .get_all(http::header::SEC_WEBSOCKET_PROTOCOL)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .find_map(|entry| entry.trim().strip_prefix(TOKEN_PROTOCOL))
+        .map(str::to_owned)
 }
 
 /// What an open relay allows.
@@ -310,6 +327,27 @@ mod tests {
         assert!(seats.take(7, device, "c"));
         let config = open_config(([127, 0, 0, 1], 0).into(), "https://relay.example.com/").unwrap();
         assert!(config.relay.unwrap().limits.client_rx.is_some());
+    }
+
+    #[test]
+    fn a_browser_sends_the_token_among_the_subprotocols() {
+        let token = |values: &[&str]| {
+            let mut headers = http::HeaderMap::new();
+            for value in values {
+                headers.append(http::header::SEC_WEBSOCKET_PROTOCOL, value.parse().unwrap());
+            }
+            subprotocol_token(&headers)
+        };
+        assert_eq!(token(&[]), None);
+        assert_eq!(token(&["iroh-relay-v2, iroh-relay-v1"]), None);
+        assert_eq!(
+            token(&["iroh-relay-v2, frostflake-token.ab12, iroh-relay-v1"]).as_deref(),
+            Some("ab12")
+        );
+        assert_eq!(
+            token(&["iroh-relay-v2", "frostflake-token.ab12"]).as_deref(),
+            Some("ab12")
+        );
     }
 
     #[test]

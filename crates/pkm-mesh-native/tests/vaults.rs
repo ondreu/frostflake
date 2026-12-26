@@ -189,3 +189,33 @@ fn hidden_folders_sync_except_per_device_files() {
             .contains_key(".obsidian/app.json")
     );
 }
+
+/// Leaving a folder out of sync says nothing about the files in it: they
+/// stay on every device, and edits there stay where they are made.
+#[test]
+fn files_that_stop_syncing_are_not_deleted_anywhere() {
+    let mut nodes = two_nodes();
+    nodes[0].put("Private/Diary.md", b"mine\n");
+    nodes[0].put("Plan.md", b"one\n");
+    sync(&mut nodes);
+    assert_eq!(nodes[1].get("Private/Diary.md").unwrap(), b"mine\n");
+
+    nodes[0].put(".frostflake/sync.json", br#"{"exclude":["Private/"]}"#);
+    sync(&mut nodes);
+    nodes[0].put("Private/Diary.md", b"mine, today\n");
+    nodes[1].put("Private/Other.md", b"new\n");
+    nodes[1].put("Plan.md", b"two\n");
+    sync(&mut nodes);
+    assert_eq!(nodes[0].get("Plan.md").unwrap(), b"two\n");
+    assert_eq!(nodes[0].get("Private/Diary.md").unwrap(), b"mine, today\n");
+    assert_eq!(nodes[1].get("Private/Diary.md").unwrap(), b"mine\n");
+    assert_eq!(nodes[0].get("Private/Other.md"), None);
+
+    // Synced again: what each device did meanwhile is taken from there.
+    nodes[1].put(".frostflake/sync.json", b"{}");
+    sync(&mut nodes);
+    for node in &nodes {
+        assert_eq!(node.get("Private/Diary.md").unwrap(), b"mine, today\n");
+        assert_eq!(node.get("Private/Other.md").unwrap(), b"new\n");
+    }
+}

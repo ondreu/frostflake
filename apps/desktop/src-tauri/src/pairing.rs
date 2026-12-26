@@ -24,7 +24,7 @@ use pkm_mesh_native::{
         Admitted, HostOptions, Invite, InviteError, JoinOptions, JoinProblem, JoinStatus, Joiner,
         LIFETIME, PairingHost, PairingStatus, Way,
     },
-    relay::{PUBLIC, RelayLink},
+    relay::{KeptRelay, PUBLIC, RelayLink},
 };
 use pkm_vault_fs::Vault;
 use serde::Serialize;
@@ -81,50 +81,6 @@ fn qr(text: &str) -> Option<Qr> {
     })
 }
 
-/// The largest picture read, in pixels: a camera's preview, scaled down.
-const MAX_PICTURE: usize = 1024 * 1024;
-
-/// Reads the text of a QR code in a camera picture, given as grey values
-/// row by row; `None` when there is none in it.
-fn read_qr(width: usize, grey: &[u8]) -> Option<String> {
-    if width == 0 || grey.len() > MAX_PICTURE || !grey.len().is_multiple_of(width) {
-        return None;
-    }
-    // The reader misses some codes at one size and finds them at another:
-    // in 300 pictures of codes 120 to 340 pixels wide it read 84% as they
-    // were, and 99% in one of these three sizes.
-    [2, 4, 3]
-        .into_iter()
-        .find_map(|halves| read_enlarged(width, grey, halves))
-}
-
-/// Reads the picture enlarged to `halves` halves of its size.
-fn read_enlarged(width: usize, grey: &[u8], halves: usize) -> Option<String> {
-    let height = grey.len() / width;
-    // Where a pixel of the enlarged picture is: the pixel before it, and how
-    // far it is towards the next one, in 256ths.
-    let place = |at: usize, length: usize| {
-        let at = ((2 * at + 1) * 256 / halves).saturating_sub(128);
-        let at = at.min((length - 1) * 256);
-        (at / 256, at % 256)
-    };
-    let pixel =
-        |x: usize, y: usize| usize::from(grey[y.min(height - 1) * width + x.min(width - 1)]);
-    let mut picture = rqrr::PreparedImage::prepare_from_greyscale(
-        width * halves / 2,
-        height * halves / 2,
-        |x, y| {
-            let ((x, right), (y, down)) = (place(x, width), place(y, height));
-            let row = |y| pixel(x, y) * (256 - right) + pixel(x + 1, y) * right;
-            ((row(y) * (256 - down) + row(y + 1) * down) >> 16) as u8
-        },
-    );
-    picture
-        .detect_grids()
-        .into_iter()
-        .find_map(|grid| grid.decode().ok().map(|(_, text)| text))
-}
-
 /// What a camera picture shows.
 #[derive(Serialize, PartialEq, Debug)]
 #[serde(tag = "seen", rename_all = "snake_case")]
@@ -139,7 +95,7 @@ pub enum Seen {
 }
 
 fn seen(width: usize, grey: &[u8]) -> Seen {
-    match read_qr(width, grey) {
+    match pkm_pairing::camera::read_qr(width, grey) {
         None => Seen::Nothing,
         Some(text) if Invite::parse(&text).is_ok() => Seen::Code { text },
         Some(_) => Seen::Other,
@@ -766,7 +722,7 @@ mod tests {
         let (width, grey) = picture(&qr("https://example.com/").unwrap(), 6);
         assert!(seen(width, &grey) == Seen::Other);
         assert!(seen(64, &[128; 64 * 64]) == Seen::Nothing);
-        for (width, length) in [(0, 0), (0, 9), (10, 95), (1, MAX_PICTURE + 1)] {
+        for (width, length) in [(0, 0), (0, 9), (10, 95), (1, pkm_pairing::camera::MAX_PICTURE + 1)] {
             assert!(seen(width, &vec![0; length]) == Seen::Nothing);
         }
     }

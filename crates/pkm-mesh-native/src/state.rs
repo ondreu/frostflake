@@ -29,8 +29,11 @@ use pkm_vault_fs::{Vault, VaultError};
 
 use crate::{
     VaultDisk,
-    contacts::{self, Contact, Contacts, Via},
+    contacts::{self, Via},
 };
+
+use pkm_mesh::map::views;
+pub use pkm_mesh::map::{DeviceStatus, DeviceView};
 
 const KEY: &str = "device.key";
 const LOG: &str = "mesh.log";
@@ -260,32 +263,6 @@ pub(crate) fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeviceStatus {
-    ThisDevice,
-    Member,
-    /// Removed from the vault (shown in grey on the map).
-    Removed,
-    /// This device itself was removed by the mesh (B3): it has learned
-    /// of its removal and shows itself as removed, never as an active
-    /// member. Only for this device when it is named in the roster and
-    /// no longer a member; a not-yet-approved joining device reads
-    /// `ThisDevice` instead.
-    RemovedSelf,
-}
-
-/// One device on the device map.
-#[derive(Clone, Debug)]
-pub struct DeviceView {
-    pub key: MemberKey,
-    pub name: String,
-    pub status: DeviceStatus,
-    /// Who admitted it; `None` for the recovery kit (or a removed device).
-    pub added_by: Option<MemberKey>,
-    /// This device's last completed session with it, if any.
-    pub contact: Option<Contact>,
-}
-
 impl MeshState {
     /// The first device of a new vault mesh, admitted by the recovery
     /// kit's root key.
@@ -471,7 +448,7 @@ impl MeshState {
     /// Records a completed session in the contacts file (history for the
     /// device map; a failure to write it loses only history).
     pub fn record_contact(&self, peer: MemberKey, via: Via, outcome: &Outcome) -> io::Result<()> {
-        let mut contacts = Contacts::load(&self.dir);
+        let mut contacts = contacts::load(&self.dir);
         contacts.record(peer, via, outcome.received, outcome.sent, contacts::now());
         contacts::save(&self.dir, &contacts)?;
         sync_folder(&self.dir)
@@ -480,32 +457,7 @@ impl MeshState {
     /// Every device the vault has named, for the device map: this one, the
     /// members, and removed ones, with what this device saw of each.
     pub fn devices(&self) -> Vec<DeviceView> {
-        let members = self.device.roster.members();
-        let contacts = Contacts::load(&self.dir);
-        let me = self.device.member_key();
-        self.device
-            .roster
-            .named()
-            .into_iter()
-            .map(|(key, name)| {
-                let member = members.get(&key);
-                DeviceView {
-                    key,
-                    name: member.map_or(name, |member| member.name.clone()),
-                    status: if key == me && member.is_none() {
-                        DeviceStatus::RemovedSelf
-                    } else if key == me {
-                        DeviceStatus::ThisDevice
-                    } else if member.is_some() {
-                        DeviceStatus::Member
-                    } else {
-                        DeviceStatus::Removed
-                    },
-                    added_by: member.and_then(|member| member.added_by),
-                    contact: contacts.0.get(&key).cloned(),
-                }
-            })
-            .collect()
+        views(&self.device, &contacts::load(&self.dir))
     }
 
     fn save_applied(&self) -> io::Result<()> {

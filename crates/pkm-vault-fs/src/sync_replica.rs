@@ -280,6 +280,14 @@ impl Vault {
         Ok(self.sync_scan(None)?.files)
     }
 
+    /// Those of `paths` that [`Vault::sync_list`] leaves out whether or not a
+    /// file is there: excluded by the rule, or not for this client to read.
+    pub fn sync_kept_apart<'a>(&self, paths: &[&'a str]) -> Vec<&'a str> {
+        let rules = self.sync_rules();
+        let apart = |path: &&&str| !syncable(path, &rules) || !self.access.can_read(path);
+        paths.iter().filter(apart).copied().collect()
+    }
+
     /// Like [`Vault::sync_list`], but files larger than `max_len` bytes are
     /// never read: they are listed apart, with their sizes.
     pub fn sync_scan(&self, max_len: Option<u64>) -> Result<SyncListing, VaultError> {

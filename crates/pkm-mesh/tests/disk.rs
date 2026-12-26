@@ -8,7 +8,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 use pkm_core::paths::path_key;
 use pkm_mesh::{
     ContentCell, Device, RecoveryKit, connect,
-    disk::{Applied, Disk, Report, reconcile},
+    disk::{Applied, Disk, Report, Unsettled, reconcile},
 };
 use sha2::{Digest, Sha256};
 
@@ -757,5 +757,105 @@ fn a_note_nobody_can_read_deletes_no_file() {
         nodes[0].reconcile();
         let text = nodes[0].folder.text("Plan.md");
         assert_eq!(text.as_deref(), Some("Written here.\n"));
+    }
+}
+
+/// A folder that loses its last writes in a power cut, as a browser's can,
+/// with [`Applied`] kept: after the restart, what the cut undid is written
+/// again and never reaches the others as an edit or a deletion.
+#[test]
+fn a_power_cut_that_undoes_writes_is_no_edit() {
+    for heals in [true, false] {
+        let mut nodes = nodes(&[false, false]);
+        for (path, text) in [("Old.md", "one"), ("Back.md", "one"), ("Own.md", "one")] {
+            nodes[0].folder.put(path, text);
+        }
+        nodes[0].reconcile();
+        meet(&mut nodes, 0, 1);
+        nodes[1].reconcile();
+        for (path, text) in [("Old.md", "two"), ("Back.md", "two"), ("New.md", "new")] {
+            nodes[0].folder.put(path, text);
+        }
+        nodes[0].reconcile();
+        meet(&mut nodes, 0, 1);
+
+        let mut unsettled = Unsettled::default();
+        nodes[1].folder.put("Mine.md", "mine");
+        let before = nodes[1].applied.clone();
+        let report = nodes[1].reconcile();
+        unsettled.note(&before, &nodes[1].applied, &report, 100);
+        assert_eq!(Unsettled::from_text(&unsettled.to_text()), unsettled);
+        assert!(!unsettled.clone().settle(159), "not on the disk for sure");
+        assert!(unsettled.clone().settle(160));
+
+        // The cut: missing, as before, and begun but empty.
+        nodes[1].folder.remove("Mine.md");
+        nodes[1].folder.put("Back.md", "one");
+        nodes[1].folder.put("Old.md", "");
+        nodes[1].folder.remove("New.md");
+        // Edited by the user after the cut: an edit like any other.
+        nodes[1].folder.put("Own.md", "own");
+        if heals {
+            let Node {
+                device,
+                folder,
+                applied,
+                ..
+            } = &mut nodes[1];
+            unsettled.heal(
+                device,
+                applied,
+                &folder.list().unwrap(),
+                &folder.revision(b""),
+            );
+        }
+        nodes[1].reconcile();
+        meet(&mut nodes, 0, 1);
+        nodes[0].reconcile();
+        let expected = [
+            ("Old.md", "two"),
+            ("Back.md", "two"),
+            ("New.md", "new"),
+            ("Mine.md", "mine"),
+        ];
+        for (path, text) in expected {
+            for node in &nodes {
+                // The other half shows what the healing is for.
+                assert_eq!(
+                    node.folder.text(path).as_deref() == Some(text),
+                    heals,
+                    "{path}"
+                );
+            }
+        }
+        for node in &nodes {
+            assert_eq!(node.folder.text("Own.md").as_deref(), Some("own"));
+        }
+    }
+}
+
+/// The tab closed while the mesh was filling a new file.
+#[test]
+fn a_file_that_was_only_begun_is_finished() {
+    let mut nodes = nodes(&[false, false]);
+    nodes[0].folder.put("New.md", "new");
+    nodes[0].folder.put("Empty.md", "");
+    nodes[0].reconcile();
+    meet(&mut nodes, 0, 1);
+    nodes[1].folder.put("New.md", "");
+    let Node {
+        device,
+        folder,
+        applied,
+        ..
+    } = &mut nodes[1];
+    let listed = folder.list().unwrap();
+    Unsettled::default().heal(device, applied, &listed, &folder.revision(b""));
+    nodes[1].reconcile();
+    meet(&mut nodes, 0, 1);
+    nodes[0].reconcile();
+    for node in &nodes {
+        assert_eq!(node.folder.text("New.md").as_deref(), Some("new"));
+        assert_eq!(node.folder.text("Empty.md").as_deref(), Some(""));
     }
 }

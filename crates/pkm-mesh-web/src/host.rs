@@ -1,0 +1,243 @@
+//! What the page gives: the vault's files and the device's private storage.
+
+use std::cell::Cell;
+
+use js_sys::{Array, Uint8Array};
+use pkm_mesh::disk::AsyncDisk;
+use pkm_sync::excludes::{SyncRules, SyncSettings, syncable};
+use sha2::{Digest, Sha256};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen(typescript_custom_section)]
+const HOSTS: &str = r#"
+/** The vault and this device's private storage. Every method rejects on
+ * failure. */
+export interface MeshHost {
+  /** Every file with the SHA-256 (hex) of its bytes. Rejects when the vault
+   * is not the one this device last synced. */
+  list(): Promise<[string, string][]>;
+  /** Files the last list() left out: too large, or with a name this
+   * browser's storage does not take. */
+  leftOut(): Promise<string[]>;
+  /** The vault's sync settings file, or null. */
+  settings(): Promise<Uint8Array | null>;
+  read(path: string): Promise<Uint8Array>;
+  /** `expected` is the revision to replace, null for a new file. */
+  write(path: string, bytes: Uint8Array, expected: string | null): Promise<void>;
+  rename(from: string, to: string, expected: string): Promise<void>;
+  remove(path: string, expected: string): Promise<void>;
+  /** Puts `bytes` at `offset` of the device's log, dropping what is there
+   * and after it; resolves once they survive a power cut. */
+  append(offset: number, bytes: Uint8Array): Promise<void>;
+  /** Replaces the whole log at once. */
+  rewrite(bytes: Uint8Array): Promise<void>;
+  saveApplied(applied: Uint8Array, unsettled: string): Promise<void>;
+  saveContacts(text: string): Promise<void>;
+  /** The device map or what it shows changed; `written` are the files the
+   * mesh just changed. */
+  changed(written: string[]): void;
+}
+
+/** Private storage while a new device joins. */
+export interface JoinStore {
+  /** Changes how many proofs of this code were sent (1, -1, or 0 to ask),
+   * durably; false when none is left. */
+  countTry(code: string, change: number): Promise<boolean>;
+  /** Keeps the new device; resolves once it survives a power cut. */
+  keep(secret: Uint8Array, log: Uint8Array, relay: string, notebook: string): Promise<void>;
+  append(offset: number, bytes: Uint8Array): Promise<void>;
+  saveContacts(text: string): Promise<void>;
+}
+"#;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(typescript_type = "MeshHost")]
+    pub type MeshHost;
+
+    #[wasm_bindgen(method, catch)]
+    async fn list(this: &MeshHost) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = leftOut)]
+    async fn left_out(this: &MeshHost) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn settings(this: &MeshHost) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn read(this: &MeshHost, path: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn write(
+        this: &MeshHost,
+        path: &str,
+        bytes: Uint8Array,
+        expected: Option<String>,
+    ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn rename(
+        this: &MeshHost,
+        from: &str,
+        to: &str,
+        expected: &str,
+    ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn remove(this: &MeshHost, path: &str, expected: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn append(this: &MeshHost, offset: f64, bytes: Uint8Array) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn rewrite(this: &MeshHost, bytes: Uint8Array) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = saveApplied)]
+    async fn save_applied(
+        this: &MeshHost,
+        applied: Uint8Array,
+        unsettled: &str,
+    ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = saveContacts)]
+    async fn save_contacts(this: &MeshHost, text: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method)]
+    pub fn changed(this: &MeshHost, written: Vec<String>);
+
+    #[wasm_bindgen(typescript_type = "JoinStore")]
+    pub type JoinStore;
+
+    #[wasm_bindgen(method, catch, js_name = countTry)]
+    pub async fn count_try(this: &JoinStore, code: &str, change: i32) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    pub async fn keep(
+        this: &JoinStore,
+        secret: Uint8Array,
+        log: Uint8Array,
+        relay: &str,
+        notebook: &str,
+    ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = append)]
+    pub async fn append_log(
+        this: &JoinStore,
+        offset: f64,
+        bytes: Uint8Array,
+    ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = saveContacts)]
+    pub async fn save_first_contact(this: &JoinStore, text: &str) -> Result<JsValue, JsValue>;
+}
+
+/// The message of what a host method rejected with.
+pub fn message(error: &JsValue) -> String {
+    let text = js_sys::Reflect::get(error, &"message".into()).ok();
+    text.and_then(|text| text.as_string())
+        .or_else(|| error.as_string())
+        .unwrap_or_else(|| "the browser's storage failed".into())
+}
+
+fn done(result: Result<JsValue, JsValue>) -> Result<(), String> {
+    result.map(|_| ()).map_err(|error| message(&error))
+}
+
+impl MeshHost {
+    pub async fn log_at(&self, offset: usize, bytes: &[u8]) -> Result<(), String> {
+        done(self.append(offset as f64, bytes.into()).await)
+    }
+    pub async fn log_anew(&self, bytes: &[u8]) -> Result<(), String> {
+        done(self.rewrite(bytes.into()).await)
+    }
+    pub async fn keep_applied(&self, applied: &[u8], unsettled: &str) -> Result<(), String> {
+        done(self.save_applied(applied.into(), unsettled).await)
+    }
+    pub async fn keep_contacts(&self, text: &str) -> Result<(), String> {
+        done(self.save_contacts(text).await)
+    }
+}
+
+#[derive(Debug)]
+pub enum DiskError {
+    /// Nothing is left of a vault that had files.
+    Emptied,
+    Host(String),
+}
+
+/// The vault as the mesh sees it.
+pub struct WebDisk<'a> {
+    pub host: &'a MeshHost,
+    /// Whether an empty folder is a lost one; see [`DiskError::Emptied`].
+    pub expects_files: Cell<bool>,
+}
+
+fn host_error(error: JsValue) -> DiskError {
+    DiskError::Host(message(&error))
+}
+
+impl WebDisk<'_> {
+    async fn rules(&self) -> Result<SyncRules, DiskError> {
+        let bytes = self.host.settings().await.map_err(host_error)?;
+        let bytes = (!bytes.is_null() && !bytes.is_undefined())
+            .then(|| Uint8Array::unchecked_from_js(bytes).to_vec());
+        Ok(SyncRules::new(SyncSettings::parse(bytes.as_deref())))
+    }
+}
+
+pub fn revision(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+impl AsyncDisk for WebDisk<'_> {
+    type Error = DiskError;
+
+    async fn list(&self) -> Result<Vec<(String, String)>, DiskError> {
+        let listed = self.host.list().await.map_err(host_error)?;
+        let mut files = Vec::new();
+        for file in Array::from(&listed).iter() {
+            let file = Array::from(&file);
+            match (file.get(0).as_string(), file.get(1).as_string()) {
+                (Some(path), Some(revision)) => files.push((path, revision)),
+                _ => return Err(DiskError::Host("the file list does not read".into())),
+            }
+        }
+        if files.is_empty() && self.expects_files.get() {
+            return Err(DiskError::Emptied);
+        }
+        let rules = self.rules().await?;
+        files.retain(|(path, _)| syncable(path, &rules));
+        Ok(files)
+    }
+
+    async fn read(&self, path: &str) -> Result<Vec<u8>, DiskError> {
+        let bytes = self.host.read(path).await.map_err(host_error)?;
+        Ok(Uint8Array::unchecked_from_js(bytes).to_vec())
+    }
+
+    async fn write(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        expected: Option<&str>,
+    ) -> Result<(), DiskError> {
+        let expected = expected.map(str::to_owned);
+        let written = self.host.write(path, bytes.into(), expected).await;
+        written.map(|_| ()).map_err(host_error)
+    }
+
+    async fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), DiskError> {
+        let renamed = self.host.rename(from, to, expected).await;
+        renamed.map(|_| ()).map_err(host_error)
+    }
+
+    async fn delete(&self, path: &str, expected: &str) -> Result<(), DiskError> {
+        let removed = self.host.remove(path, expected).await;
+        removed.map(|_| ()).map_err(host_error)
+    }
+
+    fn revision(&self, bytes: &[u8]) -> String {
+        revision(bytes)
+    }
+
+    async fn kept_apart<'a>(&self, paths: &[&'a str]) -> Result<Vec<&'a str>, DiskError> {
+        let rules = self.rules().await?;
+        let left_out = self.host.left_out().await.map_err(host_error)?;
+        let left_out: Vec<String> = Array::from(&left_out)
+            .iter()
+            .filter_map(|path| path.as_string())
+            .collect();
+        let apart =
+            |path: &&&str| !syncable(path, &rules) || left_out.iter().any(|other| other == **path);
+        Ok(paths.iter().filter(apart).copied().collect())
+    }
+}

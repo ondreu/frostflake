@@ -51,3 +51,64 @@ pub trait Conn {
     /// transports without a clock keep the default.
     fn patience(&mut self, _limit: std::time::Duration) {}
 }
+
+/// The same connection where nobody may wait on the thread: a browser runs
+/// everything on one, and the answer arrives only once it is free. What is
+/// said over a connection is written against this form, so there is one
+/// protocol; [`Blocking`] runs it over a [`Conn`].
+#[allow(async_fn_in_trait)]
+pub trait AsyncConn {
+    async fn send(&mut self, message: &[u8]) -> std::io::Result<()>;
+    async fn recv(&mut self) -> std::io::Result<Vec<u8>>;
+    /// See [`Conn::proved`].
+    fn proved(&mut self);
+    /// See [`Conn::authenticate`].
+    fn authenticate(&mut self);
+    /// See [`Conn::binding`].
+    fn binding(&self) -> [u8; 32];
+    /// See [`Conn::patience`].
+    fn patience(&mut self, limit: std::time::Duration);
+    /// Lets `time` pass between two questions.
+    async fn pause(&mut self, time: std::time::Duration);
+}
+
+/// A blocking connection in the form the protocol is written against. None
+/// of its calls is ever pending; see [`at_once`].
+pub struct Blocking<'a>(pub &'a mut dyn Conn);
+
+impl AsyncConn for Blocking<'_> {
+    async fn send(&mut self, message: &[u8]) -> std::io::Result<()> {
+        self.0.send(message)
+    }
+    async fn recv(&mut self) -> std::io::Result<Vec<u8>> {
+        self.0.recv()
+    }
+    fn proved(&mut self) {
+        self.0.proved();
+    }
+    fn authenticate(&mut self) {
+        self.0.authenticate();
+    }
+    fn binding(&self) -> [u8; 32] {
+        self.0.binding()
+    }
+    fn patience(&mut self, limit: std::time::Duration) {
+        self.0.patience(limit);
+    }
+    async fn pause(&mut self, time: std::time::Duration) {
+        std::thread::sleep(time);
+    }
+}
+
+/// Runs a future that only waits by blocking, as one over [`Blocking`] does.
+///
+/// # Panics
+///
+/// When the future is pending after all: nothing would ever wake it.
+pub fn at_once<T>(future: impl Future<Output = T>) -> T {
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(future).poll(&mut context) {
+        std::task::Poll::Ready(value) => value,
+        std::task::Poll::Pending => panic!("a blocking connection was left pending"),
+    }
+}

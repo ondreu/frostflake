@@ -68,4 +68,8 @@ impl Disk for VaultDisk<'_> {
     fn revision(&self, bytes: &[u8]) -> String {
         Revision::of(bytes).to_string()
     }
+
+    fn kept_apart<'a>(&self, paths: &[&'a str]) -> Vec<&'a str> {
+        self.0.sync_kept_apart(paths)
+    }
 }
