@@ -23,6 +23,9 @@ const PIECE: usize = 1024;
 const FEW: usize = 2_000;
 /// Texts are kept for other scans in a vault of up to this many files.
 const SMALL: usize = 50_000;
+/// In a vault of up to this many files each question looks at all of them,
+/// however slow the disk is: nobody's change is missed there.
+const LOOKED_AT: usize = 20_000;
 /// Looking at every file takes longer than this in a large vault: then it is
 /// not done for one that the caller knows was changed.
 const SLOW: Duration = Duration::from_millis(250);
@@ -40,9 +43,9 @@ pub(crate) struct BaseRows {
     /// Notes that were read for them.
     #[cfg(feature = "fill-counters")]
     read: std::sync::atomic::AtomicU64,
-    /// Looks at every file count as slow, as in a large vault.
+    /// The vault counts as one that takes long to look through.
     #[cfg(feature = "fill-counters")]
-    slow: Mutex<Option<bool>>,
+    slow: AtomicBool,
 }
 
 #[derive(Default)]
@@ -85,22 +88,21 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl BaseRows {
-    fn is_slow(&self, took: Duration) -> bool {
+    fn is_slow(&self, files: usize, took: Duration) -> bool {
         #[cfg(feature = "fill-counters")]
-        if let Some(slow) = *locked(&self.slow) {
-            return slow;
+        if self.slow.load(Ordering::Relaxed) {
+            return true;
         }
-        took > SLOW
+        files > LOOKED_AT && took > SLOW
     }
 }
 
 impl Vault {
-    /// Bases do as in a vault that takes long to look through, or does not,
-    /// however fast this machine is; test builds only.
+    /// Bases do as in a vault that takes long to look through, test builds only.
     #[cfg(feature = "fill-counters")]
     #[doc(hidden)]
-    pub fn look_slowly_for_tests(&self, slowly: bool) {
-        *locked(&self.base_rows.slow) = Some(slowly);
+    pub fn look_slowly_for_tests(&self) {
+        self.base_rows.slow.store(true, Ordering::Relaxed);
     }
 
     /// How many notes were read for bases, test builds only.
@@ -147,7 +149,7 @@ impl Vault {
         };
         let named = changed
             .zip(looked)
-            .filter(|(_, (_, took))| kept.is_slow(*took));
+            .filter(|(_, (_, took))| kept.is_slow(rows.len(), *took));
         let (mut new, gone) = match named {
             Some((changed, _)) => self.look_at(&rows, changed)?,
             None => self.look_for_changes(&rows, stop)?,
@@ -391,5 +393,19 @@ impl Vault {
             );
         }
         Ok(packer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_disk_does_not_make_a_small_vault_a_large_one() {
+        let rows = BaseRows::default();
+        let slow = Duration::from_secs(9);
+        assert!(!rows.is_slow(3_000, slow));
+        assert!(!rows.is_slow(1_000_000, Duration::from_millis(20)));
+        assert!(rows.is_slow(1_000_000, slow));
     }
 }

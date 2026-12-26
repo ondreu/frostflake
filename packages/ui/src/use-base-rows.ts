@@ -4,6 +4,8 @@ import { errorMessage, type BaseResult, type NoteHost } from "./host";
 
 /** Rows that come with an answer; the others follow when they are scrolled to. */
 const FIRST = 200;
+/** Long enough that a large vault is not looked through at each click. */
+const LOOK_AGAIN = 15_000;
 /** Rows on paper. */
 export const PRINTED = 5_000;
 /** Groups that come with an answer, and that a button adds. */
@@ -52,6 +54,7 @@ export function useBaseRows(host: NoteHost, asked: Asked) {
   useEffect(() => {
     let live = true;
     let answered = false;
+    let later: ReturnType<typeof setTimeout> | undefined;
     const stop = new AbortController();
     const before = loaded?.opened === opened && loaded.view === view && loaded.search === search ? loaded.rows : null;
     const told = written.current;
@@ -70,11 +73,14 @@ export function useBaseRows(host: NoteHost, asked: Asked) {
         setError("");
         // What was shown at once may be from before a change made elsewhere.
         if (result.old) again(null);
+        // A large vault took our word for what changed: look once for what others did.
+        else if (told) later = setTimeout(() => again(null), LOOK_AGAIN);
       },
       (problem) => { if (live) { setLoaded(null); setError(errorMessage(problem)); } },
     );
     return () => {
       live = false;
+      clearTimeout(later);
       if (answered) return;
       stop.abort();
       // Nothing came of this question, so the next one says what it said.

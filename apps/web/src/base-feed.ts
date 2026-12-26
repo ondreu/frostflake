@@ -11,6 +11,8 @@ export type BaseSink = (change: { files: BaseFile[]; gone: string[]; clear?: boo
 /** `changed`: the files that were written since the last question; null when others may have changed too. */
 export type BaseLook = { templates: string | null; changed: readonly string[] | null; /** First the names alone, as asking for every size and time is slow. */ large: boolean };
 
+/** In a store of up to this many files each question looks at all of them, however long that takes. */
+const LOOKED_AT = 5_000;
 /** A look that takes longer is not made again when the caller knows what changed. */
 const SLOW_LOOK = 200;
 /** How long nobody looks at the other files while the caller names those that changed. */
@@ -22,10 +24,10 @@ const isNote = (path: string) => /\.md$/i.test(path);
 const isVisible = (path: string) => !path.split("/").some((part) => part.startsWith("."));
 const row = (path: string, size: number, text = ""): BaseFile => ({ path, size, mtime_ms: null, ctime_ms: null, text });
 
-export function baseFeed(store: Source, sink: BaseSink, clock: () => number = Date.now) {
+export function baseFeed(store: Source, sink: BaseSink, clock: () => number = Date.now, lookedAt = LOOKED_AT) {
   let steps: ReturnType<typeof noteSteps> | null = null;
   /** Known after the first look: a rough one knows no size of what is no note. */
-  let looked: { began: number; took: number; rough: boolean } | null = null;
+  let looked: { began: number; took: number; rough: boolean; files: number } | null = null;
   let templates: string | null = null;
   /** Files that are no notes, with their size. */
   let others = new Map<string, number | null>();
@@ -39,9 +41,11 @@ export function baseFeed(store: Source, sink: BaseSink, clock: () => number = Da
   async function all(large: boolean) {
     const began = clock();
     const rough = large && !looked && store.list !== undefined && store.readMany !== undefined;
+    let count = 0;
     steps ??= noteSteps(store, clock, large ? () => [] : undefined);
     for await (const { files, changed, gone } of steps()) {
       if (files) {
+        count = files.length;
         const next = new Map(files.filter(({ path }) => !isNote(path) && wanted(path)).map(({ path, size }) => [path, size]));
         const here = told.size ? new Set(files.map(({ path }) => path)) : null;
         const lost = [...gone, ...[...others.keys()].filter((path) => !next.has(path)), ...[...told].filter((path) => !here!.has(path))];
@@ -60,7 +64,7 @@ export function baseFeed(store: Source, sink: BaseSink, clock: () => number = Da
       for (const path of gone) held.delete(path);
       if (fresh.length || gone.length) await sink({ files: fresh.map(({ path, size, source }) => row(path, size, source)), gone });
     }
-    looked = { began, took: clock() - began, rough };
+    looked = { began, took: clock() - began, rough, files: count };
   }
 
   async function some(paths: readonly string[]) {
@@ -89,7 +93,7 @@ export function baseFeed(store: Source, sink: BaseSink, clock: () => number = Da
       told.clear();
       await sink({ files: [], gone: [], clear: true });
     }
-    if (look.changed && looked && looked.took > SLOW_LOOK) {
+    if (look.changed && looked && looked.files > lookedAt && looked.took > SLOW_LOOK) {
       await some(look.changed);
       return looked.rough || clock() - looked.began > BELIEVED;
     }

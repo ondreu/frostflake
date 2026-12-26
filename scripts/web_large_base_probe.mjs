@@ -164,6 +164,9 @@ for (const phone of [false, true]) for (const mode of ["light", "dark"]) {
       }
     });
     await check(page, `${label}: a changed note shows in its place`, async () => {
+      // The words from the step before would leave this note out.
+      await page.getByRole("textbox", { name: "Find in this view" }).fill("");
+      await page.locator(".bv-total").filter({ hasText: String(values.notes) }).waitFor();
       await page.evaluate(async () => {
         const { store } = window.pkmSpike;
         await store.put("Notes/Report 00005.md", new TextEncoder().encode("---\nstatus: Done\nsize: 999999\n---\nChanged elsewhere.\n"));
@@ -172,6 +175,20 @@ for (const phone of [false, true]) for (const mode of ["light", "dark"]) {
       await page.getByRole("tab", { name: "List" }).click();
       await page.getByRole("tab", { name: "Table" }).click();
       await page.waitForFunction(() => document.querySelector("tr[data-path]")?.dataset.path === "Notes/Report 00005.md");
+    });
+    // With more than 5,000 files the view believes what it is told of changes, and looks for others later.
+    await check(page, `${label}: with many files a change from elsewhere shows without a question`, async () => {
+      const put = (name, size) => page.evaluate(([path, text]) => window.pkmSpike.store.put(path, new TextEncoder().encode(text)), [`Notes/${name}.md`, `---\nstatus: Done\nsize: ${size}\n---\n`]);
+      const other = async () => { await page.getByRole("tab", { name: "List" }).click(); await page.getByRole("tab", { name: "Table" }).click(); };
+      await page.evaluate(async () => {
+        for (let from = 0; from < 3700; from += 50) await Promise.all(Array.from({ length: 50 }, (_, at) => window.pkmSpike.store.put(`More/Note ${from + at}.md`, new TextEncoder().encode("More.\n"))));
+      });
+      await put("First", 1_000_000);
+      await other();
+      await page.waitForFunction(() => document.querySelector("tr[data-path]")?.dataset.path === "Notes/First.md");
+      await put("Second", 2_000_000);
+      await other();
+      await page.waitForFunction(() => document.querySelector("tr[data-path]")?.dataset.path === "Notes/Second.md", null, { timeout: 40_000 });
     });
   }
   await check(page, `${label}: nothing is wider than the screen, and no script failed`, async () => {

@@ -6,7 +6,7 @@ import type { Source } from "../src/note-texts.ts";
 const encode = (text: string) => new TextEncoder().encode(text);
 
 /** A store, and a core that keeps what it is handed. */
-function setup(start: Record<string, string>, slow = 0) {
+function setup(start: Record<string, string>, slow = 0, lookedAt = 0) {
   const files = new Map(Object.entries(start).map(([path, text]) => [path, { bytes: encode(text), modified: 1_000 }]));
   const reads: string[] = [];
   const rows = new Map<string, BaseFile>();
@@ -24,7 +24,7 @@ function setup(start: Record<string, string>, slow = 0) {
     if (clear) { rows.clear(); clears += 1; }
     for (const path of gone) rows.delete(path);
     for (const file of changed) rows.set(file.path, file);
-  }, () => now);
+  }, () => now, lookedAt);
   return {
     rows, reads, feed, clears: () => clears, later: (ms: number) => { now += ms; },
     put: (path: string, text: string) => files.set(path, { bytes: encode(text), modified: now }), putBytes: (path: string, bytes: Uint8Array<ArrayBuffer>) => files.set(path, { bytes, modified: now }), remove: (path: string) => files.delete(path),
@@ -63,6 +63,14 @@ test("in a vault that is slow to look through a named change is all that is look
   at.later(10_000);
   assert.equal(await at.look(), false);
   assert.deepEqual(at.has(), ["a.md 1", "b.md 2", "new.md 3"]);
+});
+
+test("in a small vault on a slow machine a change from elsewhere shows at once, whatever was said", async () => {
+  const at = setup({ "a.md": "one", "b.md": "two" }, 1_000, 5_000);
+  await at.look();
+  at.put("a.md", "1");
+  assert.equal(await at.look([]), false);
+  assert.deepEqual(at.has(), ["a.md 1", "b.md two"]);
 });
 
 test("another templates folder begins again", async () => {

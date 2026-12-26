@@ -64,7 +64,10 @@ numbers.)
   at a time, and drops those far away. Filter, sort, groups, sums and finding
   are in the core.
 - An answer stops when a newer question replaces it. After a change only the
-  notes that changed are read.
+  notes that changed are read. Up to 20,000 files (5,000 in a browser)
+  each question looks at all of them for changes. Above that, where a look takes
+  long, it believes the window about what it wrote itself, and an open view looks
+  for what others changed 15 seconds later.
 - Who needed only a count, or to know whether a path is there, asks that.
 - The model's vectors are in a file beside the index, a byte for each number
   in place of four: about 4.3 GB for this vault once all is read. Memory holds
