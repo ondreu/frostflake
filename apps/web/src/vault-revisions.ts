@@ -3,7 +3,7 @@ import { sha256, type NoteStore } from "./storage.ts";
 export const DEFAULT_MAX_FILE_BYTES = 100 * 1024 * 1024;
 
 /** Lists a vault's files with the SHA-256 of their bytes, reading only those that changed. */
-export function revisions(vault: Pick<NoteStore, "files" | "readBytes">, maxFileBytes: number | null) {
+export function revisions(vault: Pick<NoteStore, "files" | "readBytes" | "readFile">, maxFileBytes: number | null) {
   let reads = 0;
   let oversized: string[] = [];
   const times = new Map<string, number | null>();
@@ -30,8 +30,23 @@ export function revisions(vault: Pick<NoteStore, "files" | "readBytes">, maxFile
           pairs.push([file.path, cached.revision]);
           continue;
         }
-        const bytes = await vault.readBytes(file.path);
+        let bytes = await vault.readBytes(file.path);
         reads += 1;
+        // Written since the listing: new bytes under the old time would pass
+        // for a write that was lost, and the mesh would turn the edit into a
+        // conflict. Read again until the time belongs to the bytes; one that
+        // never rests keeps the newest time, which makes it an edit.
+        if (file.modified !== null && vault.readFile) {
+          let time = file.modified;
+          for (let tries = 0; bytes !== null && tries < 3; tries += 1) {
+            const now = (await vault.readFile(file.path))?.lastModified ?? time;
+            if (now === time) break;
+            time = now;
+            bytes = await vault.readBytes(file.path);
+            reads += 1;
+          }
+          times.set(file.path, time);
+        }
         // Deleted between the listing and the read: the next round sees it.
         if (bytes === null) continue;
         // Still being written at the listing, and larger than it said.
