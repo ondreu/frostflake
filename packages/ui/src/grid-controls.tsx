@@ -83,13 +83,15 @@ export function downloadBytes(name: string, bytes: Uint8Array, type: string) {
 }
 
 /** The bar above the cells: the active cell's address and its text, the same draft as in the cell. */
-export function CellBar({ at, canWrite, formula, field, inputRef, open, onCommit, onPopout }: {
+export function CellBar({ at, canWrite, formula, field, inputRef, open, onCommit, onFormula, onPopout }: {
   at: GridPosition; canWrite: boolean; formula?: boolean;
   field: ComponentPropsWithoutRef<"input">;
   inputRef: RefObject<HTMLInputElement | null>;
   /** Its suggestions are shown. */
   open: boolean;
   onCommit: () => void;
+  /** Opens the formula helper. */
+  onFormula?: () => void;
   onPopout: () => void;
 }) {
   const label = formula ? t("grid.formula", "Formula bar") : t("grid.contents", "Cell contents");
@@ -98,6 +100,9 @@ export function CellBar({ at, canWrite, formula, field, inputRef, open, onCommit
     <input ref={inputRef} aria-label={label} readOnly={!canWrite} autoComplete="off" spellCheck={false}
       placeholder={formula ? t("grid.formulaPlaceholder", "Type a value or =formula") : t("grid.valuePlaceholder", "Type a value")}
       aria-autocomplete="list" aria-expanded={open || undefined} {...field} />
+    {onFormula && <button type="button" className="icobtn grid-formula-open"
+      aria-label={t("grid.insertFormula", "Insert formula…")} title={t("grid.insertFormula", "Insert formula…")}
+      onClick={onFormula}><Icon name="formula" /></button>}
     {canWrite && <button type="button" className="icobtn grid-popout-open"
       aria-label={t("grid.popoutOpen", "Open in pop-out editor")} title={t("grid.popoutOpen", "Open in pop-out editor")}
       onMouseDown={(event) => event.preventDefault()} onClick={onPopout}>

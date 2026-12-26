@@ -1,4 +1,4 @@
-import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties,
+import { lazy, Suspense, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties,
   type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type Ref, type SyntheticEvent } from "react";
 import { flushSync } from "react-dom";
 import { acceptSuggestion, columnName, flattenCellText, GRID_COLUMN_WIDTH, gridDisplayShape, gridViewportColumns, gridViewportRows, isLongCell, needsCsvForFormula, popoutEditorRows, reachAfterScroll, suggestGrid, type GridReach, type GridSuggestion } from "./grid";
@@ -6,6 +6,7 @@ import { GRID_TOOLS, gridStatusMessage, inferColumnType } from "./grid-tools";
 import { blockLines, clipboardCells, readGridClipboard, writeGridClipboard } from "./grid-clipboard";
 import { CellBar, closeMenu, csvText, FieldHelp, GridMenu, GridMenuItem, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
 import { GridDialog } from "./grid-dialog";
+import { helperFormula, openHelper, pickReferenceInto, type HelperState } from "./formula-args";
 import { closeFormula, cycleFixed, functionHint, isFormula, moveCells, rangeReference, referencedRanges, referencePlace, shiftFormula, suggestFunctions } from "./grid-formula";
 import { GridRow, type RowLook } from "./grid-row";
 import { followCells } from "./cell-drag";
@@ -23,6 +24,10 @@ import { Icon, type IconName } from "./icons";
 import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
 import { lineItems } from "./table-parts";
 import { GRID_MAX_COLUMNS, GRID_MAX_ROWS } from "./grid-growth";
+
+let HelperPanel: typeof import("./formula-helper").default | null = null;
+const loadHelper = () => import("./formula-helper").then((module) => { HelperPanel = module.default; return module; });
+const LazyHelper = lazy(loadHelper);
 
 export type GridHandle = { flush: () => Promise<boolean> };
 
@@ -48,6 +53,8 @@ type Props = {
   redo?: () => void;
   /** Opens the table→CSV conversion dialog: Markdown tables cannot hold formulas. */
   onFormula?: () => void;
+  /** What a formula would come to in a cell of a CSV sheet, without writing it. */
+  preview?: (at: GridPosition, formula: string) => Promise<string>;
   /** A cell is open or being dragged: new rows from elsewhere wait. */
   onEditing?: (editing: boolean) => void;
   workbookActions?: ReactNode;
@@ -80,7 +87,7 @@ const NUMBER_WIDTH = "3em";
 const FIELD = "[data-grid-field]";
 
 /** The Grid: a Markdown table, or a CSV block or file with formulas. It works as a spreadsheet does and edits through the shared planners. */
-export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, handle, render, edit, editCells, plan, undo, redo, onFormula,
+export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, handle, render, edit, editCells, plan, undo, redo, onFormula, preview,
   onEditing, workbookActions, onExportCsv, importAction, notePaths, tags }: Props) {
   const [selection, setSelection] = useState<GridSelection>(() => cellSelection({ row: 0, column: 0 }));
   const [query, setQuery] = useState("");
@@ -112,6 +119,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   const [conditionalOp, setConditionalOp] = useState<ConditionalOp>(">");
   const [conditionalValue, setConditionalValue] = useState("1000");
   const [conditionalFormat, setConditionalFormat] = useState<ConditionalFormat>("bold");
+  /** The formula helper: while it asks for an argument, a press on cells fills that in. */
+  const [helper, setHelper] = useState<HelperState | null>(null);
+  const helperField = useRef<HTMLInputElement>(null);
   const draftNow = useRef<Draft | null>(null);
   const draftId = useRef(0);
   const resizing = useRef<{ column: number; pointer: number; x: number; width: number } | null>(null);
@@ -224,11 +234,29 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   // The row of names stays in view anyway; a sorted or filtered view keeps only that one.
   frozenRows.current = Math.max(1, viewActive ? 1 : freeze?.row ?? 1);
 
+  const helping = helper !== null;
+  const helpingNow = useRef(helping);
+  helpingNow.current = helping;
+  // Ready before it is asked for: what is typed next is meant for it.
+  useEffect(() => { if (csv && canWrite) void loadHelper(); }, [csv, canWrite]);
+  const asking = helper?.fn != null && helper.fn.args.length > 0;
+  useEffect(() => {
+    if (!helping) return;
+    // The cells stay as they are while a formula is made of them.
+    onEditing?.(true);
+    return () => onEditing?.(draftNow.current !== null);
+  }, [helping, onEditing]);
+  // Until an argument is asked for, the formula goes to the cell that is chosen.
+  useEffect(() => {
+    if (!asking) setHelper((now) => now && (now.at.row !== active.row || now.at.column !== active.column)
+      ? { ...now, at: { row: active.row, column: active.column } } : now);
+  }, [asking, active.row, active.column]);
   function setDraft(next: Draft | null) {
     draftNow.current = next;
     setDraftState(next);
     if (!next) setPicker(null);
-    onEditing?.(next !== null);
+    else setHelper(null);
+    onEditing?.(next !== null || helpingNow.current);
   }
   function restoreDraft(edits: typeof lastEdits.current) {
     if (edits.length !== 1 || lastEdits.current !== edits) return;
@@ -481,8 +509,29 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
 
   // ---------- A reference written with the pointer ----------
 
+  function startHelper(at = active) {
+    if (!canWrite) return;
+    if (!csv) { requestConversion(); return; }
+    commitDraft();
+    if (draftNow.current) return;
+    setPlacing(null);
+    setHelper(openHelper(at));
+  }
+  function endHelper() {
+    setHelper(null);
+    focusCell(active);
+  }
+  function insertFormula(formula: string) {
+    if (!helper) return;
+    const { at } = helper;
+    setHelper(null);
+    select(at);
+    writeAt(at, formula);
+    setStatus(t("grid.insertedFormula", "Inserted {formula} into {address}.", { formula, address: gridAddress(at) }));
+  }
   const place = csv && draft ? referencePlace(draft.value, draft.caret, draft.picked ?? null) : null;
   function writeReference(from: GridPosition, to: GridPosition, whole: boolean) {
+    if (asking) { setHelper((now) => now && pickReferenceInto(now, from, to, whole)); return; }
     const now = draftNow.current;
     const where = now && referencePlace(now.value, now.caret, now.picked ?? null);
     if (!now || !where) return;
@@ -494,7 +543,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   }
   function pickReference(event: PointerEvent, at: GridPosition, line?: "columns" | "rows") {
     const lastColumn = Math.max(0, used.columns - 1);
-    const from = event.shiftKey && draft?.picked ? draft.picked.from : line === "rows" ? { ...at, column: 0 } : at;
+    const last = (asking ? helper?.picked : draft?.picked)?.from;
+    const from = event.shiftKey && last ? last : line === "rows" ? { ...at, column: 0 } : at;
     const write = (to: GridPosition) => writeReference(from, line === "rows" ? { ...to, column: lastColumn } : to, line === "columns");
     write(at);
     follow(event, write, () => undefined);
@@ -564,8 +614,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   }
   // An undo/redo changes the order again, so a message from the earlier action
   // (such as "Writing this order to the note.") must not linger (R9).
-  function actUndo() { setStatus(""); undo?.(); }
-  function actRedo() { setStatus(""); redo?.(); }
+  function actUndo() { setHelper(null); setStatus(""); undo?.(); }
+  function actRedo() { setHelper(null); setStatus(""); redo?.(); }
 
   // ---------- Selecting ----------
 
@@ -627,7 +677,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     stopDrag.current?.();
     stopDrag.current = followCells(event, { scrollers: () => scroller.current ? [scroller.current] : [], cellAt, over, end: (at, clicked) => {
       stopDrag.current = null;
-      onEditing?.(draftNow.current !== null);
+      onEditing?.(draftNow.current !== null || helpingNow.current);
       setGoal(null);
       setLineGoal(null);
       end(at, clicked);
@@ -680,6 +730,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   // ---------- A total goes where the user points ----------
 
   function startTotal() {
+    setHelper(null);
     const plan = totalPlan(seen, { ...selection, active });
     const formula = csv && !viewActive ? `=SUM(${plan.ranges.map((range) =>
       rangeReference({ row: range.top, column: range.left }, { row: range.bottom, column: range.right })).join(",")})` : null;
@@ -735,6 +786,13 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     press.current = { touch, done: false };
     if (!on) return;
     const line = on.kind === "cell" ? on.at : on.kind === "columns" ? { row: 0, column: on.index } : { row: on.index, column: 0 };
+    if (asking) {
+      press.current.done = true;
+      // Its own cell would only go round in a circle.
+      const own = on.kind === "cell" && on.at.row === helper!.at.row && on.at.column === helper!.at.column;
+      if (on.kind !== "all" && !own) pickReference(event, line, on.kind === "cell" ? undefined : on.kind);
+      return;
+    }
     if (place && on.kind !== "all" && !(on.kind === "cell" && on.at.row === draft!.at.row && on.at.column === draft!.at.column)) {
       press.current.done = true;
       pickReference(event, line, on.kind === "cell" ? undefined : on.kind);
@@ -746,7 +804,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
       return;
     }
     // A finger scrolls; what it chooses is known when it is lifted.
-    if (touch) return;
+    if (touch) { hold(event, on); return; }
     press.current.done = true;
     const add = event.ctrlKey || event.metaKey;
     if (on.kind === "cell") {
@@ -827,22 +885,48 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
   }
   function doubleClick(event: MouseEvent) {
     const on = target(event);
-    if (on?.kind !== "cell" || on.handle || !canWrite || placing || draftNow.current) return;
+    if (on?.kind !== "cell" || on.handle || !canWrite || placing || asking || draftNow.current) return;
     event.preventDefault();
     select(on.at);
     openCell(on.at);
   }
   function openMenu(at: MenuPoint, on: { row?: number; column?: number }) {
+    setHelper(null);
     commitDraft();
     setMenu({ at, ...on });
+  }
+  /** A finger that stays: the menu a right click opens. Not every phone browser reports a long press itself. */
+  function hold(event: PointerEvent, on: NonNullable<ReturnType<typeof target>>) {
+    const { clientX: x, clientY: y } = event;
+    const drop = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointermove", moved);
+      for (const name of ["pointerup", "pointercancel", "contextmenu"]) window.removeEventListener(name, drop, true);
+    };
+    const moved = (now: globalThis.PointerEvent) => { if (Math.hypot(now.clientX - x, now.clientY - y) > 10) drop(); };
+    const timer = window.setTimeout(() => {
+      drop();
+      // Lifting this finger is no tap: it would press whatever the menu has put under it.
+      const lifted = (now: globalThis.TouchEvent) => { if (now.cancelable) now.preventDefault(); };
+      window.addEventListener("touchend", lifted, { capture: true, once: true, passive: false });
+      menuFor(on, x, y);
+    }, 550);
+    window.addEventListener("pointermove", moved);
+    for (const name of ["pointerup", "pointercancel", "contextmenu"]) window.addEventListener(name, drop, true);
   }
   function contextMenu(event: MouseEvent) {
     const on = target(event);
     if (!on || on.kind === "all" || on.kind === "cell" && placing) return;
     event.preventDefault();
+    // A long press on the way to a range is no question about the cell, and one that was answered needs no second menu.
+    if (asking || menu && press.current?.touch) return;
+    menuFor(on, event.clientX, event.clientY);
+  }
+  function menuFor(on: NonNullable<ReturnType<typeof target>>, x: number, y: number) {
+    if (on.kind === "all" || on.kind === "cell" && placing) return;
     // The press that opened the menu on a phone is no tap.
     press.current = { touch: true, done: true };
-    const point = pointBox(event.clientX, event.clientY);
+    const point = pointBox(x, y);
     if (on.kind === "cell") {
       if (!ranges.some((range) => inRange(on.at, range))) select(on.at);
       openMenu(point, on.at);
@@ -917,6 +1001,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     if (canWrite) writeAt(active, csv ? value : flattenCellText(value));
   }
   function restructure(edit: TableEdit) {
+    setHelper(null);
     lastEdits.current = [];
     trackEdit(() => plan?.(edit));
   }
@@ -948,7 +1033,12 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
       // An open field protects its own Escape. A focused cell must do the same,
       // or the key reaches FullScreen and closes the whole table (N3).
       event.stopPropagation();
-      if (placing) endTotal(); else select(active);
+      if (helper) endHelper(); else if (placing) endTotal(); else select(active);
+      return;
+    }
+    if (canWrite && event.shiftKey && event.key === "F3") {
+      event.preventDefault();
+      if (csv || onFormula) startHelper();
       return;
     }
     if (placing && event.key === "Enter") {
@@ -969,6 +1059,12 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     if (event.key === " " && (ctrl || event.shiftKey)) {
       event.preventDefault();
       if (ctrl) selectWhole("columns", active.column); else selectWhole("rows", active.row);
+      return;
+    }
+    if (helper && !ctrl && !event.altKey && (event.key.length === 1 || event.key === "Enter")) {
+      // Words typed while the helper is open are for it, never for the cell.
+      const box = root.current?.querySelector<HTMLInputElement>(".formula-helper input[type=search], .formula-arg[data-active] input");
+      if (box) box.focus({ preventScroll: true }); else event.preventDefault();
       return;
     }
     if (canWrite && !placing && !ctrl && !event.altKey && !event.nativeEvent.isComposing && event.key.length === 1) {
@@ -1198,11 +1294,30 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
       </div>
     </details>;
 
-  const run = (edit: TableEdit) => () => restructure(edit);
+  // Once loaded it is there with the key that asked for it, not a moment later.
+  const FormulaHelper = HelperPanel ?? LazyHelper;
+  const canHelp = canWrite && (csv ? preview !== undefined : onFormula !== undefined);
+  const insertLabel = t("grid.insertFormula", "Insert formula…");
+  const run = (edit: TableEdit) => () => {
+    restructure(edit);
+    if (viewActive) return;
+    // The line that moved, or the new one, is the chosen one: the same choice again goes on with it.
+    const to = edit.op === "move_row" || edit.op === "move_column" ? edit.to
+      : edit.op === "insert_row" ? edit.row : edit.op === "insert_column" ? edit.column : null;
+    if (to === null) return;
+    const kind = edit.op.endsWith("row") ? "rows" as const : "columns" as const;
+    const next = selection.kind === kind ? selectLine({ ...selection, active }, kind, to, "new", used)
+      : cellSelection(kind === "rows" ? { row: to, column: active.column } : { row: active.row, column: to });
+    setSelection(next);
+    focusCell(next.active);
+    reached(kind === "rows" ? { row: to, column: 0 } : { row: 0, column: to });
+  };
   const menuItems = (on: { row?: number; column?: number }): PopItem[] => {
     const line = { row: on.row !== undefined && on.row < rows.length ? on.row : undefined,
       column: on.column !== undefined && on.column < width ? on.column : undefined };
     return [
+      ...(canHelp && on.row !== undefined && on.column !== undefined ? [{ id: "formula", icon: "formula" as const, label: insertLabel,
+        disabled: csv && on.row === 0, run: () => startHelper({ row: on.row!, column: on.column! }) }, "-" as const] : []),
       { id: "cut", icon: "cut", label: t("grid.cut", "Cut"), disabled: !canWrite, run: () => runClipboard("cut") },
       { id: "copy", icon: "copy", label: t("grid.copyShort", "Copy"), run: () => runClipboard("copy") },
       { id: "paste", icon: "paste", label: t("grid.pasteShort", "Paste"), disabled: !canWrite, run: () => runClipboard("paste") },
@@ -1215,7 +1330,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
 
   // ---------- What each row shows ----------
 
-  const read = csv && draft && isFormula(draft.value) ? referencedRanges(draft.value, rows.length) : [];
+  const writing = helper ? helperFormula(helper)?.formula : draft?.value;
+  const read = csv && writing && isFormula(writing) ? referencedRanges(writing, rows.length) : [];
   const pairs = (boxes: GridRange[], row: number): [number, number][] | undefined => {
     const found = boxes.filter((range) => row >= range.top && row <= range.bottom).map((range): [number, number] => [range.left, range.right]);
     return found.length ? found : undefined;
@@ -1251,7 +1367,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     <Icon name="chevron" className="grid-menu-caret" />
   </button>;
 
-  return <div ref={root} className="markdown-grid" aria-busy={converting} data-picking={place ? "" : undefined} data-placing={placing ? "" : undefined}
+  return <div ref={root} className="markdown-grid" aria-busy={converting} data-picking={place || asking ? "" : undefined} data-placing={placing ? "" : undefined}
     onKeyDownCapture={(event) => { if (converting) { event.preventDefault(); event.stopPropagation(); } }}>
     <div className="grid-toolbar workbook-toolbar" role="toolbar" aria-label={t("grid.toolbar", "Grid formatting")}>
       {canWrite && <div className="grid-toolgroup" role="group" aria-label={t("grid.history", "History")}>
@@ -1269,6 +1385,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
       </div>}
       {canWrite && plan && <div className="grid-toolgroup" role="group" aria-label={t("grid.structure", "Rows and columns")}>
         <GridMenu label={t("grid.insert", "Insert")} icon="plus">
+          {canHelp && <GridMenuItem icon="formula" data-insert-formula onClick={(event) => { closeMenu(event.currentTarget); startHelper(); }}>{insertLabel}</GridMenuItem>}
           {structureActions(items.slice(0, 4))}
         </GridMenu>
         <GridMenu label={t("grid.deleteMenu", "Delete")} icon="trash" wideOnly>
@@ -1387,7 +1504,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     </div>
     {statusMessage && <span className="grid-status" role="status">{statusMessage}</span>}
     <CellBar at={active} canWrite={canWrite} formula={csv} inputRef={barField} field={field("bar")} open={picker !== null && draft?.where === "bar"}
-      onCommit={commitDraft} onPopout={() => openPopout(active)} />
+      onCommit={commitDraft} onFormula={canHelp ? () => startHelper() : undefined} onPopout={() => openPopout(active)} />
     {placing && <p className="grid-placing" role="status">
       {t("grid.placeTotal", "Total {value}: choose an empty cell for it, or press Enter to use {address}.", { value: placing.value, address: gridAddress(active) })}
       <button type="button" className="secondary" onClick={endTotal}>{t("common.cancel", "Cancel")}</button>
@@ -1436,7 +1553,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     {rows.every((cells) => cells.every((cell) => !cell.trim())) && <p className="grid-empty-hint">
       {t("grid.emptyHint", "Click a cell and type. Enter: next row. Tab: next column.")}
     </p>}
-    <div ref={scroller} className="base-scroll fullscreen-table"
+    <div className="grid-stage"><div ref={scroller} className="base-scroll fullscreen-table"
       style={{ scrollPaddingTop: frozenTops[Math.min(frozenRows.current, frozenTops.length - 1)] ?? HEAD_HEIGHT, scrollPaddingInlineStart: frozenWidth }}
       onScroll={(event) => {
         if (columnPopover.current?.matches(":popover-open")) columnPopover.current.hidePopover();
@@ -1520,6 +1637,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
           })}
         </tbody>
       </table>
+    </div>
+    {helper && preview && <Suspense fallback={null}><FormulaHelper state={helper} field={helperField} holds={rows[helper.at.row]?.[helper.at.column] ?? ""}
+      onChange={setHelper} onInsert={insertFormula} onClose={endHelper} preview={preview} /></Suspense>}
     </div>
     {help}
     {menu && <PopMenu at={menu.at} label={t("grid.cellMenu", "Cells, rows and columns")} items={menuItems(menu)}

@@ -308,3 +308,9 @@ test("an Excalidraw scene is read for the preview; what is not drawn is named", 
   assert.throws(() => parseDrawing("{}"), /no elements/);
   assert.throws(() => parseDrawing("{not json"), /not valid JSON/);
 });
+
+test("footnotes on lines that follow each other are each their own", async () => {
+  const { footnoteDefinitions } = await import("../src/units.ts");
+  assert.deepEqual(footnoteDefinitions("[^1]: One.\r\n[^b]: Two\nmore of it").map(({ id }) => id), ["1", "b"]);
+  assert.deepEqual(footnoteDefinitions("Text [^1]: no"), []);
+});

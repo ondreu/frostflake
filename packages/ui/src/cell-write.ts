@@ -6,7 +6,7 @@ import { csvFences } from "./csv-fence.ts";
 import { displayedOrder } from "./grid-parity.ts";
 import { shiftFormula } from "./grid-formula.ts";
 import { t } from "./i18n.ts";
-import { csvBeside, shownForSort, type FilesBeside } from "./sheet-book.ts";
+import { csvBeside, fileValues, shownForSort, type FilesBeside } from "./sheet-book.ts";
 import type { CsvBlockEdit, DraggedCells, NoteHost, Snapshot, TableEdit } from "./host.ts";
 import { applyPatch, wholeNotePatches } from "./units.ts";
 
@@ -543,3 +543,13 @@ export class CellWriter {
 }
 
 const key = (at: Position) => `${at.row}:${at.column}`;
+
+/** What a formula would come to in the cell `at`, worked out as a saved one is; nothing is written. */
+export async function tryFormula(host: CellHost, place: CellPlace, at: Position, value: string): Promise<string> {
+  const { source } = await planCsv(host, place, { cells: [{ at, value }] });
+  const next = { ...place, note: { ...place.note, source } };
+  const rows = await readRows(host, next);
+  const computed = place.blockIndex === undefined ? await fileValues(host, place.note.path, source, rows) : await host.csvBlock(source, place.blockIndex);
+  if ("error" in computed) throw { kind: "failed", code: "invalid_sheet", message: computed.error };
+  return computed.values[at.row]?.[at.column] ?? "";
+}

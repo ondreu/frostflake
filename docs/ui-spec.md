@@ -164,6 +164,22 @@ event itself (the canvas, tasks).
   formulas in the folder's other CSV files follow, "Saved." names those files, and
   one Undo takes all of it back.
   `docs/table-formulas.md`.
+- **Insert formula…** (user, December 26) stands in a cell's menu, under Insert,
+  beside the cell's field and on Shift+F3, for CSV tables. A panel beside the
+  grid (under it on a phone) lists every function with what it does, searched by
+  name or by what it should do. Then it asks for the arguments one by one, each
+  with a hint; cells are picked in the grid by a click, a drag or a whole column.
+  Words get their quotes by themselves. The formula and its result show all the
+  time; nothing is written before Insert, and one Undo takes it back. In a
+  Markdown table the same entry offers to make it a CSV table.
+- **A row's menu** (right click on its number or a cell, or hold it on a phone)
+  has Insert row above and below, Move row up and down and Delete row, as a
+  column's has. The row that moved or was made is chosen afterwards.
+- **Footnotes** (user, December 26). The button beside Comment asks for the text
+  and writes `[^1]` at the caret and `[^1]: …` under the note's other footnotes,
+  or at its end, with the next free number; one Undo takes both. At a footnote
+  the same button goes to its text and, from there, back. A click on the number
+  and on ↩ does the same. Not in code or a table's cell.
 - **Images, files and embeds in a note** (user, December 21) show only their
   content at rest, with one bar and one menu for all of them:
   `docs/design/note-embeds.md`.
@@ -210,7 +226,8 @@ event itself (the canvas, tasks).
   - *A PDF's annotations* (user, December 24) are listed under it in its File
     object: page, kind, the marked words or the comment. The list is read from
     the PDF each time and never written into the note. A click opens the PDF's
-    own tab at the annotation, outlined, with its card.
+    own tab at the annotation, outlined, with its card. The side panel of an open
+    PDF has the same list (December 26), on a phone under Links.
   - **Copy link**, in the list and on the card of a saved mark, gives a link for
     any note, `[[file.pdf#page=3&annotation=12R&mark=1a2b3c4d|…]]`, that does the
     same. If the annotation is gone, the PDF opens at the page and says so.

@@ -16,6 +16,9 @@ import { useSettings } from "./settings";
 import { shownName, shownPath } from "./note-names.ts";
 import { useNoteWords } from "./task-parts";
 
+/** Read only for a PDF that is open. */
+const PdfAnnotations = lazy(() => import("./pdf-annotation-list"));
+
 type Similar = { path: string; score: number }[];
 
 function nameOf(path: string): { name: string; folder: string } {
@@ -295,13 +298,15 @@ type FileLinks = { rows: FileBacklinkRow[]; total: number; shown: number } | { f
  * link here" always means the vault was searched; Size and Modified appear
  * once the host reports them.
  */
-export function AttachmentSections({ host, path, kind, refresh, onOpen }: {
+export function AttachmentSections({ host, path, kind, refresh, onOpen, onPlace }: {
   host: Pick<NoteHost, "attachmentBacklinks" | "fileInfo">;
   path: string;
   kind: FileKind;
   /** Changes when files were added, moved, or removed. */
   refresh: number;
   onOpen: (path: string) => void;
+  /** A place in the open file itself was chosen. */
+  onPlace?: () => void;
 }) {
   const folder = path.includes("/") ? path.split("/").slice(0, -1).join(" / ") : t("panel.vaultRoot", "Vault");
   const saved = usePanelSections();
@@ -322,6 +327,7 @@ export function AttachmentSections({ host, path, kind, refresh, onOpen }: {
   const found = links && !("failed" in links) ? links : null;
   return (
     <>
+      {kind.kind === "pdf" && <Suspense fallback={null}><PdfAnnotations path={path} onOpened={onPlace} /></Suspense>}
       {withLinks && (
         <PanelSection id="backlinks" title={t("panel.backlinks", "Backlinks")} count={found?.rows.length} busy={!links}>
           {links && "failed" in links && <p className="ctx-empty" role="status">{t("panel.backlinksFailed", "Backlinks could not be read.")}</p>}

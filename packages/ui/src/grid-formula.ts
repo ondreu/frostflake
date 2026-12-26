@@ -26,7 +26,7 @@ function columnIndex(letters: string): number {
 }
 
 /** Strings, `[Header]`, 'Sheet'!, then a name with what follows it. Each alternative takes its token whole, so nothing inside one is read as a reference. */
-const TOKEN = /"(?:""|[^"])*"?|\[(?:\]\]|[^\]])*\]?|('(?:''|[^'])*'|[\p{L}][\p{L}\p{N}_.]*)\s*!\s*|[\p{L}$][\p{L}\p{N}_.$]*|\d+(?:\.\d+)?|[^]/gu;
+export const FORMULA_TOKEN = /"(?:""|[^"])*"?|\[(?:\]\]|[^\]])*\]?|('(?:''|[^'])*'|[\p{L}][\p{L}\p{N}_.]*)\s*!\s*|[\p{L}$][\p{L}\p{N}_.$]*|\d+(?:\.\d+)?|[^]/gu;
 const CELL = /^(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d*)$/;
 const COLUMN = /^(\$?)([A-Za-z]{1,3})$/;
 
@@ -40,7 +40,7 @@ function corner(match: RegExpExecArray): Corner {
 export function closeFormula(value: string): string {
   if (!isFormula(value)) return value;
   let open = 0;
-  for (const [text] of value.matchAll(TOKEN)) {
+  for (const [text] of value.matchAll(FORMULA_TOKEN)) {
     if (text === "(") open += 1;
     else if (text === ")") open -= 1;
     // A bracket too many, or an unfinished text or name: what was meant is not known.
@@ -52,7 +52,7 @@ export function closeFormula(value: string): string {
 /** Every reference of a formula, in order. */
 export function formulaReferences(formula: string): FormulaReference[] {
   if (!isFormula(formula)) return [];
-  const tokens = [...formula.matchAll(TOKEN)].filter(([text]) => text.trim() !== "")
+  const tokens = [...formula.matchAll(FORMULA_TOKEN)].filter(([text]) => text.trim() !== "")
     .map((match) => ({ text: match[0], start: match.index, end: match.index + match[0].length, sheet: match[1] !== undefined }));
   const found: FormulaReference[] = [];
   for (let i = 0; i < tokens.length; i += 1) {
@@ -83,7 +83,7 @@ export function sheetNames(rows: string[][]): string[] {
   const names = new Map<string, string>();
   for (const cell of rows.slice(1).flat()) {
     if (!isFormula(cell) || !cell.includes("!")) continue;
-    for (const [, qualifier] of cell.matchAll(TOKEN)) {
+    for (const [, qualifier] of cell.matchAll(FORMULA_TOKEN)) {
       if (!qualifier) continue;
       const name = qualifier.startsWith("'") ? qualifier.slice(1, -1).replaceAll("''", "'") : qualifier;
       if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
@@ -183,7 +183,7 @@ export function referencePlace(draft: string, caret: number, picked: { start: nu
   if (caret < 1) return null;
   const before = draft.slice(0, caret);
   // Inside a text or a [Header] a click is not a reference.
-  const open = [...before.matchAll(TOKEN)].at(-1)?.[0] ?? "";
+  const open = [...before.matchAll(FORMULA_TOKEN)].at(-1)?.[0] ?? "";
   if (open.startsWith("[") || (open.startsWith('"') && (open.length === 1 || !open.endsWith('"')))) return null;
   if (!/[=(+\-*/^&,:<>]\s*$/.test(before)) return null;
   const next = draft.slice(caret).trimStart();
@@ -226,7 +226,7 @@ const FUNCTION = /^[A-Za-z][A-Za-z0-9.]*$/;
 /** Functions whose name begins as the word at the caret does. */
 export function suggestFunctions(draft: string, caret: number): GridSuggestion[] {
   if (!isFormula(draft)) return [];
-  const last = [...draft.slice(0, caret).matchAll(TOKEN)].at(-1);
+  const last = [...draft.slice(0, caret).matchAll(FORMULA_TOKEN)].at(-1);
   if (!last || !FUNCTION.test(last[0]) || /^[\p{L}\p{N}_.(!:]/u.test(draft.slice(caret))) return [];
   const typed = last[0].toUpperCase();
   return FORMULA_FUNCTIONS.filter(({ name, alias }) => name.startsWith(typed) || alias?.startsWith(typed)).map(({ name, args, about }) => ({
@@ -239,7 +239,7 @@ export function functionHint(draft: string, caret: number): { name: string; args
   if (!isFormula(draft)) return null;
   const open: { name: string; argument: number }[] = [];
   let name = "";
-  for (const [token] of draft.slice(0, caret).matchAll(TOKEN)) {
+  for (const [token] of draft.slice(0, caret).matchAll(FORMULA_TOKEN)) {
     if (token === "(") open.push({ name, argument: 0 });
     else if (token === ")") open.pop();
     else if (token === "," && open.length) open[open.length - 1].argument += 1;

@@ -3056,3 +3056,15 @@ it. Core: `a_group_is_named_renamed_and_loses_its_name` and the generated
 canvases hold that naming a group changes only its label. A native webview over
 the card was tried on Linux and left out; the reasons are in
 `docs/web-embeds.md`.
+
+**Grid and editor.** Branch `claude/charming-brown-k0ybpa`.
+`web_grid_editor_probe.mjs` (new, in `web_checks.sh`) reads the file after every
+step and after every Undo. The row menu was already there for a mouse; what it
+lacked was a menu for a finger that stays where the browser reports no long
+press, and the choice staying with the row that moved. Lifting that finger
+pressed whatever the menu had put under it; the tap is now swallowed. Two
+footnotes on lines that follow each other were drawn as one; each has its own
+line. The way back from a footnote on a phone was undone by the note scrolling
+to the caret; the caret now stays where it was. Unit tests:
+`formula-helper.test.ts`, `real-core/formula-try.test.ts`,
+`real-core/footnotes.test.ts`, `open-files.test.ts`, `units.test.ts`.

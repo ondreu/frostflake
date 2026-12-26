@@ -13,7 +13,9 @@ import type { Box } from "./menu-anchor";
 // The cards a note opens at the caret to ask for one thing: a day, or the type
 // and the name of a new object. Loaded when one is first asked for.
 
-export type InsertCard = { kind: "date" | "object" | "symbol" | "tasks"; name: string; x: number; y: number };
+export type InsertCard = { kind: "date" | "object" | "symbol" | "tasks" | "footnote"; name: string; x: number; y: number;
+  /** A footnote's label, and whether the note refers to it already. */
+  id?: string; known?: boolean };
 
 export default function InsertCards({ card, host, note, sheet, onDone }: {
   card: InsertCard; host: NoteHost; sheet: boolean;
@@ -30,7 +32,21 @@ export default function InsertCards({ card, host, note, sheet, onDone }: {
     <SymbolPicker onPick={onDone} />
   </Popover>;
   if (card.kind === "tasks") return <TaskListCard note={note} anchor={at} sheet={sheet} onDone={onDone} />;
+  if (card.kind === "footnote") return <FootnoteCard id={card.id!} known={!!card.known} text={card.name} anchor={at} sheet={sheet} onDone={onDone} />;
   return <NewObjectCard host={host} name={card.name} anchor={at} sheet={sheet} onDone={onDone} />;
+}
+
+/** What a footnote says; its number and its place in the note are not the user's concern. */
+function FootnoteCard({ id, known, text, anchor, sheet, onDone }: { id: string; known: boolean; text: string; anchor: Box; sheet: boolean; onDone: (raw: string | null) => void }) {
+  const [words, setWords] = useState(text);
+  const title = known ? t("footnotes.textOf", "Text of footnote {id}", { id }) : t("footnotes.new", "Footnote {id}", { id });
+  return <Popover label={title} title={title} anchor={anchor} sheet={sheet} onClose={() => onDone(null)}>
+    <form className="insert-name" onSubmit={(event) => { event.preventDefault(); if (words.trim()) onDone(words); }}>
+      <input autoFocus aria-label={t("footnotes.text", "Footnote text")} placeholder={t("footnotes.text", "Footnote text")} value={words} enterKeyHint="done"
+        onChange={(event) => setWords(event.currentTarget.value)} />
+      <div className="actions"><button type="submit" disabled={!words.trim()}>{t("footnotes.add", "Add footnote")}</button></div>
+    </form>
+  </Popover>;
 }
 
 /** Which tasks a new list shows. More can be set in the list itself, by its "Edit overview". */

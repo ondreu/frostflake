@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { CellMark } from "./cell-write";
+import { tryFormula, type CellMark } from "./cell-write";
 import { CsvCell, useCellMarkdown, useCellParts } from "./cell-markdown";
 import { unsavedText, useCsvSheet } from "./csv-sheet";
 import { EditMark } from "./edit-mark";
@@ -71,6 +71,7 @@ export default function CsvGrid({ host, note, canWrite, onNote, onStatus, blockI
       edit={(at, value) => write([{ at, value }])} editCells={write}
       plan={canWrite ? (edit) => writer.structure(edit, rows) : undefined}
       undo={writer.canUndo() ? () => void writer.undo() : undefined} redo={writer.canRedo() ? () => void writer.redo() : undefined}
+      preview={(at, formula) => tryFormula(host, { note, blockIndex }, at, formula)}
       notePaths={suggestions.paths} tags={suggestions.tags}
       onExportCsv={() => void files.exportCsv(`${name}.csv`, rows, values)}
       workbookActions={<>
