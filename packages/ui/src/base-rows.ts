@@ -286,6 +286,42 @@ export const someRows = (host: NoteHost, base: string | null, rows: number, ask:
 /** The rows of an answer, without their groups. */
 export const rowsOf = (result: BaseResult): BaseRow[] => result.groups.flatMap((group) => group.rows);
 
-/** Whether an answer on the screen is the one to this question: an older one stays there until the next is here. */
+/** Everything an answer depends on. */
+export type Question = {
+  opened: string | null;
+  view: number;
+  at: number;
+  search: string;
+  source: string | null;
+  thisPath?: string;
+  /** Another number when files changed elsewhere, and when they did here. */
+  refresh: number;
+  version: number;
+};
+/** Whether the user asks for the same: files may have changed since. */
+const sameWish = (one: Question, other: Question): boolean => one.opened === other.opened && one.view === other.view && one.at === other.at
+  && one.search === other.search && one.source === other.source && one.thisPath === other.thisPath;
+/** Whether the answer to one is the answer to the other. */
+export const sameQuestion = (one: Question, other: Question): boolean => sameWish(one, other) && one.refresh === other.refresh && one.version === other.version;
+
+/**
+ * The path of every row of what is asked `now`. Null when the user asked for
+ * something else before they were here; asked again when only files changed.
+ * `changing` is a change of the view that is being made, whose rows are meant.
+ */
+export async function pathsNow(now: () => { question: Question; withRows: (work: (rows: BaseRows) => Promise<string[]>) => Promise<string[]> }, changing?: Promise<unknown>): Promise<string[] | null> {
+  const { opened, view, search } = now().question;
+  await changing;
+  if (!answers(now().question, opened, view, search)) return null;
+  for (;;) {
+    const { question, withRows } = now();
+    const paths = await withRows((rows) => rows.paths());
+    const next = now().question;
+    if (sameQuestion(question, next)) return paths;
+    if (!sameWish(question, next)) return null;
+  }
+}
+
+/** Whether an answer on the screen is of the same view and search: an older one stays there until the next is here. */
 export const answers = (shown: { opened: string | null; view: number; search: string } | null, opened: string | null, view: number, search: string): boolean =>
   shown?.opened === opened && shown.view === view && shown.search === search;

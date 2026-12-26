@@ -1,5 +1,6 @@
 import { typeColor } from "./type-color.ts";
 import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import "./bases.css";
 import {
   cellOf, cellText, columnProperty, countFilters, fileColumn, filterLabel, freeName, isBlank, LAYOUTS, markdownHead, markdownRow, newNoteLabel, planNewNote,
@@ -9,7 +10,7 @@ import {
   BoardLayout, CalendarLayout, canEdit, CardsLayout, ListLayout, rowTitle, TableLayout, TimelineLayout, type LayoutProps, type Row,
 } from "./base-layouts";
 import { NewBaseDialog } from "./base-new";
-import { baseViews } from "./base-rows.ts";
+import { baseViews, pathsNow } from "./base-rows.ts";
 import { GROUPS, PRINTED, useBaseRows } from "./use-base-rows.ts";
 import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPanel, LayoutPicker, PropertiesPanel, SortPanel, SummarySelect, type Change } from "./base-panels";
 import { noteEdits, type CellEdit } from "./base-cells.ts";
@@ -129,14 +130,15 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const activeDraft = draft && draft.base === opened && (draft.base !== null || draft.view === target.view) ? draft : null;
   const canPlan = !!host.planBaseViewEdit;
   const search = query.trim();
-  const place = JSON.stringify([opened, target.view]);
-  const placeNow = useRef(place);
-  placeNow.current = place;
   const source = activeDraft?.source ?? own;
   /** View changes go to the file. */
   const saves = canPlan && canWrite && target.base !== null && !host.cardOnly;
 
-  const { loaded, error, again: refreshRows, withRows } = useBaseRows(host, { opened, base: target.base, view: target.view, at: activeDraft && opened === null ? 0 : target.view, search, source, thisPath, refresh, print });
+  const { loaded, error, again: refreshRows, withRows, question } = useBaseRows(host, { opened, base: target.base, view: target.view, at: activeDraft && opened === null ? 0 : target.view, search, source, thisPath, refresh, print });
+  const asked = useRef({ question, withRows });
+  asked.current = { question, withRows };
+  /** The change of the view that is being made: until it is, nothing newer is asked. */
+  const changing = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => { if (loaded?.automatic) setAutoTabs(loaded.result.views); }, [loaded]);
   useEffect(() => {
     // A new note that the view leaves out must not seem lost.
@@ -183,21 +185,30 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   }
 
   const change: Change = (edit) => changeView({ view: target.view, ...edit });
-  async function changeView(edit: BaseViewEdit, after?: () => void, said = t("bases.viewSaved", "View changed.")): Promise<string | null> {
+  function changeView(edit: BaseViewEdit, after?: () => void, said?: string): Promise<string | null> {
+    const change = makeChange(edit, after, said);
+    changing.current = Promise.all([changing.current, change]);
+    return change;
+  }
+  async function makeChange(edit: BaseViewEdit, after?: () => void, said = t("bases.viewSaved", "View changed.")): Promise<string | null> {
     try {
+      let source: string | null = null;
       if (saves) {
         const step = await inOrder(() => writeView(host, target.base!, edit));
         if (step) setNotice({ text: said, undo: [step] });
       } else {
         const automatic = opened === null;
-        const source = activeDraft?.source ?? own ?? (automatic ? await composeBase(host, definitionEdit(fresh!)) : await host.readText(target.base!));
-        const next = (await host.planBaseViewEdit!(source, automatic ? { ...edit, view: 0 } : edit)).reduce(applyPatch, source);
+        const old = activeDraft?.source ?? own ?? (automatic ? await composeBase(host, definitionEdit(fresh!)) : await host.readText(target.base!));
+        source = (await host.planBaseViewEdit!(old, automatic ? { ...edit, view: 0 } : edit)).reduce(applyPatch, old);
         // The evaluator must take it before it replaces what is shown.
-        await baseViews(host, target.base, { source: next, ...(thisPath ? { thisPath } : {}) });
-        setDraft({ base: opened, view: target.view, source: next });
+        await baseViews(host, target.base, { source, ...(thisPath ? { thisPath } : {}) });
       }
-      after?.();
-      refreshRows([]);
+      // At once, so whoever waited for this change asks by it.
+      flushSync(() => {
+        if (source !== null) setDraft({ base: opened, view: target.view, source });
+        after?.();
+        refreshRows([]);
+      });
       return null;
     } catch (problem) {
       return errorMessage(problem);
@@ -266,7 +277,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       : t("bases.cellsChanged", "Changed {count} cells in {notes} notes.", { count: cells.length, notes }), left].filter(Boolean).join(" "), true);
   }
 
-  async function undo(steps: UndoStep[]) {
+  function undo(steps: UndoStep[]) {
+    const work = undoNow(steps);
+    if (steps.some((step) => step.path === target.base)) changing.current = Promise.all([changing.current, work]);
+    return work;
+  }
+  async function undoNow(steps: UndoStep[]) {
     setNotice(null);
     try {
       const outcome = await inOrder(() => {
@@ -277,7 +293,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     } catch (problem) {
       setNotice({ text: errorMessage(problem), problem: true });
     }
-    refreshRows(steps.map((step) => step.path));
+    flushSync(() => refreshRows(steps.map((step) => step.path)));
   }
 
   async function revert(work: () => Promise<void>) {
@@ -395,11 +411,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
 
   /** Every note of the view, on the screen or not. */
   async function selectAll() {
-    const here = place;
     try {
-      const paths = await withRows((rows) => rows.paths());
-      // Another view was opened meanwhile: they are not its notes.
-      if (placeNow.current === here) setSelected(new Set(paths));
+      const paths = await pathsNow(() => asked.current, changing.current);
+      // Null: another view, search or filter was asked for meanwhile, and they are not its notes.
+      if (paths) setSelected(new Set(paths));
     } catch (problem) { setNotice({ text: errorMessage(problem), problem: true }); }
   }
   async function copyTable() {

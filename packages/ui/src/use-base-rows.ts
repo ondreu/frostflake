@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { answers, BaseRows, Gone, isStopped } from "./base-rows.ts";
+import { answers, BaseRows, Gone, isStopped, sameQuestion, type Question } from "./base-rows.ts";
 import { errorMessage, type BaseResult, type NoteHost } from "./host";
 
 /** Rows that come with an answer; the others follow when they are scrolled to. */
@@ -25,7 +25,7 @@ export type Asked = {
   refresh: number;
   print: boolean;
 };
-export type Loaded = { opened: string | null; view: number; search: string; result: BaseResult; rows: BaseRows; automatic: boolean };
+export type Loaded = { opened: string | null; view: number; search: string; question: Question; result: BaseResult; rows: BaseRows; automatic: boolean };
 
 /**
  * One view of a base, asked again whenever it may have changed. A question
@@ -44,6 +44,8 @@ export function useBaseRows(host: NoteHost, asked: Asked) {
   const seen = useRef(refresh);
   if (seen.current !== refresh) { seen.current = refresh; written.current = null; }
   const options = { ...(source !== null ? { source } : {}), ...(thisPath ? { thisPath } : {}) };
+
+  const question: Question = { opened, view, at, search, source, thisPath, refresh, version };
 
   /** Asks again: after writing these files, or when any may have changed. */
   function again(paths: readonly string[] | null) {
@@ -69,7 +71,7 @@ export function useBaseRows(host: NoteHost, asked: Asked) {
           if (!live) return;
           if (isStopped(problem)) again([]); else setError(errorMessage(problem));
         }, before);
-        setLoaded({ opened, view, search, result, rows, automatic: base === null && source === null });
+        setLoaded({ opened, view, search, question, result, rows, automatic: base === null && source === null });
         setError("");
         // What was shown at once may be from before a change made elsewhere.
         if (result.old) again(null);
@@ -89,17 +91,18 @@ export function useBaseRows(host: NoteHost, asked: Asked) {
   }, [host, opened, view, at, refresh, version, source, thisPath, search, print]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
-   * Does something with every row of the view. An answer that is not kept any
-   * more is asked again once, and `work` starts over. `found` keeps to what is
-   * searched for now, also while the rows on the screen are of the search before.
+   * Does something with every row of the view. The answer on the screen is
+   * used only when nothing newer is asked. One that is not kept any more is
+   * asked again once, and `work` starts over. `found` keeps to what is searched
+   * for now, also while the rows on the screen are of the search before.
    */
   async function withRows<T>(work: (rows: BaseRows) => Promise<T>, found = true): Promise<T> {
     const wanted = found ? search : "";
-    if (loaded && answers(loaded, opened, view, wanted)) {
+    if (loaded && sameQuestion(loaded.question, { ...question, search: wanted })) {
       try { return await work(loaded.rows); } catch (problem) { if (!(problem instanceof Gone)) throw problem; }
     }
     return work(new BaseRows(host, await host.askBase(base, { view: at, search: wanted }, options)));
   }
 
-  return { loaded, error, again, withRows };
+  return { loaded, error, again, withRows, question };
 }

@@ -34,6 +34,13 @@ const VIEWS = ["Table", "Board", "Gallery", "Cards", "List", "Calendar", "Timeli
 const BASE = `filters: 'file.inFolder("Notes")'
 views:
 ${VIEWS.map((name) => `  - type: ${name === "Board" ? "kanban" : name.toLowerCase()}\n    name: ${name}\n    order: [file.name, status, due, size]\n${name === "Board" ? "    groupBy: status\n" : ""}${name === "Calendar" || name === "Timeline" ? "    frostflake:\n      dateField: note.due\n" : ""}${name === "Table" ? "    sort:\n      - property: size\n        direction: DESC\n" : ""}`).join("")}`;
+const IDEAS = `filters: 'file.inFolder("Notes")'
+views:
+  - type: table
+    name: Ideas
+    filters: 'status == "Idea"'
+    order: [file.name, status]
+`;
 /** What a window may hold of a view, whatever the vault has. */
 const MOST_DRAWN = 400;
 
@@ -70,16 +77,16 @@ for (const phone of [false, true]) for (const mode of ["light", "dark"]) {
   }, mode);
   await page.goto(`http://127.0.0.1:${server.address().port}/?store=opfs`);
   await page.waitForFunction(() => window.pkmSpike?.store);
-  await page.evaluate(async ({ count, base }) => {
+  await page.evaluate(async ({ count, base, ideas }) => {
     const { store } = window.pkmSpike;
     const encoder = new TextEncoder(), now = new Date();
     const files = Array.from({ length: count }, (_, at) => {
       const due = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(at % 28 + 1).padStart(2, "0")}`;
       return [`Notes/Report ${String(at).padStart(5, "0")}.md`, `---\nstatus: ${["Idea", "In progress", "Done"][at % 3]}\ndue: ${due}\nsize: ${(at * 7919) % count}\n---\nWhat was measured on day ${at}.\n`];
     });
-    files.push(["All reports.base", base]);
+    files.push(["All reports.base", base], ["Ideas.base", ideas]);
     await Promise.all(Array.from({ length: 8 }, async () => { for (let file = files.pop(); file; file = files.pop()) await store.put(file[0], encoder.encode(file[1])); }));
-  }, { count: NOTES, base: BASE });
+  }, { count: NOTES, base: BASE, ideas: IDEAS });
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   const drawn = () => page.locator(".base-view [data-path]").count();
@@ -99,7 +106,7 @@ for (const phone of [false, true]) for (const mode of ["light", "dark"]) {
 
   await check(page, `${label}: the last row is reached by scrolling`, async () => {
     const last = page.locator("tr[data-path]").filter({ hasText: /Report 00000/ });
-    for (let turn = 0; turn < 40 && !await last.count(); turn += 1) {
+    for (let turn = 0; turn < 200 && !await last.count(); turn += 1) {
       await page.evaluate(() => {
         for (let node = document.querySelector(".bv-table"); node; node = node.parentElement) if (node.scrollHeight > node.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(node).overflowY)) node.scrollTop = node.scrollHeight;
         document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight;
@@ -124,22 +131,29 @@ for (const phone of [false, true]) for (const mode of ["light", "dark"]) {
   // The menu is open and the click comes before the answer to what was just typed or opened.
   await check(page, `${label}: "Select every note here" takes the notes of the search, not those still on the screen`, async () => {
     const find = page.getByRole("textbox", { name: "Find in this view" });
-    const overtake = async (first) => {
+    const overtake = async (search, late = false) => {
       await page.getByRole("button", { name: "Base options" }).first().click();
       await page.locator("[data-select-all] button").waitFor();
-      return page.evaluate(async (search) => {
+      return page.evaluate(async ({ search, late }) => {
         const select = document.querySelector("[data-select-all] button");
         const field = document.querySelector('.base-view input[aria-label="Find in this view"]');
         const type = () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, search); field.dispatchEvent(new Event("input", { bubbles: true })); };
-        if (search !== null) { type(); await null; select.click(); }
+        if (late) { select.click(); await null; type(); }
+        else if (search !== null) { type(); await null; select.click(); }
         else { select.click(); await null; document.querySelectorAll('.base-view [role="tab"]')[1].click(); }
         return document.querySelectorAll(".base-view tr[data-path]").length;
-      }, first);
+      }, { search, late });
     };
     await page.getByRole("button", { name: "Find in this view" }).first().click();
     await find.waitFor();
-    assert.ok(await overtake("Report 00777") > 1, "the rows of the old answer are still there");
     const bar = page.locator(".bv-bar");
+    await overtake("Report 00777", true);
+    await page.waitForFunction(() => document.querySelectorAll(".base-view [data-path]").length === 1);
+    await page.waitForTimeout(1000);
+    assert.equal(await bar.count(), 0, "the notes from before a search are not selected once it is typed");
+    await find.fill("");
+    await page.waitForFunction(() => document.querySelectorAll(".base-view [data-path]").length > 1);
+    assert.ok(await overtake("Report 00777") > 1, "the rows of the old answer are still there");
     await bar.waitFor();
     assert.match(await bar.innerText(), /^1 selected/);
     await find.fill("");
@@ -149,6 +163,28 @@ for (const phone of [false, true]) for (const mode of ["light", "dark"]) {
     await page.waitForTimeout(1500);
     assert.equal(await bar.count(), 0, "the notes of a view that was left are not selected in the next");
     await page.getByRole("tab", { name: VIEWS[0] }).click();
+    await page.locator(".bv-table tbody tr[data-path]").first().waitFor();
+  });
+
+  // A phone has no chips to take a filter away with one click.
+  if (!phone) await check(page, `${label}: "Select every note here" waits for the filter that was just taken away`, async () => {
+    const open = async (name) => {
+      await page.locator(`[data-explorer-note="${name}"], [data-open-path="${name}"]`).first().click();
+    };
+    await open("Ideas.base");
+    const ideas = Math.ceil(NOTES / 3);
+    await page.waitForFunction((count) => document.querySelector(".bv-total")?.textContent.replace(/\D/g, "") === String(count), ideas);
+    await page.getByRole("button", { name: "Base options" }).first().click();
+    await page.locator("[data-select-all] button").waitFor();
+    await page.evaluate(async () => {
+      const select = document.querySelector("[data-select-all] button");
+      document.querySelector(".base-view .bv-x").click();
+      await null;
+      select.click();
+    });
+    await page.locator(".bv-bar").waitFor();
+    assert.match((await page.locator(".bv-bar").innerText()).replace(/[\s,.]/g, ""), new RegExp(`^${NOTES}selected`));
+    await open("All reports.base");
     await page.locator(".bv-table tbody tr[data-path]").first().waitFor();
   });
 

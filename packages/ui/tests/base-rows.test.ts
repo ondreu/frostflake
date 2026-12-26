@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answers, BLOCK, BaseRows, Gone } from "../src/base-rows.ts";
+import { answers, BLOCK, BaseRows, Gone, pathsNow, sameQuestion, type Question } from "../src/base-rows.ts";
 import type { BasePage, BasePageAsk, BaseResult, BaseRow } from "../src/host.ts";
 
 const row = (at: number): BaseRow => ({ path: `Note ${at}.md`, cells: [], formulas: {} }) as unknown as BaseRow;
@@ -110,4 +110,41 @@ test("the rows on the screen are not the answer to a search typed after them", (
   assert.equal(answers(shown, "All.base", 1, ""), false, "another view");
   assert.equal(answers(shown, "Other.base", 0, ""), false, "another base");
   assert.equal(answers(null, null, 0, ""), false, "nothing is here yet");
+});
+
+const asked: Question = { opened: "All.base", view: 0, at: 0, search: "", source: null, refresh: 0, version: 0 };
+const newer: [string, Partial<Question>][] = [["another base", { opened: "Other.base" }], ["another view", { view: 1, at: 1 }], ["a search", { search: "tax" }], ["a filter", { source: "filters: x" }], ["another note around it", { thisPath: "A.md" }]];
+const files: [string, Partial<Question>][] = [["files changed elsewhere", { refresh: 1 }], ["files changed here, or the base's own file", { version: 1 }]];
+
+test("rows are used again only for the very question they answer", () => {
+  assert.equal(sameQuestion(asked, { ...asked }), true);
+  for (const [what, change] of [...newer, ...files]) assert.equal(sameQuestion(asked, { ...asked, ...change }), false, what);
+});
+
+test("paths that arrive after the user asked for something else are nobody's", async () => {
+  for (const [what, change] of newer) {
+    let question = asked;
+    let asks = 0;
+    const paths = await pathsNow(() => ({ question, withRows: async () => { asks += 1; question = { ...question, ...change }; return ["Old.md"]; } }));
+    assert.deepEqual([paths, asks], [null, 1], what);
+  }
+});
+
+test("when only files changed meanwhile the paths are asked for again", async () => {
+  for (const [what, change] of files) {
+    let question = asked;
+    const given = [["Old.md"], ["New.md"]];
+    const paths = await pathsNow(() => ({ question, withRows: async () => { if (given.length === 2) question = { ...question, ...change }; return given.shift()!; } }));
+    assert.deepEqual([paths, given.length], [["New.md"], 0], what);
+  }
+});
+
+test("the paths wait for a filter that is being changed, and are nobody's when another view was opened by then", async () => {
+  for (const [change, expected, asks] of [[{ source: "filters: x" }, ["New.md"], 1], [{ opened: "Other.base" }, null, 0], [{ search: "tax" }, null, 0]] as const) {
+    let question = asked;
+    let count = 0;
+    const paths = await pathsNow(() => ({ question, withRows: async () => { count += 1; return [question === asked ? "Old.md" : "New.md"]; } }),
+      Promise.resolve().then(() => { question = { ...question, ...change }; }));
+    assert.deepEqual([paths, count], [expected, asks]);
+  }
 });
