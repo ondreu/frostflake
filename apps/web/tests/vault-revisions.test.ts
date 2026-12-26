@@ -37,3 +37,31 @@ test("a file written between the listing and the read has the time of the bytes 
   assert.equal(listing.modified("note.md"), 9);
   assert.equal(revision, Buffer.from(await crypto.subtle.digest("SHA-256", new Uint8Array(6))).toString("hex"));
 });
+
+/** Answers each call with the next of `steps`, then with the last one again. */
+const inTurn = <T>(...steps: T[]) => async () => steps.length > 1 ? steps.shift()! : steps[0];
+const hex = async (bytes: Uint8Array<ArrayBuffer>) => Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
+const at = (lastModified: number) => ({ lastModified }) as File;
+
+test("a file that is gone for a moment while it is read stays listed, at an unknown time", async () => {
+  const files = async () => [{ path: "note.md", size: 3, modified: 1 }];
+  // Gone at the look at its time, and gone at the second read.
+  for (const vault of [
+    { files, readBytes: inTurn<Uint8Array | null>(new Uint8Array(4)), readFile: inTurn<File | null>(null) },
+    { files, readBytes: inTurn<Uint8Array | null>(new Uint8Array(4), null), readFile: inTurn<File | null>(at(5)) },
+  ]) {
+    const listing = revisions(vault, null);
+    assert.deepEqual(await listing.list(), [["note.md", await hex(new Uint8Array(4))]]);
+    assert.equal(listing.modified("note.md"), null, "never the time from before the write");
+  }
+});
+
+test("bytes of a later write are not remembered under the time of the listing", async () => {
+  const listing = revisions({
+    files: async () => [{ path: "note.md", size: 3, modified: 1 }],
+    readBytes: inTurn<Uint8Array | null>(new Uint8Array(3), new Uint8Array(3).fill(1), new Uint8Array(3)),
+    readFile: inTurn<File | null>(at(5), at(5), at(1)),
+  }, null);
+  assert.deepEqual(await listing.list(), [["note.md", await hex(new Uint8Array(3).fill(1))]]);
+  assert.deepEqual(await listing.list(), [["note.md", await hex(new Uint8Array(3))]]);
+});

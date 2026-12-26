@@ -36,17 +36,19 @@ export function revisions(vault: Pick<NoteStore, "files" | "readBytes" | "readFi
         // for a write that was lost, and the mesh would turn the edit into a
         // conflict. Read again until the time belongs to the bytes; one that
         // never rests keeps the newest time, which makes it an edit.
-        if (file.modified !== null && vault.readFile) {
-          let time = file.modified;
-          for (let tries = 0; bytes !== null && tries < 3; tries += 1) {
-            const now = (await vault.readFile(file.path))?.lastModified ?? time;
-            if (now === time) break;
-            time = now;
-            bytes = await vault.readBytes(file.path);
-            reads += 1;
-          }
-          times.set(file.path, time);
+        let time = file.modified;
+        for (let tries = 0; bytes !== null && time !== null && vault.readFile && tries < 3; tries += 1) {
+          const now: number | null = (await vault.readFile(file.path))?.lastModified ?? null;
+          if (now === time) break;
+          time = now;
+          const again = now === null ? null : await vault.readBytes(file.path);
+          reads += now === null ? 0 : 1;
+          // Gone for a moment, as while it is replaced: what was read stands,
+          // at a time nobody knows. Left out, it would pass for deleted.
+          if (again === null) time = null;
+          else bytes = again;
         }
+        times.set(file.path, time);
         // Deleted between the listing and the read: the next round sees it.
         if (bytes === null) continue;
         // Still being written at the listing, and larger than it said.
@@ -56,7 +58,7 @@ export function revisions(vault: Pick<NoteStore, "files" | "readBytes" | "readFi
         }
         const revision = await sha256(bytes);
         // Cache only bytes that match the listing, not a write in between.
-        if (bytes.length === file.size && file.modified !== null && file.modified < listed - 5) {
+        if (bytes.length === file.size && file.modified !== null && time === file.modified && file.modified < listed - 5) {
           known.set(file.path, { size: file.size, modified: file.modified, revision });
         }
         pairs.push([file.path, revision]);
