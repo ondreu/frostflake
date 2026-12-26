@@ -174,7 +174,7 @@ async function scenario(viewport, theme) {
     await page.locator('[data-pick-picture="Attachments/shore.webp"]').waitFor();
     await shot("pick-picture");
     await page.getByRole("searchbox", { name: "Find a picture" }).fill("shor");
-    assert.equal(await page.locator("[data-pick-picture]").count(), 1);
+    await until("only the picture searched for", async () => await page.locator("[data-pick-picture]").count() === 1);
     await page.locator('[data-pick-picture="Attachments/shore.webp"]').click();
     await onlyCover('cover: "[[shore.webp]]"');
     await drawn(media.locator("img.note-cover-face"));
@@ -299,12 +299,23 @@ async function many() {
   try {
     await page.locator('[data-object-row="type:Recipe"]').click();
     await page.locator("img.bv-cover").first().waitFor();
-    while (await page.locator(".bv-show-more").count()) {
-      const before = await page.locator(".bv-card").count();
-      await page.locator(".bv-show-more").click();
-      await page.waitForFunction((count) => document.querySelectorAll(".bv-card").length > count, before);
-    }
-    assert.equal(await page.locator(".bv-card").count(), 1000, "every one of them can be seen");
+    // Only the cards near the view are drawn: scroll from the first to the last and note each.
+    const seen = await page.evaluate(async () => {
+      let box = document.querySelector(".bv-card");
+      while (box && !(box.scrollHeight > box.clientHeight + 100 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+      const paths = new Set();
+      for (let still = 0; still < 100;) {
+        const waiting = document.querySelector(".bv-card.bv-wait");
+        for (const card of document.querySelectorAll(".bv-card[data-path]")) paths.add(card.dataset.path);
+        const before = box.scrollTop;
+        if (!waiting) box.scrollTop += box.clientHeight / 2;
+        await new Promise((done) => setTimeout(done, 20));
+        still = box.scrollTop === before ? still + 1 : 0;
+      }
+      box.scrollTop = 0;
+      return paths.size;
+    });
+    assert.equal(seen, 1000, "every one of them can be seen");
     const frames = await page.evaluate(async () => {
       let box = document.querySelector(".bv-card");
       while (box && !(box.scrollHeight > box.clientHeight + 100 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;

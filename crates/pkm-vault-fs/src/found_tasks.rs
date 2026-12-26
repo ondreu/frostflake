@@ -489,6 +489,19 @@ mod tests {
     }
 
     #[test]
+    fn tasks_come_in_the_order_of_their_notes_on_every_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        for at in (0..60).rev().step_by(2).chain((0..60).step_by(2)) {
+            let name = format!("Note {at:02}.md");
+            write(dir.path(), &name, &format!("- [ ] do {at:02}\n"));
+        }
+        let vault = Vault::open(dir.path()).unwrap();
+        let found = vault.find_tasks(&ask()).unwrap();
+        let expected: Vec<_> = (0..60).map(|at| format!("do {at:02}")).collect();
+        assert_eq!(texts(&found), expected);
+    }
+
+    #[test]
     fn a_change_of_a_note_is_seen() {
         let (dir, vault) = vault();
         vault.find_tasks(&ask()).unwrap();

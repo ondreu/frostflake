@@ -551,6 +551,8 @@ impl Vault {
             },
         )?;
         self.note_cache.evict_stale(&visited)?;
+        // A disk names its files in an order of its own, another on each machine.
+        notes.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         Ok(NoteScan::Read(notes))
     }
 
