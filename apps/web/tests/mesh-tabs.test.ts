@@ -115,3 +115,20 @@ test("a second try to join takes the place of the first in this tab, and is not 
   joins[1].say({ id: 0, value: undefined });
   assert.equal(await second, null);
 });
+
+test("an attempt that is left while it still loads lets go at once, so one click is enough afterwards", async () => {
+  const here = { id: "three", kind: "opfs", name: "notes" } as const;
+  const host = webJoinHost({ list: () => [] } as never, () => {}, here);
+  await host.prepare!();
+  const before = joins.length;
+  void host.start("ABC-DEF-GHJ", "Browser", true).catch(() => undefined);
+  await settled();
+  assert.equal(joins.length, before + 1);
+  await host.cancel();
+  const again = webJoinHost({ list: () => [] } as never, () => {}, here);
+  const next = again.start("ABC-DEF-GHJ", "Browser", true).then(() => null, (error: Error) => error.message);
+  await settled();
+  assert.deepEqual([joins.length, joins[before].over], [before + 2, true]);
+  joins[before + 1].say({ id: 0, value: undefined });
+  assert.equal(await next, null);
+});

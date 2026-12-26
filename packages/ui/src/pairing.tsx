@@ -45,6 +45,8 @@ export interface ShowCodeHost {
 /** The new device. */
 export interface JoinHost {
   deviceName(): Promise<string>;
+  /** Fetches what joining needs, while the code is typed. */
+  prepare?(): Promise<void>;
   /** Starts looking for the device with this code; `here` joins the open vault.
    *  Rejects with `NeedsRelay` when it also has to have the link of the user's own relay. */
   start(code: string, name: string, here: boolean, relay?: string): Promise<void>;
@@ -263,6 +265,7 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
   const busy = running && status?.state !== "joined" && status?.state !== "failed" && status?.state !== "not_saved";
 
   useEffect(() => { void host.deviceName().then((suggested) => setName((typed) => typed || suggested), () => undefined); }, [host]);
+  useEffect(() => { void host.prepare?.().catch(() => undefined); }, [host]);
   // Leaving the screen ends the search.
   useEffect(() => () => { void host.cancel().catch(() => undefined); }, [host]);
   usePoll(useCallback(async () => { if (running) setStatus(await host.status()); }, [host, running]), 400);
@@ -411,6 +414,7 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
         </label>
       </>}
       {alert}
+      {waiting && <p className="instruction" role="status">{t("pair.preparing", "Getting sync ready. The first time this can take a few seconds.")}</p>}
       {!scanning && <div className="sync-setup-actions">
         <button type="submit" className={host.readCode ? "secondary" : "primary"} disabled={waiting || code.length < 11 || !name.trim()}>
           {waiting ? t("pair.connecting", "Connecting…") : t("pair.continue", "Continue")}</button>
