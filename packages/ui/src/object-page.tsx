@@ -12,9 +12,10 @@ import { Icon, iconFor } from "./icons";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
 import { isTagsKey } from "./open-tag";
-import { incoming, linkTo, mentionQuery, pluralWord, propertyChoice, propertyLabel, relationsOf, typePlural, typeWord, type Mention, type Relation } from "./object-props.ts";
+import { incoming, objectName, linksTo, linkTo, moreLinks, pluralWord, propertyChoice, propertyLabel, typePlural, typeWord, type Linked, type Mention, type Relation } from "./object-props.ts";
 import { declaredRows, newObjectTitle, selectCreatedTitle } from "./objects-model";
 import type { Said } from "./said";
+import { numbered, pathsOf } from "./vault-paths.ts";
 
 // What an object's page shows around its text: its properties in one quiet
 // column under the title, and what links to it below the text.
@@ -117,48 +118,57 @@ export function ObjectLinks({ host, path, type, types, refresh, canWrite, onOpen
   host: NoteHost; path: string; type: ObjectType; types: ObjectType[]; refresh: unknown; canWrite: boolean;
   onOpen: (path: string) => void; onStatus: (text: string) => void;
 }) {
-  const [found, setFound] = useState<{ path: string; relations: Relation[]; mentions: Mention[] } | null>(null);
+  const [found, setFound] = useState<{ path: string; relations: Relation[]; mentions: Linked } | null>(null);
+  const [again, setAgain] = useState(0);
   const [menu, setMenu] = useState<Box | null>(null);
   const [busy, setBusy] = useState(false);
   const phone = useIsMobile();
   const possible = useMemo(() => incoming(type, types), [type, types]);
   useEffect(() => {
-    let live = true;
+    const stop = new AbortController();
     // The text comes first: this reads other notes once the page has settled.
     const timer = setTimeout(() => {
-      host.queryBase(null, 0, { source: mentionQuery(type, types), thisPath: path }).then(
-        (result) => { if (live) setFound({ path, ...relationsOf(result, path, type, types) }); }, () => { if (live) setFound(null); });
+      linksTo(host, path, type, types, stop.signal).then(
+        (links) => { if (!stop.signal.aborted) setFound({ path, ...links }); }, () => { if (!stop.signal.aborted) setFound(null); });
     }, 80);
-    return () => { live = false; clearTimeout(timer); };
-  }, [host, path, type, types, refresh]);
+    return () => { stop.abort(); clearTimeout(timer); };
+  }, [host, path, type, types, refresh, again]);
   if (!found || found.path !== path) return null;
 
   async function create(relation: { type: ObjectType; property: { key: string } }) {
     if (busy || !host.createObject) return;
     setBusy(true);
     try {
-      const paths = await host.listPaths();
-      const title = newObjectTitle(relation.type.name, paths);
-      const made = await host.createObject({ type: relation.type.name, title, properties: { [relation.property.key]: linkTo(path, paths) } });
+      const [titles, same] = await Promise.all([numbered(host, newObjectTitle(relation.type.name)), pathsOf(host, { names: [objectName(path)] })]);
+      const title = newObjectTitle(relation.type.name, titles);
+      const made = await host.createObject({ type: relation.type.name, title, properties: { [relation.property.key]: linkTo(path, same) } });
       selectCreatedTitle(title, document, window, (fn) => { requestAnimationFrame(fn); });
       onOpen(made.path);
     } catch (problem) { onStatus(errorMessage(problem)); } finally { setBusy(false); }
   }
+  /** `index` of a relation, or null for the mentions. */
+  async function more(index: number | null) {
+    const next = index === null ? await moreLinks(host, found!.mentions, false) : await moreLinks(host, found!.relations[index], true);
+    if (!next) { setAgain((count) => count + 1); return; }
+    setFound((now) => now && now.path === path ? index === null ? { ...now, mentions: next } : { ...now, relations: now.relations.map((item, at) => at === index ? next as Relation : item) } : now);
+  }
+  const moreButton = (linked: Linked, index: number | null) => linked.count > linked.items.length
+    && <button type="button" className="ghost obj-link-new" data-more-links onClick={() => void more(index).catch((problem) => onStatus(errorMessage(problem)))}>{t("common.showMore", "Show more")}</button>;
   const creates = canWrite && !!host.createObject;
-  const filled = found.relations.filter((relation) => relation.items.length > 0);
+  const filled = found.relations.filter((relation) => relation.count > 0);
   const empty = possible.filter((item) => !filled.some((relation) => relation.type.name === item.type.name && relation.property.key === item.property.key));
   const shared = (relation: { type: ObjectType }) => possible.filter((item) => item.type.name === relation.type.name).length > 1;
-  const heading = (relation: Relation) => shared(relation) || possible.length > 1 || relation.items.length > 0
+  const heading = (relation: Relation) => shared(relation) || possible.length > 1 || relation.count > 0
     ? `${typePlural(relation.type)} · ${propertyLabel(relation.property.key)}` : typePlural(relation.type);
   const row = (item: Mention, detail: React.ReactNode) => <li key={item.path}><button type="button" data-linked={item.path} data-note-path={item.path} onClick={() => onOpen(item.path)}><FileIcon path={item.path} /><span className="obj-name">{item.name}</span>{detail}</button></li>;
-  if (!filled.length && !found.mentions.length && !(creates && empty.length)) return null;
+  if (!filled.length && !found.mentions.count && !(creates && empty.length)) return null;
   return <section className="obj-links" aria-label={t("objects.linked", "Linked")}>
     {filled.map((relation) => <div key={`${relation.type.name}:${relation.property.key}`} data-relation={`${relation.type.name}:${relation.property.key}`}>
-      <h3><Icon name={iconFor(relation.type.icon)} color={typeColor(relation.type)} />{heading(relation)}<span className="bv-count">{relation.items.length}</span>
+      <h3><Icon name={iconFor(relation.type.icon)} color={typeColor(relation.type)} />{heading(relation)}<span className="bv-count">{relation.count}</span>
         {creates && <button type="button" className="icobtn" disabled={busy} aria-label={t("objects.newType", "New {type}", { type: relation.type.name })} title={t("objects.newType", "New {type}", { type: relation.type.name })} onClick={() => void create(relation)}><Icon name="plus" /></button>}</h3>
-      <ul>{relation.items.map((item) => row(item, <Value value={item.note} kind="choice" relative={false} onOpen={onOpen} />))}</ul></div>)}
-    {found.mentions.length > 0 && <div data-relation="mentions"><h3><Icon name="link" />{t("objects.mentionedIn", "Mentioned in")}<span className="bv-count">{found.mentions.length}</span></h3>
-      <ul>{found.mentions.map((item) => row(item, <small>{item.type}</small>))}</ul></div>}
+      <ul>{relation.items.map((item) => row(item, <Value value={item.note} kind="choice" relative={false} onOpen={onOpen} />))}</ul>{moreButton(relation, found.relations.indexOf(relation))}</div>)}
+    {found.mentions.count > 0 && <div data-relation="mentions"><h3><Icon name="link" />{t("objects.mentionedIn", "Mentioned in")}<span className="bv-count">{found.mentions.count}</span></h3>
+      <ul>{found.mentions.items.map((item) => row(item, <small>{item.type}</small>))}</ul>{moreButton(found.mentions, null)}</div>}
     {creates && empty.length > 0 && <button type="button" className="ghost obj-link-new" disabled={busy} aria-haspopup={empty.length > 1 ? "dialog" : undefined}
       onClick={(event) => { if (empty.length === 1) void create(empty[0]); else setMenu(boxOf(event.currentTarget)); }}>
       <Icon name="plus" />{empty.length === 1 ? t("objects.newLinked", "New {type} linked here", { type: typeWord(empty[0].type) }) : t("objects.newLinkedAny", "New object linked here")}</button>}

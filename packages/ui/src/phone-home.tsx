@@ -1,3 +1,4 @@
+import { badgeText } from "./tasks-model.ts";
 import { FileIcon } from "./file-icon";
 import type { ReactNode } from "react";
 import { t } from "./i18n";
@@ -36,7 +37,7 @@ export function PhoneTiles({ tiles, onChoose }: { tiles: { id: string; label: st
   return <nav className="phone-tiles" aria-label={t("phone.more", "More screens")}>
     {tiles.map((tile) => <button key={tile.id} type="button" data-tile={tile.id} onClick={() => onChoose(tile.id)}>
       <Icon name={tile.icon} /><span>{tile.label}</span>
-      {!!tile.badge && <em className="badge" aria-label={tile.badgeLabel ?? t("phone.badge", "{count} new", { count: tile.badge })}>{tile.badge}</em>}
+      {!!tile.badge && <em className="badge" aria-label={tile.badgeLabel ?? t("phone.badge", "{count} new", { count: tile.badge })}>{badgeText(tile.badge)}</em>}
     </button>)}
   </nav>;
 }

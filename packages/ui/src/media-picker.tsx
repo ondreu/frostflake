@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { isBlank } from "./base-model.ts";
+import { rowsOf, someRows } from "./base-rows.ts";
 import { errorMessage, type Json, type NoteHost } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
@@ -59,8 +60,9 @@ export function MediaPicker({ host, from = "", role, value, onPick, onImported }
   const [way, setWay] = useState<Way>(now?.kind === "file" ? "vault" : now?.kind === "url" ? "url" : role === "cover" ? now?.kind === "color" ? "color" : "ready" : "vault");
   const [custom, setCustom] = useState(now?.kind === "color" && now.color.length === 7 ? now.color : "#8cd9e8");
   const [address, setAddress] = useState(now?.kind === "url" ? now.url : "");
-  const [pictures, setPictures] = useState<string[] | null>(null);
+  const [pictures, setPictures] = useState<{ paths: string[]; count: number; words: string } | null>(null);
   const [query, setQuery] = useState("");
+  const words = query.trim();
   const [shown, setShown] = useState(PAGE);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -69,11 +71,13 @@ export function MediaPicker({ host, from = "", role, value, onPick, onImported }
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => {
-    if (way !== "vault" || pictures) return;
-    host.queryBase(null, 0, { source: PICTURES }).then(
-      (result) => { if (live.current) setPictures(result.groups.flatMap((group) => group.rows.map((row) => row.path))); },
-      (failure) => { if (live.current) { setPictures([]); setProblem(errorMessage(failure)); } });
-  }, [host, way, pictures]);
+    if (way !== "vault") return;
+    const stop = new AbortController();
+    someRows(host, null, shown, { search: words }, { source: PICTURES, signal: stop.signal, ...(pictures ? { changed: [] } : {}) }).then(
+      (result) => { if (!stop.signal.aborted) setPictures({ paths: rowsOf(result).map((row) => row.path), count: result.shown, words }); },
+      (failure) => { if (!stop.signal.aborted) { setPictures({ paths: [], count: 0, words }); setProblem(errorMessage(failure)); } });
+    return () => stop.abort();
+  }, [host, way, words, shown]); // eslint-disable-line react-hooks/exhaustive-deps
   const target = now?.kind === "file" ? now.target : null;
   useEffect(() => { if (target) host.resolveLink(from, target).then((found) => { if (live.current) setCurrent(found?.path ?? null); }, () => {}); }, [host, from, target]);
 
@@ -93,8 +97,6 @@ export function MediaPicker({ host, from = "", role, value, onPick, onImported }
       await choose(made.path);
     } catch (failure) { if (live.current) { setProblem(errorMessage(failure)); setBusy(false); } }
   }
-  const words = query.trim().toLocaleLowerCase();
-  const found = (pictures ?? []).filter((path) => path.toLocaleLowerCase().includes(words));
   const url = addressOf(address);
   const arrows = (event: KeyboardEvent<HTMLElement>) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
@@ -123,9 +125,9 @@ export function MediaPicker({ host, from = "", role, value, onPick, onImported }
         <input type="search" aria-label={t("media.find", "Find a picture")} placeholder={t("media.find", "Find a picture")} value={query} onChange={(event) => { setQuery(event.currentTarget.value); setShown(PAGE); }} />
       </div>
       {!pictures ? <p className="bv-faint" role="status">{t("common.loading", "Loading…")}</p>
-        : found.length ? <div className="media-thumbs">{found.slice(0, shown).map((path) => <Thumb key={path} host={host} path={path} chosen={path === current} onPick={() => void choose(path)} />)}
-          {found.length > shown && <button type="button" className="ghost media-more" onClick={() => setShown(shown + PAGE)}>{t("media.more", "Show more")}</button>}</div>
-          : <p className="bv-faint" role="status">{words ? t("media.noneFound", "No picture is called that.") : t("media.none", "There are no pictures in this vault yet.")}</p>}
+        : pictures.count ? <div className="media-thumbs">{pictures.paths.map((path) => <Thumb key={path} host={host} path={path} chosen={path === current} onPick={() => void choose(path)} />)}
+          {pictures.count > pictures.paths.length && <button type="button" className="ghost media-more" onClick={() => setShown(shown + PAGE)}>{t("media.more", "Show more")}</button>}</div>
+          : <p className="bv-faint" role="status">{pictures.words ? t("media.noneFound", "No picture is called that.") : t("media.none", "There are no pictures in this vault yet.")}</p>}
     </>}
     {way === "url" && <form className="media-address" onSubmit={(event) => { event.preventDefault(); if (url) onPick(url); }}>
       <input type="text" inputMode="url" autoFocus data-autofocus aria-label={t("media.address", "Address of a picture")} placeholder="https://…" value={address} autoCapitalize="off" spellCheck={false}

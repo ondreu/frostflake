@@ -6,6 +6,7 @@ import { searchModel } from "./search-model.ts";
 import { removeVectors } from "./search-vectors.ts";
 import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { noteTexts } from "./note-texts.ts";
+import { baseDesk } from "./base-desk.ts";
 import { isTemplatePath } from "../../../packages/ui/src/objects-model.ts";
 import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type Json, type PropertyEdit, type RulePreview, type VaultRules } from "../../../packages/ui/src/host.ts";
 import { loadSheets, loadTables, localNow, modelRuntime, type Core, type DetectionRequest } from "./core.ts";
@@ -27,7 +28,7 @@ import { inboxCandidates, pairs, previewCandidates, ruledDaily } from "./vault-r
 import type { NoteStore } from "./storage.ts";
 import { folderMethods } from "./folder-host.ts";
 import { aiFiles } from "./ai-files.ts";
-import { baseViewRows, breather, describeHostError, formatBrowserDetail, isShapedHostError, noteReadFailure } from "./note-open.ts";
+import { breather, describeHostError, formatBrowserDetail, isShapedHostError, noteReadFailure } from "./note-open.ts";
 import {
   isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
   trashMetaPath, trashMetaText, trashPathFor, type TrashMeta,
@@ -983,6 +984,8 @@ export function browserHost(
     return `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
   };
   const allNotes = noteTexts(store);
+  // Template files are shapes, not objects: none is a card or a row on any host.
+  const bases = baseDesk(store, () => host.detectConventions!({ rulesOnly: true }).then((found) => found.templates_folder ?? "Templates").catch(() => null));
   type NoteTasks = { path: string; revision: string; tasks: VaultTask[]; properties?: Record<string, unknown> };
   /** Tasks by note, read again only when the note or the filter tag changed. */
   const taskCache = new Map<string, NoteTasks & { filter: string }>();
@@ -3425,15 +3428,7 @@ export function browserHost(
       onWrite();
       return { copied, skipped };
     },
-    async queryBase(base, view, options) {
-      // Every file the browser stores outside hidden folders: notes read as
-      // text, other files with file facts only; local wall-clock time.
-      const offset = -new Date().getTimezoneOffset() * 60_000;
-      // Template files are shapes, not objects: a template must not appear
-      // as a card or row in Bases/Objects views on any host.
-      const templatesFolder = await host.detectConventions?.({ rulesOnly: true }).then((found) => found.templates_folder ?? "Templates").catch(() => null);
-      const vault = await allNotes.withFiles();
-      const notes = baseViewRows(vault.files.filter(({ path }) => !isTemplatePath(path, templatesFolder)), vault.notes);
+    async askBase(base, ask, options) {
       let source: string | null = options?.source ?? null;
       if (source === null && base !== null) {
         try {
@@ -3443,13 +3438,16 @@ export function browserHost(
           throw failed("note_not_found", `The base ${base} could not be read: ${describe(error)}`);
         }
       }
+      // `this` is the note the base is embedded in, else the base itself; dates are local wall-clock time.
+      const path = options?.thisPath ?? base ?? undefined;
       try {
-        // `this` is the note the base is embedded in, else the base itself.
-        return await core.queryBase(source, view, Date.now() + offset, notes, options?.thisPath ?? base ?? undefined);
+        return await bases.ask({ base: source, path, ask, now_ms: Date.now() - new Date().getTimezoneOffset() * 60_000 }, options?.changed ?? null, options?.signal);
       } catch (error) {
-        throw failed("invalid_base", (error as { message?: string }).message ?? describe(error));
+        const said = error as { code?: string; message?: string } | null;
+        throw said?.code === "stopped" ? said : failed("invalid_base", said?.message ?? describe(error));
       }
     },
+    basePage: (id, ask) => bases.page(id, ask),
     async createBaseFile({ path, view, source }) {
       if (!(await this.capabilities()).write) throw failed("read_only", "This vault is read-only.");
       if (!/\.base$/i.test(path) || path.split("/").some((part) => part === "" || part === "." || part === ".." || part.startsWith("."))) {
@@ -3465,21 +3463,16 @@ export function browserHost(
       }
       let text = source;
       if (text === undefined) {
-        // The same notes the automatic query evaluates, in the same order.
-        const vault = await allNotes.withFiles();
-        const notes = baseViewRows(vault.files.filter(({ path }) => !/\.base$/i.test(path)), vault.notes);
-        const sheets = await loadSheets();
-        const request = new TextEncoder().encode(JSON.stringify({ view: view ?? 0, notes }));
-        const [status, bytes] = sheets.call("pkm_automatic_base_source", [request]);
-        const output = JSON.parse(new TextDecoder().decode(bytes));
-        if (status !== 0 || typeof output?.source !== "string") {
-          throw failed("invalid_base", output?.error ?? "This automatic view cannot be saved as a file.");
+        // From the same notes the automatic view shows.
+        try {
+          text = await bases.source(view ?? 0);
+        } catch (error) {
+          throw failed("invalid_base", (error as { message?: string }).message ?? "This automatic view cannot be saved as a file.");
         }
-        text = output.source as string;
       } else {
         // Text that is not a base is refused before anything is written.
         try {
-          await core.queryBase(text, 0, 0, [], path);
+          await core.checkBase(text, path);
         } catch (error) {
           throw failed("invalid_base", (error as { message?: string }).message ?? describe(error));
         }

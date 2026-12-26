@@ -16,6 +16,8 @@ import { json, proposeVaultWrite, runVaultRead, taskFacts, VAULT_READS, VAULT_WR
 import type { DailySettings } from "./host.ts";
 import { MEMORY_TOOLS, proposeMemory } from "./ai-assistants.ts";
 import { insideSelection, locate, ONLY_SELECTION, OutsideSelection, SELECTION_LOST, SELECTION_WRITES, selectionHost, sliceBytes, type ScopeBox } from "./ai-selection.ts";
+import { findTasks } from "./task-list.ts";
+import { findPaths, isThere, MOST } from "./vault-paths.ts";
 
 export { planReplace, resolvePath, type ChangePreview, type NoteEdit, type ProposedChange } from "./ai-change.ts";
 export { loadedGroups, type GroupName } from "./ai-tool-specs.ts";
@@ -295,8 +297,7 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
       let target = str(args.new_path).trim().replace(/^\/+/, "");
       needs(target, "The new path is empty.");
       if (!/\.[a-z0-9]+$/i.test(target)) target += ".md";
-      const paths = new Set(await host.listPaths());
-      needs(!paths.has(target), `${target} already exists.`);
+      needs(!await isThere(host, target), `${target} already exists.`);
       const note = await host.readNote(path);
       return {
         id: changeId(), title: `Move ${path} → ${target}`, preview: { path, before: path, after: target }, reversible: true, move: true,
@@ -329,9 +330,11 @@ async function countByDay(host: NoteHost, from: string, to: string) {
   const day = /^\d{4}-\d{2}-\d{2}$/;
   needs(day.test(from) && day.test(to) && from <= to, "Give both days as YYYY-MM-DD, the earlier one first.");
   let times: { path: string; modified: number }[];
+  let missed = 0;
   if (host.noteTimes) times = await host.noteTimes();
   else {
-    const paths = (await host.listPaths()).filter((path) => /\.md$/i.test(path));
+    const [{ paths, total }] = await findPaths(host, [{ endings: [".md"], limit: MOST }]);
+    missed = total - paths.length;
     times = [];
     for (let at = 0; at < paths.length; at += 50) {
       const infos = await Promise.all(paths.slice(at, at + 50).map((path) => host.fileInfo!(path).catch(() => null)));
@@ -350,7 +353,7 @@ async function countByDay(host: NoteHost, from: string, to: string) {
     const folder = path.includes("/") ? path.slice(0, path.indexOf("/")) : "(no folder)";
     folders.set(folder, (folders.get(folder) ?? 0) + 1);
   }
-  return { counted: "notes by the day they last changed", total: [...days.values()].reduce((sum, value) => sum + value, 0),
+  return { counted: "notes by the day they last changed", ...(missed ? { incomplete: `${missed} notes were not looked at: the vault is too large to count all of them` } : {}), total: [...days.values()].reduce((sum, value) => sum + value, 0),
     days: Object.fromEntries(days), folders: Object.fromEntries([...folders].sort((a, b) => b[1] - a[1])) };
 }
 
@@ -470,8 +473,8 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
         return json(notes.slice(0, 200));
       }
       case "list_tasks": {
-        const tasks = await host.listTasks!({ globalFilter: await host.taskFilter?.() || null });
-        const shown = tasks.filter((task) => args.include_done || (task.status !== "done" && task.status !== "cancelled")).slice(0, 100);
+        const { tasks } = await findTasks(host, { global_filter: await host.taskFilter?.() || null, today: "", ...args.include_done ? {} : { columns: ["todo", "in_progress"] } });
+        const shown = tasks.slice(0, 100);
         context.report?.({ kind: "read", label: "Listed tasks", paths: [] });
         return json(shown.map(taskFacts));
       }

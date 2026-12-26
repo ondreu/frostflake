@@ -1,19 +1,22 @@
 import { typeColor } from "./type-color.ts";
 import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import "./bases.css";
-import { firstRows,
-  cellOf, cellText, columnProperty, countFilters, fileColumn, filterLabel, freeName, isBlank, LAYOUTS, markdownTable, newNoteLabel, planNewNote,
+import {
+  cellOf, cellText, columnProperty, countFilters, fileColumn, filterLabel, freeName, isBlank, LAYOUTS, markdownHead, markdownRow, newNoteLabel, planNewNote,
   propertyChoices, sameColumn, todayIso, type PropertyChoice, type ValueKind,
 } from "./base-model.ts";
 import {
   BoardLayout, CalendarLayout, canEdit, CardsLayout, ListLayout, rowTitle, TableLayout, TimelineLayout, type LayoutProps, type Row,
 } from "./base-layouts";
 import { NewBaseDialog } from "./base-new";
+import { baseViews, pathsNow } from "./base-rows.ts";
+import { GROUPS, PRINTED, useBaseRows } from "./use-base-rows.ts";
 import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPanel, LayoutPicker, PropertiesPanel, SortPanel, SummarySelect, type Change } from "./base-panels";
 import { noteEdits, type CellEdit } from "./base-cells.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { editorKind, ValueEditor } from "./base-values";
-import { applyPatch, composeBase, createRow, definitionEdit, notePaths, undoSteps, writeProperty, writeView, type UndoStep } from "./base-write.ts";
+import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, undoSteps, writeProperty, writeView, type UndoStep } from "./base-write.ts";
 import { errorMessage, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
 import { t } from "./i18n";
@@ -51,7 +54,7 @@ type Panel = { at?: Box } & (
   | { kind: "new"; preset: Record<string, Json> } | { kind: "rename" | "kind"; key: string; name: string }
   | { kind: "cell"; row: Row; id: string }
 );
-type Notice = { text: string; undo?: UndoStep[]; /** An undo of more than values. */ revert?: () => Promise<void>; open?: string; problem?: boolean; /** Until it is closed: many notes changed at once. */ stays?: boolean };
+type Notice = { text: string; /** Many files are being written: this ends it after the one under way. */ stop?: () => void; undo?: UndoStep[]; /** An undo of more than values. */ revert?: () => Promise<void>; open?: string; problem?: boolean; /** Until it is closed: many notes changed at once. */ stays?: boolean };
 /** Changes that are only on screen: the base cannot be saved, or has no file yet. */
 type Draft = { base: string | null; view: number; source: string };
 
@@ -72,8 +75,10 @@ export type FileOverview = { kind: FileKind; label: string; icon: string; /** Ma
 /** Properties the app or the format gives a meaning of their own. */
 const FIXED = /^(type|frostflake|tags|aliases|cssclasses)$/;
 
-/** Rows drawn at first; a button shows more. */
-const PAGE = 400;
+/** Rows a table on the clipboard has. */
+const COPIED = 20_000;
+/** From this many files on, a change says how far it is and can be stopped. */
+const MANY = 25;
 
 export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, embedded = false, documentTitle, thisPath, object, files, onChanged }: {
   host: NoteHost;
@@ -102,9 +107,6 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   // A query result is kept together with the target it was requested for.
   // Rendering it for a different view would briefly show that view's columns
   // with the previous view's rows, which reads as a view that does not filter.
-  const [loaded, setLoaded] = useState<{ base: string | null; view: number; result: BaseResult } | null>(null);
-  const [error, setError] = useState("");
-  const [version, setVersion] = useState(0);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -114,8 +116,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [registry, setRegistry] = useState<{ types: Record<string, string>; revision: string | null }>({ types: {}, revision: null });
   const [autoTabs, setAutoTabs] = useState<BaseResult["views"]>([]);
-  const page = useContext(PrintContext) ? Infinity : PAGE;
-  const [shown, setShown] = useState(page);
+  const [folders, setFolders] = useState<string[]>([]);
+  const print = useContext(PrintContext) !== null;
   const flush = useRef<(() => void) | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   /** The template picked for the object being made. */
@@ -127,66 +129,54 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const own = target.files ? fileBaseSource(target.files) : target.tag ? tagBaseSource(target.tag, objects) : null;
   const activeDraft = draft && draft.base === opened && (draft.base !== null || draft.view === target.view) ? draft : null;
   const canPlan = !!host.planBaseViewEdit;
+  const search = query.trim();
+  const source = activeDraft?.source ?? own;
   /** View changes go to the file. */
   const saves = canPlan && canWrite && target.base !== null && !host.cardOnly;
 
+  const { loaded, error, again: refreshRows, withRows, question } = useBaseRows(host, { opened, base: target.base, view: target.view, at: activeDraft && opened === null ? 0 : target.view, search, source, thisPath, refresh, print });
+  const asked = useRef({ question, withRows });
+  asked.current = { question, withRows };
+  /** The change of the view that is being made: until it is, nothing newer is asked. */
+  const changing = useRef<Promise<unknown>>(Promise.resolve());
+  useEffect(() => { if (loaded?.automatic) setAutoTabs(loaded.result.views); }, [loaded]);
   useEffect(() => {
-    let live = true;
-    const { base, view } = target;
-    const onFile = activeDraft && opened === null ? 0 : view;
-    const source = activeDraft?.source ?? own;
-    host.queryBase(base, onFile, { ...(source !== null ? { source } : {}), ...(thisPath ? { thisPath } : {}) }).then(
-      (result) => {
-        if (!live) return;
-        setLoaded({ base: opened, view, result });
-        setError("");
-        if (opened === null && !activeDraft) setAutoTabs(result.views);
-        // A new note that the view leaves out must not seem lost.
-        if (created.current) {
-          const path = created.current;
-          created.current = null;
-          if (!result.groups.some((group) => group.rows.some((row) => row.path === path))) {
-            setNotice({ text: t("bases.createdElsewhere", "Created “{name}”, but this view’s filters leave it out.", { name: rowTitle({ path, cells: [] }) }), open: path });
-          }
-        }
-      },
-      (problem) => { if (live) { setLoaded(null); setError(errorMessage(problem)); } },
-    );
-    return () => { live = false; };
-  }, [host, opened, target.view, refresh, version, activeDraft?.source, thisPath]);
-  useEffect(() => { setSelected(new Set()); setShown(page); }, [opened, target.view, page]);
+    // A new note that the view leaves out must not seem lost.
+    const path = created.current;
+    if (!loaded || !path) return;
+    created.current = null;
+    void withRows((rows) => rows.fetch(path), false).then((found) => {
+      if (!found) setNotice({ text: t("bases.createdElsewhere", "Created “{name}”, but this view’s filters leave it out.", { name: rowTitle({ path, cells: [] }) }), open: path });
+    }, () => {});
+  }, [loaded]);
+  useEffect(() => { setSelected(new Set()); }, [opened, target.view]);
   useEffect(() => { setQuery(""); setFinding(false); setNotice(null); setPanel(null); setDraft(null); }, [opened]);
   useEffect(() => {
     let live = true;
     host.listPropertyTypes?.().then((next) => { if (live) setRegistry(next); }, () => {});
     return () => { live = false; };
-  }, [host, refresh, version]);
+  }, [host, refresh, loaded]);
   useEffect(() => {
     if (!notice || notice.problem || notice.stays) return;
     const timer = setTimeout(() => setNotice(null), 12_000);
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const fresh = loaded && loaded.base === opened && loaded.view === target.view ? loaded.result : null;
+  const fresh = loaded && loaded.opened === opened && loaded.view === target.view ? loaded.result : null;
   const choices = useMemo(() => {
     const plain = fresh ? propertyChoices(fresh, registry.types) : [];
     return object && fresh ? typedChoices(plain, object.type, object.types) : plain;
   }, [fresh, registry, object?.type, object?.types]);
-  const found = useMemo(() => {
-    const wanted = query.trim().toLocaleLowerCase();
-    if (!fresh || !wanted) return fresh;
-    const groups = fresh.groups.map((group) => ({
-      ...group, rows: group.rows.filter((row) => [row.path, ...row.cells.map(cellText)].some((text) => text.toLocaleLowerCase().includes(wanted))),
-    })).filter((group) => group.rows.length > 0);
-    return { ...fresh, groups, total: groups.reduce((count, group) => count + group.rows.length, 0) };
-  }, [fresh, query]);
-  const drawn = useMemo(() => {
-    if (!found) return found;
-    const columns = object ? found.columns.map((column) => ({ ...column, name: choices.find((choice) => sameColumn(choice.id, column.id))?.name ?? column.name })) : found.columns;
-    return { ...found, columns, ...firstRows(found.groups, shown) };
-  }, [found, shown, choices, object]);
+  const drawn = useMemo(() => fresh && (object
+    ? { ...fresh, columns: fresh.columns.map((column) => ({ ...column, name: choices.find((choice) => sameColumn(choice.id, column.id))?.name ?? column.name })) } : fresh), [fresh, choices, object]);
+  const filtering = panel?.kind === "filter";
+  useEffect(() => {
+    if (!filtering) return;
+    let live = true;
+    void withRows((rows) => rows.folders(), false).then((next) => { if (live) setFolders(next); }, () => {});
+    return () => { live = false; };
+  }, [filtering, loaded]);
 
-  const refreshRows = () => setVersion((count) => count + 1);
   /** Writes run one after another, so two quick clicks both count. */
   function inOrder<T>(work: () => Promise<T>): Promise<T> {
     const next = queue.current.then(work, work);
@@ -195,21 +185,30 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   }
 
   const change: Change = (edit) => changeView({ view: target.view, ...edit });
-  async function changeView(edit: BaseViewEdit, after?: () => void, said = t("bases.viewSaved", "View changed.")): Promise<string | null> {
+  function changeView(edit: BaseViewEdit, after?: () => void, said?: string): Promise<string | null> {
+    const change = makeChange(edit, after, said);
+    changing.current = Promise.all([changing.current, change]);
+    return change;
+  }
+  async function makeChange(edit: BaseViewEdit, after?: () => void, said = t("bases.viewSaved", "View changed.")): Promise<string | null> {
     try {
+      let source: string | null = null;
       if (saves) {
         const step = await inOrder(() => writeView(host, target.base!, edit));
         if (step) setNotice({ text: said, undo: [step] });
       } else {
         const automatic = opened === null;
-        const source = activeDraft?.source ?? own ?? (automatic ? await composeBase(host, definitionEdit(fresh!)) : await host.readText(target.base!));
-        const next = (await host.planBaseViewEdit!(source, automatic ? { ...edit, view: 0 } : edit)).reduce(applyPatch, source);
+        const old = activeDraft?.source ?? own ?? (automatic ? await composeBase(host, definitionEdit(fresh!)) : await host.readText(target.base!));
+        source = (await host.planBaseViewEdit!(old, automatic ? { ...edit, view: 0 } : edit)).reduce(applyPatch, old);
         // The evaluator must take it before it replaces what is shown.
-        await host.queryBase(target.base, 0, { source: next, ...(thisPath ? { thisPath } : {}) });
-        setDraft({ base: opened, view: target.view, source: next });
+        await baseViews(host, target.base, { source, ...(thisPath ? { thisPath } : {}) });
       }
-      after?.();
-      refreshRows();
+      // At once, so whoever waited for this change asks by it.
+      flushSync(() => {
+        if (source !== null) setDraft({ base: opened, view: target.view, source });
+        after?.();
+        refreshRows([]);
+      });
       return null;
     } catch (problem) {
       return errorMessage(problem);
@@ -230,12 +229,30 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       : t("bases.savedOne", "Saved in “{name}”.", { name: rowTitle({ path: notes[0], cells: [] }) }));
   }
 
+  /** For work on many files: says how far it is and lets the user end it. The function it gives is true once they did. */
+  function progress(all: number, text: (done: number, all: number) => string) {
+    let stopped = false;
+    let last = 0;
+    return async (done: number): Promise<boolean> => {
+      if (all >= MANY && Date.now() - last > 200) {
+        last = Date.now();
+        setNotice({ text: text(done, all), stop: () => { stopped = true; }, stays: true });
+        // A click on Stop gets its turn between two files.
+        await new Promise((next) => setTimeout(next));
+      }
+      return stopped;
+    };
+  }
+
   /** Writes each note once, says what was not saved, and gives everything that was one Undo. */
   async function editNotes(edits: { path: string; edit: PropertyEdit }[], said: (notes: number) => string, stays = false): Promise<boolean> {
     const steps: UndoStep[] = [];
     const failed: string[] = [];
+    let left = 0;
     await inOrder(async () => {
-      for (const { path, edit } of edits) {
+      const going = progress(edits.length, (done, all) => t("bases.saving", "Changing {done} of {all} notes…", { done, all }));
+      for (const [index, { path, edit }] of edits.entries()) {
+        if (await going(index)) { left = edits.length - index; break; }
         try {
           const step = await (applyProperty ? applyProperty(path, edit) : writeProperty(host, path, edit));
           if (step) steps.push(step);
@@ -244,9 +261,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         }
       }
     });
-    if (failed.length) setNotice({ text: t("bases.notSaved", "Not saved – {failed}", { failed: failed.join("; ") }), problem: true, undo: steps.length ? steps : undefined });
-    else if (steps.length) setNotice({ text: said(steps.length), undo: steps, stays });
-    refreshRows();
+    const stopped = left ? t("bases.stoppedAt", "Stopped: {count} notes were not changed.", { count: left }) : "";
+    if (failed.length) setNotice({ text: [t("bases.notSaved", "Not saved – {failed}", { failed: named(failed, "; ") }), stopped].filter(Boolean).join(" "), problem: true, undo: steps.length ? steps : undefined });
+    else if (steps.length || left) setNotice({ text: [steps.length ? said(steps.length) : "", stopped].filter(Boolean).join(" "), undo: steps.length ? steps : undefined, stays: stays || !!left });
+    refreshRows(edits.map((item) => item.path));
     return !failed.length;
   }
 
@@ -259,25 +277,23 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       : t("bases.cellsChanged", "Changed {count} cells in {notes} notes.", { count: cells.length, notes }), left].filter(Boolean).join(" "), true);
   }
 
-  async function undo(steps: UndoStep[]) {
+  function undo(steps: UndoStep[]) {
+    const work = undoNow(steps);
+    if (steps.some((step) => step.path === target.base)) changing.current = Promise.all([changing.current, work]);
+    return work;
+  }
+  async function undoNow(steps: UndoStep[]) {
     setNotice(null);
-    const kept: string[] = [];
-    let failed = 0;
     try {
-      await inOrder(async () => {
-        const outcome = await undoSteps(host, steps);
-        for (const path of outcome.refused) kept.push(path);
-        for (const item of outcome.failed) { failed += 1; kept.push(`${item.path}: ${errorMessage(item.problem)}`); }
+      const outcome = await inOrder(() => {
+        const going = progress(steps.length, (done, all) => t("bases.undoing", "Undoing {done} of {all}…", { done, all }));
+        return undoSteps(host, steps, going);
       });
-      setNotice(kept.length
-        ? { text: failed
-          ? t("bases.undoFailed", "Not undone: {files}", { files: kept.join(", ") })
-          : t("bases.undoRefused", "Not undone: {files} changed in the meantime.", { files: kept.join(", ") }), problem: true }
-        : { text: t("bases.undone", "Undone.") });
+      setNotice(undoNotice(outcome, errorMessage));
     } catch (problem) {
       setNotice({ text: errorMessage(problem), problem: true });
     }
-    refreshRows();
+    flushSync(() => refreshRows(steps.map((step) => step.path)));
   }
 
   async function revert(work: () => Promise<void>) {
@@ -285,7 +301,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     try { await inOrder(work); setNotice({ text: t("bases.undone", "Undone.") }); }
     catch (problem) { setNotice({ text: operationProblem(problem, t), problem: true, revert: work }); }
     (object?.onChanged ?? onChanged)?.();
-    refreshRows();
+    refreshRows(null);
   }
 
   /** Puts objects in the trash one by one; what went there before a refusal can still come back. */
@@ -293,7 +309,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     const gone: string[] = [];
     let refused = "";
     await inOrder(async () => {
-      for (const path of notePaths(paths)) {
+      const notes = notePaths(paths);
+      const going = progress(notes.length, (done, all) => t("objects.trashing", "Moving {done} of {all} to the trash…", { done, all }));
+      for (const [index, path] of notes.entries()) {
+        if (await going(index)) break;
         try {
           const { trashPath } = await host.deleteNote!({ path, expectedRevision: (await host.readNote(path)).revision });
           if (trashPath) gone.push(trashPath);
@@ -305,10 +324,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     setNotice({ text: refused ? `${text} ${t("bases.notSaved", "Not saved – {failed}", { failed: refused })}`.trim() : text, problem: !!refused || undefined,
       ...(gone.length ? { revert: async () => { while (gone.length) { await host.restoreFromTrash!(gone[gone.length - 1]); gone.pop(); } } } : {}) });
     object?.onChanged();
-    refreshRows();
+    refreshRows(null);
   }
 
-  if (!fresh || !found || !drawn) return <section className={error ? "base-view" : "base-view-loading"} aria-label={t("bases.base", "Base")}>
+  if (!fresh || !drawn || !loaded) return <section className={error ? "base-view" : "base-view-loading"} aria-label={t("bases.base", "Base")}>
     {/* Where it stays once the rows are there: a name being typed goes on. */}
     {!embedded && documentTitle && <header className="bv-top">{documentTitle}</header>}
     {error ? <p className="notice" role="alert">{error}</p> : <p className="instruction" role="status">{t("common.loading", "Loading…")}</p>}
@@ -323,19 +342,17 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const canCreate = canWrite && !!host.createNote && !host.cardOnly && !applyProperty && !files;
   const newLabel = object ? t("bases.newOfType", "New {type}", { type: typeWord(object.type) }) : newNoteLabel(definition);
   const today = todayIso();
-  const allNotes = !files && fresh.groups.every((group) => group.rows.every((row) => /\.md$/i.test(row.path)));
-  const count = object ? object.elsewhere ? found.total === 1 ? t("objects.onePage", "1 page") : t("objects.pages", "{count} pages", { count: found.total }) : countOf(found.total, object.type) : allNotes ? (found.total === 1 ? t("bases.oneNote", "1 note") : t("bases.notes", "{count} notes", { count: found.total }))
-    : (found.total === 1 ? t("bases.oneFile", "1 file") : t("bases.files", "{count} files", { count: found.total }));
+  const allNotes = !files && fresh.notesOnly;
+  // What is searched for is counted as far as it is found.
+  const total = loaded.search ? fresh.shown : fresh.total;
+  const count = object ? object.elsewhere ? total === 1 ? t("objects.onePage", "1 page") : t("objects.pages", "{count} pages", { count: total }) : countOf(total, object.type) : allNotes ? (total === 1 ? t("bases.oneNote", "1 note") : t("bases.notes", "{count} notes", { count: total }))
+    : (total === 1 ? t("bases.oneFile", "1 file") : t("bases.files", "{count} files", { count: total }));
   const close = () => { setPanel(null); flush.current = null; };
   /** A click outside an editor keeps what was typed. */
   const closeKeeping = () => { const save = flush.current; close(); save?.(); };
   const at = (event: { currentTarget: Element }) => boxOf(event.currentTarget);
-  const folders = [...new Set(fresh.groups.flatMap((group) => group.rows.map((row) => row.path)))]
-    .flatMap((path) => path.split("/").slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join("/")))
-    .filter((folder, index, all) => folder && all.indexOf(folder) === index).sort();
-
   const layoutProps: LayoutProps = {
-    host, result: drawn, choices, canWrite, canArrange: canArrange && !embedded, mobile, relative: settings.relativeDates, loadRemote: settings.loadRemote,
+    host, result: drawn, rows: loaded.rows, print, choices, canWrite, canArrange: canArrange && !embedded, mobile, relative: settings.relativeDates, loadRemote: settings.loadRemote,
     selected: canWrite && !embedded && (!mobile || selected.size > 0) ? selected : null,
     onSelect: (path, on) => setSelected((now) => { const next = new Set(now); if (on) next.add(path); else next.delete(path); return next; }),
     onOpen, onEdit: (row, id, element) => setPanel({ kind: "cell", row, id, at: boxOf(element) }),
@@ -374,6 +391,59 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     if (!key || FIXED.test(key) || !objects || embedded || !canWrite || !host.previewBulkChange || object?.type.properties.find((item) => item.key === key)?.auto) return undefined;
     const name = choice?.name ?? key;
     return { rename: () => setPanel({ kind: "rename", key, name }), kind: () => setPanel({ kind: "kind", key, name }) };
+  }
+
+  /** Saves what an editor gave, unless the value changed elsewhere while it was open. */
+  async function saveCell(row: Row, id: string, name: string, next: Json) {
+    const wanted = JSON.stringify(next);
+    let now = "gone";
+    try {
+      const found = loaded!.rows.find(row.path) ?? await withRows((rows) => rows.fetch(row.path));
+      if (found) now = JSON.stringify(cellOf(fresh!, found.row, id) ?? null);
+    } catch (problem) { setNotice({ text: t("bases.notSaved", "Not saved – {failed}", { failed: errorMessage(problem) }), problem: true }); return; }
+    if (now !== wanted && now !== JSON.stringify(cellOf(fresh!, row, id) ?? null)) {
+      setNotice({ text: t("bases.changedElsewhere", "“{name}” of {note} changed elsewhere, so “{value}” was not saved.",
+        { name, note: rowTitle(row), value: Array.isArray(next) ? next.join(", ") : String(next ?? "") }), problem: true });
+      return;
+    }
+    void setValues([row.path], id, next);
+  }
+
+  /** Every note of the view, on the screen or not. */
+  async function selectAll() {
+    try {
+      const paths = await pathsNow(() => asked.current, changing.current);
+      // Null: another view, search or filter was asked for meanwhile, and they are not its notes.
+      if (paths) setSelected(new Set(paths));
+    } catch (problem) { setNotice({ text: errorMessage(problem), problem: true }); }
+  }
+  async function copyTable() {
+    try {
+      const { all, shown } = await withRows(async (rows) => {
+        const read: Row[] = [];
+        const here = rows.everyRow();
+        if (!here) for await (const parts of rows.pages(COPIED)) for (const part of parts) read.push(...part.rows);
+        return { all: here ?? read, shown: rows.result.shown };
+      });
+      await navigator.clipboard.writeText([markdownHead(fresh!.columns), ...all.map(markdownRow)].join("\n"));
+      setNotice({ text: all.length < shown ? t("bases.copiedFirst", "Copied the first {most} of {count} rows. Export as CSV to have them all.", { most: all.length, count: shown }) : t("bases.copied", "Copied as a table.") });
+    } catch { setNotice({ text: t("bases.copyFailed", "The clipboard is not available."), problem: true }); }
+  }
+  async function exportCsv() {
+    try {
+      const parts = await withRows(async (rows) => {
+        const read = [csvText([fresh!.columns.map((column) => column.name)])];
+        let done = 0;
+        for await (const page of rows.pages()) {
+          read.push(csvText(page.flatMap((part) => part.rows.map((row) => row.cells.map(cellText)))));
+          done += page.reduce((sum, part) => sum + part.rows.length, 0);
+          if (done < fresh!.shown) setNotice({ text: t("bases.exporting", "Reading {done} of {all} rows…", { done, all: fresh!.shown }), stays: true });
+        }
+        return read;
+      });
+      setNotice(null);
+      downloadGrid(`${view.name}.csv`, "text/csv;charset=utf-8", parts);
+    } catch (problem) { setNotice({ text: errorMessage(problem), problem: true }); }
   }
 
   function pickTab(index: number) {
@@ -456,16 +526,18 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         {object && !filterCount && <><Icon name={iconFor(object.type.icon)} color={typeColor(object.type)} className="bv-empty-icon" /><p><strong>{t("objects.noneYet", "No {types} yet", { types: pluralWord(object.type) })}</strong></p></>}
         <p>{object && !filterCount ? t("objects.noneHint", "The first one shows up here, with its properties beside it.") : files && !filterCount ? t("objects.noneOfKind", "Nothing here yet.") : filterCount || definition.baseFilters ? t("bases.noMatch", "No notes match the filters.") : t("bases.noNotes", "No notes here yet.")}</p>
         {canCreate && !(object && mobile) && <button type="button" className="secondary" onClick={(event) => setPanel({ kind: "new", preset: {}, at: at(event) })}><Icon name="plus" />{newLabel}</button>}</div>
-        : found.total === 0 && query ? <div className="bv-empty"><p>{t("bases.nothingFound", "Nothing here matches “{query}”.", { query })}</p></div>
+        : total === 0 && loaded.search ? <div className="bv-empty"><p>{t("bases.nothingFound", "Nothing here matches “{query}”.", { query: loaded.search })}</p></div>
         : layout === "list" || (object && mobile && layout === "table") ? <ListLayout {...layoutProps} />
         : layout === "cards" || layout === "gallery" ? <CardsLayout {...layoutProps} gallery={layout === "gallery"} />
         : layout === "board" ? <BoardLayout {...layoutProps} />
         : layout === "calendar" ? <CalendarLayout {...layoutProps} />
         : layout === "timeline" ? <TimelineLayout {...layoutProps} /> : <TableLayout {...layoutProps} />}
-      {drawn.more && <button type="button" className="ghost bv-show-more" onClick={() => setShown((now) => now + PAGE)}>{t("bases.showMore", "Show more notes")}</button>}
+      {layout !== "calendar" && layout !== "timeline" && loaded.rows.groups.length < fresh.groupCount && <button type="button" className="ghost bv-show-more" onClick={() => void loaded.rows.more(GROUPS).catch(() => refreshRows([]))}>{t("bases.showMoreGroups", "Show more groups")}</button>}
+      {print && fresh.shown > PRINTED && <p className="bv-faint">{t("bases.printed", "The first {most} of {count} rows.", { most: PRINTED, count: fresh.shown })}</p>}
       {embedded && <footer className="bv-faint">{count}</footer>}
 
-      {notice && <div className="bv-toast" role={notice.problem ? "alert" : "status"} data-problem={notice.problem || undefined}><span>{notice.text}</span>
+      {notice && <div className="bv-toast" role={notice.problem ? "alert" : "status"} data-problem={notice.problem || undefined}><span className={notice.stop && "bv-progress"}>{notice.text}</span>
+        {notice.stop && <button type="button" className="ghost" data-stop onClick={notice.stop}>{t("common.stop", "Stop")}</button>}
         {(notice.undo || notice.revert) && <button type="button" className="ghost" data-undo onClick={() => void (notice.revert ? revert(notice.revert) : undo(notice.undo!))}>{t("common.undo", "Undo")}</button>}
         {notice.open && <button type="button" className="ghost" onClick={() => onOpen(notice.open!)}>{t("common.open", "Open")}</button>}
         <button type="button" className="icobtn" aria-label={t("common.close", "Close")} onClick={() => setNotice(null)}><Icon name="x" /></button></div>}
@@ -475,8 +547,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
 
   function renderPanel(open: Panel): ReactNode {
     if (open.kind === "changeType") return <Suspense fallback={null}><ChangeTypeDialog host={host} types={object!.types} paths={notePaths([...selected])} onClose={close}
-      onChanged={({ text, undo: run }) => { close(); setSelected(new Set()); setNotice({ text, revert: run }); object!.onChanged(); refreshRows(); }} /></Suspense>;
-    const bulkDone = ({ text, undo: run }: { text: string; undo?: () => Promise<void> }) => { close(); setSelected(new Set()); setNotice({ text, revert: run, stays: true }); (object?.onChanged ?? onChanged)?.(); refreshRows(); };
+      onChanged={({ text, undo: run }) => { close(); setSelected(new Set()); setNotice({ text, revert: run }); object!.onChanged(); refreshRows(null); }} /></Suspense>;
+    const bulkDone = ({ text, undo: run }: { text: string; undo?: () => Promise<void> }) => { close(); setSelected(new Set()); setNotice({ text, revert: run, stays: true }); (object?.onChanged ?? onChanged)?.(); refreshRows(null); };
     if (open.kind === "rename") return <Suspense fallback={null}><RenameProperty host={host} propertyKey={open.key} name={open.name} onClose={close} onDone={bulkDone} /></Suspense>;
     if (open.kind === "kind") return <Suspense fallback={null}><ChangeKind host={host} propertyKey={open.key} name={open.name} onClose={close} onDone={bulkDone} /></Suspense>;
     if (open.kind === "splitType") return <Suspense fallback={null}><SplitType host={host} type={object!.type} paths={notePaths([...selected])} onMoved={object!.onMoved} onClose={close} onDone={bulkDone} /></Suspense>;
@@ -530,11 +602,9 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       case "more": return pop(t("bases.options", "Base options"), <div className="bv-menu">
         {(opened === null || target.tag) && canWrite && canPlan && host.createBaseFile && <MenuItem icon="file" label={t("bases.saveAsBase", "Save as a base")} onClick={() => setPanel({ kind: "save", at: open.at })} />}
         {host.createBaseFile && canPlan && canWrite && <div data-new-base><MenuItem icon="plus" label={t("bases.newBase", "New base")} onClick={() => setPanel({ kind: "newBase" })} /></div>}
-        {mobile && canWrite && <MenuItem icon="tasks" label={t("bases.selectAll", "Select every note here")} onClick={() => { close(); setSelected(new Set(found!.groups.flatMap((group) => group.rows.map((row) => row.path)))); }} />}
-        <MenuItem icon="table" label={t("bases.copyTable", "Copy as a table")} onClick={() => { close(); navigator.clipboard.writeText(markdownTable(found!)).then(
-          () => setNotice({ text: t("bases.copied", "Copied as a table.") }), () => setNotice({ text: t("bases.copyFailed", "The clipboard is not available."), problem: true })); }} />
-        <MenuItem icon="arrowUp" label={t("bases.exportCsv", "Export as CSV")} onClick={() => { close(); downloadGrid(`${view.name}.csv`, "text/csv;charset=utf-8",
-          csvText([found!.columns.map((column) => column.name), ...found!.groups.flatMap((group) => group.rows.map((row) => row.cells.map(cellText)))])); }} />
+        {canWrite && <div data-select-all><MenuItem icon="tasks" label={t("bases.selectAll", "Select every note here")} onClick={() => { close(); void selectAll(); }} /></div>}
+        <MenuItem icon="table" label={t("bases.copyTable", "Copy as a table")} onClick={() => { close(); void copyTable(); }} />
+        <MenuItem icon="arrowUp" label={t("bases.exportCsv", "Export as CSV")} onClick={() => { close(); void exportCsv(); }} />
       </div>);
       case "newBase": return <NewBaseDialog host={host} folder={newBaseFolder(target.base)} mobile={mobile} onClose={close} onCreated={(path) => { close(); onOpen(path); }} />;
       case "save": return pop(t("bases.saveAsBase", "Save as a base"), <NameForm label={t("bases.baseName", "Name of the base")} initial={target.tag ? tagBaseName(target.tag) : view.name} action={t("common.save", "Save")} onSubmit={async (name) => {
@@ -558,7 +628,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
             created.current = problem ? null : path;
             setNotice(problem ? { problem: true, text: t("bases.createdBare", "Created “{name}”, but its properties were not saved: {problem}", { name: rowTitle({ path, cells: [] }), problem: errorMessage(problem) }), open: path } : { text: t("bases.created", "Created “{name}”.", { name: rowTitle({ path, cells: [] }) }), open: path });
             (object?.onChanged ?? onChanged)?.();
-            refreshRows();
+            refreshRows([path]);
             return null;
           } catch (problem) { return errorMessage(problem); }
         }}>
@@ -573,21 +643,13 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         onSet={(id, value) => { const paths = [...selected].filter((path) => /\.md$/i.test(path)); close(); setSelected(new Set()); void setValues(paths, id, value); }} />, { title: t("bases.setOn", "Set on {count} notes", { count: selected.size }) });
       case "cell": {
         const choice = choices.find((item) => sameColumn(item.id, open.id)) ?? { id: open.id, name: columnProperty(open.id) ?? open.id, kind: "text" as ValueKind, values: [] };
-        const value = cellOf(fresh!, open.row, open.id) ?? (definition.groupBy && sameColumn(definition.groupBy, open.id) ? fresh!.groups.find((group) => group.rows.some((row) => row.path === open.row.path))?.key ?? null : null);
+        const value = cellOf(fresh!, open.row, open.id) ?? (definition.groupBy && sameColumn(definition.groupBy, open.id) ? loaded!.rows.groups[loaded!.rows.find(open.row.path)?.group ?? -1]?.key ?? null : null);
         if (!canEdit(open.row, open.id, value)) return null;
         return pop(choice.name, <ValueEditor host={host} choice={choice} kind={editorKind(choice.kind, value)} value={value} flush={flush} onSave={(next, opened) => {
           close();
           const [was, wanted] = [JSON.stringify(opened ?? null), JSON.stringify(next)];
           if (wanted === was) return;
-          // The rows may have been read again while the editor was open.
-          const row = fresh!.groups.flatMap((group) => group.rows).find((item) => item.path === open.row.path);
-          const now = row ? JSON.stringify(cellOf(fresh!, row, open.id) ?? null) : "gone";
-          if (now !== wanted && now !== JSON.stringify(cellOf(fresh!, open.row, open.id) ?? null)) {
-            setNotice({ text: t("bases.changedElsewhere", "“{name}” of {note} changed elsewhere, so “{value}” was not saved.",
-              { name: choice.name, note: rowTitle(open.row), value: Array.isArray(next) ? next.join(", ") : String(next ?? "") }), problem: true });
-            return;
-          }
-          void setValues([open.row.path], open.id, next);
+          void saveCell(open.row, open.id, choice.name, next);
         }} />);
       }
       default: return null;
@@ -643,7 +705,7 @@ export function BasesNav({ host, current, refresh, onTarget }: {
   const [any, setAny] = useState(false);
   useEffect(() => {
     let live = true;
-    host.queryBase(null, 0).then((result) => { if (live) setAny(result.views.length > 0); }, () => { if (live) setAny(false); });
+    baseViews(host, null).then((result) => { if (live) setAny(result.views.length > 0); }, () => { if (live) setAny(false); });
     return () => { live = false; };
   }, [host, refresh]);
   if (!any) return null;

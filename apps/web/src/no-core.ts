@@ -128,7 +128,7 @@ export const noCore: Core = {
   properties() {
     throw new Error("the sync worker does not edit notes");
   },
-  async queryBase() {
+  async checkBase() {
     throw new Error("the sync worker does not evaluate bases");
   },
   fileKind() {

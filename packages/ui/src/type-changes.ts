@@ -3,7 +3,6 @@
 // change of objects carries over. No interface here, so it is tested alone.
 
 import type { Json, NoteHost, ObjectType, SchemaChange, SchemaChangePlan, TypeChangeMode, TypeChangePlan } from "./host";
-import { isBlank } from "./base-model.ts";
 import { shownValue } from "./object-props.ts";
 
 export type Applied = { undo: () => Promise<void>; plans: SchemaChangePlan[] };
@@ -49,22 +48,19 @@ const quoted = (text: string) => `'${text.replace(/'/g, "''")}'`;
 /** How many objects a type has, how many have each property filled in, and how often each value is used. */
 export async function typeUsage(host: NoteHost, type: ObjectType): Promise<Usage> {
   const keys = type.properties.map((property) => property.key);
-  const source = `filters: ${quoted(`type == ${JSON.stringify(type.name)}`)}\nviews:\n  - type: table\n    name: All\n    order:\n      - file.name\n`
+  // A template is a shape of an object, not one of them.
+  const objects = [`type == ${JSON.stringify(type.name)}`, ...[type.template, ...(type.templates ?? [])].filter(Boolean).map((path) => `file.path != ${JSON.stringify(path)}`)];
+  const source = `filters: ${quoted(objects.join(" && "))}\nviews:\n  - type: table\n    name: All\n    order:\n      - file.name\n`
     + keys.map((key) => `      - ${JSON.stringify(`note.${key}`)}\n`).join("");
-  const result = await host.queryBase(null, 0, { source });
-  const templates = new Set([type.template, ...(type.templates ?? [])]);
-  const usage: Usage = { total: 0, filled: new Map(), options: new Map() };
-  for (const row of result.groups.flatMap((group) => group.rows)) {
-    if (templates.has(row.path)) continue;
-    usage.total += 1;
-    keys.forEach((key, index) => {
-      const value = row.cells[index + 1];
-      if (isBlank(value)) return;
-      usage.filled.set(key, (usage.filled.get(key) ?? 0) + 1);
-      const values = usage.options.get(key) ?? new Map<string, number>();
-      for (const item of new Set((Array.isArray(value) ? value : [value]).map(String))) values.set(item, (values.get(item) ?? 0) + 1);
-      usage.options.set(key, values);
-    });
+  const { id, total } = await host.askBase(null, {}, { source });
+  const uses = id === null || !total ? [] : (await host.basePage(id, { uses: true }))?.uses;
+  if (!uses) throw new Error("The objects changed while they were counted.");
+  const usage: Usage = { total, filled: new Map(), options: new Map() };
+  for (const key of keys) {
+    const used = uses.find((item) => item.column === `note.${key}`);
+    if (!used?.filled) continue;
+    usage.filled.set(key, used.filled);
+    usage.options.set(key, new Map(used.values));
   }
   return usage;
 }

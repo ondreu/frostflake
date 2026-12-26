@@ -15,6 +15,8 @@ import { Toggle } from "./settings";
 import { TemplatePicker, useTemplates } from "./templates";
 import { withDrawingSaved } from "./drawing-model";
 import { shownName } from "./note-names.ts";
+import { usePaths } from "./use-paths.ts";
+import { foldersOfVault, NOTES, pathsOf } from "./vault-paths.ts";
 
 // The windows over the Inbox: make a note (or, in an object notebook, an
 // object) of a capture, and add one to a note. Loaded when first needed.
@@ -54,7 +56,7 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
   const [extras, setExtras] = useState<Extra[]>([]);
   const [folder, setFolder] = useState("");
   const [template, setTemplate] = useState("");
-  const [paths, setPaths] = useState<string[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
   const [rest, setRest] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -62,12 +64,10 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
   const id = useId();
   useEffect(() => {
     let live = true;
-    host.listPaths().then((all) => { if (live) setPaths(all); }, () => {});
+    foldersOfVault(host).then((all) => { if (live) setFolders(all.filter((path) => !path.startsWith("."))); }, () => {});
     host.readNote(note.path).then(({ source }) => { if (live) setRest(captureRest(source, note.title)); }, () => {});
     return () => { live = false; };
   }, [host, note.path, note.title]);
-  const folders = [...new Set(paths.flatMap((path) => path.split("/").slice(1).map((_, index) => path.split("/").slice(0, index + 1).join("/"))))]
-    .filter((path) => !path.startsWith(".")).sort();
 
   async function make() {
     if (busy || !name.trim() || (types && !type)) return;
@@ -118,7 +118,7 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
     {type && type.properties.some(({ auto }) => !auto) && <div className="task-form-grid">
       {type.properties.filter(({ auto }) => !auto).map((property) => <PropertyField key={`${type.name} ${property.key}`} property={property} busy={busy}
         value={values[property.key] ?? ""} onChange={(value) => setValues((all) => ({ ...all, [property.key]: value }))}
-        links={property.kind === "link" ? linksOf(paths, types?.find(({ name: other }) => other === property.target)) : []} />)}
+        host={host} target={types?.find(({ name: other }) => other === property.target)} />)}
     </div>}
     {!types && <>
       <div className="task-form-grid">
@@ -158,14 +158,12 @@ export function CaptureText({ id, label, text }: { id?: string; label: string; t
   return <div className="inbox-rest" id={id}><b>{label}</b><p>{text}</p></div>;
 }
 
-const linksOf = (paths: string[], target?: ObjectType): string[] => paths
-  .filter((path) => /\.md$/i.test(path) && !path.startsWith("Templates/") && (!target?.folder || path.startsWith(`${target.folder}/`))).slice(0, 2000);
-
 /** One property of the new object, asked for in its own kind. */
-function PropertyField({ property: { key, kind, choices, stars }, value, busy, links, onChange }: {
-  property: ObjectProperty; value: string; busy: boolean; links: string[]; onChange: (value: string) => void;
+function PropertyField({ property: { key, kind, choices, stars }, value, busy, host, target, onChange }: {
+  property: ObjectProperty; value: string; busy: boolean; host: NoteHost; target?: ObjectType; onChange: (value: string) => void;
 }) {
   const id = useId();
+  const links = usePaths(host, kind === "link" ? { endings: [".md"], outside: "Templates", folder: target?.folder } : null, value.replace(/^\[\[|\]\]$/g, "")).paths ?? [];
   if (kind === "checkbox") return <div className="task-form-field"><span>{key}</span>
     <div className="inbox-toggle"><Toggle label={key} on={value === "true"} onChange={(on) => onChange(String(on))} /></div></div>;
   return <label className="task-form-field"><span>{key}</span>
@@ -183,18 +181,10 @@ function PropertyField({ property: { key, kind, choices, stars }, value, busy, l
 export function AppendWindow({ host, note, objects, actions, onClose }: {
   host: NoteHost; note: InboxNote; objects: boolean; actions: InboxActions; onClose: () => void;
 }) {
-  const [paths, setPaths] = useState<string[] | null>(null);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  useEffect(() => {
-    let live = true;
-    host.listPaths().then((all) => {
-      if (live) setPaths(all.filter((path) => /\.md$/i.test(path) && !/\.excalidraw\.md$/i.test(path)
-        && !path.startsWith("Templates/") && path !== note.path && !path.split("/").some((part) => part.startsWith("."))));
-    }, () => { if (live) setPaths([]); });
-    return () => { live = false; };
-  }, [host, note.path]);
+  const paths = usePaths(host, { ...NOTES, outside: "Templates" }, query).paths?.filter((path) => path !== note.path);
   const words = query.trim().toLowerCase();
   const shown = (paths ?? []).filter((path) => !words || `${path} ${shownName(path)}`.toLowerCase().includes(words)).slice(0, 50);
 
@@ -242,7 +232,7 @@ export function ProcessedItems({ host, refresh, onOpen }: { host: NoteHost; refr
     let live = true;
     void (async () => {
       const found: Parameters<typeof inboxOrder>[0][number][] = [];
-      const paths = (await host.listPaths()).filter((path) => /^Inbox\/[^/]+\.md$/i.test(path));
+      const paths = await pathsOf(host, { folder: "Inbox", direct: true, endings: [".md"] });
       await Promise.all(paths.map(async (path) => {
         try {
           const note = await host.readNote(path);

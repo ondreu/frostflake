@@ -134,7 +134,15 @@ impl Vault {
         {
             return Err(VaultError::InvalidScope);
         }
-        self.access = Access { read, write };
+        let access = Access { read, write };
+        if access.read != self.access.read {
+            // Its bases and its paths are of other files now.
+            self.base_rows = std::sync::Arc::default();
+            self.known_tasks = std::sync::Arc::default();
+            self.known_inbox = std::sync::Arc::default();
+            self.path_list = std::sync::Arc::default();
+        }
+        self.access = access;
         Ok(())
     }
 

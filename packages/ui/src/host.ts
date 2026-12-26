@@ -561,18 +561,131 @@ export type BaseDefinition = {
   customSummaries: string[];
 };
 
-/** A base's evaluated view, from the shared core (the same as MCP's `query_base`). */
+/** `fields`: the dates and image the layout uses and no column shows, by column id. */
+export type BaseRow = { path: string; cells: Json[]; fields?: Record<string, Json> };
+/** A group: how many rows it has, and those that were asked for, from its first. */
+export type BaseGroup = { key: Json; count: number; rows: BaseRow[] };
+export type BaseSpan = { from: number; count: number };
+export type BaseWindow = { group: number; from: number; count: number };
+
+/** Which paths are asked for; everything that is said must hold. Case and accents make no difference in `words` and `names`. */
+export type PathAsk = {
+  /** Each of these words is somewhere in the path. */
+  words?: string;
+  /** The file has one of these names or lies at one of these paths, with or without its ending. */
+  names?: string[];
+  endings?: string[];
+  without?: string[];
+  /** Below this folder, or with `direct` right in it. */
+  folder?: string;
+  direct?: boolean;
+  outside?: string;
+  /** Only notes still named by the time they were captured. */
+  captured?: boolean;
+  /** Asks for the folders of these files, and the ones above them. */
+  folders?: boolean;
+  /** All other files too; where the host has no `findPaths` only what `listPaths` gives. */
+  every?: boolean;
+  /** When there are more than `limit`: some from all over the vault, others for another number, not the first. */
+  spread?: number;
+  /** 2,000 when it is not said, 50,000 at most. */
+  limit?: number;
+};
+/** The first paths in order, and how many there are in all. */
+export type PathsFound = { paths: string[]; total: number };
+
+/** What a window asks of a view; the core counts, sorts and searches, and gives the rows that are drawn. */
+export type BaseAsk = {
+  view?: number;
+  /** Only what the base says of itself, or how many notes match besides: no rows. */
+  only?: "views" | "count";
+  /** Rows with this in their path or in a cell. */
+  search?: string;
+  /** How many rows to give: the first ones, over all groups. */
+  rows?: number;
+  /** The first rows of each group, for a board. */
+  each?: number;
+  /** How many groups to give; the usual number when left out. */
+  groups?: number;
+  /** More rows: those that were on the screen before it was asked again. */
+  windows?: BaseWindow[];
+  /** The properties of the notes the base covers. */
+  properties?: boolean;
+};
+
+export type BaseOptions = {
+  /** Evaluated in place of the file's text; nothing is written. */
+  source?: string;
+  /** The note the base is embedded in. */
+  thisPath?: string;
+  /** The files that changed since the last question, when the caller knows them all: no other is looked at in a large vault. */
+  changed?: string[];
+  /** Nobody waits for the answer any more. */
+  signal?: AbortSignal;
+};
+
+/** More of an answer; only what is named is given. The core has a limit for each: ask on from where it stopped. */
+export type BasePageAsk = {
+  windows?: BaseWindow[];
+  /** Rows by their place in the whole view, over its groups. */
+  rows?: BaseSpan;
+  groups?: BaseSpan;
+  /** The rows of these days, at most `each` of one. */
+  days?: { from: string; to: string; each: number };
+  /** The rows with a date and those without, for a timeline. */
+  dated?: BaseSpan;
+  undated?: BaseSpan;
+  /** The paths of all rows, for what is done to every one. */
+  paths?: BaseSpan;
+  /** The row of this file. */
+  row?: string;
+  /** The folders the rows are in, and those above them. */
+  folders?: boolean;
+  /** How many rows have each column filled in, and how often each value is used. */
+  uses?: boolean;
+};
+export type BasePage = {
+  windows?: (BaseWindow & { rows: BaseRow[] })[];
+  rows?: { group: number; from: number; key: Json; rows: BaseRow[] }[];
+  groups?: BaseGroup[];
+  days?: { day: string; count: number; rows: BaseRow[] }[];
+  dated?: BaseRow[];
+  undated?: BaseRow[];
+  paths?: string[];
+  row?: { group: number; at: number; row: BaseRow };
+  folders?: string[];
+  uses?: { column: string; filled: number; values: [string, number][] }[];
+};
+
+/** A base's evaluated view, from the shared core (the same as MCP's `query_base`), with the rows that were asked for. */
 export type BaseResult = {
+  /** Names this answer in `basePage`; null when no rows were asked for. */
+  id: string | null;
   views: { name: string; type: string; layout: BaseLayout }[];
   /** The current view's `groupBy` property (column id), or null when ungrouped. */
   groupBy?: string | null;
   view: number;
   columns: { id: string; name: string }[];
-  /** `fields`: the dates and image the layout uses and no column shows, by column id. */
-  groups: { key: Json; rows: { path: string; cells: Json[]; fields?: Record<string, Json> }[] }[];
+  /** The first groups; `groupCount` is how many there are. */
+  groups: BaseGroup[];
+  groupCount: number;
+  windows?: (BaseWindow & { rows: BaseRow[] })[];
   /** A column's summary over the rows shown. */
   summaries: { column: string; name: string; value: Json }[];
+  /** Notes that match, before the view's own limit. */
   total: number;
+  /** Rows in the view: within its limit, and with what was searched for. */
+  shown: number;
+  /** Another one when other rows are shown or in another order. */
+  order: string;
+  /** Files may have changed since these rows were read: ask again without `changed`. */
+  old: boolean;
+  /** What each formula column gives. */
+  kinds: Record<string, BaseProperty["kind"]>;
+  /** No row is another file than a note. */
+  notesOnly: boolean;
+  /** For a view with dates: how many rows have one, the first and last day, and the day to open on. */
+  dates?: { dated: number; undated: number; first: string | null; last: string | null; nearest: string | null };
   /** Parts of the base that are not supported yet, in words. */
   unsupported: string[];
   definition: BaseDefinition;
@@ -800,6 +913,30 @@ export type ConvertedTask = {
 
 /** `globalFilter: null` lists every checkbox. */
 export type TaskFilter = { globalFilter: string | null };
+
+/** Which tasks a view needs; every part that is there must fit. */
+export type TaskAsk = {
+  global_filter: string | null;
+  /** Only of these notes. */
+  paths?: string[];
+  /** In this folder or below it. */
+  folder?: string;
+  /** In the task or its note's name. */
+  words?: string;
+  tag?: string;
+  /** `none` for tasks without one. */
+  priority?: string;
+  /** Inclusive; a task without a due date is outside. */
+  due_from?: string; due_to?: string;
+  columns?: ("todo" | "in_progress" | "done" | "cancelled")[];
+  /** YYYY-MM-DD: what was due before is overdue. */
+  today: string;
+  most?: number;
+};
+/** How many there are; `columns` and the due dates asked for do not count here. */
+export type TaskTally = { todo: number; in_progress: number; done: number; cancelled: number; overdue: number; notes: number };
+/** Of very many tasks only some: from each column what is due first, or was done last. `total` is how many fit. */
+export type TasksFound = { tasks: VaultTask[]; total: number; counts: TaskTally };
 
 /** One `group by` bucket of a tasks query result. */
 export type TasksQueryGroup = { key: string; keys?: string[]; tasks: VaultTask[] };
@@ -1140,6 +1277,8 @@ export interface NoteHost {
   planPropertyEdit(source: string, edit: PropertyEdit): Promise<Patch | null>;
   /** Every task in the notes this app may read, found by the shared core. Hosts without tasks leave it out, and the Tasks view is hidden. */
   listTasks?(filter: TaskFilter): Promise<VaultTask[]>;
+  /** The tasks a view shows, chosen and counted by the core. Without it all come from `listTasks` (see task-list.ts). */
+  findTasks?(ask: TaskAsk): Promise<TasksFound>;
   /**
    * Runs one `tasks` query block (the block source, without fences) over
    * this vault's task index with the shared core: filters, sorting,
@@ -1224,8 +1363,15 @@ export interface NoteHost {
   planCommentRemove?(source: string, comment: Comment): Promise<Patch>;
   /** A folder's direct children (`""` is the vault root): folders first, then notes, by name. */
   listFolder(folder: string, cursor?: string | null): Promise<FolderPage>;
-  /** Every note, base, and sheet this app may read, outside hidden folders, for the quick switcher. */
+  /**
+   * Every note, base, and sheet this app may read, outside hidden folders. It
+   * grows with the vault: ask through `vault-paths.ts` for what is needed.
+   */
   listPaths(): Promise<string[]>;
+  /** Answers questions about those paths from the look through the vault that has this name, or a new one. */
+  findPaths?(list: string, asks: PathAsk[]): Promise<PathsFound[]>;
+  /** Which of these `listPaths` would give now. */
+  pathsThere?(paths: string[]): Promise<string[]>;
   /** Tags and distinct note counts in the readable part of the vault. */
   tagTree?(): Promise<VaultTags>;
   /** Vault paths of notes carrying this tag or one of its descendants. */
@@ -1446,8 +1592,8 @@ export interface NoteHost {
   unpin?(path: string): Promise<PinnedEntry[]>;
   /** Moves `path` to `toIndex` (0-based) in the pin list. Returns the list afterwards. */
   movePinned?(path: string, toIndex: number): Promise<PinnedEntry[]>;
-  /** The note graph: the whole vault, or the notes within `depth` links of `center`. */
-  graph(center: string | null, depth: number): Promise<GraphData>;
+  /** The note graph: the whole vault, or the notes within `depth` links of `center`. With `signal` the core may stop once nobody waits. */
+  graph(center: string | null, depth: number, signal?: AbortSignal): Promise<GraphData>;
   /** Notes similar to `path`, best first, when the host has an embedding index. */
   similar?(path: string, limit: number): Promise<{ path: string; score: number }[]>;
   /**
@@ -1459,12 +1605,14 @@ export interface NoteHost {
    */
   similarPairs?(perNote?: number, maxPairs?: number): Promise<SimilarPair[]>;
   /**
-   * Evaluates a base over the notes this app may read: the `.base` file at
-   * `base`, or the automatic base (all notes, then one view per type) when null.
-   * `source` is evaluated instead of the file's text (nothing is written);
-   * `thisPath` is the note the base is embedded in.
+   * Asks a base over the notes this app may read: the `.base` file at `base`,
+   * or the automatic base (all notes, then one view per type) when null. The
+   * answer has the counts and only the rows that were asked for. An answer
+   * nobody waits for is refused as `stopped`.
    */
-  queryBase(base: string | null, view: number, options?: { source?: string; thisPath?: string }): Promise<BaseResult>;
+  askBase(base: string | null, ask: BaseAsk, options?: BaseOptions): Promise<BaseResult>;
+  /** More of the answer `id`, as the notes were then; null when it is not kept any more: ask again. */
+  basePage(id: string, ask: BasePageAsk): Promise<BasePage | null>;
   /** A sheet's grid, parsed by the shared core. */
   sheet(source: string): Promise<SheetGrid>;
   /** Computed values of the sheet's formulas, shown without writing the CSV. */

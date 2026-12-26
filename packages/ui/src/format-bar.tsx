@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { EMBEDDED } from "./vault-paths.ts";
+import { usePaths } from "./use-paths.ts";
 import { focusLater } from "./focus-later";
-import type { BlockKindTarget } from "./host";
+import type { BlockKindTarget, NoteHost } from "./host";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { anchorFloating } from "./menu-anchor";
@@ -74,13 +76,12 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
   openBlockMenu?: () => void;
   current?: BlockKindTarget | null;
   active?: FormatMark[];
-  /** Vault paths for the embed picker; absent hides the suggestions. */
-  suggest?: () => Promise<string[]>;
+  /** Whose files the embed picker offers; absent hides the suggestions. */
+  suggest?: NoteHost;
 }) {
   const [dialog, setDialog] = useState<"link" | "embed" | null>(null);
   const [menu, setMenu] = useState<Menu>(null);
   const [address, setAddress] = useState("");
-  const [paths, setPaths] = useState<string[] | null>(null);
   const labelId = useId();
   const file = useRef<HTMLInputElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -105,12 +106,7 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
     };
   }, [menu]);
 
-  useEffect(() => {
-    if (dialog !== "embed" || !suggest) return;
-    let live = true;
-    void suggest().then((next) => { if (live) setPaths(next); }, () => { if (live) setPaths([]); });
-    return () => { live = false; };
-  }, [dialog, suggest]);
+  const { paths } = usePaths(suggest!, dialog === "embed" && suggest ? { endings: EMBEDDED } : null, address);
 
   const showLink = (mode: "link" | "embed", trigger: HTMLButtonElement) => {
     linkTrigger.current = trigger;

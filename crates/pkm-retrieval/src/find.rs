@@ -15,7 +15,7 @@
 //! so they cannot answer differently.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -474,7 +474,7 @@ fn is_brief(text: &str) -> bool {
 }
 
 /// The file name as people read it: without folders and without its ending.
-fn label(path: &str) -> &str {
+pub fn label(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
     let lower = name.to_ascii_lowercase();
     [
@@ -1492,9 +1492,32 @@ impl<S: Shelf> Search<'_, S> {
         alone: bool,
         readable: impl Fn(&str) -> bool,
     ) -> Result<Vec<NoteHit>, SearchError> {
+        let long = scored.into_iter().filter(|(path, passage, score)| {
+            *score >= MEANING_FLOOR
+                && self
+                    .0
+                    .number(path)
+                    .is_some_and(|id| !self.0.is_brief(id, passage))
+        });
+        self.by_meaning_at(request, long, alone, readable, |_, _, passage| {
+            Some(passage.clone())
+        })
+    }
+
+    /// The same for passages known in another way than by their place, without
+    /// those that are too short to be shown: `place` gives it for the few that
+    /// are, from the note's path and text.
+    pub fn by_meaning_at<'a, P>(
+        &self,
+        request: &FindRequest,
+        scored: impl IntoIterator<Item = (&'a str, P, f32)>,
+        alone: bool,
+        readable: impl Fn(&str) -> bool,
+        place: impl Fn(&str, &str, &P) -> Option<Range<usize>>,
+    ) -> Result<Vec<NoteHit>, SearchError> {
         request.criteria.validate()?;
         let asked = self.asked(&request.query);
-        let mut nearest: HashMap<u32, (f32, Range<usize>)> = HashMap::new();
+        let mut nearest: HashMap<u32, (f32, P)> = HashMap::new();
         for (path, passage, score) in scored {
             if score < MEANING_FLOOR {
                 continue;
@@ -1502,12 +1525,8 @@ impl<S: Shelf> Search<'_, S> {
             let Some(id) = self.0.number(path) else {
                 continue;
             };
-            if self.0.is_brief(id, &passage) {
-                continue;
-            }
-            let best = nearest.entry(id).or_insert((f32::MIN, 0..0));
-            if score > best.0 {
-                *best = (score, passage);
+            if nearest.get(&id).is_none_or(|best| score > best.0) {
+                nearest.insert(id, (score, passage));
             }
         }
         // What is far behind the nearest note is there by chance.
@@ -1529,7 +1548,7 @@ impl<S: Shelf> Search<'_, S> {
                 }
             }
         }
-        let mut found: Vec<(f32, u32, S::Card<'_>, Range<usize>)> = nearest
+        let mut found: Vec<(f32, u32, S::Card<'_>, P)> = nearest
             .into_iter()
             .filter_map(|(id, (score, passage))| Some((score, id, self.0.card(id)?, passage)))
             .filter(|(_, _, doc, _)| {
@@ -1545,6 +1564,7 @@ impl<S: Shelf> Search<'_, S> {
             .take(PAGE)
             .filter_map(|(_, id, doc, passage)| {
                 let source = &*self.0.text(id)?;
+                let passage = place(doc.path(), source, &passage)?;
                 let (excerpt, marks) = excerpt(source.get(passage.clone())?, Place::Text, &marked);
                 Some(NoteHit {
                     path: doc.path().to_owned(),
@@ -1561,6 +1581,75 @@ impl<S: Shelf> Search<'_, S> {
                 })
             })
             .collect())
+    }
+
+    /// Whether the file at `path` is one that `criteria` leave.
+    pub fn fits(&self, path: &str, criteria: &SearchCriteria) -> bool {
+        let doc = self.0.number(path).and_then(|id| self.0.card(id));
+        doc.is_some_and(|doc| Self::passes(doc, criteria, &Asked::default(), 0))
+    }
+
+    /// The notes that hold any of the words of `query`, the likely ones first,
+    /// `most` at most, and how many have each word as [`crate::tokens`] gives
+    /// it. A question in a sentence is answered from these when a vault is too
+    /// large to read every note for it.
+    pub fn likely(
+        &self,
+        query: &str,
+        criteria: &SearchCriteria,
+        most: usize,
+        readable: impl Fn(&str) -> bool,
+    ) -> (Vec<String>, HashMap<String, usize>) {
+        let asked = Asked::default();
+        let count = self.0.files() as f32;
+        let average = (self.0.total_length() as f32 / count.max(1.0)).max(1.0);
+        let mut scores = vec![0f32; self.0.numbers() as usize];
+        let mut frequency = HashMap::new();
+        let words: BTreeSet<String> = words_of(query).into_iter().collect();
+        for word in words {
+            if STOPWORDS.contains(&word.as_str()) {
+                continue;
+            }
+            let stem = crate::stem(&word);
+            let from = if word.starts_with(&stem) {
+                &stem
+            } else {
+                &word
+            };
+            let mut found: HashMap<u32, f32> = HashMap::new();
+            self.0.words_from(
+                from,
+                &mut |other| f32::from(u8::from(other == word || crate::stem(other) == stem)),
+                &mut |posting, _| *found.entry(posting.doc).or_default() += posting.weight,
+            );
+            let n = found.len() as f32;
+            let rare = (1.0 + (count - n + 0.5) / (n + 0.5)).ln();
+            frequency.insert(stem, found.len());
+            for (doc, weight) in found {
+                let length = self.0.card(doc).map_or(0, Card::length) as f32;
+                let (k, b) = (BM25_K1 as f32, BM25_B as f32);
+                let norm = k * (1.0 - b + b * length / average);
+                scores[doc as usize] += rare * weight * (k + 1.0) / (weight + norm);
+            }
+        }
+        let mut order: Vec<(f32, &str)> = scores
+            .iter()
+            .enumerate()
+            .filter(|(_, score)| **score > 0.0)
+            .filter_map(|(id, score)| {
+                let doc = self.0.card(id as u32).filter(|doc| doc.is_note())?;
+                let path = doc.path();
+                (readable(path) && Self::passes(doc, criteria, &asked, 0)).then_some((*score, path))
+            })
+            .collect();
+        let best = |a: &(f32, &str), b: &(f32, &str)| b.0.total_cmp(&a.0).then(a.1.cmp(b.1));
+        if order.len() > most {
+            order.select_nth_unstable_by(most, best);
+            order.truncate(most);
+        }
+        order.sort_unstable_by(best);
+        let paths = order.into_iter().map(|(_, path)| path.to_owned());
+        (paths.collect(), frequency)
     }
 
     /// The notes whose words are most like those of `path`, best first: the

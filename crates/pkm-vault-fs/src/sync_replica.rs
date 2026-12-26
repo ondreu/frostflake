@@ -70,6 +70,24 @@ impl Stamp {
         }
     }
 
+    /// [`Stamp::read`] for a file whose metadata was just read.
+    pub(crate) fn read_with(
+        directory: &Dir,
+        name: &str,
+        metadata: &cap_std::fs::Metadata,
+    ) -> io::Result<Self> {
+        #[cfg(windows)]
+        {
+            let _ = metadata;
+            Self::read(directory, name)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (directory, name);
+            Ok(Self::of(metadata))
+        }
+    }
+
     /// The stamp of an open file.
     pub(crate) fn of_file(file: &File) -> io::Result<Self> {
         #[cfg(windows)]
@@ -85,11 +103,9 @@ impl Stamp {
     }
 
     /// How many bytes [`Stamp::to_bytes`] gives.
-    #[cfg(feature = "disk-index")]
     pub(crate) const BYTES: usize = 56;
 
     /// The stamp as an index on this device keeps it.
-    #[cfg(feature = "disk-index")]
     pub(crate) fn to_bytes(self) -> [u8; Self::BYTES] {
         let mut bytes = [0; Self::BYTES];
         bytes[..8].copy_from_slice(&self.len.to_le_bytes());

@@ -5,6 +5,8 @@ import { habitKeys, habitSource, MAX_HABITS, type Habit } from "./hearth-habit-t
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { shownName } from "./note-names.ts";
+import { usePaths } from "./use-paths.ts";
+import { NOTES } from "./vault-paths.ts";
 
 /** What a card needs before it is added. `source` is made later, once a new file has its final name. */
 export type CardSetup = { title?: string; notePath?: string; habits?: Habit[]; habitFile?: boolean };
@@ -19,20 +21,16 @@ export function NoteChooser({ host, recent = [], value, onPick, artifacts = fals
   /** Artifact files instead of notes. */
   artifacts?: boolean;
 }) {
-  const [paths, setPaths] = useState<string[] | null>(null);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  useEffect(() => {
-    let live = true;
-    host.listPaths().then((all) => {
-      if (!live) return;
-      const order = new Map(recent.map((path, index) => [path, index]));
-      setPaths(all.filter((path) => (artifacts ? /\.artifact\.html$/i.test(path) : /\.md$/i.test(path) && !/\.excalidraw\.md$/i.test(path)) && !path.split("/").some((part) => part.startsWith(".")))
-        .sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity) || a.localeCompare(b)));
-    }, () => { if (live) setPaths([]); });
-    return () => { live = false; };
-    // The list is read once per opening; recent only orders it.
-  }, [host]);
+  // The order of the opening stays while the picker is open.
+  const [first] = useState(recent);
+  const read = usePaths(host, artifacts ? { endings: [".artifact.html"] } : NOTES, query, { keep: first }).paths;
+  const paths = useMemo(() => {
+    const order = new Map(first.map((path, index) => [path, index]));
+    return read && read.filter((path) => (artifacts ? /\.artifact\.html$/i.test(path) : /\.md$/i.test(path) && !/\.excalidraw\.md$/i.test(path)) && !path.split("/").some((part) => part.startsWith(".")))
+      .sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity) || a.localeCompare(b));
+  }, [read, first, artifacts]);
   const shown = useMemo(() => {
     const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
     return (paths ?? []).filter((path) => words.every((word) => `${path} ${shownName(path)}`.toLocaleLowerCase().includes(word))).slice(0, 60);

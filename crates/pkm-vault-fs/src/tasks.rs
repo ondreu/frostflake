@@ -12,6 +12,7 @@ use pkm_retrieval::task_api::{self, query_task};
 use pkm_retrieval::task_objects;
 
 use crate::bases::is_template_file;
+use crate::found_tasks::MOST_TASKS;
 use crate::note_cache::{Need, NoteTasks};
 use crate::object_transactions::TaskConversion;
 use crate::search::visit_notes;
@@ -202,6 +203,9 @@ pub struct TaskQueryResult {
     pub explain: Vec<String>,
 }
 
+/// How many tasks a query looks at at a time.
+const PART: usize = 100_000;
+
 impl Vault {
     /// Every task of the vault under `global_filter` (`None` or empty for
     /// every checkbox), in any state, with the heading above it: task
@@ -209,14 +213,6 @@ impl Vault {
     pub fn index_tasks(
         &self,
         global_filter: Option<&str>,
-    ) -> Result<Vec<QueryTaskHit>, VaultError> {
-        self.index_with(global_filter, None)
-    }
-
-    fn index_with(
-        &self,
-        global_filter: Option<&str>,
-        mut properties: Option<&mut HashMap<String, Map<String, Value>>>,
     ) -> Result<Vec<QueryTaskHit>, VaultError> {
         let filter = global_filter.filter(|filter| !filter.is_empty());
         let templates = self.templates_folder();
@@ -233,11 +229,6 @@ impl Vault {
                     revision: parsed.revision.as_ref().to_owned(),
                     task: query_task(path, task, heading.clone()),
                 });
-            }
-            if let Some(properties) = &mut properties
-                && !tasks.is_empty()
-            {
-                properties.insert(path.to_owned(), parsed.properties().as_ref().clone());
             }
             Ok(())
         })?;
@@ -275,7 +266,7 @@ impl Vault {
             }) => fields,
             _ => Map::new(),
         });
-        let query = tasks_query::parse_in(
+        let mut query = tasks_query::parse_in(
             source,
             QueryScope {
                 settings: Some(&settings),
@@ -284,29 +275,19 @@ impl Vault {
             },
         )
         .map_err(|error| VaultError::InvalidTaskQuery(error.to_string()))?;
-        let mut properties = HashMap::new();
-        let hits = self.index_with(
-            Some(&settings.filter),
-            query.needs_properties.then_some(&mut properties),
-        )?;
+        // No window shows more; `total` says how many there are.
+        query.limit = Some(
+            query
+                .limit
+                .map_or(MOST_TASKS, |limit| limit.min(MOST_TASKS)),
+        );
         let today = match today {
             Some(today) => today.to_owned(),
             None => self.local_today(None)?,
         };
-        let revisions: HashMap<String, String> = hits
-            .iter()
-            .map(|hit| (hit.task.path.clone(), hit.revision.clone()))
-            .collect();
-        let tasks: Vec<QueryTask> = hits.into_iter().map(|hit| hit.task).collect();
-        let result = tasks_query::evaluate_in(
-            &query,
-            &tasks,
-            &today,
-            &tasks_query::Vault {
-                settings: Some(&settings),
-                properties,
-            },
-        );
+        // One after another: each has many tasks in its hands.
+        let _alone = self.known_tasks.query.lock();
+        let (result, revisions) = self.run_query(&query, &settings, &today, PART)?;
         if !result.error.is_empty() {
             let message = if result.error == "invalid_today" {
                 format!("invalid_today: {today:?} is not a YYYY-MM-DD date")
@@ -337,6 +318,94 @@ impl Vault {
             total: result.total,
             explain: result.explain,
         })
+    }
+
+    /// Looks at `part` tasks at a time and keeps those that can be shown. A
+    /// query that reads all tasks at once is refused when there are too many.
+    fn run_query(
+        &self,
+        query: &tasks_query::Query,
+        settings: &pkm_core::tasks::TaskSettings,
+        today: &str,
+        part: usize,
+    ) -> Result<(tasks_query::QueryResult, HashMap<String, String>), VaultError> {
+        let filter = Some(settings.filter.as_str()).filter(|filter| !filter.is_empty());
+        let templates = self.templates_folder();
+        let notes = self.scan_notes(Need::Tasks(filter), |path| {
+            !is_template_file(path, &templates)
+        })?;
+        let mut links = tasks_query::Links::default();
+        if query.needs_links {
+            notes.each(|path, parsed| {
+                for task in parsed.tasks_for(path, filter)?.tasks.iter() {
+                    links.add(&query_task(path, task, None), Some(settings));
+                }
+                Ok(())
+            })?;
+        }
+        let mut vault = tasks_query::Vault {
+            settings: Some(settings),
+            properties: HashMap::new(),
+        };
+        let mut revisions: HashMap<String, String> = HashMap::new();
+        let (mut next, mut best) = (Vec::new(), Vec::new());
+        let (mut total, mut problem) = (0, None);
+        let mut take = |next: &mut Vec<QueryTask>,
+                        best: &mut Vec<QueryTask>,
+                        vault: &mut tasks_query::Vault<'_>,
+                        revisions: &mut HashMap<String, String>| {
+            let next = std::mem::take(next);
+            match tasks_query::choose(query, next, best, today, vault, &links) {
+                Ok(matched) => total += matched,
+                Err(error) => problem = Some(error),
+            }
+            let shown: std::collections::HashSet<&str> = best
+                .iter()
+                .map(|task: &QueryTask| task.path.as_str())
+                .collect();
+            revisions.retain(|path, _| shown.contains(path.as_str()));
+            vault
+                .properties
+                .retain(|path, _| shown.contains(path.as_str()));
+        };
+        let mut seen = 0;
+        notes.each(|path, parsed| {
+            let NoteTasks { tasks, headings } = parsed.tasks_for(path, filter)?;
+            if tasks.is_empty() {
+                return Ok(());
+            }
+            seen += tasks.len();
+            if query.all_tasks && seen > part {
+                return Err(VaultError::InvalidTaskQuery(format!(
+                    "a function that reads `allTasks` works with up to {part} tasks, and this vault has more"
+                )));
+            }
+            for (task, (_, heading)) in tasks.iter().zip(headings.iter()) {
+                next.push(query_task(path, task, heading.clone()));
+            }
+            revisions.insert(path.to_owned(), parsed.revision.as_ref().to_owned());
+            if query.needs_properties {
+                let properties = parsed.properties().as_ref().clone();
+                vault.properties.insert(path.to_owned(), properties);
+            }
+            if next.len() >= part && !query.all_tasks {
+                take(&mut next, &mut best, &mut vault, &mut revisions);
+            }
+            Ok(())
+        })?;
+        if query.all_tasks {
+            let result = tasks_query::evaluate_in(query, &next, today, &vault);
+            return Ok((result, revisions));
+        }
+        take(&mut next, &mut best, &mut vault, &mut revisions);
+        let result = match problem {
+            Some(error) => tasks_query::QueryResult {
+                error,
+                ..Default::default()
+            },
+            None => tasks_query::evaluate_chosen(query, &best, total, today, &vault, &links),
+        };
+        Ok((result, revisions))
     }
 
     pub(crate) fn local_today(&self, now: Option<&str>) -> Result<String, VaultError> {

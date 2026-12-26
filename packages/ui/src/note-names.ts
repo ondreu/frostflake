@@ -48,6 +48,9 @@ export function forgetTitles(): void {
 /** The title of a note named by its time; null for any other, and for one without a title. */
 export const titleOf = (path: string): string | null => titles.get(path) || null;
 
+/** Every note that is called by its title. */
+export const knownTitles = (): [string, string][] => [...titles].filter(([, title]) => title);
+
 /** A file's name without its folder and its ending: for rows that mean the file. */
 export const fileStem = (path: string): string => path.slice(path.lastIndexOf("/") + 1)
   .replace(/\.excalidraw\.md$|\.artifact\.html$|\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");

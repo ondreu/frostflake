@@ -296,7 +296,9 @@ pub struct Query {
     /// Whether a function reads frontmatter, so the host must supply it.
     pub needs_properties: bool,
     /// A function reads `query.allTasks`.
-    all_tasks: bool,
+    pub all_tasks: bool,
+    /// Which tasks wait for which may matter: see [`Links`].
+    pub needs_links: bool,
 }
 
 impl Query {
@@ -465,7 +467,20 @@ pub fn parse_in(source: &str, scope: QueryScope<'_>) -> Result<Query, QueryError
             .line(line, 0)
             .map_err(|message| fail(line.clone(), message))?;
     }
-    Ok(parser.query)
+    let mut query = parser.query;
+    query.needs_links |= query.filters.iter().any(|(_, term)| reads_links(term));
+    Ok(query)
+}
+
+fn reads_links(term: &Term) -> bool {
+    match term {
+        Term::Blocked | Term::Blocking => true,
+        Term::Not(inner) => reads_links(inner),
+        Term::And(left, right) | Term::Or(left, right) | Term::Xor(left, right) => {
+            reads_links(left) || reads_links(right)
+        }
+        _ => false,
+    }
 }
 
 /// Instructions without comments and blank lines, continued lines joined.
@@ -686,6 +701,7 @@ impl Parser<'_> {
             self.query.needs_properties = true;
         }
         self.query.all_tasks |= source.contains("allTasks");
+        self.query.needs_links |= source.contains("lock");
         script::parse(source).map_err(|message| format!("{message} in the function `{source}`"))
     }
 
@@ -1235,11 +1251,34 @@ struct Run<'a> {
     vault: &'a Vault<'a>,
     today: i64,
     ranges: Vec<(i64, i64)>,
-    /// Ids of tasks still to do.
-    open_ids: HashSet<&'a str>,
-    /// Ids that a task still to do waits for.
-    awaited: HashSet<&'a str>,
+    links: &'a Links,
     query_value: Value,
+}
+
+/// Which tasks wait for which, over the whole vault.
+#[derive(Default)]
+pub struct Links {
+    /// Ids of tasks still to do.
+    open_ids: HashSet<String>,
+    /// Ids that a task still to do waits for.
+    awaited: HashSet<String>,
+}
+
+impl Links {
+    pub fn add(&mut self, task: &QueryTask, settings: Option<&TaskSettings>) {
+        if (task.id.is_none() && task.depends_on.is_empty()) || is_done(task, settings) {
+            return;
+        }
+        self.open_ids.extend(task.id.clone());
+        self.awaited.extend(task.depends_on.iter().cloned());
+    }
+}
+
+fn is_done(task: &QueryTask, settings: Option<&TaskSettings>) -> bool {
+    matches!(
+        status_info(&task.status, settings).1.as_str(),
+        "DONE" | "CANCELLED" | "NON_TASK"
+    )
 }
 
 /// Runs a parsed query over the task index.
@@ -1256,41 +1295,108 @@ pub fn evaluate_in(
     today: &str,
     vault: &Vault<'_>,
 ) -> QueryResult {
-    let failed = |error: String| QueryResult {
-        hide: query.hide.clone(),
-        show: query.show.clone(),
-        short: query.short,
-        error,
-        ..QueryResult::default()
-    };
-    let Some(today) = date_parts(today).map(day_number) else {
-        return failed("invalid_today".into());
-    };
-    let ranges = query
-        .dates
-        .iter()
-        .map(|text| resolve(text, today))
-        .collect::<Option<Vec<_>>>();
-    let Some(ranges) = ranges else {
-        return failed("a date in this query cannot be worked out".into());
-    };
-    let mut run = Run {
-        query,
-        vault,
-        today,
-        ranges,
-        open_ids: HashSet::new(),
-        awaited: HashSet::new(),
-        query_value: Value::Undefined,
-    };
-    let open: Vec<&QueryTask> = tasks.iter().filter(|task| !run.is_done(task)).collect();
-    run.open_ids = open.iter().filter_map(|task| task.id.as_deref()).collect();
-    run.awaited = open
-        .iter()
-        .flat_map(|task| task.depends_on.iter().map(String::as_str))
-        .collect();
-    run.query_value = run.query_object(tasks);
-    run.finish(tasks).unwrap_or_else(failed)
+    let mut links = Links::default();
+    for task in tasks {
+        links.add(task, vault.settings);
+    }
+    evaluate_part(query, tasks, None, today, vault, &links)
+}
+
+/// [`evaluate_in`] over what [`choose`] left of more tasks than fit in memory:
+/// `total` of them matched.
+pub fn evaluate_chosen(
+    query: &Query,
+    best: &[QueryTask],
+    total: usize,
+    today: &str,
+    vault: &Vault<'_>,
+    links: &Links,
+) -> QueryResult {
+    evaluate_part(query, best, Some(total), today, vault, links)
+}
+
+fn evaluate_part(
+    query: &Query,
+    tasks: &[QueryTask],
+    total: Option<usize>,
+    today: &str,
+    vault: &Vault<'_>,
+    links: &Links,
+) -> QueryResult {
+    Run::new(query, tasks, today, vault, links)
+        .and_then(|run| run.finish(tasks, total))
+        .unwrap_or_else(|error| QueryResult {
+            hide: query.hide.clone(),
+            show: query.show.clone(),
+            short: query.short,
+            error,
+            ..QueryResult::default()
+        })
+}
+
+/// Takes the next tasks of the vault, in its order, and leaves in `best` those
+/// that [`evaluate_chosen`] can still show: no more than the query's limit.
+/// Answers how many of them matched. Not for a query that reads all tasks.
+pub fn choose(
+    query: &Query,
+    next: Vec<QueryTask>,
+    best: &mut Vec<QueryTask>,
+    today: &str,
+    vault: &Vault<'_>,
+    links: &Links,
+) -> Result<usize, String> {
+    let run = Run::new(query, &[], today, vault, links)?;
+    let before = best.len();
+    for task in next {
+        if run.fits(&task)? {
+            best.push(task);
+        }
+    }
+    let matched = best.len() - before;
+    if let Some(limit) = query.limit.filter(|limit| best.len() > *limit) {
+        let mut order: Vec<&QueryTask> = best.iter().collect();
+        run.sort(&mut order)?;
+        order.truncate(limit);
+        // In the order of the vault, which decides between equal ones.
+        let kept: HashSet<*const QueryTask> = order.into_iter().map(std::ptr::from_ref).collect();
+        let keep: Vec<bool> = best
+            .iter()
+            .map(|task| kept.contains(&std::ptr::from_ref(task)))
+            .collect();
+        let mut keep = keep.into_iter();
+        best.retain(|_| keep.next().unwrap_or(false));
+    }
+    Ok(matched)
+}
+
+impl<'a> Run<'a> {
+    fn new(
+        query: &'a Query,
+        tasks: &[QueryTask],
+        today: &str,
+        vault: &'a Vault<'a>,
+        links: &'a Links,
+    ) -> Result<Self, String> {
+        let today = date_parts(today)
+            .map(day_number)
+            .ok_or_else(|| "invalid_today".to_owned())?;
+        let ranges = query
+            .dates
+            .iter()
+            .map(|text| resolve(text, today))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| "a date in this query cannot be worked out".to_owned())?;
+        let mut run = Self {
+            query,
+            vault,
+            today,
+            ranges,
+            links,
+            query_value: Value::Undefined,
+        };
+        run.query_value = run.query_object(tasks);
+        Ok(run)
+    }
 }
 
 impl Run<'_> {
@@ -1299,10 +1405,7 @@ impl Run<'_> {
     }
 
     fn is_done(&self, task: &QueryTask) -> bool {
-        matches!(
-            self.status_type(task).as_str(),
-            "DONE" | "CANCELLED" | "NON_TASK"
-        )
+        is_done(task, self.vault.settings)
     }
 
     fn blocked(&self, task: &QueryTask) -> bool {
@@ -1310,7 +1413,7 @@ impl Run<'_> {
             && task
                 .depends_on
                 .iter()
-                .any(|id| self.open_ids.contains(id.as_str()))
+                .any(|id| self.links.open_ids.contains(id))
     }
 
     fn blocking(&self, task: &QueryTask) -> bool {
@@ -1318,21 +1421,27 @@ impl Run<'_> {
             && task
                 .id
                 .as_deref()
-                .is_some_and(|id| self.awaited.contains(id))
+                .is_some_and(|id| self.links.awaited.contains(id))
     }
 
-    fn finish(&self, tasks: &[QueryTask]) -> Result<QueryResult, String> {
+    fn fits(&self, task: &QueryTask) -> Result<bool, String> {
+        for (_, term) in &self.query.filters {
+            if !self.eval(term, task)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn finish(&self, tasks: &[QueryTask], total: Option<usize>) -> Result<QueryResult, String> {
         let query = self.query;
         let mut found: Vec<&QueryTask> = Vec::new();
-        'tasks: for task in tasks {
-            for (_, term) in &query.filters {
-                if !self.eval(term, task)? {
-                    continue 'tasks;
-                }
+        for task in tasks {
+            if self.fits(task)? {
+                found.push(task);
             }
-            found.push(task);
         }
-        let total = found.len();
+        let total = total.unwrap_or(found.len());
         self.sort(&mut found)?;
         found.truncate(query.limit.unwrap_or(usize::MAX));
         let mut groups = Vec::new();

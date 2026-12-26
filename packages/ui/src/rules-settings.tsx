@@ -14,6 +14,8 @@ import { SCOPE } from "./settings-catalog.ts";
 import { GLOBAL_FILTER } from "./tasks-model.ts";
 import { useVaultRules } from "./use-rules.ts";
 import { titleOf } from "./note-names.ts";
+import { findTasks } from "./task-list.ts";
+import { foldersOfVault } from "./vault-paths.ts";
 
 // Settings: what belongs to the Inbox, what is a daily note, which checkboxes
 // are tasks, and what finishing a capture does. A rule is a draft with its
@@ -40,8 +42,8 @@ function useAnswer<T>(ask: (() => Promise<T>) | null, key: string): { value: T |
 }
 
 /** The count, the notes behind it, and the two buttons that end a draft. */
-function Foot({ words, notes, paths, problem, dirty, busy, canSave, onSave, onDiscard, extra }: {
-  words: string; notes: string[]; paths: string[]; problem: string; dirty: boolean; busy: boolean; canSave: boolean;
+function Foot({ words, notes, paths, count = paths.length, problem, dirty, busy, canSave, onSave, onDiscard, extra }: {
+  words: string; notes: string[]; paths: string[]; /** Of the paths, when only some are here. */ count?: number; problem: string; dirty: boolean; busy: boolean; canSave: boolean;
   onSave: () => void; onDiscard: () => void; extra?: ReactNode;
 }) {
   const [shown, setShown] = useState(false);
@@ -61,7 +63,7 @@ function Foot({ words, notes, paths, problem, dirty, busy, canSave, onSave, onDi
     </div>}
     {shown && !problem && <ul className="rule-found" id={id}>{paths.slice(0, 100).map((path) => <li key={path} title={path}>
       <span>{nameOf(path)}</span><small>{path.slice(0, Math.max(0, path.lastIndexOf("/")))}</small></li>)}
-      {paths.length > 100 && <li><small>{t("rules.andMore", "and {count} more", { count: paths.length - 100 })}</small></li>}</ul>}
+      {count > 100 && <li><small>{t("rules.andMore", "and {count} more", { count: count - Math.min(100, paths.length) })}</small></li>}</ul>}
   </div>;
 }
 
@@ -118,9 +120,7 @@ function useFolders(host: NoteHost): string[] {
   const [folders, setFolders] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
-    host.listPaths().then((paths) => {
-      if (live) setFolders([...new Set(paths.filter((path) => !path.startsWith(".")).flatMap((path) => path.split("/").slice(1).map((_, index) => path.split("/").slice(0, index + 1).join("/"))))].sort());
-    }, () => {});
+    foldersOfVault(host).then((all) => { if (live) setFolders(all.filter((folder) => !folder.startsWith("."))); }, () => {});
     return () => { live = false; };
   }, [host]);
   return folders;
@@ -301,12 +301,12 @@ export function TaskRule({ host, canWrite, onSaved }: { host: NoteHost; canWrite
   const wanted = draft.every ? "" : tag;
   const dirty = filter !== null && wanted !== filter;
   const ready = filter !== null && (draft.every || tag.length > 1);
-  const count = (globalFilter: string) => host.listTasks!({ globalFilter: globalFilter || null }).then((tasks) => tasks.map((task) => task.path));
+  const count = (globalFilter: string) => findTasks(host, { global_filter: globalFilter || null, today: "" });
   const now = useAnswer(filter !== null ? () => count(filter ?? "") : null, `${version} ${filter}`);
   const next = useAnswer(ready ? () => count(wanted) : null, `${version} ${ready} ${wanted}`);
   if (filter === null) return null;
   const which = t("rules.whichTasks", "Which checkboxes are tasks"), label = t("rules.taskTag", "Task tag");
-  const found = next.value?.length ?? 0, before = now.value?.length ?? found;
+  const found = next.value?.total ?? 0, before = now.value?.total ?? found;
   const tasks = found === 1 ? t("rules.taskOne", "1 task") : t("rules.taskMany", "{count} tasks", { count: found });
   return <SetCard title={t("rules.tasks", "What is a task")} scope={SCOPE.vault}>
     <Row title={which}>
@@ -323,7 +323,7 @@ export function TaskRule({ host, canWrite, onSaved }: { host: NoteHost; canWrite
       : found > before ? t("rules.moreThanNow", "{notes}, {count} more than now.", { notes: tasks, count: found - before })
       : t("rules.fewerThanNow", "{notes}, {count} fewer than now.", { notes: tasks, count: before - found })}
       notes={dirty && filter && ready ? [t("rules.oldTag", "Checkboxes that only have {tag} become ordinary ones.", { tag: filter })].filter(() => !draft.every) : []}
-      paths={ready ? [...new Set(next.value ?? [])] : []} problem={saving.problem || (ready ? next.problem : "")} dirty={dirty} busy={saving.busy}
+      paths={ready ? [...new Set(next.value?.tasks.map((task) => task.path) ?? [])] : []} count={next.value?.counts.notes} problem={saving.problem || (ready ? next.problem : "")} dirty={dirty} busy={saving.busy}
       canSave={canWrite && ready && !next.asking && !next.problem} onDiscard={() => setDraft({ every: filter === "", tag: filter || GLOBAL_FILTER })}
       onSave={() => saving.run(async () => { await host.saveTaskFilter!(wanted); setVersion((value) => value + 1); onSaved(); })} />
   </SetCard>;

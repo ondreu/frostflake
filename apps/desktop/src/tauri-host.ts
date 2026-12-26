@@ -4,7 +4,7 @@ import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } fro
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ExportProgress, ExportReport } from "../../../packages/ui/src/vault-export-model.ts";
-import type { LocalAgent, AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkEdits, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, RulePreview, VaultRules, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
+import type { LocalAgent, AttachmentUrl, BasePage, BaseResult, PathsFound, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkEdits, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, RulePreview, VaultRules, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksFound, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { taskFailure, taskMethods, type TaskCall } from "../../../packages/ui/src/task-api.ts";
@@ -66,6 +66,15 @@ const taskCall: TaskCall = async (source, request) => {
     throw taskFailure(JSON.parse(String(error)));
   }
 };
+
+/** Asks under a name, by which the core ends the question once nobody waits for the answer. */
+async function question<T>(signal: AbortSignal | undefined, ask: (id: string) => Promise<T>): Promise<T> {
+  if (signal?.aborted) throw { kind: "failed", code: "stopped", message: "Another question took the place of this one." };
+  const id = crypto.randomUUID();
+  const withdraw = () => void invoke("withdraw_question", { id }).catch(() => undefined);
+  signal?.addEventListener("abort", withdraw, { once: true });
+  try { return await ask(id); } finally { signal?.removeEventListener("abort", withdraw); }
+}
 
 export const tauriHost: NoteHost = {
   notebookKind: () => invoke("notebook_kind"),
@@ -264,6 +273,8 @@ export const tauriHost: NoteHost = {
     }
   },
   listPaths: () => invoke<string[]>("list_paths"),
+  findPaths: (list, asks) => invoke<PathsFound[]>("find_paths", { list, asks }),
+  pathsThere: (paths) => invoke<string[]>("paths_there", { paths }),
   tagTree: async () => withoutTaskTag(await invoke("tag_tree", { prefix: null }), await tauriHost.taskFilter!().catch(() => GLOBAL_FILTER)),
   search: (query, criteria, cursor, recent) => invoke<SearchPage>("find_notes", { request: searchRequest(query, criteria, cursor, recent) }),
   searchChoices: () => invoke<SearchChoices>("search_choices"),
@@ -278,7 +289,7 @@ export const tauriHost: NoteHost = {
     remove: () => invoke("search_model_remove"),
     find: (query, criteria, alone) => invoke("find_by_meaning", { request: searchRequest(query, criteria), alone }),
   },
-  graph: (center, depth) => invoke<GraphData>("note_graph", { center, depth }),
+  graph: (center, depth, signal) => question(signal, (id) => invoke<GraphData>("note_graph", { center, depth, id })),
   similarPairs: (perNote, maxPairs) => invoke<SimilarPair[]>("note_similar_pairs", { perNote: perNote ?? null, maxPairs: maxPairs ?? null }),
   async dailyNote(date, settings) {
     return invoke<DailyNote>("daily_note", { date, settings: settings ?? null });
@@ -381,10 +392,11 @@ export const tauriHost: NoteHost = {
     return invoke<{ copied: string[]; skipped: [string, string][] }>("import_folder", { files: encoded });
   },
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
-  queryBase: (base, view, options) => invoke<BaseResult>("query_base", {
-    base, view, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(),
-    source: options?.source ?? null, thisPath: options?.thisPath ?? null,
-  }),
+  askBase: (base, ask, options) => {
+    const { source = null, thisPath = null, changed = null, signal } = options ?? {};
+    return question(signal, (id) => invoke<BaseResult>("ask_base", { question: { base, source, thisPath, ask, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(), changed, id } }));
+  },
+  basePage: (id, ask) => invoke<BasePage | null>("base_page", { id, ask }),
   properties: async (source) => JSON.parse(await invoke<string>("note_properties", { source })) as Properties,
   sheet: async (source) => JSON.parse(await invoke<string>("sheet_grid", { source })) as SheetGrid,
   workbookFormulas: async (sheets) => JSON.parse(await invoke<string>("workbook_formulas", { sheets })),
@@ -670,6 +682,7 @@ export const tauriHost: NoteHost = {
   },
   ...taskMethods(taskCall),
   listTasks: (filter) => invoke<VaultTask[]>("list_tasks", { globalFilter: filter.globalFilter }),
+  findTasks: (ask) => invoke<TasksFound>("find_tasks", { ask }),
   taskFilter: () => invoke<string>("task_filter"),
   taskSettings: () => invoke<VaultTaskSettings>("task_settings"),
   queryTasks: (source, today, path) =>

@@ -1,7 +1,9 @@
 import { FileIcon } from "./file-icon";
+import { EMBEDDED } from "./vault-paths.ts";
+import { usePaths } from "./use-paths.ts";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { FormatMark } from "./format-bar";
-import type { BlockKindTarget } from "./host";
+import type { BlockKindTarget, NoteHost } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor, type IconName } from "./icons";
 import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
@@ -50,7 +52,7 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
   openBlockMenu: () => void;
   current: BlockKindTarget | null;
   active?: FormatMark[];
-  suggest?: () => Promise<string[]>;
+  suggest?: NoteHost;
   indent: (direction: 1 | -1) => void;
   blockAction: (action: PhoneBlockAction) => void;
   canMove: { up: boolean; down: boolean };
@@ -148,18 +150,11 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
 
 /** Link to a note by name, or to a web address; embeds take a file of the vault. */
 function LinkSheet({ embed, suggest, onUrl, onPath, onClose }: {
-  embed: boolean; suggest?: () => Promise<string[]>; onUrl: (url: string) => void; onPath: (path: string) => void; onClose: () => void;
+  embed: boolean; suggest?: NoteHost; onUrl: (url: string) => void; onPath: (path: string) => void; onClose: () => void;
 }) {
   const [text, setText] = useState("");
-  const [paths, setPaths] = useState<string[]>([]);
-  useEffect(() => {
-    let live = true;
-    void suggest?.().then((next) => { if (live) setPaths(next); }, () => {});
-    return () => { live = false; };
-    // The list is read once, when the sheet opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const wanted = text.trim();
+  const paths = usePaths(suggest!, suggest ? { endings: embed ? EMBEDDED : [".md"] } : null, wanted).paths ?? [];
   const url = !embed && /^([a-z][a-z0-9+.-]*:|\/\/|www\.)/i.test(wanted);
   const found = url ? [] : paths.filter((path) => (embed ? /\.(md|canvas|excalidraw|base|png|jpe?g|gif|webp|svg|pdf)$/i : /\.md$/i).test(path))
     .filter((path) => `${path} ${shownName(path)}`.toLowerCase().includes(wanted.toLowerCase())).slice(0, 8);

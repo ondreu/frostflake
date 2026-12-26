@@ -3155,3 +3155,20 @@ synthetic vault of 4.5 GB and 70,000 notes took 14.9 s and 28 MB of memory, and
 `unzip -t` found no fault. Quick capture: `captures_tests.rs`, and the capture
 screen under Robolectric (2 tests, outside the repository). **Not run:** a real
 phone or emulator, Windows by hand.
+
+**Databases in a vault of a million files.** Branch `claude/elegant-curie-uge7a4`.
+Same answers: the evaluator from before is kept as `bases/reference.rs`, and
+random bases over random notes give the same rows, groups and sums in both, whole
+and in windows; the golden `bases.json` is checked in the core, in the web module
+and in the rows it keeps. `base_windows.rs`: windows after changes from outside,
+a stopped question, notes that come and go. `web_large_base_probe.mjs` (new, in
+`web_checks.sh`), 1,500 notes, desktop and phone, light and dark: every view, the
+last row, finding, 500 notes found and changed at once though most were never
+drawn, the bytes back after one Undo, a note changed from outside.
+`desktop_large_vault.mjs` (new, not in CI): the real Linux app over 1,000,000
+files within 3,072 MB, first and second start, with the real search model.
+[Measurements](../perf/2026-12-26-large-vault.md). Found and fixed on the way:
+the Inbox read every note again for each count (46.6 s, now 5.0 s and only what
+changed after that); an object type not yet counted was shown under "Empty"; the
+task badge counted only the loaded tasks and was drawn over its icon. **Not
+run:** Android, a phone, Windows by hand.

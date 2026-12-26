@@ -2,6 +2,7 @@
 // applies it, and how it is taken back. Every write goes through the
 // revision-checked host calls the app itself uses.
 import { undoPatches, type BytePatch } from "./history.ts";
+import { findPaths, MOST } from "./vault-paths.ts";
 import type { NoteHost } from "./host.ts";
 import { readTitles, titleOf } from "./note-names.ts";
 import { wholeNotePatches } from "./units.ts";
@@ -62,7 +63,7 @@ export function problem(error: unknown): string {
 export async function resolvePath(host: NoteHost, named: string): Promise<string | null> {
   const wanted = named.trim().replace(/^\/+/, "").replace(/^\[\[|\]\]$/g, "").split("|")[0].split("#")[0];
   if (!wanted) return null;
-  const paths = await host.listPaths();
+  const [{ paths }, { paths: captured, total }] = await findPaths(host, [{ names: [wanted], limit: MOST }, { captured: true, limit: MOST }]);
   const set = new Set(paths);
   if (set.has(wanted)) return wanted;
   if (set.has(`${wanted}.md`)) return `${wanted}.md`;
@@ -73,9 +74,11 @@ export async function resolvePath(host: NoteHost, named: string): Promise<string
   if (byPath.length === 1) return byPath[0];
   if (byName.length || byPath.length) return null;
   // A capture's file is a number; people, and so the model, say its title.
-  await readTitles(host, paths, () => true);
+  // Among some of them the only one of that title may not be the only one.
+  if (total > captured.length) return null;
+  await readTitles(host, captured, () => true);
   const title = named.trim().replace(/^\[\[|\]\]$/g, "").toLowerCase();
-  const titled = paths.filter((path) => titleOf(path)?.toLowerCase() === title);
+  const titled = captured.filter((path) => titleOf(path)?.toLowerCase() === title);
   return titled.length === 1 ? titled[0] : null;
 }
 

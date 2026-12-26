@@ -282,9 +282,9 @@ test("a base row can be opened, never names a path, and its view is given by nam
   const host: Partial<NoteHost> = {
     readNote: async (path) => ({ path, source: "", revision: "r1" }),
     listPaths: async () => ["Trips.base", "Trips/Oslo.md"],
-    queryBase: async (_base, view) => {
+    askBase: async (_base, { view = 0 }) => {
       asked.push(view);
-      return { views: [{ name: "All" }, { name: "By start" }], columns: [{ id: "status", name: "Status" }],
+      return { shown: 2, views: [{ name: "All" }, { name: "By start" }], columns: [{ id: "status", name: "Status" }],
         groups: [{ key: null, rows: [{ path: "Trips/Oslo.md", cells: ["idea"] }, { path: "Trips/map.png", cells: [null] }] }] } as never;
     },
   };

@@ -34,6 +34,7 @@ import { cleanArtifactSource } from "./artifact-source.ts";
 import { artifactRun, noteRun } from "./artifact-runs.ts";
 import { stopText } from "./artifact-stops.ts";
 import { cardArtifact, followed } from "./hearth-link.ts";
+import { isThere } from "./vault-paths.ts";
 
 const mark = new URL("../../../assets/brand/flamefold.svg", import.meta.url).href;
 export const hearthSymbol = new URL("../../../assets/brand/flamefold-symbolic.svg", import.meta.url).href;
@@ -570,7 +571,7 @@ export function Hearth(props: Props) {
     const path = chosen.trim();
     setError("");
     try {
-      if (path && (!validNotePath(path) || !(await host.listPaths()).includes(path))) {
+      if (path && (!validNotePath(path) || !await isThere(host, path))) {
         throw new Error(t("hearth.configureMissing", "Choose a Markdown note in this vault."));
       }
       await save({ ...layout, cards: layout.cards.map((card) => card.id === configure.card.id

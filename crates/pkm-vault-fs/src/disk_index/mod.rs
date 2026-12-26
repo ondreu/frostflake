@@ -139,6 +139,25 @@ impl NoteRecord {
     }
 }
 
+/// A [`NoteRecord`] as the index has it.
+pub(crate) enum PackedRecord {
+    Unwritten(Vec<u8>),
+    /// With the row it is in.
+    Written(u32, Vec<u8>),
+}
+
+impl PackedRecord {
+    /// None when it is damaged.
+    pub(crate) fn open(self) -> Option<NoteRecord> {
+        match self {
+            Self::Unwritten(data) => NoteRecord::read(&data),
+            Self::Written(row, data) => {
+                unseal(&[b"r", &row.to_le_bytes()], &data).and_then(NoteRecord::read)
+            }
+        }
+    }
+}
+
 /// A file that is not on the disk yet.
 struct Unwritten {
     number: u32,
@@ -511,13 +530,14 @@ impl DiskIndex {
     }
 
     /// Takes over what another window wrote since the last look.
-    pub(crate) fn take_over(&mut self) -> Outcome<()> {
+    /// Whether there was anything.
+    pub(crate) fn take_over(&mut self) -> Outcome<bool> {
         let now: i64 = self
             .db
             .prepare_cached("PRAGMA data_version")?
             .query_row([], |row| row.get(0))?;
         if now == self.seen {
-            return Ok(());
+            return Ok(false);
         }
         // Nothing changes while the rows are read, and nothing is written.
         self.db.execute_batch("BEGIN")?;
@@ -525,7 +545,7 @@ impl DiskIndex {
         self.db.execute_batch("COMMIT")?;
         taken?;
         self.seen = now;
-        Ok(())
+        Ok(true)
     }
 
     /// Reads the cards of rows this window does not know. For use inside a
@@ -890,25 +910,30 @@ impl DiskIndex {
     /// What the scans take from a note; None for a file that is no note, or
     /// was replaced by another window a moment ago.
     pub(crate) fn record_of(&self, number: u32) -> Outcome<Option<NoteRecord>> {
+        match self.packed_record(number)? {
+            // What the file does not give back as it was written is damaged.
+            Some(record @ PackedRecord::Written(..)) => {
+                record.open().ok_or(Trouble::Damaged).map(Some)
+            }
+            record => Ok(record.and_then(PackedRecord::open)),
+        }
+    }
+
+    /// The same as it is kept, to be opened without holding up others.
+    pub(crate) fn packed_record(&self, number: u32) -> Outcome<Option<PackedRecord>> {
         if !self.card(number).is_some_and(Card::is_note) {
             return Ok(None);
         }
         if let Some(file) = self.read.file(number) {
-            return Ok(file.record.as_deref().and_then(NoteRecord::read));
+            return Ok(file.record.clone().map(PackedRecord::Unwritten));
         }
         let row = self.table.row(number);
-        self.db
+        Ok(self
+            .db
             .prepare_cached("SELECT data FROM records WHERE id = ?1")?
-            .query_row([row], |found| {
-                Ok(found
-                    .get_ref(0)?
-                    .as_blob()
-                    .ok()
-                    .and_then(|data| unseal(&[b"r", &row.to_le_bytes()], data))
-                    .and_then(NoteRecord::read))
-            })
+            .query_row([row], |found| found.get(0))
             .optional()?
-            .map_or(Ok(None), |record| record.ok_or(Trouble::Damaged).map(Some))
+            .map(|data| PackedRecord::Written(row, data)))
     }
 
     /// Asks `answer` with a shelf that takes texts from `text`. The words it
