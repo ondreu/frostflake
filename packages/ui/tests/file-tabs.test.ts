@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openerOf, replacePlace, type Tab, type Workspace } from "../src/workspace-navigation.ts";
+import { activateTab, navigateTab, openerOf, replacePlace, type Tab, type Workspace } from "../src/workspace-navigation.ts";
 
 const tab = (path: string): Tab => ({ id: `file:${path}`, label: path, icon: "file", path });
 
@@ -23,4 +23,19 @@ test("closing returns to the tab the file was opened from, else to one with its 
   assert.equal(openerOf(tabs, file, "file:Other.md")?.path, "Other.md");
   assert.equal(openerOf(tabs, file, null)?.path, "N.md");
   assert.equal(openerOf([tab("Other.md"), file], file, null), undefined);
+});
+
+test("a note opened from a view is not drawn as that view, whatever the other tabs were called", () => {
+  const file = (path: string): Tab => ({ id: `file:${path}`, label: path, icon: "file", path });
+  const flake: Tab = { id: "graph", label: "Flake", icon: "graph" };
+  // Two tabs that were led to each other's notes: the first keeps the name of what it showed before.
+  let workspace: Workspace = { tabs: [file("A.md"), file("B.md")], active: "file:A.md" };
+  workspace = navigateTab(workspace, file("B.md"));
+  workspace = navigateTab({ ...workspace, active: "file:B.md" }, file("C.md"));
+  assert.deepEqual(workspace.tabs.map(({ id, path }) => [id, path]), [["file:A.md", "B.md"], ["file:C.md", "C.md"]]);
+  workspace = navigateTab(activateTab(workspace, flake), file("A.md"));
+  const open = workspace.tabs.find((tab) => tab.id === workspace.active)!;
+  assert.equal(open.path, "A.md");
+  assert.notEqual(open.id, "graph");
+  assert.equal(new Set(workspace.tabs.map(({ id }) => id)).size, workspace.tabs.length, "each tab has a name of its own");
 });
