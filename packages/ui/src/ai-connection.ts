@@ -4,7 +4,7 @@
 // (`ai-config.ts`), and those take an address from a file only after the user
 // said yes to that very address here. The key is never in these files.
 import {
-  addressOf, agentConfig, agentKey, aiVaultId, announceAiConfig, readAgentLink, readAiConfig, setAgentWaits, writeAgentLink, writeAiConfig, writeAiKey,
+  addressOf, agentConfig, agentKey, aiVaultId, announceAiConfig, keyFits, readAgentLink, readAiConfig, setAgentWaits, writeAgentLink, writeAiConfig, writeAiKey,
 } from "./ai-config.ts";
 import { CONNECTIONS_FOLDER } from "./ai-files.ts";
 import type { NoteHost } from "./host.ts";
@@ -161,9 +161,8 @@ export async function acceptConnection(proposal: Proposal, key = "", remember = 
   if (!proposals.includes(proposal)) return;
   const here = mine(agent);
   if (agent === null) {
-    const now = readAiConfig();
     // The old key goes first and the new one comes last: in between, neither may be sent to the other's address.
-    if (key || now.provider !== connection.provider || addressOf(now.baseUrl) !== addressOf(connection.baseUrl)) await writeAiKey("", remember, "provider");
+    if (key || !keyFits(connection)) await writeAiKey("", remember, "provider");
     if (aiVaultId() !== vault) return;
     writeAiConfig({ provider: connection.provider, lastProvider: connection.provider, baseUrl: connection.baseUrl, model: connection.model,
       shareMode: "each", shareAddress: connection.baseUrl });

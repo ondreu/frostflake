@@ -264,7 +264,7 @@ export function writeAiConfig(next: Partial<AiConfig>, store: Storage | null = s
 }
 
 /** Whom a key belongs to. The user's own AI app keeps the provider before it. */
-function keyPlace(config: AiConfig): string {
+export function keyPlace(config: { provider: AiProviderKind; lastProvider?: AiProviderKind; baseUrl: string }): string {
   let address = config.baseUrl;
   // Another way to write the same address is no other address.
   try { address = new URL(address.trim()).href; } catch { /* still being typed */ }
@@ -275,6 +275,12 @@ function keyPlace(config: AiConfig): string {
 export function holdAiKey() {
   const config = readAiConfig();
   if (!config.heldAddress && config.baseUrl) writeAiConfig({ heldAddress: keyPlace(config) });
+}
+
+/** Whether the saved key belongs to this provider and address. */
+export function keyFits(config: Parameters<typeof keyPlace>[0]): boolean {
+  const now = readAiConfig();
+  return keyPlace(config) === (now.heldAddress || keyPlace(now));
 }
 
 /** Whether a key is saved here that belongs to another address than the one in Settings now. */
@@ -400,10 +406,7 @@ export function loadAiKey(name: AiKeyName = "provider"): Promise<void> {
  * an address the key was not saved for: Settings may have changed since they were read.
  */
 export function readAiKey(name: AiKeyName = "provider", config: AiConfig = readAiConfig()): string {
-  if (name === "provider") {
-    const now = readAiConfig();
-    if (keyPlace(config) !== (now.heldAddress || keyPlace(now))) return "";
-  }
+  if (name === "provider" && !keyFits(config)) return "";
   return keyStates[slot(name)]?.key ?? "";
 }
 
@@ -426,6 +429,16 @@ export async function writeAiKey(key: string, remember = true, name: AiKeyName =
   const at = slot(name);
   await loadAiKey(name);
   const state = keyStates[at]!;
+  if (name === "provider" && at === slot(name) && readAiConfig().heldAddress) {
+    // The old key is for another address. It goes from the disk first and the new one comes after:
+    // at no moment, and after no crash, is a key kept with the other's address.
+    const old = state.key;
+    state.key = "";
+    try { await state.vault?.clear(); } catch { state.key = old; changed(); return; }
+    // Another vault came first: its settings are not touched.
+    if (at !== slot(name)) return;
+    writeAiConfig({ heldAddress: "" });
+  }
   state.key = key;
   state.remembered = false;
   try {
@@ -434,8 +447,6 @@ export async function writeAiKey(key: string, remember = true, name: AiKeyName =
       state.remembered = true;
     } else await state.vault?.clear();
   } catch { state.remembered = false; }
-  // The old key is gone by now: the new one is for the address in Settings.
-  if (name === "provider" && at === slot(name) && readAiConfig().heldAddress) writeAiConfig({ heldAddress: "" });
   changed();
 }
 

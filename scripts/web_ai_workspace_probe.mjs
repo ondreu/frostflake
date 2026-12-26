@@ -223,7 +223,8 @@ const places = [
       await ws.getByRole("button", { name: "Attach", exact: true }).click();
       await menu.getByRole("menuitem", { name: "Image from the vault…" }).click();
       await dialog.getByRole("button", { name: /plan/ }).click();
-      const before = await page.evaluate(async () => (await window.pkmSpike.store.list()).length);
+      // The connection for the other devices is written after an answer, at its own time.
+      const before = await page.evaluate(async () => (await window.pkmSpike.store.list()).filter((entry) => !(entry.path ?? entry).startsWith(".frostflake/connections/")).length);
       await ws.locator('input[type="file"]').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") });
       await ws.locator(".ai-attach-chip").filter({ hasText: "photo" }).waitFor();
       assert.equal(await ws.locator(".ai-attach-chip").count(), 5);
@@ -239,7 +240,7 @@ const places = [
       const body = JSON.parse(log[0]);
       assert.match(textOf(body.messages[1]), /Larch beams/);
       assert.equal(body.messages[1].content.filter((part) => part.type === "image_url").length, 2, "both images go along");
-      assert.equal(await page.evaluate(async () => (await window.pkmSpike.store.list()).length), before, "the device image is not saved into the vault");
+      assert.equal(await page.evaluate(async () => (await window.pkmSpike.store.list()).filter((entry) => !(entry.path ?? entry).startsWith(".frostflake/connections/")).length), before, "the device image is not saved into the vault");
       return "two notes, a folder and two images, listed first, then sent";
     });
     await attempt("desktop chart", async () => {

@@ -291,3 +291,39 @@ test("while a new address is accepted its key is never paired with the old one",
   look();
   assert.deepEqual([...pairs], [`sk-home ${HOME}`, `sk-cloud ${CLOUD}`]);
 });
+
+test("accepting the address a held key belongs to keeps the key", async () => {
+  const { device, on } = world({ [MAIN]: file(HOME, "big") });
+  await on(device());
+  let disk: string | null = null;
+  setKeyVault({ load: async () => disk, save: async (key) => { disk = key; }, clear: async () => { disk = null; } });
+  use({}); await writeAiKey("sk-home");
+  holdAiKey();
+  writeAiConfig({ baseUrl: CLOUD });
+  await refreshConnections();
+  await acceptConnection(proposalFor(null)!);
+  assert.deepEqual([readAiKey(), disk, readAiConfig().baseUrl], ["sk-home", "sk-home", HOME]);
+});
+
+test("a key typed for the new address never stands beside the old one, also when the app ends in between", async () => {
+  await world().on(world().device());
+  let disk: string | null = null;
+  const old = use({}) ?? readAiConfig();
+  // What a start at this very moment would send to the old address.
+  const seen = new Set<string>();
+  const look = () => { seen.add(readAiKey("provider", old)); if (disk && readAiConfig().heldAddress) seen.add(disk); };
+  setKeyVault({ load: async () => disk, save: async (key) => { look(); disk = key; look(); }, clear: async () => { look(); disk = null; look(); } });
+  await writeAiKey("sk-home");
+  holdAiKey();
+  writeAiConfig({ baseUrl: CLOUD });
+  await writeAiKey("sk-cloud");
+  look();
+  assert.ok(!seen.has("sk-cloud"), [...seen].join());
+  assert.deepEqual([readAiKey(), disk], ["sk-cloud", "sk-cloud"]);
+  // A disk that does not let the old key go: the new one is not taken, rather than one of them sent astray.
+  setKeyVault({ load: async () => "sk-cloud", save: async () => {}, clear: async () => { throw new Error("busy"); } });
+  holdAiKey();
+  writeAiConfig({ baseUrl: "https://third.test/v1" });
+  await writeAiKey("sk-third");
+  assert.deepEqual([readAiKey(), aiKeyMoved()], ["", true]);
+});

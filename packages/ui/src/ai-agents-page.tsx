@@ -6,7 +6,7 @@ import {
   type Assistant, type Memory,
 } from "./ai-assistants";
 import {
-  addressOf, agentConfig, agentKey, destinationOf, forgetAgentLink, hasAiKey, loadAiKey, PROVIDER_URLS, readAgentLink, readAiConfig, readAiKey,
+  addressOf, agentConfig, agentKey, destinationOf, forgetAgentLink, hasAiKey, keyPlace, loadAiKey, PROVIDER_URLS, readAgentLink, readAiConfig, readAiKey,
   shareModeNow, writeAgentLink, writeAiKey, type AgentLink,
 } from "./ai-config";
 import { agentTitle, seenText, type AgentChat } from "./ai-agents";
@@ -109,7 +109,7 @@ function AgentForm({ host, agent, canWrite, problem, onSetup, onWrite, onRemove,
   useEffect(() => { if (id) void loadAiKey(`agent:${id}`).then(() => setHasKey(hasAiKey(`agent:${id}`))); }, [id]);
   const change = (patch: Partial<AgentLink>) => { setLink({ ...link, ...patch }); setDone(""); setCheck(""); };
   // A key belongs to the address it was typed for.
-  const moved = saved.own && (addressOf(saved.baseUrl) !== addressOf(link.baseUrl) || saved.provider !== link.provider);
+  const moved = saved.own && keyPlace(saved) !== keyPlace(link);
   const keyKept = hasKey && !moved;
   const changed = name !== (agent?.name ?? "") || prompt !== (agent?.prompt ?? "") || !!key.trim()
     || (["own", "provider", "baseUrl", "model", "shareMode"] as const).some((field) => link[field] !== saved[field]);
