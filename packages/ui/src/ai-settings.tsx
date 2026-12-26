@@ -53,17 +53,19 @@ function Switch({ label, on, onChange }: { label: string; on: boolean; onChange:
 }
 
 /** Saves one key: typed once, then only removed. The value never comes back into the page. */
-function KeyField({ name, label, saved, onSaved }: { name: AiKeyName; label: string; saved: boolean; onSaved?: () => void }) {
+function KeyField({ name, label, saved, moved, onSaved }: { name: AiKeyName; label: string; saved: boolean; /** One for another address is still saved. */ moved?: boolean; onSaved?: () => void }) {
   const [key, setKey] = useState("");
   const [remember, setRemember] = useState(true);
   const canRemember = useSyncExternalStore(subscribeAiConfig, () => aiKeyStorage(name) === "encrypted", () => false);
-  if (saved) return <button type="button" className="secondary" onClick={() => { void writeAiKey("", true, name); onSaved?.(); }}>{t("ai.key.remove", "Remove key")}</button>;
+  const remove = <button type="button" className="secondary" onClick={() => { void writeAiKey("", true, name); onSaved?.(); }}>{saved ? t("ai.key.remove", "Remove key") : t("ai.key.removeOld", "Remove the old key")}</button>;
+  if (saved) return remove;
   return <form className="ai-key-form" onSubmit={(event) => { event.preventDefault(); if (key.trim()) { void writeAiKey(key.trim(), canRemember && remember, name); setKey(""); } }}>
     <input type="password" autoComplete="off" spellCheck={false} aria-label={label} value={key}
       onChange={(event) => setKey(event.currentTarget.value)} />
     {canRemember && <label className="ai-key-remember"><input type="checkbox" checked={remember}
       onChange={(event) => setRemember(event.currentTarget.checked)} />{t("ai.key.remember", "Remember on this device (encrypted)")}</label>}
     <button type="submit" className="secondary" disabled={!key.trim()}>{t("ai.key.save", "Save key")}</button>
+    {moved && remove}
   </form>;
 }
 
@@ -229,7 +231,7 @@ function KeySettings() {
         : moved ? t("assistants.keyMoved", "The address changed. The saved key is not sent there: type the key for the new address.")
         : <>{config.provider === "openai" ? t("ai.key.optional", "Optional; local servers need none.") : t("ai.key.required", "Required.")}
           {" "}{canRemember ? "" : t("ai.key.memoryOnly", "This browser keeps it only until the tab closes.")}</>}>
-        <KeyField name="provider" label={t("ai.key", "API key")} saved={hasKey} onSaved={() => setCheck(null)} />
+        <KeyField name="provider" label={t("ai.key", "API key")} saved={hasKey} moved={moved} onSaved={() => setCheck(null)} />
       </SetRow>
       <SetRow title={t("ai.model", "Model")} hint={t("ai.model.hint", "As the provider names it. Check the connection to pick from its list.")}>
         <div className="ai-model">

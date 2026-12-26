@@ -7,6 +7,7 @@ import {
   acceptConnection, connectionText, declineConnection, parseConnection, plainAddress, proposalFor, publishConnection, refreshConnections, setConnectionHost, trashConnection,
 } from "../src/ai-connection.ts";
 import { currentConversation, resetChatStore, sendMessage } from "../src/ai-chat-store.ts";
+import { searchWeb } from "../src/ai-research.ts";
 import type { NoteHost } from "../src/host.ts";
 
 // The provider, address and model sync; an address is used only after a yes on
@@ -243,4 +244,50 @@ test("the card shows no secret of the address in use", async () => {
   setConnectionHost(null); setConnectionHost(world({ [MAIN]: file(HOME, "big") }).device().host);
   await refreshConnections();
   assert.equal(proposalFor(null)?.now, "cloud.test");
+});
+
+test("a request that began before the address changed back has no key of the other address", async () => {
+  await world().on(world().device());
+  use({ provider: "anthropic", searcher: "anthropic" });
+  await writeAiKey("sk-home");
+  holdAiKey();
+  writeAiConfig({ baseUrl: CLOUD });
+  const begun = readAiConfig();
+  writeAiConfig({ baseUrl: HOME });
+  const sent: string[] = [];
+  const run = (async (url: string, init: RequestInit) => {
+    sent.push(`${new URL(url).host} ${(init.headers as Record<string, string>)["x-api-key"]}`);
+    return new Response(JSON.stringify({ content: [] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  await searchWeb("x", begun, { fetch: run }).catch(() => {});
+  await searchWeb("x", readAiConfig(), { fetch: run }).catch(() => {});
+  assert.deepEqual([...new Set(sent)], ["cloud.test ", "models.home.test sk-home"]);
+});
+
+test("the same address written another way keeps its key, also when it comes from another device", async () => {
+  const { device, on } = world({ [MAIN]: file(HOME, "big") });
+  const phone = device();
+  await on(phone);
+  await writeAiKey("sk-home");
+  writeAiConfig({ baseUrl: HOME });
+  holdAiKey();
+  writeAiConfig({ baseUrl: "https://MODELS.home.test:443/v1/" });
+  assert.equal(readAiKey(), "sk-home");
+  writeAiConfig({ baseUrl: HOME, model: "" });
+  await refreshConnections();
+  await acceptConnection(proposalFor(null)!);
+  assert.deepEqual([readAiKey(), readAiConfig().model], ["sk-home", "big"]);
+});
+
+test("while a new address is accepted its key is never paired with the old one", async () => {
+  const { device, on } = world({ [MAIN]: file(CLOUD, "huge") });
+  await on(device());
+  const pairs = new Set<string>();
+  const look = () => { if (readAiKey()) pairs.add(`${readAiKey()} ${readAiConfig().baseUrl}`); };
+  setKeyVault({ load: async () => { look(); return null; }, save: async () => { look(); }, clear: async () => { look(); } });
+  use({}); await writeAiKey("sk-home");
+  await refreshConnections();
+  await acceptConnection(proposalFor(null)!, "sk-cloud");
+  look();
+  assert.deepEqual([...pairs], [`sk-home ${HOME}`, `sk-cloud ${CLOUD}`]);
 });

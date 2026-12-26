@@ -333,7 +333,17 @@ try {
   }
 
   console.log("two-app: removing the second device from the first");
-  await first.click(await first.css(".device-list button[aria-label='Remove Laptop']"));
+  // The page was last scrolled to the code below the list.
+  const remove = ".device-list button[aria-label='Remove Laptop']";
+  const button = await first.css(remove);
+  await first.run("document.querySelector(arguments[0]).scrollIntoView({ block: 'center' })", remove);
+  await first.click(button).catch(async (error) => {
+    error.message += await first.run(`const button = document.querySelector(arguments[0]);
+      const box = button.getBoundingClientRect();
+      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return "; box " + JSON.stringify(box) + " in " + innerWidth + "x" + innerHeight + ", on top: " + top?.outerHTML.slice(0, 300);`, remove);
+    throw error;
+  });
   await first.click(await first.button("Remove device"));
   await first.until(`return [...document.querySelectorAll('.device-list li[data-status=removed] .device-name')]
     .some((item) => item.textContent === 'Laptop')`);

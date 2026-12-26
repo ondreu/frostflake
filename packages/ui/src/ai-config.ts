@@ -264,7 +264,12 @@ export function writeAiConfig(next: Partial<AiConfig>, store: Storage | null = s
 }
 
 /** Whom a key belongs to. The user's own AI app keeps the provider before it. */
-const keyPlace = (config: AiConfig) => `${config.provider === "mcp" ? config.lastProvider : config.provider} ${addressOf(config.baseUrl)}`;
+function keyPlace(config: AiConfig): string {
+  let address = config.baseUrl;
+  // Another way to write the same address is no other address.
+  try { address = new URL(address.trim()).href; } catch { /* still being typed */ }
+  return `${config.provider === "mcp" ? config.lastProvider : config.provider} ${addressOf(address)}`;
+}
 
 /** Before the provider or address is edited: the saved key stays with the one in use now and is sent to no other. */
 export function holdAiKey() {
@@ -389,11 +394,15 @@ export function loadAiKey(name: AiKeyName = "provider"): Promise<void> {
   })();
 }
 
-/** The key, for the request headers only. Never render it. Empty until loadAiKey has finished, and for an address it was not saved for. */
-export function readAiKey(name: AiKeyName = "provider"): string {
+/**
+ * The key, for the request headers only. Never render it. Empty until loadAiKey
+ * has finished, and when `config`, the settings the request goes out with, name
+ * an address the key was not saved for: Settings may have changed since they were read.
+ */
+export function readAiKey(name: AiKeyName = "provider", config: AiConfig = readAiConfig()): string {
   if (name === "provider") {
-    const config = readAiConfig();
-    if (config.heldAddress && config.heldAddress !== keyPlace(config)) return "";
+    const now = readAiConfig();
+    if (keyPlace(config) !== (now.heldAddress || keyPlace(now))) return "";
   }
   return keyStates[slot(name)]?.key ?? "";
 }

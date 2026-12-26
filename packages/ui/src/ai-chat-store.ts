@@ -525,7 +525,7 @@ export async function sendMessage(options: SendOptions) {
   // Another vault, or another message, came first.
   if (active !== vault || chatState(vault).running || currentConversation(vault)?.id !== conversation?.id) return;
   const config = agentConfig(assistant.id);
-  const key = readAiKey(agentKey(assistant.id));
+  const key = readAiKey(agentKey(assistant.id), config);
   if (!conversation) {
     conversation = { id: newId("chat"), agent: unread ? wanted : assistant.id, title: titleFrom(skill ? [skill.name, typed].filter(Boolean).join(": ") : typed), updated: Date.now(), entries: [], turns: [] };
     set({ ...chatState(vault), conversations: [conversation, ...chatState(vault).conversations], currentId: conversation.id }, true, vault);

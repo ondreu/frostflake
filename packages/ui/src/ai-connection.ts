@@ -161,11 +161,14 @@ export async function acceptConnection(proposal: Proposal, key = "", remember = 
   if (!proposals.includes(proposal)) return;
   const here = mine(agent);
   if (agent === null) {
-    // The old key goes first: nothing may be sent to the new address with it in between.
-    if (key || !here || !sameAddress(here, connection)) await writeAiKey(key, remember, "provider");
+    const now = readAiConfig();
+    // The old key goes first and the new one comes last: in between, neither may be sent to the other's address.
+    if (key || now.provider !== connection.provider || addressOf(now.baseUrl) !== addressOf(connection.baseUrl)) await writeAiKey("", remember, "provider");
     if (aiVaultId() !== vault) return;
     writeAiConfig({ provider: connection.provider, lastProvider: connection.provider, baseUrl: connection.baseUrl, model: connection.model,
       shareMode: "each", shareAddress: connection.baseUrl });
+    if (key) await writeAiKey(key, remember, "provider");
+    if (aiVaultId() !== vault) return;
   } else {
     const link = readAgentLink(agent);
     if (key || !link.own || !connection.own || !here || !sameAddress(here, connection)) await writeAiKey(connection.own ? key : "", remember, `agent:${agent}`);
