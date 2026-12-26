@@ -63,3 +63,21 @@ test("a reference without a text gets one", async () => {
   assert.equal(next, "A[^note].\n\n[^note]: Its text\n");
   assert.ok(footnoteReads(next, await blocks(next), "note"));
 });
+
+test("spaces at the end of a line stay where they are", async () => {
+  assert.equal((await add("Text \n", "Text ")).source, "Text [^1]\n\n[^1]: The source.\n");
+  assert.equal((await add("Text  ", "Text  ")).source, "Text  [^1]\n\n[^1]: The source.");
+  assert.equal((await add("Text \n", "Text")).source, "Text[^1] \n\n[^1]: The source.\n");
+  const made = await add("A[^1].\n\n[^1]: One.  \n", "A", "Two.");
+  assert.equal(made.source, "A[^2][^1].\n\n[^1]: One.  \n[^2]: Two.\n");
+  assert.ok(made.reads);
+  // Below the last line with text: the footnote's text is still under its reference.
+  const { patches } = planFootnote("Text\r\n", await blocks("Text\r\n"), 6, "1", "One.");
+  assert.equal(applyPatch("Text\r\n", 0, patches[0]), "Text\r\n[^1]\r\n\r\n[^1]: One.");
+});
+
+test("a reference in the footnote's own text does not stand for the one in the note", async () => {
+  assert.equal((await add("Run `make all` now.\n", "make", "see [^1]")).reads, false);
+  assert.ok((await add("Run it now.\n", "it", "see [^1]")).reads);
+  assert.ok((await add("A[^1].\n\n[^1]: One.\n", "A", "see [^1]")).reads);
+});
