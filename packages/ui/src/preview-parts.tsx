@@ -600,7 +600,8 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
       : <BaseEmbed host={host} path={found.path} view={target.split("#")[1]?.split("|")[0].trim() || undefined} ctx={{ ...ctx, editBaseProperty }} />}</FramedEmbed>;
   }
   if (found !== null && typeof found === "object" && "mime" in found && found.mime === DRAWING) {
-    return <FramedEmbed host={host} path={found.path} open={open}><DrawingEmbed host={host} path={found.path} label={label} onOpen={() => open(found.path)} /></FramedEmbed>;
+    return <FramedEmbed host={host} path={found.path} open={open}
+      buttons={[{ label: t("drawing.edit", "Edit"), text: t("drawing.edit", "Edit"), icon: "drawing", run: () => open(found.path) }]}><DrawingEmbed host={host} path={found.path} label={label} onOpen={() => open(found.path)} /></FramedEmbed>;
   }
   if (found === null) return <span className="att-pending" style={waitingStyle(target)}>{label}</span>;
   if (found === "missing") return <MissingFile target={target} />;

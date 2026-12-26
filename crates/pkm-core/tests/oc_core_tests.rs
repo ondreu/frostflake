@@ -542,6 +542,7 @@ fn change_request_into_ops_maps_every_change_kind() {
         height: None,
         text: None,
         text_size: None,
+        label: None,
         color: Some(None),
     };
     match edit.into_op().unwrap() {

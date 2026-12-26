@@ -186,10 +186,15 @@ export function MediaFrame({ name, width, buttons, items, children }: {
 }
 
 /** An embed that draws no bar of its own (a note, a base, a drawing, an artifact), with the bar every embed has. */
-export function FramedEmbed({ host, path, open, children }: { host: NoteHost; path: string; open: (path: string) => void; children: ReactNode }) {
+export function FramedEmbed({ host, path, open, buttons, children }: {
+  host: NoteHost; path: string; open: (path: string) => void;
+  /** What is done most with this kind of file, before the dots: one row, so that nothing stands on anything else. */
+  buttons?: BarButton[];
+  children: ReactNode;
+}) {
   const { items } = useFileItems(host, path, open);
   const writable = useContext(EmbedActionsContext) !== null;
-  return <div className="embed-framed">{children}{writable && <EmbedBar name={baseName(path)} items={items} />}</div>;
+  return <div className="embed-framed">{children}{writable && <EmbedBar name={baseName(path)} buttons={buttons} items={items} />}</div>;
 }
 
 /** One line for a file: what it is, its name, its size, and what to do with it. */

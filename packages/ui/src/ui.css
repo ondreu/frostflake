@@ -650,6 +650,8 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .drawing-edit { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-4); border-radius: 999px;
   background: var(--panel); border: 1px solid var(--line-2); color: var(--ink); font-size: 13px; opacity: 0; transition: opacity 100ms; }
 .drawing-embed:hover > .drawing-edit, .drawing-embed:focus-visible > .drawing-edit { opacity: 1; }
+/* In a note that is written, Edit is in the embed's own bar. */
+.embed-framed:has(> .embed-bar) .drawing-edit { display: none; }
 .drawing-embed.empty { display: grid; place-items: center; min-height: 140px; border: 1.5px dashed var(--line-strong); color: var(--ink-2); }
 .drawing-embed.empty:hover { background: var(--accent-softer); color: var(--ink); }
 .drawing-embed.empty > p { display: flex; align-items: center; gap: var(--space-3); margin: 0; padding: var(--space-5); }

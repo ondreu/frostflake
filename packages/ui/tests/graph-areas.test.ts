@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groundOf, groupSpots } from "../src/graph-areas.ts";
+import { areaKeeper, groundOf, groupSpots } from "../src/graph-areas.ts";
 import { createSimulation, seededRandom } from "../src/graph-force.ts";
 import { DEFAULT_LOOK, forcesOf } from "../src/graph-look.ts";
 
@@ -57,4 +57,19 @@ test("the name of a scattered group stands by its own notes", () => {
   const inside = Array.from({ length: 49 }, (_, at) => ({ x: at % 7 * 40 - 120, y: Math.floor(at / 7) * 40 - 120 }));
   const [spot] = groupSpots([...ring, ...inside], [...ring.map(() => "Ring"), ...inside.map(() => "Work")], new Map([["Ring", 0]]), 1);
   assert.ok(Math.hypot(spot.dx, spot.dy) > 450, `${spot.dx}, ${spot.dy}`);
+});
+
+test("every note has a ground in the color of its group, one without links too", (t) => {
+  // Only the browser draws; here a path keeps where each ground begins.
+  class Path { starts: number[][] = []; moveTo(x: number, y: number) { this.starts.push([x, y]); } lineTo() {} closePath() {} }
+  const before = (globalThis as Record<string, unknown>).Path2D;
+  (globalThis as Record<string, unknown>).Path2D = Path;
+  t.after(() => { (globalThis as Record<string, unknown>).Path2D = before; });
+  const at = [[0, 0], [60, 0], [900, 0]].map(([x, y], index) => ({ id: String(index), x, y, vx: 0, vy: 0, pinned: false, degree: 0 }));
+  // The third note links to nothing and nothing links to it.
+  const areas = areaKeeper([{ source: 0, target: 1 }], [false, false, false])(at, ["People", "People", "Books"], new Map([["People", 3], ["Books", 5]]), false);
+  assert.ok(areas && areas !== "unfinished");
+  const count = (slot: number) => (areas.shapes.get(slot) as unknown as Path | undefined)?.starts.length;
+  assert.equal(count(3), 2);
+  assert.equal(count(5), 1, "the note without links has its own ground");
 });
