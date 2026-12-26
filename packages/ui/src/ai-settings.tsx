@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  addressOf, aiKeyMoved, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, holdAiKey, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
+  addressOf, aiKeyMoved, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, holdAiKey, keyStuck, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
   aiShared, providerPatch, shareAi, shareModeNow, subscribeAiConfig, writeAiConfig, writeAiKey, type AiConfig, type AiKeyName, type AiPreset, type AiProviderKind, type AiSearcher,
 } from "./ai-config";
 import { chatVault } from "./ai-chat-store";
@@ -56,16 +56,20 @@ function Switch({ label, on, onChange }: { label: string; on: boolean; onChange:
 function KeyField({ name, label, saved, moved, onSaved }: { name: AiKeyName; label: string; saved: boolean; /** One for another address is still saved. */ moved?: boolean; onSaved?: () => void }) {
   const [key, setKey] = useState("");
   const [remember, setRemember] = useState(true);
+  const [error, setError] = useState("");
+  const write = (value: string) => { setError(""); void writeAiKey(value, canRemember && remember, name).then((done) => { if (!done) setError(keyStuck()); }); };
+  const problem = error && <small className="ai-error" role="alert">{error}</small>;
   const canRemember = useSyncExternalStore(subscribeAiConfig, () => aiKeyStorage(name) === "encrypted", () => false);
-  const remove = <button type="button" className="secondary" onClick={() => { void writeAiKey("", true, name); onSaved?.(); }}>{saved ? t("ai.key.remove", "Remove key") : t("ai.key.removeOld", "Remove the old key")}</button>;
-  if (saved) return remove;
-  return <form className="ai-key-form" onSubmit={(event) => { event.preventDefault(); if (key.trim()) { void writeAiKey(key.trim(), canRemember && remember, name); setKey(""); } }}>
+  const remove = <button type="button" className="secondary" onClick={() => { write(""); onSaved?.(); }}>{saved ? t("ai.key.remove", "Remove key") : t("ai.key.removeOld", "Remove the old key")}</button>;
+  if (saved) return <>{remove}{problem}</>;
+  return <form className="ai-key-form" onSubmit={(event) => { event.preventDefault(); if (key.trim()) { write(key.trim()); setKey(""); } }}>
     <input type="password" autoComplete="off" spellCheck={false} aria-label={label} value={key}
       onChange={(event) => setKey(event.currentTarget.value)} />
     {canRemember && <label className="ai-key-remember"><input type="checkbox" checked={remember}
       onChange={(event) => setRemember(event.currentTarget.checked)} />{t("ai.key.remember", "Remember on this device (encrypted)")}</label>}
     <button type="submit" className="secondary" disabled={!key.trim()}>{t("ai.key.save", "Save key")}</button>
     {moved && remove}
+    {problem}
   </form>;
 }
 

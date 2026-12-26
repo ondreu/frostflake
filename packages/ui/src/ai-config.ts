@@ -8,6 +8,8 @@
 // no-trace server mode blocks storage), it stays in memory only; it is never
 // written in plain text.
 
+import { t } from "./i18n.ts";
+
 /** "mcp": the user's own AI client works with the vault through MCP; the chat here has no model then. */
 export type AiProviderKind = "openai" | "anthropic" | "mcp";
 
@@ -92,7 +94,8 @@ export async function shareAi(shared: boolean, store: Storage | null = storage()
   if (!vault || shared === (scope(store) === "")) return;
   const id = vault;
   if (shared) {
-    await Promise.all([writeAiKey("", true, "provider"), writeAiKey("", true, "search")]);
+    const gone = await Promise.all([writeAiKey("", true, "provider"), writeAiKey("", true, "search")]);
+    if (gone.includes(false)) return;
     store?.removeItem(ownKey(id));
   } else {
     const now = readAiConfig(store);
@@ -424,31 +427,38 @@ export function aiKeyStorage(name: AiKeyName = "provider"): KeyStorage {
   return keyStates[slot(name)]?.vault ? "encrypted" : "memory";
 }
 
-/** Sets the key for this tab and, when `remember` is set and the device allows it, encrypted on this device. Empty removes it. */
-export async function writeAiKey(key: string, remember = true, name: AiKeyName = "provider") {
+/**
+ * Sets the key for this tab and, when `remember` is set and the device allows it, encrypted on this device. Empty removes it.
+ * The old key goes from the disk first and the new one comes after: at no moment, and after no crash, is a key kept with
+ * another one's address. False: the disk did not let the old one go, and nothing changed. An address must not change then.
+ */
+export async function writeAiKey(key: string, remember = true, name: AiKeyName = "provider"): Promise<boolean> {
   const at = slot(name);
   await loadAiKey(name);
   const state = keyStates[at]!;
-  if (name === "provider" && at === slot(name) && readAiConfig().heldAddress) {
-    // The old key is for another address. It goes from the disk first and the new one comes after:
-    // at no moment, and after no crash, is a key kept with the other's address.
-    const old = state.key;
-    state.key = "";
-    try { await state.vault?.clear(); } catch { state.key = old; changed(); return; }
+  const old = state.key;
+  const held = name === "provider" && at === slot(name) && !!readAiConfig().heldAddress;
+  state.key = "";
+  try { await state.vault?.clear(); } catch { state.key = old; changed(); return false; }
+  state.remembered = false;
+  if (held) {
     // Another vault came first: its settings are not touched.
-    if (at !== slot(name)) return;
+    if (at !== slot(name)) return true;
     writeAiConfig({ heldAddress: "" });
   }
   state.key = key;
-  state.remembered = false;
   try {
     if (key && remember && state.vault) {
       await state.vault.save(key);
       state.remembered = true;
-    } else await state.vault?.clear();
-  } catch { state.remembered = false; }
+    }
+  } catch { /* kept for this tab */ }
   changed();
+  return true;
 }
+
+/** What to say when `writeAiKey` could not. */
+export const keyStuck = () => t("ai.key.stuck", "This device could not remove the old key, so nothing was changed. Try again.");
 
 /** What this device learned from real answers: when the model last answered, and whether it takes images. */
 export type AiStatus = { answered?: number; images?: "yes" | "no"; searched?: number; problem?: string };

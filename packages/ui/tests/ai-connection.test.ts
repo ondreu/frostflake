@@ -328,16 +328,21 @@ test("a key typed for the new address never stands beside the old one, also when
   assert.deepEqual([readAiKey(), aiKeyMoved()], ["", true]);
 });
 
-test("an old key that the disk will not let go is not taken for the new address after a restart", async () => {
-  const { device, on } = world({ [MAIN]: file(CLOUD, "huge") });
+test("where the disk will not let an old key go, a new address is not taken", async () => {
+  const { device, on } = world({ ...ED_FILE, [MAIN]: file(CLOUD, "huge"), [ED]: file(CLOUD, "huge") });
   await on(device());
-  let disk: string | null = null;
-  const vault = { load: async () => disk, save: async (key: string) => { disk = key; }, clear: async () => { throw new Error("busy"); } };
-  setKeyVault(vault);
+  const disk = new Map<string, string>();
+  const vault = (slot: string) => ({ load: async () => disk.get(slot) ?? null, save: async (key: string) => { disk.set(slot, key); }, clear: async () => { if (disk.has(slot)) throw new Error("busy"); } });
+  const start = () => setKeyVault(vault("provider"), vault);
+  start();
   use({}); await writeAiKey("sk-home");
+  writeAgentLink("ed-1", { own: true, provider: "openai", baseUrl: HOME, model: "small" });
+  await writeAiKey("sk-ed", true, "agent:ed-1");
   await refreshConnections();
-  await acceptConnection(proposalFor(null)!);
-  setKeyVault(vault);
-  await loadAiKey();
-  assert.deepEqual([readAiConfig().baseUrl, readAiKey(), aiKeyMoved()], [CLOUD, "", true]);
+  await assert.rejects(acceptConnection(proposalFor(null)!, "sk-new"), /nothing was changed/);
+  await assert.rejects(acceptConnection(proposalFor("ed-1")!, "sk-new"), /nothing was changed/);
+  assert.ok(proposalFor(null) && proposalFor("ed-1"), "the questions stay");
+  start();
+  await loadAiKey(); await loadAiKey("agent:ed-1");
+  assert.deepEqual([readAiConfig().baseUrl, readAiKey(), readAgentLink("ed-1").baseUrl, readAiKey("agent:ed-1")], [HOME, "sk-home", HOME, "sk-ed"]);
 });

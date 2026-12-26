@@ -6,7 +6,7 @@ import {
   type Assistant, type Memory,
 } from "./ai-assistants";
 import {
-  addressOf, agentConfig, agentKey, destinationOf, forgetAgentLink, hasAiKey, keyPlace, loadAiKey, PROVIDER_URLS, readAgentLink, readAiConfig, readAiKey,
+  addressOf, agentConfig, agentKey, destinationOf, forgetAgentLink, hasAiKey, keyPlace, keyStuck, loadAiKey, PROVIDER_URLS, readAgentLink, readAiConfig, readAiKey,
   shareModeNow, writeAgentLink, writeAiKey, type AgentLink,
 } from "./ai-config";
 import { agentTitle, seenText, type AgentChat } from "./ai-agents";
@@ -121,8 +121,8 @@ function AgentForm({ host, agent, canWrite, problem, onSetup, onWrite, onRemove,
       if (!agent || name !== agent.name || prompt !== agent.prompt) await saveAssistant(host, { id: target, name, prompt }, agent);
       const address = addressOf(link.own ? link.baseUrl : readAiConfig().baseUrl);
       const agentLink = `agent:${target}` as const;
-      if (link.own && key.trim()) await writeAiKey(key.trim(), true, agentLink);
-      else if (!link.own || moved) await writeAiKey("", true, agentLink);
+      const typed = link.own ? key.trim() : "";
+      if ((typed || !link.own || moved) && !await writeAiKey(typed, true, agentLink)) throw new Error(keyStuck());
       // A new address starts again with asking.
       writeAgentLink(target, { ...link, baseUrl: address, model: link.model.trim(),
         shareMode: link.own ? link.shareMode : "each", shareAddress: link.own ? address : "" });

@@ -4,7 +4,7 @@
 // (`ai-config.ts`), and those take an address from a file only after the user
 // said yes to that very address here. The key is never in these files.
 import {
-  addressOf, agentConfig, agentKey, aiVaultId, announceAiConfig, holdAiKey, keyFits, keyPlace, readAgentLink, readAiConfig, setAgentWaits, writeAgentLink, writeAiConfig, writeAiKey,
+  addressOf, agentConfig, agentKey, aiVaultId, announceAiConfig, keyFits, keyPlace, keyStuck, readAgentLink, readAiConfig, setAgentWaits, writeAgentLink, writeAiConfig, writeAiKey,
 } from "./ai-config.ts";
 import { CONNECTIONS_FOLDER } from "./ai-files.ts";
 import type { NoteHost } from "./host.ts";
@@ -162,9 +162,7 @@ export async function acceptConnection(proposal: Proposal, key = "", remember = 
   const here = mine(agent);
   if (agent === null) {
     // The old key goes first and the new one comes last: in between, neither may be sent to the other's address.
-    // Held first, so a key the disk will not let go stays with the address it was for.
-    holdAiKey();
-    if (key || !keyFits(connection)) await writeAiKey("", remember, "provider");
+    if ((key || !keyFits(connection)) && !await writeAiKey("", remember, "provider")) throw new Error(keyStuck());
     if (aiVaultId() !== vault) return;
     writeAiConfig({ provider: connection.provider, lastProvider: connection.provider, baseUrl: connection.baseUrl, model: connection.model,
       shareMode: "each", shareAddress: connection.baseUrl });
@@ -172,7 +170,9 @@ export async function acceptConnection(proposal: Proposal, key = "", remember = 
     if (aiVaultId() !== vault) return;
   } else {
     const link = readAgentLink(agent);
-    if (key || !link.own || !connection.own || keyPlace(link) !== keyPlace(connection)) await writeAiKey(connection.own ? key : "", remember, `agent:${agent}`);
+    if (key || !link.own || !connection.own || keyPlace(link) !== keyPlace(connection)) {
+      if (!await writeAiKey(connection.own ? key : "", remember, `agent:${agent}`)) throw new Error(keyStuck());
+    }
     if (aiVaultId() !== vault) return;
     writeAgentLink(agent, { own: connection.own, provider: connection.provider, baseUrl: connection.baseUrl, model: connection.model,
       shareMode: "each", shareAddress: connection.own ? connection.baseUrl : "" });

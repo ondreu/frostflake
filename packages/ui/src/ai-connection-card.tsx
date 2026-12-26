@@ -17,6 +17,7 @@ function Ask({ proposal, name, onAnswered }: { proposal: Proposal; name?: string
   const [key, setKey] = useState("");
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const canRemember = useSyncExternalStore(subscribeAiConfig, () => aiKeyStorage() === "encrypted", () => false);
   const everyVault = useSyncExternalStore(subscribeAiConfig, aiShared, () => false) && agent === null;
   const needsKey = connection.own && connection.provider === "anthropic";
@@ -24,8 +25,8 @@ function Ask({ proposal, name, onAnswered }: { proposal: Proposal; name?: string
   return <form className="ai-ask" aria-label={title} onSubmit={(event) => {
     event.preventDefault();
     if (busy || (needsKey && !key.trim())) return;
-    setBusy(true);
-    void acceptConnection(proposal, key.trim(), canRemember && remember).then(onAnswered).finally(() => setBusy(false));
+    setBusy(true); setError("");
+    void acceptConnection(proposal, key.trim(), canRemember && remember).then(onAnswered, (failure) => setError((failure as Error).message)).finally(() => setBusy(false));
   }}>
     <h3>{title}</h3>
     <p>{!connection.own ? t("connection.askMain", "On another device, {name} now uses the provider in Settings instead of its own. Nothing is sent until you answer.", { name: name ?? "" })
@@ -42,6 +43,7 @@ function Ask({ proposal, name, onAnswered }: { proposal: Proposal; name?: string
     {connection.own && canRemember && <label className="ai-key-remember"><input type="checkbox" checked={remember}
       onChange={(event) => setRemember(event.currentTarget.checked)} />{t("ai.key.remember", "Remember on this device (encrypted)")}</label>}
     {everyVault && <p>{t("connection.everyVault", "All vaults on this device that share one setup will use it.")}</p>}
+    {error && <p className="ai-error" role="alert">{error}</p>}
     <div className="ai-page-actions">
       <button type="submit" className="primary" disabled={busy || (needsKey && !key.trim())}>{t("connection.yes", "Use it here")}</button>
       <button type="button" className="secondary" disabled={busy} onClick={() => { declineConnection(proposal); onAnswered?.(); }}>{t("connection.no", "Not on this device")}</button>
