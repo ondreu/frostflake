@@ -288,7 +288,7 @@ export function keyFits(config: Parameters<typeof keyPlace>[0]): boolean {
 
 /** Whether a key is saved here that belongs to another address than the one in Settings now. */
 export function aiKeyMoved(): boolean {
-  return !!keyStates[slot("provider")]?.key && !hasAiKey();
+  return !!current(slot("provider"))?.key && !hasAiKey();
 }
 
 /** Where a remembered key is kept: encrypted on this device, or nowhere (memory only). */
@@ -362,7 +362,7 @@ async function indexedRecords(): Promise<SecretRecords | null> {
   };
 }
 
-type KeyState = { vault: KeyVault | null; key: string; remembered: boolean };
+type KeyState = { vault: KeyVault | null; key: string; remembered: boolean; /** The mark it was read or written under. */ mark: string };
 /** A key by its name, and by its vault where the vault has its own. */
 const slot = (name: AiKeyName) => { const own = name.startsWith("agent:") ? vault : scope(); return own ? `${name}@${own}` : name; };
 let vaultSource: ((slot: string) => Promise<KeyVault | null>) = async (name) => {
@@ -372,11 +372,27 @@ let vaultSource: ((slot: string) => Promise<KeyVault | null>) = async (name) => 
 let keyStates: Partial<Record<string, KeyState>> = {};
 let loading: Partial<Record<string, Promise<void>>> = {};
 
+// The settings are shared by every open window, a loaded key is not. Each write
+// of a key leaves a new random mark beside the settings, before anything else
+// changes: a window that holds the key under another mark no longer has one.
+const MARK_KEY = "pkm-ai-mark";
+let marks = true;
+function markOf(at: string): string {
+  try { return (marks && storage()?.getItem(`${MARK_KEY}:${at}`)) || ""; } catch { return ""; }
+}
+function mark(at: string, state: KeyState) {
+  if (!marks) return;
+  try { storage()?.setItem(`${MARK_KEY}:${at}`, globalThis.crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`); } catch { /* storage full or blocked */ }
+  state.mark = markOf(at);
+}
+const current = (at: string): KeyState | undefined => { const state = keyStates[at]; return state && state.mark === markOf(at) ? state : undefined; };
+
 /**
  * Keeps the key in memory only and never tries IndexedDB: for the no-trace
  * server mode, where any storage use is a violation even when it would fail.
  */
 export function keepAiKeyInMemory() {
+  marks = false;
   setKeyVault(null);
 }
 
@@ -389,16 +405,25 @@ export function setKeyVault(keys: KeyVault | null, others: (slot: string) => Key
 
 /** Loads a remembered key once; later calls wait for the same load. */
 export function loadAiKey(name: AiKeyName = "provider"): Promise<void> {
-  const at = slot(name);
-  if (keyStates[at]) return Promise.resolve();
+  return loadSlot(slot(name));
+}
+function loadSlot(at: string): Promise<void> {
+  if (current(at)) return Promise.resolve();
   return loading[at] ??= (async () => {
-    let vault: KeyVault | null = null;
-    let key = "";
-    try {
-      vault = await vaultSource(at);
-      key = (await vault?.load()) ?? "";
-    } catch { key = ""; }
-    keyStates[at] = { vault, key, remembered: !!key };
+    for (;;) {
+      const now = markOf(at);
+      let vault: KeyVault | null = null;
+      let key = "";
+      try {
+        vault = await vaultSource(at);
+        key = (await vault?.load()) ?? "";
+      } catch { key = ""; }
+      // Another window wrote a key meanwhile: what was read may be the old one.
+      if (now !== markOf(at)) continue;
+      keyStates[at] = { vault, key, remembered: !!key, mark: now };
+      break;
+    }
+    delete loading[at];
     changed();
   })();
 }
@@ -410,7 +435,7 @@ export function loadAiKey(name: AiKeyName = "provider"): Promise<void> {
  */
 export function readAiKey(name: AiKeyName = "provider", config: AiConfig = readAiConfig()): string {
   if (name === "provider" && !keyFits(config)) return "";
-  return keyStates[slot(name)]?.key ?? "";
+  return current(slot(name))?.key ?? "";
 }
 
 export function hasAiKey(name: AiKeyName = "provider"): boolean {
@@ -439,6 +464,7 @@ export async function writeAiKey(key: string, remember = true, name: AiKeyName =
   const old = state.key;
   const held = name === "provider" && at === slot(name) && !!readAiConfig().heldAddress;
   state.key = "";
+  mark(at, state);
   try { await state.vault?.clear(); } catch { state.key = old; changed(); return false; }
   state.remembered = false;
   if (held) {
@@ -453,6 +479,8 @@ export async function writeAiKey(key: string, remember = true, name: AiKeyName =
       state.remembered = true;
     }
   } catch { /* kept for this tab */ }
+  // A window that looked in between found nothing: it looks again.
+  if (key) mark(at, state);
   changed();
   return true;
 }
@@ -494,6 +522,8 @@ export function aiReady(config: AiConfig, hasKey: boolean): boolean {
 /** Subscribes to config and key changes in this tab and others. */
 export function subscribeAiConfig(listener: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
+    // Another window saved or removed a key.
+    if (event.key?.startsWith(`${MARK_KEY}:`)) { const at = event.key.slice(MARK_KEY.length + 1); if (keyStates[at]) void loadSlot(at); listener(); return; }
     if (event.key === null || event.key === CONFIG_KEY || event.key.startsWith(`${CONFIG_KEY}:`) || event.key.startsWith(`${LINK_KEY}:`)) listener();
   };
   globalThis.addEventListener?.(EVENT, listener);
