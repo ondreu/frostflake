@@ -81,6 +81,7 @@ import { fenceKind } from "./fence-info";
 import SlashMenuView, { type SlashMenuState } from "./slash-menu-view";
 import type { InsertCard } from "./insert-cards";
 import { mathBody, withMathBody } from "./math-source";
+import { inStep, sparesUntouched } from "./save-guard";
 import { MathSpan } from "./math";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
@@ -144,8 +145,8 @@ type Env = {
   onNote: (note: Snapshot) => void;
   onStatus: (text: string) => void;
   onRecovery: (id: string) => void;
-  /** Adds text to the "Your text was not saved" banner. */
-  lost: (text: string) => void;
+  /** Adds text to the "Your text was not saved" banner, with the reason when there is more to say. */
+  lost: (text: string, why?: string) => void;
   /**
    * Shows the persistent conflict banner (WEX-01): both versions of a note
    * whose save overlapped a change made elsewhere, kept in the draft
@@ -1160,8 +1161,17 @@ class NoteController {
           return this.typed(view, from, to, text);
         },
       },
+      // A formula or another block without text is chosen as a block, however it came to be: a node picked by the
+      // browser or by ProseMirror would be deleted from the page alone, and every block under it be taken for the next one.
+      appendTransaction: (_trs, _old, { selection, doc, tr }) => {
+        if (selection.empty || selection instanceof BlockSelection || (selection.$from.depth > 0 && selection.$from.sameParent(selection.$to))) return null;
+        const start = this.bodyStart(doc);
+        return tr.setSelection(new BlockSelection(doc, Math.max(start, blockIndexAt(selection.$from)), Math.max(start, blockIndexAt(selection.$to, -1)))).setMeta("frostflake", "local");
+      },
       filterTransaction: (tr) => {
-        if (!tr.docChanged || tr.getMeta("frostflake")) return true;
+        // The editor's own changes set the entries first: one that did not would leave the page and the note out of step.
+        if (tr.docChanged && tr.getMeta("frostflake")) return tr.doc.childCount === this.entries.length;
+        if (!tr.docChanged) return true;
         return tr.steps.every((step, i) => {
           if (!(step instanceof ReplaceStep)) return false;
           const doc = tr.docs[i];
@@ -2130,6 +2140,68 @@ class NoteController {
     return { entries, nodes, blocks, clean };
   }
 
+  /** Whether the entries still describe the document and the note; nothing is planned from them when they do not. */
+  private sound(): boolean {
+    const { base, editor } = this;
+    return !base || editor.isDestroyed || inStep(this.entries, childrenOf(editor.state.doc), base.units);
+  }
+
+  /** The patches of a save, or null when they would change more than was edited here. */
+  private planSave(base: Base, { blocks }: Captured): DocumentPlan | null {
+    const plan = planDocument(base.bytes, base.units, blocks, true);
+    return sparesUntouched(base.bytes, base.units, blocks, plan.patches) ? plan : null;
+  }
+
+  /** The Markdown of the blocks on the page that the note, as it was last read, has not got. It asks the page alone. */
+  private ownText(base: Base): string {
+    const key = (node: PMNode): string => {
+      const { text, marks, raws } = textAndMarks(node);
+      return JSON.stringify([node.type.name, node.attrs.kind, text, marks, raws]);
+    };
+    const read = new Map<string, number>();
+    for (const unit of base.units) {
+      const node = this.build(unit, base.bytes, true)?.node;
+      if (node?.isTextblock) read.set(key(node), (read.get(key(node)) ?? 0) + 1);
+    }
+    const own: LiveBlock[] = [];
+    for (const node of childrenOf(this.editor.state.doc)) {
+      if (!node.isTextblock || !node.content.size) continue;
+      const left = read.get(key(node)) ?? 0;
+      if (left) read.set(key(node), left - 1);
+      else own.push(this.live(newEntry(node.type.name === "codeUnit" ? "code" : "text", null), node, base));
+    }
+    const typed = this.entries.flatMap(({ unit, raw }) => !unit && raw ? [raw] : []);
+    return [applyPatches("", planDocument(new Uint8Array(), [], own).patches).trim(), ...typed].filter(Boolean).join("\n\n");
+  }
+
+  /**
+   * The editor lost track of which block is which. Nothing is written: what
+   * was typed goes to the banner, and the note is drawn again from the file.
+   */
+  private async startOver(): Promise<void> {
+    const { base } = this;
+    if (!base) return;
+    this.log = null;
+    const latest: Snapshot = await this.env.host.readNote(base.path).catch(() => ({ path: base.path, source: base.source, revision: base.revision }));
+    const units = await this.unitsOf(latest);
+    if (this.editor.isDestroyed || this.base !== base) return;
+    const own = this.ownText(base);
+    const caret = this.editor.state.selection.$head.index(0);
+    this.base = null;
+    try {
+      this.rebase(latest, units);
+    } finally {
+      // Never without a note: until it is drawn, every save is refused as this one was.
+      this.base ??= base;
+    }
+    const { tr } = this.editor.state;
+    this.caret(tr, Math.min(caret, tr.doc.childCount - 1), 0);
+    this.local(tr);
+    if (latest.revision !== base.revision) this.env.onNote(latest);
+    if (own) this.env.lost(own, t("editor.guardedWhy", "Saving would have changed text you did not edit, so nothing was written. The note is shown as it is in the file."));
+    this.env.onStatus(t("editor.guarded", "Not saved: text you did not edit would have changed."));
+  }
+
   /** Whether the editor holds anything the note has not got. */
   private dirty(): boolean {
     return this.base !== null && !this.capture().clean;
@@ -2769,7 +2841,8 @@ class NoteController {
     const captured = this.capture();
     const log: Change[] = [];
     try {
-      const plan = planDocument(base.bytes, base.units, captured.blocks, true);
+      const plan = this.sound() ? this.planSave(base, captured) : null;
+      if (!plan) return null;
       const held = applyPatches(base.source, plan.patches);
       this.log = log;
       const units = await this.unitsOf({ path: base.path, source: held, revision: base.revision });
@@ -2811,8 +2884,10 @@ class NoteController {
 
   /** Runs one job after the earlier writes; a failed job reports its error and the queue goes on. */
   private enqueue<T>(job: () => Promise<T>): Promise<T | undefined> {
-    const run = this.queue.then(job).catch((error) => {
+    const run = this.queue.then(() => this.sound() ? job() : this.startOver().then(job)).catch(async (error) => {
       this.env.onStatus(errorMessage(error));
+      // A job that broke off half way may have left the entries behind the note.
+      if (!this.sound()) await this.startOver().catch(() => undefined);
       return undefined;
     });
     this.queue = run;
@@ -2890,8 +2965,12 @@ class NoteController {
     const base = this.base;
     if (!base) return null;
     try {
-      const { blocks, clean } = this.capture();
-      return clean ? base.source : applyPatches(base.source, planDocument(base.bytes, base.units, blocks, true).patches);
+      // A draft is written into the note when it is opened again, so it is held to the same as a save.
+      if (!this.sound()) return null;
+      const captured = this.capture();
+      if (captured.clean) return base.source;
+      const plan = this.planSave(base, captured);
+      return plan && applyPatches(base.source, plan.patches);
     } catch {
       return null;
     }
@@ -3222,14 +3301,15 @@ class NoteController {
     const captured = this.capture();
     if (captured.clean) return;
     const { host } = this.env;
-    let plan: DocumentPlan;
+    let plan: DocumentPlan | null;
     try {
-      plan = planDocument(base.bytes, base.units, captured.blocks, true);
+      plan = this.sound() ? this.planSave(base, captured) : null;
     } catch (error) {
       this.env.lost(this.unsavedText().join("\n\n"));
       this.env.onStatus(errorMessage(error));
       return;
     }
+    if (!plan) { await this.startOver(); return; }
     if (plan.patches.length === 0) return;
     const log: Change[] = [];
     this.log = log;
@@ -4026,8 +4106,7 @@ class NoteController {
    * with. The title is typed in like any text, but it is no block among others:
    * selecting, moving and deleting blocks all begin below it.
    */
-  bodyStart(): number {
-    const first = this.editor.state.doc.firstChild;
+  bodyStart({ firstChild: first } = this.editor.state.doc): number {
     return !this.env.host.cardOnly && first?.attrs.kind === "heading" && first.attrs.level === 1 ? 1 : 0;
   }
 
@@ -4337,7 +4416,7 @@ class NoteController {
 
   enter(): boolean {
     if (!this.editor.isEditable) return false;
-    if (this.editor.state.selection instanceof BlockSelection) return this.collapse(1);
+    if (this.editor.state.selection instanceof BlockSelection) return this.goOnBelow();
     if (!this.editor.state.selection.empty) this.local(this.editor.state.tr.deleteSelection());
     const at = this.caretAt();
     if (!at) return false;
@@ -4399,6 +4478,19 @@ class NoteController {
     this.caret(tr, index + 1, 0);
     if (state.storedMarks) tr.setStoredMarks(state.storedMarks);
     this.local(tr, true);
+    return true;
+  }
+
+  /** Enter on selected blocks: the caret goes to the end of their text, or under a block that has none. */
+  private goOnBelow(): boolean {
+    const { state } = this.editor;
+    const { last } = state.selection as BlockSelection;
+    if (state.doc.child(last).isTextblock) return this.collapse(1);
+    const tr = state.tr;
+    const next = state.doc.maybeChild(last + 1);
+    if (!next?.isTextblock || next.content.size) this.insertAt(tr, last + 1, PARAGRAPH, "").place = true;
+    this.caret(tr, last + 1, 0);
+    this.local(tr);
     return true;
   }
 
@@ -4646,7 +4738,7 @@ class NoteController {
     const index = side < 0 ? selection.first : selection.last;
     const pos = offsetOf(state.doc, index);
     const node = state.doc.child(index);
-    view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(side < 0 || !node.isTextblock ? pos : pos + node.nodeSize - 1), side))
+    view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(side < 0 ? pos : pos + node.nodeSize - (node.isTextblock ? 1 : 0)), side))
       .setMeta("frostflake", "local").scrollIntoView());
     return true;
   }
@@ -5266,7 +5358,7 @@ export default function RichEditor(props: PreviewProps) {
   const [version, setVersion] = useState(0);
   const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
   /** Lost text belongs to one note; a different note must not inherit the banner. */
-  const [lost, setLost] = useState<{ path: string; text: string } | null>(null);
+  const [lost, setLost] = useState<{ path: string; text: string; why?: string } | null>(null);
   /** Both versions of a persistent conflict (WEX-01): mine held here, theirs on disk. */
   const [conflict, setConflict] = useState<{ mine: string; theirs: string } | null>(null);
   useEffect(() => {
@@ -5365,7 +5457,7 @@ export default function RichEditor(props: PreviewProps) {
       onFilesImported?.();
       return made.path;
     },
-    lost: (text) => {
+    lost: (text, reason) => {
       // A bare Markdown marker is not the user's words: the old banner showed
       // "Your text was not saved: -" for a split multi-block edit.
       if (isMarkerOnlyLostText(text)) return;
@@ -5373,11 +5465,12 @@ export default function RichEditor(props: PreviewProps) {
         // Never re-report text the banner already holds, and never let a
         // different note's banner survive a switch.
         const held = previous?.path === note.path ? previous.text : null;
-        if (held === null) return { path: note.path, text };
-        if (held.split("\n\n").includes(text)) return { path: note.path, text: held };
+        if (held === null) return { path: note.path, text, why: reason };
+        const why = reason ?? previous?.why;
+        if (held.split("\n\n").includes(text)) return { path: note.path, text: held, why };
         const kept = held.split("\n\n").filter((part) => !text.split("\n\n").includes(part));
         const joined = [...kept, text].join("\n\n");
-        return { path: note.path, text: joined === held ? held : joined };
+        return { path: note.path, text: joined === held ? held : joined, why };
       });
     },
     conflict: (mine, theirs) => setConflict({ mine, theirs }),
@@ -6061,6 +6154,7 @@ export default function RichEditor(props: PreviewProps) {
       )}
       {visibleLost !== null && (
         <div className="banner" role="alert">
+          {lost?.why && <p>{lost.why}</p>}
           <p>{t("editor.lostText", "Your text was not saved:")}</p>
           <pre>{visibleLost}</pre>
           <div className="actions">

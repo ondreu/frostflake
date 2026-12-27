@@ -3206,3 +3206,30 @@ Seen in WebKitGTK 2.x through WebKitWebDriver with software drawing: pictures of
 the board at seven zooms, before and after, for the sharpness of text at rest.
 [Measurements](../perf/2026-12-27-hearth-canvas.md). **Not run:** the Linux app
 by hand, a real phone, a real graphics card, Windows.
+
+### A formula broke the lines of the whole note (branch `claude/sleepy-ramanujan-huoa9w`)
+
+**Cause.** One click on a formula made a selection of ProseMirror's own (a
+`NodeSelection`), not the editor's selection of blocks. Enter then deleted the
+formula from the page but not from the list that says which unit of the note each
+block is. Every block below was taken for its neighbour, the next save wrote the
+shifted blocks, taking the saved note over broke off half way, and from then on
+each save planned with the places of an older note: a line end at every old
+place, and a character off the formula. Deleting by characters is not needed.
+The same in Chromium and in WebKitGTK 2.52.6, to the number: a synthetic note of
+294 lines had 431 after the next save and 564 after the one that followed.
+
+**Checks.** `web_formula_safety_probe.mjs` (new, in `web_checks.sh`): 14 cases by
+real keys and clicks (one block, several, the whole note; field open and closed;
+during a slow save), each followed by three more saves; the guard, with the
+editor broken on purpose; random editing of formulas, lists and wikilinks, 40
+steps a seed. On the build before, the three Enter cases that were reached and
+the guard fail, and so do random seeds 3, 10 and 12; seeds 1 and 4 failed in one
+run and passed in another, so the random part depends on timing and does not
+prove absence. On the fixed build all of it passes in Chromium and in WebKitGTK,
+and 24 more seeds in Chromium. `block_writer_property.mjs` marks the blocks nobody edited and
+asks the guard: no false alarm in 16,000 random edits. `save-guard.test.ts`.
+Looked at on desktop (dark) and phone (light and dark).
+
+**Not run:** the Linux app itself, a real phone. The fix does not repair a note
+that was already damaged.

@@ -267,6 +267,23 @@ event itself (the canvas, tasks).
   navigation, and a preview or hint for the selected item. Inspiration only;
   nothing is copied.
 
+### A formula or another block without text, clicked
+
+One click selects the whole block, as its handle does; two clicks open its
+source. On the selected block:
+
+- Enter puts the caret under it, in a new place to type when no empty one is there.
+- Backspace, Delete and Cut delete it; Undo brings it back.
+- Typing replaces it, as with any selected blocks.
+
+### When a save would change what was not edited
+
+Before a note is written, and before a draft is kept, the editor checks that its
+blocks are still those of the note and that no change reaches into a block that
+was not edited. If one would, nothing is written: a banner says why and holds the
+text that was typed, with "Copy my text", and the note is shown as it is in the
+file.
+
 ### Empty lines in a note
 
 An empty line between two blocks is a blank line in the note's file, one for

@@ -1,13 +1,15 @@
 // The note editor's byte writer against the real core (pkm_web.wasm): random
 // edits of random notes. For each: an unedited note plans no patch, the core
 // reads back exactly the edited blocks, the maps the writer hands on point at
-// their own characters, and planning again changes nothing.
+// their own characters, planning again changes nothing, and the guard before a
+// save finds every block that was not edited as it was.
 //
 //   node --experimental-strip-types scripts/block_writer_property.mjs [wasm] [--seeds 1,2] [--runs 8000]
 import { readFileSync } from "node:fs";
 import { buildPlain, buildUnit, fenceBody, isAtomKey, markKey, marksOf } from "../packages/ui/src/edit-map.ts";
 import { barsEscaped, emptyLinesAgree, emptyLinesBetween, isUnwritten, joinMaps, mapPosition, planDocument, sliceMap } from "../packages/ui/src/block-writer.ts";
 import { applyPatches } from "../packages/ui/src/history.ts";
+import { sparesUntouched } from "../packages/ui/src/save-guard.ts";
 
 const option = (name, fallback) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : fallback;
 const path = process.argv[2] && !process.argv[2].startsWith("--") ? process.argv[2] : "apps/web/public/pkm_web.wasm";
@@ -75,8 +77,9 @@ function open(source) {
   // Blank lines over the one between two blocks are empty paragraphs.
   const lined = blocks.flatMap((block, i) => [
     ...Array.from({ length: i ? emptyLinesBetween(bytes, blocks[i - 1].unit, block.unit) : 0 }, emptyLine), block]);
-  return { source, bytes, units, blocks: lined };
+  return { source, bytes, units, blocks: lined, was: new Map(lined.map((block) => [block, held(block)])) };
 }
+const held = ({ type, unit, lead, map, text, marks, raws }) => [type, unit, lead, map, text, marks.join("\n"), raws.join("\n")];
 const emptyLine = () => ({ type: "paragraph", unit: null, lead: "", map: null, text: "", marks: [], raws: [] });
 
 /** The empty lines above each block that is written, but the first. */
@@ -93,7 +96,18 @@ function emptied(blocks, bytes) {
 
 const write = (note) => {
   const plan = planDocument(note.bytes, note.units, note.blocks, true);
-  return { ...plan, out: applyPatches(note.source, plan.patches) };
+  const out = applyPatches(note.source, plan.patches);
+  // As the editor saves it: with the blocks nobody edited marked, and the guard asked.
+  const blocks = note.blocks.map((block) => {
+    const was = block.unit && note.was.get(block);
+    return was && held(block).every((value, i) => value === was[i]) ? { ...block, clean: true } : block;
+  });
+  const { patches } = planDocument(note.bytes, note.units, blocks, true);
+  // Only the blank line above an untouched list item may differ: it keeps its own.
+  const closed = (text) => text.replace(/\n\n(?=[ \t]*(?:[-*+]|\d+[.)]) )/g, "\n");
+  if (closed(applyPatches(note.source, patches)) !== closed(out)) throw new Error(`with its untouched blocks marked it is written differently: ${JSON.stringify(out)}`);
+  if (!sparesUntouched(note.bytes, note.units, blocks, patches)) throw new Error(`the guard refuses it: ${JSON.stringify(out)}`);
+  return { ...plan, out };
 };
 
 const outsideSurrogate = (text, at) => { while (at > 0 && at < text.length && /[\udc00-\udfff]/.test(text[at])) at -= 1; return at; };
