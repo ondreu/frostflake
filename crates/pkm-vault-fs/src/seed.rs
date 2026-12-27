@@ -137,12 +137,8 @@ impl Vault {
         }
         let text = String::from_utf8_lossy(&file.bytes).into_owned();
         let planned = pkm_core::Note::from_source(text).revision();
-        let stage = format!("seed-{}", file.path.replace('/', "-"));
         let write = || -> Result<(), VaultError> {
-            // Named staging on Android/Windows, an anonymous hard link
-            // elsewhere (staging::commit_created): no create path may
-            // commit with linkat alone, which Android denies.
-            crate::staging::StagedFile::commit_created(&directory, name, &stage, &file.bytes)?;
+            crate::staging::StagedFile::commit_created(&directory, name, &file.bytes)?;
             crate::durable::sync_directory_after(&directory, "seed_file_directory")?;
             Ok(())
         };

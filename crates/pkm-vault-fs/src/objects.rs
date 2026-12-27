@@ -1124,7 +1124,7 @@ impl Vault {
         let current = self.read_vault_file(path, MAX_BYTES)?;
         match (current, expected_revision) {
             (None, _) => {
-                self.create_file_bytes(path, text.as_bytes(), "template")?;
+                self.create_file_bytes(path, text.as_bytes())?;
                 Ok("created".into())
             }
             (Some(bytes), Some(expected)) => {
@@ -1144,16 +1144,11 @@ impl Vault {
         }
     }
 
-    pub(crate) fn create_file_bytes(
-        &self,
-        path: &str,
-        bytes: &[u8],
-        stage: &str,
-    ) -> Result<(), VaultError> {
+    pub(crate) fn create_file_bytes(&self, path: &str, bytes: &[u8]) -> Result<(), VaultError> {
         let (directory, name) = ensure_parent_dir(self, path)?;
         let revision = Note::from_source(String::from_utf8_lossy(bytes).into_owned()).revision();
         let write = || -> Result<(), VaultError> {
-            crate::staging::StagedFile::commit_created(&directory, &name, stage, bytes)?;
+            crate::staging::StagedFile::commit_created(&directory, &name, bytes)?;
             crate::durable::sync_directory_after(&directory, "created_file_directory")?;
             Ok(())
         };
@@ -1227,7 +1222,7 @@ impl Vault {
         let current = self.read_vault_file(path, MAX_BYTES)?;
         match (current, expected_revision) {
             (None, None) => {
-                self.create_file_bytes(path, text.as_bytes(), "property_types")?;
+                self.create_file_bytes(path, text.as_bytes())?;
             }
             (Some(bytes), Some(expected)) => {
                 let revision = Note::from_source(String::from_utf8_lossy(&bytes).into_owned())
@@ -1300,7 +1295,7 @@ impl Vault {
         let (source, _) = self.type_template_file(&kind.template)?;
         let text = pkm_objects::extra_template(&source)
             .map_err(|code| object_error(code, "the type's template could not be copied"))?;
-        self.create_file_bytes(&path, text.as_bytes(), "template")?;
+        self.create_file_bytes(&path, text.as_bytes())?;
         Ok(path)
     }
 
@@ -1552,7 +1547,7 @@ impl Vault {
         let revision = Note::from_source(text.clone()).revision().to_string();
         let write = || -> Result<(), VaultError> {
             let (directory, name) = self.movable_location(Path::new(path))?;
-            crate::staging::StagedFile::commit_created(&directory, name, "base", bytes)?;
+            crate::staging::StagedFile::commit_created(&directory, name, bytes)?;
             crate::durable::sync_directory_after(&directory, "created_base_directory")?;
             Ok(())
         };
@@ -1780,7 +1775,7 @@ pub(crate) fn sync_base_after_rename(vault: &Vault, before: &ObjectType, next: &
             Some(bytes) => {
                 let moved =
                     renamed_filter(&bytes).unwrap_or_else(|| plan_type_base(next).into_bytes());
-                let _ = vault.create_file_bytes(&next.base, &moved, "base");
+                let _ = vault.create_file_bytes(&next.base, &moved);
             }
             None => {
                 let _ = vault.ensure_type_base(next);

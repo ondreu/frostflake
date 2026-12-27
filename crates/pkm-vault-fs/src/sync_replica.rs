@@ -553,7 +553,7 @@ impl Vault {
             },
             || {
                 let (directory, name) = self.sync_location(path)?;
-                let mut staged = StagedFile::new_named(&directory)?;
+                let mut staged = StagedFile::new(&directory)?;
                 staged.write_all(bytes)?;
                 durable::sync_file(staged.as_file(), "created_file")?;
                 // Fails if a file appeared at the path meanwhile.

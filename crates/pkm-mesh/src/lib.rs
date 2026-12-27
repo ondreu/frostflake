@@ -1849,11 +1849,14 @@ impl Replica {
         // A collapsed rename winner is edited on disk from both groups'
         // heads: the next write then descends from the source edit too,
         // so the collapse keeps holding instead of resurrecting the old
-        // path with the pre-rename edit.
+        // path with the pre-rename edit. Not from a deletion: it has no text,
+        // and as a parent it would be the base of later merges, which then
+        // conflict over nothing or miss lines.
         for link in self.rename_links() {
             if link.winner == key {
-                shown.extend(self.heads(&link.source));
-                shown.extend(link.losers.iter().flat_map(|loser| self.heads(loser)));
+                let groups = std::iter::once(&link.source).chain(&link.losers);
+                let edits = groups.flat_map(|group| self.heads(group));
+                shown.extend(edits.filter(|id| self.versions[id].has_content()));
             }
         }
         shown.sort();
