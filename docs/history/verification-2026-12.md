@@ -3238,3 +3238,44 @@ test that fails without it:
   list of versions is checked in one place: `own_devices.rs` in `pkm-mesh`;
 - SearXNG without an address, a chat that cannot be taken, a no against a clock
   that is ahead: `own-sync.test.ts`; 2,500 deletions: `ai-chat-merge.test.ts`.
+
+### A formula broke the lines of the whole note (branch `claude/sleepy-ramanujan-huoa9w`)
+
+**Cause.** One click on a formula made a selection of ProseMirror's own (a
+`NodeSelection`), not the editor's selection of blocks. Enter then deleted the
+formula from the page but not from the list that says which unit of the note each
+block is. Every block below was taken for its neighbour, the next save wrote the
+shifted blocks, taking the saved note over broke off half way, and from then on
+each save planned with the places of an older note: a line end at every old
+place, and a character off the formula. Deleting by characters is not needed.
+The same in Chromium and in WebKitGTK 2.52.6, to the number: a synthetic note of
+294 lines had 431 after the next save and 564 after the one that followed.
+
+**Checks.** `web_formula_safety_probe.mjs` (new, in `web_checks.sh`): 14 cases by
+real keys and clicks (one block, several, the whole note; field open and closed;
+during a slow save), each followed by three more saves; the guard, with the
+editor broken on purpose; random editing of formulas, lists and wikilinks, 40
+steps a seed. On the build before, the three Enter cases that were reached and
+the guard fail, and so do random seeds 3, 10 and 12; seeds 1 and 4 failed in one
+run and passed in another, so the random part depends on timing and does not
+prove absence. On the fixed build all of it passes in Chromium and in WebKitGTK,
+and 24 more seeds in Chromium. `block_writer_property.mjs` marks the blocks nobody edited and
+asks the guard: no false alarm in 16,000 random edits. `save-guard.test.ts`.
+Looked at on desktop (dark) and phone (light and dark).
+
+**After the review (NO-GO at `c38ee222`): what becomes of a refused save's text.**
+It is now kept in the device's draft store, under a key of its own that nothing
+writes into the note, with a synchronous copy until the store has it
+(`refused-text.ts`); it is taken with its path before the first wait; a change
+from another device goes the way of a refused save instead of past the guard; and
+changed formulas, tables, checkboxes, heading levels, text of markers alone and
+blocks a paste could not put on the page are in it. Two more faults came out of
+the tests: a draft made while a save was being written was put in a second time,
+and the caret went to the start of the block, so typing went on in front of it.
+`web_formula_safety_probe.mjs --part refusal`: 13 cases with the editor broken on
+purpose, in Chromium and WebKitGTK 2.52.6; `refused-text.test.ts`. Two cases
+pass on `c38ee222` too (formulas and a table cell, and a second device's change
+to a text block); the other 11 fail there.
+
+**Not run:** the Linux app itself, a real phone. The fix does not repair a note
+that was already damaged.
