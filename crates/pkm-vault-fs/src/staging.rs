@@ -1,15 +1,18 @@
 //! Staged replacement files next to their target.
 //!
-//! A staged file always has a unique hidden name, created with `create_new`,
-//! and is committed with `rename` (on Windows a write-through `MoveFileExW`,
-//! see `windows.rs`). An anonymous `O_TMPFILE` will not do: Android denies the
-//! `linkat` that names it, and elsewhere it stands in the folder under a
-//! visible random name between `linkat` and `rename`. A sync that listed the
-//! folder in that moment took it for a new note, renamed at once to the note
-//! that was being saved, and lines went missing from that note. The file is
-//! removed if it is dropped before the commit. A crash can leave a
-//! `.pkm-staging-*.tmp` file behind; it is hidden, never listed or read as a
-//! note, never synced, and never taken for one.
+//! On Linux a staged file has no name while it is written (`O_TMPFILE`), so a
+//! crash leaves nothing behind. Its commit gives it a unique hidden name and
+//! renames that over the target; a new file gets its own name at once. Android
+//! denies the `linkat` this needs, Windows has none, and some file systems
+//! cannot do it: there the file has the hidden name from the start (Windows
+//! commits with a write-through `MoveFileExW`, see `windows.rs`), and a crash
+//! can leave a `.pkm-staging-*.tmp` file. It is hidden, never listed or read
+//! as a note, and never synced.
+//!
+//! The name must be one no sync takes, however short it stands there. It was a
+//! random visible one once: a sync that listed the folder in that moment took
+//! it for a new note, renamed at once to the note that was being saved, and
+//! lines went missing from that note.
 
 use std::{
     collections::hash_map::RandomState,
@@ -32,10 +35,24 @@ pub(crate) struct StagedFile<'dir> {
 
 impl<'dir> StagedFile<'dir> {
     pub(crate) fn new(directory: &'dir Dir) -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        if !force_named()
+            && let Some(file) = unnamed::create(directory)?
+        {
+            return Ok(Self {
+                directory,
+                name: None,
+                file,
+            });
+        }
+        Self::named(directory)
+    }
+
+    fn named(directory: &'dir Dir) -> io::Result<Self> {
         let mut options = OpenOptions::new();
         options.read(true).write(true).create_new(true);
         for _ in 0..16 {
-            let name = format!("{NAMED_PREFIX}{:016x}.tmp", random());
+            let name = hidden_name();
             match directory.open_with(&name, &options) {
                 Ok(file) => {
                     return Ok(Self {
@@ -56,6 +73,10 @@ impl<'dir> StagedFile<'dir> {
 
     /// Gives the file its name, failing if one is already there.
     pub(crate) fn commit_new(self, destination: &OsStr) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if self.name.is_none() {
+            return unnamed::link(&self.file, self.directory, destination);
+        }
         self.commit(|directory, name| {
             crate::rename::rename_no_replace(directory, name, directory, destination)
         })
@@ -92,7 +113,13 @@ impl<'dir> StagedFile<'dir> {
     /// Runs the rename that gives the file its name; one that failed leaves
     /// the staged file to be removed.
     fn commit(mut self, rename: impl FnOnce(&Dir, &OsStr) -> io::Result<()>) -> io::Result<()> {
-        let name = self.name.take().expect("a staged file keeps its name");
+        #[cfg(target_os = "linux")]
+        if self.name.is_none() {
+            let name = hidden_name();
+            unnamed::link(&self.file, self.directory, OsStr::new(&name))?;
+            self.name = Some(name);
+        }
+        let name = self.name.take().expect("a staged file has a name here");
         let result = rename(self.directory, OsStr::new(&name));
         if result.is_err() {
             self.name = Some(name);
@@ -119,6 +146,38 @@ impl Drop for StagedFile<'_> {
     }
 }
 
+/// Files without a name until they are linked into the folder.
+#[cfg(target_os = "linux")]
+mod unnamed {
+    use std::{ffi::OsStr, io, os::fd::AsRawFd};
+
+    use cap_std::fs::{Dir, File};
+    use rustix::{
+        fs::{AtFlags, CWD, Mode, OFlags, linkat, openat},
+        io::Errno,
+    };
+
+    /// `None` where the file system or the kernel cannot.
+    pub(super) fn create(directory: &Dir) -> io::Result<Option<File>> {
+        let flags = OFlags::TMPFILE | OFlags::RDWR | OFlags::CLOEXEC;
+        match openat(directory, ".", flags, Mode::from_raw_mode(0o666)) {
+            Ok(file) => Ok(Some(File::from_std(file.into()))),
+            Err(Errno::OPNOTSUPP | Errno::ISDIR | Errno::NOENT | Errno::INVAL) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Never replaces: a taken name is `AlreadyExists`.
+    pub(super) fn link(file: &File, directory: &Dir, name: &OsStr) -> io::Result<()> {
+        let from = format!("/proc/self/fd/{}", file.as_raw_fd());
+        linkat(CWD, from, directory, name, AtFlags::SYMLINK_FOLLOW).map_err(Into::into)
+    }
+}
+
+fn hidden_name() -> String {
+    format!("{NAMED_PREFIX}{:016x}.tmp", random())
+}
+
 pub(crate) fn random() -> u64 {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let mut hasher = RandomState::new().build_hasher();
@@ -127,6 +186,34 @@ pub(crate) fn random() -> u64 {
         hasher.write_u128(elapsed.as_nanos());
     }
     hasher.finish()
+}
+
+#[cfg(test)]
+thread_local! {
+    static FORCE_NAMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(test, target_os = "linux"))]
+fn force_named() -> bool {
+    FORCE_NAMED.with(std::cell::Cell::get)
+}
+
+#[cfg(all(not(test), target_os = "linux"))]
+fn force_named() -> bool {
+    false
+}
+
+/// Named from the start on this thread while the guard lives, as on Android.
+#[cfg(test)]
+pub(crate) fn force_named_staging() -> impl Drop {
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            FORCE_NAMED.with(|force| force.set(false));
+        }
+    }
+    FORCE_NAMED.with(|force| force.set(true));
+    Guard
 }
 
 #[cfg(test)]
@@ -147,6 +234,7 @@ mod tests {
 
     #[test]
     fn named_staging_replaces_the_target_and_leaves_nothing_else() {
+        let _named = force_named_staging();
         let fixture = tempfile::tempdir().unwrap();
         let directory = Dir::open_ambient_dir(fixture.path(), ambient_authority()).unwrap();
         directory.write("note.md", "before").unwrap();
@@ -160,6 +248,32 @@ mod tests {
 
         assert_eq!(directory.read_to_string("note.md").unwrap(), "after");
         assert_eq!(names(&directory), ["note.md"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_staged_file_has_no_name_until_its_commit() {
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = Dir::open_ambient_dir(fixture.path(), ambient_authority()).unwrap();
+        directory.write("note.md", "before").unwrap();
+        let mut staged = StagedFile::new(&directory).unwrap();
+        staged.write_all(b"after").unwrap();
+        // What a crash here would leave.
+        assert_eq!(names(&directory), ["note.md"]);
+        staged.replace("note.md").unwrap();
+        assert_eq!(names(&directory), ["note.md"]);
+        assert_eq!(directory.read_to_string("note.md").unwrap(), "after");
+        // A rename that fails leaves nothing either.
+        directory.create_dir("folder").unwrap();
+        let staged = StagedFile::new(&directory).unwrap();
+        staged.replace("folder").unwrap_err();
+        assert_eq!(names(&directory), ["folder", "note.md"]);
+    }
+
+    #[test]
+    fn commit_created_under_named_staging_creates_and_refuses_existing() {
+        let _named = force_named_staging();
+        commit_created_creates_and_refuses_existing();
     }
 
     #[test]
@@ -181,6 +295,7 @@ mod tests {
 
     #[test]
     fn dropped_named_staging_is_removed_and_the_target_kept() {
+        let _named = force_named_staging();
         let fixture = tempfile::tempdir().unwrap();
         let directory = Dir::open_ambient_dir(fixture.path(), ambient_authority()).unwrap();
         directory.write("note.md", "before").unwrap();
