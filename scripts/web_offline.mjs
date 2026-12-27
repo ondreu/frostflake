@@ -177,6 +177,24 @@ try {
       await release();
       await page.getByText(/New version available/).waitFor({ timeout: 20000 });
       assert.equal(await page.evaluate(() => window.__offlineProbe), 43, "a second build in one session waits for the user");
+      // Settings → About looks on request, says what it found, and starts the new build.
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike, null, { timeout: 20000 });
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "About", exact: true }).click();
+      const updates = page.locator("[data-setting='Updates']");
+      const look = updates.getByRole("button", { name: "Check for updates" });
+      await look.click();
+      await updates.getByText("You have the newest version.").waitFor({ timeout: 20000 });
+      await context.setOffline(true);
+      await look.click();
+      await updates.getByText(/Could not look for a new version/).waitFor({ timeout: 20000 });
+      await context.setOffline(false);
+      await writeFile(manifestPath, JSON.stringify({ ...manifest, version: `probe-${Date.now()}` }));
+      await page.evaluate(() => { window.__offlineProbe = 44; });
+      await look.click();
+      await updates.getByRole("button", { name: "Reload" }).click({ timeout: 20000 });
+      await page.waitForFunction(() => window.__offlineProbe === undefined && window.pkmSpike, null, { timeout: 20000 });
       assert.deepEqual(page.errors, []);
       console.log(`web offline ${store}: offline reload + edit, update by itself and by notice, cache audit passed`);
     } finally {
