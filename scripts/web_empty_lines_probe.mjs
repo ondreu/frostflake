@@ -64,7 +64,7 @@ const holds = (page, path, wanted) => until(async () => { const now = await text
 /** The blocks as a reader sees them: their words, "" for an empty line. The place to type at the end is left out. */
 const shown = (page) => page.evaluate(() => {
   const rows = [...document.querySelectorAll(".ProseMirror")].find((each) => each.offsetParent).children;
-  const words = [...rows].map((row) => row.querySelector(".embed, [data-embed], .base-embed, table, iframe, .atom") || row.matches("[data-atom]") ? "*" : row.textContent.replace(/Properties · \d+$/, "").replace(/^•/, "").trim());
+  const words = [...rows].map((row) => row.querySelector(".embed, [data-embed], .base-embed, table, iframe, .atom") || row.matches("[data-atom]") ? "*" : row.textContent.replace(/(Add tag)?(Properties · \d+)?$/, "").replace(/^•/, "").trim());
   while (words.length && !words[words.length - 1]) words.pop();
   return words;
 });

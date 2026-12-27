@@ -14,12 +14,14 @@ import { useIsMobile } from "./mobile";
 import { isTagsKey } from "./open-tag";
 import { incoming, objectName, linksTo, linkTo, moreLinks, pluralWord, propertyChoice, propertyLabel, typePlural, typeWord, type Linked, type Mention, type Relation } from "./object-props.ts";
 import { declaredRows, newObjectTitle, selectCreatedTitle } from "./objects-model";
+import type { MediaChoice } from "./add-property";
 import type { Said } from "./said";
 import { numbered, pathsOf } from "./vault-paths.ts";
 
 // What an object's page shows around its text: its properties in one quiet
 // column under the title, and what links to it below the text.
 
+const AddProperty = lazy(() => import("./add-property").then((module) => ({ default: module.AddProperty })));
 const PropertyWindow = lazy(() => import("./type-editor").then((module) => ({ default: module.PropertyWindow })));
 
 const FOLD_KEY = "pkm-object-properties";
@@ -28,10 +30,12 @@ const folded = () => { try { return localStorage.getItem(FOLD_KEY) === "closed";
 /** Names the app keeps for itself; they are not details of the object. */
 const OWN = new Set(["type", "frostflake"]);
 
-type Open = { at: Box } & ({ kind: "value" | "menu"; id: string } | { kind: "property"; key: string | null });
+type Open = { at: Box } & ({ kind: "value" | "menu"; id: string } | { kind: "property"; key: string } | { kind: "add" });
 
-export function ObjectProperties({ host, type, types, properties, shownAbove, propertyTypes, canWrite, relativeDates, onEdit, onOpen, onTypeChanged }: {
-  /** The cover and the picture, which stand above the title. */
+export function ObjectProperties({ host, type, types, properties, shownAbove, propertyTypes, canWrite, relativeDates, media, onEdit, onOpen, onTypeChanged }: {
+  /** A cover or a picture for this note. */
+  media: MediaChoice;
+  /** The cover and the picture, which stand above the title, and the tags under it. */
   shownAbove?: ReadonlySet<string>;
   host: NoteHost; type: ObjectType; types: ObjectType[]; properties: Properties;
   propertyTypes: Record<string, string>;
@@ -54,7 +58,7 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
   const extras = rows.filter((row) => !row.declared);
   const canShape = canWrite && !!onTypeChanged && !!host.previewSchemaChange && !!host.applySchemaChange;
   const label = t("objects.properties", "Properties");
-  const row = open && open.kind !== "property" ? rows.find((item) => item.key === open.id) : undefined;
+  const row = open && open.kind !== "property" && open.kind !== "add" ? rows.find((item) => item.key === open.id) : undefined;
   const close = () => { flush.current = null; setOpen(null); };
   // An emptied property leaves the note, as in a table; one of the type is still offered. The core takes no null for a kind.
   const save = (key: string, value: Json) => void onEdit(isBlank(value) ? { remove: [key] } : { set: { [key]: value } });
@@ -85,8 +89,8 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
     <div className="obj-fold">
       <button type="button" aria-expanded={!closed} onClick={() => { const next = !closed; setClosed(next); try { localStorage.setItem(FOLD_KEY, next ? "closed" : "open"); } catch { /* not kept */ } }}>
         <Icon name="chevron" />{label}{closed && <span className="bv-count">{rows.length}</span>}</button>
-      {canShape && <button type="button" className="icobtn" data-add-property aria-label={t("objects.addPropertyTo", "Add a property to all {types}", { types: pluralWord(type) })}
-        title={t("objects.addPropertyTo", "Add a property to all {types}", { types: pluralWord(type) })} onClick={(event) => setOpen({ kind: "property", key: null, at: boxOf(event.currentTarget) })}><Icon name="plus" /></button>}
+      {canWrite && <button type="button" className="obj-add" data-add-property aria-haspopup="dialog" aria-expanded={open?.kind === "add"}
+        onClick={(event) => setOpen({ kind: "add", at: boxOf(event.currentTarget) })}><Icon name="plus" />{t("properties.add", "Add property")}</button>}
     </div>
     {!closed && <div className="obj-rows">
       {rows.filter((item) => item.declared).map(render)}
@@ -104,6 +108,8 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
       {row.declared && !isBlank(row.value) && <MenuItem icon="x" label={t("common.clear", "Clear")} onClick={() => { close(); save(row.key, null); }} />}
       {!row.declared && <MenuItem icon="trash" danger label={t("objects.removeExtra", "Remove from this {type}", { type: typeWord(type) })} onClick={() => { close(); void onEdit({ remove: [row.key] }); }} />}
     </div></Popover>}
+    {open?.kind === "add" && <Suspense fallback={null}><AddProperty at={open.at} media={media} properties={properties.properties ?? []} type={type} types={types} onEdit={onEdit} onClose={close}
+      onTypeChanged={canShape ? (said) => { close(); onTypeChanged!(said); } : undefined} /></Suspense>}
     {open?.kind === "property" && <Suspense fallback={null}><PropertyWindow host={host} types={types} type={type} propertyKey={open.key} at={open.at}
       onClose={close} onChanged={(said) => { close(); onTypeChanged!(said); }} /></Suspense>}
   </section>;

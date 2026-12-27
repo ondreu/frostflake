@@ -134,6 +134,17 @@ export function objectRowsOf(types: readonly ObjectType[], found: (ask: PathAsk)
 }
 /** Whether a row's number is known: a type may come after the first answer, and one that is not counted yet is not empty. */
 export const isCounted = (row: ObjectRow, knows: (ask: PathAsk) => boolean): boolean => knows(row.type ? objectAsk(row.type) : LOOSE);
+/**
+ * The rows with something in them, and the empty ones that wait in a fold.
+ * Which row is open has no say: a click must not move what was clicked. The
+ * types stay in sight as long as nothing else would show.
+ */
+export function foldedRows(rows: readonly ObjectRow[], counted: (row: ObjectRow) => boolean): { filled: ObjectRow[]; empty: ObjectRow[] } {
+  const waiting = (row: ObjectRow) => counted(row) && row.count === 0;
+  const bare = rows.every((row) => row.kind === "files" || waiting(row));
+  const filled = rows.filter((row) => !waiting(row) || (bare && row.kind === "type"));
+  return { filled, empty: rows.filter((row) => !filled.includes(row)) };
+}
 export const objectRows = (types: readonly ObjectType[], paths: readonly string[], t: Translate = plain): ObjectRow[] =>
   objectRowsOf(types, (ask) => findIn(paths.filter((path) => !HIDDEN.test(path)), ask), t);
 

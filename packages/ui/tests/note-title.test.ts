@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { firstBlockIsTitleHeading } from "../src/note-title.ts";
+import { firstBlockIsTitleHeading, namedForTitle } from "../src/note-title.ts";
 
 test("a first H1 equal to the file name is the title, frontmatter included", () => {
   // The synthetic fixture note: properties first, then its title as an H1.
@@ -68,4 +68,18 @@ test("an emptied title is still the title, so the file name does not jump in abo
   assert.equal(firstTitleHeading("# \n"), "");
   assert.equal(firstTitleHeading("#tag\n"), null);
   assert.equal(titleRenameTarget("# A\n", "# \n", "A", true), null, "and it renames nothing");
+});
+
+test("a file its type named after the title shows no second name", () => {
+  const meeting = "---\ntype: Meeting\n---\n# Garden planning\n";
+  assert.ok(namedForTitle(meeting, "2026-12-20 Garden planning"));
+  assert.ok(namedForTitle(meeting, "Garden planning 2"));
+  // The title was changed since, and the type still names the file.
+  assert.ok(namedForTitle("# Autumn plan\n", "2026-12-20 Garden planning", "{{date}} {{title}}"));
+});
+
+test("a file with a name of its own still says it", () => {
+  assert.ok(!namedForTitle("# Thoughts\n", "2026-12-05"));
+  assert.ok(!namedForTitle("# Thoughts\n", "Something else", "{{title}}"));
+  assert.ok(!namedForTitle("No heading.\n", "2026-12-20 Garden planning", "{{date}} {{title}}"));
 });

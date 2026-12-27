@@ -20,6 +20,8 @@ import type { MermaidParts } from "./mermaid-editor";
 import { MermaidDialog, type MermaidResult } from "./mermaid-editor";
 import { mermaidFenceIndex, mermaidSourcePatch, sameText } from "./mermaid-editor-model";
 import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
+import { NoteTagRow } from "./note-tag-row";
+import { tagProperty } from "./note-tags.ts";
 import { createDrawing, drawingNameFor } from "./drawing-model";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft, unansweredDraftKey } from "./draft-store";
 import { footnoteReads, hasFootnoteText, jumpToFootnote, nextFootnote, planFootnote } from "./footnotes";
@@ -811,6 +813,13 @@ const schemaMarks = [
   }),
 ];
 
+/** The block of the note an event hit, as its element. */
+function blockElementOf(note: Element, target: EventTarget | null): Element | null {
+  let element = target instanceof Element ? target : null;
+  while (element && element.parentElement !== note) element = element.parentElement;
+  return element;
+}
+
 /**
  * The note editor's controller: owns the Tiptap editor, the entries, the base
  * note, and the one write queue. React only renders what it reports.
@@ -887,6 +896,11 @@ class NoteController {
             if (this.behind) window.setTimeout(() => { if (this.behind && !this.editor.isDestroyed) void this.follow(this.behind); }, COMPOSED_AFTER_MS);
             return false;
           },
+          pointerdown: (view, event) => {
+            this.tapped = [this.tapped[1], event.pointerType === "touch" ? blockElementOf(view.dom, event.target) : null];
+            return false;
+          },
+          mousedown: (view, event) => this.tapElsewhere(view, event),
           click: (_view, event) => {
             // Click below the last block: caret in a new empty paragraph at
             // the end (pending, saved when typed), per COMPONENTS.md.
@@ -3975,6 +3989,26 @@ class NoteController {
     });
   }
 
+  /** The blocks the last two taps of a finger hit, the newer one last; null for a mouse. */
+  private tapped: [Element | null, Element | null] = [null, null];
+
+  /**
+   * The note scrolls after a tap, so another block can come under the finger. The browser takes a
+   * quick second tap there for a double tap: it would select a word and open the menu with Cut
+   * under the next tap. Two taps on two blocks are two taps: the caret goes to the second.
+   */
+  private tapElsewhere(view: EditorView, event: MouseEvent): boolean {
+    const [first, second] = this.tapped;
+    if (event.detail < 2 || !first || !second || first === second) return false;
+    if (event.target instanceof Element && event.target.closest("button, a, input, textarea, select, .block-controls")) return false;
+    const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+    if (!at) return false;
+    event.preventDefault();
+    view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at.pos), -1)));
+    view.focus();
+    return true;
+  }
+
   /**
    * Clicks below the last block (React pointerdown on the preview shell).
    * A click below the last node lands on the .ProseMirror element itself or
@@ -5948,16 +5982,22 @@ export default function RichEditor(props: PreviewProps) {
   const mediaKeys = new Set(Object.values(media).filter((item) => item.media || canWrite).map((item) => item.key));
   const noteMedia = mediaKeys.size > 0 && <NoteMedia host={host} path={note.path} properties={properties!.properties ?? []} type={objectType} canWrite={canWrite} loadRemote={settings.loadRemote}
     busy={propertiesOf !== note.path || base?.path !== note.path} onEdit={(edit) => controller.editProperties(edit)} onOpen={(path) => openPath(path)} onImported={props.onFilesImported} />;
-  const objectPage = objectType && !host.cardOnly && properties ? <ObjectProperties host={host} type={objectType} types={props.objects!.types} properties={properties} shownAbove={mediaKeys}
+  // Tags stand right under the title, where they are changed: an object's rows do not say them again.
+  /** What "Add property" needs to give the note a cover or a picture, whether or not its type has one. */
+  const mediaChoice = { host, path: note.path, onImported: props.onFilesImported };
+  // While another note opens, what is shown is still that of the note before it: it is looked at, not used.
+  const cardBefore = propertiesOf !== note.path || base?.path !== note.path;
+  const tagRow = props.tagsTarget !== undefined && !host.cardOnly && base !== null && properties?.properties
+    ? <NoteTagRow key={propertiesOf} host={host} properties={properties.properties} canWrite={canWrite} busy={cardBefore} onEdit={(edit) => controller.editProperties(edit)} /> : null;
+  const shownAbove = tagRow ? new Set([...mediaKeys, tagProperty(properties!.properties!).key]) : mediaKeys;
+  const objectPage = objectType && !host.cardOnly && properties ? <ObjectProperties host={host} type={objectType} types={props.objects!.types} properties={properties} shownAbove={shownAbove}
     propertyTypes={propertyTypes} canWrite={canWrite} relativeDates={settings.relativeDates} onEdit={(edit) => controller.editProperties(edit)}
-    onOpen={(path) => openPath(path)} onTypeChanged={props.objects!.onTypeChanged && ((said) => void controller.flush().then(() => props.objects!.onTypeChanged!(said)))} /> : null;
+    onOpen={(path) => openPath(path)} media={mediaChoice} onTypeChanged={props.objects!.onTypeChanged && ((said) => void controller.flush().then(() => props.objects!.onTypeChanged!(said)))} /> : null;
   const placement = props.objects ? settings.objectProperties : settings.propertyPlacement;
   const propertiesInSide = placement === "side" && props.propertiesTarget !== undefined;
-  // While another note opens, the card is still that of the note before it: it is looked at, not used.
-  const cardBefore = propertiesOf !== note.path || base?.path !== note.path;
   const propertyCard = showCard && placement !== "hidden" && (objectPage ? <div className="unit k-frontmatter" data-unit="frontmatter" inert={cardBefore}>{objectPage}</div> :
     <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined} inert={cardBefore}>
-      {properties && <PropertiesCard key={propertiesOf} properties={properties} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
+      {properties && <PropertiesCard key={propertiesOf} properties={properties} media={mediaChoice} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
         declaredType={declaredObjectType} types={objectTypes}
         loadPaths={loadPaths} unknownType={unknownObjectType}
         propertyTypes={propertyTypes}
@@ -5984,11 +6024,12 @@ export default function RichEditor(props: PreviewProps) {
   // On a phone the note must read first: the properties stay reachable behind
   // one chip under the title, which opens them in a bottom sheet.
   const propertyCount = properties?.properties?.length ?? 0;
-  // A note whose first shown block is a heading, of any level, reads that
-  // heading as its title: the in-note properties go right under it.
+  // A note that starts with a level-1 heading reads it as its title: the tags
+  // and the in-note properties go right under it. Any other heading is text,
+  // and comes after them, except in a side panel, where it is the title.
   const firstEntry = controller.entries.findIndex((entry) => entry.unit !== null);
   const firstDom = firstEntry === 0 ? controller.domAt(0) : null;
-  const titleBlock = firstDom && controller.entries[0]?.unit?.kind === "heading"
+  const titleBlock = firstDom && controller.entries[0]?.unit?.kind === "heading" && (controller.entries[0].unit.level === 1 || props.beside || props.tagsTarget === undefined)
     ? (firstDom.matches(".unit") ? firstDom : firstDom.querySelector<HTMLElement>(".unit")) : null;
   const phoneType = phone ? declaredObjectType : null;
   const phoneChips = phone && !objectPage && !host.cardOnly && base !== null ? <PhoneNoteChips count={propertyCount} card={propertyCard || null}
@@ -6340,6 +6381,8 @@ export default function RichEditor(props: PreviewProps) {
         {objectType && !host.cardOnly && <ObjectLinks host={host} path={note.path} type={objectType} types={props.objects!.types} refresh={taskRefresh} canWrite={canWrite} onOpen={(path) => openPath(path)} onStatus={onStatus} />}
       </InlineRefreshContext.Provider></InlineContext.Provider></ViewContext.Provider>
       {/* The note's title (the heading it starts with) stays above the properties. */}
+      {tagRow && (titleBlock ? createPortal(<div className="block-controls tags-after-title" contentEditable={false}>{tagRow}</div>, titleBlock)
+        : props.tagsTarget && createPortal(tagRow, props.tagsTarget))}
       {titleBlock && propertyCard && !propertiesInSide && (!phone || objectPage) && createPortal(
         <div className="block-controls props-after-title" contentEditable={false}>
           {objectPage ? propertyCard : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}

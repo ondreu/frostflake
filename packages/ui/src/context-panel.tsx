@@ -3,6 +3,7 @@ import { useNotebook } from "./notebook-kind";
 import { Fragment, lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { contextLinks, type ContextLink, type ContextLinks } from "./context-links";
 import type { BacklinkContext, FileInfo, FileKind, NoteHost, Properties } from "./host";
+import { wordCount } from "./daily-model";
 import { t } from "./i18n";
 import { plainContext } from "./plain-context";
 import { Icon } from "./icons";
@@ -184,7 +185,7 @@ export function PeekMain({ name, children }: { name: string; children: ReactNode
 /** Facts about the open note: kind, folder, and length. No path, no revision. */
 export function InfoSection({ kind, path, source }: { kind: string; path: string; source: string }) {
   const folder = path.includes("/") ? path.split("/").slice(0, -1).join(" / ") : t("panel.vaultRoot", "Vault");
-  const words = source.split(/\s+/).filter(Boolean).length;
+  const words = wordCount(source);
   return (
     <PanelSection id="info" title={t("panel.info", "Info")}>
       <dl className="panel-info">

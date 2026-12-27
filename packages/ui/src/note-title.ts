@@ -20,6 +20,21 @@ export function firstBlockIsTitleHeading(source: string, fileName: string): bool
   return titleKey(heading) === name || titleKey(titleAsFileName(heading)) === name;
 }
 
+/**
+ * Whether the file is only named for the title its first H1 already shows, so
+ * that saying the name too would be the title twice: the name is the title,
+ * the title with a day or a number around it, or was made by `pattern`, which
+ * an object's type gives (`{{date}} {{title}}` for a meeting).
+ */
+export function namedForTitle(source: string, fileName: string, pattern = "{{title}}"): boolean {
+  if (firstBlockIsTitleHeading(source, fileName)) return true;
+  const heading = firstTitleHeading(source);
+  if (heading === null) return false;
+  if (/\{\{\s*title\s*\}\}/.test(pattern) && pattern.trim() !== "{{title}}") return true;
+  const bare = titleKey(fileName).replace(/^\d{4}[-. ]?\d{2}[-. ]?\d{2}(?:[t _-]+\d{2}[-.:]?\d{2})?[\s_-]+/, "").replace(/ \d+$/, "");
+  return bare === titleKey(heading) || bare === titleKey(titleAsFileName(heading));
+}
+
 /** The text of the level-1 heading at line `i`, or null when it is not one. */
 function headingAt(lines: string[], i: number): string | null {
   if (i >= lines.length) return null;

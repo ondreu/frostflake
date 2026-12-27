@@ -1306,7 +1306,7 @@ mod daily_tests {
         assert_eq!(plan["path"], "Daily/2026-12-09.md");
         assert_eq!(
             plan["source"],
-            "# 2026-12-09\n\n08:15\n\n## Carried over\n\n- [ ] Pump check\n- [/] Working\n"
+            "---\ndate: 2026-12-09\n---\n# 2026-12-09\n\n08:15\n\n## Carried over\n\n- [ ] Pump check\n- [/] Working\n"
         );
         assert_eq!(plan["carried"], 2);
     }

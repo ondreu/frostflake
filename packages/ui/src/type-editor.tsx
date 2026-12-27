@@ -11,6 +11,7 @@ import { Value, ValueEditor } from "./base-values";
 import { DATE_KEYS, missingDates, undated, type Moves } from "./bulk-model.ts";
 import type { BulkChange, Json, NoteHost, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
 import { t } from "./i18n";
+import { KindTiles } from "./kind-tiles";
 import { Icon, iconFor, TYPE_ICONS } from "./icons";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
@@ -156,8 +157,14 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
     <label>{t("objects.propertyName", "Name")}
       <input autoFocus={!property} data-autofocus value={draft.label} disabled={busy} data-property-name placeholder={t("objects.propertyExample", "For example Genre")}
         onChange={(event) => change({ label: event.currentTarget.value })} /></label>
-    <div className="type-line"><span>{t("objects.kind", "Kind")}</span>
-      <LookSelect value={draft.look} target={draft.target} types={types} disabled={busy} onChange={(look, target) => change({ look, target, ...(look === draft.look ? {} : { preset: null }) })} /></div>
+    {!property ? <>
+      <KindTiles kinds={LOOKS.map(({ look }) => ({ id: look, icon: LOOK_ICONS[look], label: lookLabel(look) }))} value={draft.look} disabled={busy}
+        onPick={(look) => change({ look, ...(look === draft.look ? {} : { preset: null }) })} />
+      {draft.look === "link" && <div className="type-line"><span>{t("objects.linkGroup", "Link to")}</span>
+        <select aria-label={t("objects.linkGroup", "Link to")} value={draft.target} disabled={busy} onChange={(event) => change({ target: event.currentTarget.value, preset: null })}>
+          {types.map((item) => <option key={item.name}>{item.name}</option>)}</select></div>}
+    </> : <div className="type-line"><span>{t("objects.kind", "Kind")}</span>
+      <LookSelect value={draft.look} target={draft.target} types={types} disabled={busy} onChange={(look, target) => change({ look, target, ...(look === draft.look ? {} : { preset: null }) })} /></div>}
     {draft.look === "stars" && <div className="type-line"><span>{t("objects.starCount", "Out of")}</span>
       <select aria-label={t("objects.starCount", "Out of")} value={draft.stars} onChange={(event) => change({ stars: Number(event.currentTarget.value) })}>
         {[3, 4, 5, 6, 7, 8, 9, 10].map((count) => <option key={count}>{count}</option>)}</select></div>}
@@ -236,6 +243,21 @@ function RemoveProperty({ host, type, property, onClose, onRemoved }: {
   </Popover>;
 }
 
+async function changeProperty(host: NoteHost, type: ObjectType, changes: SchemaChange[], onChanged: (said: Said) => void): Promise<string> {
+  try {
+    const { undo, plans } = await applyChanges(host, type.name, changes);
+    const main = changes.length === 1 ? changes[0] : changes.find((item) => item.action === "rename") ?? changes[0];
+    onChanged({ text: changeSentence(type, main, changedObjects(type, plans[changes.indexOf(main)])), undo });
+    return "";
+  } catch (failure) { return operationProblem(failure, t); }
+}
+
+/** The form of a new property of the type, for a window that offers other things too. */
+export function NewTypeProperty({ host, types, type, onChanged }: { host: NoteHost; types: readonly ObjectType[]; type: ObjectType; onChanged: (said: Said) => void }) {
+  const usage = useUsage(host, type, 0);
+  return <PropertyForm host={host} types={types} type={type} property={null} usage={usage} onSave={(changes) => changeProperty(host, type, changes, onChanged)} />;
+}
+
 /** The property window over whatever opened it: the type panel or an object's page. */
 export function PropertyWindow({ host, types, type, propertyKey: key, at, onClose, onChanged }: {
   host: NoteHost; types: readonly ObjectType[]; type: ObjectType;
@@ -250,14 +272,7 @@ export function PropertyWindow({ host, types, type, propertyKey: key, at, onClos
   const title = property ? propertyLabel(property.key) : t("objects.addProperty", "Add a property");
   if (key !== null && !property) return null;
   if (removing) return <RemoveProperty host={host} type={type} property={property!} onClose={onClose} onRemoved={onChanged} />;
-  const run = async (changes: SchemaChange[]): Promise<string> => {
-    try {
-      const { undo, plans } = await applyChanges(host, type.name, changes);
-      const main = changes.length === 1 ? changes[0] : changes.find((item) => item.action === "rename") ?? changes[0];
-      onChanged({ text: changeSentence(type, main, changedObjects(type, plans[changes.indexOf(main)])), undo });
-      return "";
-    } catch (failure) { return operationProblem(failure, t); }
-  };
+  const run = (changes: SchemaChange[]) => changeProperty(host, type, changes, onChanged);
   return <Popover label={title} title={title} anchor={at} sheet={mobile} onClose={onClose}>
     <PropertyForm host={host} types={types} type={type} property={property} usage={usage} onSave={run} onRemove={() => setRemoving(true)}
       onMove={(before) => void run([{ action: "move", key: property!.key, ...(before ? { before } : {}) }])} />

@@ -117,6 +117,9 @@ test("host error codes become readable sentences", () => {
 test("words are counted across lines", () => {
   assert.equal(wordCount("# Day\n\nOne two\nthree"), 5);
   assert.equal(wordCount(""), 0);
+  assert.equal(wordCount("---\ndate: 2026-12-09\n---\nOne two\n"), 2, "properties are no words of the note");
+  assert.equal(wordCount("\uFEFF---\r\n---\r\nOne\r\n---\r\n"), 2);
+  assert.equal(wordCount("---\nnever closed"), 3);
 });
 
 test("a differing detected convention defers creation until the user chooses", () => {

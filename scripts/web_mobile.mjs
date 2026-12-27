@@ -174,7 +174,8 @@ try {
   const day = page.locator(`.phone-tab .daily-editor[data-date="${today}"]`);
   await day.waitFor();
   assert.equal(await day.getAttribute("data-path"), todayPath);
-  assert.equal((await bytes(page, todayPath)).length, 0, "today's note exists, empty, in the store");
+  const dated = `---\ndate: ${today}\n---\n`;
+  assert.equal((await bytes(page, todayPath)).toString("utf8"), dated, "today's note is in the store, with its date alone");
   assert.equal(await page.evaluate(async (today) => (await window.pkmSpike.store.list()).filter((path) => path.includes(today)).length, today), 1);
   assert.equal(await page.getByRole("group", { name: "Dates" }).count(), 1, "the header has a scrollable date strip");
   await page.screenshot({ path: join(outDir, "phone-daily.png") });
@@ -188,7 +189,7 @@ try {
   assert.equal(await dock.isVisible(), false, "the toolbar takes the dock's place while writing");
   await page.keyboard.type("Phone note");
   await page.keyboard.press("Escape");
-  await waitForBytes(page, todayPath, Buffer.from("Phone note\n"));
+  await waitForBytes(page, todayPath, Buffer.from(`${dated}Phone note\n`));
   await page.locator(".daily-status").getByText("Saved.").waitFor();
   // Hearth is a choice of the phone's home page, one step back closes each sheet.
   await homeMenu(page, "Home page");
@@ -530,7 +531,7 @@ try {
   const taskSheet = slash.page.locator("dialog.task-dialog[open]");
   await taskSheet.getByLabel("Task name").fill("Call Ada");
   await taskSheet.locator('button[type="submit"]').tap();
-  await waitForBytes(slash.page, todayPath, Buffer.from("- [ ] Call Ada #task\n"));
+  await waitForBytes(slash.page, todayPath, Buffer.from(`${dated}- [ ] Call Ada #task\n`));
   assert.deepEqual(slash.page.errors, []);
   await slash.context.close();
 

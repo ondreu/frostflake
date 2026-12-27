@@ -121,8 +121,8 @@ try {
   await window.until(`return document.querySelector('.daily-editor')?.dataset.date === '${today}'`);
   const opened = await window.run("return document.querySelector('.daily-editor').dataset.path");
   assert.equal(opened, `Daily/${today}.md`, "the editor shows today's daily note");
-  assert.equal(await readFile(join(vault, `Daily/${today}.md`), "utf8"), "",
-    "opening Daily creates today's note empty, once");
+  assert.equal(await readFile(join(vault, `Daily/${today}.md`), "utf8"), `---\ndate: ${today}\n---\n`,
+    "opening Daily creates today's note with its date alone, once");
 
   // A second press is idempotent: the same note stays open and no extra file
   // is written.
@@ -141,7 +141,7 @@ try {
   assert.ok(saved.includes("Pending edit line"), `pending edit survived: ${JSON.stringify(saved)}`);
   assert.ok(saved.startsWith(original.slice(0, original.indexOf("\n\n") + 2)),
     "the original bytes before the edit were preserved");
-  assert.equal(await readFile(join(vault, `Daily/${today}.md`), "utf8"), "",
+  assert.equal(await readFile(join(vault, `Daily/${today}.md`), "utf8"), `---\ndate: ${today}\n---\n`,
     "the new daily note was not overwritten by the previous note's edit");
   console.log("Desktop Daily quick access passed.");
 } finally {

@@ -298,7 +298,7 @@ const addPropertyAndUndo = async (page, cycle) => {
   await editor.locator("[data-add-property]").click({ timeout: 6000 });
   const dialog = page.getByRole("dialog", { name: "Add a property" });
   await dialog.locator("[data-property-name]").fill(`probe${cycle}`);
-  await dialog.locator(".type-look select").selectOption("number");
+  await dialog.locator('.kind-tiles [data-kind="number"]').click();
   await dialog.locator("[data-property-save]").click({ timeout: 6000 });
   await editor.locator("[data-schema-undo]").waitFor({ timeout: 6000 });
   await editor.locator("[data-schema-undo]").click();

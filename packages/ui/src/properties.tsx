@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Json, ObjectType, PathAsk, Properties, PropertyEdit } from "./host";
 import { declaredRows, linkAsks, linkTitles, linkValueTitle, type DeclaredRow } from "./objects-model";
 import { t } from "./i18n";
 import { TagLink } from "./open-tag";
 import { Icon, iconFor } from "./icons";
 import { propertyIcon, propertiesSummary } from "./property-icon";
+import { usePendingList } from "./pending-list.ts";
+import type { MediaChoice } from "./add-property";
+import { boxOf } from "./base-popover";
+import type { Box } from "./menu-anchor.ts";
 import { useNotebook } from "./notebook-kind";
 import { dateLink, relativeDate } from "./units";
 import {
@@ -25,8 +29,12 @@ export {
 // property edit the shared core plans as one byte patch (the same rules as
 // MCP's set_frontmatter), so untouched keys, comments, and formatting stay.
 
+const AddProperty = lazy(() => import("./add-property").then((module) => ({ default: module.AddProperty })));
+
 type Props = {
   properties: Properties;
+  /** A cover or a picture for this note. */
+  media?: MediaChoice;
   canWrite: boolean;
   relativeDates: boolean;
   /** Writes the edit; false when it was not saved (the status says why). */
@@ -108,41 +116,10 @@ function ListField({ label, items, tags, canWrite, onCommit }: {
   label: string; items: string[]; tags: boolean; canWrite: boolean; onCommit: (items: string[]) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState("");
-  /**
-   * The list last sent, while its saves are in flight (`saves` of them) and
-   * until the file shows it: an edit builds on this, not on the props, which
-   * are stale during a held save. So quick removals compose.
-   */
-  const pending = useRef<{ items: string[]; saves: number } | null>(null);
-  const shownKey = JSON.stringify(items);
-  useEffect(() => {
-    // The file's value changed and no save is in flight: the props are current.
-    if (pending.current?.saves === 0) pending.current = null;
-  }, [shownKey]);
-  const base = (): string[] => pending.current?.items ?? items;
-  const send = (next: string[]) => {
-    const flight = pending.current ?? { items: next, saves: 0 };
-    flight.items = next;
-    flight.saves += 1;
-    pending.current = flight;
-    const settle = (saved: boolean) => {
-      flight.saves -= 1;
-      // A save that failed leaves the file as it was: the props are right again.
-      if (!saved && flight.saves === 0 && pending.current === flight) pending.current = null;
-    };
-    onCommit(next).then(settle, () => settle(false));
-  };
-  /** Removes the first occurrence of a value, if it is still in the list. */
-  const remove = (item: string) => {
-    const list = base();
-    const at = list.indexOf(item);
-    if (at >= 0) send(list.filter((_, i) => i !== at));
-  };
+  const { base, send, remove, add: addAll } = usePendingList(items, onCommit);
   const add = () => {
     const values = draft.split(",").map((item) => item.trim().replace(tags ? /^#/ : /^$/, "")).filter(Boolean);
-    const list = base();
-    const next = [...list, ...values.filter((value) => !list.includes(value))];
-    if (next.length !== list.length) send(next);
+    addAll(values);
     setDraft("");
   };
   const key = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -282,18 +259,11 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
   return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
 }
 
-type PropKind = "text" | "number" | "date" | "checkbox" | "list";
-
-export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts }: Props) {
+export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media }: Props) {
   // In an object notebook a type owns its keys: values are edited here, keys
   // are added, renamed and removed only in Settings → Objects.
   const schemaLocked = useNotebook() === "objects";
-  const [adding, setAdding] = useState(false);
-  const [key, setKey] = useState("");
-  const [value, setValue] = useState("");
-  const [kind, setKind] = useState<PropKind>("text");
-  /** The add is being saved: the form waits for it, so a second property cannot overtake it. */
-  const [saving, setSaving] = useState(false);
+  const [adding, setAdding] = useState<Box | null>(null);
   const list = properties.properties;
   const [loadedPaths, setLoadedPaths] = useState<string[] | null>(paths ?? null);
   useEffect(() => { if (paths) setLoadedPaths(paths); }, [paths]);
@@ -316,29 +286,6 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
         <span>{properties.error ? `${properties.error}. ` : ""}Fix them in the Source view; nothing else is affected.</span>
       </div>
     );
-  }
-
-  async function add() {
-    const name = key.trim();
-    if (!name || saving) return;
-    const text = value.trim();
-    const typed: Json = kind === "checkbox" ? value === "true"
-      : kind === "number" ? (text === "" ? 0 : Number(text))
-      : kind === "list" ? text.split(",").map((item) => item.trim()).filter(Boolean)
-      : value;
-    setSaving(true);
-    let saved = false;
-    try {
-      saved = await onEdit({ set: { [name]: typed } });
-    } finally {
-      setSaving(false);
-    }
-    if (saved) {
-      setKey("");
-      setValue("");
-      setKind("text");
-      setAdding(false);
-    }
   }
 
   const rows = declaredRows(declaredType, list);
@@ -402,36 +349,13 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
       )}
       {schemaLocked && canWrite && <p className="prop-relative" data-schema-hint>
         {t("properties.schemaInSettings", "Add or remove properties of this type in Settings → Objects.")}</p>}
-      {canWrite && !adding && !schemaLocked && (
-        <button type="button" className="ghost add-prop" onClick={() => setAdding(true)}>
-          <Icon name="plus" />Add property
+      {canWrite && media && (
+        <button type="button" className="ghost add-prop" aria-haspopup="dialog" aria-expanded={adding !== null} onClick={(event) => setAdding(boxOf(event.currentTarget))}>
+          <Icon name="plus" />{t("properties.add", "Add property")}
         </button>
       )}
-      {canWrite && adding && !schemaLocked && (
-        <form className="prop-add" onSubmit={(event) => { event.preventDefault(); void add(); }}>
-          <input aria-label="Property name" placeholder="Name" value={key} autoFocus disabled={saving}
-            onChange={(event) => setKey(event.currentTarget.value)} />
-          <select aria-label="Property type" value={kind} disabled={saving} onChange={(event) => {
-            const next = event.currentTarget.value as PropKind;
-            setKind(next);
-            setValue(next === "checkbox" ? "true" : "");
-          }}>
-            <option value="text">Text</option>
-            <option value="number">Number</option>
-            <option value="date">Date</option>
-            <option value="checkbox">Checkbox</option>
-            <option value="list">List</option>
-          </select>
-          {kind === "checkbox" ? <label className="prop-check-label">
-            <input type="checkbox" checked={value === "true"} disabled={saving}
-              onChange={(event) => setValue(event.currentTarget.checked ? "true" : "false")} /> Checked
-          </label> : <input aria-label="Property value" placeholder={kind === "list" ? "a, b, c" : "Value"}
-            type={kind === "number" ? "number" : kind === "date" ? "date" : "text"} value={value} disabled={saving}
-            onChange={(event) => setValue(event.currentTarget.value)} />}
-          <button type="submit" disabled={saving || !key.trim()}>Add</button>
-          <button type="button" className="secondary" disabled={saving} onClick={() => setAdding(false)}>Cancel</button>
-        </form>
-      )}
+      {canWrite && media && adding && <Suspense fallback={null}><AddProperty at={adding} media={media} properties={list} type={declaredType} onEdit={onEdit} free={!schemaLocked}
+        onClose={() => setAdding(null)} /></Suspense>}
     </div>
   );
 }

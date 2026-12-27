@@ -1,0 +1,19 @@
+/* "Add property": two pictures to choose, then a property of one's own. */
+.add-property { display: grid; gap: var(--space-3); width: min(320px, 100%); min-width: min(300px, 100%); }
+.bv-sheet .add-property { width: 100%; }
+.add-property h3 { margin: 0; padding-inline: var(--space-1); color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 600; }
+.add-property :is(.add-own, .type-form) input:not([type="checkbox"]) { width: 100%; min-width: 0; }
+.add-media { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-border); }
+.add-media > button { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: var(--space-3); height: auto; min-height: 0; padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); color: var(--color-text); text-align: start; }
+.add-media > button:hover { border-color: var(--color-border-strong); background: var(--color-surface-2); }
+.add-media b, .add-media small { display: block; }
+.add-media b { font-size: var(--type-ui); font-weight: 600; }
+.add-media small { color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 400; white-space: normal; }
+/* A small page with what the choice puts on it. */
+.add-media-face { position: relative; display: block; height: 52px; overflow: hidden; border-radius: var(--radius-control); background: var(--color-surface-3); }
+.add-media-face i { position: absolute; display: block; background: var(--color-border-strong); border-radius: var(--radius-pill); }
+.add-media-face i:last-child { inset: auto 34% 10px 10px; height: 5px; }
+.add-media-face[data-face="cover"] i:first-child { inset: 0 0 24px; border-radius: 0; background: linear-gradient(100deg, var(--color-accent), var(--color-accent-strong)); }
+.add-media-face[data-face="picture"] i:first-child { inset: 9px auto auto 10px; width: 20px; height: 20px; border-radius: var(--radius-subtle); background: var(--color-accent); }
+.add-check { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control-height); font-size: var(--type-ui); }
+.add-foot { display: flex; justify-content: flex-end; }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { plainDetail, taskDescription, withTaskDescription } from "../src/tasks-model.ts";
 import { test } from "node:test";
 import {
-  NO_FILTERS, addDays, applyChip, applyFilters, attachTasks, boardColumns, compareTasks, continuation, dateLabel, daysFrom, findTask, foldCompletion,
+  NO_FILTERS, addDays, applyChip, applyFilters, attachTasks, boardColumns, boxMark, compareTasks, continuation, dateLabel, daysFrom, findTask, foldCompletion,
   groupOf, groupTasks, groupTitle, isUrgent, linkedObject, listGroups, localDate, matrixQuadrants, monthDays, nextSaturday, badgeText, openCount, plainTitle,
   quadrantDrop, setVaultStatuses, soleLink, sortTasks, statusChoices, statusInfo, taskWords, toggledStatus, urgency, withoutTaskTag, withoutTaskWords,
 } from "../src/tasks-model.ts";
@@ -86,6 +86,24 @@ test("custom and in-progress statuses stay open; done and cancelled do not", () 
   assert.equal(toggledStatus(tasks[0]), "done");
   assert.equal(toggledStatus(tasks[3]), "open");
   assert.equal(toggledStatus(tasks[4]), "open");
+});
+
+test("an object's unknown status leaves its box empty, and the value alone", () => {
+  setVaultStatuses([{ symbol: "?", name: "Question", type: "TODO" }]);
+  try {
+    // A word nobody recognises, and a letter that is not one of the vault's.
+    for (const status of ["waiting for parts", "w"]) {
+      assert.equal(boxMark(status, true), "");
+      assert.equal(statusInfo(status).id, status);
+      assert.ok(statusChoices(status).some(({ id }) => id === status));
+    }
+    // The vault's own, by its mark or its name, and the four everyone has.
+    assert.equal(boxMark("?", true), "?");
+    assert.equal(boxMark("Question", true), "?");
+    assert.equal(boxMark("done", true), "");
+    // An ordinary checkbox shows the mark its line really has.
+    assert.equal(boxMark("!"), "!");
+  } finally { setVaultStatuses([]); }
 });
 
 test("filter chips", () => {

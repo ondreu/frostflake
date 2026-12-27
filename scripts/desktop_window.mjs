@@ -1248,7 +1248,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await calendar.until("return document.querySelector('button.daily-open') !== null");
   await calendar.click(await calendar.css("button.daily-open"));
   await calendar.until(dailyDay(today));
-  assert.equal(await readFile(join(dailyVault, `Daily/${today}.md`), "utf8"), "", "today's note is created empty");
+  assert.equal(await readFile(join(dailyVault, `Daily/${today}.md`), "utf8"), `---\ndate: ${today}\n---\n`, "today's note holds its date and nothing else");
   assert.deepEqual(await dailyFiles(), [DAILY, `Daily/${today}.md`].sort(), "today's note is one new file");
   // Data safety: opening Daily creates exactly that one note — nothing else,
   // and in particular nothing under a convention this vault detects.
@@ -1304,7 +1304,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
         throw new Error(`${error.message} (save ${cycle + 1}): ${seen}, file ${JSON.stringify(await readFile(join(dailyVault, todayPath), "utf8"))}`);
       });
     }
-    assert.equal(await readFile(join(dailyVault, todayPath), "utf8"), "Plan the day with Zoë\n",
+    assert.equal(await readFile(join(dailyVault, todayPath), "utf8"), `---\ndate: ${today}\n---\nPlan the day with Zoë\n`,
       "the typed pending text reaches the file exactly once");
     assert.equal(await calendar.run("return document.querySelector('[role=alert]')?.textContent?.includes('Your text was not saved') ?? false"), false,
       "saved text is never reported as lost");

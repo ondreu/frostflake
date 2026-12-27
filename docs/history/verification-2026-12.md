@@ -3279,3 +3279,34 @@ to a text block); the other 11 fail there.
 
 **Not run:** the Linux app itself, a real phone. The fix does not repair a note
 that was already damaged.
+
+## Objects and their pages (December 27, 2026, `claude/zen-rubin-l0sgqc`)
+
+Causes of what was reported:
+
+- **Two titles on a meeting.** The type names the file `{{date}} {{title}}`, so
+  the file name never equals the heading, and the header added the file name as
+  if the file had a name of its own. It is said now only when it differs by
+  more than the type's pattern, a day or a number.
+- **The empty space** between tags and title was the formatting toolbar's: it
+  was drawn between the header and the text. It has a place above the note.
+- **A gallery that jumps to the top on the phone.** The open view's tab asked
+  for `scrollIntoView` at every render, which scrolls the page too. The strip
+  of tabs scrolls itself, when a view is chosen.
+- **An empty type that moves.** The list counted the open row as used.
+- **A ready-made cover** was a grey area on cards: a later rule painted over it.
+
+`scripts/web_object_pages_probe.mjs` fails on the build before the change for
+every item (the gallery's place only on the phone, where the bug was). Checks
+that read an empty new daily note now expect its `date`.
+
+**Quick taps on the phone.** With the tags under the title the next block came
+under the finger once the first tap had scrolled the note. The browser took the
+second tap for a double tap, selected the formula there and opened the menu, and
+the third tap hit Cut. Two taps on two blocks are now two taps
+(`tapElsewhere`); `web_block_editor_probe.mjs` has a case for it, and a real
+double tap still selects a word.
+
+Run in a session container without `scripts/run_heavy.sh`, which needs the build
+desktop, with the same limits on jobs and test threads. **Not run:** the Linux
+app by hand, a real phone.

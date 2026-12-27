@@ -179,7 +179,7 @@ export function dailyErrorMessage(error: unknown): string {
   return "Something went wrong. Try again.";
 }
 
-/** The words of a note, for the context card. */
+/** The words of a note, for the context card; its properties are not text. */
 export function wordCount(source: string): number {
-  return source.split(/\s+/).filter(Boolean).length;
+  return source.replace(/^\uFEFF?---[ \t]*\r?\n(?:[^]*?\r?\n)??---[ \t]*(?:\r?\n|$)/, "").split(/\s+/).filter(Boolean).length;
 }

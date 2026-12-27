@@ -336,7 +336,9 @@ tests `crates/pkm-core/tests/bughunt_attachment_props.rs`, `docs/attachments.md`
 
 **Rule D1 — daily notes are plain notes at a date-shaped path.** Defaults are
 folder `Daily` and format `YYYY-MM-DD`; moment-style tokens may create
-subfolders. A template may be applied, and unfinished tasks of the latest
+subfolders. A new one has its day as the property `date: YYYY-MM-DD`, also with
+a template, whose own `date` stays; a note that is already there is not
+rewritten. A template may be applied, and unfinished tasks of the latest
 earlier daily note are carried under `## Carried over` without duplicates.
 An external vault's detected daily convention is offered, never imposed.
 

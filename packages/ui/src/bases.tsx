@@ -20,6 +20,7 @@ import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, u
 import { errorMessage, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
 import { t } from "./i18n";
+import { showInStrip } from "./keep-scroll.ts";
 import { PrintContext } from "./print-context";
 import { Icon, iconFor } from "./icons";
 import type { Box } from "./menu-anchor.ts";
@@ -67,6 +68,8 @@ export type ObjectOverview = {
   onEditType?: () => void; editing?: boolean;
   /** Objects moved to another type or to the trash: read everything again. */
   onChanged: () => void;
+  /** Files are added from the device, not made empty: asks for them and gives each these properties. */
+  upload?: (properties: Record<string, Json>) => void;
   /** Objects are at other paths now. */
   onMoved?: (moves: ReadonlyMap<string, string>) => void;
 };
@@ -181,6 +184,13 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     const plain = fresh ? propertyChoices(fresh, registry.types) : [];
     return object && fresh ? typedChoices(plain, object.type, object.types) : plain;
   }, [fresh, registry, object?.type, object?.types]);
+  /** The views' tabs: on the phone the open one comes into sight when it is chosen, and only then. */
+  const strip = useRef<HTMLDivElement>(null);
+  const ready = fresh !== null;
+  useEffect(() => {
+    const tab = mobile && strip.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (tab) showInStrip(strip.current!, tab);
+  }, [mobile, opened, target.view, ready]);
   const drawn = useMemo(() => fresh && (object
     ? { ...fresh, columns: fresh.columns.map((column) => ({ ...column, name: choices.find((choice) => sameColumn(choice.id, column.id))?.name ?? column.name })) } : fresh), [fresh, choices, object]);
   const filtering = panel?.kind === "filter";
@@ -385,6 +395,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   /** A click outside an editor keeps what was typed. */
   const closeKeeping = () => { const save = flush.current; close(); save?.(); };
   const at = (event: { currentTarget: Element }) => boxOf(event.currentTarget);
+  /** Asks for the new note's name; a new File is a file of the device, with what its place in the view says. */
+  const addNew = (event: { currentTarget: Element }, preset: Record<string, Json> = {}) => {
+    if (!object?.upload) { setPanel({ kind: "new", preset, at: at(event) }); return; }
+    const { type: _own, ...properties } = planNewNote(definition, choices, today, preset).properties;
+    object.upload(properties);
+  };
   const layoutProps: LayoutProps = {
     host, result: drawn, rows: loaded.rows, print, choices, canWrite, canArrange: canArrange && !embedded, mobile, relative: settings.relativeDates, loadRemote: settings.loadRemote,
     selected: canWrite && !embedded && (!mobile || selected.size > 0) ? selected : null,
@@ -395,7 +411,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     onColumn: (id, event) => setPanel({ kind: "column", id, at: at(event) }),
     onResize: (id, width) => void changeOrSay({ view: target.view, columnSize: { [fileColumn(id)]: width } }),
     onSummary: (id, event) => setPanel({ kind: "summary", id, at: at(event) }),
-    onNew: canCreate ? (preset, event) => setPanel({ kind: "new", preset, at: at(event) }) : undefined,
+    onNew: canCreate ? (preset, event) => addNew(event, preset) : undefined,
     onSettings: (event) => setPanel({ kind: layout === "board" ? "group" : "layout", at: at(event) }),
   };
   const sortText = definition.sort.length ? choices.find((choice) => sameColumn(choice.id, definition.sort[0][0]))?.name ?? definition.sort[0][0] : t("bases.none", "None");
@@ -503,11 +519,11 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         {mobile && canArrange && <button type="button" className="icobtn" data-active={filterCount > 0 || undefined} aria-label={t("bases.settings", "View settings")} onClick={(event) => setPanel({ kind: "settings", at: at(event) })}><Icon name="filter" /></button>}
         <button type="button" className="icobtn" aria-label={t("bases.options", "Base options")} title={t("bases.options", "Base options")} onClick={(event) => setPanel({ kind: "more", at: at(event) })}><Icon name="dots" /></button>
         {object?.onEditType && <button type="button" className={mobile ? "icobtn" : "ghost bv-edit-type"} data-edit-type aria-pressed={object.editing} aria-label={t("objects.editType", "Edit type")} onClick={object.onEditType}><Icon name="gear" />{!mobile && t("objects.editType", "Edit type")}</button>}
-        {canCreate && !(object && mobile) && <button type="button" className="primary bv-new" onClick={(event) => setPanel({ kind: "new", preset: {}, at: at(event) })}><Icon name="plus" />{newLabel}</button>}
+        {canCreate && !(object && mobile) && <button type="button" className="primary bv-new" onClick={(event) => addNew(event)}><Icon name="plus" />{newLabel}</button>}
         {files?.create && canWrite && !mobile && <button type="button" className="primary bv-new" data-new-file={files.kind} onClick={files.create.run}><Icon name="plus" />{files.create.label}</button>}
       </header>}
       <div className="bv-tabs">
-        <div className="bv-tablist" role="tablist" aria-label={t("bases.views", "Views")} onKeyDown={(event) => {
+        <div className="bv-tablist" ref={strip} role="tablist" aria-label={t("bases.views", "Views")} onKeyDown={(event) => {
           if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
           event.preventDefault();
           const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]"));
@@ -521,7 +537,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
             const active = index === target.view;
             const menu = active && canArrange && !embedded && opened !== null;
             return <button key={index} type="button" role="tab" aria-selected={active} tabIndex={active ? 0 : -1} title={menu ? t("bases.viewOptions", "Click again for this view’s options") : undefined}
-              aria-haspopup={menu ? "dialog" : undefined} ref={active ? (element) => { if (element && mobile) element.scrollIntoView({ block: "nearest", inline: "nearest" }); } : undefined}
+              aria-haspopup={menu ? "dialog" : undefined}
               onClick={(event) => menu ? setPanel({ kind: "view", at: at(event) }) : pickTab(index)}>
               <Icon name={LAYOUTS.find((entry) => entry.layout === item.layout)?.icon ?? "table"} /><span>{item.name}</span>
               {menu && <Icon name="chevron" className="bv-caret" />}</button>;
@@ -559,7 +575,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       {fresh.total === 0 && layout !== "board" && layout !== "calendar" ? <div className="bv-empty">
         {object && !filterCount && <><Icon name={iconFor(object.type.icon)} color={typeColor(object.type)} className="bv-empty-icon" /><p><strong>{t("objects.noneYet", "No {types} yet", { types: pluralWord(object.type) })}</strong></p></>}
         <p>{object && !filterCount ? t("objects.noneHint", "The first one shows up here, with its properties beside it.") : files && !filterCount ? t("objects.noneOfKind", "Nothing here yet.") : filterCount || definition.baseFilters ? t("bases.noMatch", "No notes match the filters.") : t("bases.noNotes", "No notes here yet.")}</p>
-        {canCreate && !(object && mobile) && <button type="button" className="secondary" onClick={(event) => setPanel({ kind: "new", preset: {}, at: at(event) })}><Icon name="plus" />{newLabel}</button>}</div>
+        {canCreate && !(object && mobile) && <button type="button" className="secondary" onClick={(event) => addNew(event)}><Icon name="plus" />{newLabel}</button>}</div>
         : total === 0 && loaded.search ? <div className="bv-empty"><p>{t("bases.nothingFound", "Nothing here matches “{query}”.", { query: loaded.search })}</p></div>
         : layout === "list" || (object && mobile && layout === "table") ? <ListLayout {...layoutProps} />
         : layout === "cards" || layout === "gallery" ? <CardsLayout {...layoutProps} gallery={layout === "gallery"} />

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ObjectType } from "../src/host.ts";
 import {
-  appendText, databaseRows, inboxOrder, newMenuEntries, objectRows, operationProblem, panelModes, propertyKeyProblem, resolvePanelMode,
+  appendText, databaseRows, foldedRows, inboxOrder, newMenuEntries, objectRows, operationProblem, panelModes, propertyKeyProblem, resolvePanelMode,
   toInboxItem,
 } from "../src/object-shell-model.ts";
 
@@ -16,6 +16,20 @@ const task = type("Task", "Tasks", [{ key: "status", kind: "text" }, { key: "due
 const person = type("Person", "People", [{ key: "company", kind: "text" }, { key: "met", kind: "date" }, { key: "tags", kind: "list" }], "user");
 const inbox = type("Inbox item", "Inbox");
 const file = type("File", "Files", [{ key: "file", kind: "text" }]);
+
+test("an empty type waits in the fold, whatever is open, and only a first object takes it out", () => {
+  // Nothing says which list is open, so a click cannot move the row it was on.
+  const ids = (paths: string[]) => {
+    const { filled, empty } = foldedRows(objectRows([note, person, task], paths), () => true);
+    return { filled: filled.map((row) => row.id), empty: empty.map((row) => row.id) };
+  };
+  const before = ids(["Notes/a.md"]);
+  assert.deepEqual(before.filled, ["type:Note"]);
+  assert.ok(before.empty.includes("type:Person") && before.empty.includes("type:Task"));
+  assert.deepEqual(ids(["Notes/a.md", "People/b.md"]).filled, ["type:Note", "type:Person"]);
+  // A new notebook shows its types.
+  assert.deepEqual(ids([]).filled, ["type:Note", "type:Person", "type:Task"]);
+});
 
 test("an object notebook shows only Objects; a folder notebook keeps Files and Tags and adds Databases", () => {
   assert.deepEqual(panelModes("objects", true), ["objects"]);

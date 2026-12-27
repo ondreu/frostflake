@@ -86,6 +86,18 @@ export function statusInfo(status: string): StatusInfo {
     : { id: status, label: t("tasks.status.custom", "Status {mark}", { mark: status }), kind: "custom", symbol: status };
 }
 
+/**
+ * What a status of the vault's own writes in its box: the mark it is known by,
+ * or the one an ordinary checkbox really has. An object's status can be any
+ * word, and one nobody recognises leaves the box empty.
+ */
+export function boxMark(status: string, object = false): string {
+  const { kind, symbol } = statusInfo(status);
+  if (kind !== "custom") return "";
+  const known = vaultStatuses.some((own) => own.symbol === symbol);
+  return known || (!object && isStatusMark(symbol)) ? symbol : "";
+}
+
 /** The status a mark between a checkbox's brackets stands for. */
 export function statusOf(mark: string): string {
   return STATUSES.find(({ symbol }) => symbol === mark.toLowerCase())?.id ?? mark;

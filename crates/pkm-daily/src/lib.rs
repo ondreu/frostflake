@@ -638,9 +638,31 @@ pub fn plan_daily_note(
     }
     Ok(DailyPlan {
         path,
-        source,
+        source: with_date(source, date),
         carried,
     })
+}
+
+/// A new daily note's text with its day in the `date` property. A template's
+/// own value stays, a blank one is filled, and frontmatter nobody can read is
+/// left as the template wrote it.
+fn with_date(mut source: String, date: &str) -> String {
+    let fields = metadata::frontmatter(&source).and_then(|front| front.value);
+    let own = fields.as_ref().and_then(|value| value.as_object());
+    let name = own
+        .and_then(|fields| fields.keys().find(|key| key.eq_ignore_ascii_case("date")))
+        .map_or("date", String::as_str);
+    let blank = own.and_then(|fields| fields.get(name)).is_none_or(|value| {
+        value.is_null() || value.as_str().is_some_and(|text| text.trim().is_empty())
+    });
+    if !blank {
+        return source;
+    }
+    let set = std::iter::once((name.to_owned(), date.into())).collect();
+    if let Ok(Some(edit)) = metadata::edit_frontmatter(&source, &set, &[]) {
+        source.replace_range(edit.start_byte..edit.end_byte, &edit.replacement);
+    }
+    source
 }
 
 /// The raw lines of checkbox tasks that are still open (`[ ]`) or in
@@ -807,6 +829,41 @@ mod tests {
     }
 
     #[test]
+    fn a_new_daily_note_has_its_day_as_a_property() {
+        let made = |template: Option<&str>| {
+            plan_daily_note(
+                &DailySettings::default(),
+                "2026-12-09",
+                "08:00",
+                template,
+                &[],
+            )
+            .unwrap()
+            .source
+        };
+        assert_eq!(made(None), "---\ndate: 2026-12-09\n---\n");
+        assert_eq!(
+            made(Some("# {{title}}\n")),
+            "---\ndate: 2026-12-09\n---\n# 2026-12-09\n"
+        );
+        // The template's other properties and its line endings stay.
+        assert_eq!(
+            made(Some("---\r\ntype: Daily # kept\r\n---\r\nText\r\n")),
+            "---\r\ntype: Daily # kept\r\ndate: 2026-12-09\r\n---\r\nText\r\n"
+        );
+        // A blank one is filled, whatever its case; an own value stays.
+        assert_eq!(
+            made(Some("---\nDate:\n---\n")),
+            "---\nDate: 2026-12-09\n---\n"
+        );
+        let own = "---\ndate: a day\n---\n";
+        assert_eq!(made(Some(own)), own);
+        // Frontmatter nobody can read is the template's own business.
+        let broken = "---\n[not: a mapping\n---\nText\n";
+        assert_eq!(made(Some(broken)), broken);
+    }
+
+    #[test]
     fn carry_over_appends_unfinished_tasks_under_one_heading() {
         let earlier = "---\ntags: [daily]\n---\n\n- [ ] Open one\n- [x] Done\n- [/] Working\n- [-] Dropped\n  - [ ] Nested\n";
         let plan = plan_daily_note(
@@ -818,10 +875,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.carried, 3);
-        assert!(
-            plan.source
-                .starts_with("# Daily\n\n## Carried over\n\n- [ ] Open one\n")
-        );
+        assert!(plan.source.starts_with(
+            "---\ndate: 2026-12-09\n---\n# Daily\n\n## Carried over\n\n- [ ] Open one\n"
+        ));
         assert!(plan.source.ends_with("- [/] Working\n  - [ ] Nested\n"));
         assert!(plan.source.contains("## Carried over"));
         assert!(!plan.source.contains("- [x]"));
@@ -890,7 +946,10 @@ mod tests {
             &[("Daily/2026-12-08.md".into(), earlier.into())],
         )
         .unwrap();
-        assert_eq!(plan.source, "## Carried over\n\n- [ ] Pump check\n");
+        assert_eq!(
+            plan.source,
+            "---\ndate: 2026-12-09\n---\n## Carried over\n\n- [ ] Pump check\n"
+        );
         assert!(!plan.source.contains('\r'));
     }
 
@@ -922,7 +981,7 @@ mod tests {
         let plan = plan_daily_note(&settings, "2026-12-09", "08:00", None, &earlier).unwrap();
         assert_eq!(
             plan.source,
-            "## Carried over\n\n- [ ] From the eighth\n- [ ] From the seventh\n"
+            "---\ndate: 2026-12-09\n---\n## Carried over\n\n- [ ] From the eighth\n- [ ] From the seventh\n"
         );
     }
 
@@ -938,11 +997,11 @@ mod tests {
             &[("Daily/2026-12-08.md".into(), earlier.into())],
         )
         .unwrap();
-        assert_eq!(plan.source, "# Daily\n");
+        assert_eq!(plan.source, "---\ndate: 2026-12-09\n---\n# Daily\n");
         assert_eq!(plan.carried, 0);
         // No earlier note at all is the same as an empty one.
         let plan = plan_daily_note(&settings, "2026-12-09", "08:00", None, &[]).unwrap();
-        assert_eq!(plan.source, "");
+        assert_eq!(plan.source, "---\ndate: 2026-12-09\n---\n");
     }
 
     #[test]
@@ -956,7 +1015,7 @@ mod tests {
             &earlier,
         )
         .unwrap();
-        assert_eq!(plan.source, "# Daily\n");
+        assert_eq!(plan.source, "---\ndate: 2026-12-09\n---\n# Daily\n");
         assert_eq!(plan.carried, 0);
     }
 

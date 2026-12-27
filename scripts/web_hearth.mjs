@@ -394,8 +394,8 @@ try {
         csv: (await host.readNote("Attachments/habits.csv")).source,
       };
     }, days);
-    assert.deepEqual(exact.today, `---\nread: true\n---\nDaily ${days.today}\n`);
-    assert.deepEqual(exact.yesterday, `---\nread: true\n---\nDaily ${days.yesterday}\n`);
+    assert.deepEqual(exact.today, `---\ndate: ${days.today}\nread: true\n---\nDaily ${days.today}\n`);
+    assert.deepEqual(exact.yesterday, `---\ndate: ${days.yesterday}\nread: true\n---\nDaily ${days.yesterday}\n`);
     assert.deepEqual(exact.csv, `date,read\n${days.today},true\n${days.yesterday},true\n`);
     await vpage.reload();
     await dailyCard.getByText("Streak: 2 days").waitFor();

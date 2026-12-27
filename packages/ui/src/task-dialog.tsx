@@ -183,7 +183,7 @@ export function TaskDialog({ quick }: {
       {request && <form className="task-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <span className="sheet-grip" aria-hidden="true" />
         <header>
-          <StatusMark status={draft.status} />
+          <StatusMark status={draft.status} object={task?.object} />
           <textarea className="task-form-title" autoFocus={!task} rows={1} required aria-label={t("tasks.name", "Task name")} disabled={saving || !canWrite}
             placeholder={t("tasks.nameHint", "What needs doing?")} value={draft.text}
             onChange={(event) => change({ text: event.currentTarget.value.replace(/\n/g, " ") })}

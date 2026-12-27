@@ -5,8 +5,9 @@
 .obj-fold > button:first-child { display: inline-flex; align-items: center; gap: var(--space-2); height: 24px; min-height: 0; padding: 0 var(--space-2); border-radius: var(--radius-subtle); background: none; color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 500; }
 .obj-fold > button:first-child .icon { width: 12px; height: 12px; }
 .obj-fold > button[aria-expanded="true"] .icon { transform: rotate(90deg); }
-.obj-fold > .icobtn { width: 24px; height: 24px; min-height: 24px; color: var(--color-text-muted); opacity: .7; }
-.obj-fold > .icobtn .icon { width: 14px; height: 14px; }
+.obj-add { display: inline-flex; align-items: center; gap: var(--space-2); height: 24px; min-height: 0; padding: 0 var(--space-3) 0 var(--space-2); border-radius: var(--radius-pill); background: none; color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 500; }
+.obj-add .icon { width: 13px; height: 13px; }
+.obj-fold > .obj-add[aria-expanded="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .obj-fold > button:hover { color: var(--color-text); background: var(--color-surface-2); opacity: 1; }
 .obj-row { display: grid; grid-template-columns: minmax(96px, 150px) minmax(0, 1fr); align-items: start; min-height: 28px; }
 .obj-label { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3); height: 28px; min-height: 0; margin-inline-start: calc(-1 * var(--space-2)); padding: 0 var(--space-2); border-radius: var(--radius-subtle); background: none; color: var(--color-text-secondary); font: inherit; opacity: 1; }
@@ -36,6 +37,6 @@ button.obj-label:hover { background: var(--color-surface-2); }
 @media (pointer: coarse) {
   .obj-row { min-height: 40px; }
   .obj-label, .obj-value, .obj-fold > button:first-child { min-height: 40px; }
-  .obj-fold > .icobtn { width: 40px; height: 40px; }
+  .obj-fold > .obj-add { min-height: 40px; }
   .obj-links li button, .obj-link-new { min-height: var(--target-touch); }
 }

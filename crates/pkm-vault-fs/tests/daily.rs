@@ -52,7 +52,7 @@ fn creates_the_note_from_the_template_then_only_opens_it() -> Result<()> {
     assert_eq!(receipt.path, "Daily/2026-12-09.md");
     assert_eq!(
         String::from_utf8(read(&root, &receipt.path)?)?,
-        "# 2026-12-09\n\nDate: Wednesday\nTime: 08:15\n"
+        "---\ndate: 2026-12-09\n---\n# 2026-12-09\n\nDate: Wednesday\nTime: 08:15\n"
     );
 
     let before = read(&root, &receipt.path)?;
@@ -137,7 +137,7 @@ fn carry_over_copies_unfinished_tasks_and_keeps_the_earlier_note() -> Result<()>
     assert!(receipt.created);
     assert_eq!(
         String::from_utf8(read(&root, &receipt.path)?)?,
-        "## Carried over\n\n- [ ] Pump check\n- [/] Working\n- [ ] Seventh task\n"
+        "---\ndate: 2026-12-09\n---\n## Carried over\n\n- [ ] Pump check\n- [/] Working\n- [ ] Seventh task\n"
     );
     assert_eq!(read(&root, "Daily/2026-12-08.md")?, eighth.as_bytes());
     assert_eq!(read(&root, "Daily/2026-12-07.md")?, seventh.as_bytes());
@@ -157,7 +157,10 @@ fn carry_over_writes_no_heading_when_nothing_is_open() -> Result<()> {
         ..DailySettings::default()
     };
     let receipt = vault.daily_note("2026-12-09", &settings, Some(&at(8)), true)?;
-    assert_eq!(String::from_utf8(read(&root, &receipt.path)?)?, "");
+    assert_eq!(
+        String::from_utf8(read(&root, &receipt.path)?)?,
+        "---\ndate: 2026-12-09\n---\n"
+    );
     Ok(())
 }
 

@@ -5,7 +5,7 @@ import { appMenu } from "./menu-targets";
 import { movesAsNote } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { errorMessage, type Capabilities, type FileKind, type NoteHost, type ObjectType, type PinnedEntry, type Snapshot } from "./host";
+import { errorMessage, type Capabilities, type FileKind, type Json, type NoteHost, type ObjectType, type PinnedEntry, type Snapshot } from "./host";
 import { keptMine } from "./text-hunks.ts";
 import { visibleSource } from "./selection";
 import { type DraftItem } from "./batch-item";
@@ -63,7 +63,7 @@ import type { InboxNote } from "./inbox-model";
 import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { loadedAhead } from "./ahead";
 import { loadRichEditor, Preview, type Anchor } from "./preview";
-import { firstBlockIsTitleHeading, firstTitleHeading, titleRenameTarget } from "./note-title";
+import { firstBlockIsTitleHeading, namedForTitle, firstTitleHeading, titleRenameTarget } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell, type SettingsBridge } from "./shell";
 import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
@@ -110,6 +110,7 @@ import { TrashView } from "./trash-view";
 import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
 import { showBodyStatus } from "./editor-status.ts";
 import { badgeText, openCount } from "./tasks-model";
+import { importFiles, pickFiles } from "./file-upload.ts";
 import { fileStem, hasCaptureName, shownName, shownPath, titleOf } from "./note-names.ts";
 import { onNoteMoved, useNames, useNoteTitles } from "./use-note-names.ts";
 import { isThere } from "./vault-paths.ts";
@@ -333,7 +334,7 @@ function DocumentTitle({ name, onRename }: {
   </span>;
 }
 
-function DocHeader({ path, name, hideName = false, fileName = false, source, onRename, chip }: { chip?: ReactNode; path: string; name: string; hideName?: boolean; fileName?: boolean; source?: string; onRename?: (name: string) => Promise<void> }) {
+function DocHeader({ path, name, hideName = false, fileName = false, source, onRename, chip, tagsSlot }: { chip?: ReactNode; /** Holds the tags the editor shows and changes; without it they are only shown. */ tagsSlot?: (element: HTMLDivElement | null) => void; path: string; name: string; hideName?: boolean; fileName?: boolean; source?: string; onRename?: (name: string) => Promise<void> }) {
   const tags = source ? tagsOf(source) : [];
   return (
     <header className="note-header" data-path={path}>
@@ -348,7 +349,7 @@ function DocHeader({ path, name, hideName = false, fileName = false, source, onR
       {hideName
         ? fileName && <p className="note-file-name"><DocumentTitle key={path} name={name} onRename={onRename} /></p>
         : <h1><DocumentTitle key={path} name={name} onRename={onRename} /></h1>}
-      {tags.length > 0 && <div className="note-tags" aria-label="Tags">
+      {tagsSlot ? <div ref={tagsSlot} /> : tags.length > 0 && <div className="note-tags" aria-label="Tags">
         {tags.map((tag) => <TagLink className="tag" key={tag} tag={tag} />)}
       </div>}
     </header>
@@ -408,6 +409,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [contextRequest, setContextRequest] = useState(0);
   const [graphSummary, setGraphSummary] = useState<{ notes: number; links: number; similar: number } | null>(null);
   const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
+  /** Above the whole note: between its title and its properties the toolbar would tear them apart. */
+  const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
+  const [tagsTarget, setTagsTarget] = useState<HTMLDivElement | null>(null);
+  const [besideTags, setBesideTags] = useState<HTMLDivElement | null>(null);
   const [mediaTarget, setMediaTarget] = useState<HTMLDivElement | null>(null);
   const [blockDrafts, setBlockDrafts] = useState<Record<string, string[]>>({});
   const keepBlockDraft = useCallback((path: string, text: string) => {
@@ -749,6 +754,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
   }
 
+  /** "New" in Files: the device's files, each as its own File object. An empty one would hold nothing. */
+  async function uploadFiles(properties?: Record<string, Json>) {
+    const files = await pickFiles();
+    if (!files.length) return;
+    const { paths, message, problem } = await importFiles(host, files, errorMessage, properties);
+    if (paths.length === 1) await objectCreated(paths[0], problem || message);
+    else { refreshFiles(); setStatus([message, problem].filter(Boolean).join(" ")); }
+  }
+
   /** What the button of a list of files makes. */
   function newFileOf(kind: ListedKind) {
     if (kind === "drawings" ? !host.createDrawing : !host.importAttachment) return undefined;
@@ -757,6 +771,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       case "canvases": return { label: t("objects.newCanvas", "New canvas"), run: () => void newFileObject("canvas") };
       case "artifacts": return { label: t("objects.newArtifact", "New artifact"), run: () => void newFileObject("artifact") };
       case "drawings": return { label: t("objects.newDrawing", "New drawing"), run: () => void newDrawingIn("Drawings") };
+      case "files": return { label: t("objects.newFile", "New file"), run: () => void uploadFiles() };
       default: return undefined;
     }
   }
@@ -1526,11 +1541,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   // In Preview, a first H1 is the note's title, whatever the file is called:
   // a page heading above it would be a second title.
-  const titleInBody = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing
-    && firstTitleHeading(note.source) !== null;
-  // The file is named otherwise, and no rename to the title is on its way.
+  const richPage = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing;
+  const titleInBody = richPage && firstTitleHeading(note.source) !== null;
+  // The file is named otherwise, and no rename to the title is on its way. A file whose type names it
+  // (a meeting is `{{date}} {{title}}`), or that only adds a day to the title, says nothing new.
   const ownFileName = titleInBody && !hasCaptureName(note.path) && titled !== note.path && titleCommit !== note.path
-    && !firstBlockIsTitleHeading(note.source, fileStem(note.path));
+    && !namedForTitle(note.source, fileStem(note.path), objects.types.find(({ name }) => name === typeNameOf(note.source))?.file_name);
   // A note shown with its title as the first H1 is tracked for renames.
   useEffect(() => {
     if (!note || !canWrite || !host.moveNote || view !== "preview" || !/\.md$/i.test(note.path)
@@ -1894,7 +1910,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       ["newDrawing", t("explorer.newDrawing", "New drawing"), "drawing", !!host.createDrawing], ["importFolder", t("files.importFolder", "Import a folder"), "inbox", !!host.importFolder],
     ] as const).filter((entry) => entry[3]).map(([command, label, icon]) => ({ id: command, label, icon, disabled: busy,
       onSelect: () => window.dispatchEvent(new CustomEvent("pkm-explorer-command", { detail: { command, path: "" } })) })) : [],
-    create: listType && { label: t("bases.newOfType", "New {type}", { type: typeWord(listType) }), run: () => setCreating({ type: listType.name, ask: true }) },
+    create: listType && (listType.name === "File" ? newFileOf("files") : undefined) || listType && { label: t("bases.newOfType", "New {type}", { type: typeWord(listType) }), run: () => setCreating({ type: listType.name, ask: true }) },
   };
   function newButton() {
     if (objectShell) {
@@ -2176,13 +2192,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                   focusLater(() => panel?.querySelector<HTMLElement>(".context-control button"), { preventScroll: true });
                 }}><Icon name="x" /></button>
             </div>
+            <div ref={setBesideTags} />
             {beside.error ? <p role="alert" className="notice">{beside.error}</p> : beside.note ?
               <Preview key={beside.path} host={host} note={beside.note} canWrite={canWrite} vaultKey={vaultKey}
                 onNote={(saved) => {
                   setBeside((current) => current?.path === saved.path ? { ...current, note: saved } : current);
                   setNote((current) => current?.path === saved.path ? saved : current);
                 }} onStatus={setStatus} onRecovery={setRecoveryId} onFilesImported={refreshFiles} onAbandonedBlockDraft={keepBlockDraft}
-                taskRefresh={filesVersion}
+                taskRefresh={filesVersion} beside tagsTarget={besideTags}
                 objects={objectShell && objects.types.length ? { types: objects.types } : undefined}
                 openPath={(next) => void openBeside(next, !beside.kept)} />
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
@@ -2430,6 +2447,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} onTarget={pickBaseView} onChanged={refreshFiles} files={filesOverview}
           object={overviewType && { type: overviewType, types: objects.types, onChanged: refreshFiles, onMoved: objectsMoved, editing: typePanelOn,
+            upload: overviewType.name === "File" && host.importAttachment ? uploadFiles : undefined,
             elsewhere: overviewType.name === "Task" && tasks.tasks ? { open: () => { selectView(TASKS); void tasks.reload(); },
               label: t("objects.openTasks", "{count} open tasks in all notes", { count: openCount(tasks.tasks, tasks.cut) }) } : undefined,
             onEditType: canEditTypes ? () => editType(overviewType.name) : undefined }}
@@ -2493,8 +2511,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <section className={view === "preview" && isSheet(note.path) ? "sheet-page" : undefined} onBlur={(event) => {
           if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
+          {!mobile && <div className="note-toolbar" ref={setToolbarTarget} />}
           <div ref={setMediaTarget} />
-          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} source={note.source}
+          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} source={note.source} tagsSlot={richPage ? setTagsTarget : undefined}
             chip={noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
               onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
               onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />}
@@ -2534,7 +2553,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               onChangeType={canWrite && objectShell && host.previewTypeChange ? () => setChangingType(true) : undefined}
               objects={objectShell && objects.types.length ? { types: objects.types, onTypeChanged: canEditTypes ? (next) => { setSaid(next); typesChanged(); } : undefined } : undefined}
-              propertiesTarget={mobile ? undefined : propertiesTarget} mediaTarget={mediaTarget} taskRefresh={filesVersion}
+              propertiesTarget={mobile ? undefined : propertiesTarget} mediaTarget={mediaTarget} tagsTarget={tagsTarget}
+              toolbarTarget={mobile ? undefined : toolbarTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} onOpenWorkbook={openWorkbook} openPath={openFromNote} />
           )}

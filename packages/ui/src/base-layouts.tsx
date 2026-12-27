@@ -9,7 +9,7 @@ import { cellValue, copyText, keepsValue, type CellEdit } from "./base-cells.ts"
 import { canDragRow } from "./base-write.ts";
 import { escapeCell, unescapeCell } from "./grid-parity.ts";
 import { PopMenu, pointBox, type MenuPoint } from "./pop-menu";
-import { cardTitle, opensHere, plainSnippet } from "./display-copy.ts";
+import { cardTitle, opensHere } from "./display-copy.ts";
 import { errorMessage, type BaseResult, type BaseRow, type Json, type NoteHost } from "./host";
 import { isStopped, MOST_CELL_ROWS, type BaseRows, type RowList } from "./base-rows.ts";
 import { NOT_HERE, useCellSelection } from "./cell-selection";
@@ -392,7 +392,7 @@ export function ListLayout(props: LayoutProps) {
 type Preview = { text: string; image: Media | null; own: { key: string; media: Media | null } | null };
 
 /** The note's own words and first image, read only when its card comes near the screen. */
-function usePreview(host: NoteHost, path: string, wanted: boolean, stamp: unknown, rendered: boolean) {
+function usePreview(host: NoteHost, path: string, wanted: boolean, stamp: unknown) {
   const { ref, near } = useNear<HTMLElement>("600px");
   const [preview, setPreview] = useState<Preview | null>(null);
   const words = useNoteWords();
@@ -407,10 +407,10 @@ function usePreview(host: NoteHost, path: string, wanted: boolean, stamp: unknow
       const own = ownPicture(source);
       setPreview({ image: mediaOf(firstPicture(source)), own: own && { key: own.key, media: mediaOf(own.value) },
         // The title is already on the card.
-        text: rendered ? words(beginningOf(source)) : words(plainSnippet(source.replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, "").replace(/^#\s+.*$/m, ""), 320)) });
+        text: words(beginningOf(source)) });
     }, () => {});
     return () => { live = false; };
-  }, [host, path, near, wanted, stamp, rendered]);
+  }, [host, path, near, wanted, stamp]);
   return { ref, near, preview };
 }
 
@@ -427,29 +427,30 @@ function pictureColumn(result: BaseResult, row: Row): string | null {
   return (best as { id: string } | null)?.id ?? null;
 }
 
-function Card({ row, gallery, props, drag, tools }: {
-  row: Row; gallery: boolean; props: LayoutProps; drag?: (event: DragEvent) => void; tools?: ReactNode;
+/** A card of Cards, Gallery or a board. The first two have one face: the cover, a picture, or the note as it begins; a board has the words alone. */
+function Card({ row, props, drag, tools }: {
+  row: Row; props: LayoutProps; drag?: (event: DragEvent) => void; tools?: ReactNode;
 }) {
   const { result, host } = props;
   const board = result.views[result.view]?.layout === "board";
   const named = result.definition.coverImage;
-  const cover = named ?? (gallery ? pictureColumn(result, row) : null);
-  const { ref, near, preview } = usePreview(host, row.path, !board, result, gallery);
+  const cover = named ?? (board ? null : pictureColumn(result, row));
+  const { ref, near, preview } = usePreview(host, row.path, !board, result);
   const from = cover ? cellOf(result, row, cover) : null;
   const chosen = useMemo(() => mediaOf(from), [JSON.stringify(from)]);
   const own = !board && !chosen;
   // A canvas, a drawing and a picture show themselves, unless the view has a cover for them.
   const picture = own && /\.(canvas|excalidraw|excalidraw\.md)$/i.test(row.path);
   const ownImage = own && (isImageName(row.path) || isPdf(row.path));
-  const covers = !board && !picture && !ownImage && (gallery || !!cover);
-  const media = !covers ? null : chosen ?? (gallery ? preview?.own?.media ?? preview?.image ?? null : null);
+  const covers = !board && !picture && !ownImage;
+  const media = !covers ? null : chosen ?? preview?.own?.media ?? preview?.image ?? null;
   const whole = useMemo((): Media => ({ kind: "file", target: `/${row.path.split("/").map(encodeURIComponent).join("/")}` }), [row.path]);
   const none = (about: string | undefined, state?: string) => <span className="bv-cover bv-nocover" data-state={state}><FileIcon path={about ?? row.path} name={about && (isImageName(about) || isPdf(about)) ? "image" : "file"} /></span>;
   const about = media?.kind === "file" ? media.target : undefined;
   return <article ref={ref} className="bv-card base-card" data-path={row.path} draggable={!!drag} onDragStart={drag}>
     {covers && (media ? <MediaView host={host} from={row.path} media={media} loadRemote={props.loadRemote} on={near} className="bv-cover" contain={result.definition.imageFit === "contain"} fallback={(state) => none(about, state)} />
-      : gallery && (preview?.text ? <div className="bv-cover bv-page" aria-hidden="true" onClick={() => props.onOpen(row.path)}><Suspense fallback={null}><NoteBeginning host={host} path={row.path} text={preview.text} /></Suspense></div>
-        : none(undefined)))}
+      : preview?.text ? <div className="bv-cover bv-page" aria-hidden="true" onClick={() => props.onOpen(row.path)}><Suspense fallback={null}><NoteBeginning host={host} path={row.path} text={preview.text} /></Suspense></div>
+        : none(undefined))}
     {picture && <div className="bv-cover bv-picture" onClick={() => props.onOpen(row.path)}>{near && <Suspense fallback={null}>
       {/\.canvas$/i.test(row.path) ? <CanvasPicture host={host} path={row.path} /> : <DrawingPicture host={host} path={row.path} />}</Suspense>}</div>}
     {ownImage && <MediaView host={host} from={row.path} media={whole} loadRemote={false} on={near} className="bv-cover" contain fallback={(state) => none(row.path, state)} />}
@@ -458,7 +459,6 @@ function Card({ row, gallery, props, drag, tools }: {
         {props.selected && props.selected.size > 0 && <input type="checkbox" className="prop-check" checked={props.selected.has(row.path)}
           aria-label={t("bases.select", "Select {name}", { name: rowTitle(row) })} onChange={(event) => props.onSelect(row.path, event.currentTarget.checked)} />}
         <Title row={row} onOpen={props.onOpen} />{tools}</span>
-      {!gallery && !board && preview?.text && <p className="bv-snippet">{preview.text}</p>}
       {/* What the picture shows is not said again under it. */}
       <div className="bv-props">{shownProps(result, board ? result.groupBy : cover).map((item) => <Prop key={item.index} row={row} index={item.index} props={props} />)}</div>
     </div>
@@ -468,11 +468,11 @@ function Card({ row, gallery, props, drag, tools }: {
 export function CardsLayout({ gallery, ...props }: LayoutProps & { gallery: boolean }) {
   const { result, rows } = props;
   const { grouped, isFolded, toggle } = useFolded(result);
-  return <div className="bv-groups">{rows.groups.map((group, at) => <Rows key={at} props={props} list={at} open={!isFolded(group.key)} grid height={gallery ? 250 : 170} lists={rows.groups.length}>{(drawn) => <section>
+  return <div className="bv-groups">{rows.groups.map((group, at) => <Rows key={at} props={props} list={at} open={!isFolded(group.key)} grid height={gallery ? 250 : 280} lists={rows.groups.length}>{(drawn) => <section>
     {grouped && <GroupHead group={group} folded={isFolded(group.key)} toggle={() => toggle(group.key)} props={props} />}{drawn.bar}
     {!isFolded(group.key) && <div className={gallery ? "bv-cards bv-gallery" : "bv-cards"} ref={drawn.ref}>
       <Space of={drawn.before} />
-      {drawn.items.map(({ at: line, row }) => row ? <Card key={row.path} row={row} gallery={gallery} props={props} /> : <div key={line} className="bv-card bv-wait" aria-busy="true" />)}
+      {drawn.items.map(({ at: line, row }) => row ? <Card key={row.path} row={row} props={props} /> : <div key={line} className="bv-card bv-wait" aria-busy="true" />)}
       <Space of={drawn.after} /></div>}{drawn.bar}
   </section>}</Rows>)}</div>;
 }
@@ -525,7 +525,7 @@ function BoardColumn({ group, at, columns, by, writable, props }: { group: Group
   return <section className="bv-col" aria-label={cellText(group.key) || t("bases.noValue", "No value")} data-key={cellText(group.key)} {...drop}>
     <h3><GroupKey value={group.key} props={props} /><span className="bv-count">{group.count}</span></h3>
     {group.count > 0 && <Rows props={props} list={at} height={110} lists={columns}>{(drawn) => <>{drawn.bar}<div className="bv-col-cards" ref={drawn.ref}><Space of={drawn.before} />
-    {drawn.items.map(({ at: line, row }) => !row ? <div key={line} className="bv-card bv-wait" aria-busy="true" /> : <Card key={row.path} row={row} gallery={false} props={props} drag={canDragRow(row, writable, props.mobile) ? dragRow(row) : undefined}
+    {drawn.items.map(({ at: line, row }) => !row ? <div key={line} className="bv-card bv-wait" aria-busy="true" /> : <Card key={row.path} row={row} props={props} drag={canDragRow(row, writable, props.mobile) ? dragRow(row) : undefined}
       tools={writable && /\.md$/i.test(row.path) ? <button type="button" className="icobtn bv-move" aria-label={t("bases.moveCard", "Move {name} to another column", { name: rowTitle(row) })}
         onClick={(event) => props.onEdit(row, by, event.currentTarget)}><Icon name="board" /></button> : undefined} />)}
     <Space of={drawn.after} /></div>{drawn.bar}</>}</Rows>}

@@ -12840,7 +12840,7 @@ mod tests {
         assert_eq!(created["created"], true);
         assert_eq!(
             std::fs::read_to_string(root.path().join("Daily/2026-12-09.md")).unwrap(),
-            "# 2026-12-09\n\nDate: Wednesday\n"
+            "---\ndate: 2026-12-09\n---\n# 2026-12-09\n\nDate: Wednesday\n"
         );
 
         let again = server.daily_note(daily_settings(request)).await.unwrap();

@@ -2422,7 +2422,7 @@ async function scenario(kind, url, workspace) {
   await page.keyboard.type(" final");
   await page.evaluate(() => window.releaseEdit());
   await waitForStored(page, HELD_TEXT, (text) => text.includes("# Plan v2"));
-  assert.equal((await heading.textContent()).trim(), "Plan v2 final", "the typed heading survives the save");
+  assert.equal((await heading.locator("h1").textContent()).trim(), "Plan v2 final", "the typed heading survives the save");
   await page.keyboard.press("Escape");
   await waitForBytes(page, HELD_TEXT, encode(heldTextSource
     .replace("First paragraph.", "First paragraph, edited. And more.").replace("# Plan", "# Plan v2 final")));
@@ -2556,7 +2556,8 @@ async function scenario(kind, url, workspace) {
   });
   await page.getByRole("button", { name: "Add property" }).click();
   await page.getByLabel("Property name").fill("half");
-  await page.locator('nav[aria-label="Files"]').locator(`button[title="${HELD_LIST}"]`).click();
+  // The window lies over the page, so another note opens by itself here, as from a link outside.
+  await page.locator('nav[aria-label="Files"]').locator(`button[title="${HELD_LIST}"]`).evaluate((button) => button.click());
   await page.locator(`.note-header[data-path="${HELD_LIST}"]`).waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector(".k-frontmatter")?.inert === true);
   await page.evaluate(() => window.releaseProperties());
@@ -2577,8 +2578,8 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Property value").fill("open");
   await putExternal(page, TYPED_BARE, encode("---\ntags: [x]\n---\n" + typedBare));
   // The open note shows an outside write when it is reloaded, not on its own.
-  await page.getByRole("button", { name: "Reload latest version" }).click();
-  await page.getByRole("group", { name: "tags" }).waitFor();
+  await page.getByText("Reload latest version", { exact: true }).evaluate((button) => button.click());
+  await page.locator('[role="group"][aria-label="tags"]').waitFor();
   assert.equal(await page.getByLabel("Property name").count(), 1, "the add form is still open after the frontmatter appears");
   assert.equal(await page.getByLabel("Property name").inputValue(), "status", "the typed name survives the frontmatter's first appearance");
   assert.equal(await page.getByLabel("Property value").inputValue(), "open", "the typed value survives the frontmatter's first appearance");
@@ -2924,7 +2925,7 @@ async function daily(kind, url) {
     assert.match(await card.textContent(), /New note/);
     let stored = await exportStore(page);
     assert.deepEqual(dailyFiles(stored), [DAILY, `Daily/${today.iso}.md`].sort());
-    assert.equal(stored[`Daily/${today.iso}.md`].length, 0, "no template: the note starts empty");
+    assert.equal(Buffer.from(stored[`Daily/${today.iso}.md`]).toString("utf8"), `---\ndate: ${today.iso}\n---\n`, "no template: the note starts with its date alone");
     assert.equal(Object.keys(stored).filter((path) => path.includes(today.iso)).length, 1, "one file for today");
 
     // Typing into the empty day saves through the editor's normal path:
@@ -2934,7 +2935,7 @@ async function daily(kind, url) {
     await page.keyboard.type("Plan the day with Zoë");
     await page.keyboard.press("Escape");
     const typed = await waitForStored(page, `Daily/${today.iso}.md`, (text) => text.includes("Plan the day with Zoë"));
-    assert.equal(typed, "Plan the day with Zoë\n");
+    assert.equal(typed, `---\ndate: ${today.iso}\n---\nPlan the day with Zoë\n`);
     await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
     await page.waitForFunction(() => /5 words/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
 
@@ -2962,7 +2963,7 @@ async function daily(kind, url) {
     assert.equal(await page.getByRole("button", { name: "Today", exact: true }).getAttribute("aria-pressed"), "true");
     stored = await exportStore(page);
     assert.equal(dailyFiles(stored).length, 3, "visiting a day again does not create another file");
-    assert.equal(Buffer.from(stored[`Daily/${today.iso}.md`]).toString("utf8"), "Plan the day with Zoë\n");
+    assert.equal(Buffer.from(stored[`Daily/${today.iso}.md`]).toString("utf8"), `---\ndate: ${today.iso}\n---\nPlan the day with Zoë\n`);
 
     // The outliner: seed earlier days, turn it on in Settings, and the column lists days newest first.
     const seeded = days.slice(2, 26).map((day) => day.iso).filter((iso) => iso !== "2026-12-05");
@@ -3015,7 +3016,7 @@ async function daily(kind, url) {
     await caretToEnd(inPlace);
     await page.keyboard.type(" and review");
     await page.keyboard.press("Escape");
-    await waitForStored(page, `Daily/${today.iso}.md`, (text) => text === "Plan the day with Zoë and review\n");
+    await waitForStored(page, `Daily/${today.iso}.md`, (text) => text === `---\ndate: ${today.iso}\n---\nPlan the day with Zoë and review\n`);
 
     // A format the core refuses shows its message and cannot be saved; fixing it clears it.
     await page.getByRole("button", { name: "Settings", exact: true }).click();

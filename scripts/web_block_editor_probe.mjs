@@ -128,7 +128,7 @@ async function still(phone) {
 
 async function onPhone() {
   const start = "# T\n\none\n\ntwo\n\nthree\n";
-  const rig = await Rig.open(browser, url, { "a.md": start, "b.md": start, "c.md": "- a\n- b\n- c\n", "d.md": "one\n\n| a | b |\n| --- | --- |\n| c | d |\n" }, { phone: true });
+  const rig = await Rig.open(browser, url, { "a.md": start, "b.md": start, "c.md": "- a\n- b\n- c\n", "e.md": `# Taps\n\n${"Words in a line.\n\n".repeat(60)}`, "d.md": "one\n\n| a | b |\n| --- | --- |\n| c | d |\n" }, { phone: true });
   const tool = (label) => rig.page.getByRole("toolbar", { name: "Formatting" }).getByRole("button", { name: label, exact: true });
   const select = async (index, more) => {
     await rig.click(index);
@@ -142,6 +142,29 @@ async function onPhone() {
     await rig.click(1);
     await rig.type(" příliš\n- x\ny");
     await rig.saved(start.replace("one\n", "one příliš\n\n- x\n- y\n"));
+  });
+  await attempt(rig, "phone: quick taps on two blocks are two taps, a double tap selects a word", async () => {
+    await rig.note("e.md");
+    await rig.wait(400);
+    const block = (i) => rig.page.locator(".preview .ProseMirror > *").nth(i);
+    const seen = () => rig.page.evaluate(() => ({ text: getSelection().toString(), menu: document.querySelectorAll(".app-context-menu").length,
+      block: [...document.querySelectorAll(".preview .ProseMirror > *")].findIndex((each) => each.contains(getSelection().anchorNode)) }));
+    await block(3).tap();
+    await rig.wait(600);
+    // The note scrolls between the taps, so the same place of the screen is over the next block.
+    const [one, two] = [await block(3).boundingBox(), await block(4).boundingBox()];
+    const at = [one.x + 20, one.y + one.height / 2];
+    await rig.page.touchscreen.tap(...at);
+    await rig.page.evaluate((by) => { document.querySelector(".doc-scroll").scrollTop += by; }, two.y - one.y);
+    await rig.page.touchscreen.tap(...at);
+    await rig.wait(400);
+    assert.deepEqual(await seen(), { text: "", menu: 0, block: 4 });
+    await rig.wait(400);
+    const word = await block(4).boundingBox();
+    for (let i = 0; i < 2; i += 1) await rig.page.touchscreen.tap(word.x + 20, word.y + word.height / 2);
+    await rig.wait(400);
+    assert.match((await seen()).text, /^\w+$/, "a double tap selects the word");
+    await rig.page.keyboard.press("Escape");
   });
   await attempt(rig, "phone: selected blocks move and go", async () => {
     await rig.note("b.md");
