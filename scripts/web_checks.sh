@@ -117,6 +117,7 @@ rest2() {
   node scripts/web_shell_fixes_probe.mjs "$@"
   node scripts/web_tags_search.mjs "$@"
   node scripts/web_attachments.mjs "$@"
+  node scripts/web_html_page_probe.mjs
   node scripts/web_folder_operations.mjs "$@"
   node scripts/web_folder_journal.mjs "$@"
   node scripts/web_embeds.mjs "$@"
@@ -124,6 +125,7 @@ rest2() {
   node scripts/web_hearth.mjs "$@" --store indexeddb
   node scripts/web_hearth_embers_1219.mjs "$@"
   node scripts/web_hearth_cards_1222.mjs
+  node scripts/web_hearth_first_view_probe.mjs
   node scripts/web_hearth_arrange_probe.mjs
   node scripts/web_hearth_more_cards_probe.mjs
   node scripts/web_hearth_follow_probe.mjs
@@ -167,6 +169,8 @@ rest3() {
   node scripts/web_tables_grid_probe.mjs "$@"
   node scripts/web_sheet_files_probe.mjs "$@"
   node scripts/web_canvas_probe.mjs
+  # 300 cards: what one step of a zoom or a drag has the browser work out again.
+  node scripts/web_canvas_speed_probe.mjs
   node scripts/web_canvas_live_probe.mjs
   node scripts/web_boards_probe.mjs
   node scripts/web_writing_probe.mjs

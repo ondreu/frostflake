@@ -5925,6 +5925,9 @@ export default function RichEditor(props: PreviewProps) {
         focusLater(() => sourceTrigger.current?.isConnected ? sourceTrigger.current : null);
       }}>{t("common.cancel", "Cancel")}</button>
     </div>
+    {/* The block itself is not shown meanwhile. Here and not in the style sheet: while a rule for "any child but this" of a :has()
+        is there, each element that comes or goes anywhere has the browser work out the style of the whole page again. */}
+    <style>{".preview .unit:has(> .block-controls .block-source) > :not(.block-controls) { display: none; }"}</style>
   </form>;
   /** A block on its way: shows the line where it would land, and puts it there. */
   const moving = (unit: Unit) => {

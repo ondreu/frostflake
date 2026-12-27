@@ -552,7 +552,8 @@ export const GUEST_DOM = String.raw`
     return id;
   };
   const clear = id => { if (timers.delete(Number(id))) __ff_untimer(Number(id)); };
-  const started = Date.now();
+  // The page's clock starts with the page, not with the sandbox, which may have been ready before.
+  let started = Date.now();
   const guest = {
     document, Event, CustomEvent: Event, Node: VNode, Element: VNode, HTMLElement: VNode,
     console: { log: (...values) => log("log", ...values), info: (...values) => log("log", ...values), debug: (...values) => log("log", ...values),
@@ -588,7 +589,7 @@ export const GUEST_DOM = String.raw`
   Object.assign(globalThis, guest);
   globalThis.window = globalThis;
   for (const type of ["load", "DOMContentLoaded"]) Object.defineProperty(globalThis, "on" + type, { configurable: true, set(callback) { document.addEventListener(type, callback); } });
-  globalThis.__ff_install = install;
+  globalThis.__ff_install = tree => { started = Date.now(); install(tree); };
   globalThis.__ff_dispatch = dispatch;
   globalThis.__ff_explain = explain;
   globalThis.__ff_watch = watch;

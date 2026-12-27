@@ -14,6 +14,8 @@ import { clearHearthRecovery, loadHearthRecovery, planDefaultRestore, saveHearth
 import { createCardWatchdog, type CardLifecycleState, type CardStopReason } from "./hearth-watchdog";
 import { hasArtifactPermission, subscribeArtifactPermissions } from "./artifact-permissions";
 import { HearthCardContent } from "./hearth-card";
+import { warmArtifactVm } from "./artifact-vm";
+import { cardsAboutToRun } from "./hearth-warm";
 import { HEARTH_TEMPLATES as hearthTemplates } from "./hearth-templates";
 import { HearthCardActions, HearthLibrary, saveArtifactToLibrary, type HearthAddItem, type HearthAddMeta } from "./hearth-library";
 import { useArranging } from "./hearth-arrange";
@@ -236,6 +238,11 @@ export function Hearth(props: Props) {
     const read = host.hearthRead?.() ?? Promise.resolve(null);
     void read.then((stored) => {
       if (!live || pending.current) return;
+      // Their sandboxes load while the cards' files are read.
+      if (persistent && stored) {
+        const node = viewport.current;
+        warmArtifactVm(cardsAboutToRun(stored.layout.cards, { vaultKey, phone, medium: (node?.clientWidth || 900) < 720, height: node?.clientHeight || window.innerHeight }));
+      }
       if (!persistent && session.layout) setSnapshot({ layout: session.layout, revision: null });
       else if (stored) setSnapshot((previous) => previous?.revision && previous.revision === stored.revision ? previous : stored);
       else if (!persistent && props.defaultSession) {
@@ -881,6 +888,8 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
     return () => { mounted = false; };
   }, [host, card.id, path, memory, props.refresh]);
   const availableSource = memory ?? source?.source;
+  // The card reads its file itself, at the same time as the menu above it does.
+  const readable = availableSource !== undefined || !problem && Boolean(path || host.hearthCardRead);
   async function latestSource(): Promise<string> {
     if (memory !== undefined) return memory;
     if (path) return (await host.readNote(path)).source;
@@ -916,7 +925,7 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
         : t("hearth.cardLeft", "Stopped when Hearth was closed.")}{" "}
       <button type="button" onClick={() => onLifecycle(card.id, "restart")}>{t("hearth.cardRestart", "Run again")}</button>
     </p>}
-    {availableSource !== undefined && <div className="hearth-card-body" inert={editing || undefined}>
+    {readable && <div className="hearth-card-body" inert={editing || undefined}>
       <HearthCardContent key={sourceVersion} host={host} card={card} source={memory} visible={visible && lifecycle !== "stopped"} onOpenNote={(path) => props.openNote(path)}
         frequentNotes={props.frequent} selectedNotePath={typeof card.notePath === "string" ? card.notePath : card.template === "list" ? undefined : props.selectedNotePath} onOpenTasks={props.openTasks}
         onVaultChanged={props.onVaultChanged} allowTemplateAutorun={templateCandidate} onTemplateAutorun={onTemplateAutorun}

@@ -1,12 +1,8 @@
 // Runs an artifact's script in the app's own sandbox worker (QuickJS), in Node.
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import { readFile } from "node:fs/promises";
 import type { ArtifactDomNode } from "../../src/artifact-vm-types.ts";
 
-// The vendored engine is built for a page; in Node it asks for require().
-(globalThis as any).require ??= createRequire(import.meta.url);
-(globalThis as any).__filename ??= fileURLToPath(import.meta.url);
-(globalThis as any).__dirname ??= fileURLToPath(new URL(".", import.meta.url));
+const engine = readFile(new URL("../../src/artifact-vendor/emscripten-module.wasm", import.meta.url)).then((bytes) => WebAssembly.compile(bytes));
 
 type Message = Record<string, any>;
 let count = 0;
@@ -25,7 +21,7 @@ export { el };
 let nextId = 0;
 const withIds = (node: any): any => typeof node === "string" ? { id: `h${++nextId}`, tag: "#text", attrs: {}, text: node } : { id: `h${++nextId}`, tag: node.tag, attrs: node.attrs, children: node.children.map(withIds) };
 
-export async function runGuest(source: string, body: any[] = [el("main", { id: "app" })], profileSource = ""): Promise<Guest> {
+export async function runGuest(source: string, body: any[] = [el("main", { id: "app" })], profileSource = "", /** How long the sandbox waits for its page. */ idle = 0): Promise<Guest> {
   const messages: Message[] = [];
   const scope: { postMessage(message: Message): void; onmessage?: (event: { data: Message }) => void } = { postMessage: (message) => { receive(message); } };
   const before = (globalThis as any).self;
@@ -53,8 +49,10 @@ export async function runGuest(source: string, body: any[] = [el("main", { id: "
   }
   await import(`../../src/artifact-vm.worker.ts?run=${++count}`);
   (globalThis as any).self = before;
+  scope.onmessage!({ data: { type: "engine", module: await engine } });
   // As the host does: the page goes in once the sandbox says it is loaded.
   for (let turn = 0; turn < 400 && !messages.some(({ type }) => type === "ready"); turn++) await new Promise((done) => setTimeout(done, 5));
+  if (idle) await new Promise((done) => setTimeout(done, idle));
   scope.onmessage!({ data: { type: "start", source, profileSource, initialDom: { id: "root", tag: "body", attrs: {}, children: body.map(withIds) } } });
   for (let turn = 0; turn < 400 && !tree && !guest.error; turn++) await new Promise((done) => setTimeout(done, 5));
   await tick();

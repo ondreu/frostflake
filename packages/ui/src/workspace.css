@@ -783,7 +783,8 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .doc-inner:has(> section > .csv-grid) { max-width: none; height: 100%; }
 .glacier-shell .doc-inner:has(> section > .csv-grid) { max-width: none; }
 .doc-inner > section:has(> .csv-grid) { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.doc-inner > section:has(> .csv-grid) > :not(.csv-grid) { margin-inline: var(--space-4); }
+/* Not ":has(> .csv-grid) > :not(.csv-grid)": with that, each element that comes or goes anywhere has the browser work out the style of the whole page again. */
+.doc-inner > .sheet-page > :not(.csv-grid) { margin-inline: var(--space-4); }
 /* Rows and columns that stay in view, with a line where the rest begins. */
 .markdown-grid .sheet-grid tr[data-frozen] :is(td, th.sheet-number) { position: sticky; top: var(--frozen-top); z-index: 2; background: var(--color-surface); }
 .markdown-grid .sheet-grid tr[data-frozen] th.sheet-number { z-index: 5; background: var(--panel-2); }
@@ -853,7 +854,6 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   .block-grip:focus-visible, .block-grip[aria-expanded="true"] { opacity: 1; }
 }
 .preview .unit:has(> .block-controls .block-menu) { z-index: 3; }
-.preview .unit:has(> .block-controls .block-source) > :not(.block-controls) { display: none; }
 .block-menu {
   position: fixed;
   z-index: 60;
@@ -1059,6 +1059,19 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .artifact-page-body :is(.artifact-runner, .artefact-frame) { flex: 1 0 auto; min-height: 0; }
 .artifact-page-body .artefact-frame > main { flex: 1 0 auto; }
 .artifact-page-body .artifact-runner > button { align-self: flex-start; }
+/* A plain HTML file: the page as a browser shows it, on white whatever the app's theme, with the switch to its source in the bar. */
+.html-page-frame { display: block; flex: 1; min-height: 0; width: 100%; height: 100%; border: 0; background: #fff; color-scheme: light; }
+.html-page > .note-header > .seg { flex: none; }
+/* Out of sight and not gone: a frame that is not laid out forgets where it was scrolled to. */
+.html-page { position: relative; }
+.html-page-shown[inert] { visibility: hidden; position: absolute; inset: 0; }
+.html-page .artifact-page-body:has(.html-page-frame) { overflow: hidden; }
+.html-page .artifact-page-body:has(.html-page-frame) :is(.artifact-view-embedded, .artifact-runner) { height: 100%; min-height: 0; padding: 0; }
+.html-page .artifact-runner:has(> .html-page-frame) { display: grid; align-content: stretch; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto; }
+.html-page .artifact-runner:has(> .html-page-frame) > .artifact-problem { margin: 0; padding: var(--space-2) var(--space-4); align-self: center; }
+.html-page .artifact-runner:has(> .html-page-frame) > button { align-self: center; margin-inline-end: var(--space-4); }
+.html-page .artifact-runner > .html-page-frame { grid-column: 1 / -1; }
+.html-page-source { padding: var(--space-4); }
 .code-field { flex: 1; min-height: 0; display: grid; background: var(--panel); }
 .code-field > * { grid-area: 1 / 1; min-width: 0; min-height: 0; width: 100%; height: 100%; box-sizing: border-box; margin: 0; padding: var(--space-4); border: 0; border-radius: 0;
   font: 400 var(--type-ui)/1.55 var(--font-mono); letter-spacing: 0; tab-size: 2; white-space: pre; overflow: auto; scrollbar-gutter: stable; }
@@ -1311,8 +1324,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 }
 .format-link-paths button:hover, .format-link-paths button[aria-selected="true"] { background: var(--color-surface-2); color: var(--color-text); filter: none; }
 
-/* Comments: while one is being written, the right panel belongs to it. */
-.comments-target { min-width: 0; }
+/* Comments. */
 .comment-panel { display: grid; gap: var(--space-3); }
 .comment-panel h3 { margin: 0; font-size: var(--type-subheading); }
 .comment-panel > ul { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
@@ -1320,12 +1332,6 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .comment-panel .comment-jump { flex: 1; min-width: 0; text-align: start; white-space: normal; }
 .comment-panel .comment-form { display: grid; gap: var(--space-2); }
 .comment-panel .comment-form textarea { min-height: 96px; resize: vertical; }
-.ctx-scroll:has(.comments-target .comment-form) > :not(.comments-target) { display: none; }
-.ctx-scroll:has(.comments-target .comment-form) > .comments-target { display: block; min-height: 100%; }
-.ctx-scroll:has(.comments-target .comment-form) .comment-panel { min-height: 100%; align-content: start; }
-@media (max-width: 900px) {
-  .ctx-scroll:has(.comments-target .comment-form) > :not(.comments-target) { display: block; }
-}
 
 /* Inbox capture: a small composer, not a modal. */
 

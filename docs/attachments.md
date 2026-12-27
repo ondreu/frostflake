@@ -114,6 +114,15 @@ decision 4).
 - Open in a new tab is offered only for PDF, audio, and video. A blob document
   has the app's origin, so an image (SVG), HTML, or text file is never opened
   as a document.
+- A plain `.html` file opens as a page in the panel, in a frame with
+  `sandbox=""`: no scripts, no origin, no forms, no windows. Before that
+  `html-page-document.ts` takes out scripts, handlers, frames, `<base>`,
+  `<meta http-equiv>` and links to anywhere but the page itself, and puts in a
+  policy that allows only its own styles and `data:` pictures and fonts, so the
+  page can ask no server for anything. **Source** shows the file as it is. Its
+  scripts wait for **Run scripts** and then run in the artifact sandbox
+  ([artifacts](design/artifacts.md)), for this session only, with the same
+  questions for anything in the vault; **Stop scripts** takes all of it back.
 - Remote images load by default since December 9 (decision 1, user decision),
   with `referrerpolicy="no-referrer"` and `loading="lazy"`, through the URL
   check in `web-embed-url.ts`; the setting "Load remote content (images and

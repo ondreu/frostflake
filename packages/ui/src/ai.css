@@ -234,7 +234,9 @@ button.ai-chart-hit.on, button.ai-chart-hit:hover { background: color-mix(in srg
   .ai-page { padding: var(--space-5); }
   .ai-row:not(.skill) { flex-wrap: wrap; }
   .ai-row:not(.skill) > div:not(.ai-plus) { flex: 1 1 70%; }
-  .ai-row:has(> .ai-state):has(> button) > div:not(.ai-plus):not(.ai-menu) { flex-basis: calc(100% - 40px); }
+  /* The row tells its words how wide to be: a ":has(…) > div" would have the browser work out the style of every div for each element that comes or goes anywhere. */
+  .ai-row:not(.skill):has(> .ai-state):has(> button) { --ai-words: calc(100% - 40px); }
+  .ai-row:not(.skill) > div:not(.ai-plus):not(.ai-menu) { flex-basis: var(--ai-words, 70%); }
   .ai-row:has(> button) > .ai-state { flex: 1; margin-inline-start: var(--space-8); }
   .ai-row.skill { gap: var(--space-3); padding-right: var(--space-2); }
   .ai-row b { font-size: 15px; }

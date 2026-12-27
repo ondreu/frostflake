@@ -631,6 +631,10 @@ JSON Canvas files (`.canvas`), as Obsidian reads them: file, text, link, and
 group nodes, labelled edges between side ports. Fields Frostflake does not
 know are kept.
 
+- **Large boards.** Text is sharp whenever the board is at rest. Below 20% zoom
+  the words of cards are not drawn; while the zoom changes, outlines and handles
+  keep their size roughly, and exactly at rest. Cards have a crisp edge, no
+  blurred shadow ([measurements](perf/2026-12-27-hearth-canvas.md)).
 - **Moving around.** The left button on empty space draws a selection box;
   the middle and the right button pan, over cards too; one finger pans. The
   wheel scrolls and Ctrl+wheel zooms, or the wheel zooms by itself (Settings →
@@ -810,7 +814,18 @@ In an object notebook (user, December 22):
 The core design — where definitions live, the schema, creation, base
 generation, and errors — is in [objects.md](objects.md).
 
+### HTML files
+
+A plain `.html` file opens as a page with its own look, with **Page** and
+**Source** at the top right. The page stands still: its links go only to places in it. If
+it has scripts, a line above it says so and offers **Run scripts**; running, it
+has **Stop scripts**, and asks before it uses anything in the vault
+([Attachments](attachments.md#security)).
+
 ### Artifact cards
+
+A card that was open before in this session shows at once what it last showed,
+and takes input when its own code has drawn (December 27).
 
 An artifact card shows the rendered card and its controls only. It no longer
 offers a "See raw text" disclosure (user, December 19). The Markdown source of

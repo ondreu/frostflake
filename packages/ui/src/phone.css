@@ -50,7 +50,7 @@
   /* One surface: Hearth's canvas, light and embers run to the bottom edge, under the search field and the dock. */
   .phone-shell:has(.phone-tab > .hearth) { --phone-foot: calc(3 * var(--space-3) + 52px + 64px + var(--safe-bottom)); }
   .phone-shell:has(.phone-tab > .hearth) .phone-foot { margin-top: calc(-1 * var(--phone-foot)); height: var(--phone-foot); position: relative; z-index: 1; background: none; pointer-events: none; }
-  .phone-shell:has(.phone-tab > .hearth) .phone-foot > * { pointer-events: auto; }
+  .phone-foot > * { pointer-events: auto; }
   .phone-shell .phone-tab > .hearth { padding-bottom: var(--phone-foot); }
   .phone-tab > .hearth:not([data-empty="true"]) .hearth-scroll { -webkit-mask-image: linear-gradient(to top, transparent, #000 16px); mask-image: linear-gradient(to top, transparent, #000 16px); }
   .hearth[data-phone="true"] .hearth-toolbar { gap: 0; }
@@ -118,7 +118,7 @@
   .phone-shell .phone-doc :is(.canvas-view, .drawing-editor) { inset: 0; }
   /* A table has the whole width as well; its name stands in the bar above it. */
   .phone-shell .phone-doc .doc-scroll:has(> .doc-inner > section > :is(.grid-view, .csv-grid), .workbook-view) { padding: 0; overflow: hidden; }
-  .phone-shell .phone-doc .doc-inner > section:has(> :is(.grid-view, .csv-grid)) > :not(.grid-view, .csv-grid, [role="alert"]) { display: none; }
+  .phone-shell .phone-doc .doc-inner > .sheet-page > :not(.csv-grid, [role="alert"], [role="status"]) { display: none; }
   .phone-shell .phone-doc :is(.doc-inner > section > :is(.grid-view, .csv-grid), .workbook-view) { position: absolute; inset: 0 0 var(--keyboard-inset, 0px); height: auto; }
   .phone-shell .phone-doc .workbook-title { padding-inline: var(--space-5) var(--space-3); }
   /* So do a drawing's tools: two rows from edge to edge, right above the app's bar. */
