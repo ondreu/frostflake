@@ -3016,7 +3016,7 @@ async function daily(kind, url) {
     await caretToEnd(inPlace);
     await page.keyboard.type(" and review");
     await page.keyboard.press("Escape");
-    await waitForStored(page, `Daily/${today.iso}.md`, (text) => text === "Plan the day with Zoë and review\n");
+    await waitForStored(page, `Daily/${today.iso}.md`, (text) => text === `---\ndate: ${today.iso}\n---\nPlan the day with Zoë and review\n`);
 
     // A format the core refuses shows its message and cannot be saved; fixing it clears it.
     await page.getByRole("button", { name: "Settings", exact: true }).click();

@@ -5764,10 +5764,11 @@ export default function RichEditor(props: PreviewProps) {
   const propertyCount = properties?.properties?.length ?? 0;
   // A note that starts with a level-1 heading reads it as its title: the tags
   // and the in-note properties go right under it. Any other heading is text,
-  // and comes after them.
+  // and comes after them, unless nothing else here says the title (the note
+  // beside a graph).
   const firstEntry = controller.entries.findIndex((entry) => entry.unit !== null);
   const firstDom = firstEntry === 0 ? controller.domAt(0) : null;
-  const titleBlock = firstDom && controller.entries[0]?.unit?.kind === "heading" && controller.entries[0].unit.level === 1
+  const titleBlock = firstDom && controller.entries[0]?.unit?.kind === "heading" && (controller.entries[0].unit.level === 1 || props.tagsTarget === undefined)
     ? (firstDom.matches(".unit") ? firstDom : firstDom.querySelector<HTMLElement>(".unit")) : null;
   const phoneType = phone ? declaredObjectType : null;
   const phoneChips = phone && !objectPage && !host.cardOnly && base !== null ? <PhoneNoteChips count={propertyCount} card={propertyCard || null}
