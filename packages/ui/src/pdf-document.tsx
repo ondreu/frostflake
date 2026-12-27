@@ -72,7 +72,7 @@ function Block({ unit, place: { marker, depth }, source, ctx }: { unit: Unit; pl
     const done = task ? isDone(task) || isCancelled(task) : mark !== null && /[xX-]/.test(mark);
     return <div className="pdf-item" style={{ "--depth": depth } as CSSProperties}>
       {unit.kind === "list_paragraph" ? <span className="pdf-marker" /> : task || mark !== null
-        ? <span className="pdf-marker" role="img" aria-label={statusInfo(status).label}><StatusMark status={status} /></span>
+        ? <span className="pdf-marker" role="img" aria-label={statusInfo(status).label}><StatusMark status={status} object={task?.object} /></span>
         : <span className={unit.ordered ? "pdf-marker number" : "pdf-marker"}>{marker}</span>}
       <div className={done ? "pdf-item-text done" : "pdf-item-text"}>{task ? <>
         <span>{unit.titleInline ? <InlineView nodes={unit.titleInline} ctx={ctx} /> : plainTitle(task)}</span> <span className="tchips"><TaskChips task={task} /></span></>

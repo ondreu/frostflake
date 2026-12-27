@@ -219,7 +219,7 @@ const [dailyPlanStatus, dailyPlan] = call("pkm_daily_plan", {
 });
 assert.equal(dailyPlanStatus, 0, JSON.stringify(dailyPlan));
 assert.equal(dailyPlan.path, "Daily/2026-12-09.md");
-assert.equal(dailyPlan.source, "# 2026-12-09\n\n08:15\n\n## Carried over\n\n- [ ] Pump check\n- [/] Working\n");
+assert.equal(dailyPlan.source, "---\ndate: 2026-12-09\n---\n# 2026-12-09\n\n08:15\n\n## Carried over\n\n- [ ] Pump check\n- [/] Working\n");
 assert.equal(dailyPlan.carried, 2);
 
 const [dailyDatesStatus, dailyDates] = call("pkm_daily_dates", {

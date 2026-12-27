@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressOf, linkToPicture, mediaOf, mediaProperties, mediaRole, mediaValue, ownPicture } from "../src/object-media.ts";
+import { mediaPropertyFor, addressOf, linkToPicture, mediaOf, mediaProperties, mediaRole, mediaValue, ownPicture } from "../src/object-media.ts";
 
 test("the name of a property says whether it is a cover or a picture", () => {
   assert.equal(mediaRole("cover"), "cover");
@@ -61,4 +61,12 @@ test("a card falls back on the note's own picture, then on the file it is about"
   assert.deepEqual(ownPicture('---\nphoto: "[[me.jpg]]"\ncover: "#8cd9e8"\n---\n'), { key: "cover", value: "#8cd9e8" });
   assert.equal(ownPicture("---\ncover:\nfile: report\n---\ncover: x.png\n"), null);
   assert.equal(ownPicture("# No properties\n"), null);
+});
+
+test("a cover or a picture can go to any note, and over nothing that is there", () => {
+  assert.equal(mediaPropertyFor("cover", [["type", "Note"]])?.key, "cover");
+  assert.equal(mediaPropertyFor("cover", [["cover", "frostflake:dusk"]])?.key, "cover");
+  const taken = mediaPropertyFor("picture", [["Picture", 12]]);
+  assert.ok(taken && taken.key !== "picture" && taken.value === null);
+  assert.notEqual(mediaPropertyFor("cover", [], [{ key: "cover", kind: "number" }])?.key, "cover");
 });

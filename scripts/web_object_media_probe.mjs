@@ -273,7 +273,7 @@ async function scenario(viewport, theme) {
     await page.locator('.note-tags [data-open-tag="sf"]').click();
     await lists("sf", "Books/Dune.md");
     await note("Person", "People/Ada Berg.md");
-    await page.locator('.obj-value [data-open-tag="reading"]').click();
+    await page.locator('.note-tags [data-open-tag="reading"]').click();
     await lists("reading", "Books/Dune.md", "Notes/Log.md", "People/Ada Berg.md");
     if (phone) return;
     await page.locator('[data-tag-link="sf"]').click();

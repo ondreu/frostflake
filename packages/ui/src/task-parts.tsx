@@ -14,7 +14,7 @@ import { PopMenu, pointBox, type PopItem } from "./pop-menu";
 import type { TaskActions, TaskChange } from "./task-actions";
 import { NOTICE_EVENT, type TaskNotice } from "./task-actions";
 import {
-  GLOBAL_FILTER, PRIORITIES, addDays, bareTag, dateLabel, dayWords, daysFrom, isCancelled, isDone, isOpen, monthDays, monthName, nextSaturday, noteName, plainDetail, plainTitle,
+  GLOBAL_FILTER, PRIORITIES, addDays, bareTag, boxMark, dateLabel, dayWords, daysFrom, isCancelled, isDone, isOpen, monthDays, monthName, nextSaturday, noteName, plainDetail, plainTitle,
   isStatusMark, priorityLabel, statusChoices, statusInfo, statusOf, taskKey, taskWords, toggledStatus, waitsFor, weekdayName, withoutTaskWords,
 } from "./tasks-model";
 
@@ -57,11 +57,12 @@ export function useNoteWords(): (text: string) => string {
 const stop = (event: SyntheticEvent) => event.stopPropagation();
 
 /** The box a task's status is drawn in. */
-export function StatusMark({ status }: { status: string }) {
-  const { kind, symbol } = statusInfo(status);
+export function StatusMark({ status, object = false }: { status: string; object?: boolean }) {
+  const { kind } = statusInfo(status);
+  const mark = boxMark(status, object);
   return <span className={`tcheck ${kind}`} aria-hidden="true">
     {kind === "done" ? <Icon name="check" /> : kind === "cancelled" ? <Icon name="minus" /> : kind === "hold" ? <Icon name="pause" />
-      : kind === "custom" ? <b>{symbol}</b> : null}
+      : mark ? <b>{mark}</b> : null}
   </span>;
 }
 
@@ -78,7 +79,7 @@ export function StatusButton({ task, canWrite, busy = false, onStatus }: {
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const { label, kind } = statusInfo(task.status);
   const name = `${plainTitle(task)}: ${label}`;
-  if (!canWrite) return <span className="tstatus" role="img" aria-label={name}><StatusMark status={task.status} /></span>;
+  if (!canWrite) return <span className="tstatus" role="img" aria-label={name}><StatusMark status={task.status} object={task.object} /></span>;
   function down(event: PointerEvent<HTMLButtonElement>) {
     held.current = false;
     if (event.pointerType === "mouse") return;
@@ -95,10 +96,10 @@ export function StatusButton({ task, canWrite, busy = false, onStatus }: {
         event.stopPropagation();
         if (held.current) { held.current = false; return; }
         onStatus(toggledStatus(task));
-      }}><StatusMark status={task.status} /></button>
+      }}><StatusMark status={task.status} object={task.object} /></button>
     {menu && <PopMenu start at={menu} label={t("tasks.field.status", "Status")} onClose={() => setMenu(null)}
       items={statusChoices(task.status).map((status) => ({
-        id: `status-${status.id}`, label: status.label, mark: <StatusMark status={status.id} />,
+        id: `status-${status.id}`, label: status.label, mark: <StatusMark status={status.id} object={task.object} />,
         checked: status.id === statusInfo(task.status).id, run: () => onStatus(status.id),
       }))} />}
   </>;

@@ -218,7 +218,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
     await editor.locator("[data-add-property]").click();
     const dialog = page.getByRole("dialog", { name: "Add a property" });
     await dialog.locator("[data-property-name]").fill("estimate");
-    await dialog.locator(".type-look select").selectOption("number");
+    await dialog.locator('.kind-tiles [data-kind="number"]').click();
     await dialog.getByText(`the ${tasks.length} tasks you have too`).waitFor();
     await shot(page, `${label}-5-schema-preview`);
     await dialog.locator("[data-property-save]").click();

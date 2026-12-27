@@ -206,7 +206,7 @@ function Blocks({ units, source, ctx, own, plain = false }: {
             {task ? <>
               {store && !own ? <StatusButton task={task} canWrite={store.canWrite && !!ctx.canWrite}
                 onStatus={(status) => void store.actions.setStatus(task, status)} />
-                : <span role="img" aria-label={statusInfo(task.status).label}><StatusMark status={task.status} /></span>}
+                : <span role="img" aria-label={statusInfo(task.status).label}><StatusMark status={task.status} object={task.object} /></span>}
               <span className={isDone(task) || isCancelled(task) ? "task-title done" : "task-title"}>
                 {item.titleInline ? <InlineView nodes={item.titleInline} ctx={ctx} /> : plainTitle(task)}</span>
               <span className="tchips"><TaskChips task={task} /></span>

@@ -300,7 +300,7 @@ async function desktop(mode) {
       await page.getByRole("button", { name: "Add a view" }).click();
       await pop(page).getByRole("button", { name: layout }).click();
       await page.getByRole("tab", { name: layout, selected: true }).waitFor();
-      await page.locator({ calendar: ".bv-event", cards: ".bv-snippet", gallery: "img.bv-cover", list: ".bv-rows li", timeline: ".bv-tl-bar" }[file]).first().waitFor();
+      await page.locator({ calendar: ".bv-event", cards: ".bv-cards .bv-cover", gallery: "img.bv-cover", list: ".bv-rows li", timeline: ".bv-tl-bar" }[file]).first().waitFor();
       await page.waitForTimeout(250);
       await shot(page, `desktop-light-${file}`);
       assert.match(await store.text(page, BASE), new RegExp(`type: ${{ calendar: "table", timeline: "table", gallery: "cards" }[file] ?? file}`));

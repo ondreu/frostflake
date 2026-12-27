@@ -145,8 +145,9 @@ label.bv-check { display: inline-flex; gap: var(--space-3); font-size: inherit; 
 .bv-card-in { display: grid; align-content: start; gap: var(--space-3); padding: var(--pad-tile); min-width: 0; }
 .bv-card .bv-name { align-items: flex-start; white-space: normal; }
 .bv-card .bv-title { flex: 1; overflow-wrap: anywhere; }
-.bv-snippet { margin: 0; color: var(--color-text-muted); line-height: var(--leading-ui); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
-.bv-cover { display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--color-surface-2); color: var(--color-text-muted); }
+.bv-cover { display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; color: var(--color-text-muted); }
+/* Weaker than a ready-made cover, which is a background itself. */
+:where(.bv-cover) { background: var(--color-surface-2); }
 .bv-cover[data-fit="contain"] { object-fit: contain; }
 /* A canvas or a drawing on its card: the whole picture, as it is. */
 .bv-pdf { object-fit: cover; object-position: top; background: #fff; }
@@ -171,7 +172,7 @@ label.bv-check { display: inline-flex; gap: var(--space-3); font-size: inherit; 
 .bv-words .canvas-md .wikilink, .bv-words .canvas-md a { display: inline; height: auto; min-height: 0; padding: 0; border: 0; background: none; color: var(--color-accent-ink); font: inherit; text-decoration: none; }
 .bv-words .canvas-md.pending { visibility: hidden; }
 /* Cards off the screen are not laid out or painted; each keeps the height it had. */
-.bv-cards > .bv-card { content-visibility: auto; contain-intrinsic-size: auto 160px; }
+.bv-cards > .bv-card { content-visibility: auto; contain-intrinsic-size: auto 270px; }
 .bv-gallery > .bv-card { contain-intrinsic-size: auto 240px; }
 .bv-nocover .icon { width: var(--icon-mobile); height: var(--icon-mobile); opacity: .5; }
 
@@ -375,3 +376,11 @@ h1 .template-blank::before, .unit-h1 .template-blank::before { font-size: 20px; 
 .type-panel .bv-toast, .type-new .bv-toast { position: static; margin: 0; padding-inline-start: var(--space-4); }
 .said-floating .bv-toast { position: fixed; bottom: var(--space-6); margin: 0; }
 .phone-shell .said-floating .bv-toast { inset: auto var(--space-5) calc(96px + var(--safe-bottom)); }
+/* ---------- the kinds of a new property ---------- */
+.kind-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2); }
+.kind-tiles:has(> :nth-child(6)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.kind-tiles > button { display: grid; justify-items: center; align-content: center; gap: var(--space-2); min-width: 0; height: auto; min-height: 52px; padding: var(--space-3) var(--space-1); border: 1px solid transparent; border-radius: var(--radius-control); background: var(--color-surface-2); color: var(--color-text-secondary); font-size: var(--type-meta); font-weight: 500; }
+.kind-tiles > button > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kind-tiles > button:hover:not(:disabled) { background: var(--color-surface-3); }
+.kind-tiles > button[aria-pressed="true"] { border-color: var(--color-accent-strong); background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.kind-tiles .icon { width: 16px; height: 16px; }

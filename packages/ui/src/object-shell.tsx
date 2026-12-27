@@ -12,7 +12,8 @@ import { KnownObjects } from "./file-icon";
 import { inOrder, kindLook, movedRow, PLAIN } from "./object-look.ts";
 import { useReorder } from "./reorder.ts";
 import { savedFileBase } from "./file-bases.ts";
-import { BASES, databaseRows, isCounted, objectAsks, objectFileTitle, objectRowsOf, type DatabaseRow, type FileKind, type ObjectRow } from "./object-shell-model.ts";
+import { BASES, databaseRows, foldedRows, isCounted, objectAsks, objectRowsOf, type DatabaseRow, type FileKind, type ObjectRow } from "./object-shell-model.ts";
+import { importFiles } from "./file-upload.ts";
 import { shownPath } from "./note-names.ts";
 
 // The left panel of an object notebook (Objects: one row per type, then the
@@ -50,12 +51,8 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
   /** A base a person saved for a kind of file; without one the app's own list opens. */
   const saved = (row: ObjectRow) => row.type?.base ?? (row.kind === "files" ? savedFileBase(row.id, found(BASES).paths, types.map((type) => type.base)) : undefined);
   const here = (row: ObjectRow) => (row.kind === "files" && row.id === shown) || (current !== undefined && saved(row) === current);
-  // A type without an object waits in a fold, unless it is open or nothing else would show.
   const counted = (row: ObjectRow) => isCounted(row, knows);
-  const waiting = (row: ObjectRow) => counted(row) && row.count === 0 && !here(row);
-  const bare = rows.every((row) => row.kind === "files" || waiting(row));
-  const filled = rows.filter((row) => !waiting(row) || (bare && row.kind === "type"));
-  const empty = rows.filter((row) => !filled.includes(row));
+  const { filled, empty } = foldedRows(rows, counted);
 
   /** The row that was just moved with a key: it keeps the focus in its new place. */
   const moved = useRef<string | null>(null);
@@ -168,22 +165,11 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
       return;
     }
     setProblem("");
-    let last = "";
-    let count = 0;
-    for (const file of files) {
-      try {
-        const imported = await host.importAttachment({ bytes: new Uint8Array(await file.arrayBuffer()), name: file.name });
-        last = (await host.findFileWrapper?.(imported.path).catch(() => null)) ?? imported.path;
-        count += 1;
-      } catch (failure) {
-        setProblem(errorMessage(failure));
-      }
-    }
-    if (!count) return;
-    onImported?.(count === 1
-      ? t("objects.fileAdded", "Added {name}.", { name: objectFileTitle(last) })
-      : t("objects.filesAdded", "Added {count} files.", { count }));
-    if (count === 1) open(last);
+    const { paths, message, problem } = await importFiles(host, files, errorMessage);
+    setProblem(problem);
+    if (!paths.length) return;
+    onImported?.(message);
+    if (paths.length === 1) open(paths[0]);
   }
 
   return (

@@ -18,3 +18,13 @@ export function keepScroll(box: HTMLElement, top: number): () => void {
   watch.observe(inner);
   return stop;
 }
+
+/**
+ * Brings `item` into sight in a strip that scrolls sideways, and moves nothing
+ * else: `scrollIntoView` would also pull the page up to the strip.
+ */
+export function showInStrip(strip: Pick<HTMLElement, "scrollLeft" | "getBoundingClientRect">, item: Pick<HTMLElement, "getBoundingClientRect">) {
+  const [seen, place] = [strip.getBoundingClientRect(), item.getBoundingClientRect()];
+  if (place.left < seen.left) strip.scrollLeft += place.left - seen.left;
+  else if (place.right > seen.right) strip.scrollLeft += Math.min(place.right - seen.right, place.left - seen.left);
+}

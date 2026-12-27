@@ -99,6 +99,23 @@ export function mediaProperties(
   return found;
 }
 
+/**
+ * The property a new cover or picture is written to: the one that is there, or
+ * the first of its names that the note does not use for something else and the
+ * type does not keep for another kind of value. Null when every name is taken.
+ */
+export function mediaPropertyFor(
+  role: MediaRole,
+  properties: readonly (readonly [string, Json])[],
+  declared: readonly { key: string; kind: string; choices?: readonly string[] }[] = [],
+): MediaProperty | null {
+  const found = mediaProperties(properties, declared)[role];
+  if (found) return found;
+  const taken = new Set([...properties.map(([key]) => key), ...declared.map((item) => item.key)].map((key) => key.toLowerCase()));
+  const key = KEYS[role].find((name) => !taken.has(name));
+  return key ? { key, value: null, media: null } : null;
+}
+
 /** The picture a card of the note shows when its view names none: its cover, its picture, or the file it is about. */
 export function ownPicture(source: string): { key: string; value: string } | null {
   const block = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(source)?.[1];

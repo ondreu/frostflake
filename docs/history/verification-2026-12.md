@@ -3206,3 +3206,27 @@ Seen in WebKitGTK 2.x through WebKitWebDriver with software drawing: pictures of
 the board at seven zooms, before and after, for the sharpness of text at rest.
 [Measurements](../perf/2026-12-27-hearth-canvas.md). **Not run:** the Linux app
 by hand, a real phone, a real graphics card, Windows.
+
+## Objects and their pages (December 27, 2026, `claude/zen-rubin-l0sgqc`)
+
+Causes of what was reported:
+
+- **Two titles on a meeting.** The type names the file `{{date}} {{title}}`, so
+  the file name never equals the heading, and the header added the file name as
+  if the file had a name of its own. It is said now only when it differs by
+  more than the type's pattern, a day or a number.
+- **The empty space** between tags and title was the formatting toolbar's: it
+  was drawn between the header and the text. It has a place above the note.
+- **A gallery that jumps to the top on the phone.** The open view's tab asked
+  for `scrollIntoView` at every render, which scrolls the page too. The strip
+  of tabs scrolls itself, when a view is chosen.
+- **An empty type that moves.** The list counted the open row as used.
+- **A ready-made cover** was a grey area on cards: a later rule painted over it.
+
+`scripts/web_object_pages_probe.mjs` fails on the build before the change for
+every item (the gallery's place only on the phone, where the bug was). Checks
+that read an empty new daily note now expect its `date`.
+
+Run in a session container without `scripts/run_heavy.sh`, which needs the build
+desktop, with the same limits on jobs and test threads. **Not run:** the Linux
+app by hand, a real phone.

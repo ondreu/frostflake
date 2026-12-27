@@ -598,7 +598,8 @@ asks for no typed date. The day's name stands once, above its note.
   of this device. Settings → Daily notes can say it for the vault instead, with
   folders, properties and tags like the Inbox. The day is always read from the
   file name; a matching note without a day in its name belongs to no day, and
-  the card says so. A new daily note gets what the rule asks for.
+  the card says so. A new daily note gets what the rule asks for, and its day as
+  the property `date`; notes that are there already are left alone.
 - **The strip** shows whole days with the month and year above them. An arrow
   opens the day before or after and the strip glides along by that one day; a
   wheel, a drag or a swipe only looks. The month is that of the day in the
@@ -758,6 +759,23 @@ In an object notebook (user, December 22):
 - **Ready-made types** (user, December 25): a new object notebook also has
   Recipe, Place and Bookmark. **Add ready-made types…** in Settings, and the
   New type window, offer more with their properties, each added in one click.
+- **An empty type stays in its place** (user, December 27): opening it, or
+  leaving it, moves no row.
+- **New in Files** (user, December 27) chooses a file and adds it; it never makes
+  a File without one.
+- **A task with an unknown status** has an empty box. Its word is kept and shown
+  among the details; only a known status draws a sign.
+- **The top of a note** (user, December 27): its type, title, tags, properties,
+  text, in this order. Tags are added and removed right under the title. The
+  toolbar stands above all of them. A title is shown once: a file name made by
+  the type's own pattern (`2026-12-20 Garden plan` for a meeting) is not said
+  again beside it; a file named otherwise still says its name.
+- **Add property** (user, December 27) opens a window under its button, a sheet
+  on the phone: a **Cover** and a **Picture** for any note, also when its type
+  has neither, then a new property with its name and a tile for each kind. In
+  an object notebook that one goes to every object of the type, and says so.
+- **Cards and a gallery** draw the same face; they differ in the width of a card. On the phone a
+  view keeps its place when its rows are read again.
 - **A gallery** shows the picture (of a File, the file itself), the first page of
   a PDF, or how the note begins, as it reads and not as Markdown. The property a
   card draws is not written under it again; a view need not say so. Pictures
