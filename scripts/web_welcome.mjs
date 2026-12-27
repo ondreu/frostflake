@@ -253,6 +253,14 @@ try {
   await switcher.click();
   const choices = page.getByRole("group", { name: "Switch vault" });
   assert.equal(await choices.getByRole("button", { name: "Garden" }).isDisabled(), true);
+  // The list lies over all below it, the New button too.
+  assert.equal(await choices.evaluate((list) => {
+    const box = list.getBoundingClientRect();
+    for (let y = box.top + 8; y < box.bottom - 8; y += 8) {
+      if (!list.contains(document.elementFromPoint(box.left + box.width / 2, y))) return Math.round(y - box.top);
+    }
+    return null;
+  }), null, "something of the side panel shows through the list of vaults");
   await choices.getByRole("button", { name: "Field notes" }).click();
   await page.waitForURL(`**/?vault=${first}`);
   await page.waitForFunction(() => window.pkmSpike?.store);

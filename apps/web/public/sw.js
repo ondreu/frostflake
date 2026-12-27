@@ -57,15 +57,19 @@ async function commit(data) {
   }
 }
 
+/** What it found: "current", "new", or "failed" when the server could not be asked. */
 async function runCheck() {
   try {
     const data = await readManifest();
-    if (!data || (await activeVersion()) === data.version) return;
+    if (!data) return "failed";
+    if ((await activeVersion()) === data.version) return "current";
     await commit(data);
     const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     for (const client of clients) client.postMessage({ type: "FF_UPDATE_AVAILABLE", version: data.version });
+    return "new";
   } catch {
     // A background failure must never disturb the page that is already open.
+    return "failed";
   }
 }
 
@@ -84,7 +88,8 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("message", (event) => {
-  if (event.data?.type === "FF_CHECK_UPDATE") event.waitUntil(checkUpdate());
+  // A page that asked on a person's word sends a port for the answer.
+  if (event.data?.type === "FF_CHECK_UPDATE") event.waitUntil(checkUpdate().then((found) => event.ports?.[0]?.postMessage(found)));
 });
 
 self.addEventListener("fetch", (event) => {
