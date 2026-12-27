@@ -17,6 +17,8 @@ export type MeshStatus = {
   refused: string[];
 };
 
+export type DeviceVersion = { revision: string; time: string; size: number; kind: string; deleted: boolean };
+
 /** What the page asks of the worker, or of the tab that has the worker. */
 export type MeshCalls = {
   wrote(): void;
@@ -25,6 +27,9 @@ export type MeshCalls = {
   resolve(path: string, choice: string): boolean;
   versions(path: string): { revision: string; time: string; device: string; size: number }[];
   readVersion(path: string, revision: string): Uint8Array | null;
+  /** What another device keeps, asked of it now. */
+  deviceVersions(device: string, path: string): DeviceVersion[];
+  deviceVersion(device: string, path: string, revision: string): Uint8Array | null;
   removeDevices(fingerprints: string[]): void;
   setRelay(link: string): void;
 };
@@ -34,6 +39,9 @@ export type MeshCall = { [Name in keyof MeshCalls]: [name: Name, ...args: Parame
 export type MeshRequest = MeshCall
   | ["open", MeshVault]
   | ["stop"]
+  /** For and from the user's own devices. The texts hold AI keys, so no other tab gets them. */
+  | ["setPrivate", own: string[], changed: [name: string, text: string][]]
+  | ["takePrivate"]
   | ["join", MeshVault, code: string, name: string, relay: string | null]
   | ["joinStatus"]
   | ["joinAnswer", boolean]

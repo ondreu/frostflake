@@ -335,6 +335,7 @@ impl PairingHost {
             info: Info {
                 device: service.device_name(),
                 notebook: options.notebook,
+                key: service.status().device,
             },
             service,
             server_key: options.server_key,
@@ -892,6 +893,8 @@ pub enum JoinStatus {
         notebook: String,
         /// This device's fingerprint, as the other screen shows it.
         fingerprint: String,
+        /// The other device's.
+        from: String,
         way: Way,
         confirmed: bool,
     },
@@ -1484,6 +1487,7 @@ impl Search {
             device: found.joiner.info.device.clone(),
             notebook: found.joiner.info.notebook.clone(),
             fingerprint: fingerprint(&self.key.member_key()),
+            from: fingerprint(&found.joiner.info.key),
             way: found.way,
             confirmed: false,
         };

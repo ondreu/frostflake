@@ -1008,6 +1008,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .history-revision { display: grid; align-items: start; gap: var(--space-2); width: 100%; height: auto; min-height: var(--control-height); padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-control); background: transparent; color: var(--color-text-secondary); text-align: start; }
 .history-revision:hover { background: var(--color-surface-2); color: var(--color-text); }
 .history-revision[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.history-devices { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0; color: var(--color-text-secondary); font-size: var(--type-meta); }
 .history-dot { width: 9px; height: 9px; margin-block-start: var(--space-2); border: 2px solid var(--color-border-strong); border-radius: 50%; flex: none; }
 .history-revision[aria-pressed="true"] .history-dot { border-color: var(--color-accent-ink); background: var(--color-accent-ink); }
 .history-revision b { display: block; font-size: var(--type-ui); font-weight: 550; }

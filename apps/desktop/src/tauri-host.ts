@@ -1,4 +1,5 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
+import { otherMembers, type DeviceMap } from "../../../packages/ui/src/devices";
 import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPlan, FolderReceipt } from "../../../packages/ui/src/host";
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
@@ -554,6 +555,20 @@ export const tauriHost: NoteHost = {
   async readLocalVersion(path, revision) {
     const source = await invoke<string>("read_local_version", { path, revision });
     return { path, source, revision };
+  },
+  async historyDevices() {
+    const map = await invoke<DeviceMap | null>("mesh_devices");
+    return map ? otherMembers(map) : [];
+  },
+  listDeviceVersions: async (device, path) => (await invoke<Omit<LocalVersion, "device">[]>("mesh_device_versions", { device, path }))
+    .map((row) => ({ ...row, device: "" })),
+  async readDeviceVersion(device, path, revision) {
+    return { path, source: await invoke<string>("mesh_device_version", { device, path, revision }), revision };
+  },
+  ownSync: {
+    devices: () => invoke<DeviceMap | null>("mesh_devices"),
+    put: (own, changed) => invoke("mesh_set_private", { own, changed }),
+    take: () => invoke("mesh_take_private"),
   },
   async exportVault({ name, includeTrash, onProgress, signal }) {
     const progress = new Channel<ExportProgress>();

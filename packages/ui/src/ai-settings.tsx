@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  addressOf, aiKeyMoved, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, holdAiKey, keyStuck, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
+  addressOf, aiKeyMoved, dropAiKey, editAi, isLocalServer, localElsewhere, localElsewhereText, searchKeyMoved, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, holdAiKey, keyStuck, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
   aiShared, providerPatch, shareAi, shareModeNow, subscribeAiConfig, writeAiConfig, writeAiKey, type AiConfig, type AiKeyName, type AiPreset, type AiProviderKind, type AiSearcher,
 } from "./ai-config";
 import { chatVault } from "./ai-chat-store";
 import { publishConnection } from "./ai-connection";
+import { subscribeOwn, ownView, ownMembers } from "./own-devices";
 import { ConnectionAsk } from "./ai-connection-card";
 import { McpSetup } from "./ai-mcp";
 import { openAi, type AiTarget } from "./ai-open";
@@ -57,7 +58,7 @@ function KeyField({ name, label, saved, moved, onSaved }: { name: AiKeyName; lab
   const [key, setKey] = useState("");
   const [remember, setRemember] = useState(true);
   const [error, setError] = useState("");
-  const write = (value: string) => { setError(""); void writeAiKey(value, canRemember && remember, name).then((done) => { if (!done) setError(keyStuck()); }); };
+  const write = (value: string) => { setError(""); void (value ? writeAiKey(value, canRemember && remember, name) : dropAiKey(name)).then((done) => { if (!done) setError(keyStuck()); }); };
   const problem = error && <small className="ai-error" role="alert">{error}</small>;
   const canRemember = useSyncExternalStore(subscribeAiConfig, () => aiKeyStorage(name) === "encrypted", () => false);
   const remove = <button type="button" className="secondary" onClick={() => { write(""); onSaved?.(); }}>{saved ? t("ai.key.remove", "Remove key") : t("ai.key.removeOld", "Remove the old key")}</button>;
@@ -80,6 +81,22 @@ const SEARCHER_LABELS: { value: AiSearcher; label: string }[] = [
   { value: "anthropic", label: t("ai.searcher.anthropic", "Anthropic (with the same key)") },
 ];
 
+/** While an address or a model is typed, the user's other devices hear nothing of it. */
+function useTyping() {
+  const now = useRef(false);
+  const set = (on: boolean) => { if (now.current !== on) { now.current = on; editAi(on); } };
+  useEffect(() => () => set(false), []);
+  return { on: () => set(true), off: () => set(false) };
+}
+
+/** Whether the user's own other devices get this setup. */
+const useOwnDevices = (): string => useSyncExternalStore(subscribeOwn, () => { const { map } = ownView(); return map ? ownMembers(map).map((device) => device.name).join(", ") : ""; }, () => "");
+/** An address that means another device's own computer. */
+export function LocalNote({ agent }: { agent: string | null }) {
+  const device = useSyncExternalStore(subscribeAiConfig, () => localElsewhere(agent), () => null);
+  return device === null ? null : <p className="ai-settings-note" data-tone="trouble" role="note">{localElsewhereText(device)}</p>;
+}
+
 /** Settings → Workspace: where the agents, skills and connections are, and how much the AI asks. */
 export function AiWorkspaceSettings() {
   const { config } = useAiSetup();
@@ -87,9 +104,11 @@ export function AiWorkspaceSettings() {
   const host = destinationOf(config.baseUrl);
   const preset = presetOf(config);
   const share = shareModeNow(config);
+  const typing = useTyping();
   const hasSearchKey = useSyncExternalStore(subscribeAiConfig, () => hasAiKey("search"), () => false);
   useEffect(() => { void loadAiKey("search"); }, []);
   const needsKey = config.searcher === "tavily" || config.searcher === "exa";
+  const searchMoved = useSyncExternalStore(subscribeAiConfig, searchKeyMoved, () => false);
   const door = (title: string, hint: string, target: AiTarget) => <SetRow title={title} hint={hint}>
     <button type="button" className="secondary" aria-label={t("settings.openNamed", "Open {name}", { name: title })} onClick={() => { close(); openAi(target); }}>{t("common.open", "Open")}</button>
   </SetRow>;
@@ -118,13 +137,14 @@ export function AiWorkspaceSettings() {
     </SetRow>
     {config.searchMode !== "off" && <SetRow title={t("ai.searcher", "Search service")} hint={config.searcher === "anthropic"
       ? config.provider === "anthropic" ? t("ai.searcher.anthropicHint", "Anthropic bills searches separately.") : t("ai.searcher.anthropicNo", "Works only when the provider in Settings → AI is Anthropic.")
-      : needsKey ? hasSearchKey ? t("ai.searcher.saved", "The key is saved. It is never shown again.") : t("ai.searcher.keyHint", "Needs your key from {name}.", { name: SEARCHERS[config.searcher].name })
+      : needsKey ? searchMoved ? t("ai.searcher.moved", "The saved key is for the service you had before, and is not sent to {name}. Type the key for {name}.", { name: SEARCHERS[config.searcher].name })
+        : hasSearchKey ? t("ai.searcher.saved", "The key is saved. It is never shown again.") : t("ai.searcher.keyHint", "Needs your key from {name}.", { name: SEARCHERS[config.searcher].name })
       : config.searcher === "searxng" ? t("ai.searcher.searxngHint", "Its address. It must allow JSON answers.") : t("ai.searcher.basicHint", "Good for short facts. For real research choose a service with a key.")}>
       <div className="ai-searcher"><select aria-label={t("ai.searcher", "Search service")} value={config.searcher} onChange={(event) => writeAiConfig({ searcher: event.currentTarget.value as AiSearcher })}>
         {SEARCHER_LABELS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
-        {config.searcher === "searxng" && <input className="ai-settings-input" aria-label={t("ai.searcher.address", "SearXNG address")} value={config.searchUrl} spellCheck={false}
+        {config.searcher === "searxng" && <input className="ai-settings-input" aria-label={t("ai.searcher.address", "SearXNG address")} value={config.searchUrl} spellCheck={false} onFocus={typing.on} onBlur={typing.off}
           placeholder="https://search.example.org" onChange={(event) => writeAiConfig({ searchUrl: event.currentTarget.value })} />}
-        {needsKey && <KeyField name="search" label={t("ai.searcher.key", "Search service key")} saved={hasSearchKey} />}</div>
+        {needsKey && <KeyField name="search" label={t("ai.searcher.key", "Search service key")} saved={hasSearchKey} moved={searchMoved} />}</div>
     </SetRow>}
     <SetRow title={t("ai.attach", "Send the open note")} hint={t("ai.attach.hint", "Attach the note you are reading to each message. You can remove it per message.")}>
       <Switch label={t("ai.attach", "Send the open note")} on={config.attachOpenNote} onChange={(attachOpenNote) => writeAiConfig({ attachOpenNote })} />
@@ -155,6 +175,7 @@ export function AiSettings() {
   return (
     <div className="ai-settings">
       <ConnectionAsk agent={null} />
+      <LocalNote agent={null} />
       <Ways label={t("ai.ways", "Who answers")} onChoose={(id) => setWay(id as "key" | "mcp")} ways={[
         { id: "frostflake", icon: "spark", title: t("ai.way.frostflake", "Frostflake AI"), hint: t("ai.way.frostflakeHint", "No key and nothing to set up."), disabled: true, tag: planned },
         { id: "key", icon: "key", title, parts: "key", on: ready, tag: ready ? inUse : undefined,
@@ -175,6 +196,7 @@ function KeySettings() {
   const shared = useSyncExternalStore(subscribeAiConfig, aiShared, () => true);
   const moved = useSyncExternalStore(subscribeAiConfig, aiKeyMoved, () => false);
   const own = config.provider === "mcp";
+  const others = useOwnDevices();
   const [models, setModels] = useState<string[] | null>(null);
   const [check, setCheck] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -188,7 +210,8 @@ function KeySettings() {
       setKept(said === "secret" ? t("connection.secret", "This address holds a password or a key, so it stays on this device only.") : "");
     } catch (error) { setKept(t("connection.notSynced", "Saved here. Your other devices were not told: {reason}", { reason: (error as Error)?.message ?? String((error as { kind?: string })?.kind ?? error) })); }
   }
-  const field = { onFocus: () => { holdAiKey(); before.current = written(); }, onBlur: () => { if (before.current !== written()) void tell(); } };
+  const typing = useTyping();
+  const field = { onFocus: () => { typing.on(); holdAiKey(); before.current = written(); }, onBlur: () => { typing.off(); if (before.current !== written()) void tell(); } };
 
   function setProvider(provider: AiProviderKind) {
     holdAiKey();
@@ -259,6 +282,11 @@ function KeySettings() {
       {!own && <p className="ai-settings-state" role="status">{kept || (ready
         ? t("ai.state.ready", "Ready: the AI workspace and the dock can chat.")
         : t("ai.state.missing", "Add an address and a model{key} to start chatting.", { key: config.provider === "anthropic" && !hasKey ? t("ai.state.andKey", " and a key") : "" }))}</p>}
-      <p className="ai-settings-note">{t("ai.key.syncs", "The provider, address and model sync with this vault, and each of your devices asks before it uses them. The key never syncs.")}</p>
+      <LocalNote agent={null} />
+      {others && isLocalServer(config.baseUrl) && localElsewhere(null) === null && <p className="ai-settings-note" role="note">{t("ai.localHere",
+        "This address means “this device”, so the model answers only here. On {others} it does not work; for them, enter this device's address in your network instead of localhost.", { others })}</p>}
+      <p className="ai-settings-note">{others
+        ? t("ai.key.syncsOwn", "Your devices ({others}) get this setup and its key, encrypted on the way and on each device. Removing the key here removes it there. What the AI may do is said on each device.", { others })
+        : t("ai.key.syncs2", "The key stays on this device and never goes into the vault. Devices you mark as yours in Settings → Sync get the setup and its key.")}</p>
   </>;
 }

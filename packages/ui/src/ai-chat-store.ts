@@ -3,7 +3,7 @@
 // started in one continues in the other. The user's own devices tell each
 // other what is in it (`own-sync.ts`).
 import {
-  addressOf, agentConfig, agentKey, agentWaits, destinationOf, loadAiKey, noteAiStatus, readAgentLink, readAiConfig, readAiKey, redactKey, shareModeNow, writeAgentLink,
+  addressOf, agentConfig, agentKey, agentWaits, destinationOf, loadAiKey, localElsewhere, localElsewhereText, noteAiStatus, readAgentLink, readAiConfig, readAiKey, redactKey, shareModeNow, writeAgentLink,
   writeAiConfig,
 } from "./ai-config.ts";
 import { publishConnection, refreshConnections, setConnectionHost } from "./ai-connection.ts";
@@ -819,6 +819,9 @@ export async function sendMessage(options: SendOptions) {
       : redactKey(`Something went wrong: ${(error as Error)?.message ?? String(error)}`, key);
     addEntry(id, { kind: "error", id: newId("e"), text: message });
     if (!stopped && !answered) noteAiStatus({ problem: message }, config);
+    // The address is another device's own computer: nothing answers it here.
+    const elsewhere = stopped || answered ? null : localElsewhere(assistant.id);
+    if (elsewhere !== null) addEntry(id, { kind: "error", id: newId("e"), text: localElsewhereText(elsewhere) });
     if (prepared.images.length && !answered && !stopped) {
       // The image must not make every later message fail too.
       update(id, (current) => ({ ...current, turns: current.turns.map((turn) => turn === userTurn

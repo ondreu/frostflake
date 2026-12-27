@@ -165,7 +165,7 @@ function AgentForm({ host, agent, canWrite, problem, onSetup, onWrite, onRemove,
           ? { own: true, provider: saved.own ? saved.provider : "openai", baseUrl: saved.own ? saved.baseUrl : "", model: saved.own ? saved.model : "", shareMode: saved.own ? saved.shareMode : "each" }
           : { own: false, model: saved.own ? "" : saved.model })} options={[
           { value: "main", label: t("assistants.main", "Same as in Settings") }, { value: "own", label: t("assistants.own", "Its own") }]} />
-        <small>{t("assistants.device", "The address and model sync with this vault, and each of your devices asks before it uses them. The key stays on this device and is never shown again.")}</small></div>
+        <small>{t("assistants.device2", "The devices you marked as yours in Settings → Sync get the address, the model and the key. The key never goes into the vault and is never shown again.")}</small></div>
       {link.own && <>
         <div className="ai-field"><span>{t("ai.provider", "Provider")}</span>
           <Segments label={t("ai.provider", "Provider")} value={link.provider} onChange={(provider) => change({ provider, model: "", shareMode: "each",

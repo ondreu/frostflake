@@ -190,7 +190,8 @@ struct Private {
     /// The devices the user called their own.
     own: BTreeSet<MemberKey>,
     records: Records,
-    received: Vec<(MemberKey, Records)>,
+    /// Of one name, what a device sent last.
+    received: BTreeMap<MemberKey, Records>,
     /// Which own devices say the same of this one, as they last said.
     says: BTreeMap<MemberKey, bool>,
 }
@@ -199,8 +200,10 @@ struct Private {
 #[derive(Default)]
 pub struct Received {
     /// Which device, and its records.
-    pub records: Vec<(MemberKey, Records)>,
+    pub records: BTreeMap<MemberKey, Records>,
     pub says: BTreeMap<MemberKey, bool>,
+    /// How many records of this device are held for them: none after a start.
+    pub held: usize,
 }
 
 /// One version of a note that another device keeps, as it lists them.
@@ -466,7 +469,8 @@ impl MeshService {
         private.says.insert(peer, shared.own);
         // Not when the user took it back meanwhile.
         if !shared.received.is_empty() && private.own.contains(&peer) {
-            private.received.push((peer, shared.received));
+            let from = private.received.entry(peer).or_default();
+            from.extend(shared.received);
         }
     }
 
@@ -489,7 +493,7 @@ impl MeshService {
             let mut private = lock(&self.private);
             let own: BTreeSet<MemberKey> = own.collect();
             let news = private.own != own || !changed.is_empty();
-            private.received.retain(|(from, _)| own.contains(from));
+            private.received.retain(|from, _| own.contains(from));
             private.own = own;
             let fits = changed
                 .into_iter()
@@ -508,6 +512,7 @@ impl MeshService {
         Received {
             records: std::mem::take(&mut private.received),
             says: private.says.clone(),
+            held: private.records.len(),
         }
     }
 

@@ -209,12 +209,14 @@ fn joins(member: &Member, joiner: &Joiner) -> RelayChoice {
             device,
             notebook,
             fingerprint: shown,
+            from,
             ..
         } = joiner.status()
         else {
             unreachable!()
         };
         assert_eq!((device.as_str(), notebook.as_str()), ("Desk", "Garden"));
+        assert_eq!(from, member.service.status().device.hex()[..16]);
         let PairingStatus::Approve {
             name, fingerprint, ..
         } = member.host.status()

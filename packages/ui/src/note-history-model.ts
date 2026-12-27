@@ -1,8 +1,8 @@
 import type { LocalVersion, NoteVersion } from "./host";
-import { mergeTimeline } from "./timeline.ts";
+import { mergeTimeline, type DeviceVersions } from "./timeline.ts";
 
-export function historyRows(local: LocalVersion[], sync: NoteVersion[]) {
-  const rows = mergeTimeline(local, sync).sort((a, b) => {
+export function historyRows(local: LocalVersion[], sync: NoteVersion[], devices: readonly DeviceVersions[] = []) {
+  const rows = mergeTimeline(local, sync, devices).sort((a, b) => {
     const time = (value: string) => Date.parse(value) || 0;
     return time(b.time) - time(a.time);
   });

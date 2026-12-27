@@ -1,7 +1,7 @@
 // "Use this here?": the provider, address and model another device set up,
 // with the full address to read and a place for this device's own key.
 import { useState, useSyncExternalStore } from "react";
-import { aiKeyStorage, aiShared, subscribeAiConfig } from "./ai-config";
+import { aiKeyStorage, aiShared, isLocalServer, localElsewhereText, subscribeAiConfig } from "./ai-config";
 import { acceptConnection, declineConnection, type Proposal } from "./ai-connection";
 import { useProposal } from "./ai-view";
 import { t } from "./i18n";
@@ -20,7 +20,8 @@ function Ask({ proposal, name, onAnswered }: { proposal: Proposal; name?: string
   const [error, setError] = useState("");
   const canRemember = useSyncExternalStore(subscribeAiConfig, () => aiKeyStorage() === "encrypted", () => false);
   const everyVault = useSyncExternalStore(subscribeAiConfig, aiShared, () => false) && agent === null;
-  const needsKey = connection.own && connection.provider === "anthropic";
+  const needsKey = connection.own && connection.provider === "anthropic" && !proposal.withKey;
+  const device = proposal.from;
   const title = t("connection.ask", "Use this here?");
   return <form className="ai-ask" aria-label={title} onSubmit={(event) => {
     event.preventDefault();
@@ -30,6 +31,8 @@ function Ask({ proposal, name, onAnswered }: { proposal: Proposal; name?: string
   }}>
     <h3>{title}</h3>
     <p>{!connection.own ? t("connection.askMain", "On another device, {name} now uses the provider in Settings instead of its own. Nothing is sent until you answer.", { name: name ?? "" })
+      : device ? name ? t("connection.askAgentFrom", "You set up {name} on {device}. This device uses another address, and nothing goes to the new one until you say yes.", { name, device })
+        : t("connection.askFrom", "You changed the AI on {device}. This device uses another address, and nothing goes to the new one until you say yes.", { device })
       : name ? t("connection.askAgent", "You set up {name} on another device. Nothing is sent to this address until you say yes.", { name })
       : t("connection.askText", "You set up the AI on another device. Nothing is sent to this address until you say yes.")}</p>
     <dl>
@@ -37,10 +40,12 @@ function Ask({ proposal, name, onAnswered }: { proposal: Proposal; name?: string
       {now && now !== connection.baseUrl && <><dt>{t("connection.now", "Used here now")}</dt><dd><code>{now}</code></dd></>}
       {connection.model && <><dt>{t("ai.model", "Model")}</dt><dd>{connection.model}</dd></>}
     </dl>
-    {connection.own && <label className="ai-field"><span>{t("connection.key", "API key for this address")}</span>
+    {device && isLocalServer(connection.baseUrl) && <p role="note">{localElsewhereText(device)}</p>}
+    {proposal.withKey && <p>{t("connection.withKey", "Its key came along, encrypted. It is used for this address only.")}</p>}
+    {connection.own && !proposal.withKey && <label className="ai-field"><span>{t("connection.key", "API key for this address")}</span>
       <input type="password" autoComplete="off" spellCheck={false} value={key} required={needsKey} onChange={(event) => setKey(event.currentTarget.value)} />
-      <small>{needsKey ? t("connection.keyNeeded", "Keys never sync, so type it once on each device.") : t("connection.keyMaybe", "Keys never sync, so type it once on each device. Leave it empty if the server needs none.")}</small></label>}
-    {connection.own && canRemember && <label className="ai-key-remember"><input type="checkbox" checked={remember}
+      <small>{needsKey ? t("connection.keyNeeded2", "Type the key for this address. It is kept on this device, never in the vault.") : t("connection.keyMaybe2", "It is kept on this device, never in the vault. Leave it empty if the server needs none.")}</small></label>}
+    {connection.own && !proposal.withKey && canRemember && <label className="ai-key-remember"><input type="checkbox" checked={remember}
       onChange={(event) => setRemember(event.currentTarget.checked)} />{t("ai.key.remember", "Remember on this device (encrypted)")}</label>}
     {everyVault && <p>{t("connection.everyVault", "All vaults on this device that share one setup will use it.")}</p>}
     {error && <p className="ai-error" role="alert">{error}</p>}

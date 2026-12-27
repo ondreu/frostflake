@@ -55,6 +55,14 @@ export function useAiVault(vaultKey: string | null | undefined, folder: string |
     setConnectionHost(host?.aiFiles ? host : null);
     return host?.aiFiles ? watchConnections() : undefined;
   }, [vault, host]);
+  // The user's own devices tell each other of the AI setup and the chats.
+  useEffect(() => {
+    const own = host?.ownSync;
+    if (!own || !vault) return;
+    let stop: (() => void) | null = () => {};
+    void import("./own-sync.ts").then(({ watchOwnDevices }) => { if (stop) stop = watchOwnDevices(own, vault); }, () => { /* the next start tries again */ });
+    return () => { stop?.(); stop = null; };
+  }, [vault, host]);
 }
 
 /** A setup from another device that waits for a yes here: the shared one, or an agent's own. */

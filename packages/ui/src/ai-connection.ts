@@ -70,12 +70,31 @@ function see(name: string, connection: Connection) {
 
 export type Proposal = { agent: string | null; connection: Connection;
   /** The address used here until now, when there is one. */
-  now: string };
+  now: string;
+  /** The user's own device it was set up on, and whether that one sent its key along. */
+  from?: string; withKey?: boolean };
+/** From one of the user's own devices (`own-ai.ts`): with its key, which is never part of what the views get. */
+export type OwnProposal = { agent: string | null; connection: Connection; now: string; from: string; key: string; refused(): void };
 
 type File = { connection: Connection; revision: string };
 type Store = { host: NoteHost | null; vault: string; files: Map<string, File>; loaded: boolean; reading?: Promise<void> };
 let store: Store = { host: null, vault: "", files: new Map(), loaded: false };
 let proposals: Proposal[] = [];
+let fromFiles: Proposal[] = [];
+let fromOwn: OwnProposal[] = [];
+const ownFor = (agent: string | null) => fromOwn.find((item) => item.agent === agent);
+/** What the user's own devices set up and this one does not use yet. */
+export function setOwnProposals(next: OwnProposal[]) { fromOwn = next; show(); }
+
+function show() {
+  const next = [...fromOwn.map(({ agent, connection, now, from, key }): Proposal => ({ agent, connection, now: shown(now), from, withKey: !!key })),
+    ...fromFiles.filter((item) => !ownFor(item.agent))];
+  if (JSON.stringify(next) === JSON.stringify(proposals)) return;
+  proposals = next;
+  // Until the user answers, an agent with an address of its own sends nothing: also not to the address in Settings.
+  setAgentWaits(new Set(next.flatMap((item) => item.agent === null ? [] : [item.agent])));
+  announceAiConfig();
+}
 
 /** An address for the card: only its host when the rest may hold a secret. */
 function shown(address: string): string {
@@ -115,18 +134,15 @@ function settle() {
     const config = agent === null ? readAiConfig() : agentConfig(agent);
     next.push({ agent, connection, now: shown(config.baseUrl) });
   }
-  if (JSON.stringify(next) === JSON.stringify(proposals)) return;
-  proposals = next;
-  // Until the user answers, an agent with an address of its own sends nothing: also not to the address in Settings.
-  setAgentWaits(new Set(next.flatMap((item) => item.agent === null ? [] : [item.agent])));
-  announceAiConfig();
+  fromFiles = next;
+  show();
 }
 
 /** The vault whose files are read; a proposal of another vault is gone at once. */
 export function setConnectionHost(host: NoteHost | null) {
   if (store.host === host && store.vault === aiVaultId()) return;
   store = { host, vault: aiVaultId(), files: new Map(), loaded: false };
-  proposals = [];
+  proposals = []; fromFiles = []; fromOwn = [];
   setAgentWaits(new Set());
 }
 
@@ -159,7 +175,7 @@ export async function acceptConnection(proposal: Proposal, key = "", remember = 
   const { agent, connection } = proposal;
   const vault = aiVaultId();
   if (!proposals.includes(proposal)) return;
-  const here = mine(agent);
+  if (proposal.from) key ||= ownFor(agent)?.key ?? "";
   if (agent === null) {
     // The old key goes first and the new one comes last: in between, neither may be sent to the other's address.
     if ((key || !keyFits(connection)) && !await writeAiKey("", remember, "provider")) throw new Error(keyStuck());
@@ -177,15 +193,21 @@ export async function acceptConnection(proposal: Proposal, key = "", remember = 
     writeAgentLink(agent, { own: connection.own, provider: connection.provider, baseUrl: connection.baseUrl, model: connection.model,
       shareMode: "each", shareAddress: connection.own ? connection.baseUrl : "" });
   }
+  answered(proposal);
+}
+
+function answered({ agent, connection }: Proposal) {
   see(nameOf(agent), connection);
+  fromOwn = fromOwn.filter((item) => item.agent !== agent);
   settle();
+  show();
 }
 
 /** No: this device stays as it is, and the same address is not asked about again. */
 export function declineConnection(proposal: Proposal) {
   if (!proposals.includes(proposal)) return;
-  see(nameOf(proposal.agent), proposal.connection);
-  settle();
+  if (proposal.from) ownFor(proposal.agent)?.refused();
+  answered(proposal);
 }
 
 /** `kept`: the other devices can read it; `secret`: the address holds more than an address; `none`: there is nothing to write yet. */

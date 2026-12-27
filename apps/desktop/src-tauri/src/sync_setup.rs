@@ -1561,6 +1561,8 @@ pub struct ReceivedView {
     records: Vec<(String, Vec<(String, String)>)>,
     /// Which of them call this device their user's own, too.
     says: std::collections::BTreeMap<String, bool>,
+    /// How many of this one's are held for them: none after a start.
+    held: usize,
 }
 
 /// Which members the user calls their own, and what changed for them. The
@@ -1608,6 +1610,7 @@ pub async fn mesh_take_private(
             })
             .collect(),
         says: taken.says.iter().map(|(key, own)| (name(key), *own)).collect(),
+        held: taken.held,
     }))
 }
 

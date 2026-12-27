@@ -327,6 +327,8 @@ pub enum JoinView {
         device: String,
         notebook: String,
         fingerprint: String,
+        /// The other device's.
+        from: String,
         way: Way,
         confirmed: bool,
         /// Where the notebook will be, unless the user picks another place.
@@ -575,6 +577,7 @@ pub async fn mesh_join_status(
                 device,
                 notebook,
                 fingerprint,
+                from,
                 way,
                 confirmed,
             } => {
@@ -593,6 +596,7 @@ pub async fn mesh_join_status(
                     device,
                     notebook,
                     fingerprint,
+                    from,
                     way,
                     confirmed,
                     folder: folder.map(|folder| folder.display().to_string()),

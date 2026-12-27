@@ -105,6 +105,7 @@ fn pair(
             let info = Info {
                 device: "Desktop".into(),
                 notebook: "Garden".into(),
+                key: member.member_key(),
             };
             host.confirm(&mut right, &info, &mut |theirs| match (users.0, theirs) {
                 (Say::Yes, Say::Yes) => Answer::Admit,

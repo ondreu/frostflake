@@ -44,6 +44,8 @@ enum Status {
         device: String,
         notebook: String,
         fingerprint: String,
+        /// The other device's.
+        from: String,
         way: &'static str,
         confirmed: bool,
     },
@@ -355,6 +357,7 @@ impl Search {
             device: joiner.info.device.clone(),
             notebook: joiner.info.notebook.clone(),
             fingerprint: self.key.member_key().hex()[..16].to_owned(),
+            from: joiner.info.key.hex()[..16].to_owned(),
             way: "relay",
             confirmed: false,
         };

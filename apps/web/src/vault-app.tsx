@@ -7,7 +7,7 @@ import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings.tsx";
 import { meshOr, ServerAddDevice, ServerDevices, setupStart, SyncSetup, useSetupState, type SetupStart } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
-import type { DeviceMap } from "../../../packages/ui/src/devices.ts";
+import { otherMembers, type DeviceMap } from "../../../packages/ui/src/devices.ts";
 import { SyncFold, SyncStatusCard, SyncWays } from "../../../packages/ui/src/sync-page.tsx";
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
 import { browserSummary, offGlance, serverGlance, serverHost } from "../../../packages/ui/src/sync-view.ts";
@@ -121,6 +121,21 @@ function syncSummary(status: SyncStatus): string {
 }
 
 /** Moves with every round, session and written file: each may change which conflicts there are. */
+/** What a vault asks of the other devices of its group, whenever it has one. */
+const meshVersions: Pick<NoteHost, "historyDevices" | "listDeviceVersions" | "readDeviceVersion" | "ownSync"> = {
+  async historyDevices() {
+    const map = meshStore.get()?.map;
+    return map ? otherMembers(map) : [];
+  },
+  listDeviceVersions: async (device, path) => (await meshStore.mesh()!.deviceVersions(device, path)).map((row) => ({ ...row, device: "" })),
+  readDeviceVersion: (device, path, revision) => meshStore.mesh()!.deviceVersion(device, path, revision),
+  ownSync: {
+    devices: async () => await meshStore.mesh()?.ownSync.devices() ?? null,
+    put: async (own, changed) => { await meshStore.mesh()?.ownSync.put(own, changed); },
+    take: async () => await meshStore.mesh()?.ownSync.take() ?? null,
+  },
+};
+
 const meshMoves = (map: DeviceMap) =>
   (map.last_round_at ?? 0) + map.writes + map.devices.reduce((sum, device) => sum + device.sessions, 0);
 
@@ -481,6 +496,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
   // Only the notebook's own storage: a stand-in for it has other files.
   const meshVault: MeshVault | null = vault && store.kind === vault.store
     ? { id: vault.id, kind: vault.store, name: store.name } : null;
+  if (meshVault) Object.assign(host, meshVersions);
   const statePrefix = vault ? `${vault.id}-` : "vault-";
   const syncStart = createStarter<SyncSettings, WebSync>({
     load: () => loadSyncConfig(statePrefix),

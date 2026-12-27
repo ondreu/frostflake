@@ -183,7 +183,8 @@ struct Shown {
 struct Private {
     own: BTreeSet<MemberKey>,
     records: Records,
-    received: Vec<(MemberKey, Records)>,
+    /// Of one name, what a device sent last.
+    received: BTreeMap<MemberKey, Records>,
     says: BTreeMap<MemberKey, bool>,
 }
 
@@ -285,7 +286,8 @@ impl Inner {
         private.says.insert(peer, shared.own);
         // Not when the user took it back meanwhile.
         if !shared.received.is_empty() && private.own.contains(&peer) {
-            private.received.push((peer, shared.received));
+            let from = private.received.entry(peer).or_default();
+            from.extend(shared.received);
         }
     }
 
@@ -744,7 +746,7 @@ impl Mesh {
         let own: BTreeSet<MemberKey> = own.iter().filter_map(|name| self.0.named(name)).collect();
         let mut private = self.0.private.borrow_mut();
         let news = private.own != own || !changed.is_empty();
-        private.received.retain(|(from, _)| own.contains(from));
+        private.received.retain(|from, _| own.contains(from));
         private.own = own;
         let mut changed = changed.into_iter();
         while let (Some(name), Some(text)) = (changed.next(), changed.next()) {
@@ -758,7 +760,8 @@ impl Mesh {
     }
 
     /// Takes what the user's other devices sent, as JSON:
-    /// `{"records":[[device,[[name,text],…]],…],"says":{device:bool}}`.
+    /// `{"records":[[device,[[name,text],…]],…],"says":{device:bool},"held":n}`,
+    /// with how many records of this one are held for them: none after a start.
     pub fn take_private(&self) -> String {
         let mut private = self.0.private.borrow_mut();
         let name = |key: &MemberKey| key.hex()[..16].to_owned();
@@ -773,7 +776,8 @@ impl Mesh {
             .collect();
         let says = private.says.iter();
         let says: BTreeMap<_, _> = says.map(|(key, own)| (name(key), *own)).collect();
-        serde_json::json!({ "records": records, "says": says }).to_string()
+        serde_json::json!({ "records": records, "says": says, "held": private.records.len() })
+            .to_string()
     }
 
     /// Removes members by the fingerprints the map shows, all or none.

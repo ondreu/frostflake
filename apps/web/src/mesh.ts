@@ -9,7 +9,8 @@ import { PUBLIC_RELAY } from "../../../packages/ui/src/pairing-copy.ts";
 import { USE_PUBLIC_RELAY, type RelayView } from "../../../packages/ui/src/relay-setup.ts";
 import { MeshClient } from "./mesh-client.ts";
 import { meshLock } from "./mesh-state.ts";
-import type { MeshCall, MeshStatus, MeshVault } from "./mesh-types.ts";
+import type { OwnSyncHost } from "../../../packages/ui/src/own-sync.ts";
+import type { DeviceVersion, MeshCall, MeshStatus, MeshVault } from "./mesh-types.ts";
 
 export { forgetMesh, hasMesh } from "./mesh-state.ts";
 export type { MeshStatus, MeshVault } from "./mesh-types.ts";
@@ -208,6 +209,24 @@ export class WebMesh {
     return { path, revision, source: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) };
   }
 
+  /** What another device of the group keeps of a note's history. */
+  deviceVersions = (device: string, path: string) => this.ask<DeviceVersion[]>(["deviceVersions", device, path]).catch(notAsked);
+
+  async deviceVersion(device: string, path: string, revision: string) {
+    const bytes = await this.ask<Uint8Array | null>(["deviceVersion", device, path, revision]).catch(notAsked);
+    if (!bytes) throw { kind: "failed", code: "version_not_found", message: t("sync.mesh.versionGoneThere", "That version is no longer kept on the other device.") };
+    try { return { path, revision, source: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) }; } catch {
+      throw { kind: "failed", code: "not_text", message: t("sync.mesh.versionNotText", "This version is not text.") };
+    }
+  }
+
+  /** Straight to the worker of this tab: what goes here holds AI keys, and the channel between the tabs is no place for them. */
+  readonly ownSync: OwnSyncHost = {
+    devices: async () => this.leads && this.client ? this.status?.map ?? null : null,
+    put: async (own, changed) => { await this.client?.call(["setPrivate", own, changed]); },
+    take: async () => await this.client?.call<Awaited<ReturnType<OwnSyncHost["take"]>>>(["takePrivate"]) ?? null,
+  };
+
   async removeDevices(fingerprints: string[]) {
     await this.ask(["removeDevices", fingerprints]).catch((error: Error) => {
       throw new Error(removeProblem(error.message));
@@ -238,6 +257,13 @@ export class WebMesh {
     this.channel.close();
     this.onStopped();
   }
+}
+
+/** Codes of `Mesh.device_versions`. */
+function notAsked(error: Error): never {
+  throw error.message === "not_a_member"
+    ? { kind: "failed", code: "not_a_member", message: t("sync.mesh.askNotAMember", "That device is not in the group any more, or this one is not.") }
+    : { kind: "failed", code: "device_not_reached", message: t("sync.mesh.askNotReached", "The other device is off or cannot be reached now.") };
 }
 
 /** Codes of `Mesh.remove_devices`. */

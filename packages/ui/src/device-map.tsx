@@ -2,6 +2,8 @@ import { useState } from "react";
 import { errorMessage } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { DeviceOwner, KeysThere } from "./own-choice";
+import { isOwn } from "./own-devices";
 import { SyncFold } from "./sync-page";
 import { addedDevices, addedLine, contactLine, mapLayout, seenAgo, viaLabel, type DeviceMap, type MapDevice, type Placed } from "./devices";
 
@@ -69,6 +71,7 @@ function RemoveDevice({ map, device, onRemove, onClose }: {
     <div className="device-confirm" role="group" aria-label={t("sync.mesh.remove.question", "Remove {name}?", { name: device.name })}>
       <p>{t("sync.mesh.remove.effect", "{name} keeps the notes it already has. Changes made on it that have not synced yet may stay only there.", { name: device.name })}</p>
       <p>{t("sync.mesh.remove.spread", "This device stops syncing with it now, your other devices once they hear of the removal. Until then, a device that has not heard can still send it new changes. This cannot be undone here.")}</p>
+      {isOwn(device.fingerprint) && <KeysThere name={device.name} />}
       {added.length > 0 && (
         <fieldset disabled={working}>
           <legend>{t("sync.mesh.remove.added", "{name} also added these devices. If it was lost or stolen, remove the ones you do not recognize too.", { name: device.name })}</legend>
@@ -114,6 +117,7 @@ export function DeviceMapView({ map, onRemove }: { map: DeviceMap; onRemove?: (f
               )}
               {device.status !== "removed" && <span className="device-added">{addedLine(device)}</span>}
             </div>
+            {onRemove && device.status === "member" && !map.this_removed && <DeviceOwner device={device} />}
             {onRemove && device.status === "member" && !map.this_removed && (removing === device.fingerprint
               ? <RemoveDevice map={map} device={device} onRemove={onRemove} onClose={() => setRemoving(null)} />
               : <button type="button" className="ghost" aria-label={t("sync.mesh.remove", "Remove {name}", { name: device.name })}
