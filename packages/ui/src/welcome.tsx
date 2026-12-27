@@ -5,7 +5,7 @@ import { errorMessage } from "./host";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { sampleNotebook, WELCOME_COPY } from "./welcome-copy.ts";
-import { Cover, coverOf, OBJECTS_COVER, OWN_WAY_COVER, SNOWBOX_COVER, WelcomeScene } from "./welcome-art";
+import { Cover, coverOf, OBJECTS_COVER, OWN_WAY_COVER, SNOWBOX_COVER, WelcomeScene, WelcomeSnow } from "./welcome-art";
 import { isArrow, nearest } from "./welcome-keys.ts";
 import { showMenuFor, thingMenus } from "./menu-targets";
 import { getImportHost } from "./import-host";
@@ -245,12 +245,6 @@ function FirstChoice({ cover, label, name, description, order, primary, quiet, o
 /** Things come in one after another. */
 const turn = (order: number) => ({ "--turn": order }) as CSSProperties;
 
-const snow = Array.from({ length: 48 }, (_, index) => ({
-  left: `${(index * 37 + 13) % 100}%`, top: `${(index * 61 + 17) % 100}%`,
-  animationDelay: `${-(index * 17 % 36)}s`, animationDuration: `${21 + index * 13 % 18}s`,
-  opacity: 0.045 + (index * 7 % 10) / 100,
-} satisfies CSSProperties));
-
 export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent?: VaultIntent) => void }) {
   const { settings, update } = useSettings();
   const [vaults, setVaults] = useState<KnownVault[] | null>(null);
@@ -455,7 +449,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   return (
     <main className="welcome quiet-welcome" data-snow={settings.welcomeSnow} data-first={first} data-home={home} ref={content}>
       <WelcomeScene />
-      <div className="welcome-snow" aria-hidden="true">{snow.map((style, index) => <i key={index} style={style} />)}</div>
+      <WelcomeSnow />
       <header className="welcome-head">
         <span className="welcome-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hexafold }} />
         <h1>{t("app.name", "Frostflake")}</h1>

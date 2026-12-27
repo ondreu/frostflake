@@ -2056,7 +2056,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     await habits.run(`document.querySelector("article.hearth-card[data-card='${title}']")
       ?.scrollIntoView({ block: 'center' });`);
     try {
-      await habits.until(`return !!document.querySelector("article.hearth-card[data-card='${title}'] .hearth-card-body button")`);
+      // Until its own code has drawn, a card shows its last picture, which takes no input.
+      await habits.until(`return [...document.querySelectorAll("article.hearth-card[data-card='${title}'] .hearth-card-body button")]
+        .some((button) => !button.closest("[inert]"))`);
     } catch (error) {
       const state = await habits.run(`return document.querySelector("article.hearth-card[data-card='${title}']")?.textContent || 'card missing'`);
       throw new Error(`Habit card ${title} did not start: ${state}`, { cause: error });
