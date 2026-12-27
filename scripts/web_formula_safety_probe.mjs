@@ -403,6 +403,40 @@ const refusals = (a) => [
     await sleep(500);
     assert.deepEqual(await app.banners(), []);
   }],
+  ["answered before the note is drawn again, it does not come back", { [a]: NOTE }, async (app) => {
+    await app.note(a);
+    for (const answer of ["Dismiss", "Copy my text"]) {
+      await app.caret(1);
+      await holdReads(app, a);
+      await breakIt(app, 3);
+      await put(app, " said once");
+      await banner(app, "said once");
+      await readsHeld(app, 1);
+      await app.js(`() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text) => { window.copied = text; } } }); }`);
+      await press(app, answer);
+      await sleep(100);
+      await app.js("() => window.releaseReads()");
+      await sleep(700);
+      assert.equal(await app.settled(), NOTE);
+      const times = (await app.banners()).join().split("said once").length - 1;
+      assert.equal(times, answer === "Dismiss" ? 0 : 1, `${answer}: in the banner ${times} times`);
+    }
+    assert.ok((await app.js("() => window.copied")).includes("said once"));
+    await press(app, "Dismiss");
+    assert.deepEqual(await app.banners(), []);
+    // What is typed after the answer is kept all the same.
+    await app.caret(1);
+    await holdReads(app, a);
+    await breakIt(app, 3);
+    await put(app, " first");
+    await banner(app, "first");
+    await readsHeld(app, 1);
+    await press(app, "Dismiss");
+    await put(app, " second");
+    await app.js("() => window.releaseReads()");
+    await banner(app, "second");
+    assert.equal(await app.settled(), NOTE);
+  }],
   ["under its own note when another is opened meanwhile", { [a]: NOTE, "other.md": OTHER }, async (app) => {
     await app.note(a);
     await app.caret(1);
@@ -532,6 +566,14 @@ const refusals = (a) => [
     await paste("one\n\nanother paragraph");
     await banner(app, "another paragraph");
     assert.equal(await app.settled(), NOTE);
+    // A word that stands somewhere in the note already is still one that was pasted.
+    await press(app, "Dismiss");
+    await app.caret(1);
+    await breakIt(app, 3);
+    await paste("!\n\nslanted\n\nlast one");
+    await banner(app, "last one");
+    assert.equal(await app.settled(), NOTE);
+    assert.match((await app.banners()).join(), /\n\nslanted\n\n/);
   }],
   ["formulas and a table's cell are in the note or in it", { [a]: NOTE.replace("## Part b001\n\n", (head) => `${head}| h | k |\n| - | - |\n| cell | z |\n\n${block("own")}`) }, async (app) => {
     const paste = (text) => app.js(`(text) => { const data = new DataTransfer(); data.setData("text/plain", text);
