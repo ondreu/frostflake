@@ -60,6 +60,8 @@ disk. No account, no subscription, no lock-in.
 - **Pictures and PDFs.** Draw, highlight, write and blur, in the same file. The
   original is kept in its version history, and a mark in a PDF can be linked
   from any note.
+- **HTML files.** A saved page opens as a page, and its scripts run only if you
+  allow it.
 - **Search.** One search over names, text, tags and properties. Search by
   meaning runs on your own device.
 - **Hearth.** A home page made of cards, which you or an AI can build. A card can

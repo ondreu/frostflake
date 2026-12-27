@@ -3172,3 +3172,33 @@ the Inbox read every note again for each count (46.6 s, now 5.0 s and only what
 changed after that); an object type not yet counted was shown under "Empty"; the
 task badge counted only the loaded tasks and was drawn over its icon. **Not
 run:** Android, a phone, Windows by hand.
+
+## December 27, 2026
+
+### Hearth's first view, large canvases, HTML files (branch `claude/intelligent-hamilton-12tveu`)
+
+`web_canvas_speed_probe.mjs` (new, in `web_checks.sh`), a synthetic canvas of
+300 cards, 100 of them pictures, on desktop and phone: elements the browser
+works out again for one element that comes into a card (9,733 on the build
+before, 417 now), for a step of a zoom (409, now 5) and for a step of a drag
+(337, now 191); guides and arrowheads outside the plane of the cards; sizes of a
+chosen card during a zoom (4 in 24 steps); and the one layer of the Linux app,
+which enlarges nothing at rest and stands on whole pixels, also when a long zoom
+ends on the step for which the board was painted again (fails with that rule
+taken out). `web_html_page_probe.mjs` (new, in `web_checks.sh`), desktop and
+phone: a page with its own look, a link in it, Source and back to the same
+place, nothing asked of a second local server, scripts that wait, run, ask for
+the vault and hear no, Stop scripts, every byte of the files unchanged. With the
+page's cleaning taken out the second server is asked at once and three checks
+fail. Unit tests: one compiled interpreter for three sandboxes, sandboxes made
+ready ahead and used once, arrowheads, the camera, and no style rule about "any
+child" (seven on the build before).
+
+`web_hearth_cards_1222.mjs` measured the buttons of the habit card before that
+card had been drawn; it waits for it now, and the circles stand side by side
+at 320 px (36 px each), where they were 34.6 px and too small for a finger.
+
+Seen in WebKitGTK 2.x through WebKitWebDriver with software drawing: pictures of
+the board at seven zooms, before and after, for the sharpness of text at rest.
+[Measurements](../perf/2026-12-27-hearth-canvas.md). **Not run:** the Linux app
+by hand, a real phone, a real graphics card, Windows.

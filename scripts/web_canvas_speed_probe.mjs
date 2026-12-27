@@ -172,8 +172,8 @@ await check("the one layer of the Linux app enlarges nothing at rest, and stands
   await page.locator('[data-explorer-note="Big.canvas"]').click();
   await page.locator('.canvas-node[data-id="n0"]').waitFor();
   await page.waitForTimeout(800);
-  // The last ones stop on the very step for which a long zoom had the board painted again.
-  const steps = [[0, 0, 30], [0, 0, -6], [24, 16, 0], [0, 0, -9], [0, 0, 25], [0, 0, -400, true], [0, 0, 400, true]];
+  // The last one stops on the very step for which a long zoom out had the board painted again; a zoom in never has it.
+  const steps = [[0, 0, 30], [0, 0, -6], [24, 16, 0], [0, 0, -9], [0, 0, 25], [0, 0, -44], [0, 0, 400, true]];
   for (const [x, y, zoom, until] of steps) {
     const seen = await page.evaluate(async ([x, y, zoom, until]) => {
       const frame = document.querySelector(".canvas-frame"), box = frame.getBoundingClientRect(), layer = frame.querySelector(".canvas-plane").parentElement;

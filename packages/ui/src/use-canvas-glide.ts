@@ -177,10 +177,10 @@ export function useBoardView(frame: RefObject<HTMLElement | null>) {
     if (!board || !plane) return;
     if (LASTING_LAYER) {
       const camera = plane.parentElement!;
-      // From far too large a picture of the board there is too much to show; from far too small a one, nothing to see.
+      // Painted on the way only when far too large, so that the picture of the whole board does not fill the memory. Each time costs many frames.
       const zoomed = painted.current ? scale / painted.current.scale : 0;
       const resting = !board.hasAttribute("data-moving");
-      if (camera.style.transform === "" || zoomed < 0.4 || zoomed > 4 || (resting && (zoomed !== 1 || !whole.current))) {
+      if (camera.style.transform === "" || zoomed < 0.15 || (resting && (zoomed !== 1 || !whole.current))) {
         painted.current = shown.current;
         // Painted on the way it stands between two pixels, which is not sharp either.
         whole.current = resting;

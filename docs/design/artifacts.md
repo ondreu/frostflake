@@ -50,6 +50,17 @@ object type with a row, a New menu entry and the folder `Artifacts/`. It opens
 on the whole panel (`artifact-page.tsx`), with its code one press away; saving
 code is checked against the version it was opened from.
 A legacy bare HTML fence still uses the static sandboxed preview.
+
+**A plain `.html` file (December 27).** It is not an artifact and opens as a
+still page (`html-page.tsx`, [Attachments](../attachments.md#security)). If it has
+inline scripts, **Run scripts** gives it to this same runner with an artifact's
+rules: no access to the vault without a question, grants for the session only.
+The sandbox takes no style sheets, so a running page has the app's look.
+
+**One interpreter, many sandboxes (December 27).** `emscripten-module.wasm` is
+compiled once and handed to every worker, which makes its own instance with its
+own memory. A worker made ready in advance knows nothing of any page, serves one
+page and ends with it. [Measurements](../perf/2026-12-27-hearth-canvas.md).
 The broker supports CORS-enabled HTTPS GET requests to approved exact hosts.
 It omits credentials and referrers, refuses redirects and app origins, and
 size-caps response text.
