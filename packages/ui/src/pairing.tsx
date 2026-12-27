@@ -186,9 +186,9 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
               {t("pair.relayAdded", "The two found each other through {host}, not on this network. Both will use it from now on to stay in sync; it cannot read your notes. You can turn it off below, under Outside your home network.", { host: status.relay_added })}
             </p>}
             {status.confirmed ? <p className="instruction" role="status">{t("pair.confirmThere", "Now confirm on {name}, too.", { name: status.name })}</p>
-              : <OwnChoice name={status.name} value={own?.device === status.fingerprint ? own.own : null} onChange={(value) => setOwn({ device: status.fingerprint, own: value })} />}
+              : <OwnChoice name={status.name} value={own && own.device === status.fingerprint ? own.own : null} onChange={(value) => setOwn({ device: status.fingerprint, own: value })} />}
             <div className="sync-setup-actions">
-              {!status.confirmed && <button type="button" className="primary" disabled={own?.device !== status.fingerprint} onClick={() => answer(true)}>{t("pair.add", "Add {name}", { name: status.name })}</button>}
+              {!status.confirmed && <button type="button" className="primary" disabled={!own || own.device !== status.fingerprint} onClick={() => answer(true)}>{t("pair.add", "Add {name}", { name: status.name })}</button>}
               <button type="button" className="ghost" onClick={() => answer(false)}>{t("pair.dontAdd", "Do not add")}</button>
             </div>
           </>
@@ -345,10 +345,10 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
           )}
           {here && <p className="instruction">{t("pair.hereHint", "Notes that are in this vault already are shared with it.")}</p>}
           {status.confirmed && <p className="instruction" role="status">{t("pair.confirmThere", "Now confirm on {name}, too.", { name: status.device })}</p>}
-          {!status.confirmed && <OwnChoice name={status.device} value={own?.device === status.from ? own.own : null} onChange={(value) => setOwn({ device: status.from, own: value })} />}
+          {!status.confirmed && <OwnChoice name={status.device} value={own && own.device === status.from ? own.own : null} onChange={(value) => setOwn({ device: status.from, own: value })} />}
           {alert}
           <div className="sync-setup-actions">
-            {!status.confirmed && <button type="button" className="primary" disabled={own?.device !== status.from} onClick={() => act(() => {
+            {!status.confirmed && <button type="button" className="primary" disabled={!own || own.device !== status.from} onClick={() => act(() => {
               if (own) sayOwn(own.device, own.own);
               return host.answer(true);
             })}>{t("pair.joinButton", "Join")}</button>}

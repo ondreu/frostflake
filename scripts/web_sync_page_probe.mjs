@@ -53,7 +53,7 @@ const showing = {
 const lost = (more) => ({ state: "failed", problem: "not_found", network: "silent", vpn: false, relay: null, ...more });
 const joinStatus = {
   searching: { state: "searching", seconds: 21 },
-  confirm: { state: "confirm", device: "Desk", notebook: "Garden", fingerprint: number, way: "network", confirmed: false, folder: "/home/me/Documents/Frostflake/Garden" },
+  confirm: { state: "confirm", device: "Desk", notebook: "Garden", fingerprint: number, from: "0000111122223333", way: "network", confirmed: false, folder: "/home/me/Documents/Frostflake/Garden" },
   copying: { state: "copying" }, joined: { state: "joined", location: null, synced: false, relay: publicHost },
   lost: lost({}), "lost-vpn": lost({ vpn: true, relay: { host: own, state: "unreachable" } }),
   "lost-permission": lost({ network: "blocked", relay: { host: publicHost, state: "connected" } }),
@@ -262,6 +262,13 @@ try {
       await choose(tab, "Continue");
       await tab.getByText(text).first().waitFor();
       if (step) assert.equal(await tab.locator(".sync-steps [aria-current=step]").textContent().then((shown) => shown.includes(step)), true, `${show}: the step that failed is marked`);
+      if (show === "confirm") {
+        // Whose device it is comes first, and nothing is chosen beforehand.
+        assert.equal(await tab.getByRole("radio", { checked: true }).count(), 0);
+        assert.equal(await tab.getByRole("button", { name: "Join", exact: true }).isEnabled(), false);
+        await tab.getByRole("radio", { name: /^Someone else's/ }).check();
+        assert.equal(await tab.getByRole("button", { name: "Join", exact: true }).isEnabled(), true);
+      }
       await look(tab, `join-${show}`);
       await tab.close();
     }
