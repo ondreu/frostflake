@@ -108,7 +108,7 @@ await check("a change of what cards may do forgets every last picture", async ()
   await go("Daily");
   await page.locator(".hearth").waitFor({ state: "detached" });
   // As the browser tells it when another tab took a permission back.
-  await page.evaluate(() => { window.sandboxes.hold = true; window.dispatchEvent(new Event("storage")); });
+  await page.evaluate(() => { window.sandboxes.hold = true; window.dispatchEvent(new StorageEvent("storage", { key: "another tab" })); });
   await go("Hearth");
   await page.locator("article[data-card]").nth(3).waitFor();
   await page.waitForTimeout(500);
