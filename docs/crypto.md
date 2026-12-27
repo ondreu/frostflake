@@ -77,6 +77,7 @@ Not found in the workspace Cargo.toml files: `subtle` (direct), `hkdf` (direct),
 | MCP HTTP bearer tokens (not sync) | Operator-set. Hashed, compared in constant time over digests (`crates/pkm-mcp/src/http.rs:152-182`) | Config | `pkm-mcp --http` access | Config edit |
 | TLS | None in `pkm-sync-server` itself. Client uses rustls via ureq, public roots plus optional `ca_file` (`pkm-sync-native/src/lib.rs:60-210`, `config.rs:20,64`). The iroh path uses TLS 1.3 with Ed25519 raw keys. | Reverse-proxy certificates (Caddy), outside the code | Transport to the sync server | Proxy-managed |
 | Own relay's token | 32 random bytes as 64 hex (`crates/pkm-relay/src/lib.rs`) | `token` in the relay's private folder, 0600; on each device in the file `relay` beside `device.key`, 0600 (`pkm-mesh-native/src/relay.rs`). Compared in constant time. | Use of the relay. It gives no membership and opens no notes. | `pkm-relay DIR new-token` and a restart; one token serves all devices, so a removed device keeps it until then. |
+| AI and search keys of the user's own devices | Typed by the user | The secret store of each own device: OS keyring, Android Keystore, or AES-GCM in IndexedDB with a key that cannot be taken out | Sent between two devices inside an authenticated session (4.7, step 7), only when the user called each of them their own on the other. Never in the log, a vault file or on a server | By the user at the provider. A removed device keeps those it had; the removal dialog says so |
 | Mesh discovery tag | `SHA-256("pkm-mesh discovery v1\0" \|\| create_op_id_hex \|\| hour_be)[..16]` (`discovery.rs:223-229`) | Broadcast on UDP 7421 | Reveals "same vault" only to those who know the vault id | Changes hourly |
 | Web token/key wrapper | WebCrypto AES-GCM 256, `extractable=false`, random 96-bit IV, per secret (`server-keys.ts:73-90`) | IndexedDB, key and ciphertext together | Token and vault key at rest in the browser | Per secret |
 
@@ -191,7 +192,8 @@ material:
    `"pkm-mesh pairing v2: new device"`. A wrong tag counts as one wrong code.
    Checking and counting are one step, so parallel connections cannot get more
    guesses than five.
-3. Member: its own name and the notebook's under the role
+3. Member: its own name, the notebook's and its public key (missing in apps from
+   before December 27) under the role
    `"pkm-mesh pairing v2: member device"`. Now each knows the other has the code.
 4. **Both people confirm.** Both screens show the other device and the first 16
    hex digits of the new device's key. Each side says once or twice a second,
@@ -269,6 +271,8 @@ standard input.
 5. Membership exchange in both directions. Then each side computes `is_member(peer)`. A "verdict" byte is exchanged. A non-member peer aborts before any history is sent (`session.rs:314-346`).
 6. History: frontiers, then entries, each side saving before it sends and after it receives (`session.rs:348-390`).
    Noise transport messages are at most 65535 bytes. The session message length is a u64, capped at 2^32 (`noise.rs:21-25,126-144`).
+7. Own devices (`private.rs`): after the history, on the same connection, each side says in one byte whether its user called the other device their own. Only when both did: digests of the records both ways, then the records the other lacks. The member check, and that the user still calls the other device their own, run again before anything is sent and for each message that comes. It reads the roster as it is at that moment, also while another session holds the device. A record is at most 2 MiB; a larger one is left out. One exchange carries at most 64 MiB and 20,000 records, the AI setup first; what is left goes in the next ones. They are held in memory only and never enter the log.
+A question about a note's versions (`ask.rs`) uses a connection of its own with steps 1–5, so a removed device neither gets an answer nor learns the path that was asked about. An answer is at most 32 MiB and is not stored.
 Internet path: the same session messages over one iroh QUIC stream. The binding is TLS exported keying material, label `"pkm-mesh session binding"` (`pkm-mesh-iroh/src/lib.rs:37,217-219`). The iroh secret key is the device key.
 In a browser it is the same path from `crates/pkm-mesh-web/src/net.rs`, always through the relay. The device key and the relay link are sealed like the other web secrets (`server-keys.ts`, scope `mesh:<vault>`); the membership list, the log and the notes are plain in the browser's storage, as on a computer. The relay's token is sent as the WebSocket subprotocol `frostflake-token.<token>` instead of in the address (`mesh-socket.ts`, `pkm-relay`).
 

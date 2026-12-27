@@ -1,5 +1,6 @@
 // The AI provider this device talks to. Requests go only where these settings
-// say, and they stay on this device. Provider, address and model are also
+// say. The user's own devices tell each other about them, the key included
+// (`own-sync.ts`); what is allowed is said on each device. Provider, address and model are also
 // written into the vault for the user's other devices (`ai-connection.ts`),
 // where they are a proposal until someone says yes there. The key is kept apart from the rest so that the
 // settings object can be shown, logged or exported without it: in memory for
@@ -42,6 +43,8 @@ export type AiConfig = {
   heldAddress: string;
   searchMode: AiSearchMode;
   searcher: AiSearcher;
+  /** The service the saved search key is for; "" for one saved before this was noted. */
+  searchHeldFor: string;
   /** The user's own SearXNG. */
   searchUrl: string;
   /** Show the AI's cursor moving and typing in the open note. */
@@ -50,7 +53,7 @@ export type AiConfig = {
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
   provider: "openai", lastProvider: "openai", baseUrl: "", model: "", writeMode: "confirm", attachOpenNote: true,
-  shareMode: "each", shareAddress: "", heldAddress: "", searchMode: "ask", searcher: "basic", searchUrl: "", showTyping: true,
+  shareMode: "each", shareAddress: "", heldAddress: "", searchMode: "ask", searcher: "basic", searchHeldFor: "", searchUrl: "", showTyping: true,
 };
 
 /** The usual address of each kind, offered as a starting point. */
@@ -127,6 +130,7 @@ function normalise(value: unknown): AiConfig {
     heldAddress: typeof saved.heldAddress === "string" ? saved.heldAddress : "",
     searchMode: one(saved.searchMode, ["off", "ask", "never"], "ask"),
     searcher: one(saved.searcher, ["basic", "tavily", "exa", "searxng", "anthropic"], "basic"),
+    searchHeldFor: typeof saved.searchHeldFor === "string" ? saved.searchHeldFor : "",
     searchUrl: typeof saved.searchUrl === "string" ? saved.searchUrl.trim() : "",
     showTyping: saved.showTyping !== false,
   };
@@ -228,6 +232,17 @@ export function writeAgentLink(id: string, next: Partial<AgentLink>, store: Stor
   changed();
 }
 
+const linkPrefix = () => `${LINK_KEY}:${vault}:`;
+export function agentLinkIds(): string[] {
+  try {
+    const store = globalThis.localStorage;
+    return Array.from({ length: store?.length ?? 0 }, (_, index) => store.key(index) ?? "").filter((key) => key.startsWith(linkPrefix())).map((key) => key.slice(linkPrefix().length));
+  } catch { return []; }
+}
+export function hasAgentLink(id: string): boolean {
+  try { return storage()?.getItem(linkKey(id)) != null; } catch { return false; }
+}
+
 /** Forgets an agent's own connection and key on this device. */
 export async function forgetAgentLink(id: string, store: Storage | null = storage()) {
   await writeAiKey("", true, `agent:${id}`);
@@ -261,7 +276,10 @@ function changed() {
 }
 
 export function writeAiConfig(next: Partial<AiConfig>, store: Storage | null = storage()) {
-  const config = normalise({ ...readAiConfig(store), ...next });
+  const now = readAiConfig(store);
+  // The saved key stays with the search service in use now and is sent to no other.
+  if (next.searcher && next.searcher !== now.searcher && !now.searchHeldFor && next.searchHeldFor === undefined) next = { ...next, searchHeldFor: now.searcher };
+  const config = normalise({ ...now, ...next });
   try { store?.setItem(configKey(store), JSON.stringify(config)); } catch { /* storage full or blocked */ }
   changed();
 }
@@ -285,6 +303,12 @@ export function keyFits(config: Parameters<typeof keyPlace>[0]): boolean {
   const now = readAiConfig();
   return keyPlace(config) === (now.heldAddress || keyPlace(now));
 }
+
+/** Whom a search key belongs to. */
+export const searchPlace = ({ searcher, searchUrl }: Pick<AiConfig, "searcher" | "searchUrl">) => searcher === "searxng" ? `searxng ${addressOf(searchUrl)}` : searcher;
+const searchKeyFits = (config: AiConfig) => !config.searchHeldFor || config.searchHeldFor === config.searcher;
+/** Whether the saved search key belongs to another service than the one chosen now. */
+export const searchKeyMoved = (): boolean => !!current(slot("search"))?.key && !hasAiKey("search");
 
 /** Whether a key is saved here that belongs to another address than the one in Settings now. */
 export function aiKeyMoved(): boolean {
@@ -435,6 +459,7 @@ function loadSlot(at: string): Promise<void> {
  */
 export function readAiKey(name: AiKeyName = "provider", config: AiConfig = readAiConfig()): string {
   if (name === "provider" && !keyFits(config)) return "";
+  if (name === "search" && !searchKeyFits(config)) return "";
   return current(slot(name))?.key ?? "";
 }
 
@@ -467,6 +492,8 @@ export async function writeAiKey(key: string, remember = true, name: AiKeyName =
   mark(at, state);
   try { await state.vault?.clear(); } catch { state.key = old; changed(); return false; }
   state.remembered = false;
+  if (key) markGone(at, false);
+  if (name === "search" && at === slot(name)) writeAiConfig({ searchHeldFor: key ? readAiConfig().searcher : "" });
   if (held) {
     // Another vault came first: its settings are not touched.
     if (at !== slot(name)) return true;
@@ -484,6 +511,67 @@ export async function writeAiKey(key: string, remember = true, name: AiKeyName =
   changed();
   return true;
 }
+
+const GONE_KEY = "pkm-ai-key-gone";
+function markGone(at: string, gone: boolean) {
+  if (!marks) return;
+  try { if (gone) storage()?.setItem(`${GONE_KEY}:${at}`, "1"); else storage()?.removeItem(`${GONE_KEY}:${at}`); } catch { /* storage full or blocked */ }
+}
+/** Removes a key because the user said so: the user's other devices remove it, too. */
+export async function dropAiKey(name: AiKeyName): Promise<boolean> {
+  const at = slot(name);
+  const done = await writeAiKey("", true, name);
+  if (done) { markGone(at, true); changed(); }
+  return done;
+}
+/** Whether the user removed this key, and it is not just missing. */
+export function aiKeyGone(name: AiKeyName): boolean {
+  try { return !!storage()?.getItem(`${GONE_KEY}:${slot(name)}`); } catch { return false; }
+}
+/** A place for other secrets of this device, encrypted like the keys; null where it cannot keep any. */
+export const secretPlace = (name: string): Promise<KeyVault | null> => vaultSource(name);
+
+// An address is typed letter by letter into the settings: until the field is
+// left, nothing of it is told to other devices, and nothing of theirs is used.
+let editing = 0;
+export function editAi(on: boolean) { editing = Math.max(0, editing + (on ? 1 : -1)); }
+export const aiEditing = () => editing > 0;
+
+// "localhost" is a different computer on each device, so it is worth knowing
+// which one an address was set up on.
+const originKey = (agent: string | null) => `pkm-ai-from:${vault}:${agent ?? "main"}`;
+/** Notes the device an address came from; "" forgets it. */
+export function noteAiOrigin(agent: string | null, address: string, device: string) {
+  try {
+    if (!address) storage()?.removeItem(originKey(agent));
+    else storage()?.setItem(originKey(agent), JSON.stringify([address, device]));
+  } catch { /* only a hint */ }
+}
+/** The other device whose own computer this agent's address means there, or null. */
+export function localElsewhere(agent: string | null): string | null {
+  const own = agent !== null && readAgentLink(agent).own;
+  const config = own ? agentConfig(agent!) : readAiConfig();
+  if (!isLocalServer(config.baseUrl)) return null;
+  try {
+    const [address, device] = JSON.parse(storage()?.getItem(originKey(own ? agent : null)) ?? "[]");
+    return address === addressOf(config.baseUrl) ? device : null;
+  } catch { return null; }
+}
+/** The same for the address of a search service. An agent's ID has no space. */
+export const SEARCH_ORIGIN = " search";
+export function searchElsewhere(): string | null {
+  const { searcher, searchUrl } = readAiConfig();
+  if (searcher !== "searxng" || !isLocalServer(searchUrl)) return null;
+  try {
+    const [address, device] = JSON.parse(storage()?.getItem(originKey(SEARCH_ORIGIN)) ?? "[]");
+    return address === addressOf(searchUrl) ? device : null;
+  } catch { return null; }
+}
+export const searchElsewhereText = (device: string) => t("ai.searcher.elsewhere",
+  "This address means “this device”. It was set up on {device}, so it reaches the search service only there. To use it here, enter {device}'s address in your network instead of localhost.", { device });
+/** Said wherever an address that means another device's own computer is shown or fails. */
+export const localElsewhereText = (device: string) => t("ai.localElsewhere",
+  "This address means “this device”. It was set up on {device}, so it reaches the model only there. To use that model here, enter {device}'s address in your network instead of localhost, or choose another provider.", { device });
 
 /** What to say when `writeAiKey` could not. */
 export const keyStuck = () => t("ai.key.stuck", "This device could not remove the old key, so nothing was changed. Try again.");

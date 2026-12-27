@@ -1038,3 +1038,36 @@ fn a_device_cut_off_before_its_approval_keeps_its_files() {
         assert_eq!(texts, ["mine: Both.md\n", "the desk's\n"], "both are there");
     }
 }
+
+/// Where the user's AI requests go is nobody else's business in a shared
+/// notebook: the file stays, also where an earlier version of the app had
+/// already sent one.
+#[test]
+fn ai_connection_files_stay_on_their_device() {
+    let mut nodes = nodes(&[false, false]);
+    let main = ".frostflake/connections/main.json";
+    nodes[0].folder.put(main, "the desk's");
+    nodes[0]
+        .folder
+        .put(".frostflake/assistants/anna.md", "Anna");
+    // One that is in the log already, as earlier versions put it there.
+    let agent = ".frostflake/connections/agent-anna.json";
+    nodes[0]
+        .device
+        .replica
+        .write(agent, Some(b"from before".to_vec()));
+    settle(&mut nodes);
+    assert_eq!(
+        nodes[1].folder.text(".frostflake/assistants/anna.md"),
+        Some("Anna".into())
+    );
+    assert_eq!(nodes[1].folder.text(main), None);
+    assert_eq!(nodes[1].folder.text(agent), None);
+    assert!(!nodes[1].device.replica.view().contains_key(main));
+    // One of its own is neither replaced nor taken for a deletion.
+    nodes[1].folder.put(main, "the phone's");
+    settle(&mut nodes);
+    nodes[1].folder.remove(main);
+    settle(&mut nodes);
+    assert_eq!(nodes[0].folder.text(main), Some("the desk's".into()));
+}

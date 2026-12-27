@@ -756,6 +756,16 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .pair-scan-start { display: flex; align-items: center; justify-content: center; gap: var(--space-2); }
 .sync-setup .pair-input { font-family: var(--mono); font-size: 20px; letter-spacing: .08em; text-transform: uppercase; }
 .pair-others { display: grid; justify-items: start; gap: var(--space-1); padding-block-start: var(--space-3); border-block-start: 1px solid var(--color-border); }
+/* Whose device it is (own-choice.tsx). */
+fieldset.own-choices { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
+.own-choices legend { padding: 0 0 var(--space-2); color: var(--color-text); font-size: var(--type-ui); font-weight: 600; }
+.own-choices .own-choice { display: flex; align-items: flex-start; gap: var(--space-3); min-height: var(--target-touch); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-control); color: var(--color-text); font-size: var(--type-ui); font-weight: 550; cursor: pointer; }
+.own-choices .own-choice:has(input:checked) { border-color: var(--color-accent-ink); background: var(--color-accent-soft); }
+.own-choices .own-choice:has(input:focus-visible) { outline: 2px solid var(--color-accent-ink); outline-offset: 2px; }
+.own-choices .own-choice > input[type="radio"] { flex: none; width: 18px; height: 18px; min-height: 0; margin: 1px 0 0; padding: 0; accent-color: var(--color-accent-ink); }
+.own-choices .own-choice small { display: block; margin-block-start: var(--space-1); color: var(--color-text-secondary); font-size: var(--type-meta); font-weight: 400; line-height: 1.5; }
+.device-owner { flex: 1 1 100%; margin: 0; color: var(--color-text-secondary); font-size: var(--type-meta); line-height: 1.5; }
+.device-owner button.link { min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--color-accent-ink); font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .add-device { margin-top: var(--space-5); }
 .sync-setup-note { margin: 0; padding: var(--pad-notice); border-radius: var(--r-card); background: var(--panel-2); color: var(--muted); }
 .sync-setup-result { margin: 0; padding: var(--pad-notice); border-radius: var(--r-card); background: var(--green-soft, var(--accent-soft)); color: var(--green, var(--accent-ink)); }

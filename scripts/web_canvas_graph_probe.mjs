@@ -101,7 +101,14 @@ async function openFile(page, path, phone = false) {
   const dock = page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" });
   if (phone && await dock.count()) await dock.click();
   await page.locator(`[data-explorer-note="${path}"]`).click();
-  if (/canvas$/.test(path)) { await page.locator(".canvas-node").first().waitFor(); await still(page); }
+  if (!/canvas$/.test(path)) return;
+  try { await page.locator(".canvas-node").first().waitFor(); } catch (error) {
+    // Seen once in CI and never repeated: what stands there instead of the board tells why.
+    await shot(page, `not-opened-${path}`);
+    error.message += `\nThe page showed: ${(await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 900)}`;
+    throw error;
+  }
+  await still(page);
 }
 const read = (page, path) => page.evaluate(async (name) => new TextDecoder().decode((await window.pkmSpike.store.read(name)).bytes), path);
 async function until(page, path, predicate, what) {

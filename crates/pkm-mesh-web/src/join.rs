@@ -44,6 +44,8 @@ enum Status {
         device: String,
         notebook: String,
         fingerprint: String,
+        /// The other device's, when it told it already.
+        from: Option<String>,
         way: &'static str,
         confirmed: bool,
     },
@@ -52,11 +54,19 @@ enum Status {
     Joined {
         synced: bool,
         relay: String,
+        /// The other device, when the user was not asked yet whose it is.
+        unasked: Option<Unasked>,
     },
     Failed(Problem),
     NotSaved {
         message: String,
     },
+}
+
+#[derive(Clone, serde::Serialize)]
+struct Unasked {
+    name: String,
+    fingerprint: String,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -355,6 +365,7 @@ impl Search {
             device: joiner.info.device.clone(),
             notebook: joiner.info.notebook.clone(),
             fingerprint: self.key.member_key().hex()[..16].to_owned(),
+            from: joiner.info.key.map(|key| key.hex()[..16].to_owned()),
             way: "relay",
             confirmed: false,
         };
@@ -375,9 +386,7 @@ impl Search {
         })?;
         *self.status.borrow_mut() = Status::Copying;
         conn.patience(IDLE_TIMEOUT);
-        Ok(self
-            .settle(conn, device, &gift, &joiner.info.notebook)
-            .await)
+        Ok(self.settle(conn, device, &gift, &joiner.info).await)
     }
 
     /// Keeps the new device, then brings the notes. The device is a member
@@ -387,7 +396,7 @@ impl Search {
         mut conn: WebConn,
         mut device: Device,
         gift: &Gift,
-        notebook: &str,
+        info: &handshake::Info,
     ) -> Status {
         let chosen = gift.relay.as_deref().and_then(RelayChoice::parse);
         let link = chosen
@@ -403,7 +412,7 @@ impl Search {
                 secret.as_slice().into(),
                 device.bytes().into(),
                 &link.text(),
-                notebook,
+                &info.notebook,
             )
             .await;
         if let Err(error) = kept {
@@ -430,7 +439,15 @@ impl Search {
             contacts.record(outcome.peer, Via::Relay, received, sent, now());
             let _ = self.store.save_first_contact(&contacts.to_text()).await;
         }
+        let unasked = match (&outcome, info.key) {
+            (Ok(outcome), None) => Some(Unasked {
+                name: info.device.clone(),
+                fingerprint: outcome.peer.hex()[..16].to_owned(),
+            }),
+            _ => None,
+        };
         Status::Joined {
+            unasked,
             synced: outcome.is_ok() && saved,
             relay: link.host().to_owned(),
         }

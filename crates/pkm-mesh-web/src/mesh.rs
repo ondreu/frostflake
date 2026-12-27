@@ -5,7 +5,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
     time::Duration,
 };
@@ -14,18 +14,22 @@ use n0_future::time::{Instant, timeout};
 use pkm_core::merge::ConflictChoice;
 use pkm_mesh::{
     Device, DeviceKey, MemberKey,
+    ask::{self, Asked, AskedVersion, Question},
     contacts::{Contacts, Via},
     disk::{Applied, AsyncDisk, ReconcileError, Report, Unsettled, reconcile_async},
     map::{self, DeviceMap, DeviceStatus, DeviceView, NotRemoved, map_devices},
+    private::{self, Records},
     relay::RelayLink,
-    session::{NoSave, run_async},
+    session::{NoSave, Opened, Purpose, SessionError, run_async},
 };
-use tokio::sync::{Mutex, Notify, Semaphore};
+use pkm_pairing::AsyncConn;
+use tokio::sync::{Notify, Semaphore};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::{
     host::{MeshHost, WebDisk, revision},
+    live::{HasDevice, Live},
     net::{Node, Standing, WebConn, open_incoming},
 };
 
@@ -38,6 +42,9 @@ const MAX_INCOMING: usize = 32;
 const LOG_BUDGET: usize = 32 * 1024 * 1024;
 /// How long a session waits for another one to be written down.
 const BUSY: Duration = Duration::from_secs(20);
+
+/// How long another device may take over each step of an answer.
+const ASK_PATIENCE: Duration = Duration::from_secs(15);
 
 pub fn now() -> u64 {
     (js_sys::Date::now() / 1000.0) as u64
@@ -59,6 +66,12 @@ struct State {
     /// made without its text.
     stopped: bool,
     contacts: Contacts,
+}
+
+impl HasDevice for State {
+    fn device(&self) -> &Device {
+        &self.device
+    }
 }
 
 impl State {
@@ -171,10 +184,22 @@ struct Shown {
     conflicts: usize,
 }
 
+/// What this device and the user's other ones tell each other, in memory
+/// only; as `MeshService` in `pkm-mesh-native` keeps it.
+#[derive(Default)]
+struct Private {
+    own: BTreeSet<MemberKey>,
+    records: Records,
+    /// Of one name, what a device sent last.
+    received: BTreeMap<MemberKey, Records>,
+    says: BTreeMap<MemberKey, bool>,
+}
+
 struct Inner {
+    private: RefCell<Private>,
     host: MeshHost,
     secret: [u8; 32],
-    state: Mutex<State>,
+    state: Live<State>,
     node: RefCell<Option<Node>>,
     link: RefCell<Option<RelayLink>>,
     /// Since when the relay has not answered.
@@ -220,12 +245,105 @@ impl Inner {
 
     /// One session over an open connection. Returns whether it completed.
     async fn session(&self, mut conn: WebConn, initiator: bool) -> bool {
-        let result = self.exchange(&mut conn, initiator).await;
+        let result = self.serve(&mut conn, initiator).await;
         conn.finish().await;
         result.is_ok()
     }
 
-    async fn exchange(&self, conn: &mut WebConn, initiator: bool) -> Result<(), String> {
+    /// What the other device wants of this connection: a question is
+    /// answered, a session runs, and the user's own devices then tell each
+    /// other what is theirs alone.
+    async fn serve(&self, conn: &mut WebConn, initiator: bool) -> Result<(), String> {
+        let peer = if initiator {
+            self.exchange(conn, true).await?
+        } else {
+            let first = conn.recv().await.map_err(|error| error.to_string())?;
+            let purpose = Purpose::of(&first);
+            let mut opened = Opened::new(conn, first);
+            if purpose == Purpose::Ask {
+                return self.answer(&mut opened).await;
+            }
+            self.exchange(&mut opened, false).await?
+        };
+        self.share_private(conn, initiator, peer).await;
+        Ok(())
+    }
+
+    /// Whether `peer` still gets anything: a member, as this device knows it
+    /// at this moment, also while a pass or another session holds it.
+    fn is_member(&self, peer: &MemberKey) -> bool {
+        !self.stopping.get() && self.state.is_member(peer)
+    }
+
+    /// A failure costs nothing: the next session does it again.
+    async fn share_private(&self, conn: &mut WebConn, initiator: bool, peer: MemberKey) {
+        let mine = {
+            let private = self.private.borrow();
+            private.own.contains(&peer).then(|| private.records.clone())
+        };
+        // Also ends when the user says meanwhile that it is not theirs.
+        let goes_on = || self.is_member(&peer) && self.private.borrow().own.contains(&peer);
+        let shared = private::share(conn, initiator, mine.as_ref(), &goes_on).await;
+        // An earlier version just hangs up.
+        let Ok(shared) = shared else { return };
+        let mut private = self.private.borrow_mut();
+        private.says.insert(peer, shared.own);
+        // Not when the user took it back meanwhile.
+        if !shared.received.is_empty() && private.own.contains(&peer) {
+            let from = private.received.entry(peer).or_default();
+            from.extend(shared.received);
+        }
+    }
+
+    async fn answer(&self, conn: &mut impl AsyncConn) -> Result<(), String> {
+        conn.patience(ASK_PATIENCE);
+        let mut copy = self.state.lock().await.device.session_snapshot();
+        ask::answer(
+            &mut copy,
+            conn,
+            &|peer: &MemberKey| self.is_member(peer),
+            async |question: &Question| self.host.find(question).await,
+        )
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("{error:?}"))
+    }
+
+    /// Asks the member with this fingerprint. Fails with `not_a_member` or
+    /// `not_reached`.
+    async fn ask(&self, device: &str, question: &Question) -> Result<Option<Vec<u8>>, JsError> {
+        let not_reached = || JsError::new("not_reached");
+        let to = self
+            .named(device)
+            .ok_or_else(|| JsError::new("not_a_member"))?;
+        let node = self.node.borrow().clone().ok_or_else(not_reached)?;
+        let mut copy = self.state.lock().await.device.session_snapshot();
+        let mut conn = node.connect(to).await.map_err(|_| not_reached())?;
+        conn.patience(ASK_PATIENCE);
+        let asked = ask::ask(&mut copy, &mut conn, &to, question).await;
+        conn.finish().await;
+        match asked {
+            Ok(Asked::Answer(answer)) => Ok(answer),
+            Err(SessionError::NotMember(_)) => Err(JsError::new("not_a_member")),
+            Ok(Asked::Other(_)) | Err(_) => Err(not_reached()),
+        }
+    }
+
+    /// The other member whose fingerprint the device map shows.
+    fn named(&self, fingerprint: &str) -> Option<MemberKey> {
+        let shown = self.shown.borrow();
+        let mut named = shown.devices.iter().filter(|device| {
+            device.status == DeviceStatus::Member && device.key.hex()[..16] == *fingerprint
+        });
+        let found = named.next()?.key;
+        named.next().is_none().then_some(found)
+    }
+
+    async fn exchange(
+        &self,
+        conn: &mut impl AsyncConn,
+        initiator: bool,
+    ) -> Result<MemberKey, String> {
         let mut snapshot = {
             let mut state = timeout(BUSY, self.state.lock())
                 .await
@@ -240,13 +358,7 @@ impl Inner {
         };
         // Ends the session once this device learned that the other one was
         // removed.
-        let gate = |peer: &MemberKey| {
-            !self.stopping.get()
-                && self
-                    .state
-                    .try_lock()
-                    .map_or(true, |state| state.device.roster.is_member(peer))
-        };
+        let gate = |peer: &MemberKey| self.is_member(peer);
         let outcome = run_async(&mut snapshot, &mut NoSave, conn, initiator, &gate).await;
         let mut state = self.state.lock().await;
         if self.stopping.get() {
@@ -262,9 +374,7 @@ impl Inner {
             .map_err(|error| format!("merge back: {error:?}"))?;
         let ops = snapshot.roster.missing_for(&state.device.roster.ids());
         state
-            .device
-            .roster
-            .receive(&ops)
+            .change(|state| state.device.roster.receive(&ops))
             .map_err(|error| format!("merge back roster: {error:?}"))?;
         state.device.refresh_cutoffs();
         state.device.replica.take_answers(&snapshot.replica);
@@ -279,7 +389,7 @@ impl Inner {
             let _ = self.host.keep_contacts(&state.contacts.to_text()).await;
         }
         self.reconcile(&mut state).await?;
-        peer.map(|_| ())
+        peer.map(|outcome| outcome.peer)
     }
 
     /// Dials every member that is due, each on its own, so one that is off
@@ -470,7 +580,8 @@ impl Mesh {
         Ok(Self(Rc::new(Inner {
             host,
             secret,
-            state: Mutex::new(State {
+            private: RefCell::default(),
+            state: Live::new(State {
                 // A record that was cut off is dropped by the next save.
                 persisted: kept,
                 outdated: kept < log.len(),
@@ -605,11 +716,73 @@ impl Mesh {
         state.device.replica.read_note_version(&path, &revision)
     }
 
+    /// The versions of a note that another member keeps itself (JSON).
+    /// Rejects with `not_reached` or `not_a_member`.
+    pub async fn device_versions(&self, device: String, path: String) -> Result<String, JsError> {
+        let answer = self.0.ask(&device, &Question::Versions { path }).await?;
+        let rows = AskedVersion::listed(answer.as_deref());
+        Ok(serde_json::to_string(&rows).unwrap_or_else(|_| "[]".into()))
+    }
+
+    /// The bytes of one of them, exactly those its list named.
+    pub async fn device_version(
+        &self,
+        device: String,
+        path: String,
+        revision: String,
+    ) -> Result<Option<Vec<u8>>, JsError> {
+        let wanted = revision.clone();
+        let question = Question::Version { path, revision };
+        let answer = self.0.ask(&device, &question).await?;
+        Ok(answer.filter(|bytes| crate::host::revision(bytes) == wanted))
+    }
+
+    /// Which members the user calls their own, by fingerprint, and what
+    /// changed for them: names and texts in turn. They hear of it now.
+    pub fn set_private(&self, own: Vec<String>, changed: Vec<String>) {
+        let own: BTreeSet<MemberKey> = own.iter().filter_map(|name| self.0.named(name)).collect();
+        let mut private = self.0.private.borrow_mut();
+        let news = private.own != own || !changed.is_empty();
+        private.received.retain(|from, _| own.contains(from));
+        private.own = own;
+        let mut changed = changed.into_iter();
+        while let (Some(name), Some(text)) = (changed.next(), changed.next()) {
+            if private::fits(&name, text.as_bytes()) {
+                private.records.insert(name, text.into_bytes().into());
+            }
+        }
+        if news {
+            self.0.soon.notify_one();
+        }
+    }
+
+    /// Takes what the user's other devices sent, as JSON:
+    /// `{"records":[[device,[[name,text],…]],…],"says":{device:bool},"held":n}`,
+    /// with how many records of this one are held for them: none after a start.
+    pub fn take_private(&self) -> String {
+        let mut private = self.0.private.borrow_mut();
+        let name = |key: &MemberKey| key.hex()[..16].to_owned();
+        let records: Vec<_> = std::mem::take(&mut private.received)
+            .into_iter()
+            .map(|(from, records)| {
+                let texts = records
+                    .into_iter()
+                    .filter_map(|(id, bytes)| Some((id, String::from_utf8(bytes.to_vec()).ok()?)));
+                (name(&from), texts.collect::<Vec<_>>())
+            })
+            .collect();
+        let says = private.says.iter();
+        let says: BTreeMap<_, _> = says.map(|(key, own)| (name(key), *own)).collect();
+        serde_json::json!({ "records": records, "says": says, "held": private.records.len() })
+            .to_string()
+    }
+
     /// Removes members by the fingerprints the map shows, all or none.
     /// Rejects with `unknown`, `not_a_member`, `this_device`, or `not_saved`.
     pub async fn remove_devices(&self, fingerprints: Vec<String>) -> Result<(), JsError> {
         let mut state = self.0.state.lock().await;
-        map::remove(&mut state.device, &fingerprints).map_err(|error| {
+        let removed = state.change(|state| map::remove(&mut state.device, &fingerprints));
+        removed.map_err(|error| {
             JsError::new(match error {
                 NotRemoved::Unknown => "unknown",
                 NotRemoved::NotAMember => "not_a_member",

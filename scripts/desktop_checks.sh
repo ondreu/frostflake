@@ -127,6 +127,14 @@ rest3_scripts() {
   node scripts/desktop_server_setup.mjs "$desktop" target/debug
 }
 
+# The desktop app and the web app as two devices of one user. Needs a built
+# apps/web/dist, which the desktop build does not make.
+devices_scripts() {
+  local desktop=$1
+  step "own devices, desktop and web"
+  node scripts/own_devices.mjs "$desktop" target/debug/examples/local_relay
+}
+
 # Each entry point starts one display/driver, then runs its scripts in order.
 # `rest` keeps the original sequence for the local gate and default invocation.
 window() {
@@ -143,6 +151,8 @@ rest() {
   rest1_scripts "$desktop"
   rest2_scripts "$desktop"
   rest3_scripts "$desktop"
+  if [[ -f apps/web/dist/index.html ]]; then devices_scripts "$desktop"
+  else printf 'NOT RUN: own_devices.mjs needs apps/web/dist (npm --prefix apps/web run build)\n'; fi
 }
 
 rest1() {
@@ -166,6 +176,13 @@ rest3() {
   rest3_scripts "$desktop"
 }
 
+devices() {
+  local desktop
+  desktop="$(desktop_path)"
+  start_display
+  devices_scripts "$desktop"
+}
+
 case "$part" in
   all)    build; window "$@"; rest "$@" ;;
   build)  build ;;
@@ -174,9 +191,10 @@ case "$part" in
   rest1)  rest1 "$@" ;;
   rest2)  rest2 "$@" ;;
   rest3)  rest3 "$@" ;;
+  devices) devices ;;
   *) printf 'unknown --ci-part: %s\n' "$part" >&2; exit 2 ;;
 esac
 
-if [[ "$part" == all || "$part" == rest || "$part" == rest1 || "$part" == rest2 || "$part" == rest3 ]]; then
+if [[ "$part" == all || "$part" == rest || "$part" == rest1 || "$part" == rest2 || "$part" == rest3 || "$part" == devices ]]; then
   printf '\nDesktop checks passed.\n'
 fi

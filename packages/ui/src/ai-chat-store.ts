@@ -1,11 +1,13 @@
 // Conversations with the AI, kept on this device (never in the vault), a list
 // for each vault. The dock and the workspace read the same store, so a chat
-// started in one continues in the other.
+// started in one continues in the other. The user's own devices tell each
+// other what is in it (`own-sync.ts`).
 import {
-  addressOf, agentConfig, agentKey, agentWaits, destinationOf, loadAiKey, noteAiStatus, readAgentLink, readAiConfig, readAiKey, redactKey, shareModeNow, writeAgentLink,
+  addressOf, agentConfig, agentKey, agentWaits, destinationOf, loadAiKey, localElsewhere, localElsewhereText, noteAiStatus, readAgentLink, readAiConfig, readAiKey, redactKey, shareModeNow, writeAgentLink,
   writeAiConfig,
 } from "./ai-config.ts";
 import { publishConnection, refreshConnections, setConnectionHost } from "./ai-connection.ts";
+import { chatText, exchangesOf, goneText, mergeChats, readChatRecord, sharedChat, sharedEntry, timeIn, canonical } from "./ai-chat-merge.ts";
 import { runAgent, systemPrompt, titleFrom, type Phase } from "./ai-agent.ts";
 import { assistantPrompt, FROSTY, frosty, loadAssistants, memoryLines, readMemory, type Assistant } from "./ai-assistants.ts";
 import { attachmentName, prepareAttachments, type Attachment, type ShareItem } from "./ai-attachments.ts";
@@ -24,7 +26,8 @@ export type ChangeStatus = "pending" | "applying" | "applied" | "declined" | "un
 export type { ShareItem };
 export type ShareStatus = "pending" | "sent" | "withheld";
 
-export type Entry =
+/** `rev` counts what became of an entry since it was added: the higher one is the later state. */
+export type Entry = { rev?: number } & (
   | { kind: "user"; id: string; text: string; attached?: string;
     /** Names of the other things sent along, and of the skill that was run. */
     attachments?: string[]; skill?: string }
@@ -43,7 +46,7 @@ export type Entry =
   | { kind: "share"; id: string; destination: string; items: ShareItem[]; status: ShareStatus; previous?: string;
     /** Sent without asking, as the settings say. */
     auto?: boolean }
-  | { kind: "error"; id: string; text: string };
+  | { kind: "error"; id: string; text: string });
 
 export type Conversation = {
   id: string; title: string; updated: number; entries: Entry[]; turns: ChatTurn[];
@@ -61,6 +64,8 @@ export type Conversation = {
   memory?: string[];
   /** The chat began on selected text: the only place it may write. */
   scope?: SelectionScope;
+  /** When the user chose `address`, and before when a message no longer counts: they did not want it sent there. */
+  addressAt?: number; since?: number;
 };
 
 export type ChatState = {
@@ -78,7 +83,15 @@ const storeKey = (vault: string) => vault ? `${STORE_KEY}:${vault}` : STORE_KEY;
 let active = "";
 
 let seq = 0;
-const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
+let latest = 0;
+/** The time now, but always later than anything seen: also when another device's clock is ahead of this one. */
+const clock = () => latest = Math.max(Date.now(), latest + 1);
+const newId = (prefix: string) => `${prefix}-${clock().toString(36)}-${(seq++).toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
+/** What another device wrote comes before whatever is written here next. */
+function heard(conversation: Conversation) {
+  latest = Math.max(latest, ...conversation.entries.map((entry) => timeIn(entry.id)), ...conversation.turns.map((turn) => turn.role === "user" ? turn.at ?? 0 : 0),
+    conversation.addressAt ?? 0, conversation.since ?? 0);
+}
 
 function settled(conversation: Conversation): Conversation {
   return {
@@ -91,6 +104,8 @@ function settled(conversation: Conversation): Conversation {
       : entry.kind === "share" && entry.status === "pending" ? { ...entry, status: "withheld" as const, items: withoutLines(entry.items) }
       : entry.kind === "search" && entry.status === "pending" ? { ...entry, status: "declined" as const }
       : entry.kind === "assistant" ? { ...entry, streaming: false } : entry),
+    // Turns from before they had a time keep their order.
+    turns: conversation.turns.map((turn, index) => turn.role === "user" && turn.at === undefined ? { ...turn, at: index + 1 } : turn),
   };
 }
 
@@ -104,6 +119,21 @@ function parseKept(raw: string | null | undefined): Kept {
     if (saved && Array.isArray(saved.conversations)) return { conversations: saved.conversations.filter((item: Conversation) => item?.id && Array.isArray(item.entries)), currentId: saved.currentId ?? null };
   } catch { /* unreadable: start empty */ }
   return { conversations: [], currentId: null };
+}
+
+// Chats deleted on one of the user's devices, by ID, with the state they were
+// deleted in: another device or window that still has one drops it, unless
+// something was written in it since. Every one is kept: a device that was off
+// for a year still has the chat.
+const GONE_KEY = "pkm-ai-chats-gone";
+function readGone(vault: string): Record<string, number> {
+  try {
+    const saved = JSON.parse(globalThis.localStorage?.getItem(`${GONE_KEY}:${vault}`) ?? "null");
+    return saved && typeof saved === "object" ? saved : {};
+  } catch { return {}; }
+}
+function writeGone(vault: string, gone: Record<string, number>) {
+  try { globalThis.localStorage?.setItem(`${GONE_KEY}:${vault}`, JSON.stringify(gone)); } catch { /* storage full or blocked */ }
 }
 
 /** Each vault's list as this window last read or wrote it, to see what another window did since. */
@@ -202,7 +232,7 @@ function write(vault: string, conversations: Conversation[], currentId: string |
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** What the model is sent, with the consent it was given under: these belong together. */
-const context = ({ turns, address, shared, consent, links, memory, scope }: Conversation) => ({ turns, address, shared, consent, links, memory, ...(scope ? { scope } : {}) });
+const context = ({ turns, address, addressAt, since, shared, consent, links, memory, scope }: Conversation) => ({ turns, address, addressAt, since, shared, consent, links, memory, ...(scope ? { scope } : {}) });
 
 /** One chat that two windows wrote to since `base`: every message of both stays. The model goes on from this window's exchange, unless only the other one went on. */
 function joined(mine: Conversation, theirs: Conversation, base: Conversation | undefined): Conversation {
@@ -221,6 +251,8 @@ function joined(mine: Conversation, theirs: Conversation, base: Conversation | u
 function withOthers(vault: string, mine: Conversation[]): Conversation[] {
   const raw = rawList(vault);
   if (raw === null || raw === (seen.get(vault) ?? null)) return mine;
+  const gone = readGone(vault);
+  mine = mine.filter((item) => item.updated > (gone[item.id] ?? -1));
   const base = new Map(parseKept(seen.get(vault)).conversations.map((item) => [item.id, settled(item)]));
   const theirs = new Map(parseKept(raw).conversations.filter((item) => !deleted.has(item.id)).map((item) => [item.id, settled(item)]));
   const all = mine.map((item) => {
@@ -242,6 +274,69 @@ function persist(vault: string) {
 /** Whether the last change to this vault's chats could not be kept on the device. */
 export const chatsNotKept = () => full.has(active);
 
+/** Another window wrote to the open vault's chats: they show here, too. */
+function fromStorage(event: StorageEvent) {
+  if (event.key !== storeKey(active) || !states.has(active)) return;
+  const state = chatState(active);
+  // While a reply is written, its next save brings both together.
+  if (state.running) return;
+  const conversations = withOthers(active, state.conversations);
+  seen.set(active, rawList(active));
+  set({ ...state, conversations }, false);
+}
+
+// ----- the user's other devices -----
+
+/** A vault's chats for the user's other devices, by ID: a chat, or that it was deleted. One being answered waits; `tooLong` are left out. */
+export function chatRecords(vault: string): { records: Map<string, string>; tooLong: number } {
+  const records = new Map(Object.entries(readGone(vault)).map(([id, gone]) => [id, goneText(id, gone)]));
+  const { conversations, running, currentId } = chatState(vault);
+  let tooLong = 0;
+  for (const item of conversations) {
+    if (!item.entries.length || (running && item.id === currentId)) continue;
+    const text = chatText(sharedChat(settled(item)));
+    if (text) records.set(item.id, text); else tooLong++;
+  }
+  return { records, tooLong };
+}
+/** Changes whenever `chatRecords` may. */
+export const chatsMark = (vault: string): unknown => chatState(vault);
+
+/** Takes what another of the user's devices sent about a chat. Nothing written here is lost by it. False: not now, this chat is being answered. */
+export function takeChatRecord(vault: string, text: string): boolean {
+  const record = readChatRecord(text);
+  if (!record) return true;
+  const state = chatState(vault);
+  if (state.running && state.currentId === record.id) return false;
+  const here = state.conversations.find((item) => item.id === record.id);
+  const gone = readGone(vault);
+  const others = state.conversations.filter((item) => item !== here);
+  if ("gone" in record) {
+    // Written to here since: it stays, and comes back there.
+    if ((here && here.updated > record.gone) || (gone[record.id] ?? -1) >= record.gone) return true;
+    writeGone(vault, { ...gone, [record.id]: record.gone });
+    if (here) set({ ...state, conversations: others, currentId: state.currentId === record.id ? null : state.currentId }, true, vault);
+    return true;
+  }
+  if ((gone[record.id] ?? -1) >= record.chat.updated) return true;
+  if (record.id in gone) { const { [record.id]: _, ...left } = gone; writeGone(vault, left); }
+  deleted.delete(record.id);
+  const before = here && sharedChat(settled(here));
+  const merged = before ? mergeChats(before, record.chat) : mergeChats(record.chat, record.chat);
+  if (before && canonical(before) === canonical(merged)) return true;
+  // What this window alone knows stays with what did not change: a picture, an open Undo, a yes given here.
+  const entries = new Map(here?.entries.map((entry) => [canonical(sharedEntry(entry)), entry]));
+  const exchanges = new Map(here && exchangesOf(here.turns).map((one, index) => [canonical(exchangesOf(before!.turns)[index].turns), one.turns]));
+  const next: Conversation = { ...merged,
+    entries: merged.entries.map((entry) => entries.get(canonical(entry)) ?? entry),
+    turns: exchangesOf(merged.turns).flatMap((one) => exchanges.get(canonical(one.turns)) ?? one.turns),
+    // A yes for this chat counts while all of it goes to the address it was given for.
+    ...(here && here.address === merged.address ? { ...(here.consent ? { consent: here.consent } : {}), ...(here.memory ? { memory: here.memory } : {}) } : {}) };
+  heard(next);
+  set({ ...state, conversations: [next, ...others].sort((a, b) => b.updated - a.updated) }, true, vault);
+  return true;
+}
+
 function set(next: ChatState, save = true, vault = active) {
   states.set(vault, next);
   if (save) persist(vault);
@@ -249,8 +344,12 @@ function set(next: ChatState, save = true, vault = active) {
 }
 
 export function subscribeChat(listener: () => void): () => void {
+  if (!listeners.size) globalThis.addEventListener?.("storage", fromStorage);
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) globalThis.removeEventListener?.("storage", fromStorage);
+  };
 }
 
 export function currentConversation(vault = active): Conversation | null {
@@ -284,7 +383,7 @@ function withEntry(entryId: string): Conversation | undefined {
 function patchEntry(conversationId: string, entryId: string, change: Partial<Entry>, save = true) {
   update(conversationId, (conversation) => ({
     ...conversation,
-    entries: conversation.entries.map((entry) => entry.id === entryId ? { ...entry, ...change } as Entry : entry),
+    entries: conversation.entries.map((entry) => entry.id === entryId ? { ...entry, ...change, rev: (entry.rev ?? 0) + 1 } as Entry : entry),
   }), save);
 }
 
@@ -304,6 +403,8 @@ export function deleteChat(id: string) {
   if (chatState().running && chatState().currentId === id) return;
   const current = chatState();
   const conversations = current.conversations.filter((conversation) => conversation.id !== id);
+  const gone = current.conversations.find((conversation) => conversation.id === id);
+  if (gone?.entries.length) writeGone(active, { ...readGone(active), [id]: gone.updated });
   deleted.add(id);
   attached.delete(id);
   set({ ...current, conversations, currentId: current.currentId === id ? null : current.currentId });
@@ -464,7 +565,7 @@ export async function undoChange(entryId: string, changed?: (path: string) => vo
     patchEntry(conversation.id, entryId, { status: "undone", canUndo: false });
     for (const path of new Set([item.change.preview.path, ...item.change.also ?? []])) changed?.(path);
     // The model learns about it with the next message.
-    update(conversation.id, (current) => ({ ...current, turns: [...current.turns, { role: "user", text: `(I undid: ${item.change.title}.)` }] }));
+    update(conversation.id, (current) => ({ ...current, turns: [...current.turns, { role: "user", at: clock(), text: `(I undid: ${item.change.title}.)` }] }));
   } catch (error) {
     patchEntry(conversation.id, entryId, { note: (error as Error)?.message ?? String(error), canUndo: false });
   }
@@ -541,7 +642,7 @@ export async function sendMessage(options: SendOptions) {
   }
   const userEntry: Entry = { kind: "user", id: newId("u"), text: typed || skill!.name, ...(options.note ? { attached: options.note.path } : {}),
     ...(attachments.length ? { attachments: attachments.map(attachmentName) } : {}), ...(skill ? { skill: skill.name } : {}) };
-  update(id, (current) => ({ ...current, updated: Date.now(), entries: [...current.entries, userEntry],
+  update(id, (current) => ({ ...current, updated: Math.max(Date.now(), current.updated + 1), entries: [...current.entries, userEntry],
     links: [...new Set([...current.links ?? [], ...urlsIn(text)])] }));
   set({ ...chatState(vault), running: true, phase: { at: "waiting" } }, false, vault);
   const controller = new AbortController();
@@ -565,9 +666,9 @@ export async function sendMessage(options: SendOptions) {
   if (before && before.address !== address && earlier.length) {
     const previous = before.address ? destinationOf(before.address) : "another address";
     const send = await askShare(id, assistant.id, address, earlier.map((item) => ({ ...item, label: `Earlier: ${item.label}` })), signal, previous);
-    if (!send) update(id, (current) => ({ ...current, turns: [], shared: [], consent: undefined }));
+    if (!send) update(id, (current) => ({ ...current, turns: [], shared: [], consent: undefined, since: clock() }));
   }
-  update(id, (current) => ({ ...current, address, ...(current.address === address ? {} : { memory: undefined }) }));
+  update(id, (current) => ({ ...current, address, ...(current.address === address ? {} : { memory: undefined, addressAt: clock() }) }));
   // Attached content goes only after the user has seen it named and sized, and said yes.
   let prepared: Awaited<ReturnType<typeof prepareAttachments>> = { items: [], documents: [], images: [] };
   if (options.note || attachments.length) {
@@ -597,7 +698,7 @@ export async function sendMessage(options: SendOptions) {
     finish();
     return;
   }
-  const userTurn: ChatTurn = { role: "user", text: [...prepared.documents, text].join("\n\n"), ...(prepared.images.length ? { images: prepared.images } : {}) };
+  const userTurn: ChatTurn = { role: "user", at: clock(), text: [...prepared.documents, text].join("\n\n"), ...(prepared.images.length ? { images: prepared.images } : {}) };
   update(id, (current) => ({ ...current, turns: [...current.turns, userTurn] }));
   /** What each tool call read, for the consent card. */
   const reads = new Map<string, { label: string; paths: string[] }>();
@@ -644,7 +745,7 @@ export async function sendMessage(options: SendOptions) {
         if (turn.role === "assistant" && !turn.text && !turn.toolCalls?.length) {
           update(id, (current) => ({ ...current, entries: [...current.entries, { kind: "error", id: newId("e"), text: "The model sent an empty answer." }] }), false);
         }
-        update(id, (current) => ({ ...current, updated: Date.now(), turns: [...current.turns, turn] }));
+        update(id, (current) => ({ ...current, updated: Math.max(Date.now(), current.updated + 1), turns: [...current.turns, turn] }));
       },
       private: (call, result) => resultCarriesVaultContent(call.name, result),
       share: (results) => askShare(id, assistant.id, address, results.map(({ call, result }) => ({
@@ -717,6 +818,9 @@ export async function sendMessage(options: SendOptions) {
       : redactKey(`Something went wrong: ${(error as Error)?.message ?? String(error)}`, key);
     addEntry(id, { kind: "error", id: newId("e"), text: message });
     if (!stopped && !answered) noteAiStatus({ problem: message }, config);
+    // The address is another device's own computer: nothing answers it here.
+    const elsewhere = stopped || answered ? null : localElsewhere(assistant.id);
+    if (elsewhere !== null) addEntry(id, { kind: "error", id: newId("e"), text: localElsewhereText(elsewhere) });
     if (prepared.images.length && !answered && !stopped) {
       // The image must not make every later message fail too.
       update(id, (current) => ({ ...current, turns: current.turns.map((turn) => turn === userTurn
@@ -750,6 +854,7 @@ export function resetChatStore() {
   seen.clear();
   full.clear();
   deleted.clear();
+  latest = 0;
   older = null;
   active = "";
   states.set("", { conversations: [], currentId: null, running: false });

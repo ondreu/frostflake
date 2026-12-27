@@ -17,6 +17,16 @@ use pkm_core::paths::path_key;
 
 use crate::{Device, Hash, VersionId};
 
+/// Files that stay on the device although the folder's rules let them sync:
+/// where the user's AI requests go. Every member of a group gets every synced
+/// file, and some may be other people. The user's own devices tell each other
+/// apart from the vault ([`crate::private`]).
+pub fn stays_here(path: &str) -> bool {
+    let key = path_key(path);
+    key.strip_prefix(".frostflake/connections")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// A vault folder, as the shared core exposes it for sync.
 pub trait Disk {
     type Error: std::fmt::Debug;
@@ -442,6 +452,12 @@ pub async fn reconcile_async<D: AsyncDisk>(
             .into_iter()
             .map(path_key),
     );
+    apart.extend(
+        known
+            .iter()
+            .filter(|path| stays_here(path))
+            .map(|path| path_key(path)),
+    );
     // 1. Disk changes become writes on top of what the disk showed.
     let mut groups: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     let listed = disk.list().await.map_err(ReconcileError::Disk)?;
@@ -453,6 +469,9 @@ pub async fn reconcile_async<D: AsyncDisk>(
             .map(path_key),
     );
     for (path, revision) in listed {
+        if stays_here(&path) {
+            continue;
+        }
         groups
             .entry(path_key(&path))
             .or_default()
@@ -552,6 +571,12 @@ pub async fn reconcile_async<D: AsyncDisk>(
         more.map_err(ReconcileError::Disk)?
             .into_iter()
             .map(path_key),
+    );
+    waiting.extend(
+        shown
+            .iter()
+            .filter(|path| stays_here(path))
+            .map(|path| path_key(path)),
     );
     waiting.extend(apart);
     let mut folders: BTreeMap<String, String> = BTreeMap::new();

@@ -335,6 +335,7 @@ impl PairingHost {
             info: Info {
                 device: service.device_name(),
                 notebook: options.notebook,
+                key: Some(service.status().device),
             },
             service,
             server_key: options.server_key,
@@ -892,6 +893,8 @@ pub enum JoinStatus {
         notebook: String,
         /// This device's fingerprint, as the other screen shows it.
         fingerprint: String,
+        /// The other device's, when it told it already.
+        from: Option<String>,
         way: Way,
         confirmed: bool,
     },
@@ -950,18 +953,37 @@ pub struct Admitted {
     /// Where the other device accepts sessions, when it is on this network.
     pub peer: Option<SocketAddr>,
     pub notebook: String,
+    /// The other device's name, and its key when it told it before.
+    host: (String, Option<MemberKey>),
     way: Way,
     link: Link,
+}
+
+/// What came of an [`Admitted`].
+pub struct Settled {
+    pub state: MeshState,
+    /// Whether the notes are here; else the next round brings them.
+    pub synced: bool,
+    /// The device that let this one in, when only the session told its key:
+    /// the user was not asked whose it is.
+    pub unasked: Option<Unasked>,
+}
+
+/// A device whose owner the user still has to name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Unasked {
+    pub name: String,
+    pub fingerprint: String,
 }
 
 impl Admitted {
     /// Gives the device its home in `state_dir` and brings the notes to
     /// `vault` over the same connection. The device is a member whatever
-    /// happens to that first sync: `false` when it was cut short and the
-    /// next round has to finish it.
-    pub fn settle(self, state_dir: &Path, vault: &Vault) -> Result<(MeshState, bool), StateError> {
+    /// happens to that first sync.
+    pub fn settle(self, state_dir: &Path, vault: &Vault) -> Result<Settled, StateError> {
         let Self {
             device,
+            host: (name, told),
             way,
             mut link,
             ..
@@ -975,11 +997,22 @@ impl Admitted {
             Way::Relay => Via::Relay,
         };
         let synced = outcome.is_ok() && written.is_ok();
+        let unasked = match (&outcome, told) {
+            (Ok(outcome), None) => Some(Unasked {
+                name,
+                fingerprint: fingerprint(&outcome.peer),
+            }),
+            _ => None,
+        };
         if let Ok(outcome) = outcome {
             let _ = state.record_contact(outcome.peer, via, &outcome);
         }
         link.hang_up();
-        Ok((state, synced))
+        Ok(Settled {
+            state,
+            synced,
+            unasked,
+        })
     }
 }
 
@@ -1484,6 +1517,7 @@ impl Search {
             device: found.joiner.info.device.clone(),
             notebook: found.joiner.info.notebook.clone(),
             fingerprint: fingerprint(&self.key.member_key()),
+            from: found.joiner.info.key.as_ref().map(fingerprint),
             way: found.way,
             confirmed: false,
         };
@@ -1518,6 +1552,7 @@ impl Search {
                 .filter(|_| gift.port != 0)
                 .map(|ip| SocketAddr::new(ip, gift.port)),
             notebook: found.joiner.info.notebook,
+            host: (found.joiner.info.device, found.joiner.info.key),
             way: found.way,
             link: found.link,
         })

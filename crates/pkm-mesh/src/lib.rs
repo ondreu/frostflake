@@ -34,6 +34,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+pub mod ask;
 pub mod contacts;
 pub mod disk;
 pub mod handshake;
@@ -42,6 +43,7 @@ mod keep;
 pub mod map;
 pub mod membership;
 pub mod passphrase;
+pub mod private;
 pub mod relay;
 pub mod session;
 pub mod store;

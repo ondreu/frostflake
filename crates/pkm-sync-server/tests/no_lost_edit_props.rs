@@ -1127,3 +1127,31 @@ fn collision_winner_merged_edit_is_kept() {
         );
     }
 }
+
+/// A note deleted elsewhere and renamed here before this device heard of it:
+/// the renamed note reaches the others.
+#[test]
+fn a_note_renamed_here_and_deleted_there_reaches_every_device() {
+    let ops = [
+        Op::Edit {
+            device: 2,
+            slot: 0,
+            token: 0,
+        },
+        Op::DropReply { device: 2 },
+        Op::Sync { device: 0 },
+        Op::Delete { device: 2, slot: 0 },
+        Op::Sync { device: 2 },
+        Op::Edit {
+            device: 0,
+            slot: 1,
+            token: 1,
+        },
+        Op::Rename {
+            device: 0,
+            from: 0,
+            to: 2,
+        },
+    ];
+    let _ = run(&ops, 3);
+}

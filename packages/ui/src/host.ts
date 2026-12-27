@@ -1,6 +1,7 @@
 // The note host connects the shared editor to its platform: Tauri commands on
 // desktop and mobile, browser storage on the web.
 
+import type { OwnSyncHost } from "./own-sync.ts";
 import { t } from "./i18n";
 import { workerFailedMessage } from "./worker-failed";
 
@@ -1790,6 +1791,18 @@ export interface NoteHost {
   listLocalVersions?(path: string): Promise<LocalVersion[]>;
   /** Exact bytes of one local snapshot, as the note's source text. */
   readLocalVersion?(path: string, revision: string): Promise<Snapshot>;
+  /**
+   * The other devices of this vault's group, for the versions of a note only
+   * they keep. Those are listed when a history is opened, and read one at a
+   * time when chosen; nothing is copied. A device that is off or gone throws
+   * `{kind: "failed", code: "device_not_reached"}`, one of another group or a
+   * removed one `not_a_member`.
+   */
+  historyDevices?(): Promise<{ id: string; name: string }[]>;
+  listDeviceVersions?(device: string, path: string): Promise<LocalVersion[]>;
+  readDeviceVersion?(device: string, path: string, revision: string): Promise<Snapshot>;
+  /** The AI setup and the chats of the user's own devices (`own-sync.ts`). */
+  ownSync?: OwnSyncHost;
   /** Vault-level deleted files: snapshot tombstones plus the vault trash. */
   listRecentlyDeleted?(): Promise<DeletedEntry[]>;
   /** Restores a deleted file additively at its original or next free path. */

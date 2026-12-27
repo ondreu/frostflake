@@ -26,7 +26,7 @@ use pkm_mesh_native::{
     internet::{Internet, RelayState},
     pair::PairingHost,
     relay::{KeptRelay, PUBLIC_HOST, RelayChoice, RelayLink},
-    service::{MeshService, RemoveError},
+    service::{AskError, AskedVersion, MeshService, RemoveError},
     setup::{self, KitDraft},
     state::MeshState,
 };
@@ -1550,6 +1550,126 @@ pub async fn mesh_remove_devices(
                     )
                 }
             })
+    })
+    .await
+}
+
+/// What the user's other devices sent, for the window (`own-sync.ts`).
+#[derive(Serialize)]
+pub struct ReceivedView {
+    /// A device's fingerprint and its records: names and texts.
+    records: Vec<(String, Vec<(String, String)>)>,
+    /// Which of them call this device their user's own, too.
+    says: std::collections::BTreeMap<String, bool>,
+    /// How many of this one's are held for them: none after a start.
+    held: usize,
+}
+
+/// Which members the user calls their own, and what changed for them. The
+/// records hold AI keys: they are kept in memory and go to those devices
+/// alone, never to a log, an error or a file.
+#[tauri::command]
+pub async fn mesh_set_private(
+    session: tauri::State<'_, Session>,
+    own: Vec<String>,
+    changed: Vec<(String, String)>,
+) -> Result<(), CommandError> {
+    let Some(run) = session.current()?.mesh() else {
+        return Ok(());
+    };
+    run_blocking(move || {
+        let changed = changed
+            .into_iter()
+            .map(|(name, text)| (name, text.into_bytes().into()))
+            .collect();
+        run.service.set_private(&own, changed);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn mesh_take_private(
+    session: tauri::State<'_, Session>,
+) -> Result<Option<ReceivedView>, CommandError> {
+    let Some(run) = session.current()?.mesh() else {
+        return Ok(None);
+    };
+    let name = |key: &pkm_mesh::MemberKey| key.hex()[..16].to_owned();
+    let taken = run.service.take_private();
+    let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).ok();
+    Ok(Some(ReceivedView {
+        records: taken
+            .records
+            .iter()
+            .map(|(from, records)| {
+                let texts = records
+                    .iter()
+                    .filter_map(|(id, bytes)| Some((id.clone(), text(bytes)?)));
+                (name(from), texts.collect())
+            })
+            .collect(),
+        says: taken
+            .says
+            .iter()
+            .map(|(key, own)| (name(key), *own))
+            .collect(),
+        held: taken.held,
+    }))
+}
+
+fn not_asked(error: &AskError) -> CommandError {
+    match error {
+        AskError::NotAMember => failed(
+            "not_a_member",
+            "That device is not in the group any more, or this one is not.",
+        ),
+        AskError::NotReached => failed(
+            "device_not_reached",
+            "The other device is off or cannot be reached now.",
+        ),
+    }
+}
+
+/// The versions of a note that another device of the group keeps itself.
+#[tauri::command]
+pub async fn mesh_device_versions(
+    session: tauri::State<'_, Session>,
+    device: String,
+    path: String,
+) -> Result<Vec<AskedVersion>, CommandError> {
+    let open = session.current()?;
+    run_blocking(move || {
+        let run = running(&open)?;
+        run.service
+            .device_versions(&device, &path)
+            .map_err(|error| not_asked(&error))
+    })
+    .await
+}
+
+/// The text of one of them.
+#[tauri::command]
+pub async fn mesh_device_version(
+    session: tauri::State<'_, Session>,
+    device: String,
+    path: String,
+    revision: String,
+) -> Result<String, CommandError> {
+    let open = session.current()?;
+    run_blocking(move || {
+        let run = running(&open)?;
+        let bytes = run
+            .service
+            .device_version(&device, &path, &revision)
+            .map_err(|error| not_asked(&error))?
+            .ok_or_else(|| {
+                failed(
+                    "version_not_found",
+                    "That version is no longer kept on the other device.",
+                )
+            })?;
+        String::from_utf8(bytes).map_err(|_| failed("not_text", "This version is not UTF-8 text."))
     })
     .await
 }

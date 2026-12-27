@@ -279,11 +279,14 @@ fn join(args: &Args, state_dir: &Path) -> Result<(), String> {
         search.join().expect("the search does not panic")
     })
     .map_err(|problem| format!("pairing: {problem:?}"))?;
-    let (state, synced) = admitted
+    let settled = admitted
         .settle(state_dir, &vault)
         .map_err(|error| error.to_string())?;
-    println!("joined; this device is {}", state.device.member_key().hex());
-    if !synced {
+    println!(
+        "joined; this device is {}",
+        settled.state.device.member_key().hex()
+    );
+    if !settled.synced {
         println!("the notes did not all arrive; the next sync brings the rest");
     }
     Ok(())

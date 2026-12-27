@@ -17,7 +17,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pkm_mesh::{DeviceKey, MemberKey, disk::Report, handshake::PairError, map::NotRemoved};
+pub use pkm_mesh::ask::AskedVersion;
+use pkm_mesh::{
+    DeviceKey, MemberKey,
+    ask::{self, Asked, Question},
+    disk::Report,
+    handshake::PairError,
+    map::NotRemoved,
+    private::{self, Records},
+    session::{Blocking, Conn, Opened, Purpose, at_once},
+};
 use pkm_vault_fs::Vault;
 
 use crate::{
@@ -170,6 +179,53 @@ impl PairingCall {
     }
 }
 
+/// How long another device may take over each step of an answer. A person
+/// waits for it, and a device that sleeps must not keep them.
+const ASK_PATIENCE: Duration = Duration::from_secs(15);
+
+/// What this device and the user's other ones tell each other
+/// ([`pkm_mesh::private`]). In memory only: the app has it from its secret
+/// store and puts there what comes.
+#[derive(Default)]
+struct Private {
+    /// The devices the user called their own.
+    own: BTreeSet<MemberKey>,
+    records: Records,
+    /// Of one name, what a device sent last.
+    received: BTreeMap<MemberKey, Records>,
+    /// Which own devices say the same of this one, as they last said.
+    says: BTreeMap<MemberKey, bool>,
+}
+
+/// What came from the user's other devices since it was last taken.
+#[derive(Default)]
+pub struct Received {
+    /// Which device, and its records.
+    pub records: BTreeMap<MemberKey, Records>,
+    pub says: BTreeMap<MemberKey, bool>,
+    /// How many records of this device are held for them: none after a start.
+    pub held: usize,
+}
+
+fn listed(row: pkm_vault_fs::Snapshot) -> AskedVersion {
+    AskedVersion {
+        revision: row.hash,
+        time: row.time,
+        size: row.size,
+        kind: row.kind,
+        deleted: row.deleted,
+    }
+}
+
+/// Why a question to another device has no answer.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AskError {
+    /// It is no member any more, or this device is none.
+    NotAMember,
+    /// It is off, or cannot be reached from here.
+    NotReached,
+}
+
 pub struct MeshService {
     /// This device's key, for the internet path (it is dialed by it).
     key: Arc<DeviceKey>,
@@ -187,6 +243,9 @@ pub struct MeshService {
     /// window is open.
     calls: Mutex<Option<PairingCall>>,
     heard: Mutex<BTreeSet<String>>,
+    /// Which device answered at an address of the local network.
+    met_at: Mutex<BTreeMap<String, MemberKey>>,
+    private: Mutex<Private>,
     snapshot: Mutex<MeshStatus>,
     /// Wakes [`MeshService::wait_for_writes`]; goes with `snapshot`.
     written: Condvar,
@@ -276,6 +335,8 @@ impl MeshService {
             announce,
             calls: Mutex::new(None),
             heard: Mutex::new(BTreeSet::new()),
+            met_at: Mutex::new(BTreeMap::new()),
+            private: Mutex::default(),
             snapshot: Mutex::new(snapshot),
             written: Condvar::new(),
             rounds: AtomicU64::new(0),
@@ -327,12 +388,243 @@ impl MeshService {
 
     fn session(&self, stream: TcpStream, initiator: bool) -> Option<MemberKey> {
         match NoiseConn::handshake(stream, initiator) {
-            Ok(mut conn) => self.sync_over(&mut conn, initiator, Via::Lan),
+            Ok(mut conn) => self.serve(&mut conn, initiator, Via::Lan),
             Err(error) => {
                 self.log(&format!("session failed: {error}"));
                 None
             }
         }
+    }
+
+    /// What the other device wants of this connection: a question is
+    /// answered, a session runs, and the user's own devices then tell each
+    /// other what is theirs alone. Returns the device a session was with.
+    fn serve(&self, conn: &mut dyn Conn, initiator: bool, via: Via) -> Option<MemberKey> {
+        let peer = if initiator {
+            self.sync_over(conn, true, via)?
+        } else {
+            let first = match conn.recv() {
+                Ok(first) => first,
+                Err(error) => {
+                    self.log(&format!("session failed: {error}"));
+                    return None;
+                }
+            };
+            let purpose = Purpose::of(&first);
+            let mut opened = Opened::new(&mut *conn, first);
+            if purpose == Purpose::Ask {
+                self.answer(&mut opened);
+                return None;
+            }
+            self.sync_over(&mut opened, false, via)?
+        };
+        self.share_private(conn, initiator, peer);
+        Some(peer)
+    }
+
+    fn is_member(&self, key: &MemberKey) -> bool {
+        lock(&self.state).device.roster.is_member(key)
+    }
+
+    /// Exchanges what only the user's own devices know. A failure costs
+    /// nothing: the next session does it again.
+    fn share_private(&self, conn: &mut dyn Conn, initiator: bool, peer: MemberKey) {
+        let mine = {
+            let private = lock(&self.private);
+            private.own.contains(&peer).then(|| private.records.clone())
+        };
+        // Also ends when the user says meanwhile that it is not theirs.
+        let goes_on =
+            || self.is_member(&peer) && !self.stopped() && lock(&self.private).own.contains(&peer);
+        let shared = at_once(private::share(
+            &mut Blocking(conn),
+            initiator,
+            mine.as_ref(),
+            &goes_on,
+        ));
+        // Nothing about the records, and an earlier version just hangs up.
+        let Ok(shared) = shared else { return };
+        let mut private = lock(&self.private);
+        private.says.insert(peer, shared.own);
+        // Not when the user took it back meanwhile.
+        if !shared.received.is_empty() && private.own.contains(&peer) {
+            let from = private.received.entry(peer).or_default();
+            from.extend(shared.received);
+        }
+    }
+
+    /// The devices the user calls their own, by the fingerprints the device
+    /// map shows, and what this device has for them: `changed` replaces the
+    /// records of the same names. They hear of it now.
+    pub fn set_private(&self, own: &[String], changed: Records) {
+        let members: BTreeMap<String, MemberKey> = {
+            let status = lock(&self.snapshot);
+            let others = status
+                .devices
+                .iter()
+                .filter(|device| device.status == DeviceStatus::Member);
+            others
+                .map(|device| (device.key.hex()[..16].to_owned(), device.key))
+                .collect()
+        };
+        let own = own.iter().filter_map(|name| members.get(name).copied());
+        let news = {
+            let mut private = lock(&self.private);
+            let own: BTreeSet<MemberKey> = own.collect();
+            let news = private.own != own || !changed.is_empty();
+            private.received.retain(|from, _| own.contains(from));
+            private.own = own;
+            let fits = changed
+                .into_iter()
+                .filter(|(name, b)| private::fits(name, b));
+            private.records.extend(fits);
+            news
+        };
+        if news {
+            self.round_soon();
+        }
+    }
+
+    /// Takes what the user's other devices sent.
+    pub fn take_private(&self) -> Received {
+        let mut private = lock(&self.private);
+        Received {
+            records: std::mem::take(&mut private.received),
+            says: private.says.clone(),
+            held: private.records.len(),
+        }
+    }
+
+    /// Answers one question of a member, from the versions this device keeps
+    /// ([`Vault::note_snapshots`]): never about a file that does not sync,
+    /// or that the vault does not let this process read.
+    fn answer(&self, conn: &mut dyn Conn) {
+        conn.patience(ASK_PATIENCE);
+        let mut copy = lock(&self.state).device.session_snapshot();
+        let member = |peer: &MemberKey| self.is_member(peer);
+        let result = at_once(ask::answer(
+            &mut copy,
+            &mut Blocking(conn),
+            &member,
+            async |question: &Question| self.find(question),
+        ));
+        match result {
+            Ok(peer) => self.log(&format!("answered {}", &peer.hex()[..16])),
+            Err(error) => self.log(&format!("a question was not answered: {error:?}")),
+        }
+    }
+
+    fn find(&self, question: &Question) -> Option<Vec<u8>> {
+        let path = question.path();
+        if pkm_mesh::disk::stays_here(path) || !self.vault.sync_kept_apart(&[path]).is_empty() {
+            return None;
+        }
+        let kept = self.vault.note_snapshots(path);
+        match question {
+            Question::Versions { .. } => {
+                let rows: Vec<AskedVersion> = kept.into_iter().map(listed).collect();
+                serde_json::to_vec(&rows).ok()
+            }
+            Question::Version { revision, .. } => {
+                let row = kept.into_iter().find(|row| row.hash == *revision)?;
+                self.vault.read_note_snapshot(&row).ok()
+            }
+        }
+    }
+
+    /// The versions of the note at `path` that the member `device` (its
+    /// fingerprint) keeps itself, newest first. Waits for its answer.
+    pub fn device_versions(&self, device: &str, path: &str) -> Result<Vec<AskedVersion>, AskError> {
+        let question = Question::Versions {
+            path: path.to_owned(),
+        };
+        let answer = self.ask(device, &question)?;
+        Ok(AskedVersion::listed(answer.as_deref()))
+    }
+
+    /// The bytes of one of them; `None` when it is not kept any more.
+    pub fn device_version(
+        &self,
+        device: &str,
+        path: &str,
+        revision: &str,
+    ) -> Result<Option<Vec<u8>>, AskError> {
+        let question = Question::Version {
+            path: path.to_owned(),
+            revision: revision.to_owned(),
+        };
+        let answer = self.ask(device, &question)?;
+        // Exactly the bytes the list named.
+        Ok(answer.filter(|bytes| pkm_core::Revision::of(bytes).to_string() == revision))
+    }
+
+    /// Asks one member: at an address of the local network where it was met,
+    /// at those where nobody was met yet, and over the internet.
+    fn ask(&self, device: &str, question: &Question) -> Result<Option<Vec<u8>>, AskError> {
+        let to = {
+            let status = lock(&self.snapshot);
+            let mut named = status.devices.iter().filter(|other| {
+                other.status == DeviceStatus::Member && other.key.hex()[..16] == *device
+            });
+            match (named.next(), named.next()) {
+                (Some(device), None) => device.key,
+                _ => return Err(AskError::NotAMember),
+            }
+        };
+        let mut addresses: Vec<String> = self.settings.peers.clone();
+        addresses.extend(lock(&self.heard).iter().cloned());
+        addresses.sort();
+        addresses.dedup();
+        {
+            let met = lock(&self.met_at);
+            addresses.retain(|address| met.get(address).is_none_or(|key| *key == to));
+            addresses.sort_by_key(|address| !met.contains_key(address));
+        }
+        for address in addresses {
+            let Ok(stream) = connect_lan(&address) else {
+                continue;
+            };
+            let Ok(mut conn) = NoiseConn::handshake(stream, true) else {
+                continue;
+            };
+            match self.ask_over(&mut conn, to, question) {
+                Ok(Asked::Answer(answer)) => {
+                    lock(&self.met_at).insert(address, to);
+                    return Ok(answer);
+                }
+                Ok(Asked::Other(other)) => {
+                    lock(&self.met_at).insert(address, other);
+                }
+                // Another device of the network, or this one's address then.
+                Err(error) => self.log(&format!("a question had no answer: {error:?}")),
+            }
+        }
+        let Some(internet) = lock(&self.internet).clone() else {
+            return Err(AskError::NotReached);
+        };
+        let mut conn = internet.connect(to).map_err(|_| AskError::NotReached)?;
+        let asked = self.ask_over(&mut *conn, to, question);
+        conn.finish();
+        match asked {
+            Ok(Asked::Answer(answer)) => Ok(answer),
+            Ok(Asked::Other(_)) => Err(AskError::NotReached),
+            Err(pkm_mesh::session::SessionError::NotMember(_)) => Err(AskError::NotAMember),
+            Err(error) => {
+                self.log(&format!("a question had no answer: {error:?}"));
+                Err(AskError::NotReached)
+            }
+        }
+    }
+
+    fn ask_over(
+        &self,
+        conn: &mut dyn Conn,
+        to: MemberKey,
+        question: &Question,
+    ) -> Result<Asked, pkm_mesh::session::SessionError> {
+        conn.patience(ASK_PATIENCE);
+        let mut copy = lock(&self.state).device.session_snapshot();
+        at_once(ask::ask(&mut copy, &mut Blocking(conn), &to, question))
     }
 
     /// One session over an open connection: with whom, when it completed.
@@ -406,7 +698,7 @@ impl MeshService {
     }
 
     fn internet_session(&self, mut conn: Box<dyn InternetConn>, initiator: bool) {
-        self.sync_over(&mut *conn, initiator, Via::Internet);
+        self.serve(&mut *conn, initiator, Via::Internet);
         conn.finish();
     }
 
@@ -729,6 +1021,9 @@ impl MeshService {
                         std::thread::sleep(RETRY_AFTER);
                         self.session(connect_lan(peer).ok()?, true)
                     });
+                    if let Some(key) = reached {
+                        lock(&self.met_at).insert(peer.clone(), key);
+                    }
                     met.extend(reached);
                 }
                 Err(error) => {
@@ -736,6 +1031,7 @@ impl MeshService {
                     // A device that is still here announces itself again;
                     // one that left must not be dialed forever.
                     lock(&self.heard).remove(peer);
+                    lock(&self.met_at).remove(peer);
                 }
             }
         }

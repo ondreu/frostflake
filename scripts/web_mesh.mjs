@@ -198,6 +198,7 @@ async function joinAs(page, name, begin, cutOff = false) {
   await begin(form);
   await page.getByText("Join Garden from Desk?").waitFor({ timeout: 40_000 });
   await shot(page, `confirm-${name.toLowerCase().replaceAll(" ", "-")}`);
+  await page.getByRole("radio", { name: /^Mine/ }).check();
   await page.getByRole("button", { name: "Join", exact: true }).click();
   if (cutOff) {
     await page.getByText("This device was added, but the copy was interrupted.").waitFor({ timeout: 90_000 });
@@ -489,6 +490,7 @@ const parts = {
     await form.getByLabel("Name of this device").fill("Here");
     await form.getByRole("button", { name: "Continue" }).click();
     await page.getByText("Join Garden from Desk?").waitFor({ timeout: 40_000 });
+    await page.getByRole("radio", { name: /^Mine/ }).check();
     await page.getByRole("button", { name: "Join", exact: true }).click();
     await until("the settings of the group", async () => /Synced with/.test(await glance(page).textContent()), 60_000);
     await until("notes both ways", async () => await native.read("Here before.md") === "here before\n" && await read(page, "Note.md") === "from the desk\n");
@@ -547,6 +549,7 @@ const parts = {
     await form.getByLabel("Name of this device").fill("Here again");
     await form.getByRole("button", { name: "Continue" }).click();
     await page.getByText("Join Garden from Desk?").waitFor({ timeout: 40_000 });
+    await page.getByRole("radio", { name: /^Mine/ }).check();
     await page.getByRole("button", { name: "Join", exact: true }).click();
     await until("the late notes both ways", async () => await native.read("Late.md") === "after the removal\n" && await read(page, "Desk late.md") === "after the removal\n", 60_000);
     say(part, "and it can join again");
@@ -597,6 +600,7 @@ const parts = {
     await form.getByLabel("Relay link").fill(link);
     await form.getByRole("button", { name: "Continue" }).click();
     await page.getByText("Join Garden from Desk?").waitFor({ timeout: 40_000 });
+    await page.getByRole("radio", { name: /^Mine/ }).check();
     await page.getByRole("button", { name: "Join", exact: true }).click();
     const running = () => page.evaluate(() => Boolean(window.pkmSpike.mesh?.current()));
     const whole = async (when) => { for (const [path, body] of mine) assert.equal(await read(page, path), body, `${path} ${when}`); };

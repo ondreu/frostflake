@@ -209,12 +209,17 @@ fn joins(member: &Member, joiner: &Joiner) -> RelayChoice {
             device,
             notebook,
             fingerprint: shown,
+            from,
             ..
         } = joiner.status()
         else {
             unreachable!()
         };
         assert_eq!((device.as_str(), notebook.as_str()), ("Desk", "Garden"));
+        assert_eq!(
+            from.as_deref(),
+            Some(&member.service.status().device.hex()[..16])
+        );
         let PairingStatus::Approve {
             name, fingerprint, ..
         } = member.host.status()
@@ -235,7 +240,9 @@ fn joins(member: &Member, joiner: &Joiner) -> RelayChoice {
         assert_eq!(admitted.server_key, Some(SERVER_KEY));
         assert_eq!(admitted.peer, Some(member.service.listening()));
         let relay = admitted.relay.clone();
-        let (state, synced) = admitted.settle(&state_dir, &vault).unwrap();
+        let settled = admitted.settle(&state_dir, &vault).unwrap();
+        assert_eq!(settled.unasked, None, "asked while both confirmed");
+        let (state, synced) = (settled.state, settled.synced);
         assert!(synced);
         assert!(state.device.roster.is_member(&state.device.member_key()));
         relay
@@ -776,4 +783,64 @@ fn scan_files(folder: &Path, kit_file: &Path, needles: &[&str], code: &str) {
     for entry in fs::read_dir(folder).unwrap() {
         scan_files(&entry.unwrap().path(), kit_file, needles, code);
     }
+}
+
+/// An app from before the question whose device it is does not tell its key.
+#[test]
+fn a_member_from_before_is_named_after_joining_to_ask_whose_it_is() {
+    let (desk, code) = (Mutex::new(old_member()), Code::random());
+    let desk_key = desk.lock().unwrap().member_key();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let invite = Invite {
+        addresses: vec![listener.local_addr().unwrap()],
+        code: code.clone(),
+        ..Member::new().invite()
+    };
+    let dir = TempDir::new().unwrap();
+    let vault_dir = dir.path().join("vault");
+    fs::create_dir_all(&vault_dir).unwrap();
+    let joiner = joiner(invite, None, 10);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut conn = NoiseConn::handshake(listener.accept().unwrap().0, false).unwrap();
+            let host =
+                handshake::Host::greet(&mut conn, &code, &mut |right| Some(right())).unwrap();
+            let info = handshake::Info {
+                device: "Desk".into(),
+                notebook: "Garden".into(),
+                key: None,
+            };
+            host.confirm(&mut conn, &info, &mut |theirs| match theirs {
+                handshake::Say::Yes => handshake::Answer::Admit,
+                _ => handshake::Answer::Say(handshake::Say::Yes),
+            })
+            .unwrap();
+            let mut desk = desk.lock().unwrap();
+            desk.approve(host.key, &host.name).unwrap();
+            let gift = handshake::Gift::default();
+            host.admit(&mut conn, desk.roster.create_op(), &gift)
+                .unwrap();
+            pkm_mesh::session::run(&mut desk, &mut pkm_mesh::session::NoSave, &mut conn, false)
+                .unwrap();
+        });
+        let running = scope.spawn(|| joiner.run());
+        wait_until(|| matches!(joiner.status(), JoinStatus::Confirm { from: None, .. }));
+        joiner.answer(true);
+        let admitted = running
+            .join()
+            .unwrap()
+            .unwrap_or_else(|problem| panic!("{problem:?}"));
+        let settled = admitted
+            .settle(&dir.path().join("state"), &Vault::open(&vault_dir).unwrap())
+            .unwrap();
+        assert!(settled.synced);
+        let unasked = settled.unasked.expect("the user is asked now");
+        assert_eq!(unasked.name, "Desk");
+        assert_eq!(unasked.fingerprint, desk_key.hex()[..16]);
+    });
+}
+
+fn old_member() -> pkm_mesh::Device {
+    let kit = pkm_mesh::RecoveryKit::generate();
+    pkm_mesh::Device::first(&kit.root_key("pass"), "Desk")
 }

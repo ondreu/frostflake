@@ -239,6 +239,11 @@ event itself (the canvas, tasks).
   on every device: a list with time and device, a compare view, and restore
   as a new version. It reads the versions sync already keeps (the server keeps
   every version; the mesh keeps append-only logs), not git.
+  With direct sync it also lists what the other devices of the group keep
+  (December 27): each version names its device, one that several keep shows once,
+  and a text is fetched when it is chosen. A device that does not answer is named
+  ("Off or not reachable: Desk. Versions kept only there are not shown now.")
+  with Ask again; the list never waits for it.
 - **Markdown as you type** (user, December 10). Markdown typed in the rich
   editor becomes structure as it is typed: `### ` makes a level-3 heading, and `- `, `1. `,
   `> `, `- [ ] `, and a code fence work the same way. The bytes are what
@@ -375,6 +380,8 @@ user is on top of the list under "Needs you" and counted on the AI buttons. An
 artifact's or chart's actions are one menu in its corner. Nothing of AI shows in the app until a
 model or an agent is set up, except in Settings and the command switcher.
 Chats are kept per vault; older ones wait under "Older chats" until moved. The
+With direct sync they are on all of the user's own devices, and so is the
+provider with its key; joining asks "Whose device is it?". The
 small chat shows the whole conversation, with the list and New chat in its bar.
 The chat list is 280 px wide, cuts long names and never scrolls sideways.
 Design: [ai-workspace.md](design/ai-workspace.md).

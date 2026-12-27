@@ -22,7 +22,7 @@ use pkm_mesh_native::{
     config::MeshConfig,
     pair::{
         Admitted, HostOptions, Invite, InviteError, JoinOptions, JoinProblem, JoinStatus, Joiner,
-        LIFETIME, PairingHost, PairingStatus, Way,
+        LIFETIME, PairingHost, PairingStatus, Settled, Unasked, Way,
     },
     relay::{KeptRelay, PUBLIC, RelayLink},
 };
@@ -311,6 +311,8 @@ enum End {
         /// The notes are here. Otherwise the next round brings them.
         synced: bool,
         relay: Option<String>,
+        /// The other device, when the user was not asked yet whose it is.
+        unasked: Option<Unasked>,
     },
     Failed(JoinProblem),
     /// This device could not save what it got.
@@ -327,6 +329,8 @@ pub enum JoinView {
         device: String,
         notebook: String,
         fingerprint: String,
+        /// The other device's, when it told it already.
+        from: Option<String>,
         way: Way,
         confirmed: bool,
         /// Where the notebook will be, unless the user picks another place.
@@ -433,9 +437,10 @@ impl Attempt {
 
     fn settle(&self, app: &tauri::AppHandle, admitted: Admitted) -> Result<End, CommandError> {
         let relay = admitted.relay.link().cloned();
-        let joined = |location, synced| End::Joined {
+        let joined = |location, synced, unasked| End::Joined {
             location,
             synced,
+            unasked,
             relay: relay.as_ref().map(|link| link.host().to_owned()),
         };
         if let Some(open) = &self.into {
@@ -445,9 +450,9 @@ impl Attempt {
             if let Some(log) = &open.audit {
                 replica.set_audit(log.clone(), "mesh", &pkm_vault_fs::vault_id(&open.path));
             }
-            let (config, state, synced) = keep(files, admitted, &replica)?;
-            sync_setup::start_now(open, &config, state)?;
-            return Ok(joined(None, synced));
+            let (config, settled) = keep(files, admitted, &replica)?;
+            sync_setup::start_now(open, &config, settled.state)?;
+            return Ok(joined(None, settled.synced, settled.unasked));
         }
         // Made before this device said yes.
         let folder = lock(&self.folder)
@@ -466,10 +471,11 @@ impl Attempt {
                 )
             })?;
         let files = SyncFiles::for_vault(&config.dir, &known.id);
-        let (_, state, synced) = keep(&files, admitted, &vault)?;
+        let (_, settled) = keep(&files, admitted, &vault)?;
         // The app opens the notebook next and takes the device over.
-        drop(state);
-        Ok(joined(Some(folder.display().to_string()), synced))
+        drop(settled.state);
+        let location = Some(folder.display().to_string());
+        Ok(joined(location, settled.synced, settled.unasked))
     }
 }
 
@@ -485,10 +491,10 @@ fn keep(
     files: &SyncFiles,
     admitted: Admitted,
     vault: &Vault,
-) -> Result<(MeshConfig, pkm_mesh_native::state::MeshState, bool), CommandError> {
+) -> Result<(MeshConfig, Settled), CommandError> {
     let (server_key, relay) = (admitted.server_key, admitted.relay.clone());
     let state_dir = files.state();
-    let (state, synced) = admitted.settle(&state_dir, vault).map_err(|error| {
+    let settled = admitted.settle(&state_dir, vault).map_err(|error| {
         log_line!("pkm-desktop: mesh: joining: {error}");
         failed(
             "join_failed",
@@ -512,7 +518,7 @@ fn keep(
     if let Some(key) = server_key {
         sync_setup::save_server_key(files.id(), key)?;
     }
-    Ok((config, state, synced))
+    Ok((config, settled))
 }
 
 /// The notebook's name as a folder's name. The name comes from the other
@@ -575,6 +581,7 @@ pub async fn mesh_join_status(
                 device,
                 notebook,
                 fingerprint,
+                from,
                 way,
                 confirmed,
             } => {
@@ -593,6 +600,7 @@ pub async fn mesh_join_status(
                     device,
                     notebook,
                     fingerprint,
+                    from,
                     way,
                     confirmed,
                     folder: folder.map(|folder| folder.display().to_string()),
