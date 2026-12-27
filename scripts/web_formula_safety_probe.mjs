@@ -1,9 +1,9 @@
 // A formula in a long note of lists and wikilinks, by real keys and clicks: whatever is done to it, no other
 // block of the note may change by a byte (December 27, 2026: Enter on a clicked formula put a line end into nearly every block).
-// Three parts: what a person does to a formula, the guard that refuses a save when the editor has lost track
-// of its blocks, and random editing with every block that was not touched compared byte for byte.
+// Four parts: what a person does to a formula, the guard that refuses a save when the editor has lost track
+// of its blocks, what becomes of the text of a refused save, and random editing with every block that was not touched compared byte for byte.
 //
-//   node scripts/web_formula_safety_probe.mjs [--browser chromium|webkitgtk] [--part cases|guard|random] [--seeds 1,3,10,12] [--steps 40]
+//   node scripts/web_formula_safety_probe.mjs [--browser chromium|webkitgtk] [--part cases|guard|refusal|random] [--seeds 1,3,10,12] [--steps 40]
 //
 // webkitgtk is the engine of the Linux app: MiniBrowser through WebKitWebDriver (webkit2gtk-driver), under a display.
 import assert from "node:assert/strict";
@@ -106,8 +106,8 @@ class App {
     await sleep(300);
     await ready();
     // Every write of a note takes as long as the test says.
-    await app.js(`() => { const { store } = window.pkmSpike; const edit = store.edit.bind(store); window.slow = 0;
-      store.edit = async (request) => { await new Promise((done) => setTimeout(done, window.slow)); return edit(request); }; }`);
+    await app.js(`() => { const { store } = window.pkmSpike; const edit = store.edit.bind(store); window.slow = 0; window.writes = 0;
+      store.edit = async (request) => { window.writes += 1; await new Promise((done) => setTimeout(done, window.slow)); return edit(request); }; }`);
     return app;
   }
   async until(code, what, ...args) {
@@ -283,6 +283,18 @@ const breakIt = (app, index) => app.js(`(index) => {
   view.updateState(next);
 }`, index);
 
+/** Two neighbours change places behind the editor's back: as many blocks as before, and what is typed in one counts as the other's. */
+const swapIt = (app, index) => app.js(`(index) => {
+  const editor = document.querySelector(".preview .ProseMirror").editor;
+  const { state, view } = editor;
+  let pos = 0;
+  for (let i = 0; i < index; i += 1) pos += state.doc.child(i).nodeSize;
+  const [one, two] = [state.doc.child(index), state.doc.child(index + 1)];
+  const next = state.applyInner(state.tr.replaceWith(pos, pos + one.nodeSize + two.nodeSize, [two, one]));
+  editor.editorState = next;
+  view.updateState(next);
+}`, index);
+
 async function runGuard(engine) {
   const app = await App.open(engine, { "guard.md": NOTE });
   await app.note("guard.md");
@@ -304,6 +316,269 @@ async function runGuard(engine) {
   await app.note("guard.md");
   assert.equal(await app.settled(), NOTE.replace("Part b001", "Part b001 again"), "opened again");
   console.log("ok the guard refuses a save of what was not edited, keeps the words, and goes on");
+}
+
+// ---- After a refused save ---------------------------------------------------------------
+
+const again = async (app) => { await app.reload(); await sleep(300); await app.until("() => !!window.pkmSpike", "the app"); };
+const banner = (app, text) => app.until(`(text) => document.querySelector(".preview .banner")?.innerText.includes(text)`, `the banner with ${text}`, text);
+const press = (app, name) => app.js(`(name) => Array.from(document.querySelectorAll(".preview .banner button")).find((each) => each.textContent === name).click()`, name);
+/** Reads of a note by the editor wait from the `first`th on, until they are let go. */
+const holdReads = (app, path, first = 1) => app.js(`(path, first) => { const { host } = window.pkmSpike; const read = host.readNote.bind(host);
+  window.reads = 0; const held = new Promise((done) => { window.releaseReads = () => { host.readNote = read; done(); }; });
+  host.readNote = async (asked) => { if (asked === path && (window.reads += 1) >= first) await held; return read(asked); }; }`, path, first);
+const readsHeld = (app, count) => app.until("(count) => window.reads >= count", "a read that waits", count);
+/** Another device changes the note; the page hears of it as from sync. */
+const outside = (app, path, from, to) => app.js(`async (path, from, to) => { const { host } = window.pkmSpike; const { source, revision } = await host.readNote(path);
+  const size = (text) => new TextEncoder().encode(text).length; const startByte = size(source.slice(0, source.indexOf(from)));
+  await host.editNote({ path, revision, patches: [{ startByte, endByte: startByte + size(from), replacement: to }] }); }`, path, from, to);
+const OTHER = "# Other note\n\nIts words.\n\n- one\n- two\n- three\n- four\n- five\n- six\n- seven\n- eight\n- nine\n";
+const TASKS = NOTE.replace("## Part b001\n\n", (head) => `${head}- [ ] a task\n- other\n\n`);
+
+/** Text put in at once, over what is selected: a redraw does not fall between its letters. */
+const put = (app, text) => app.js(`(text) => { document.execCommand("insertText", false, text); }`, text);
+/** Selects a block's text. It takes a while: before the editor is broken, or it is whole again by then. */
+const selectText = async (app, index) => {
+  await app.caret(index);
+  await app.js(`() => { const at = getSelection().anchorNode; const range = document.createRange();
+    range.selectNodeContents(at.nodeType === 3 ? at : at.firstChild ?? at); getSelection().removeAllRanges(); getSelection().addRange(range); }`);
+  await sleep(60);
+};
+/** Each with a note of its own: in WebKitGTK they share one window and its vault. */
+const refusals = (a) => [
+  ["kept over a reload until it is dismissed", { [a]: NOTE }, async (app) => {
+    await app.note(a);
+    await app.caret(1);
+    await breakIt(app, 3);
+    await put(app, " my own words");
+    await banner(app, "my own words");
+    assert.equal(await app.settled(), NOTE);
+    // Other words are typed and saved: they take nothing of it away.
+    await app.caret(1);
+    await app.type(" more");
+    const now = await app.settled();
+    assert.equal(now, NOTE.replace("Part b001", "Part b001 more"));
+    await again(app);
+    await app.note(a);
+    await banner(app, "my own words");
+    assert.equal(await app.settled(), now, "it is never written by itself");
+    await press(app, "Dismiss");
+    assert.deepEqual(await app.banners(), []);
+    await sleep(300);
+    await again(app);
+    await app.note(a);
+    await sleep(500);
+    assert.deepEqual(await app.banners(), [], "dismissed for good");
+    assert.equal(await app.settled(), now);
+  }],
+  ["kept when the page goes before the save", { [a]: NOTE }, async (app) => {
+    await app.note(a);
+    await app.caret(1);
+    await breakIt(app, 3);
+    await put(app, " at the last moment");
+    await again(app);
+    await app.note(a);
+    await banner(app, "at the last moment");
+    assert.equal(await app.settled(), NOTE);
+  }],
+  ["let go once it is copied, and only then", { [a]: NOTE }, async (app) => {
+    await app.note(a);
+    await app.caret(1);
+    await breakIt(app, 3);
+    await put(app, " to copy");
+    await banner(app, "to copy");
+    const clipboard = (code) => app.js(`() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: ${code} } }); }`);
+    await clipboard(`async () => { throw new Error("no") }`);
+    await press(app, "Copy my text");
+    await sleep(300);
+    await again(app);
+    await app.note(a);
+    await banner(app, "to copy");
+    await clipboard("async (text) => { window.copied = text; }");
+    await press(app, "Copy my text");
+    await app.until(`() => window.copied?.includes("to copy")`, "the copy");
+    await sleep(300);
+    await again(app);
+    await app.note(a);
+    await sleep(500);
+    assert.deepEqual(await app.banners(), []);
+  }],
+  ["under its own note when another is opened meanwhile", { [a]: NOTE, "other.md": OTHER }, async (app) => {
+    await app.note(a);
+    await app.caret(1);
+    await holdReads(app, a);
+    await breakIt(app, 3);
+    await put(app, " words of a");
+    await readsHeld(app, 1);
+    await app.note("other.md");
+    await app.js("() => window.releaseReads()");
+    await sleep(700);
+    assert.deepEqual(await app.banners(), [], "nothing under the other note");
+    assert.equal(await app.settled(), OTHER);
+    await app.note(a);
+    await banner(app, "words of a");
+    assert.equal(await app.settled(), NOTE);
+  }],
+  ["under its own note when another is opened at once", { [a]: NOTE, "other.md": OTHER }, async (app) => {
+    await app.note(a);
+    await app.caret(1);
+    await breakIt(app, 3);
+    await put(app, " words of a");
+    await app.note("other.md");
+    await sleep(700);
+    assert.deepEqual(await app.banners(), []);
+    assert.equal(await app.settled(), OTHER);
+    await app.note(a);
+    await banner(app, "words of a");
+    assert.equal(await app.settled(), NOTE);
+  }],
+  ["a change from another device while the editor is out of step", { [a]: NOTE }, async (app) => {
+    await app.note(a);
+    await app.caret(1);
+    await outside(app, a, "Part b001", "Part b001 theirs");
+    // The shell reads the note, then the editor: it is broken while its own read waits.
+    await holdReads(app, a, 2);
+    await app.js("() => { window.pkmSpike.reread(); }");
+    await readsHeld(app, 2);
+    await breakIt(app, 3);
+    // Below the block that is gone: what is typed there counts as its neighbour's.
+    await put(app, " mine");
+    await app.caret(await app.js(`() => Array.from(document.querySelectorAll(".preview .ProseMirror > *")).findIndex((each) => each.textContent.includes("Part b014"))`));
+    await put(app, " below");
+    await app.js("() => window.releaseReads()");
+    await banner(app, "Part b001 mine");
+    await banner(app, "Part b014 below");
+    assert.equal(await app.settled(), NOTE.replace("Part b001", "Part b001 theirs"), "the note is the other device's");
+    await app.caret(1);
+    await app.type(" on");
+    assert.equal(await app.settled(), NOTE.replace("Part b001", "Part b001 theirs on"), "writing goes on");
+  }],
+  ["a change from another device to the formula that the block typed in counts as", { [a]: NOTE }, async (app) => {
+    await app.note(a);
+    await app.caret(1);
+    await outside(app, a, "x_{b011} = 1", "x_{b011} = 2");
+    await holdReads(app, a, 2);
+    await app.js("() => { window.pkmSpike.reread(); }");
+    await readsHeld(app, 2);
+    const formula = await app.js(`() => Array.from(document.querySelectorAll(".preview .ProseMirror > *")).findIndex((each) => each.querySelector(".u-math-display"))`);
+    await swapIt(app, formula);
+    await app.caret(formula);
+    await put(app, " mine");
+    await app.js("() => window.releaseReads()");
+    await banner(app, "mine");
+    assert.equal(await app.settled(), NOTE.replace("x_{b011} = 1", "x_{b011} = 2"), "the note is the other device's");
+  }],
+  ["a sound draft from before is not lost", { [a]: NOTE }, async (app) => {
+    await app.note(a);
+    await app.caret(1);
+    await app.type(" before");
+    await breakIt(app, 3);
+    await app.caret(7);
+    await put(app, " after");
+    await banner(app, "after");
+    assert.equal(await app.settled(), NOTE.replace("Part b001", "Part b001 before"), "the draft is put back as on opening");
+    await app.caret(1);
+    await app.type("!");
+    assert.equal(await app.settled(), NOTE.replace("Part b001", "Part b001 before!"));
+    assert.ok(!(await app.banners()).join().includes("before"), "what is saved is not said to be lost");
+  }],
+  ["a draft made while a save was written is not put in twice", { [a]: NOTE }, async (app) => {
+    await app.note(a);
+    await app.slow(1500);
+    await app.caret(1);
+    await put(app, " befor");
+    await app.until(`() => window.writes > 0`, "the save under way");
+    await put(app, "e");
+    await breakIt(app, 3);
+    await put(app, " and after");
+    await banner(app, "and after");
+    assert.equal(await app.settled(), NOTE.replace("Part b001", "Part b001 before"));
+  }],
+  ["a level, a checkbox and markers alone are in it", { [a]: TASKS }, async (app) => {
+    await app.note(a);
+    await selectText(app, 3);
+    await app.js(`() => { const { view } = document.querySelector(".preview .ProseMirror").editor;
+      const set = (index, attrs) => { let pos = 0; for (let i = 0; i < index; i += 1) pos += view.state.doc.child(i).nodeSize;
+        view.dispatch(view.state.tr.setNodeMarkup(pos, null, { ...view.state.doc.child(index).attrs, ...attrs }).setMeta("frostflake", "local")); };
+      set(1, { level: 4 }); set(2, { checked: true }); }`);
+    await breakIt(app, 5);
+    await put(app, "-");
+    await banner(app, "#### Part b001");
+    await app.settled();
+    const said = (await app.banners()).join();
+    assert.match(said, /- \[x\] a task\n- \\?-/, said);
+    assert.equal(await app.settled(), TASKS);
+  }],
+  ["markers and nothing else are kept", { [a]: TASKS }, async (app) => {
+    await app.note(a);
+    await selectText(app, 3);
+    await breakIt(app, 5);
+    await put(app, "7");
+    await app.until(`() => /saved:\\s*- 7/.test(document.querySelector(".preview .banner")?.innerText)`, "the banner with the marker");
+    assert.equal(await app.settled(), TASKS);
+  }],
+  ["pasted blocks are in it, a formula like one the note has too", { [a]: NOTE }, async (app) => {
+    const paste = (text) => app.js(`(text) => { const data = new DataTransfer(); data.setData("text/plain", text);
+      document.querySelector(".preview .ProseMirror").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); }`, text);
+    await app.note(a);
+    await app.caret(1);
+    await breakIt(app, 3);
+    await paste("$$\nx_{b011} = 1\n$$\n\nwords pasted");
+    await banner(app, "words pasted");
+    await banner(app, "x_{b011} = 1");
+    assert.equal(await app.settled(), NOTE);
+    await app.caret(1);
+    await breakIt(app, 3);
+    await paste("one\n\nanother paragraph");
+    await banner(app, "another paragraph");
+    assert.equal(await app.settled(), NOTE);
+  }],
+  ["formulas and a table's cell are in the note or in it", { [a]: NOTE.replace("## Part b001\n\n", (head) => `${head}| h | k |\n| - | - |\n| cell | z |\n\n${block("own")}`) }, async (app) => {
+    const paste = (text) => app.js(`(text) => { const data = new DataTransfer(); data.setData("text/plain", text);
+      document.querySelector(".preview .ProseMirror").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); }`, text);
+    const kept = async (text) => { const [now, said] = [await app.settled(), (await app.banners()).join()];
+      assert.ok(now.includes(text) || said.includes(text), `${text} is gone\n  banner ${said}\n  note ${now.slice(0, 300)}`); };
+    await app.note(a);
+    // Pasted before and after.
+    await app.caret(1);
+    await paste("x\n\n$$\np^{2}\n$$\n\ny");
+    await breakIt(app, 8);
+    await paste("x\n\n$$\nq^{2}\n$$\n\ny");
+    await put(app, " typed");
+    await kept("p^{2}");
+    await kept("q^{2}");
+    await kept("typed");
+    // Changed in its field.
+    await mark(app);
+    const at = await app.js(`() => Array.from(document.querySelectorAll('.preview .u-math-display')).findIndex((each) => each.textContent.includes("own"))`);
+    await app.clickOn(".preview .u-math-display", at, 2);
+    await app.field();
+    await app.fill("changed^{3}");
+    await breakIt(app, 9);
+    await app.press("Escape");
+    await kept("changed^{3}");
+    // A cell of a table.
+    const cell = await app.js(`() => { const all = Array.from(document.querySelectorAll(".preview [role=gridcell], .preview td")); return all.findIndex((each) => each.textContent.trim() === "cell"); }`);
+    await app.clickOn(".preview [role=gridcell], .preview td", cell, 2);
+    await app.type("grown");
+    await breakIt(app, 9);
+    await app.press("Enter");
+    await kept("grown");
+  }],
+];
+
+async function runRefusal(engine, i) {
+  const path = `refused${i}.md`;
+  const [name, notes, run] = refusals(path)[i];
+  const app = await App.open(engine, notes);
+  try { await run(app); } catch (error) {
+    const seen = await app.js(`async (path) => ({ banners: Array.from(document.querySelectorAll(".preview .banner"), (each) => each.innerText),
+      blocks: Array.from(document.querySelectorAll(".preview .ProseMirror > *"), (each) => each.textContent).slice(0, 8), note: document.querySelector(".note-header")?.dataset.path,
+      kept: (await window.pkmSpike.host.getDraft(path + "\\u0000refused"))?.text ?? null, copies: Object.keys(localStorage).filter((key) => key.includes("draft")) })`, path).catch(String);
+    error.message = `${name}: ${error.message}\n  seen ${JSON.stringify(seen)}`;
+    throw error;
+  }
+  console.log(`ok refused text: ${name}`);
 }
 
 // ---- Random editing --------------------------------------------------------------------
@@ -390,6 +665,7 @@ const wanted = (name) => !part || part === name;
 const lanes = engine === "webkitgtk" ? 1 : 3;
 if (wanted("cases")) for (let lane = 0; lane < lanes; lane += 1) jobs.push(() => runCases(running, (i) => i % lanes === lane));
 if (wanted("guard")) jobs.push(() => runGuard(running));
+if (wanted("refusal")) for (const i of refusals("").keys()) jobs.push(() => runRefusal(running, i));
 if (wanted("random")) for (const seed of SEEDS) jobs.push(() => runRandom(running, seed));
 const failed = [];
 await Promise.all(Array.from({ length: lanes }, async () => {

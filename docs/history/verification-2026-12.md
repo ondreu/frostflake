@@ -3231,5 +3231,19 @@ and 24 more seeds in Chromium. `block_writer_property.mjs` marks the blocks nobo
 asks the guard: no false alarm in 16,000 random edits. `save-guard.test.ts`.
 Looked at on desktop (dark) and phone (light and dark).
 
+**After the review (NO-GO at `c38ee222`): what becomes of a refused save's text.**
+It is now kept in the device's draft store, under a key of its own that nothing
+writes into the note, with a synchronous copy until the store has it
+(`refused-text.ts`); it is taken with its path before the first wait; a change
+from another device goes the way of a refused save instead of past the guard; and
+changed formulas, tables, checkboxes, heading levels, text of markers alone and
+blocks a paste could not put on the page are in it. Two more faults came out of
+the tests: a draft made while a save was being written was put in a second time,
+and the caret went to the start of the block, so typing went on in front of it.
+`web_formula_safety_probe.mjs --part refusal`: 13 cases with the editor broken on
+purpose, in Chromium and WebKitGTK 2.52.6; `refused-text.test.ts`. Two cases
+pass on `c38ee222` too (formulas and a table cell, and a second device's change
+to a text block); the other 11 fail there.
+
 **Not run:** the Linux app itself, a real phone. The fix does not repair a note
 that was already damaged.

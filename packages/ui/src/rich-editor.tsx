@@ -82,6 +82,7 @@ import SlashMenuView, { type SlashMenuState } from "./slash-menu-view";
 import type { InsertCard } from "./insert-cards";
 import { mathBody, withMathBody } from "./math-source";
 import { inStep, sparesUntouched } from "./save-guard";
+import { refusedTexts } from "./refused-text";
 import { MathSpan } from "./math";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
@@ -145,8 +146,8 @@ type Env = {
   onNote: (note: Snapshot) => void;
   onStatus: (text: string) => void;
   onRecovery: (id: string) => void;
-  /** Adds text to the "Your text was not saved" banner, with the reason when there is more to say. */
-  lost: (text: string, why?: string) => void;
+  /** Adds text to the "Your text was not saved" banner. */
+  lost: (text: string) => void;
   /**
    * Shows the persistent conflict banner (WEX-01): both versions of a note
    * whose save overlapped a change made elsewhere, kept in the draft
@@ -1170,7 +1171,11 @@ class NoteController {
       },
       filterTransaction: (tr) => {
         // The editor's own changes set the entries first: one that did not would leave the page and the note out of step.
-        if (tr.docChanged && tr.getMeta("frostflake")) return tr.doc.childCount === this.entries.length;
+        if (tr.docChanged && tr.getMeta("frostflake")) {
+          const fits = tr.doc.childCount === this.entries.length;
+          if (!fits) this.turnAway(tr);
+          return fits;
+        }
         if (!tr.docChanged) return true;
         return tr.steps.every((step, i) => {
           if (!(step instanceof ReplaceStep)) return false;
@@ -2152,54 +2157,145 @@ class NoteController {
     return sparesUntouched(base.bytes, base.units, blocks, plan.patches) ? plan : null;
   }
 
-  /** The Markdown of the blocks on the page that the note, as it was last read, has not got. It asks the page alone. */
-  private ownText(base: Base): string {
+  /** Whether what is held here must not be written, merged or moved onto another version: a save would be refused. */
+  private refuses(): boolean {
+    const { base } = this;
+    if (!base) return false;
+    if (!this.sound()) return true;
+    try {
+      const captured = this.capture();
+      return !captured.clean && !this.planSave(base, captured);
+    } catch {
+      return true;
+    }
+  }
+
+  /** The Markdown of the blocks on the page that none of `notes` has. It asks the page alone. */
+  private ownText(base: Base, notes: readonly Pick<Base, "bytes" | "units">[]): string {
     const key = (node: PMNode): string => {
       const { text, marks, raws } = textAndMarks(node);
-      return JSON.stringify([node.type.name, node.attrs.kind, text, marks, raws]);
+      return JSON.stringify([node.type.name, ...["kind", "level", "checked", "mark", "ordered", "info"].map((name) => node.attrs[name] ?? null), text, marks, raws]);
     };
+    /** How often each block is in the note that has it most often. */
     const read = new Map<string, number>();
-    for (const unit of base.units) {
-      const node = this.build(unit, base.bytes, true)?.node;
-      if (node?.isTextblock) read.set(key(node), (read.get(key(node)) ?? 0) + 1);
+    const add = (counts: Map<string, number>, each: string, by = 1) => counts.set(each, (counts.get(each) ?? 0) + by);
+    const written = (bytes: Uint8Array, unit: Unit) => decoder.decode(bytes.slice(unit.start, unit.end)).trim();
+    for (const { bytes, units } of notes) {
+      const here = new Map<string, number>();
+      for (const unit of units) {
+        const node = this.build(unit, bytes, true)?.node;
+        if (node) add(here, node.isTextblock ? key(node) : written(bytes, unit));
+      }
+      for (const [each, count] of here) read.set(each, Math.max(count, read.get(each) ?? 0));
     }
-    const own: LiveBlock[] = [];
-    for (const node of childrenOf(this.editor.state.doc)) {
-      if (!node.isTextblock || !node.content.size) continue;
+    const own: PMNode[] = [];
+    for (const node of [...childrenOf(this.editor.state.doc), ...this.turnedAway]) {
+      if (!node.isTextblock || (!node.content.size && node.attrs.kind === "paragraph")) continue;
       const left = read.get(key(node)) ?? 0;
       if (left) read.set(key(node), left - 1);
-      else own.push(this.live(newEntry(node.type.name === "codeUnit" ? "code" : "text", null), node, base));
+      else own.push(node);
     }
-    const typed = this.entries.flatMap(({ unit, raw }) => !unit && raw ? [raw] : []);
-    return [applyPatches("", planDocument(new Uint8Array(), [], own).patches).trim(), ...typed].filter(Boolean).join("\n\n");
+    // Formulas, tables and other blocks without text that no note has got yet.
+    // Whole blocks are compared: a shorter table is in the longer one, and a second divider is like the first.
+    for (const { kind, unit, raw } of this.entries) if (kind === "atom" && unit && raw === undefined) add(read, written(base.bytes, unit), -1);
+    const typed = this.entries.flatMap(({ raw }) => {
+      if (!raw) return [];
+      const left = read.get(raw.trim()) ?? 0;
+      if (left > 0) { read.set(raw.trim(), left - 1); return []; }
+      return [raw];
+    });
+    let text: string;
+    try {
+      const blocks = own.map((node) => this.live(newEntry(node.type.name === "codeUnit" ? "code" : "text", null), node, base));
+      text = applyPatches("", planDocument(new Uint8Array(), [], blocks).patches);
+    } catch {
+      text = own.map((node) => node.textContent).join("\n\n");
+    }
+    return [text.replace(/^\n+|\s+$/g, ""), ...typed].filter(Boolean).join("\n\n");
+  }
+
+  /** The blocks that changes the page did not take would have put in: nobody sees them there, so the banner has them. */
+  private turnedAway: PMNode[] = [];
+
+  private turnAway(tr: Transaction): void {
+    const before = childrenOf(tr.before);
+    const had = new Set(before);
+    this.turnedAway.push(...childrenOf(tr.doc).filter((node) => node.isTextblock && !had.has(node) && node.textContent.trim()
+      // Half of a block that was to be split is on the page still.
+      && !before.some((each) => each.textContent.includes(node.textContent))));
+  }
+
+  /** The refusal going on, from the first look at it until the note is drawn again. */
+  private refusal: { id: string; path: string } | null = null;
+
+  /**
+   * Keeps what is on the page and in none of `notes` under the note it was
+   * typed in: in the store before this returns, and behind the banner there.
+   */
+  private keepOwn(base: Base, notes: readonly Pick<Base, "bytes" | "units">[] = [base]): void {
+    const texts = refusedTexts(this.env.host, this.env.vaultKey);
+    if (this.refusal?.path !== base.path || texts.isAnswered(this.refusal.id)) this.refusal = { id: texts.newId(), path: base.path };
+    const { id } = this.refusal;
+    const text = this.ownText(base, notes);
+    if (text) texts.keep(base.path, { id, text });
+    else if (texts.of(base.path).some((part) => part.id === id)) texts.answer(base.path, [id]);
+  }
+
+  /** Whether refused text is in no persistent place yet (for the `beforeunload` guard). */
+  hasUnstoredRefusal(): boolean {
+    return refusedTexts(this.env.host, this.env.vaultKey).hasUnstored();
   }
 
   /**
-   * The editor lost track of which block is which. Nothing is written: what
-   * was typed goes to the banner, and the note is drawn again from the file.
+   * The editor lost track of which block is which. What it holds is not
+   * written: it is kept behind the banner, and the note is drawn again from
+   * the file. A draft from before that is sound; it is restored as on opening.
    */
   private async startOver(): Promise<void> {
     const { base } = this;
     if (!base) return;
     this.log = null;
+    // Before anything is awaited: another note may be open after it.
+    this.keepOwn(base);
+    const older = this.draft?.path === base.path && this.draft !== this.unanswered ? this.draft : null;
+    const read = async (note: Snapshot) => ({ bytes: encoder.encode(note.source), units: await this.unitsOf(note) });
     const latest: Snapshot = await this.env.host.readNote(base.path).catch(() => ({ path: base.path, source: base.source, revision: base.revision }));
-    const units = await this.unitsOf(latest);
+    const now = await read(latest);
+    const drafted = older && await read({ path: base.path, source: older.text, revision: "" });
     if (this.editor.isDestroyed || this.base !== base) return;
-    const own = this.ownText(base);
-    const caret = this.editor.state.selection.$head.index(0);
+    // Once more, with what was typed meanwhile and without what is safe elsewhere.
+    this.keepOwn(base, [base, now, ...(drafted ? [drafted] : [])]);
+    const { $head } = this.editor.state.selection;
+    const [caret, offset] = [$head.index(0), $head.depth === 1 ? $head.parentOffset : 0];
     this.base = null;
     try {
-      this.rebase(latest, units);
+      this.rebase(latest, now.units);
+      this.refusal = null;
+      this.turnedAway = [];
     } finally {
       // Never without a note: until it is drawn, every save is refused as this one was.
       this.base ??= base;
     }
     const { tr } = this.editor.state;
-    this.caret(tr, Math.min(caret, tr.doc.childCount - 1), 0);
+    // Where it was, as far as the text still goes: what is typed on does not land in front of it.
+    const index = Math.min(caret, tr.doc.childCount - 1);
+    this.caret(tr, index, Math.min(offset, tr.doc.child(index).content.size));
     this.local(tr);
     if (latest.revision !== base.revision) this.env.onNote(latest);
-    if (own) this.env.lost(own, t("editor.guardedWhy", "Saving would have changed text you did not edit, so nothing was written. The note is shown as it is in the file."));
+    if (older) await this.restoreOlder(older);
     this.env.onStatus(t("editor.guarded", "Not saved: text you did not edit would have changed."));
+  }
+
+  /** Puts back a draft this editor made while it was sound: the next one would take its place in the store. */
+  private async restoreOlder(older: NoteDraft): Promise<void> {
+    const { path } = older;
+    const { unanswered } = this;
+    if (this.draft === older) { this.draft = null; this.draftStored = false; }
+    await this.draftQueue.drain();
+    // What the last session left has not been looked at yet: it goes first.
+    if (this.decided !== path) await this.restoreDraft(path);
+    if (this.base?.path === path) await this.restoreDraft(path, older);
+    if (unanswered && this.unanswered === unanswered && this.base?.path === path) this.ask(unanswered.text, this.base.source);
   }
 
   /** Whether the editor holds anything the note has not got. */
@@ -2670,7 +2766,9 @@ class NoteController {
         return;
       }
       if (base) { this.history.clear(); this.unanswered = null; }
-      const lost = this.rebase(snapshot, await this.unitsOf(snapshot));
+      const units = await this.unitsOf(snapshot);
+      if (this.base && this.refuses()) { this.keepOwn(this.base); this.refusal = null; this.turnedAway = []; this.base = null; }
+      const lost = this.rebase(snapshot, units);
       if (lost.length > 0) {
         this.env.lost(lost.join("\n\n"));
         this.env.onStatus(CHANGED_ELSEWHERE);
@@ -2793,6 +2891,8 @@ class NoteController {
     let settled = false;
     for (let attempt = 0; ; attempt += 1) {
       const units = await this.unitsOf(latest);
+      // As a save: what may not be written is not carried over or merged either.
+      if (this.refuses()) { await this.startOver(); return false; }
       const base = this.base!;
       const edited = this.dirty() ? this.clashes(units) : [];
       if (edited.length && this.carry(latest, units, edited, settled)) return true;
@@ -2808,6 +2908,7 @@ class NoteController {
       if (attempt >= MOST_ATTEMPTS) await new Promise((done) => window.setTimeout(done, BETWEEN_MERGES_MS));
       const merged = attempt < MOST_MERGES ? await this.mergedInto(base, latest) : null;
       if (!merged) {
+        if (this.refuses()) { await this.startOver(); return false; }
         const held = this.heldText();
         const lost = this.rebase(latest, units);
         if (lost.length === 0) return true;
@@ -2858,7 +2959,7 @@ class NoteController {
           return { moved: await host.readNote(latest.path) };
         }
       }
-      if (this.log === log) this.settle(captured, plan.placed, { path: base.path, source: held, revision: base.revision }, units, log);
+      if (this.log === log && this.sound()) this.settle(captured, plan.placed, { path: base.path, source: held, revision: base.revision }, units, log);
       return { saved, patches };
     } catch (error) {
       this.env.onStatus(errorMessage(error));
@@ -2871,6 +2972,12 @@ class NoteController {
   /** Applies a note this editor just wrote (or re-read) and tells the parent. */
   private async adopt(snapshot: Snapshot, options: { restoreByte?: number } = {}): Promise<void> {
     const units = await this.unitsOf(snapshot);
+    if (this.refuses()) {
+      this.env.onNote(snapshot);
+      if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
+      await this.startOver();
+      return;
+    }
     const lost = this.rebase(snapshot, units, options.restoreByte);
     this.env.onNote(snapshot);
     if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
@@ -2949,7 +3056,7 @@ class NoteController {
       } else if (held !== null) {
         // No pending edit: never leave a stale copy to restore later.
         clearCloseDraft(base.path, this.env.vaultKey);
-      }
+      } else this.keepOwn(base);
     }
     void this.flush();
   }
@@ -2992,7 +3099,8 @@ class NoteController {
     const host = this.env.host;
     if (!base || !host.putDraft || !this.env.canWrite) return;
     const text = this.heldText();
-    if (text === null) return;
+    // No draft then, and the one in the store stays; what was typed is kept beside it.
+    if (text === null) { this.keepOwn(base); return; }
     if (text === base.source) {
       this.clearDraft();
       return;
@@ -3139,9 +3247,9 @@ class NoteController {
    * any change made elsewhere: what was typed meanwhile moves along, is merged,
    * or stays behind the conflict banner.
    */
-  private async restoreDraft(path: string): Promise<void> {
+  private async restoreDraft(path: string, own?: NoteDraft): Promise<void> {
     const { host } = this.env;
-    const draft = await this.storedDraft(path);
+    const draft = own ?? await this.storedDraft(path);
     const merge = async (baseText: string, ours: string, theirs: string) =>
       await host.mergeNotes?.(baseText, ours, theirs).catch(() => ({ clean: false } as const)) ?? { clean: false } as const;
     let current: { revision: string; source: string } | null = this.base?.path === path ? this.base : null;
@@ -3313,6 +3421,7 @@ class NoteController {
     if (plan.patches.length === 0) return;
     const log: Change[] = [];
     this.log = log;
+    const drafted = this.draft;
     let snapshot: Snapshot;
     try {
       snapshot = await host.editNote({ path: base.path, revision: base.revision, patches: plan.patches, typing: true });
@@ -3331,6 +3440,7 @@ class NoteController {
       return;
     }
     let lost: string[] = [];
+    let broke = false;
     try {
       const next = await this.unitsOf(snapshot);
       // The host may have written the object's `updated` with this save: that is above every block.
@@ -3339,7 +3449,9 @@ class NoteController {
       const placed = !added ? plan.placed : plan.placed.map((at) => at && { ...at,
         start: at.start + added.by, contentStart: at.contentStart + added.by, contentEnd: at.contentEnd + added.by, end: at.end + added.by,
         map: at.map && shiftMap(at.map, added.by), ...(at.delta === undefined ? {} : { delta: at.delta + added.by }) });
-      if (this.log === log && above) this.settle(captured, placed, snapshot, next, log);
+      broke = !this.sound();
+      if (broke) this.log = null;
+      else if (this.log === log && above) this.settle(captured, placed, snapshot, next, log);
       else lost = this.rebase(snapshot, next);
     } finally {
       this.log = null;
@@ -3348,6 +3460,17 @@ class NoteController {
     this.history.record(base.source, snapshot.source, Date.now(), options.group === true, plan.patches);
     this.env.onNote(snapshot);
     if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
+    // It lost track while the file was written: what was typed since goes the way of a refused save.
+    if (broke) {
+      if (this.draft === drafted) this.clearDraft();
+      else if (this.draft) {
+        // A draft made while the file was written goes on from the text this save wrote, not from the one before it.
+        const held = applyPatches(base.source, plan.patches);
+        this.draft = { ...this.draft, baseText: held, baseRevision: held === snapshot.source ? snapshot.revision : "" };
+      }
+      await this.startOver();
+      return;
+    }
     this.env.onStatus("Saved.");
     // The saved text is the vault's now: the persistent draft goes, unless more was typed since.
     // One that waits for an answer stays, and so does its banner.
@@ -5193,6 +5316,7 @@ class NoteController {
     window.removeEventListener("pkm-import-paths", this.importPaths);
     window.removeEventListener("pkm-insert-template", this.insertTemplateEvent);
     window.clearTimeout(this.timer);
+    if (this.base && this.env.canWrite && this.refuses()) this.keepOwn(this.base);
     void this.flush().then(() => this.editor.destroy());
   }
 }
@@ -5358,7 +5482,11 @@ export default function RichEditor(props: PreviewProps) {
   const [version, setVersion] = useState(0);
   const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
   /** Lost text belongs to one note; a different note must not inherit the banner. */
-  const [lost, setLost] = useState<{ path: string; text: string; why?: string } | null>(null);
+  const [lost, setLost] = useState<{ path: string; text: string } | null>(null);
+  /** What a save refused to write, by the note it was typed in; it is in the store until it is copied or dismissed. */
+  const refusals = refusedTexts(host, vaultKey);
+  const refused = useSyncExternalStore(refusals.watch, () => refusals.of(note.path));
+  useEffect(() => { void refusals.load(note.path); }, [refusals, note.path]);
   /** Both versions of a persistent conflict (WEX-01): mine held here, theirs on disk. */
   const [conflict, setConflict] = useState<{ mine: string; theirs: string } | null>(null);
   useEffect(() => {
@@ -5457,7 +5585,7 @@ export default function RichEditor(props: PreviewProps) {
       onFilesImported?.();
       return made.path;
     },
-    lost: (text, reason) => {
+    lost: (text) => {
       // A bare Markdown marker is not the user's words: the old banner showed
       // "Your text was not saved: -" for a split multi-block edit.
       if (isMarkerOnlyLostText(text)) return;
@@ -5465,12 +5593,11 @@ export default function RichEditor(props: PreviewProps) {
         // Never re-report text the banner already holds, and never let a
         // different note's banner survive a switch.
         const held = previous?.path === note.path ? previous.text : null;
-        if (held === null) return { path: note.path, text, why: reason };
-        const why = reason ?? previous?.why;
-        if (held.split("\n\n").includes(text)) return { path: note.path, text: held, why };
+        if (held === null) return { path: note.path, text };
+        if (held.split("\n\n").includes(text)) return { path: note.path, text: held };
         const kept = held.split("\n\n").filter((part) => !text.split("\n\n").includes(part));
         const joined = [...kept, text].join("\n\n");
-        return { path: note.path, text: joined === held ? held : joined, why };
+        return { path: note.path, text: joined === held ? held : joined };
       });
     },
     conflict: (mine, theirs) => setConflict({ mine, theirs }),
@@ -5624,7 +5751,7 @@ export default function RichEditor(props: PreviewProps) {
     // which case the reload restores it and no prompt would help. A
     // draft whose store write failed (or a host without one) still asks.
     const guard = (event: BeforeUnloadEvent) => {
-      if (controller.hasUnsavedDraft() && !controller.hasStoredDraft()) {
+      if ((controller.hasUnsavedDraft() && !controller.hasStoredDraft()) || controller.hasUnstoredRefusal()) {
         event.preventDefault();
         event.returnValue = true;
       }
@@ -6152,9 +6279,25 @@ export default function RichEditor(props: PreviewProps) {
           </div>
         </div>
       )}
+      {refused.length > 0 && (
+        <div className="banner refused-text" role="alert">
+          <p>{t("editor.guardedWhy", "Saving would have changed text you did not edit, so this was not written. It is kept here until you copy or dismiss it.")}</p>
+          <p>{t("editor.lostText", "Your text was not saved:")}</p>
+          <pre>{refused.map((part) => part.text).join("\n\n")}</pre>
+          <div className="actions">
+            <button type="button" className="secondary" onClick={() => {
+              // It is let go only once the clipboard has it.
+              void navigator.clipboard?.writeText(refused.map((part) => part.text).join("\n\n")).then(() => {
+                refusals.answer(note.path, refused.map((part) => part.id), true);
+                onStatus("Copied.");
+              }, (error) => onStatus(errorMessage(error)));
+            }}>{t("common.copyMyText", "Copy my text")}</button>
+            <button type="button" className="secondary" onClick={() => refusals.answer(note.path, refused.map((part) => part.id))}>{t("common.dismiss", "Dismiss")}</button>
+          </div>
+        </div>
+      )}
       {visibleLost !== null && (
         <div className="banner" role="alert">
-          {lost?.why && <p>{lost.why}</p>}
           <p>{t("editor.lostText", "Your text was not saved:")}</p>
           <pre>{visibleLost}</pre>
           <div className="actions">

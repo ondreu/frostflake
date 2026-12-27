@@ -67,6 +67,7 @@ import { firstBlockIsTitleHeading, firstTitleHeading, titleRenameTarget } from "
 import { NoteHistory } from "./note-history";
 import { Shell, type SettingsBridge } from "./shell";
 import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
+import { refusedTexts } from "./refused-text";
 import { wholeNotePatches } from "./units";
 import { ConflictBanner } from "./conflict-banner";
 import { openerOf, replacePlace } from "./workspace-navigation";
@@ -801,6 +802,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** A file has another name: its tabs, their history and marks being made on it follow. */
   function retarget(from: string, to: string) {
     fileMoved(from, to);
+    refusedTexts(host, vaultKey).move(from, to);
     setWorkspace((current) => retargetWorkspace(current, from, to));
   }
 
@@ -1828,7 +1830,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const movedObjects = useRef<ReadonlyMap<string, string>>(new Map());
   function objectsMoved(moves: ReadonlyMap<string, string>) {
     movedObjects.current = moves;
-    for (const [from, to] of moves) fileMoved(from, to);
+    for (const [from, to] of moves) { fileMoved(from, to); refusedTexts(host, vaultKey).move(from, to); }
     setWorkspace((current) => {
       const open = new Set(current.tabs.flatMap((tab) => [tab.path, ...(tab.history?.entries.map((entry) => entry.path) ?? [])]));
       return [...open].reduce((next, path) => { const to = path && moves.get(path); return to ? retargetWorkspace(next, path, to) : next; }, current);
