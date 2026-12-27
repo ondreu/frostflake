@@ -46,3 +46,11 @@ export function inOfflineShell(path: string): boolean {
   if (NEVER_PRECACHE.includes(name) || isOnDemand(path) || isModelRuntime(path)) return false;
   return STATIC_FILE.test(name);
 }
+
+/**
+ * The name of a built asset. Many web servers do not know `.mjs` and send it
+ * as a plain download, which a browser refuses to run: no PDF opened then.
+ */
+export function assetFileName(name: string | undefined): string {
+  return name?.endsWith(".mjs") ? "assets/[name]-[hash].js" : "assets/[name]-[hash][extname]";
+}
