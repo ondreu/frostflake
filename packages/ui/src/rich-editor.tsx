@@ -2220,15 +2220,18 @@ class NoteController {
   private turnedAway: PMNode[] = [];
 
   private turnAway(tr: Transaction): void {
-    const before = childrenOf(tr.before);
-    const had = new Set(before);
-    this.turnedAway.push(...childrenOf(tr.doc).filter((node) => node.isTextblock && !had.has(node) && node.textContent.trim()
-      // Half of a block that was to be split is on the page still.
-      && !before.some((each) => each.textContent.includes(node.textContent))));
+    const [before, after] = [childrenOf(tr.before), childrenOf(tr.doc)];
+    const [had, has] = [new Set(before), new Set(after)];
+    const gone = before.filter((node) => !has.has(node)).map((node) => node.textContent).join("");
+    let fresh = after.filter((node) => node.isTextblock && !had.has(node));
+    // The halves of a block that was to be split are on the page still. What stands between them, or was added to one, is not.
+    const halves = [...new Set([fresh[0], fresh[fresh.length - 1]])];
+    if (halves.map((node) => node?.textContent ?? "").join("") === gone) fresh = fresh.slice(1, -1);
+    this.turnedAway.push(...fresh.filter((node) => node.textContent.trim()));
   }
 
   /** The refusal going on, from the first look at it until the note is drawn again. */
-  private refusal: { id: string; path: string } | null = null;
+  private refusal: { id: string; path: string; text: string } | null = null;
 
   /**
    * Keeps what is on the page and in none of `notes` under the note it was
@@ -2236,9 +2239,16 @@ class NoteController {
    */
   private keepOwn(base: Base, notes: readonly Pick<Base, "bytes" | "units">[] = [base]): void {
     const texts = refusedTexts(this.env.host, this.env.vaultKey);
-    if (this.refusal?.path !== base.path || texts.isAnswered(this.refusal.id)) this.refusal = { id: texts.newId(), path: base.path };
-    const { id } = this.refusal;
     const text = this.ownText(base, notes);
+    const last = this.refusal?.path === base.path ? this.refusal : null;
+    if (last && texts.isAnswered(last.id)) {
+      // Copied or dismissed while the note is not drawn again yet: the same text does not come back.
+      if (last.text.includes(text)) return;
+      // More was typed since: the new text has the copied one in it.
+      texts.answer(base.path, [last.id]);
+    }
+    const id = last && !texts.isAnswered(last.id) ? last.id : texts.newId();
+    this.refusal = { id, path: base.path, text };
     if (text) texts.keep(base.path, { id, text });
     else if (texts.of(base.path).some((part) => part.id === id)) texts.answer(base.path, [id]);
   }
@@ -2281,7 +2291,7 @@ class NoteController {
     const { tr } = this.editor.state;
     // Where it was, as far as the text still goes: what is typed on does not land in front of it.
     const index = Math.min(caret, tr.doc.childCount - 1);
-    this.caret(tr, index, Math.min(offset, tr.doc.child(index).content.size));
+    if (index >= 0) this.caret(tr, index, Math.min(offset, tr.doc.child(index).content.size));
     this.local(tr);
     if (latest.revision !== base.revision) this.env.onNote(latest);
     if (older) await this.restoreOlder(older);
