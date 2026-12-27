@@ -116,7 +116,9 @@ async function still(phone) {
         const box = await target.boundingBox();
         const at = [box.x + box.width * 0.9, box.y + box.height / 2];
         if (phone) await rig.page.touchscreen.tap(...at); else await rig.page.mouse.click(...at);
-        await rig.wait(80);
+        // The page scrolls after a tap, so the next block can come under the same place of the screen:
+        // two taps there within 300 ms are a double tap, which selects a word and opens the menu with Cut.
+        await rig.wait(phone ? 400 : 80);
         assert.equal(await places(rig), before, `a click in block ${i} moved something`);
       }
     }
