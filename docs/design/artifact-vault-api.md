@@ -10,6 +10,8 @@ for the rebuilt starter.
 
 > **Built-in cards (December 22, 2026).** The Habits card the app ships uses these capabilities without a prompt while its code is exactly what the app generates for its setup ([Hearth](hearth.md#built-in-cards-december-22-2026)). Everything below applies unchanged to every other card, including an edited copy of it.
 
+> **The whole vault (December 27, 2026).** A page may also ask for "Read your vault" or "Read and change your vault" and then use the tools the app's AI has ([artifacts.md](artifacts.md#the-whole-vault-with-one-permission)). The scoped capabilities below stay for pages that need only those.
+
 ## Intent and why
 
 An artifact today sees the vault through fixed queries and fixed verbs

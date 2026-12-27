@@ -2,8 +2,9 @@ import "./hearth-cards.css";
 import { newId } from "./id.ts";
 import { createStableHeartbeat } from "./heartbeat-timer.ts";
 import type { ArtifactDomNode } from "./artifact-vm-types";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { artifactBusy, artifactDomElements, artifactFields, parseArtifactHtml, type ArtifactDomEvent } from "./artifact-dom";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { followDrags } from "./artifact-drag.ts";
+import { artifactBusy, artifactDomElements, artifactFields, artifactHears, parseArtifactHtml, type ArtifactDomEvent } from "./artifact-dom";
 import { ARTIFACT_INLINE_MAX_BYTES, artifactSourceBytes } from "./artifact-runner-policy";
 import { createClickPass, noteToOpen, type ClickRefusal } from "./artifact-gesture.ts";
 import type { ArtifactRun, StopReason } from "./artifact-runs.ts";
@@ -17,6 +18,10 @@ export type ArtifactBridgeRequest = {
   method: string;
   args: unknown[];
   gesture: boolean;
+  /** What the user did that it came from: all changes of one are taken back together. */
+  event?: string;
+  /** Told while the user is asked something for this call. */
+  asking?: (open: boolean) => void;
   /** Without a gesture: why the call has none. */
   refusal?: ClickRefusal;
 };
@@ -203,7 +208,8 @@ export function ArtifactRunner({
             activeVm?.respond(message.id, undefined, { code: "permission_denied" });
             return;
           }
-          void dispatch({ method: message.method, args: message.args, ...pressed }).then(
+          void dispatch({ method: message.method, args: message.args, asking: (open: boolean) => click.current.asking(open), ...pressed.gesture && message.eventId ? { event: message.eventId } : {}, ...pressed })
+            .finally(() => { if (pressed.gesture) click.current.answered(message.method, message.eventId); }).then(
             (result) => { if (live) activeVm.respond(message.id, result); },
             (error: unknown) => {
               if (!live) return;
@@ -227,15 +233,21 @@ export function ArtifactRunner({
     vm.current?.dispatch({ type: "statechange", targetId: "root", gesture: false, eventId: "" });
   }, [stateVersion]);
 
+  const drags = useRef<ReturnType<typeof followDrags> | null>(null);
+  const late = useRef(false);
   const lastRefresh = useRef(refreshKey);
   useEffect(() => {
     if (lastRefresh.current === refreshKey) return;
     lastRefresh.current = refreshKey;
-    vm.current?.dispatch({ type: "refresh", targetId: "root", gesture: false, eventId: "" });
+    // While something is dragged the page stays as it is; it hears of the change right after.
+    if (drags.current?.busy()) late.current = true;
+    else vm.current?.dispatch({ type: "refresh", targetId: "root", gesture: false, eventId: "" });
   }, [refreshKey]);
 
   const send = ({ typed, ...event }: ArtifactDomEvent) => {
     if (!vm.current) return;
+    // Dragging about changes nothing yet, and neither does a key that is held down: the page only shows it.
+    if (event.repeat || /^drag(?:start|enter|over|leave)$/.test(event.type)) { vm.current.dispatch({ ...event, eventId: "", gesture: false }); return; }
     if (event.type === "input" && draftKey && event.value !== undefined) {
       const field = artifactFields(snapshot).find((entry) => entry.nodeId === event.targetId);
       if (field) keepDraft(draftKey, field.name, event.value);
@@ -253,6 +265,33 @@ export function ArtifactRunner({
       });
     }
     vm.current.dispatch({ ...event, eventId: id, gesture: true });
+  };
+
+  const latestSend = useRef(send);
+  latestSend.current = send;
+  const uses = artifactHears(snapshot), hears = artifactHears(snapshot, true);
+  const page = useRef<HTMLDivElement | null>(null);
+  const showing = running && !failure && !tooLarge;
+  const draggable = showing && uses.has("drag");
+  useEffect(() => {
+    if (!draggable || !page.current) return;
+    const following = followDrags(page.current, (step) => {
+      latestSend.current(step);
+      if (step.type !== "dragend" || !late.current) return;
+      late.current = false;
+      vm.current?.dispatch({ type: "refresh", targetId: "root", gesture: false, eventId: "" });
+    });
+    drags.current = following;
+    return () => { drags.current = null; following.stop(); };
+  }, [draggable]);
+  /** Keys outside a field, for a page that listens for them; a button keeps its own. */
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const at = event.target as Element;
+    if (!event.nativeEvent.isTrusted || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey || /^(Tab|Escape|Shift|CapsLock)$/.test(event.key)
+      || at.closest("input, textarea, select") || !(hears.has("keydown") || at.closest("[data-keys]"))) return;
+    if (at.closest("button, summary, [data-opens]") && /^(Enter| )$/.test(event.key)) return;
+    if (/^(Enter| |Arrow.*|Home|End|Page.*)$/.test(event.key)) event.preventDefault();
+    send({ type: "keydown", targetId: at.closest("[data-node]")?.getAttribute("data-node") ?? "root", key: event.key, shiftKey: event.shiftKey, repeat: event.repeat });
   };
 
   useEffect(() => {
@@ -277,7 +316,7 @@ export function ArtifactRunner({
       });
     }}>{failure ? t("artifact.runAgain", "Run again") : waiting?.run ?? idle?.run ?? t("artifact.run", "Run artifact")}</button>}
     {(!running || failure || tooLarge) && idle?.still}
-    {running && !failure && !tooLarge && <div className={className} style={{ maxHeight: height, overflow: "auto", position: "relative", isolation: "isolate" }} inert={stale && snapshot !== null || undefined}>
+    {showing && <div ref={page} data-drops={hears.has("drop") ? "" : undefined} tabIndex={hears.has("keydown") ? 0 : undefined} onKeyDown={uses.has("keydown") ? onKeyDown : undefined} className={className} style={{ maxHeight: height, overflow: "auto", position: "relative", isolation: "isolate" }} inert={stale && snapshot !== null || undefined}>
       {snapshot ? artifactDomElements(snapshot, send) : <p role="status" className="artifact-starting">{t("artifact.starting", "Loading card…")}</p>}
     </div>}
   </section>;

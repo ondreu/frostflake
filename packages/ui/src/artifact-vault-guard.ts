@@ -1,0 +1,119 @@
+// What a page may not write into a note just because it may change the vault:
+// the code of a page in a note, and a new web address. An address can carry
+// what the page read ("https://host/?d=…"), and many places load one as soon as
+// the note is shown. So a new address needs the permission for the internet for
+// its host, wherever it stands: in a link, picture, property, canvas, diagram,
+// template. No markup is parsed for it, because a pattern would miss some. The
+// whole file before and after is compared, so it cannot be put together from
+// pieces. Every loader of the app wants `http(s):` or `//` as written.
+import { artifactFence } from "./fence-info.ts";
+
+const NAMED: Record<string, string> = { sol: "/", colon: ":", bsol: "\\", period: ".", tab: "", newline: "", num: "#", amp: "&", lowbar: "_", quest: "?" };
+const letter = (digits: string, base: number) => { const code = Number.parseInt(digits, base); return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ""; };
+/** A text with the ways to write a letter by its number taken out: HTML, YAML, JSON, Mermaid, addresses. */
+const plain = (text: string) => text
+  .replace(/\\\r?\n[ \t]*/g, "")
+  .replace(/\\(?:x([\da-f]{2})|u([\da-f]{4})|u\{([\da-f]{1,6})\}|U([\da-f]{8}))/gi, (_, a, b, c, d) => letter(a ?? b ?? c ?? d, 16))
+  .replace(/[&#]#?x([\da-f]{1,6});?/gi, (_, hex) => letter(hex, 16))
+  .replace(/&?#(\d{1,7});/g, (_, digits) => letter(digits, 10))
+  .replace(/[&#]([a-z]+);/gi, (whole, name: string) => NAMED[name.toLowerCase()] ?? whole)
+  .replace(/%(3a|2f|5c)/gi, (_, hex) => letter(hex, 16));
+
+const ADDRESS = /https?:[^\s"'`<>()[\]{}|]*|[/\\]{2,}[^\s"'`<>()[\]{}|]+/gi;
+/** What a template fills in may be a slash. */
+const FILLED = /\{\{[^}]*\}\}|<%[\s\S]*?%>/g;
+
+/** Every web address in a text, however it is written. */
+export function addressesIn(text: string): Set<string> {
+  const found = new Set<string>();
+  const once = plain(text), twice = plain(once);
+  const forms = new Set([text, once, twice, twice.replace(/\\/g, "")]);
+  if (/\{\{|<%/.test(twice)) for (const form of [...forms]) forms.add(form.replace(FILLED, "/"));
+  for (const form of forms) for (const [match] of form.matchAll(ADDRESS)) {
+    const address = match.replace(/[.,;:!?*_~]+$/, "");
+    // "http:" in a sentence, and `// a remark`, lead nowhere.
+    if (/^https?$/i.test(address)) continue;
+    if (/^[/\\]/.test(address) && !/^[/\\]+(?:[^/\\?#]*[.。．｡:%]|\d+(?:[/\\?#]|$)|0x)/i.test(address)) {
+      // Slashes that a template puts together are an address still to come.
+      if (!/\{\{|<%/.test(twice) || form.includes("{{") || form.includes("<%")) continue;
+    }
+    if (/^http:\/\/www\.w3\.org\/(?:2000\/svg|1999\/xhtml|1999\/xlink)$/.test(address)) continue;
+    found.add(address);
+  }
+  return found;
+}
+
+/** The host an address leads to; null when that cannot be told. */
+export function hostOf(address: string): string | null {
+  try { return new URL(address, "https://nowhere.invalid/").host.replace(/^nowhere\.invalid$/, "") || null; } catch { return null; }
+}
+
+/** The strings of a canvas or drawing as they are read; null when it is none. */
+function strings(text: string): string[] | null {
+  const found: string[] = [];
+  const walk = (value: unknown): void => {
+    if (typeof value === "string") found.push(value);
+    else if (value && typeof value === "object") for (const [key, item] of Object.entries(value)) { found.push(key); walk(item); }
+  };
+  try { walk(JSON.parse(text.replace(/^\uFEFF/, "") || "{}")); } catch { return null; }
+  return found;
+}
+
+/** The text of a file, and its values as they are read. */
+export function wordsOf(path: string, text: string, values: unknown): string[] {
+  const pairs = strings(JSON.stringify(values ?? null)) ?? [];
+  return [text, ...pairs, ...pairs.map((one) => one.replace(/[\t\r\n]/g, "")), ...(/\.(?:canvas|excalidraw)$/i.test(path) ? strings(text) ?? [] : [])];
+}
+
+/** The fenced blocks of a note whose opening line fits, each with that line. An open one goes to the end. */
+function fences(text: string, fits: (info: string) => boolean): string[] {
+  const lines = text.split(/\r?\n/), found: string[] = [];
+  let open: { mark: string; page: string[] | null } | null = null;
+  for (const line of lines) {
+    const bare = line.replace(/^(?:[ \t]|>|[-*+][ \t]|\d+[.)][ \t])*/, "");
+    if (open) {
+      open.page?.push(line);
+      const close = /^(`{3,}|~{3,})[ \t]*$/.exec(bare)?.[1];
+      if (close && close[0] === open.mark[0] && close.length >= open.mark.length) { if (open.page) found.push(open.page.join("\n")); open = null; }
+      continue;
+    }
+    const start = /^(`{3,}|~{3,})[ \t]*(.*)$/.exec(bare);
+    if (start && !(start[1]![0] === "`" && start[2]!.includes("`"))) open = { mark: start[1]!, page: fits(start[2]!) ? [line] : null };
+  }
+  if (open?.page) found.push(open.page.join("\n"));
+  return found;
+}
+
+/** The pages written in a note. */
+export const pagesIn = (text: string) => fences(text, (info) => !!artifactFence(info));
+export const withoutPages = (text: string) => pagesIn(text).reduce((left, page) => left.replaceAll(page.replace(/\r$/, ""), ""), text.replace(/\r\n/g, "\n"));
+
+/** Bases whose formulas may make a picture: these could put an address together from the notes. */
+const pictured = (path: string, text: string) => (/\.base$/i.test(path) ? [text] : fences(text, (info) => /^base\b/i.test(info.trim())))
+  .filter((base) => { const said = plain(plain(base)); return /formula/i.test(said) && /image|html|icon/i.test(said); });
+const packed = (text: string) => [...text.matchAll(/compressed-json[^`]*/gi)].map(([whole]) => whole);
+
+const minus = (now: readonly string[], was: readonly string[]) => {
+  const left = [...was];
+  return now.filter((item) => { const at = left.indexOf(item); if (at < 0) return true; left.splice(at, 1); return false; });
+};
+
+export const NO_CODE = "This would change the code of a page in the note. A page cannot do that; the user can, or the app's AI.";
+const NO_FORMULA = "A page cannot write a base with formulas that make pictures. The user can, or the app's AI.";
+const NO_PACKED = "A page cannot write a packed drawing.";
+
+/** Why a page may never turn `before` into `after`; null when it may. */
+export function refusedWrite(path: string, before: string, after: string): string | null {
+  // The cards of a canvas are notes of their own.
+  if (/\.(?:canvas|excalidraw)$/i.test(path)) {
+    const now = strings(after), was = strings(before) ?? [];
+    if (!now) return "This is no canvas or drawing the app can read.";
+    const all = (texts: string[], find: (text: string) => string[]) => texts.flatMap(find);
+    if (minus(all(now, pagesIn), all(was, pagesIn)).length || minus(all(was, pagesIn), all(now, pagesIn)).length) return NO_CODE;
+    return minus(all(now, (text) => pictured("", text)), all(was, (text) => pictured("", text))).length ? NO_FORMULA : null;
+  }
+  const old = pagesIn(before), next = pagesIn(after);
+  if (minus(next, old).length || minus(old, next).length) return NO_CODE;
+  if (minus(pictured(path, after), pictured(path, before)).length) return NO_FORMULA;
+  return minus(packed(after), packed(before)).length ? NO_PACKED : null;
+}

@@ -9,6 +9,7 @@ import { previewData } from "./ai-card.ts";
 import { allowedAsks, hasArtifactPermission, hasVaultArtifactPermission, type ArtifactCapability } from "./artifact-permissions.ts";
 import { artifactAsks, describeAsks, newAsks } from "./artifact-asks.ts";
 import { callName, CLICK_LIFETIME_MS, clickRefusal, createClickPass, noteToOpen, usesClick } from "./artifact-gesture.ts";
+import { VAULT_READ, vaultAccess } from "./artifact-vault-names.ts";
 import { runVault } from "./artifact-runs.ts";
 import { createArtifactBridgeGuard } from "./hearth-bridge-guard.ts";
 import { builtInMay } from "./hearth-builtin-access.ts";
@@ -83,7 +84,8 @@ export async function checkArtifact(source: string, signal?: AbortSignal, answer
       open++;
       // An action is answered as if it had worked, so that what follows is tried too.
       void (acts ? sample : data)({ method, args }).then((result) => {
-        for (const [, token] of JSON.stringify(result ?? null).matchAll(/"token":"([^"]{1,64})"/g)) known.add(token);
+        for (const [, token] of JSON.stringify(result ?? null).matchAll(/"(?:token|path|project)":("(?:[^"\\]|\\.)*")/g)) known.add(JSON.parse(token));
+        if (click.gesture) press.answered(method, request.eventId);
         vm.respond(request.id, result);
       }, (error: unknown) => refuse((error as Error)?.message ?? "request_failed")).finally(() => { open--; });
     },
@@ -127,7 +129,7 @@ export async function checkArtifact(source: string, signal?: AbortSignal, answer
       const links = nodesOf(latest).filter((node) => node.attrs["data-open-note"] !== undefined);
       if (links.length) clicks.add(`${links.length === 1 ? "1 element opens its note" : `${links.length} elements open their note`} by data-open-note, such as “${textOf(links[0]!).trim().slice(0, 40)}”`);
       const lost = links.find((node) => !known.has(node.attrs["data-open-note"]!));
-      if (lost) problems.add(`data-open-note="${lost.attrs["data-open-note"]!.slice(0, 40)}" is not a token a query returned, so it opens nothing. Use the token of a note from a query, for a task task.note.token.`);
+      if (lost) problems.add(`data-open-note="${lost.attrs["data-open-note"]!.slice(0, 40)}" is neither a token a query returned nor the path of a note from frostflake.vault, so it opens nothing. For a task it is task.note.token, or task.path with frostflake.vault.`);
       draw(root, box, inner, latest, problems, during);
     }
     if (signal?.aborted) throw new DOMException("Stopped", "AbortError");
@@ -161,6 +163,7 @@ export const tryCard: CardTrier = async (host, card, signal) => {
   });
   const sample = previewData();
   const asked = new Set<string>();
+  let vault: import("./artifact-vault-calls.ts").VaultCalls | undefined;
   const report = await checkArtifact(source, signal, async (request) => {
     const [type, name = ""] = request.method.split(".");
     if (request.method === "state.get") return { records: saved.records, revision: saved.stateRevision ?? "" };
@@ -168,6 +171,11 @@ export const tryCard: CardTrier = async (host, card, signal) => {
     if (request.method === "host.clock") return clock(request.args[0]);
     if (request.method === "host.cities") return cities(request.args[0]);
     if (type === "network") { asked.add(request.method); throw new Error("The trial does not use the internet."); }
+    const access = vaultAccess(request.method);
+    if (access) {
+      if (!mayRun || !may(VAULT_READ)) { asked.add(access); return sample(request); }
+      return (vault ??= (await import("./artifact-vault-calls.ts")).createVaultCalls(host)).read(request.method, request.args);
+    }
     if (!mayRun || !may(`vault:${request.method.replace(".", ":")}` as ArtifactCapability)) { asked.add(request.method); return sample(request); }
     // Reading only, and never with a click: an action does not get here.
     const reply = await guard.dispatch({ type, name, args: request.args[0] ?? {} }, { trustedGesture: false });

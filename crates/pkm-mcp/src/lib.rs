@@ -32,9 +32,9 @@ use pkm_vault_fs::folders::FolderAction;
 use pkm_vault_fs::{
     Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
     DateQuery, DenseState, FileAuditLog, FolderScope, HistorySource, IndexStatus, ListKind,
-    LocalHistory, MoveDoneRequest, NoteMetadata, NoteRange, ObjectCreate, PreviewOutcome,
-    PropertyFilter, SearchCriteria, SearchMode, TaskQuery, TaskStateFilter, Vault, VaultError,
-    merge_versions,
+    LocalHistory, MoveDoneRequest, MoveTaskRequest, NoteMetadata, NoteRange, ObjectCreate,
+    PreviewOutcome, PropertyFilter, SearchCriteria, SearchMode, TaskQuery, TaskStateFilter, Vault,
+    VaultError, merge_versions,
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
@@ -2329,6 +2329,34 @@ struct MoveDoneTasks {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct MoveTask {
+    /// Path to the note holding the task line, relative to the vault root.
+    path: String,
+    /// 1-based line number of the task (from list_tasks). Give line or
+    /// task_id.
+    line: Option<usize>,
+    /// A trailing block id (`^id` or bare id) addressing the task line.
+    task_id: Option<String>,
+    /// The note the task goes to; it must exist. Leave it out to move the
+    /// task inside its own note, then give heading.
+    target_path: Option<String>,
+    /// The text of a heading in the target note: the task goes to the end of
+    /// what stands directly under it. Without it, to the end of the note.
+    heading: Option<String>,
+    /// Revision returned by read_note for `path`.
+    expected_revision: String,
+    /// Refuse when the target note is no longer at this revision.
+    expected_target_revision: Option<String>,
+    /// Report what would move and write nothing (works on
+    /// a read-only server).
+    #[serde(default)]
+    dry_run: bool,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct FindBrokenLinks {
     /// Only notes and canvases under this folder; the whole vault without it.
     folder: Option<String>,
@@ -4315,7 +4343,7 @@ impl Server {
             // restore_from_trash still previews with dry_run when read-only;
             // delete_forever needs explicit write mode even for its dry run.
             tool_router.remove_route("delete_forever");
-            // complete_task still previews with dry_run when read-only.
+            // complete_task and move_task still preview with dry_run when read-only.
             tool_router.remove_route("undo_batch");
             for name in [
                 "append_chat_reply",
@@ -5796,6 +5824,60 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Done task move failed", None))?;
+        let result = vault_result(result);
+        // A failure after the first write still changed the vault.
+        if dry_run {
+            result
+        } else {
+            self.written(result)
+        }
+    }
+
+    #[tool(
+        description = "Move one task (a checkbox line) with everything indented under it to the end of another note, or under a heading of that note or of its own. Which checkboxes are tasks follows the vault's task filter (see task_filter). Address the task by line (1-based, from list_tasks) or by task_id (a trailing ^block-id). A nested task loses the indent it had under its old parent and takes the target's line endings; every other byte of both notes stays. target_path must exist; without it the task moves inside its own note, under heading. Between two notes the target is written first and the task is removed second, each only at its expected revision; if the removal fails the copy is taken back, or stays when that is not safe, so a failure can leave the task in both notes but never loses it. First call with dry_run true to see the lines that would move; it works on a read-only server. Returns the lines, the task's line in the target, and both revisions. Errors include conflict, note_not_found, heading_not_found, task_already_there, task_place_unfit and task_not_a_list_line. For all finished tasks use move_done_tasks. Writing needs a server that may write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn move_task(
+        &self,
+        Parameters(input): Parameters<MoveTask>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run;
+        if !dry_run && !self.allow_write {
+            return Ok(read_only_refusal());
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let receipt = vault.move_task(MoveTaskRequest {
+                path: &input.path,
+                line: input.line,
+                task_id: input.task_id.as_deref(),
+                target_path: input.target_path.as_deref(),
+                heading: input.heading.as_deref(),
+                expected_revision: &input.expected_revision,
+                expected_target_revision: input.expected_target_revision.as_deref(),
+                reason: input.reason.as_deref(),
+                dry_run: input.dry_run,
+            })?;
+            let mut value = serde_json::to_value(&receipt).map_err(io::Error::other)?;
+            if receipt.changed {
+                let mut paths = vec![receipt.path.clone()];
+                if receipt.target_path != receipt.path {
+                    paths.push(receipt.target_path.clone());
+                }
+                if let Some(status) = index_after_write(&vault, paths) {
+                    value["search_index"] =
+                        serde_json::to_value(status).map_err(io::Error::other)?;
+                }
+            }
+            Ok::<_, VaultError>(value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Task move failed", None))?;
         let result = vault_result(result);
         // A failure after the first write still changed the vault.
         if dry_run {
@@ -14680,6 +14762,7 @@ mod tests {
             "suggest_links",
             "weekly_review",
             "complete_task",
+            "move_task",
         ] {
             assert!(readonly.tool_router.has_route(name), "{name} read-only");
         }
@@ -14707,6 +14790,7 @@ mod tests {
             "extract_section",
             "weekly_review",
             "complete_task",
+            "move_task",
             "convert_task",
         ] {
             assert!(batchable.tool_router.has_route(name), "{name} batchable");

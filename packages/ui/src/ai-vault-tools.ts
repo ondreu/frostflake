@@ -2,12 +2,13 @@
 // same core planners and host calls the app and MCP use. Reads return at
 // once; every write is a proposed change with a card.
 import { bytes, changeId, list, needs, patchChange, planReplace, record, removeCreated, resolvePath, str, type ProposedChange } from "./ai-change.ts";
-import { findPaths, pathsOf } from "./vault-paths.ts";
+import { findPaths, MOST, pathsOf } from "./vault-paths.ts";
 import { ARTIFACT_RULES, DATA_RULES } from "./ai-artifact-rules.ts";
 import type { ToolCall, ToolSpec } from "./ai-providers.ts";
 import type { CanvasChange, CanvasNewEdge, CanvasNewNode, DailySettings, Json, NewTaskDetails, NoteHost, ObjectProperty, Patch, TaskFields, VaultTask } from "./host.ts";
 import { fileKindOf, KIND_ASKS, objectAsk, objectsOfType } from "./object-shell-model.ts";
 import { foldCompletion, localDate } from "./tasks-model.ts";
+import { inTurns, projectsOf } from "./task-project.ts";
 
 type Tool = { spec: ToolSpec; offered: (host: NoteHost) => unknown };
 type Report = (activity: { kind: "read"; label: string; paths: string[] }) => void;
@@ -77,11 +78,16 @@ export function json(value: unknown) { return JSON.stringify(value); }
 
 export const taskFacts = (task: VaultTask) => ({ path: task.path, line: task.line, text: task.text, status: task.status, ...(task.detail ? { detail: task.detail } : {}), due: task.due, scheduled: task.scheduled,
   priority: task.priority, repeat: task.repeat, ...(task.tags.length ? { tags: task.tags } : {}) });
+/** Tasks as the model reads them, each with the project it belongs to; for a page also the revision of their note. */
+export async function taskRows(host: NoteHost, tasks: readonly VaultTask[], revisions = false) {
+  const projects = await projectsOf(host, tasks);
+  return tasks.map((task, at) => ({ ...taskFacts(task), ...(projects[at] ? { project: projects[at] } : {}), ...(revisions ? { revision: task.revision } : {}) }));
+}
 
 const KINDS = { canvas: /\.canvas$/i, drawing: /\.excalidraw(\.md)?$/i, artifact: /\.html$/i };
 const EXTENSION = /\.(canvas|excalidraw\.md|excalidraw|artifact\.html|html)$/i;
 const LIMIT = 40_000;
-const cut = (value: string) => value.length > LIMIT ? `${value.slice(0, LIMIT)}\n[…cut: it is longer]` : value;
+const cut = (value: string, whole = false) => !whole && value.length > LIMIT ? `${value.slice(0, LIMIT)}\n[…cut: it is longer]` : value;
 
 const bareName = (path: string) => path.replace(EXTENSION, "").toLowerCase();
 
@@ -116,8 +122,8 @@ export async function taskAt(host: NoteHost, args: Record<string, unknown>) {
   return { path, note, filter, task: { ...found[0], revision: note.revision } as VaultTask };
 }
 
-export async function runVaultRead(call: ToolCall, context: { host: NoteHost; report?: Report }): Promise<string | null> {
-  const { host } = context;
+export async function runVaultRead(call: ToolCall, context: { host: NoteHost; report?: Report; whole?: boolean }): Promise<string | null> {
+  const { host, whole } = context;
   const { args } = call;
   const read = (label: string, paths: string[] = []) => context.report?.({ kind: "read", label, paths });
   switch (call.name) {
@@ -130,7 +136,7 @@ export async function runVaultRead(call: ToolCall, context: { host: NoteHost; re
         if (of && of !== "attachment" && (!kind || of === kind)) (found[of] ??= []).push(path);
       }
       read(`Listed ${kind || "files"}`);
-      return json(Object.fromEntries(Object.entries(found).map(([name, paths]) => [name, paths.slice(0, 200)])));
+      return json(Object.fromEntries(Object.entries(found).map(([name, paths]) => [name, whole ? paths : paths.slice(0, 200)])));
     }
     case "read_canvas": {
       const path = await resolveFile(host, str(args.path), "canvas");
@@ -138,14 +144,14 @@ export async function runVaultRead(call: ToolCall, context: { host: NoteHost; re
       read("Read", [path]);
       let canvas: { nodes?: unknown; edges?: unknown };
       try { canvas = JSON.parse(note.source || "{}"); } catch { return `${path} is not a readable canvas.`; }
-      return cut(json({ path, nodes: canvas.nodes ?? [], edges: canvas.edges ?? [] }));
+      return cut(json({ path, nodes: canvas.nodes ?? [], edges: canvas.edges ?? [] }), whole);
     }
     case "read_drawing": {
       const path = await resolveFile(host, str(args.path), "drawing");
       const { scene } = await host.readDrawing(path, (await host.readNote(path)).source);
       const { elements } = await host.drawingElements!({ scene });
       read("Read", [path]);
-      return cut(json({ path, elements }));
+      return cut(json({ path, elements }), whole);
     }
     case "read_artifact": {
       const path = await resolveFile(host, str(args.path), "artifact");
@@ -162,20 +168,20 @@ export async function runVaultRead(call: ToolCall, context: { host: NoteHost; re
       const { types } = await host.objectTypes!();
       const type = types.find((item) => item.name.toLowerCase() === str(args.type).trim().toLowerCase());
       needs(type, `There is no type “${str(args.type)}”. The types are: ${types.map((item) => item.name).join(", ") || "none"}.`);
-      const [found] = await findPaths(host, [{ ...objectAsk(type), limit: 2_000 }]);
+      const [found] = await findPaths(host, [{ ...objectAsk(type), limit: whole ? MOST : 2_000 }]);
       const paths = objectsOfType(type, found.paths);
       const total = paths.length + found.total - found.paths.length;
-      const rows = await Promise.all(paths.slice(0, 60).map(async (path) => {
+      const rows = await inTurns(whole ? paths : paths.slice(0, 60), async (path) => {
         const { properties } = await host.properties((await host.readNote(path)).source);
         return { path, properties: Object.fromEntries(properties ?? []) };
-      }));
+      });
       read(`Listed the objects of type ${type.name}`);
-      return cut(json({ total, objects: rows }));
+      return cut(json({ total, objects: rows }), whole);
     }
     case "query_tasks": {
       const found = await host.queryTasks!(str(args.query), localDate(new Date()));
       read("Looked up tasks");
-      return json({ total: found.total ?? found.tasks.length, tasks: found.tasks.slice(0, 100).map(taskFacts) });
+      return json({ total: found.total ?? found.tasks.length, tasks: await taskRows(host, whole ? found.tasks : found.tasks.slice(0, 100), whole) });
     }
   }
   return null;

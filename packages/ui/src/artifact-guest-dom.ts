@@ -1,6 +1,8 @@
 // The document an artifact's script sees inside its sandbox. It is guest code:
 // a string evaluated in QuickJS, never in the app's page. Everything it draws
 // is data that the host turns into a fixed set of safe elements.
+import { VAULT_CHANGE_CALLS, VAULT_READ_CALLS } from "./artifact-vault-names.ts";
+
 export const GUEST_DOM = String.raw`
 (() => {
   const pending = new Map();
@@ -45,11 +47,23 @@ export const GUEST_DOM = String.raw`
   };
   const missing = (name, instead) => () => { throw new Error(name + " is not available in an artifact. " + instead); };
 
-  const request = (method, args) => new Promise((resolve, reject) => {
+  // The sandbox takes 16 at a time; more wait here until one is answered.
+  const MAX_OPEN = 16;
+  const waiting = [];
+  const send = item => {
     const id = ++nextRequestId;
-    pending.set(id, { resolve, reject, method, eventId: currentEventId });
-    __ff_send(id, method, JSON.stringify(args), currentEventId || "");
+    pending.set(id, item);
+    try { __ff_send(id, item.method, item.args, item.eventId || ""); } catch (error) { pending.delete(id); item.reject(error); }
+  };
+  const request = (method, args) => new Promise((resolve, reject) => {
+    const item = { resolve, reject, method, args: JSON.stringify(args), eventId: currentEventId };
+    if (pending.size >= MAX_OPEN) waiting.push(item); else send(item);
   });
+  const sendNext = () => {
+    // One of the same handler first: its gesture is the one of this turn.
+    const own = waiting.findIndex(item => (item.eventId || "") === (currentEventId || ""));
+    if (waiting.length && pending.size < MAX_OPEN) send(waiting.splice(own < 0 ? 0 : own, 1)[0]);
+  };
 
   const camel = name => name.startsWith("--") ? name : name.trim().replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
   const kebab = name => name.startsWith("--") ? name : name.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
@@ -303,6 +317,7 @@ export const GUEST_DOM = String.raw`
     getElementsByTagName(name) { return this.querySelectorAll(name); }
     getElementsByClassName(names) { return this.querySelectorAll(String(names).trim().split(/\s+/).map(name => "." + name).join("")); }
     addEventListener(type, callback, options) {
+      if (/^(pointer(down|move|up)|mouse(down|move|up)|touch(start|move|end))$/.test(type)) log("warn", '"' + type + '" is not sent to an artifact. To drag, put draggable="true" on the element (an SVG shape or <g> too) and listen for dragstart on it and drop on the target; it works with mouse and touch.');
       const run = typeof callback === "function" ? callback : callback && typeof callback.handleEvent === "function" ? event => callback.handleEvent(event) : null;
       if (!run) return;
       const list = this._events[String(type)] || (this._events[String(type)] = []);
@@ -325,12 +340,13 @@ export const GUEST_DOM = String.raw`
   for (const name of ["id", "title", "type", "name", "placeholder", "alt", "src", "href", "min", "max", "step", "role", "rows", "cols", "tabIndex", "maxLength", "lang", "dir"]) property(name);
   property("htmlFor", "for");
   for (const name of ["Label", "Pressed", "Busy", "Current", "Hidden", "Live", "Expanded", "Selected", "Checked", "Disabled"]) property("aria" + name, "aria-" + name.toLowerCase());
+  Object.defineProperty(VNode.prototype, "draggable", { configurable: true, get() { return this.attrs.draggable === "true"; }, set(value) { this.attrs.draggable = String(Boolean(value)); } });
   for (const name of ["hidden", "disabled", "selected", "multiple", "required", "open", "readOnly", "autofocus"]) {
     const attribute = name.toLowerCase();
     Object.defineProperty(VNode.prototype, name, { configurable: true, get() { return Object.hasOwn(this.attrs, attribute); },
       set(value) { if (value) this.attrs[attribute] = ""; else delete this.attrs[attribute]; } });
   }
-  for (const type of ["click", "change", "input", "submit", "keydown", "keyup", "refresh"]) Object.defineProperty(VNode.prototype, "on" + type, { configurable: true,
+  for (const type of ["click", "change", "input", "submit", "keydown", "keyup", "refresh", "dragstart", "drag", "dragenter", "dragover", "dragleave", "drop", "dragend"]) Object.defineProperty(VNode.prototype, "on" + type, { configurable: true,
     get() { return this["_on" + type] || null; }, set(callback) { Object.defineProperty(this, "_on" + type, { value: typeof callback === "function" ? callback : null, writable: true, configurable: true }); } });
 
   const MATCHERS = new Map();
@@ -481,7 +497,20 @@ export const GUEST_DOM = String.raw`
     }
     // Kept until the next turn begins, so that it holds after an await too.
     currentEventId = input.gesture || input.trial ? String(input.eventId || "") : "";
-    const more = { value: input.value, checked: input.checked, key: input.key };
+    const more = { value: input.value, checked: input.checked, key: input.key, shiftKey: Boolean(input.shiftKey), repeat: Boolean(input.repeat) };
+    if (type.startsWith("drag") || type === "drop") {
+      if (type === "dragstart") dragged = transfer(target);
+      Object.assign(more, { dataTransfer: dragged, clientX: input.x, clientY: input.y, offsetX: input.x, offsetY: input.y, pageX: input.x, pageY: input.y, x: input.x, y: input.y });
+      const kept = dragged;
+      if (type === "dragend") dragged = null;
+      fire(target, trusted(type, Boolean(input.gesture), { ...more, dataTransfer: kept }));
+      return;
+    }
+    if (type === "refresh") {
+      fire(target, trusted(type, false, more));
+      if (typeof vault.onchange === "function") guarded(vault.onchange, vault);
+      return;
+    }
     if (type === "click") press(target, trusted(type, Boolean(input.gesture), more));
     else if (type === "submit") {
       // Enter in a field: the key first, then the form it belongs to.
@@ -495,13 +524,29 @@ export const GUEST_DOM = String.raw`
     } else fire(target, trusted(type, Boolean(input.gesture), more));
   }
 
+  /** What a dragged element carries from dragstart to drop. */
+  let dragged = null;
+  const transfer = () => {
+    const data = Object.create(null);
+    const kind = type => ({ text: "text/plain", url: "text/uri-list" })[String(type || "text").toLowerCase()] || String(type).toLowerCase();
+    return { effectAllowed: "move", dropEffect: "move", files: [], items: [], get types() { return Object.keys(data); },
+      setData(type, value) { data[kind(type)] = String(value); }, getData(type) { return data[kind(type)] ?? ""; }, clearData() { for (const type of Object.keys(data)) delete data[type]; }, setDragImage() {} };
+  };
+
   let snapshotCount = 0;
+  let uses = null;
   const snapshot = node => {
     if (++snapshotCount > 20000) throw new Error("Artifact created too many DOM nodes.");
     const attrs = Object.assign({}, node.attrs);
     for (const name of Object.keys(attrs)) if (name.startsWith("on")) delete attrs[name];
     if (node.tag === "select" || (node.tag === "textarea" && attrs.value === undefined)) attrs.value = node.value;
     if (node.tag === "option" && attrs.value === undefined) attrs.value = node.textContent;
+    if (node.nodeType === 1) {
+      const hears = ["drop", "keydown"].filter(type => heard(node, type));
+      if (hears.length) attrs["data-hears"] = hears.join(" "); else delete attrs["data-hears"];
+      for (const type of hears) uses.add(type);
+      if (attrs.draggable === "true") uses.add("drag");
+    }
     const result = { id: node._nodeId, tag: node.tag, attrs };
     if (node.nodeType === 3) result.text = node._text;
     else result.children = node._kids.map(snapshot);
@@ -600,15 +645,16 @@ export const GUEST_DOM = String.raw`
     currentEventId = null;
     guarded(item.callback, undefined, ...item.args);
   };
-  globalThis.__ff_snapshot = () => { snapshotCount = 0; return JSON.stringify(snapshot(root)); };
+  globalThis.__ff_snapshot = () => { snapshotCount = 0; uses = new Set(); const tree = snapshot(root); tree.attrs["data-uses"] = [...uses].join(" "); return JSON.stringify(tree); };
   globalThis.__ff_resolve = response => {
     const request = pending.get(response.id);
     if (!request) return;
     pending.delete(response.id);
     currentEventId = request.eventId;
+    sendNext();
     if (response.error) {
       const said = response.error.code || "an error";
-      log("warn", said.startsWith("frostflake.") ? said : request.method + " was answered with: " + said);
+      log("warn", said.startsWith("frostflake.") ? said : (request.method.startsWith("vault.") ? "frostflake." + camel(request.method) + "()" : request.method) + " was answered with: " + said);
       request.reject(Object.assign(new Error(response.error.code || "Artifact request failed"), response.error));
     } else request.resolve(response.result);
   };
@@ -633,7 +679,17 @@ export const GUEST_DOM = String.raw`
     currentEventId = null;
     if (typeof state.onchange === "function") state.get().then(records => state.onchange(records), () => {});
   };
+  // The vault, once the user allowed it: the calls by the names of the AI's own tools.
+  const VAULT_CALLS = ${JSON.stringify([...VAULT_READ_CALLS, ...VAULT_CHANGE_CALLS])};
+  const vaultCalls = { onchange: null, openNote: args => openNote(args) };
+  for (const name of VAULT_CALLS) vaultCalls[name] = (...args) => request("vault." + kebab(name), args);
+  const vault = new Proxy(vaultCalls, { get(target, name) {
+    if (typeof name !== "string" || Object.hasOwn(target, name) || name === "then" || name === "toJSON") return target[name];
+    throw new Error("frostflake.vault." + name + " is not a call. The calls are: " + Object.keys(target).join(", ") + ".");
+  } });
+  const openNote = args => request("action.open-note", [args && typeof args === "object" ? (typeof args.path === "string" ? { token: args.path } : args) : { token: args }]);
   globalThis.frostflake = {
+    vault,
     request,
     state,
     host: {
@@ -665,7 +721,7 @@ export const GUEST_DOM = String.raw`
       appendNote: args => request("action.append-note", [args]),
       toggleTask: args => request("action.toggle-task", [args]),
       createFromTemplate: args => request("action.create-from-template", [args]),
-      openNote: args => request("action.open-note", [args]),
+      openNote,
       openDaily: args => request("action.open-daily", [args || {}]),
       createDaily: args => request("action.create-daily", [args || {}]),
       captureInbox: args => request("action.capture-inbox", [args]),

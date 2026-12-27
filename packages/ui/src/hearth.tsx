@@ -509,13 +509,13 @@ export function Hearth(props: Props) {
     });
   }
 
-  const offerCardUndo = useCallback((run: () => Promise<unknown>, action: ArtifactAction) => {
-    const text = action === "toggle-task" ? t("hearth.done.task", "Task updated.")
+  const offerCardUndo = useCallback((run: () => Promise<unknown>, action: ArtifactAction | "vault", said?: string) => {
+    const text = said ?? (action === "toggle-task" ? t("hearth.done.task", "Task updated.")
       : action === "capture-inbox" ? t("hearth.done.capture", "Note captured.")
         : action === "append-daily" ? t("hearth.done.daily", "Line added to today’s note.")
           : action === "append-note" ? t("hearth.done.note", "Line added to the note.")
           : action === "set-daily-property" || action === "upsert-csv-row" ? t("hearth.done.habit", "Habit saved.")
-            : t("hearth.done.other", "Note saved.");
+            : t("hearth.done.other", "Note saved."));
     // One message at a time: an older one must not come back when this one is used.
     setStatus("");
     setUndo(null);
@@ -845,7 +845,7 @@ function HearthItem({ card, host, session, props, style, persistent, onPermissio
   onPermissions(): void; onRemove(source?: string): void | Promise<void>; onCopy(source: string): void; onError(reason: string): void;
   editing: boolean; controls: ReactNode; templateCandidate: boolean; onTemplateAutorun(): void; onConfigure?: () => void; onCopyToVault?: () => void | Promise<void>;
   lifecycle: CardLifecycleState; stopReason?: CardStopReason;
-  onUndo(run: () => Promise<unknown>, action: ArtifactAction): void; refreshKey: string;
+  onUndo(run: () => Promise<unknown>, action: ArtifactAction | "vault", said?: string): void; refreshKey: string;
   onLifecycle(id: string, event: CardEvent): void;
   onFollow?: () => void; onUnfollow?: () => void;
   lifted: boolean; onPress?: (event: PointerEvent<HTMLElement>) => void;

@@ -8,9 +8,12 @@ import {
   isArtifactAskAgainOnChange, listArtifactPermissions, revokeArtifactPermission,
   APPEND_NOTE, setArtifactAskAgainOnChange, subscribeArtifactPermissions, type ArtifactPermissionGrant,
 } from "./artifact-permissions";
+import { VAULT_CHANGE, VAULT_READ } from "./artifact-vault-names.ts";
 
 const capabilityName = (capability: string) => {
   if (capability === "run") return t("artifactPermissions.run", "Run artifact code");
+  if (capability === VAULT_READ) return t("artifactPermissions.vaultRead", "Read your vault");
+  if (capability === VAULT_CHANGE) return t("artifactPermissions.vaultChange", "Read and change your vault");
   if (capability.startsWith("network:")) return t("artifactPermissions.network", "Connect to {host}", { host: capability.slice(8) });
   if (capability.startsWith(APPEND_NOTE)) return t("artifactPermissions.appendNote", "Add lines to {note}", { note: capability.slice(APPEND_NOTE.length) });
   if (capability.startsWith("vault:query:")) return t("artifactPermissions.query", "Read {query} data", { query: capability.slice(12) });
@@ -63,7 +66,7 @@ export function ArtifactPermissionsSettingsSection({ vaultKey, host, canWrite = 
   return <SetCard title={t("artifactPermissions.title", "Artifact permissions")}>
     <p className="instruction">{t("artifactPermissions.description", "Review and revoke permissions artifacts can use in this vault. Grants are stored on this device.")}</p>
     <Row title={t("artifactPermissions.askAgain", "Ask again when code changes")}
-      hint={t("artifactPermissions.askAgainHint", "Changes to artifact code require new grants. Artifact data does not count as code.")}>
+      hint={t("artifactPermissions.askAgainHint", "Changes to artifact code require new grants. Artifact data does not count as code. A page that may read or change your whole vault always asks again.")}>
       <Toggle label={t("artifactPermissions.askAgain", "Ask again when code changes")} on={askAgain}
         onChange={(on) => setArtifactAskAgainOnChange(vaultKey, on)} />
     </Row>

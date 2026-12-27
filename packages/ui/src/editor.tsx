@@ -509,6 +509,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     window.clearTimeout(taskRefresh.current);
     taskRefresh.current = window.setTimeout(refreshFiles, 60);
   }
+  /** A page changed `path`, or took changes back (""): what is open is read again. */
+  function fileChangedByPage(path: string) {
+    if (path) taskFileChanged(path); else for (const open of openNow.current) taskFileChanged(open);
+    void tasks.reload();
+  }
   useEffect(() => {
     const changed = () => { refreshFiles(); void tasks.reload(); };
     window.addEventListener(TASKS_CHANGED_EVENT, changed);
@@ -1923,7 +1928,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       disabled={busy || !canWrite || notebook === null} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} files={fileEntries()} onEntry={newEntry} />;
   }
   return (
-    <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
+    <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion, changed: fileChangedByPage }}>
     <NotebookKindContext.Provider value={notebook}>
     <TaskStoreContext.Provider value={taskStore}>
     <KnownObjects.Provider value={known}><OpenTag.Provider value={openTagNow}><FileOpening.Provider value={showFileNow}>

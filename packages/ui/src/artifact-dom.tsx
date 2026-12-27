@@ -1,15 +1,23 @@
 import { createElement, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 
+import type { DragStep } from "./artifact-drag.ts";
 import { CONTROLS } from "./artifact-gesture.ts";
 import type { ArtifactDomNode, ArtifactDomElementNode } from "./artifact-vm-types";
 
 export type ArtifactDomEvent = {
-  type: "click" | "input" | "change" | "submit";
+  type: "click" | "input" | "change" | "submit" | "keydown" | DragStep["type"];
   targetId: string;
   value?: string;
   checked?: boolean;
   /** Text was typed, or left: no choice and no press. */
   typed?: boolean;
+  key?: string;
+  shiftKey?: boolean;
+  /** A key that is held down says it again and again: that is no new press. */
+  repeat?: boolean;
+  /** Where in the page a dragged thing is. */
+  x?: number;
+  y?: number;
 };
 
 const TAGS = new Set((
@@ -41,7 +49,7 @@ const STYLES = new Set([
   "gap row-gap column-gap grid grid-template grid-template-columns grid-template-rows grid-template-areas grid-column grid-column-start grid-column-end grid-row grid-row-start grid-row-end grid-area " +
   "grid-auto-flow grid-auto-columns grid-auto-rows columns column-count table-layout vertical-align " +
   "font-size font-weight font-style font-family font-variant-numeric line-height letter-spacing text-align text-decoration text-transform text-overflow text-indent white-space word-break overflow-wrap hyphens " +
-  "list-style list-style-type cursor user-select object-fit transform transform-origin transition fill stroke stroke-width accent-color").split(" "),
+  "list-style list-style-type cursor touch-action user-select object-fit transform transform-origin transition fill stroke stroke-width accent-color").split(" "),
   ...SIDES.flatMap((side) => [`margin${side}`, `padding${side}`, `border${side}`, `border${side}-color`, `border${side}-style`, `border${side}-width`]),
 ]);
 /** Nothing may leave the artifact's own box. */
@@ -67,6 +75,12 @@ export function artifactBusy(tree: unknown): boolean {
   const root = tree as Partial<ArtifactDomElementNode> | null;
   return Boolean(root && Array.isArray(root.children)
     && root.children.some((node) => (node as Partial<ArtifactDomElementNode>).tag === "main" && node.attrs?.["aria-busy"] === "true"));
+}
+
+/** What the page's code listens for beyond presses: "drag", "drop" and "keydown"; `whole` for listeners on the whole document. */
+export function artifactHears(tree: unknown, whole = false): Set<string> {
+  const said = (tree as Partial<ArtifactDomElementNode> | null)?.attrs?.[whole ? "data-hears" : "data-uses"];
+  return new Set(typeof said === "string" ? said.split(" ").filter(Boolean) : []);
 }
 
 /** The text a card's own fields hold, by the field's `id`. */
@@ -228,6 +242,8 @@ export function artifactDomElements(
   let nodes = 0;
   let text = 0;
   const ids = new Set<string>();
+  // Names in the page for the pointer and the keys, where it uses them.
+  const marked = artifactHears(tree).size > 0;
   function render(input: unknown, index: number, depth: number, inSvg = false): ReactNode {
     if (++nodes > MAX_NODES || depth >= MAX_DEPTH || text >= MAX_TEXT) return null;
     if (!input || typeof input !== "object") return null;
@@ -247,6 +263,12 @@ export function artifactDomElements(
       const value = Object.hasOwn(attributes, name) ? attributes[name] : null;
       return typeof value === "string" ? value : null;
     };
+    if (marked) props["data-node"] = id;
+    if (get("draggable") === "true") props["data-drags"] = "";
+    const listens = get("data-hears")?.split(" ") ?? [];
+    if (listens.includes("drop")) props["data-drops"] = "";
+    if (listens.includes("keydown")) props["data-keys"] = "";
+    if (/^(0|-1)$/.test(get("tabindex") ?? "")) props.tabIndex = Number(get("tabindex"));
     for (const name of ["alt", "title", "placeholder", "aria-label", "aria-describedby", "aria-live", "role", "min", "max", "step"]) {
       const value = get(name);
       if (value !== null) props[name] = value.slice(0, 512);

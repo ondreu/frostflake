@@ -77,6 +77,9 @@ export const MORE_TOOLS: MoreTool[] = [
   // Tasks
   write("notes", (host) => host.convertTask, "convert_task_to_note", `Turn a task into a note of its own (an object of type Task); the line becomes a link to it. ${CARD}`,
     { path: note, task: { type: "string", description: "The task's text as list_tasks gives it" }, line: { type: "number", description: "Its line, when the note says the same task twice" } }, ["path", "task"]),
+  write("notes", (host) => host.planMoveTask && host.noteTasks, "move_task", `Move one task, with everything indented under it, to another note or project, or under a heading. A task that is a note of its own goes to another project by its \`project\` property. ${CARD}`,
+    { path: note, task: { type: "string", description: "The task's text as list_tasks gives it" }, line: { type: "number", description: "Its line, when the note says the same task twice" },
+      to: { type: "string", description: "The note or project it goes to, by path or name; leave out to stay in its note" }, heading: { type: "string", description: "Put it at the end of what is under this heading; without one it goes to the note's end" } }, ["path", "task"]),
   write("notes", tasks, "move_done_tasks", `Move done tasks, with what is indented under them, to the end of another note (made when missing). From one note, or without \`from\` from every note. ${CARD}`,
     { to: { type: "string", description: "The archive note, by path or name" }, from: { type: "string", description: "Only the done tasks of this note" },
       every_checkbox: { type: "boolean", description: "Also checked boxes without the vault's task tag" } }, ["to"]),
@@ -122,7 +125,7 @@ export type GroupName = "writing" | "find" | "tasks" | "history" | "tables" | "b
 export const GROUPS: Record<GroupName, { about: string; tools: string[] }> = {
   writing: { about: "no tools: how callouts, links to a block, live copies, properties, tasks and other parts of a note are written", tools: [] },
   find: { about: "links between notes, tags, files by kind, notes changed per day", tools: ["note_links", "list_tags", "notes_with_tag", "count_notes_by_day", "list_files"] },
-  tasks: { about: "list, add, edit and complete tasks; task to note; move done tasks to a note", tools: ["list_tasks", "query_tasks", "add_task", "edit_task", "complete_task", "convert_task_to_note", "move_done_tasks"] },
+  tasks: { about: "list, add, edit, complete and move tasks between notes and projects; task to note; move done tasks to a note", tools: ["list_tasks", "query_tasks", "add_task", "edit_task", "complete_task", "move_task", "convert_task_to_note", "move_done_tasks"] },
   history: { about: "earlier versions and restoring them; Trash, restore, delete for good", tools: ["list_versions", "read_version", "restore_version", "trash_file", "list_trash", "restore_from_trash", "delete_forever"] },
   tables: { about: "read and change Markdown tables and CSV sheets; formulas in CSV (budgets, sums, lists of figures)", tools: ["read_table", "edit_table"] },
   bases: { about: "query, create and change bases (saved views of notes)", tools: ["query_base", "create_base", "change_base"] },

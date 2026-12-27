@@ -57,7 +57,8 @@ test("a List may add to the one note chosen for it, and to no other", () => {
 
 test("a card that was refused does not ask again by itself", () => {
   const view = read("artifact-view.tsx");
-  assert.match(view, /if \(request\.gesture\) refused\.current\.clear\(\);/);
+  // A new press may ask again; the calls of the same press may not.
+  assert.match(view, /if \(request\.gesture && !\(request\.event && forgiven\.current\.has\(request\.event\)\)\) \{\s*refused\.current\.clear\(\);/);
   assert.match(view, /if \(refused\.current\.has\(capability\)\) return false;/);
   assert.match(view, /if \(refused\.current\.has\("vault"\)\) return false;/);
 });

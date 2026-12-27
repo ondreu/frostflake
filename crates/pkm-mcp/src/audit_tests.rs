@@ -938,6 +938,105 @@ async fn move_done_tasks_moves_only_finished_work() {
 }
 
 #[tokio::test]
+async fn move_task_moves_one_task_or_writes_nothing() {
+    let note = "\u{feff}# Týden\r\n\r\n- [ ] Brousit #task\r\n  - papír\r\n- [ ] Lak #task\r\n\r\n## Potom\r\n";
+    let house = "# Dům\r\n\r\n## Práce\r\n\r\n## Konec\r\n";
+    let fixture = Fixture::new(&[
+        ("Notes/Week.md", note),
+        ("Notes/House.md", house),
+        ("Other/House.md", house),
+    ]);
+    let arguments = json!({"path": "Notes/Week.md", "line": 3, "target_path": "Notes/House.md",
+        "heading": "Práce", "expected_revision": revision(note)});
+    let with = |change: Value| {
+        let mut all = arguments.clone();
+        for (key, value) in change.as_object().unwrap() {
+            all[key] = value.clone();
+        }
+        all
+    };
+    let untouched = || {
+        assert_eq!(fixture.read("Notes/Week.md"), note);
+        assert_eq!(fixture.read("Notes/House.md"), house);
+        assert_eq!(fixture.read("Other/House.md"), house);
+    };
+
+    // A read-only server plans and does not write.
+    let mut reader = fixture.client(false).await;
+    let code = reader.refused("move_task", arguments.clone()).await["error"].clone();
+    assert_eq!(code, "read_only");
+    let planned = reader.ok("move_task", with(json!({"dry_run": true}))).await;
+    assert_eq!(planned["text"], "- [ ] Brousit #task\r\n  - papír\r\n");
+    assert_eq!(planned["changed"], false);
+    untouched();
+
+    let mut client = fixture.client(true).await;
+    for (change, code, name) in [
+        (
+            json!({"expected_revision": STALE}),
+            "conflict",
+            "Notes/Week.md",
+        ),
+        (
+            json!({"expected_target_revision": STALE}),
+            "conflict",
+            "Notes/House.md",
+        ),
+        (
+            json!({"target_path": "Notes/Nikde.md"}),
+            "note_not_found",
+            "Notes/Nikde.md",
+        ),
+        (json!({"heading": "Nic"}), "heading_not_found", "Nic"),
+        (json!({"line": 1}), "invalid_task_text", "list_tasks"),
+    ] {
+        assert_eq!(
+            client
+                .refused_naming("move_task", with(change), &[name])
+                .await,
+            code
+        );
+        untouched();
+    }
+
+    // Either note outside the write scope: nothing is copied or removed.
+    for (folder, target) in [("Notes", "Other/House.md"), ("Other", "Other/House.md")] {
+        let mut vault = fixture.vault();
+        vault
+            .set_scopes(None, Some(FolderScope::new(&[folder]).unwrap()))
+            .unwrap();
+        let mut scoped = Client::connect(Server::new(vault, true, None, None)).await;
+        let code = scoped
+            .refused_naming("move_task", with(json!({"target_path": target})), &[target])
+            .await;
+        assert_eq!(code, "out_of_scope", "{folder}");
+        untouched();
+    }
+
+    let done = client.ok("move_task", arguments.clone()).await;
+    assert_eq!(done["changed"], true);
+    assert_eq!(done["line"], 4);
+    let week = "\u{feff}# Týden\r\n\r\n- [ ] Lak #task\r\n\r\n## Potom\r\n";
+    let filled = "# Dům\r\n\r\n## Práce\r\n- [ ] Brousit #task\r\n  - papír\r\n\r\n## Konec\r\n";
+    assert_eq!(fixture.read("Notes/Week.md"), week);
+    assert_eq!(fixture.read("Notes/House.md"), filled);
+    assert_eq!(done["revision"], revision(week).as_str());
+    assert_eq!(done["target_revision"], revision(filled).as_str());
+
+    // Inside one note.
+    let done = client
+        .ok(
+            "move_task",
+            json!({"path": "Notes/Week.md", "line": 3, "heading": "Potom",
+                   "expected_revision": revision(week)}),
+        )
+        .await;
+    let week = "\u{feff}# Týden\r\n\r\n\r\n## Potom\r\n- [ ] Lak #task\r\n";
+    assert_eq!(fixture.read("Notes/Week.md"), week);
+    assert_eq!(done["revision"], revision(week).as_str());
+}
+
+#[tokio::test]
 async fn search_by_date_uses_the_property_then_the_daily_note_then_the_name() {
     let fixture = Fixture::new(&[
         (
@@ -1084,6 +1183,16 @@ async fn the_new_tools_stay_out_of_hidden_folders() {
         (
             "move_done_tasks",
             json!({"path": ".obsidian/S.md", "archive_path": "Notes/Done.md",
+                   "expected_revision": revision(note), "dry_run": true}),
+        ),
+        (
+            "move_task",
+            json!({"path": "Notes/A.md", "line": 1, "target_path": ".obsidian/S.md",
+                   "expected_revision": revision(note)}),
+        ),
+        (
+            "move_task",
+            json!({"path": ".obsidian/S.md", "line": 1, "target_path": "Notes/A.md",
                    "expected_revision": revision(note), "dry_run": true}),
         ),
     ] {

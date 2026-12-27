@@ -121,3 +121,17 @@
   .artifact-runner [data-ui="habit"] > [data-ui="week"] { flex: 1 1 100%; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0; }
   .artifact-runner button[data-ui="tick"] { width: min(100%, 44px); height: auto; aspect-ratio: 1; font-size: 12px; justify-self: center; }
 }
+/* What a page lets the user drag, and where it can be let go. */
+.artifact-runner [data-drags] { cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.artifact-runner svg [data-drags], .artifact-runner svg[data-drags] { touch-action: none; }
+.artifact-runner .artifact-dragged { opacity: .35; }
+.artifact-runner .artifact-over { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.artifact-runner svg .artifact-over { outline: none; filter: drop-shadow(0 0 5px var(--color-accent)); }
+.artifact-ghost { position: fixed; z-index: 1200; margin: 0; pointer-events: none; opacity: .9; }
+.artifact-runner [data-keys]:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+/* What a page changed, with Undo: over the page, above the phone's dock. */
+.artifact-undo { position: fixed; z-index: 90; inset-inline: 0; bottom: var(--space-7); display: flex; align-items: center; gap: var(--space-3); width: max-content; max-width: min(520px, calc(100vw - 32px)); margin-inline: auto; padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); color: var(--color-text); box-shadow: var(--elevation-dialog); font-size: var(--type-ui); }
+.artifact-undo > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.artifact-undo .ghost { color: var(--color-accent-ink); font-weight: 600; }
+@media (max-width: 820px) { .artifact-undo { bottom: calc(100px + var(--safe-bottom)); } .artifact-undo button { min-height: 44px; } }
+.artifact-runner [data-drags]:focus:not(:focus-visible) { outline: none; }
