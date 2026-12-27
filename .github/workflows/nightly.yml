@@ -118,12 +118,13 @@ jobs:
       - name: Install desktop bundle dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev xdg-utils file
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev xdg-utils file \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
       - name: Build AppImage and deb
         working-directory: apps/desktop
         run: |
           npm ci --no-audit --no-fund
-          npx tauri build -b appimage -b deb --config '{"bundle":{"active":true,"targets":["appimage","deb"],"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png","icons/icon.ico"]}}'
+          npx tauri build -b appimage -b deb --config '{"bundle":{"active":true,"targets":["appimage","deb"],"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png","icons/icon.ico"],"linux":{"appimage":{"bundleMediaFramework":true}}}}'
       - name: Stage Linux assets
         env:
           SHA: ${{ needs.decide.outputs.short }}
