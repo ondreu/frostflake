@@ -21,8 +21,8 @@ use std::{
 use pkm_mesh_native::{
     config::MeshConfig,
     pair::{
-        Admitted, HostOptions, Invite, InviteError, JoinOptions, JoinProblem, JoinStatus, Joiner, Settled, Unasked,
-        LIFETIME, PairingHost, PairingStatus, Way,
+        Admitted, HostOptions, Invite, InviteError, JoinOptions, JoinProblem, JoinStatus, Joiner,
+        LIFETIME, PairingHost, PairingStatus, Settled, Unasked, Way,
     },
     relay::{KeptRelay, PUBLIC, RelayLink},
 };
