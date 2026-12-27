@@ -984,7 +984,14 @@ code change.
 - **Out of reach**: hidden folders and with them settings, keys and AI chats.
   `pageHost` is a list of the host calls that are open, not of those that are closed.
 - **What a page may not write** (`artifact-vault-guard.ts`): the code of a page in
-  a note, a base whose formulas make pictures, and a packed drawing.
+  a note, a base whose formulas make pictures, a packed drawing, and template
+  code other than a name or date format that stands alone between spaces, quotes or
+  brackets. A template can be filled in later (a daily note), so the result cannot
+  be checked; alone, it cannot join its neighbours to an address.
+- **A page in a note** that holds template code, in the page or around it, does not
+  get the vault: used as a template, the note could let the page out of its block.
+  As a file of its own it may. Nor does a page fill in a template with a page in it,
+  move one into the templates folder, or put template code into a name.
 - **Web addresses.** An address can carry notes ("https://host/?d=…"), and
   pictures, covers and frames load by themselves. So any address a page writes
   that the vault does not have yet needs the permission for the internet for its

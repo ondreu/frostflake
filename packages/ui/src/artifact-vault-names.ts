@@ -26,3 +26,6 @@ export function vaultAccess(method: string): VaultAccess | null {
 }
 export const changesVault = (method: string) => vaultAccess(method) === VAULT_CHANGE;
 export const vaultToolName = (method: string) => method.slice("vault.".length).replaceAll("-", "_");
+
+/** What a template would fill in or run. */
+export const TEMPLATE_CODE = /\{[{%#]|<%/;

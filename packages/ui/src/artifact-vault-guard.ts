@@ -6,6 +6,7 @@
 // template. No markup is parsed for it, because a pattern would miss some. The
 // whole file before and after is compared, so it cannot be put together from
 // pieces. Every loader of the app wants `http(s):` or `//` as written.
+import { TEMPLATE_CODE } from "./artifact-vault-names.ts";
 import { artifactFence } from "./fence-info.ts";
 
 const NAMED: Record<string, string> = { sol: "/", colon: ":", bsol: "\\", period: ".", tab: "", newline: "", num: "#", amp: "&", lowbar: "_", quest: "?" };
@@ -26,13 +27,13 @@ const FILLED = /\{\{([^}]*)\}\}|<%[\s\S]*?%>/g;
 /** The longest reading of the address that starts here. Only the bracket it stands in ends it early. */
 function readAddress(text: string, at: number, from: number): string {
   let end = from, depth = 0;
-  const inside = text[at - 1] === "(";
-  for (; end < text.length && !/[\s"<>]/.test(text[end]!); end++) {
+  const inside = text[at - 1] === "(", quoted = text[at - 1] === '"';
+  for (; end < text.length && !/[\s<>]/.test(text[end]!) && !(quoted && text[end] === '"'); end++) {
     if (!inside || text[end - 1] === "\\") continue;
     if (text[end] === "(") depth++;
     else if (text[end] === ")" && --depth < 0) break;
   }
-  return text.slice(at, end).replace(/[.,;:!?*_~)\]}'`|]+$/, "");
+  return text.slice(at, end).replace(/[.,;:!?*_~)\]}"'`|]+$/, "");
 }
 
 /** Every web address in a text, however it is written. */
@@ -59,7 +60,7 @@ export function addressesIn(text: string): Set<string> {
 export function hostOf(address: string): string | null {
   const name = /^(?:https?:)?[/\\]*([^/?#]*)/i.exec(address)?.[1] ?? "";
   // Readers differ about these: one takes `\` for a slash, another leaves it out.
-  if (/[\\@&{}|'`]/.test(name)) return null;
+  if (/[\\@&{}|"'`]/.test(name)) return null;
   try { return new URL(address, "https://nowhere.invalid/").host.replace(/^nowhere\.invalid$/, "") || null; } catch { return null; }
 }
 
@@ -107,6 +108,44 @@ export const withoutPages = (text: string) => pagesIn(text).reduce((left, page) 
 /** Bases whose formulas may make a picture: these could put an address together from the notes. */
 const pictured = (path: string, text: string) => (/\.base$/i.test(path) ? [text] : fences(text, (info) => /^base\b/i.test(info.trim())))
   .filter((base) => { const said = plain(plain(base)); return /formula/i.test(said) && /image|html|icon/i.test(said); });
+/**
+ * Template code a page may not write, each with what touches it. Any note can be
+ * filled in as a template, now or later, so what comes of it cannot be looked at
+ * here. A plain name or date format is fine where it stands alone: what is filled
+ * in there cannot join its neighbours to an address, whatever it is. An opener
+ * counts even when nothing closes it: the app may put another text behind it.
+ */
+export function codedIn(text: string): string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(/\{\{(?:[\s\S]{0,500}?\}\})?|\{%(?:[\s\S]{0,500}?%\})?|\{#(?:[\s\S]{0,500}?#\})?|<%(?:[\s\S]{0,500}?%>)?/g)) {
+    const [code] = match, end = match.index + code.length;
+    const left = text.slice(Math.max(0, match.index - 2), match.index), right = text.slice(end, end + 3);
+    const alone = /(?:^|[\s"']|\[\[)$/.test(left) && /^(?:$|\s|[.,](?:$|\s)|["'](?:$|[\s,\]}])|\]\])/.test(right) || left.endsWith("(") && right.startsWith(")");
+    // A dash at the edge takes away the space beside it.
+    const trims = /^..-|-..$/s.test(code);
+    if (alone && !trims && /^\{\{\s*[\p{L}\p{N}_. -]+(?::[^{}"'`|%#]*)?\}\}$/u.test(code)) continue;
+    let from = match.index, to = end;
+    if (trims) {
+      // Up to the next words on both sides, over any empty lines.
+      from = text.lastIndexOf("\n", text.slice(0, from).trimEnd().length - 1) + 1;
+      to = end + /^\s*[^\n]*/.exec(text.slice(end))![0].length;
+    }
+    else { while (from > 0 && /\S/.test(text[from - 1]!)) from--; while (to < text.length && /\S/.test(text[to]!)) to++; }
+    found.push(text.slice(from, to).trim());
+  }
+  return found;
+}
+/**
+ * Whether a note holds a page and code that would run if the note were filled in
+ * as a template. The page, or what it saved, could then get out of its block:
+ * code inside it can end it, and a comment opened before it can swallow its first line.
+ */
+export const pageWithCode = (text: string) => {
+  const pages = pagesIn(text);
+  return pages.length > 0 && (pages.some((page) => TEMPLATE_CODE.test(page)) || codedIn(text).length > 0);
+};
+export const NO_PLACE = "This page stands in a note that holds template code ({{, {%, {# or <%), so it cannot use the vault there. Take that code out of the note and the page, or keep the page in a file of its own (.html).";
+export const NO_PAGE_TEMPLATE = "There is a page in this template, so another page cannot fill it in or put it there. The user can, or the app's AI.";
 const packed = (text: string) => [...text.matchAll(/compressed-json[^`]*/gi)].map(([whole]) => whole);
 
 const minus = (now: readonly string[], was: readonly string[]) => {
@@ -116,10 +155,11 @@ const minus = (now: readonly string[], was: readonly string[]) => {
 
 export const NO_CODE = "This would change the code of a page in the note. A page cannot do that; the user can, or the app's AI.";
 const NO_FORMULA = "A page cannot write a base with formulas that make pictures. The user can, or the app's AI.";
+const NO_TEMPLATE = "A page cannot write template code other than a name or date that stands alone, such as {{title}} or {{date:YYYY-MM-DD}} between spaces. The user can, or the app's AI.";
 const NO_PACKED = "A page cannot write a packed drawing.";
 
 /** Why a page may never turn `before` into `after`; null when it may. */
-export function refusedWrite(path: string, before: string, after: string): string | null {
+export function refusedWrite(path: string, before: string, after: string, /** Template code the user wrote in another note. */ own: ReadonlySet<string> = new Set()): string | null {
   // The cards of a canvas are notes of their own.
   if (/\.(?:canvas|excalidraw)$/i.test(path)) {
     const now = strings(after), was = strings(before) ?? [];
@@ -131,5 +171,6 @@ export function refusedWrite(path: string, before: string, after: string): strin
   const old = pagesIn(before), next = pagesIn(after);
   if (minus(next, old).length || minus(old, next).length) return NO_CODE;
   if (minus(pictured(path, after), pictured(path, before)).length) return NO_FORMULA;
+  if (minus(codedIn(after), codedIn(before)).some((code) => !own.has(code))) return NO_TEMPLATE;
   return minus(packed(after), packed(before)).length ? NO_PACKED : null;
 }

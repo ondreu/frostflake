@@ -3344,7 +3344,9 @@ tools of the app's AI as `frostflake.vault`; the AI and MCP got `move_task`.
   stretched by slow reads, a refused question asked again by the same press, code
   of pages in notes, and notes sent out in the address of a picture. Its second
   look got past the first guard for addresses, so that was replaced: any new
-  address now needs the permission for its host. All are
+  address now needs the permission for its host. Six further looks found ways to
+  let a template put an address together; template code a page may write is now
+  limited to names and dates that stand alone. The last look was a GO. All are
   fixed, each with a test that fails without the fix except the repeated
   question, which the browser probe covers.
 

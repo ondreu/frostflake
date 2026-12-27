@@ -5,7 +5,7 @@ import type { ArtifactRecord, ArtifactSelection, ArtifactSnapshot, ArtifactState
 import { ArtifactRunner, clearArtifactDrafts, type ArtifactIdle } from "./artifact-runner";
 import { createArtifactBridgeGuard } from "./hearth-bridge-guard";
 import { artifactAsks, describeAsks, newAsks, sendsNotes } from "./artifact-asks.ts";
-import { VAULT_CHANGE, VAULT_READ, vaultAccess, type VaultAccess } from "./artifact-vault-names.ts";
+import { TEMPLATE_CODE, VAULT_CHANGE, VAULT_READ, vaultAccess, type VaultAccess } from "./artifact-vault-names.ts";
 import { createUndoGroups, type UndoGroup } from "./artifact-undo.ts";
 import type { VaultCalls } from "./artifact-vault-calls.ts";
 import { clickRefusal, type ClickRefusal } from "./artifact-gesture.ts";
@@ -494,7 +494,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       // The narrow calls write as well: no way round the question about addresses.
       if (type === "action" && permitted(VAULT_READ)) {
         clickAsking.current = request.asking ?? null;
-        await (await callsOf()).addresses(request.args).catch((error: unknown) => { throw fault(String((error as Error).message)); });
+        await (await callsOf()).narrow(name, request.args).catch((error: unknown) => { throw fault(String((error as Error).message)); });
       }
       const reply = await bridge.dispatch({ type, name, args: request.args[0] }, { trustedGesture: request.gesture, refusal: request.refusal });
       if (!reply.ok) throw fault(reply.error);
@@ -513,6 +513,9 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       }
       return { records: latest.records, revision: latest.stateRevision ?? "" };
     }
+    if (permitted(VAULT_READ)) await inPlace();
+    // In a template these words would be filled in with it.
+    if (permitted(VAULT_READ) && path && !/\.html?$/i.test(path) && TEMPLATE_CODE.test(JSON.stringify(request.args))) throw fault("A page that reads the vault cannot save template code such as {{…}} in a note.");
     const canPersist = hearthId ? Boolean(host.hearthArtifactWrite) : Boolean(path && host.writeArtifactState);
     if (!request.gesture) throw fault(clickRefusal(request.method, request.refusal));
     device.current ??= deviceId();
@@ -614,7 +617,11 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     return permitted(needed);
   }
 
+  async function inPlace() {
+    if (path && !/\.html?$/i.test(path)) await (await callsOf()).place(path).catch((error: unknown) => { throw fault(String((error as Error).message)); });
+  }
   async function vaultRequest(request: ArtifactRequest, access: VaultAccess): Promise<unknown> {
+    await inPlace();
     const checked = await bridge.beforeRequest(request.method, request.gesture);
     if (!checked.ok) throw fault(checked.error);
     if (access === VAULT_CHANGE) {
