@@ -533,13 +533,15 @@ async function graphDesktop(dark) {
     await panel.locator("h2").waitFor({ timeout: 8000 });
     await page.waitForTimeout(1500);
     await shot(page, `graph-beside-${name}`);
-    const { size, caps, top, properties } = await panel.evaluate((element) => {
+    const { size, caps, top, tags, text, properties } = await panel.evaluate((element) => {
       const heading = element.querySelector(".preview h2"), style = getComputedStyle(heading);
       const card = element.querySelector(".preview .k-frontmatter, .preview .props-fold, .preview details");
-      return { size: parseFloat(style.fontSize), caps: style.textTransform, top: heading.getBoundingClientRect().top, properties: card?.getBoundingClientRect().top ?? null };
+      const at = (selector) => element.querySelector(selector)?.getBoundingClientRect().top ?? null;
+      return { tags: at(".note-tags"), text: at(".preview .ProseMirror p"), size: parseFloat(style.fontSize), caps: style.textTransform, top: heading.getBoundingClientRect().top, properties: card?.getBoundingClientRect().top ?? null };
     });
     assert.ok(size >= 17 && caps === "none", `${size}px ${caps}`);
     assert.ok(properties !== null && properties > top, `the heading (${top}) is above the properties (${properties})`);
+    assert.ok(tags > top && tags < properties && (text === null || text > properties), `title, tags, properties, text: ${top}, ${tags}, ${properties}, ${text}`);
     assert.equal(await page.locator('.graph-node.beside[data-id="Panel note.md"]').count(), 1);
   });
   await page.context().close();

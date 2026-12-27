@@ -67,6 +67,7 @@ import { firstBlockIsTitleHeading, namedForTitle, firstTitleHeading, titleRename
 import { NoteHistory } from "./note-history";
 import { Shell, type SettingsBridge } from "./shell";
 import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
+import { refusedTexts } from "./refused-text";
 import { wholeNotePatches } from "./units";
 import { ConflictBanner } from "./conflict-banner";
 import { openerOf, replacePlace } from "./workspace-navigation";
@@ -411,6 +412,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Above the whole note: between its title and its properties the toolbar would tear them apart. */
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
   const [tagsTarget, setTagsTarget] = useState<HTMLDivElement | null>(null);
+  const [besideTags, setBesideTags] = useState<HTMLDivElement | null>(null);
   const [mediaTarget, setMediaTarget] = useState<HTMLDivElement | null>(null);
   const [blockDrafts, setBlockDrafts] = useState<Record<string, string[]>>({});
   const keepBlockDraft = useCallback((path: string, text: string) => {
@@ -815,6 +817,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** A file has another name: its tabs, their history and marks being made on it follow. */
   function retarget(from: string, to: string) {
     fileMoved(from, to);
+    refusedTexts(host, vaultKey).move(from, to);
     setWorkspace((current) => retargetWorkspace(current, from, to));
   }
 
@@ -1843,7 +1846,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const movedObjects = useRef<ReadonlyMap<string, string>>(new Map());
   function objectsMoved(moves: ReadonlyMap<string, string>) {
     movedObjects.current = moves;
-    for (const [from, to] of moves) fileMoved(from, to);
+    for (const [from, to] of moves) { fileMoved(from, to); refusedTexts(host, vaultKey).move(from, to); }
     setWorkspace((current) => {
       const open = new Set(current.tabs.flatMap((tab) => [tab.path, ...(tab.history?.entries.map((entry) => entry.path) ?? [])]));
       return [...open].reduce((next, path) => { const to = path && moves.get(path); return to ? retargetWorkspace(next, path, to) : next; }, current);
@@ -2189,13 +2192,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                   focusLater(() => panel?.querySelector<HTMLElement>(".context-control button"), { preventScroll: true });
                 }}><Icon name="x" /></button>
             </div>
+            <div ref={setBesideTags} />
             {beside.error ? <p role="alert" className="notice">{beside.error}</p> : beside.note ?
               <Preview key={beside.path} host={host} note={beside.note} canWrite={canWrite} vaultKey={vaultKey}
                 onNote={(saved) => {
                   setBeside((current) => current?.path === saved.path ? { ...current, note: saved } : current);
                   setNote((current) => current?.path === saved.path ? saved : current);
                 }} onStatus={setStatus} onRecovery={setRecoveryId} onFilesImported={refreshFiles} onAbandonedBlockDraft={keepBlockDraft}
-                taskRefresh={filesVersion}
+                taskRefresh={filesVersion} beside tagsTarget={besideTags}
                 objects={objectShell && objects.types.length ? { types: objects.types } : undefined}
                 openPath={(next) => void openBeside(next, !beside.kept)} />
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}

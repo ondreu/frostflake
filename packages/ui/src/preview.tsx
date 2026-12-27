@@ -33,6 +33,8 @@ export type PreviewProps = {
   mediaTarget?: HTMLElement | null;
   /** Where the tags go when the title is not in the text: right under it. Without one the note shows no row of tags. */
   tagsTarget?: HTMLElement | null;
+  /** The note stands in a side panel: a heading of any level at its start is its title there. */
+  beside?: boolean;
   commentsTarget?: HTMLElement | null;
   /** Where the formatting toolbar goes instead of over the text; null while that place is not there yet. */
   toolbarTarget?: HTMLElement | null;
