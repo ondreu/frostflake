@@ -9,7 +9,7 @@ use std::{
 
 use pkm_mesh::{
     Device, MemberKey, RecoveryKit,
-    ask::{self, Asked, Question},
+    ask::{self, Asked, AskedVersion, Question},
     connect,
     private::{self, Records, Shared},
     session::{Blocking, Conn, NoSave, Opened, Purpose, SessionError, at_once, run},
@@ -145,10 +145,153 @@ fn a_device_removed_meanwhile_gets_nothing_more() {
 fn records_past_the_limits_are_refused() {
     assert!(private::fits("chat:1", &vec![0; private::MAX_RECORD]));
     assert!(!private::fits("chat:1", &vec![0; private::MAX_RECORD + 1]));
+    // One of them, or its owner's other app, is no reason to end the rest.
     let large = "x".repeat(private::MAX_RECORD + 1);
-    let a = records(&[("chat:1", &large)]);
-    let (_, other, ..) = share(Some(&a), Some(&Records::new()), true);
-    assert!(matches!(other, Err(SessionError::Protocol)));
+    let a = records(&[("chat:1", &large), ("chat:2", "a chat"), ("own", "mine")]);
+    let (one, other, ..) = share(Some(&a), Some(&Records::new()), true);
+    assert!(one.is_ok());
+    let other = other.unwrap();
+    assert_eq!(
+        other.received,
+        records(&[("chat:2", "a chat"), ("own", "mine")])
+    );
+}
+
+fn put(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend((bytes.len() as u64).to_be_bytes());
+    out.extend(bytes);
+}
+
+/// An app that sends one all the same.
+#[test]
+fn a_record_that_is_refused_does_not_stop_the_others() {
+    let (mut left, mut right) = pipes();
+    let mine = records(&[("chat:3", "mine")]);
+    std::thread::scope(|scope| {
+        let taking = scope.spawn(move || {
+            at_once(private::share(
+                &mut Blocking(&mut right),
+                false,
+                Some(&mine),
+                &|| true,
+            ))
+        });
+        left.send(&[6, 1]).unwrap();
+        left.recv().unwrap();
+        left.send(&[&[6][..], &[0; 8]].concat()).unwrap();
+        left.recv().unwrap();
+        let mut message = vec![6];
+        put(&mut message, b"chat:1");
+        put(&mut message, &vec![0; private::MAX_RECORD + 1]);
+        put(&mut message, b"chat:2");
+        put(&mut message, b"a chat");
+        left.send(&message).unwrap();
+        left.send(&[6]).unwrap();
+        let shared = taking.join().unwrap().unwrap();
+        assert_eq!(shared.received, records(&[("chat:2", "a chat")]));
+        assert!(names(&left.recv().unwrap(), "chat:3"));
+    });
+}
+
+fn names(said: &[u8], name: &str) -> bool {
+    said.windows(name.len()).any(|part| part == name.as_bytes())
+}
+
+/// More than one exchange takes goes in several.
+#[test]
+fn more_than_the_limit_in_all_arrives_after_a_few_exchanges() {
+    let mut a = records(&[("ai:main", "fake key one"), ("own", "mine")]);
+    for n in 0..36_u8 {
+        a.insert(
+            format!("chat:{n}"),
+            Zeroizing::new(vec![n; private::MAX_RECORD]),
+        );
+    }
+    let mut b = Records::new();
+    for exchange in 0..2 {
+        let (one, other, ..) = share(Some(&a), Some(&b), true);
+        assert!(one.is_ok(), "{exchange}");
+        b.extend(other.unwrap().received);
+        assert!(b.contains_key("ai:main") && b.contains_key("own"));
+    }
+    assert!(a == b, "{} of {}", b.len(), a.len());
+}
+
+/// The user says "not mine" while records come and go.
+#[test]
+fn what_is_under_way_ends_when_the_device_is_no_longer_own() {
+    let mut a = Records::new();
+    for n in 0..12_u8 {
+        a.insert(format!("chat:{n}"), Zeroizing::new(vec![n; 1024 * 1024]));
+    }
+    // The side that sends, and the side that gets, takes it back.
+    for sender in [true, false] {
+        let (mut left, mut right) = pipes();
+        let (sent, taken, said) = std::thread::scope(|scope| {
+            // Each end hangs up when it is done, as a connection does.
+            let taking = scope.spawn(move || {
+                let asked = Cell::new(0);
+                let goes_on = || {
+                    asked.set(asked.get() + 1);
+                    sender || asked.get() < 5
+                };
+                let none = Records::new();
+                at_once(private::share(
+                    &mut Blocking(&mut right),
+                    false,
+                    Some(&none),
+                    &goes_on,
+                ))
+            });
+            let a = &a;
+            let sending = scope.spawn(move || {
+                let asked = Cell::new(0);
+                let goes_on = || {
+                    asked.set(asked.get() + 1);
+                    !sender || asked.get() < 5
+                };
+                let end = at_once(private::share(
+                    &mut Blocking(&mut left),
+                    true,
+                    Some(a),
+                    &goes_on,
+                ));
+                (end, left.said.concat().len())
+            });
+            let (end, said) = sending.join().unwrap();
+            (end, taking.join().unwrap(), said)
+        });
+        assert!(taken.is_err(), "nothing of it is kept: {sender}");
+        if sender {
+            assert!(sent.is_err());
+            assert!(said <= 5 * 1024 * 1024, "{said} bytes went out");
+        }
+    }
+}
+
+/// The other end wrote the list: it says only what a list may show.
+#[test]
+fn a_list_of_versions_keeps_only_rows_that_read() {
+    let row = |revision: &str, kind: &str| {
+        format!(
+            r#"{{"revision":"{revision}","time":"2026-12-27T10:00:00Z","size":3,"kind":"{kind}"}}"#
+        )
+    };
+    let good = "ab".repeat(32);
+    let list = [
+        row(&good, "edit"),
+        row("../../etc", "edit"),
+        row(&"zz".repeat(32), "edit"),
+        row(&good, &"k".repeat(5000)),
+        r#"{"revision":7}"#.to_owned(),
+    ];
+    let answer = format!("[{}]", list.join(","));
+    let rows = AskedVersion::listed(Some(answer.as_bytes()));
+    assert_eq!(rows.len(), 1);
+    assert_eq!((&*rows[0].revision, &*rows[0].kind), (&*good, "edit"));
+    for none in [None, Some(&b"no list"[..]), Some(b"{}")] {
+        assert!(AskedVersion::listed(none).is_empty());
+    }
 }
 
 /// Many records, several messages each way.

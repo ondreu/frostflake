@@ -6,10 +6,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use pkm_mesh::{
     Device, RecoveryKit,
     handshake::{Answer, Gift, GreetError, Host, Info, Joiner, Notice, PairError, Say},
-    membership::{DeviceKey, MemberKey},
+    membership::{DeviceKey, MemberKey, Signer},
     session::{Conn, NoSave, run},
 };
-use pkm_pairing::Code;
+use pkm_pairing::{Code, PakeJoiner};
 
 struct Pipe {
     tx: Sender<Vec<u8>>,
@@ -105,7 +105,7 @@ fn pair(
             let info = Info {
                 device: "Desktop".into(),
                 notebook: "Garden".into(),
-                key: member.member_key(),
+                key: Some(member.member_key()),
             };
             host.confirm(&mut right, &info, &mut |theirs| match (users.0, theirs) {
                 (Say::Yes, Say::Yes) => Answer::Admit,
@@ -224,4 +224,110 @@ fn a_removed_device_cannot_approve_a_new_one() {
     let run = pair(&mut laptop, (&code, &code), "Phone", BOTH, SAME);
     assert!(matches!(run.hosted, Err(PairError::NotAMember)));
     assert!(run.joined.is_err());
+}
+
+/// The words of an app from before the member told its key, written out as it
+/// says them (nightly 01a4bfb).
+mod before {
+    pub const JOINER: &[u8] = b"pkm-mesh pairing v2: new device";
+    pub const MEMBER: &[u8] = b"pkm-mesh pairing v2: member device";
+
+    pub fn put(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend((bytes.len() as u64).to_be_bytes());
+        out.extend(bytes);
+    }
+
+    pub fn info() -> Vec<u8> {
+        let mut body = vec![5];
+        put(&mut body, b"Desktop");
+        put(&mut body, b"Garden");
+        body
+    }
+}
+
+/// What a new device from before does until it is let in; and the member's
+/// first message to it.
+fn joins_as_before(conn: &mut Pipe, code: &Code) -> (MemberKey, Vec<u8>) {
+    let key = DeviceKey::generate().member_key();
+    let (machine, message) = PakeJoiner::start(&code.text(), conn.binding());
+    conn.send(&message).unwrap();
+    let pake = machine.step(&conn.recv().unwrap()).unwrap();
+    let mut body = key.0.to_vec();
+    before::put(&mut body, b"Phone");
+    conn.send(&pake.seal(before::JOINER, &body)).unwrap();
+    let info = conn.recv().unwrap();
+    let info = pake.open(before::MEMBER, &info).unwrap().to_vec();
+    conn.send(&pake.seal(before::JOINER, &[1])).unwrap();
+    let admitted = conn.recv().unwrap();
+    assert_eq!(pake.open(before::MEMBER, &admitted).unwrap()[0], 3);
+    (key, info)
+}
+
+/// The member's part up to letting the new device in.
+fn lets_in(member: &mut Device, conn: &mut Pipe, code: &Code, key: Option<MemberKey>) -> MemberKey {
+    let host = Host::greet(conn, code, &mut |right| Some(right())).unwrap();
+    let info = Info {
+        device: "Desktop".into(),
+        notebook: "Garden".into(),
+        key,
+    };
+    host.confirm(conn, &info, &mut |theirs| match theirs {
+        Say::Yes => Answer::Admit,
+        _ => Answer::Say(Say::Yes),
+    })
+    .unwrap();
+    member.approve(host.key, &host.name).unwrap();
+    host.admit(conn, member.roster.create_op(), &gift())
+        .unwrap();
+    host.key
+}
+
+#[test]
+fn a_new_device_from_before_joins_a_member_that_tells_its_key() {
+    let mut desktop = member();
+    let desk_key = desktop.member_key();
+    let code = Code::random();
+    for told in [Some(desk_key), None] {
+        let (mut left, mut right) = pipes(SAME);
+        std::thread::scope(|scope| {
+            let joining = scope.spawn(|| joins_as_before(&mut left, &code));
+            let key = lets_in(&mut desktop, &mut right, &code, told);
+            let (theirs, info) = joining.join().unwrap();
+            assert_eq!(theirs, key);
+            // It reads two names and looks at nothing behind them. Without
+            // the key the message is byte for byte the one from before.
+            let behind = info.strip_prefix(before::info().as_slice()).unwrap();
+            assert_eq!(behind, told.map_or(vec![], |key| key.0.to_vec()));
+        });
+    }
+}
+
+#[test]
+fn a_new_device_joins_a_member_from_before_and_learns_its_key_in_the_session() {
+    let mut desktop = member();
+    let desk_key = desktop.member_key();
+    let code = Code::random();
+    let (left, mut right) = pipes(SAME);
+    std::thread::scope(|scope| {
+        let hosting = scope.spawn(|| {
+            // As above: this is what an app from before says.
+            lets_in(&mut desktop, &mut right, &code, None);
+            run(&mut desktop, &mut NoSave, &mut right, false).unwrap();
+        });
+        // Hangs up when something here goes wrong.
+        let mut left = left;
+        let key = DeviceKey::generate();
+        let joiner = Joiner::greet(&mut left, &code, &key, "Phone", &mut || true)
+            .unwrap_or_else(|why| panic!("{why:?}"));
+        assert_eq!(joiner.info.key, None);
+        assert_eq!(joiner.info.device, "Desktop");
+        let (mut phone, _) = joiner
+            .confirm(&mut left, key, &mut |_| Say::Yes)
+            .unwrap_or_else(|why| panic!("{why:?}"));
+        let peer = run(&mut phone, &mut NoSave, &mut left, true).unwrap().peer;
+        hosting.join().unwrap();
+        assert_eq!(peer, desk_key, "whose it is can be asked now");
+        assert!(phone.roster.is_member(&desk_key));
+        assert_eq!(phone.replica.view()["Plan.md"], b"in the vault\n");
+    });
 }

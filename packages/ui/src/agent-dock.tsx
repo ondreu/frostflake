@@ -4,7 +4,7 @@ import { chatsNotKept, currentConversation, deleteChat, olderChats, selectChat, 
 import { splitEventPath, CHATS_FOLDER } from "./ai-files";
 import { Composer } from "./ai-composer";
 import { onOpenAi, takeAiTarget, type AiPage } from "./ai-open";
-import { ConnectionAsk } from "./ai-connection-card";
+import { ConnectionAsk, SearchAsk } from "./ai-connection-card";
 import { destinationOf, readAgentLink } from "./ai-config";
 import { AgentThread, Thread } from "./ai-thread";
 import { assistantOf, chosenAgent, setWho, startChat, useAiVisible, useAssistant, useAssistants, useAttention, useChat, useProposal, useWho } from "./ai-view";
@@ -117,7 +117,7 @@ function useAsk(host: NoteHost) {
   const own = useProposal(assistant.id), main = useProposal(null);
   if (who.agent) return null;
   if (own) return <ConnectionAsk agent={assistant.id} name={assistant.name} />;
-  return main && !readAgentLink(assistant.id).own ? <ConnectionAsk agent={null} /> : null;
+  return main && !readAgentLink(assistant.id).own ? <ConnectionAsk agent={null} /> : <SearchAsk />;
 }
 
 /** The shown conversation, with the model or with an agent. */

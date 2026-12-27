@@ -123,9 +123,9 @@ function parseKept(raw: string | null | undefined): Kept {
 
 // Chats deleted on one of the user's devices, by ID, with the state they were
 // deleted in: another device or window that still has one drops it, unless
-// something was written in it since.
+// something was written in it since. Every one is kept: a device that was off
+// for a year still has the chat.
 const GONE_KEY = "pkm-ai-chats-gone";
-const GONE_LIMIT = 2000;
 function readGone(vault: string): Record<string, number> {
   try {
     const saved = JSON.parse(globalThis.localStorage?.getItem(`${GONE_KEY}:${vault}`) ?? "null");
@@ -133,8 +133,7 @@ function readGone(vault: string): Record<string, number> {
   } catch { return {}; }
 }
 function writeGone(vault: string, gone: Record<string, number>) {
-  const list = Object.entries(gone).sort(([, a], [, b]) => b - a).slice(0, GONE_LIMIT);
-  try { globalThis.localStorage?.setItem(`${GONE_KEY}:${vault}`, JSON.stringify(Object.fromEntries(list))); } catch { /* storage full or blocked */ }
+  try { globalThis.localStorage?.setItem(`${GONE_KEY}:${vault}`, JSON.stringify(gone)); } catch { /* storage full or blocked */ }
 }
 
 /** Each vault's list as this window last read or wrote it, to see what another window did since. */

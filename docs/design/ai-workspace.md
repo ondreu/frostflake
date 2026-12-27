@@ -378,27 +378,32 @@ A device that joins over direct sync and is the user's own simply goes on: same
 provider, key, model, search and chats.
 
 - **Whose device.** Both screens ask "Whose device is it?" before Join and Add;
-  nothing is chosen beforehand. Settings → Sync shows the answer and changes it.
+  nothing is chosen beforehand. With a member whose app is older the new device
+  asks right after joining. Settings → Sync shows the answer and changes it.
   Only when both devices call each other their own does anything go across. A
-  device learns of a third one from an own device, unless the user said otherwise
-  there. The answers are in `pkm-own-devices` (`own-devices.ts`).
+  device learns of a third one from an own device. "Someone else's" said on a
+  device stays until it is changed on that device, whatever another one's clock
+  says. The answers are in `pkm-own-devices` (`own-devices.ts`).
 - **The setup** (`own-ai.ts`) is one record each for Settings, for an agent with
   its own connection and for the search service, with its key inside, so a key
   never comes apart from its address. The later record counts. Where nothing is
   set up it is taken at once. Where another address is in use the card "Use this
   here?" names the device and both addresses; until the yes the old one goes on
-  and the new key is not used. A no is remembered. A key taken away by the user
+  and the new key is not used. Another search service is asked about in the same
+  way, in the chat and in Settings → Workspace: the one here searches on with its
+  key until the yes. A no is remembered. A key taken away by the user
   is taken away everywhere; a device that merely has no key takes none away.
 - **Not sent:** what the AI may do (sending notes, changing them, searching),
-  the choice of MCP, and an address while it is typed. A search service set to
-  "Never ask" asks again when another device changes the service.
+  the choice of MCP, an address while it is typed, and SearXNG before it has an
+  address. After a yes to another search service, "Never ask" is "Ask first" again.
 - **localhost** means another machine on every device. The settings, the card and
   a failed answer say where the address was set up and what to enter instead.
 - **Where keys are.** Each device keeps them in its secret store like typed ones,
   and the records too (`own-sync@<vault>`, encrypted). They are never in a file of
   the vault, in the log, in readable storage or in a message between tabs.
 - **Chats** (`ai-chat-merge.ts`) are merged by turn, so two devices that write in
-  one chat lose nothing; a deletion goes along and wins over an older copy. A chat
+  one chat lose nothing; a deletion goes along, is kept for good and wins over an
+  older copy. A chat that cannot be taken holds up none of the others. A chat
   on its way is at most 1,000,000 characters: long tool results are shortened
   first, and say so. Pictures stay on the device they were added on; the others
   show their names.

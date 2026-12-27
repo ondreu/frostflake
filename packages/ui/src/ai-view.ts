@@ -1,14 +1,14 @@
 // Who answers in the chat right now, whether the AI shows in the app at all,
 // and running a skill from anywhere.
 import type { PickedText } from "./ai-selection";
-import { proposalFor, proposalsNow, setConnectionHost, watchConnections, type Proposal } from "./ai-connection.ts";
+import { proposalFor, proposalsNow, searchProposal, setConnectionHost, watchConnections, type Proposal } from "./ai-connection.ts";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { askAgent } from "./ai-agents.ts";
 import { announceChatVault, chatState, chatVault, currentConversation, newChat, sendMessage, setChatVault, subscribeChat, type Conversation } from "./ai-chat-store.ts";
 import { assistantsOf, FROSTY, subscribeAssistants, type Assistant } from "./ai-assistants.ts";
 import type { Skill } from "./ai-skills.ts";
 import { skillsOf, subscribeSkills, withReady } from "./ai-skills.ts";
-import { agentConfig, agentKey, agentReady, announceAiVault, hasAiKey, loadAiKey, setAiVault, subscribeAiConfig, type AiConfig } from "./ai-config.ts";
+import { agentConfig, agentKey, agentReady, announceAiVault, hasAiKey, loadAiKey, readAiConfig, setAiVault, subscribeAiConfig, type AiConfig } from "./ai-config.ts";
 import { useAiSetup } from "./ai-settings";
 import { useAgents } from "./agent-lines";
 import type { NoteHost } from "./host";
@@ -67,6 +67,9 @@ export function useAiVault(vaultKey: string | null | undefined, folder: string |
 
 /** A setup from another device that waits for a yes here: the shared one, or an agent's own. */
 export const useProposal = (agent: string | null): Proposal | null => useSyncExternalStore(subscribeAiConfig, () => proposalFor(agent), () => null);
+
+/** Another search service that waits for a yes here; not asked about while searching is off. */
+export const useSearchProposal = () => useSyncExternalStore(subscribeAiConfig, () => readAiConfig().searchMode === "off" ? null : searchProposal(), () => null);
 
 export const useChat = () => useSyncExternalStore(subscribeChat, () => chatState(), () => chatState());
 

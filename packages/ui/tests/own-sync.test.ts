@@ -249,19 +249,110 @@ test("an agent's own provider goes along; forgetting it goes along, too", async 
   assert.equal(await phone.key("agent:editor"), "");
 });
 
-test("another search service starts again with asking, and never gets the old one's key", async () => {
-  await desk.on(async () => { config.writeAiConfig({ searcher: "tavily" }); await config.writeAiKey("fake-tavily", true, "search"); });
+const searches = (device: Device) => device.on(async () => {
+  await device.sync.round();
+  const { searcher, searchUrl, searchMode } = config.readAiConfig();
+  await config.loadAiKey("search");
+  return { searcher, searchUrl, searchMode, key: config.readAiKey("search"), ask: connection.searchProposal() };
+});
+const setSearch = (device: Device, searcher: "basic" | "tavily" | "exa" | "searxng", key = "", searchUrl = "") => device.on(async () => {
+  config.writeAiConfig({ searcher, searchUrl });
+  if (key) await config.writeAiKey(key, true, "search");
+});
+
+test("another search service is asked about, and the one here stays with its key until the yes", async () => {
+  await setSearch(desk, "tavily", "fake-tavily");
   await settle();
+  assert.deepEqual((({ searcher, key, ask }) => [searcher, key, ask])(await searches(phone)), ["tavily", "fake-tavily", null], "nothing was set up here: no question");
   await phone.on(() => config.writeAiConfig({ searchMode: "never" }));
-  await desk.on(() => config.writeAiConfig({ searcher: "exa" }));
-  assert.equal(await desk.key("search"), "", "the key belongs to Tavily");
+  await setSearch(desk, "exa", "fake-exa");
   await settle();
-  const here = await phone.config();
-  assert.deepEqual([here.searcher, here.searchMode], ["exa", "ask"]);
-  assert.equal(await phone.key("search"), "");
-  await desk.on(() => config.writeAiKey("fake-exa", true, "search"));
+  const asked = await searches(phone);
+  assert.deepEqual([asked.searcher, asked.searchMode, asked.key], ["tavily", "never", "fake-tavily"]);
+  assert.deepEqual(asked.ask, { searcher: "exa", searchUrl: "", now: { searcher: "tavily", searchUrl: "" }, from: "Desk", withKey: true }, "and the key is not in what the views get");
+  assert.equal((await searches(desk)).searcher, "exa", "what the phone still uses is no newer choice");
+  await phone.on(async () => { await phone.sync.round(); await connection.acceptSearch(connection.searchProposal()!); });
+  const after = await searches(phone);
+  assert.deepEqual([after.searcher, after.searchMode, after.key, after.ask], ["exa", "ask", "fake-exa", null], "never asking was agreed to for the other service");
   await settle();
-  assert.equal(await phone.key("search"), "fake-exa");
+  assert.equal((await searches(desk)).key, "fake-exa");
+});
+
+test("a search service turned down here is not asked about again, and the next one is", async () => {
+  await setSearch(desk, "tavily", "fake-tavily");
+  await settle();
+  await setSearch(desk, "exa", "fake-exa");
+  await settle();
+  await phone.on(async () => { await phone.sync.round(); connection.declineSearch(connection.searchProposal()!); });
+  await desk.on(() => config.writeAiKey("fake-exa-2", true, "search"));
+  await settle();
+  const kept = await searches(phone);
+  assert.deepEqual([kept.searcher, kept.key, kept.ask], ["tavily", "fake-tavily", null]);
+  await setSearch(desk, "searxng", "", "http://localhost:8888");
+  await settle();
+  assert.equal((await searches(phone)).ask?.searchUrl, "http://localhost:8888");
+  await phone.on(async () => { await phone.sync.round(); await connection.acceptSearch(connection.searchProposal()!); });
+  assert.equal((await searches(phone)).key, "", "SearXNG never gets Tavily's key");
+  assert.equal(await phone.on(() => config.searchElsewhere()), "Desk");
+  assert.equal(await desk.on(() => config.searchElsewhere()), null);
+});
+
+test("two devices that searched with different services before they met both keep theirs", async () => {
+  await setSearch(desk, "tavily", "fake-tavily");
+  await setSearch(phone, "exa", "fake-exa");
+  await settle();
+  const [a, b] = [await searches(desk), await searches(phone)];
+  assert.deepEqual([a.searcher, a.key, b.searcher, b.key], ["tavily", "fake-tavily", "exa", "fake-exa"]);
+  assert.equal([a.ask, b.ask].filter(Boolean).length, 1, "one of the two is asked");
+});
+
+test("going back to the search without a key is a choice too: another service is asked about", async () => {
+  await setSearch(desk, "tavily", "fake-tavily");
+  await settle();
+  await setSearch(phone, "basic");
+  await settle();
+  const back = await searches(desk);
+  assert.deepEqual([back.searcher, back.key, back.ask?.searcher], ["tavily", "fake-tavily", "basic"], "and so it is on the other device");
+  await setSearch(desk, "exa", "fake-exa");
+  await settle();
+  const here = await searches(phone);
+  assert.deepEqual([here.searcher, here.ask?.searcher], ["basic", "exa"]);
+});
+
+test("a new key for the search service in use needs no question", async () => {
+  await setSearch(desk, "tavily", "fake-tavily");
+  await settle();
+  await desk.on(() => config.writeAiKey("fake-tavily-2", true, "search"));
+  await settle();
+  const here = await searches(phone);
+  assert.deepEqual([here.key, here.ask], ["fake-tavily-2", null]);
+});
+
+test("SearXNG without an address yet is told to nobody", async () => {
+  await setSearch(desk, "tavily", "fake-tavily");
+  await settle();
+  await setSearch(desk, "searxng");
+  await settle();
+  const here = await searches(phone);
+  assert.deepEqual([here.searcher, here.key, here.ask], ["tavily", "fake-tavily", null]);
+  assert.ok(!mesh.held.get(DESK)!.get("ai:search")!.includes("searxng"));
+  await setSearch(desk, "searxng", "", "https://search.example");
+  await settle();
+  assert.equal((await searches(phone)).ask?.searchUrl, "https://search.example");
+  const { readAiRecord } = await import("../src/own-ai.ts");
+  for (const searchUrl of ["", "search", "file:///etc"]) assert.equal(readAiRecord("ai:search", JSON.stringify({ v: { searcher: "searxng", searchUrl, key: "" }, at: 5, from: DESK })), null, searchUrl);
+});
+
+test("a chat that cannot be taken does not hold up what comes with it", async () => {
+  await desk.setUp(URL1, "fake-key-1");
+  await settle();
+  const chat = (id: string) => JSON.stringify({ v: 1, chat: { id, title: id, updated: 1_800_000_000_001, address: URL1,
+    entries: [{ kind: "user", id: "u-1-0-1", text: "hello" }], turns: [{ role: "user", at: 1_800_000_000_000, text: "hello" }] } });
+  // One that is damaged on this device: nothing can be added to it.
+  phone.box.values.set("pkm-ai-chats:v", JSON.stringify({ currentId: null, conversations: [{ ...JSON.parse(chat("bad")).chat, shared: 5 }] }));
+  mesh.inbox.set(PHONE, [[DESK, [["chat:none", "null"], ["chat:bad", chat("bad")], ["chat:good", chat("good")]]]]);
+  await phone.round();
+  assert.deepEqual(await phone.on(() => chats.chatState("v").conversations.map((item) => item.id).sort()), ["bad", "good"]);
 });
 
 test("localhost of another device is named as such, and as nothing special where it was set up", async () => {
@@ -324,4 +415,24 @@ test("after a yes or a no the address the vault's file still holds is not asked 
     assert.equal(await phone.proposal(), null, url);
   }
   connection.setConnectionHost(null);
+});
+
+test("a no said here stays, however far ahead another device's clock is", async () => {
+  const says = (own: boolean, at: number) => JSON.stringify({ [GUEST]: [own, at] });
+  const now = Date.now();
+  await phone.on(() => {
+    const map = mesh.map(PHONE);
+    own.hearOwn(map, says(false, now));
+    own.hearOwn(map, says(true, now + 1));
+    assert.equal(own.isOwn(GUEST), true, "of what others say the later one counts");
+    own.sayOwn(GUEST, false);
+    own.hearOwn(map, says(true, now + 9e9));
+    assert.equal(own.isOwn(GUEST), false);
+    own.sayOwn(GUEST, true);
+    assert.equal(own.isOwn(GUEST), true, "it is changed where it was said");
+    own.hearOwn(map, says(false, now + 9e9));
+    assert.equal(own.isOwn(GUEST), false);
+    own.sayOwn(GUEST, false);
+    assert.equal(JSON.parse(own.ownText(map))[GUEST].length, 2, "where it was said is this device's matter");
+  });
 });

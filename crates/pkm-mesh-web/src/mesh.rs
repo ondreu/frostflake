@@ -14,7 +14,7 @@ use n0_future::time::{Instant, timeout};
 use pkm_core::merge::ConflictChoice;
 use pkm_mesh::{
     Device, DeviceKey, MemberKey,
-    ask::{self, Asked, Question},
+    ask::{self, Asked, AskedVersion, Question},
     contacts::{Contacts, Via},
     disk::{Applied, AsyncDisk, ReconcileError, Report, Unsettled, reconcile_async},
     map::{self, DeviceMap, DeviceStatus, DeviceView, NotRemoved, map_devices},
@@ -23,12 +23,13 @@ use pkm_mesh::{
     session::{NoSave, Opened, Purpose, SessionError, run_async},
 };
 use pkm_pairing::AsyncConn;
-use tokio::sync::{Mutex, Notify, Semaphore};
+use tokio::sync::{Notify, Semaphore};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::{
     host::{MeshHost, WebDisk, revision},
+    live::{HasDevice, Live},
     net::{Node, Standing, WebConn, open_incoming},
 };
 
@@ -65,6 +66,12 @@ struct State {
     /// made without its text.
     stopped: bool,
     contacts: Contacts,
+}
+
+impl HasDevice for State {
+    fn device(&self) -> &Device {
+        &self.device
+    }
 }
 
 impl State {
@@ -192,7 +199,7 @@ struct Inner {
     private: RefCell<Private>,
     host: MeshHost,
     secret: [u8; 32],
-    state: Mutex<State>,
+    state: Live<State>,
     node: RefCell<Option<Node>>,
     link: RefCell<Option<RelayLink>>,
     /// Since when the relay has not answered.
@@ -262,14 +269,10 @@ impl Inner {
         Ok(())
     }
 
-    /// Whether `peer` is a member, as far as can be said without waiting: a
-    /// pass that holds the device changes no membership.
+    /// Whether `peer` still gets anything: a member, as this device knows it
+    /// at this moment, also while a pass or another session holds it.
     fn is_member(&self, peer: &MemberKey) -> bool {
-        !self.stopping.get()
-            && self
-                .state
-                .try_lock()
-                .map_or(true, |state| state.device.roster.is_member(peer))
+        !self.stopping.get() && self.state.is_member(peer)
     }
 
     /// A failure costs nothing: the next session does it again.
@@ -278,7 +281,8 @@ impl Inner {
             let private = self.private.borrow();
             private.own.contains(&peer).then(|| private.records.clone())
         };
-        let goes_on = || self.is_member(&peer);
+        // Also ends when the user says meanwhile that it is not theirs.
+        let goes_on = || self.is_member(&peer) && self.private.borrow().own.contains(&peer);
         let shared = private::share(conn, initiator, mine.as_ref(), &goes_on).await;
         // An earlier version just hangs up.
         let Ok(shared) = shared else { return };
@@ -354,13 +358,7 @@ impl Inner {
         };
         // Ends the session once this device learned that the other one was
         // removed.
-        let gate = |peer: &MemberKey| {
-            !self.stopping.get()
-                && self
-                    .state
-                    .try_lock()
-                    .map_or(true, |state| state.device.roster.is_member(peer))
-        };
+        let gate = |peer: &MemberKey| self.is_member(peer);
         let outcome = run_async(&mut snapshot, &mut NoSave, conn, initiator, &gate).await;
         let mut state = self.state.lock().await;
         if self.stopping.get() {
@@ -376,9 +374,7 @@ impl Inner {
             .map_err(|error| format!("merge back: {error:?}"))?;
         let ops = snapshot.roster.missing_for(&state.device.roster.ids());
         state
-            .device
-            .roster
-            .receive(&ops)
+            .change(|state| state.device.roster.receive(&ops))
             .map_err(|error| format!("merge back roster: {error:?}"))?;
         state.device.refresh_cutoffs();
         state.device.replica.take_answers(&snapshot.replica);
@@ -585,7 +581,7 @@ impl Mesh {
             host,
             secret,
             private: RefCell::default(),
-            state: Mutex::new(State {
+            state: Live::new(State {
                 // A record that was cut off is dropped by the next save.
                 persisted: kept,
                 outdated: kept < log.len(),
@@ -720,11 +716,12 @@ impl Mesh {
         state.device.replica.read_note_version(&path, &revision)
     }
 
-    /// The versions of a note that another member keeps itself, as it lists
-    /// them (JSON). Rejects with `not_reached` or `not_a_member`.
+    /// The versions of a note that another member keeps itself (JSON).
+    /// Rejects with `not_reached` or `not_a_member`.
     pub async fn device_versions(&self, device: String, path: String) -> Result<String, JsError> {
         let answer = self.0.ask(&device, &Question::Versions { path }).await?;
-        Ok(String::from_utf8(answer.unwrap_or_default()).unwrap_or_default())
+        let rows = AskedVersion::listed(answer.as_deref());
+        Ok(serde_json::to_string(&rows).unwrap_or_else(|_| "[]".into()))
     }
 
     /// The bytes of one of them, exactly those its list named.
@@ -784,7 +781,8 @@ impl Mesh {
     /// Rejects with `unknown`, `not_a_member`, `this_device`, or `not_saved`.
     pub async fn remove_devices(&self, fingerprints: Vec<String>) -> Result<(), JsError> {
         let mut state = self.0.state.lock().await;
-        map::remove(&mut state.device, &fingerprints).map_err(|error| {
+        let removed = state.change(|state| map::remove(&mut state.device, &fingerprints));
+        removed.map_err(|error| {
             JsError::new(match error {
                 NotRemoved::Unknown => "unknown",
                 NotRemoved::NotAMember => "not_a_member",

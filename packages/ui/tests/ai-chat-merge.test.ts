@@ -138,6 +138,16 @@ test("a chat deleted here is told to the others, also after a restart", () => {
   assert.equal(store.chatRecords("v").records.get("chat-1"), `{"gone":${T},"id":"chat-1","v":1}`);
 });
 
+test("a deleted chat stays deleted after thousands of others", () => {
+  store.takeChatRecord("v", JSON.stringify({ v: 1, id: "chat-1", gone: T }));
+  values.set("pkm-ai-chats-gone:v", JSON.stringify({ ...JSON.parse(values.get("pkm-ai-chats-gone:v")!), ...Object.fromEntries(Array.from({ length: 2500 }, (_, index) => [`later-${index}`, T + 1 + index])) }));
+  store.takeChatRecord("v", JSON.stringify({ v: 1, id: "last", gone: T + 5000 }));
+  store.reloadChatStore();
+  store.takeChatRecord("v", record(chat([0])));
+  assert.equal(here().length, 0);
+  assert.equal(store.chatRecords("v").records.size, 2502, "and the others hear of every one");
+});
+
 test("a message written elsewhere before the deletion was known brings the chat back", () => {
   store.takeChatRecord("v", record(chat([0])));
   store.deleteChat("chat-1");

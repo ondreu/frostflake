@@ -142,8 +142,10 @@ pub struct Info {
     pub device: String,
     /// The notebook's name.
     pub notebook: String,
-    /// The member device's key, so that the user can say whose it is.
-    pub key: MemberKey,
+    /// The member device's key, so that the user can say whose it is. An
+    /// app from before that question does not tell it: then the first
+    /// session does.
+    pub key: Option<MemberKey>,
 }
 
 /// What a new device gets once both users confirmed. No Debug: it holds
@@ -225,7 +227,10 @@ impl Host {
         let mut body = vec![INFO];
         put_bytes(&mut body, info.device.as_bytes());
         put_bytes(&mut body, info.notebook.as_bytes());
-        body.extend_from_slice(&info.key.0);
+        // Last: an app from before it reads only as far as it knows.
+        if let Some(key) = &info.key {
+            body.extend_from_slice(&key.0);
+        }
         conn.send(&self.pake.seal(MEMBER, &body))?;
         loop {
             let message = conn.recv()?;
@@ -347,11 +352,10 @@ impl Joiner {
             Some(INFO) => {}
             _ => return Err(GreetError::Nobody),
         }
-        let (Some(device), Some(notebook), Some(key)) =
-            (reader.text(), reader.text(), reader.key())
-        else {
+        let (Some(device), Some(notebook)) = (reader.text(), reader.text()) else {
             return Err(GreetError::Nobody);
         };
+        let key = reader.key();
         Ok(Self {
             pake,
             info: Info {

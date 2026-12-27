@@ -4027,6 +4027,7 @@ dependencies = [
  "pkm-pairing",
  "proptest",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "x25519-dalek",
  "zeroize",

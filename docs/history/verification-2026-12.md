@@ -3225,3 +3225,16 @@ chosen; versions the mesh knows without a time stood below all others.
 
 **Not run:** a real phone, the Android app, Firefox and Safari, two machines over
 the public relay. [Pictures](../testing/own-devices-2026-12-27/).
+
+After the review (NO-GO, three blockers and seven smaller points) each fix has a
+test that fails without it:
+
+- a removal counts while another session holds the device: `live.rs` in `pkm-mesh-web`;
+- joining between the old and the new message, both ways: `pairing.rs` in
+  `pkm-mesh`, `pair.rs` in `pkm-mesh-native`, `web_sync_page_probe.mjs`;
+- another search service is asked about, and nothing here is replaced before the
+  yes: `own-sync.test.ts`, `own_devices.mjs`;
+- "not mine" ends a transfer, a refused record or more than 64 MiB does not, the
+  list of versions is checked in one place: `own_devices.rs` in `pkm-mesh`;
+- SearXNG without an address, a chat that cannot be taken, a no against a clock
+  that is ahead: `own-sync.test.ts`; 2,500 deletions: `ai-chat-merge.test.ts`.

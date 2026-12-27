@@ -557,6 +557,18 @@ export function localElsewhere(agent: string | null): string | null {
     return address === addressOf(config.baseUrl) ? device : null;
   } catch { return null; }
 }
+/** The same for the address of a search service. An agent's ID has no space. */
+export const SEARCH_ORIGIN = " search";
+export function searchElsewhere(): string | null {
+  const { searcher, searchUrl } = readAiConfig();
+  if (searcher !== "searxng" || !isLocalServer(searchUrl)) return null;
+  try {
+    const [address, device] = JSON.parse(storage()?.getItem(originKey(SEARCH_ORIGIN)) ?? "[]");
+    return address === addressOf(searchUrl) ? device : null;
+  } catch { return null; }
+}
+export const searchElsewhereText = (device: string) => t("ai.searcher.elsewhere",
+  "This address means “this device”. It was set up on {device}, so it reaches the search service only there. To use it here, enter {device}'s address in your network instead of localhost.", { device });
 /** Said wherever an address that means another device's own computer is shown or fails. */
 export const localElsewhereText = (device: string) => t("ai.localElsewhere",
   "This address means “this device”. It was set up on {device}, so it reaches the model only there. To use that model here, enter {device}'s address in your network instead of localhost, or choose another provider.", { device });

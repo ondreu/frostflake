@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub use pkm_mesh::ask::AskedVersion;
 use pkm_mesh::{
     DeviceKey, MemberKey,
     ask::{self, Asked, Question},
@@ -206,37 +207,13 @@ pub struct Received {
     pub held: usize,
 }
 
-/// One version of a note that another device keeps, as it lists them.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AskedVersion {
-    /// The SHA-256 of its bytes (hex).
-    pub revision: String,
-    pub time: String,
-    pub size: u64,
-    pub kind: String,
-    #[serde(default)]
-    pub deleted: bool,
-}
-
-impl AskedVersion {
-    /// Whether it says what a list may show: the other end wrote it.
-    fn reads(&self) -> bool {
-        self.revision.len() == 64
-            && self.revision.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && self.time.len() < 64
-            && self.kind.len() < 64
-    }
-}
-
-impl From<pkm_vault_fs::Snapshot> for AskedVersion {
-    fn from(row: pkm_vault_fs::Snapshot) -> Self {
-        Self {
-            revision: row.hash,
-            time: row.time,
-            size: row.size,
-            kind: row.kind,
-            deleted: row.deleted,
-        }
+fn listed(row: pkm_vault_fs::Snapshot) -> AskedVersion {
+    AskedVersion {
+        revision: row.hash,
+        time: row.time,
+        size: row.size,
+        kind: row.kind,
+        deleted: row.deleted,
     }
 }
 
@@ -456,7 +433,9 @@ impl MeshService {
             let private = lock(&self.private);
             private.own.contains(&peer).then(|| private.records.clone())
         };
-        let goes_on = || self.is_member(&peer) && !self.stopped();
+        // Also ends when the user says meanwhile that it is not theirs.
+        let goes_on =
+            || self.is_member(&peer) && !self.stopped() && lock(&self.private).own.contains(&peer);
         let shared = at_once(private::share(
             &mut Blocking(conn),
             initiator,
@@ -543,7 +522,7 @@ impl MeshService {
         let kept = self.vault.note_snapshots(path);
         match question {
             Question::Versions { .. } => {
-                let rows: Vec<AskedVersion> = kept.into_iter().map(AskedVersion::from).collect();
+                let rows: Vec<AskedVersion> = kept.into_iter().map(listed).collect();
                 serde_json::to_vec(&rows).ok()
             }
             Question::Version { revision, .. } => {
@@ -559,9 +538,8 @@ impl MeshService {
         let question = Question::Versions {
             path: path.to_owned(),
         };
-        let answer = self.ask(device, &question)?.unwrap_or_default();
-        let rows: Vec<AskedVersion> = serde_json::from_slice(&answer).unwrap_or_default();
-        Ok(rows.into_iter().filter(AskedVersion::reads).collect())
+        let answer = self.ask(device, &question)?;
+        Ok(AskedVersion::listed(answer.as_deref()))
     }
 
     /// The bytes of one of them; `None` when it is not kept any more.

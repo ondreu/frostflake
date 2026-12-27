@@ -8,15 +8,15 @@ import type { DeviceMap, MapDevice } from "./devices.ts";
 
 const KEY = "pkm-own-devices";
 const EVENT = "pkm-own-devices";
-/** By fingerprint: the last answer and when it was given. */
-export type OwnList = Record<string, [own: boolean, at: number]>;
+/** By fingerprint: the last answer, when it was given, and whether that was on this device. */
+export type OwnList = Record<string, [own: boolean, at: number, here?: true]>;
 
 export function readOwnList(raw: string | null | undefined = stored()): OwnList {
   try {
     const saved = JSON.parse(raw ?? "null");
     if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
     return Object.fromEntries(Object.entries(saved as OwnList).filter(([name, said]) => /^[0-9a-f]{16}$/.test(name)
-      && Array.isArray(said) && said.length === 2 && typeof said[0] === "boolean" && Number.isSafeInteger(said[1])));
+      && Array.isArray(said) && (said.length === 2 || (said.length === 3 && said[2] === true)) && typeof said[0] === "boolean" && Number.isSafeInteger(said[1])));
   } catch { return {}; }
 }
 function stored(): string | null {
@@ -32,7 +32,7 @@ export const isOwn = (fingerprint: string): boolean | undefined => readOwnList()
 
 export function sayOwn(fingerprint: string, own: boolean) {
   const list = readOwnList();
-  write({ ...list, [fingerprint]: [own, Math.max(Date.now(), (list[fingerprint]?.[1] ?? 0) + 1)] });
+  write({ ...list, [fingerprint]: [own, Math.max(Date.now(), (list[fingerprint]?.[1] ?? 0) + 1), true] });
 }
 
 const members = (map: DeviceMap): MapDevice[] => map.this_removed ? [] : map.devices.filter((device) => device.status === "member");
@@ -46,19 +46,24 @@ export const ownMembers = (map: DeviceMap): MapDevice[] => {
 export function ownText(map: DeviceMap): string {
   const list = readOwnList();
   const here = map.devices.map((device) => device.fingerprint).filter((name) => list[name]).sort();
-  return JSON.stringify(Object.fromEntries(here.map((name) => [name, list[name]])));
+  return JSON.stringify(Object.fromEntries(here.map((name) => [name, list[name].slice(0, 2)])));
 }
 
-/** Takes what one of the user's own devices says: the later answer counts, and of two at once the no. */
+/**
+ * Takes what one of the user's own devices says: the later answer counts, and
+ * of two at once the no. A no said on this device stays until it is changed
+ * here: another device's clock may be ahead, and a wrong yes gives keys away.
+ */
 export function hearOwn(map: DeviceMap, raw: string) {
   const list = readOwnList(), heard = readOwnList(raw);
   // This group's devices only, and what others say about this one says nothing here.
   const known = new Set(members(map).map((device) => device.fingerprint));
   const news = Object.entries(heard).filter(([name, [own, at]]) => {
     const here = list[name];
+    if (own && here && !here[0] && here[2]) return false;
     return known.has(name) && (!here || at > here[1] || (at === here[1] && here[0] && !own));
   });
-  if (news.length) write({ ...list, ...Object.fromEntries(news) });
+  if (news.length) write({ ...list, ...Object.fromEntries(news.map(([name, [own, at]]) => [name, [own, at] as [boolean, number]])) });
 }
 
 export function subscribeOwn(listener: () => void): () => void {

@@ -32,7 +32,7 @@ const { chromium } = createRequire(new URL("../apps/web/package.json", import.me
 const dist = resolve(new URL("../apps/web/dist", import.meta.url).pathname);
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
-const KEYS = { first: "made-up-key-one-1111", second: "made-up-key-two-2222", search: "made-up-search-key-3333", late: "made-up-key-after-removal-4444" };
+const KEYS = { first: "made-up-key-one-1111", second: "made-up-key-two-2222", search: "made-up-search-key-3333", search2: "made-up-search-key-5555", late: "made-up-key-after-removal-4444" };
 const begun = Date.now();
 const say = (text) => console.log(`${((Date.now() - begun) / 1000).toFixed(1).padStart(6)} s  ${text}`);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -195,10 +195,13 @@ try {
   };
   await setUp(first.url, KEYS.first);
   await desk.shot("ai");
-  await desk.settings("Workspace");
-  await desk.until("the search service", "const list = document.querySelector('select[aria-label=\"Search service\"]'); if (!list || list.value === 'tavily') return list?.value; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(list, 'tavily'); list.dispatchEvent(new Event('change', { bubbles: true }))");
-  await desk.fill(`${AI}//input[contains(@aria-label,'key') or contains(@aria-label,'Key')]`, KEYS.search);
-  await desk.button("Save key");
+  const setSearch = async (searcher, key) => {
+    await desk.settings("Workspace");
+    await desk.until("the search service", "const list = document.querySelector('select[aria-label=\"Search service\"]'); if (!list || list.value === arguments[0]) return list?.value; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(list, arguments[0]); list.dispatchEvent(new Event('change', { bubbles: true }))", searcher);
+    await desk.fill(`${AI}//input[contains(@aria-label,'key') or contains(@aria-label,'Key')]`, key);
+    await desk.button("Save key");
+  };
+  await setSearch("tavily", KEYS.search);
   // A note with versions from before there is a phone, written the way the app writes.
   await writeFile(join(vault, "Plan.md"), "# Plan\n\nversion one\n");
   for (const words of ["version two", "version three"]) await until(words, () => desk.run(`const { invoke } = window.__TAURI_INTERNALS__;
@@ -283,6 +286,34 @@ try {
   assert.deepEqual([...new Set(second.calls.filter((call) => call.phone).map((call) => call.key))], [KEYS.second]);
   assert.ok(!first.calls.some((call) => call.key === KEYS.second));
   say("a changed address was asked about, and got its own key only after yes");
+
+  // So is another search service; until the yes the phone searches with its own.
+  await setSearch("exa", KEYS.search2);
+  await ask.waitFor({ timeout: 40_000 });
+  assert.match(await ask.innerText(), /Exa[^]*Tavily/);
+  const searcher = () => phone.evaluate(() => JSON.parse(localStorage.getItem("pkm-ai")).searcher);
+  assert.equal(await searcher(), "tavily");
+  await shot("changed-search");
+  dialog = await settings("Workspace");
+  await dialog.getByRole("form", { name: "Use this here?" }).scrollIntoViewIfNeeded();
+  await shot("changed-search-settings");
+  await dialog.getByRole("form", { name: "Use this here?" }).getByRole("button", { name: "Use it here" }).click();
+  await ask.waitFor({ state: "detached" });
+  assert.equal(await searcher(), "exa");
+  await dialog.getByText("The key is saved. It is never shown again.").waitFor();
+  await dialog.getByRole("button", { name: "Close settings" }).first().click();
+  // The other way round the desk is asked, and says no.
+  await phone.evaluate(() => { localStorage.setItem("pkm-ai", JSON.stringify({ ...JSON.parse(localStorage.getItem("pkm-ai")), searcher: "searxng", searchUrl: "http://localhost:8888" })); });
+  const asked_ = "[...document.querySelectorAll('.ai-ask')].find((one) => one.innerText.includes('localhost:8888'))";
+  await desk.settings("Workspace");
+  await desk.until("the question", `return !!${asked_}`);
+  await desk.run(`${asked_}.scrollIntoView({ block: 'center' })`);
+  await desk.shot("changed-search");
+  await desk.button("Not on this device");
+  await desk.until("no question", `return !${asked_}`);
+  assert.equal(await desk.run("return JSON.parse(localStorage.getItem('pkm-ai')).searcher"), "exa");
+  await desk.closeSettings();
+  say("another search service was asked about on both, and replaced nothing before the yes");
 
   // Versions kept on the desk since before the phone was there.
   const historyOf = async () => {

@@ -1,9 +1,10 @@
 // "Use this here?": the provider, address and model another device set up,
 // with the full address to read and a place for this device's own key.
 import { useState, useSyncExternalStore } from "react";
-import { aiKeyStorage, aiShared, isLocalServer, localElsewhereText, subscribeAiConfig } from "./ai-config";
-import { acceptConnection, declineConnection, type Proposal } from "./ai-connection";
-import { useProposal } from "./ai-view";
+import { aiKeyStorage, aiShared, isLocalServer, localElsewhereText, searchElsewhereText, subscribeAiConfig } from "./ai-config";
+import { acceptConnection, acceptSearch, declineConnection, declineSearch, type Proposal, type SearchProposal } from "./ai-connection";
+import { SEARCHERS } from "./ai-research";
+import { useProposal, useSearchProposal } from "./ai-view";
 import { t } from "./i18n";
 
 export function ConnectionAsk({ agent, name, onAnswered }: { agent: string | null; /** The agent it is for. */ name?: string; onAnswered?: () => void }) {
@@ -52,6 +53,42 @@ function Ask({ proposal, name, onAnswered }: { proposal: Proposal; name?: string
     <div className="ai-page-actions">
       <button type="submit" className="primary" disabled={busy || (needsKey && !key.trim())}>{t("connection.yes", "Use it here")}</button>
       <button type="button" className="secondary" disabled={busy} onClick={() => { declineConnection(proposal); onAnswered?.(); }}>{t("connection.no", "Not on this device")}</button>
+    </div>
+  </form>;
+}
+
+/** The same question for the web search. */
+export function SearchAsk() {
+  const proposal = useSearchProposal();
+  return proposal && <AskSearch key={`${proposal.searcher}:${proposal.searchUrl}`} proposal={proposal} />;
+}
+
+const serviceName = (item: { searcher: SearchProposal["searcher"]; searchUrl: string }) => <>{SEARCHERS[item.searcher].name}{item.searchUrl && <> <code>{item.searchUrl}</code></>}</>;
+
+function AskSearch({ proposal }: { proposal: SearchProposal }) {
+  const { searcher, searchUrl, now, from, withKey } = proposal;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const title = t("connection.ask", "Use this here?");
+  return <form className="ai-ask" aria-label={title} data-kind="search" onSubmit={(event) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setError("");
+    void acceptSearch(proposal).catch((failure) => setError((failure as Error).message)).finally(() => setBusy(false));
+  }}>
+    <h3>{title}</h3>
+    <p>{t("connection.askSearch", "You changed the web search on {device}. This device keeps searching with its own service until you say yes.", { device: from })}</p>
+    <dl>
+      <dt>{t("ai.searcher", "Search service")}</dt><dd>{serviceName(proposal)}</dd>
+      <dt>{t("connection.now", "Used here now")}</dt><dd>{serviceName(now)}</dd>
+    </dl>
+    {isLocalServer(searchUrl) && <p role="note">{searchElsewhereText(from)}</p>}
+    {withKey ? <p>{t("connection.searchKey", "Its key came along, encrypted. With a yes it replaces the search key kept here.")}</p>
+      : SEARCHERS[searcher].key && <p>{t("connection.searchNoKey", "Its key did not come along. After a yes, type it in Settings → Workspace.")}</p>}
+    {error && <p className="ai-error" role="alert">{error}</p>}
+    <div className="ai-page-actions">
+      <button type="submit" className="primary" disabled={busy}>{t("connection.yes", "Use it here")}</button>
+      <button type="button" className="secondary" disabled={busy} onClick={() => declineSearch(proposal)}>{t("connection.no", "Not on this device")}</button>
     </div>
   </form>;
 }

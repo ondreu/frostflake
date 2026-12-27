@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  addressOf, aiKeyMoved, dropAiKey, editAi, isLocalServer, localElsewhere, localElsewhereText, searchKeyMoved, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, holdAiKey, keyStuck, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
+  addressOf, aiKeyMoved, dropAiKey, editAi, isLocalServer, localElsewhere, localElsewhereText, searchElsewhere, searchElsewhereText, searchKeyMoved, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, holdAiKey, keyStuck, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
   aiShared, providerPatch, shareAi, shareModeNow, subscribeAiConfig, writeAiConfig, writeAiKey, type AiConfig, type AiKeyName, type AiPreset, type AiProviderKind, type AiSearcher,
 } from "./ai-config";
 import { chatVault } from "./ai-chat-store";
 import { publishConnection } from "./ai-connection";
 import { subscribeOwn, ownView, ownMembers } from "./own-devices";
-import { ConnectionAsk } from "./ai-connection-card";
+import { ConnectionAsk, SearchAsk } from "./ai-connection-card";
 import { McpSetup } from "./ai-mcp";
 import { openAi, type AiTarget } from "./ai-open";
 import { SEARCHERS } from "./ai-research";
@@ -109,6 +109,7 @@ export function AiWorkspaceSettings() {
   const hasSearchKey = useSyncExternalStore(subscribeAiConfig, () => hasAiKey("search"), () => false);
   useEffect(() => { void loadAiKey("search"); }, []);
   const needsKey = config.searcher === "tavily" || config.searcher === "exa";
+  const elsewhere = useSyncExternalStore(subscribeAiConfig, searchElsewhere, () => null);
   const searchMoved = useSyncExternalStore(subscribeAiConfig, searchKeyMoved, () => false);
   const door = (title: string, hint: string, target: AiTarget) => <SetRow title={title} hint={hint}>
     <button type="button" className="secondary" aria-label={t("settings.openNamed", "Open {name}", { name: title })} onClick={() => { close(); openAi(target); }}>{t("common.open", "Open")}</button>
@@ -136,6 +137,8 @@ export function AiWorkspaceSettings() {
       <Segments label={t("ai.searches", "Searching the web")} value={config.searchMode} onChange={(searchMode) => writeAiConfig({ searchMode })} options={[
         { value: "off", label: t("common.off", "Off") }, { value: "ask", label: t("ai.mode.confirm", "Ask first") }, { value: "never", label: t("ai.never", "Never ask") }]} />
     </SetRow>
+    <SearchAsk />
+    {elsewhere !== null && config.searchMode !== "off" && <p className="ai-settings-note" data-tone="trouble" role="note">{searchElsewhereText(elsewhere)}</p>}
     {config.searchMode !== "off" && <SetRow title={t("ai.searcher", "Search service")} hint={config.searcher === "anthropic"
       ? config.provider === "anthropic" ? t("ai.searcher.anthropicHint", "Anthropic bills searches separately.") : t("ai.searcher.anthropicNo", "Works only when the provider in Settings → AI is Anthropic.")
       : needsKey ? searchMoved ? t("ai.searcher.moved", "The saved key is for the service you had before, and is not sent to {name}. Type the key for {name}.", { name: SEARCHERS[config.searcher].name })

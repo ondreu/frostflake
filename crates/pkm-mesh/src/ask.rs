@@ -61,6 +61,40 @@ impl Question {
 /// it, and one question must not fill the asking device's memory).
 pub const MAX_ANSWER: usize = 32 * 1024 * 1024;
 
+/// One version of a note that another device keeps, as it lists them.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AskedVersion {
+    /// The SHA-256 of its bytes (hex).
+    pub revision: String,
+    pub time: String,
+    pub size: u64,
+    pub kind: String,
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+impl AskedVersion {
+    /// Whether it says what a list may show: the other end wrote it.
+    fn reads(&self) -> bool {
+        self.revision.len() == 64
+            && self.revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && self.time.len() < 64
+            && self.kind.len() < 64
+    }
+
+    /// The list in an answer to [`Question::Versions`], without what does not
+    /// read. Every app takes it from here.
+    pub fn listed(answer: Option<&[u8]>) -> Vec<Self> {
+        let rows: Vec<serde_json::Value> = answer
+            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+            .unwrap_or_default();
+        rows.into_iter()
+            .filter_map(|row| serde_json::from_value(row).ok())
+            .filter(Self::reads)
+            .collect()
+    }
+}
+
 /// What became of a question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {

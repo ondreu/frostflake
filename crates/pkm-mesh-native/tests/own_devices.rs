@@ -8,8 +8,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pkm_mesh::{RecoveryKit, connect, private::Records};
+use pkm_mesh::{
+    RecoveryKit, connect,
+    private::Records,
+    session::{Conn, NoSave, run},
+};
 use pkm_mesh_native::{
+    noise::NoiseConn,
     service::{AskError, LanSettings, MeshService},
     state::MeshState,
 };
@@ -222,4 +227,44 @@ fn a_device_lists_and_gives_the_versions_only_it_keeps() {
     assert_eq!(nobody, Err(AskError::NotAMember));
     desk.service.stop();
     assert_eq!(ask("Plan.md"), Err(AskError::NotReached));
+}
+
+/// The user says "not mine" while the desk's records are on their way: what
+/// has not left yet stays.
+#[test]
+fn not_mine_ends_what_is_under_way() {
+    let (at_a, at_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = RecoveryKit::generate().root_key("pass");
+    let mut a = MeshState::create_first(at_a.path(), &root, "Desk").unwrap();
+    let mut phone =
+        MeshState::create_joining(at_b.path(), a.device.roster.create_op().clone()).unwrap();
+    let key = phone.device.member_key();
+    a.device.approve(key, "Phone").unwrap();
+    connect(&mut a.device, &mut phone.device, None).unwrap();
+    a.flush().unwrap();
+    let desk = Side::new(a, at_a, Vec::new());
+    let count = 60;
+    let many = (0..count)
+        .map(|n| (format!("chat:{n}"), vec![b'x'; 1024 * 1024].into()))
+        .collect();
+    desk.service
+        .set_private(&[key.hex()[..16].to_owned()], many);
+
+    // The phone, by hand: it reads one message and then waits.
+    let stream = std::net::TcpStream::connect(desk.service.listening()).unwrap();
+    let mut conn = NoiseConn::handshake(stream, true).unwrap();
+    run(&mut phone.device, &mut NoSave, &mut conn, true).unwrap();
+    conn.send(&[6, 1]).unwrap();
+    assert_eq!(conn.recv().unwrap(), [6, 1]);
+    conn.send(&[&[6][..], &[0; 8]].concat()).unwrap();
+    conn.recv().unwrap();
+    // Nothing of its own; now the desk sends.
+    conn.send(&[6]).unwrap();
+    assert!(conn.recv().unwrap().len() > 1024 * 1024);
+    desk.service.set_private(&[], Records::new());
+    let mut more = 0;
+    while conn.recv().is_ok_and(|message| message.len() > 1) {
+        more += 1;
+    }
+    assert!(more < count - 1, "all of it went out");
 }

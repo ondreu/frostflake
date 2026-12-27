@@ -337,4 +337,4 @@ The user approved the notebook choice from screenshots, with the choice that is 
 
 ## A phone that goes on where the PC is (December 27, 2026)
 
-`node scripts/own_devices.mjs PKM_DESKTOP LOCAL_RELAY --shots DIR` takes the Linux window (960×700) and a phone (390×844), light and dark: whose device it is, the AI on the phone, a changed address, versions kept on the desktop, the same with the desktop off, the list of devices and removing one. Looked at: all of them ([pictures](../testing/own-devices-2026-12-27/)).
+`node scripts/own_devices.mjs PKM_DESKTOP LOCAL_RELAY --shots DIR` takes the Linux window (960×700) and a phone (390×844), light and dark: whose device it is, the AI on the phone, a changed address, another search service, versions kept on the desktop, the same with the desktop off, the list of devices and removing one. Looked at: all of them ([pictures](../testing/own-devices-2026-12-27/)). The question after joining an older app comes from `web_sync_page_probe.mjs --shots DIR`, both shells and both themes.

@@ -2,13 +2,13 @@
 // an agent's own provider, and the web search, each with its key. Each is one
 // record, and the later one counts as a whole, so a key never comes apart from
 // the address it was saved for. An address this device does not use yet is
-// asked about where another one is in use. What the user allowed (sending,
+// asked about where another one is in use, and so is another search service. What the user allowed (sending,
 // writing, searching) is said on each device and is in none of these.
 import {
   addressOf, agentLinkIds, aiEditing, aiKeyGone, aiKeyRemembered, aiShared, aiVaultId, dropAiKey, forgetAgentLink, hasAgentLink, keyPlace, loadAiKey, noteAiOrigin,
-  readAgentLink, readAiConfig, readAiKey, searchPlace, secretPlace, shareAi, writeAgentLink, writeAiConfig, writeAiKey, type AiKeyName, type AiSearcher, type KeyVault,
+  readAgentLink, readAiConfig, readAiKey, SEARCH_ORIGIN, searchKeyMoved, searchPlace, secretPlace, shareAi, writeAgentLink, writeAiConfig, writeAiKey, type AiKeyName, type AiSearcher, type KeyVault,
 } from "./ai-config.ts";
-import { plainAddress, setOwnProposals, type OwnProposal } from "./ai-connection.ts";
+import { plainAddress, setOwnProposals, useSearch, type OwnProposal, type OwnSearch } from "./ai-connection.ts";
 import { canonical } from "./ai-chat-merge.ts";
 
 type Main = { vault: boolean; provider: "openai" | "anthropic"; baseUrl: string; model: string; key: string };
@@ -32,6 +32,12 @@ const MAIN = "ai:main", SEARCH = "ai:search", AGENT = "ai:agent:";
 const nothing = "null";
 const text = (value: unknown, most = 2000): value is string => typeof value === "string" && value.length <= most;
 
+/** SearXNG is nothing yet until its address is typed. */
+const searchSet = ({ searcher, searchUrl }: Pick<Search, "searcher" | "searchUrl">) => {
+  if (searcher !== "searxng") return true;
+  try { return /^https?:$/.test(new URL(searchUrl.trim()).protocol); } catch { return false; }
+};
+
 export function readAiRecord(name: string, raw: string): Rec | null {
   let rec: Rec;
   try { rec = JSON.parse(raw); } catch { return null; }
@@ -41,7 +47,7 @@ export function readAiRecord(name: string, raw: string): Rec | null {
   if (typeof v !== "object" || !text(v.key, 10_000)) return null;
   const gone = v.gone === true && !v.key ? { gone: true as const } : {};
   if (name === SEARCH) {
-    if (!["basic", "tavily", "exa", "searxng", "anthropic"].includes(v.searcher as string) || !text(v.searchUrl)) return null;
+    if (!["basic", "tavily", "exa", "searxng", "anthropic"].includes(v.searcher as string) || !text(v.searchUrl) || !searchSet(v as Search)) return null;
     return { v: { searcher: v.searcher as AiSearcher, searchUrl: v.searchUrl, key: v.key, ...gone }, at: rec.at, from: rec.from };
   }
   if ((v.provider !== "openai" && v.provider !== "anthropic") || !text(v.baseUrl) || plainAddress(v.baseUrl) === null || !text(v.model, 200) || /\p{C}/u.test(v.model)) return null;
@@ -89,6 +95,7 @@ export class OwnAi {
   private readonly vault = aiVaultId();
   private readonly me: string;
   private readonly named: (device: string) => string;
+  private asked: OwnSearch | null = null;
   /** `me`: this device's fingerprint; `named`: another's name. */
   constructor(me: string, named: (device: string) => string) { this.me = me; this.named = named; }
 
@@ -115,8 +122,9 @@ export class OwnAi {
       if (rec && (!recs[name] || later(rec, recs[name]))) recs[name] = rec;
     }
     const ask: OwnProposal[] = [];
+    this.asked = null;
     for (const name of Object.keys(recs).sort()) if (this.free()) await this.use(name, ask);
-    if (this.free()) setOwnProposals(ask);
+    if (this.free()) setOwnProposals(ask, this.asked);
     if (canonical(this.state) !== before) await this.place?.save(JSON.stringify(this.state)).catch(() => { /* kept for this session; the next change tries again */ });
     return new Map(Object.entries(recs).map(([name, rec]) => [name, canonical(rec)]));
   }
@@ -124,6 +132,8 @@ export class OwnAi {
   /** Notes what the user changed here since the last look. */
   private async mine(name: string) {
     const { recs, base, no } = this.state;
+    // Chosen, but its address is still missing: the others hear of it when it can work.
+    if (name === SEARCH && !searchSet(readAiConfig())) return;
     let v = await look(name);
     if (!this.free()) return;
     const rec = recs[name], before = base[name];
@@ -147,7 +157,7 @@ export class OwnAi {
     // A setup from before this device knew the others gives way to a later choice.
     recs[name] = { v, at: rec || before !== undefined ? Math.max(Date.now(), (rec?.at ?? 0) + 1) : 1, from: this.me };
     delete no[name];
-    if (name !== SEARCH) noteAiOrigin(agentOf(name), "", "");
+    noteAiOrigin(name === SEARCH ? SEARCH_ORIGIN : agentOf(name), "", "");
   }
 
   /** Uses what another device set up, or lets the user be asked. */
@@ -159,7 +169,7 @@ export class OwnAi {
     if (!this.free()) return;
     const v = rec.v;
     if (!same(now, v)) {
-      const done = v === null ? await this.forget(name) : "searcher" in v ? await this.search(v) : await this.connect(name, v, rec.from, ask);
+      const done = v === null ? await this.forget(name) : "searcher" in v ? await this.search(v, rec.from) : await this.connect(name, v, rec.from, ask);
       if (!done) return;
     }
     if (v && !("searcher" in v)) noteAiOrigin(agentOf(name), addressOf(v.baseUrl), this.named(rec.from));
@@ -180,14 +190,17 @@ export class OwnAi {
     return true;
   }
 
-  private async search(v: Search & { gone?: true }): Promise<boolean> {
-    const config = readAiConfig();
-    if (searchPlace(config) !== searchPlace(v)) {
-      if (!await writeAiKey("", true, "search") || !this.free()) return false;
-      // Never asking was agreed to for the service in use until now.
-      writeAiConfig({ searcher: v.searcher, searchUrl: v.searchUrl, ...(config.searchMode === "never" ? { searchMode: "ask" } : {}) });
-    }
-    return this.key("search", v);
+  private async search(v: Search & { gone?: true }, from: string): Promise<boolean> {
+    const { no, base } = this.state;
+    const config = readAiConfig(), place = searchPlace(v);
+    if (searchPlace(config) === place) return this.key("search", v);
+    if (no[SEARCH] === place) return false;
+    // Nothing is set up here: it simply goes on. A service chosen here, also
+    // going back to the one without a key, and a key kept for one stay until the user says yes.
+    const other = { searcher: v.searcher, searchUrl: v.searchUrl, from: this.named(from), key: v.key };
+    if (config.searcher === "basic" && base[SEARCH] === undefined && !searchKeyMoved()) return useSearch(other);
+    this.asked = { ...other, refused: () => { no[SEARCH] = place; void this.place?.save(JSON.stringify(this.state)).catch(() => {}); } };
+    return false;
   }
 
   /** The key goes where the address in use is the one it was saved for. */

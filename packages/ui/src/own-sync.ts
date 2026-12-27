@@ -22,7 +22,12 @@ const EVERY_MS = 3000;
 const OWN = "own", CHAT = "chat:";
 /** As in `pkm_mesh::private`: a longer one is not taken. */
 const MOST_BYTES = 2 * 1024 * 1024;
-const fits = (name: string, text: string) => name.length <= 200 && (text.length < MOST_BYTES / 3 || new TextEncoder().encode(text).length <= MOST_BYTES);
+const fits = (name: string, text: string) => new TextEncoder().encode(name).length <= 200 && (text.length < MOST_BYTES / 3 || new TextEncoder().encode(text).length <= MOST_BYTES);
+
+/** False: it waits, as its chat is being answered. One that cannot be taken is left out, and the others go on. */
+function takeChat(vault: string, text: string): boolean {
+  try { return takeChatRecord(vault, text); } catch { return true; }
+}
 
 /** One vault's exchange with the user's own devices. */
 export class OwnSync {
@@ -64,7 +69,7 @@ export class OwnSync {
         this.ai = ai;
       }
       for (const [id, text] of await this.ai.round(inbox.filter(([id]) => id.startsWith("ai:")))) now.set(id, text);
-      this.waiting = [...this.waiting, ...inbox.filter(([id]) => id.startsWith(CHAT))].filter(([, text]) => !takeChatRecord(this.vault, text));
+      this.waiting = [...this.waiting, ...inbox.filter(([id]) => id.startsWith(CHAT))].filter(([, text]) => !takeChat(this.vault, text));
       const mark = chatsMark(this.vault);
       if (!this.chats || this.chats.mark !== mark) this.chats = { mark, ...chatRecords(this.vault) };
       for (const [id, text] of this.chats.records) now.set(CHAT + id, text);

@@ -54,13 +54,16 @@ const lost = (more) => ({ state: "failed", problem: "not_found", network: "silen
 const joinStatus = {
   searching: { state: "searching", seconds: 21 },
   confirm: { state: "confirm", device: "Desk", notebook: "Garden", fingerprint: number, from: "0000111122223333", way: "network", confirmed: false, folder: "/home/me/Documents/Frostflake/Garden" },
+  // From an app that does not tell yet which device it is: that comes after joining.
+  "confirm-earlier": { state: "confirm", device: "Desk", notebook: "Garden", fingerprint: number, from: null, way: "network", confirmed: false, folder: "/home/me/Documents/Frostflake/Garden" },
+  "joined-earlier": { state: "joined", location: "/garden", synced: true, relay: null, unasked: { name: "Desk", fingerprint: "0000111122224444" } },
   copying: { state: "copying" }, joined: { state: "joined", location: null, synced: false, relay: publicHost },
   lost: lost({}), "lost-vpn": lost({ vpn: true, relay: { host: own, state: "unreachable" } }),
   "lost-permission": lost({ network: "blocked", relay: { host: publicHost, state: "connected" } }),
   expired: { state: "failed", problem: "expired" }, "wrong-code": { state: "failed", problem: "wrong_code" }, declined: { state: "failed", problem: "declined" },
 }[show] ?? null;
 const joining = { deviceName: async () => "Laptop", start: async (code) => { if (code === "ABC-DEF-GHK") throw new Error("That code has a typing mistake. Compare it with the other screen."); window.joined = code; },
-  status: async () => joinStatus, answer: async () => {}, cancel: async () => {}, open: async () => {}, pickPlace: phone ? undefined : async () => true,
+  status: async () => joinStatus, answer: async () => {}, cancel: async () => {}, open: async (location) => { window.openedAt = location; }, pickPlace: phone ? undefined : async () => true,
   // What the camera gave is kept for the check, and a code is "seen" on request.
   readCode: phone ? async (width, grey) => { window.picture = { width, height: grey.length / width, shades: new Set(grey).size };
     return window.see ?? { seen: "nothing" }; } : undefined };
@@ -251,7 +254,8 @@ try {
       await camera.close();
     }
     for (const [show, step, text] of [
-      ["confirm", "Confirm", "Join Garden from Desk?"], ["copying", "Copy notes", "Copying your notes…"], ["joined", null, "The rest comes by itself"],
+      ["confirm", "Confirm", "Join Garden from Desk?"], ["confirm-earlier", "Confirm", "Join Garden from Desk?"], ["joined-earlier", null, "Whose device is Desk?"],
+      ["copying", "Copy notes", "Copying your notes…"], ["joined", null, "The rest comes by itself"],
       ["lost", "Find it", "Put both devices on the same Wi-Fi."], ["lost-vpn", "Find it", "A VPN is on here"],
       ["lost-permission", "Find it", "does not let Frostflake use the local network"], ["expired", "Find it", "This code has expired."],
       ["wrong-code", "Find it", "the code does not match"], ["declined", "Confirm", "This was declined on your other device."],
@@ -268,6 +272,24 @@ try {
         assert.equal(await tab.getByRole("button", { name: "Join", exact: true }).isEnabled(), false);
         await tab.getByRole("radio", { name: /^Someone else's/ }).check();
         assert.equal(await tab.getByRole("button", { name: "Join", exact: true }).isEnabled(), true);
+      }
+      if (show === "confirm-earlier") {
+        assert.equal(await tab.getByRole("radio").count(), 0, "which device it is, is not known yet");
+        assert.equal(await tab.getByRole("button", { name: "Join", exact: true }).isEnabled(), true);
+      }
+      if (show === "joined-earlier") {
+        await tab.waitForTimeout(1500);
+        const open = tab.getByRole("button", { name: "Open the notebook" });
+        assert.equal(await tab.evaluate(() => window.openedAt), undefined, "the question stays until it is answered");
+        assert.equal(await tab.getByRole("radio", { checked: true }).count(), 0);
+        assert.equal(await open.isEnabled(), false);
+        await look(tab, `join-${show}`);
+        await tab.getByRole("radio", { name: /^Mine/ }).check();
+        await open.click();
+        assert.deepEqual(await tab.evaluate(() => [window.openedAt, JSON.parse(localStorage.getItem("pkm-own-devices"))["0000111122224444"][0]]), ["/garden", true]);
+        await tab.evaluate(() => localStorage.removeItem("pkm-own-devices"));
+        await tab.close();
+        continue;
       }
       await look(tab, `join-${show}`);
       await tab.close();

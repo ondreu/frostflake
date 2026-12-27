@@ -881,14 +881,23 @@ other people:
   its keys, the app's chats, and which devices are the user's. The app gives the
   service its records and the devices called own (`set_private`), and takes what
   came (`take_private`). Nothing goes across unless both sides say own.
-  What the records mean is the app's matter (`own-sync.ts`).
+  What the records mean is the app's matter (`own-sync.ts`). A record past the
+  limits is left out and what one exchange cannot hold goes in the next; neither
+  ends the exchange. "Not mine" ends one that is under way.
 - **For every member** (`crates/pkm-mesh/src/ask.rs`): which local versions of a
   note a device keeps, and the text of one. Asked when a history is opened, kept
   nowhere. A path that the answering device keeps out of sync gets no answer.
+  Every app reads the list through `AskedVersion::listed`, which drops rows that
+  do not say what a list may show.
 
 `.frostflake/connections/` stays on each device in a mesh; the records above
 replace it. Both devices must be on at the same time, and a third own device can
 pass records on. `pkm-mcp` in the mesh answers about versions and holds no records.
+
+Pairing tells the member's key behind the two names in its first answer, for the
+question "Whose device is it?". Both ways work with an app from before (nightly
+01a4bfb): an older new device reads the names only, and with an older member the
+new device takes the key from the first session and asks after joining.
 
 ### Convergence after aborted sessions (December 11, bug B1)
 
