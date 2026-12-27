@@ -9,7 +9,7 @@ export type ToolCall = { id: string; name: string; args: Record<string, unknown>
 export type TurnImage = { name: string; mime: string; data?: string };
 
 export type ChatTurn =
-  | { role: "user"; text: string; images?: TurnImage[] }
+  | { role: "user"; text: string; images?: TurnImage[]; /** When it was sent, which also tells it from others; not for the provider. */ at?: number }
   | { role: "assistant"; text: string; toolCalls?: ToolCall[] }
   | { role: "tool"; callId: string; name: string; result: string };
 
