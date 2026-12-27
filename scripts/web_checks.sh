@@ -125,6 +125,7 @@ rest2() {
   node scripts/web_hearth.mjs "$@" --store indexeddb
   node scripts/web_hearth_embers_1219.mjs "$@"
   node scripts/web_hearth_cards_1222.mjs
+  node scripts/web_hearth_first_view_probe.mjs
   node scripts/web_hearth_arrange_probe.mjs
   node scripts/web_hearth_more_cards_probe.mjs
   node scripts/web_hearth_follow_probe.mjs

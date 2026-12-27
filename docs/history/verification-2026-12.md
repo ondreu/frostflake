@@ -3190,7 +3190,11 @@ phone: a page with its own look, a link in it, Source and back to the same
 place, nothing asked of a second local server, scripts that wait, run, ask for
 the vault and hear no, Stop scripts, every byte of the files unchanged. With the
 page's cleaning taken out the second server is asked at once and three checks
-fail. Unit tests: one compiled interpreter for three sandboxes, sandboxes made
+fail. `web_hearth_first_view_probe.mjs` (new, in
+`web_checks.sh`): sandboxes made before there is a card, one fetch of the
+interpreter, one card for each sandbox, last pictures shown at once without
+taking input, and forgotten when permissions change; fails on the build before.
+Unit tests: one compiled interpreter for three sandboxes, sandboxes made
 ready ahead and used once, arrowheads, the camera, and no style rule about "any
 child" (seven on the build before).
 
