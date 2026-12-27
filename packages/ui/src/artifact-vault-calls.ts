@@ -258,7 +258,7 @@ export function createVaultCalls(real: NoteHost, daily?: () => DailySettings, al
       if (typeof data === "string" && name === "read_version") return { text: data.slice(data.indexOf("\n\n") + 2) };
       if (typeof data === "string") throw new Error(data);
       if (name === "list_versions") return record(data).versions;
-      if (name === "query_tasks" || name === "list_tasks" || name === "list_objects") learn(JSON.stringify(data));
+      if (name === "query_tasks" || name === "list_tasks" || name === "list_objects") for (const word of wordsIn(data)) learn(word);
       if (name === "query_tasks") { remember(record(data).tasks as never); return record(data).tasks; }
       if (name === "list_tasks") remember(data as never);
       if (name === "list_objects") return list<{ path: string; properties: Json }>(record(data).objects).map((item) => ({ path: item.path, title: shownName(item.path), properties: item.properties }));

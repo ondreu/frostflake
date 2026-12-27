@@ -19,32 +19,47 @@ const plain = (text: string) => text
   .replace(/[&#]([a-z]+);/gi, (whole, name: string) => NAMED[name.toLowerCase()] ?? whole)
   .replace(/%(3a|2f|5c)/gi, (_, hex) => letter(hex, 16));
 
-const ADDRESS = /https?:[^\s"'`<>()[\]{}|]*|[/\\]{2,}[^\s"'`<>()[\]{}|]+/gi;
-/** What a template fills in may be a slash. */
-const FILLED = /\{\{[^}]*\}\}|<%[\s\S]*?%>/g;
+/** Where an address may start: `//` counts only where a value starts, not in "and//or", "1//2" or "ftp://". */
+const START = /https?:|(?<![\p{L}\p{N}_/\\.-]|[\w+.-]:)[/\\]{2,}(?=[^\s/\\])/giu;
+const FILLED = /\{\{([^}]*)\}\}|<%[\s\S]*?%>/g;
+
+/** The longest reading of the address that starts here. Only the bracket it stands in ends it early. */
+function readAddress(text: string, at: number, from: number): string {
+  let end = from, depth = 0;
+  const inside = text[at - 1] === "(";
+  for (; end < text.length && !/[\s"<>]/.test(text[end]!); end++) {
+    if (!inside || text[end - 1] === "\\") continue;
+    if (text[end] === "(") depth++;
+    else if (text[end] === ")" && --depth < 0) break;
+  }
+  return text.slice(at, end).replace(/[.,;:!?*_~)\]}'`|]+$/, "");
+}
 
 /** Every web address in a text, however it is written. */
 export function addressesIn(text: string): Set<string> {
   const found = new Set<string>();
   const once = plain(text), twice = plain(once);
   const forms = new Set([text, once, twice, twice.replace(/\\/g, "")]);
-  if (/\{\{|<%/.test(twice)) for (const form of [...forms]) forms.add(form.replace(FILLED, "/"));
-  for (const form of forms) for (const [match] of form.matchAll(ADDRESS)) {
-    const address = match.replace(/[.,;:!?*_~]+$/, "");
-    // "http:" in a sentence, and `// a remark`, lead nowhere.
-    if (/^https?$/i.test(address)) continue;
-    if (/^[/\\]/.test(address) && !/^[/\\]+(?:[^/\\?#]*[.。．｡:%]|\d+(?:[/\\?#]|$)|0x)/i.test(address)) {
-      // Slashes that a template puts together are an address still to come.
-      if (!/\{\{|<%/.test(twice) || form.includes("{{") || form.includes("<%")) continue;
-    }
+  // What a template fills in may be a slash, or what its date format says.
+  if (/\{\{|<%/.test(twice)) for (const form of [...forms]) {
+    forms.add(form.replace(FILLED, "/"));
+    forms.add(form.replace(FILLED, (_, inner?: string) => (inner ?? "").replace(/^[^:]*:?\s*/, "").replace(/[[\]'"\\]/g, "").trim()));
+  }
+  for (const form of forms) for (const match of form.matchAll(START)) {
+    const address = readAddress(form, match.index, match.index + match[0].length);
+    // "http:" in a sentence leads nowhere.
+    if (/^(?:https?|[/\\]*)$/i.test(address)) continue;
     if (/^http:\/\/www\.w3\.org\/(?:2000\/svg|1999\/xhtml|1999\/xlink)$/.test(address)) continue;
     found.add(address);
   }
   return found;
 }
 
-/** The host an address leads to; null when that cannot be told. */
+/** The host an address leads to; null when that cannot be told for sure. */
 export function hostOf(address: string): string | null {
+  const name = /^(?:https?:)?[/\\]*([^/?#]*)/i.exec(address)?.[1] ?? "";
+  // Readers differ about these: one takes `\` for a slash, another leaves it out.
+  if (/[\\@&{}|'`]/.test(name)) return null;
   try { return new URL(address, "https://nowhere.invalid/").host.replace(/^nowhere\.invalid$/, "") || null; } catch { return null; }
 }
 
@@ -62,7 +77,8 @@ function strings(text: string): string[] | null {
 /** The text of a file, and its values as they are read. */
 export function wordsOf(path: string, text: string, values: unknown): string[] {
   const pairs = strings(JSON.stringify(values ?? null)) ?? [];
-  return [text, ...pairs, ...pairs.map((one) => one.replace(/[\t\r\n]/g, "")), ...(/\.(?:canvas|excalidraw)$/i.test(path) ? strings(text) ?? [] : [])];
+  const inner = /\.(?:canvas|excalidraw)$/i.test(path) ? strings(text) : null;
+  return [...(inner ?? [text]), ...pairs, ...pairs.map((one) => one.replace(/[\t\r\n]/g, ""))];
 }
 
 /** The fenced blocks of a note whose opening line fits, each with that line. An open one goes to the end. */
