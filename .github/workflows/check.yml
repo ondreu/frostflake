@@ -232,7 +232,7 @@ jobs:
           sudo python3 scripts/pairing_networks.py
 
   desktop:
-    needs: [desktop-build, desktop-window, desktop-rest1, desktop-rest2, desktop-rest3]
+    needs: [desktop-build, desktop-window, desktop-rest1, desktop-rest2, desktop-rest3, desktop-devices]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -488,6 +488,41 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Run the mesh, mesh-setup, two-app and server-setup checks
         run: scripts/desktop_checks.sh --ci-part=rest3
+
+  desktop-devices:
+    needs: [desktop-build, web-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install WebKitGTK, its WebDriver, and Xvfb
+        run: |
+          sudo bash scripts/ci_apt_prepare.sh
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
+      - name: Install Playwright with Chromium
+        run: |
+          scripts/ci_playwright.sh chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-build-output
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-build-output
+      - name: Restore the shared build
+        run: |
+          set -euo pipefail
+          tar -xf web-build.tar.zst
+          tar -xf desktop-build.tar
+          mkdir -p "$RUNNER_TEMP/bin"
+          cp tauri-driver-bin "$RUNNER_TEMP/bin/tauri-driver"
+          chmod +x "$RUNNER_TEMP/bin/tauri-driver"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Run the check with the desktop app and a browser as one user's devices
+        run: NODE_PATH="$(npm root --global)" scripts/desktop_checks.sh --ci-part=devices
 
   web-build:
     runs-on: ubuntu-24.04

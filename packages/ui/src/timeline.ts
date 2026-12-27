@@ -52,10 +52,12 @@ export function mergeTimeline(local: LocalVersion[], sync: NoteVersion[], device
   // A local copy of a synced version is one row: local first keeps the
   // richer kind and the deterministic order the core merge uses, and needs no
   // other device to be on.
-  const seen = new Set<string>();
+  const seen = new Map<string, TimelineRow>();
   return rows.filter((row) => {
-    if (seen.has(row.revision)) return false;
-    seen.add(row.revision);
+    const same = seen.get(row.revision);
+    // The mesh does not know when a version was written; the device that keeps it does.
+    if (same) { same.time ||= row.time; return false; }
+    seen.set(row.revision, row);
     return true;
   });
 }

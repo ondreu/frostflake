@@ -75,9 +75,10 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
     return () => { active = false; };
   }, [host, path, askRetry]);
 
-  // The chosen version stays chosen while others come in.
+  // The chosen version stays chosen while others come in. One that is only on
+  // another device waits for a click: its text is fetched when it is chosen.
   useEffect(() => {
-    if (rows) setSelected((previous) => rows.find((row) => row.revision === previous?.revision) ?? rows[0] ?? null);
+    if (rows) setSelected((previous) => rows.find((row) => row.revision === previous?.revision) ?? rows.find((row) => row.source !== "device") ?? null);
   }, [rows]);
 
   useEffect(() => {
@@ -153,6 +154,7 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
           </ul>
         </div>
         <section className="history-preview" aria-label={t("history.selected", "Selected version")}>
+          {!selected && <p>{t("history.choose", "Choose a version to read it.")}</p>}
           {selected && !comparison && !error && <p role="status">{t("history.loadingVersion", "Loading version…")}</p>}
           {comparison && <>
             <button type="button" className="secondary history-diff" aria-pressed={diff}

@@ -53,7 +53,7 @@ impl Side {
             service,
             vault,
             state: folder,
-            versions: versions,
+            versions,
             log,
             fingerprint,
         }
@@ -114,7 +114,7 @@ fn eventually(what: &str, mut done: impl FnMut() -> bool) {
 
 fn received(side: &Side) -> Vec<(String, String)> {
     let taken = side.service.take_private().records;
-    let each = taken.into_iter().flat_map(|(_, records)| records);
+    let each = taken.into_values().flatten();
     each.map(|(name, bytes)| (name, String::from_utf8(bytes.to_vec()).unwrap()))
         .collect()
 }

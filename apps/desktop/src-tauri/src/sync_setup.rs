@@ -1609,7 +1609,11 @@ pub async fn mesh_take_private(
                 (name(from), texts.collect())
             })
             .collect(),
-        says: taken.says.iter().map(|(key, own)| (name(key), *own)).collect(),
+        says: taken
+            .says
+            .iter()
+            .map(|(key, own)| (name(key), *own))
+            .collect(),
         held: taken.held,
     }))
 }

@@ -141,7 +141,7 @@
 .settings .sync-setup label { gap: var(--space-2); font-size: var(--type-ui); font-weight: 550; }
 .settings .sync-setup label > :is(input:not([type="radio"]), textarea) { width: 100%; max-width: 420px; font-weight: 400; }
 .settings .sync-setup label .instruction { max-width: 56ch; font-weight: 400; }
-.settings .sync-setup fieldset { padding: var(--space-4); border-color: var(--color-border); }
+.settings .sync-setup fieldset:not(.own-choices) { padding: var(--space-4); border-color: var(--color-border); }
 .settings .sync-setup > button { justify-self: start; }
 .settings .kit-words { gap: var(--space-3) var(--space-5); padding: var(--space-4) var(--space-4) var(--space-4) var(--space-9); border-radius: var(--radius-control); background: var(--color-surface-2); }
 .settings .sync-setup-note { font-size: var(--type-meta); }

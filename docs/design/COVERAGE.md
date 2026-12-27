@@ -334,3 +334,7 @@ The user approved the notebook choice from screenshots, with the choice that is 
 ## Large canvases and HTML files (December 27, 2026)
 
 `node scripts/web_canvas_speed_probe.mjs` and `node scripts/web_html_page_probe.mjs` drive a canvas of 300 cards and plain `.html` files on desktop 1440×900 and phone 412×915. Looked at: a canvas with crisp card edges, [light](../testing/hearth-canvas-html-2026-12-27/canvas-desktop-light.png), [dark](../testing/hearth-canvas-html-2026-12-27/canvas-desktop-dark.png), [phone, light](../testing/hearth-canvas-html-2026-12-27/canvas-phone-light.png) and [dark](../testing/hearth-canvas-html-2026-12-27/canvas-phone-dark.png); a page whose scripts wait, [desktop](../testing/hearth-canvas-html-2026-12-27/html-desktop-scripts-wait.png), [dark](../testing/hearth-canvas-html-2026-12-27/html-desktop-scripts-wait-dark.png), [phone](../testing/hearth-canvas-html-2026-12-27/html-phone-scripts-wait.png), and [running](../testing/hearth-canvas-html-2026-12-27/html-phone-runs.png). The HTML page was also opened in WebKitGTK: its look, a link in it, its scripts after the press.
+
+## A phone that goes on where the PC is (December 27, 2026)
+
+`node scripts/own_devices.mjs PKM_DESKTOP LOCAL_RELAY --shots DIR` takes the Linux window (960×700) and a phone (390×844), light and dark: whose device it is, the AI on the phone, a changed address, versions kept on the desktop, the same with the desktop off, the list of devices and removing one. Looked at: all of them ([pictures](../testing/own-devices-2026-12-27/)).

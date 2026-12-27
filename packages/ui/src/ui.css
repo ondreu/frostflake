@@ -740,7 +740,7 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .sync-setup .pair-input { font-family: var(--mono); font-size: 20px; letter-spacing: .08em; text-transform: uppercase; }
 .pair-others { display: grid; justify-items: start; gap: var(--space-1); padding-block-start: var(--space-3); border-block-start: 1px solid var(--color-border); }
 /* Whose device it is (own-choice.tsx). */
-.own-choices { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
+fieldset.own-choices { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
 .own-choices legend { padding: 0 0 var(--space-2); color: var(--color-text); font-size: var(--type-ui); font-weight: 600; }
 .own-choices .own-choice { display: flex; align-items: flex-start; gap: var(--space-3); min-height: var(--target-touch); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-control); color: var(--color-text); font-size: var(--type-ui); font-weight: 550; cursor: pointer; }
 .own-choices .own-choice:has(input:checked) { border-color: var(--color-accent-ink); background: var(--color-accent-soft); }

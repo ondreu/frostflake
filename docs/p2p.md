@@ -871,6 +871,25 @@ bounded so (`crates/pkm-mesh/src/keep.rs`):
 `crates/pkm-mesh-native/tests/live_hour.rs` types a simulated hour on two devices
 in a 50 KB note and holds these bounds.
 
+### Own devices and versions elsewhere (December 27)
+
+Two things travel on a session's connection without entering the log, because
+every member keeps the log for good and a group may have members that belong to
+other people:
+
+- **Between own devices** (`crates/pkm-mesh/src/private.rs`): the AI setup with
+  its keys, the app's chats, and which devices are the user's. The app gives the
+  service its records and the devices called own (`set_private`), and takes what
+  came (`take_private`). Nothing goes across unless both sides say own.
+  What the records mean is the app's matter (`own-sync.ts`).
+- **For every member** (`crates/pkm-mesh/src/ask.rs`): which local versions of a
+  note a device keeps, and the text of one. Asked when a history is opened, kept
+  nowhere. A path that the answering device keeps out of sync gets no answer.
+
+`.frostflake/connections/` stays on each device in a mesh; the records above
+replace it. Both devices must be on at the same time, and a third own device can
+pass records on. `pkm-mcp` in the mesh answers about versions and holds no records.
+
 ### Convergence after aborted sessions (December 11, bug B1)
 
 A session's history phase originally moved each direction's missing entries

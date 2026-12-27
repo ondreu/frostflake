@@ -196,8 +196,10 @@ export async function acceptConnection(proposal: Proposal, key = "", remember = 
   answered(proposal);
 }
 
-function answered({ agent, connection }: Proposal) {
-  see(nameOf(agent), connection);
+function answered({ agent, connection, from }: Proposal) {
+  // An answer to another own device is the newer one: the file here still holds the address from before.
+  const file = store.files.get(nameOf(agent));
+  see(nameOf(agent), from && file ? file.connection : connection);
   fromOwn = fromOwn.filter((item) => item.agent !== agent);
   settle();
   show();

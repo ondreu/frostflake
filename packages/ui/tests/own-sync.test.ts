@@ -305,3 +305,23 @@ test("a mesh that started again is told everything once more", async () => {
   await desk.round();
   assert.equal(mesh.held.get(DESK)!.size, before);
 });
+
+test("after a yes or a no the address the vault's file still holds is not asked about", async () => {
+  await desk.setUp(URL1, "fake-key-1");
+  await settle();
+  const files = new Map<string, string>();
+  const host = { aiFiles: { list: async () => [...files.keys()], read: async (paths: string[]) => paths.map((path) => files.has(path) ? { text: files.get(path)!, revision: "1" } : null),
+    write: async (path: string, text: string) => { files.set(path, text); return "1"; }, trash: async (path: string) => void files.delete(path) } } as never;
+  await phone.on(async () => { connection.setConnectionHost(host); await connection.refreshConnections(); await connection.publishConnection(null, true); });
+  assert.equal(files.size, 1);
+  for (const [url, answer] of [[URL2, connection.acceptConnection], ["https://three.example/v1", connection.declineConnection]] as const) {
+    await desk.setUp(url, "fake-key-2");
+    await settle();
+    const proposal = await phone.proposal();
+    assert.equal(proposal?.connection.baseUrl, url);
+    await phone.on(() => answer(proposal!));
+    await phone.on(() => connection.refreshConnections());
+    assert.equal(await phone.proposal(), null, url);
+  }
+  connection.setConnectionHost(null);
+});

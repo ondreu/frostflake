@@ -3206,3 +3206,22 @@ Seen in WebKitGTK 2.x through WebKitWebDriver with software drawing: pictures of
 the board at seven zooms, before and after, for the sharpness of text at rest.
 [Measurements](../perf/2026-12-27-hearth-canvas.md). **Not run:** the Linux app
 by hand, a real phone, a real graphics card, Windows.
+
+## A phone that goes on where the PC is (December 27, 2026)
+
+`node scripts/own_devices.mjs PKM_DESKTOP LOCAL_RELAY` drives the real Linux app
+and a phone-size browser (390×844) as two devices of one mesh through a relay on
+the same machine, with made-up keys and a made-up AI server that writes down which
+key asked it: joining with "whose device", the first answer on the phone without
+any setup, the chat on the desktop, another address asked about with its key
+waiting, versions from before the phone was there, one read and restored and that
+undone, the desktop closed and opened again, and the phone removed. At the end no
+key is in a file, a log, the page, readable storage or the app's data on either
+side. It found one fault, fixed with a test: after a yes to the new address the
+phone asked about the old one, which its own vault file still held.
+
+Fixed on the way: a search key typed for one service was sent to the next one
+chosen; versions the mesh knows without a time stood below all others.
+
+**Not run:** a real phone, the Android app, Firefox and Safari, two machines over
+the public relay. [Pictures](../testing/own-devices-2026-12-27/).

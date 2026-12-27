@@ -427,7 +427,8 @@ below, no leading dot, no Windows device names.
   http or https without a user name, query or fragment; anything else is not
   read. A key is never here. It is a proposal: each device asks its user before
   it sends anything to the address, so a synced file cannot choose where notes
-  go.
+  go. Devices that sync directly leave this folder out; the user's own ones tell
+  each other the connection with its key outside the vault ([mesh](../p2p.md)).
 - `.frostflake/memory/<id>.md`: what that agent remembers, plain Markdown with
   one thing on a line. At most 20,000 characters.
 - `.frostflake/agents/<agent>.json`: `{"v":1,"label","place","seen"}`, how an

@@ -44,7 +44,7 @@ export type AiConfig = {
   searchMode: AiSearchMode;
   searcher: AiSearcher;
   /** The service the saved search key is for; "" for one saved before this was noted. */
-  searchKeyOf: string;
+  searchHeldFor: string;
   /** The user's own SearXNG. */
   searchUrl: string;
   /** Show the AI's cursor moving and typing in the open note. */
@@ -53,7 +53,7 @@ export type AiConfig = {
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
   provider: "openai", lastProvider: "openai", baseUrl: "", model: "", writeMode: "confirm", attachOpenNote: true,
-  shareMode: "each", shareAddress: "", heldAddress: "", searchMode: "ask", searcher: "basic", searchKeyOf: "", searchUrl: "", showTyping: true,
+  shareMode: "each", shareAddress: "", heldAddress: "", searchMode: "ask", searcher: "basic", searchHeldFor: "", searchUrl: "", showTyping: true,
 };
 
 /** The usual address of each kind, offered as a starting point. */
@@ -130,7 +130,7 @@ function normalise(value: unknown): AiConfig {
     heldAddress: typeof saved.heldAddress === "string" ? saved.heldAddress : "",
     searchMode: one(saved.searchMode, ["off", "ask", "never"], "ask"),
     searcher: one(saved.searcher, ["basic", "tavily", "exa", "searxng", "anthropic"], "basic"),
-    searchKeyOf: typeof saved.searchKeyOf === "string" ? saved.searchKeyOf : "",
+    searchHeldFor: typeof saved.searchHeldFor === "string" ? saved.searchHeldFor : "",
     searchUrl: typeof saved.searchUrl === "string" ? saved.searchUrl.trim() : "",
     showTyping: saved.showTyping !== false,
   };
@@ -278,7 +278,7 @@ function changed() {
 export function writeAiConfig(next: Partial<AiConfig>, store: Storage | null = storage()) {
   const now = readAiConfig(store);
   // The saved key stays with the search service in use now and is sent to no other.
-  if (next.searcher && next.searcher !== now.searcher && !now.searchKeyOf && next.searchKeyOf === undefined) next = { ...next, searchKeyOf: now.searcher };
+  if (next.searcher && next.searcher !== now.searcher && !now.searchHeldFor && next.searchHeldFor === undefined) next = { ...next, searchHeldFor: now.searcher };
   const config = normalise({ ...now, ...next });
   try { store?.setItem(configKey(store), JSON.stringify(config)); } catch { /* storage full or blocked */ }
   changed();
@@ -306,7 +306,7 @@ export function keyFits(config: Parameters<typeof keyPlace>[0]): boolean {
 
 /** Whom a search key belongs to. */
 export const searchPlace = ({ searcher, searchUrl }: Pick<AiConfig, "searcher" | "searchUrl">) => searcher === "searxng" ? `searxng ${addressOf(searchUrl)}` : searcher;
-const searchKeyFits = (config: AiConfig) => !config.searchKeyOf || config.searchKeyOf === config.searcher;
+const searchKeyFits = (config: AiConfig) => !config.searchHeldFor || config.searchHeldFor === config.searcher;
 /** Whether the saved search key belongs to another service than the one chosen now. */
 export const searchKeyMoved = (): boolean => !!current(slot("search"))?.key && !hasAiKey("search");
 
@@ -493,7 +493,7 @@ export async function writeAiKey(key: string, remember = true, name: AiKeyName =
   try { await state.vault?.clear(); } catch { state.key = old; changed(); return false; }
   state.remembered = false;
   if (key) markGone(at, false);
-  if (name === "search" && at === slot(name)) writeAiConfig({ searchKeyOf: key ? readAiConfig().searcher : "" });
+  if (name === "search" && at === slot(name)) writeAiConfig({ searchHeldFor: key ? readAiConfig().searcher : "" });
   if (held) {
     // Another vault came first: its settings are not touched.
     if (at !== slot(name)) return true;
