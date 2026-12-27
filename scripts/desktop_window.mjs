@@ -1748,7 +1748,12 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await t5.until("return document.querySelector('nav[aria-label=\"Files\"] button[data-open-path=\"T5 plain note.md\"]') !== null");
   const secondNote = await t5.css('nav[aria-label="Files"] button[data-open-path="T5 plain note.md"]');
   await t5.run("arguments[0].dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter', ctrlKey: true }));", { [ELEMENT]: secondNote });
-  await t5.until("return !!document.querySelector('.beside-editor .preview [data-unit=paragraph]')");
+  // The panel slides in with the paragraph already in it: a place measured on the way is another one a moment later.
+  await t5.until(`const box = document.querySelector('.beside-editor .preview [data-unit=paragraph]')?.getBoundingClientRect();
+    const place = box && [box.left, box.top, box.width].join();
+    const still = !!place && window.dropPlace?.place === place && performance.now() - window.dropPlace.since > 250;
+    if (window.dropPlace?.place !== place) window.dropPlace = { place, since: performance.now() };
+    return still`);
   await t5.run(`const preview = document.querySelector('.beside-editor .preview');
     const paragraph = preview.querySelector('[data-unit=paragraph]');
     paragraph.scrollIntoView({ block: 'center' });

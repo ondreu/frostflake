@@ -303,6 +303,7 @@ try {
   await window.until("return document.querySelector(\"section[aria-label='Add a device'] h3\")?.textContent === 'Add Laptop to your devices?'");
   const shown = await window.run("return document.querySelector(\"section[aria-label='Add a device'] .device-fingerprint\").textContent");
   await snap(window, "desktop-approve-device");
+  await window.click(await window.css(".own-choice input")); // Mine
   await window.click(await window.button("Add Laptop"));
   await joining.ready;
   assert.equal(await joining.exited, 0, joining.errors());
@@ -365,6 +366,7 @@ try {
   await window.click(await window.button("Change…"));
   await window.until("return document.querySelector('.pair-place span')?.textContent.endsWith(arguments[0])", join(otherPlaces, "Shared notes"));
   await snap(window, "desktop-join");
+  await window.click(await window.css(".own-choice input")); // Mine
   await window.click(await window.button("Join"));
   assert.equal(await pairing.exited, 0, pairing.errors());
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Shared notes'");

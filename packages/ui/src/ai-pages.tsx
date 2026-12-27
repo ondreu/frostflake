@@ -151,6 +151,6 @@ function Connections({ onSetup }: PageProps) {
     </div>
     <h3>{t("connections.not", "Not possible")}</h3>
     <div className="ai-card"><div className="ai-row"><Icon name="x" /><div><b>{t("connections.other", "Mail, calendar and other services")}</b><span>{t("connections.otherHint", "The chat has no access to them.")}</span></div></div></div>
-    {hasKey && <p className="ai-quiet">{t("connections.key", "Keys are kept on this device and never shown.")}</p>}
+    {hasKey && <p className="ai-quiet">{t("connections.keys", "Keys are kept encrypted on your own devices and never shown.")}</p>}
   </div>;
 }

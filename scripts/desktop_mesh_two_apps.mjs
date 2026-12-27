@@ -288,11 +288,13 @@ try {
   assert.equal(await number(first), await number(second), "both screens show the same number");
   await second.click(await second.button("Change…"));
   await second.until("return document.querySelector('.pair-place span')?.textContent.endsWith(arguments[0])", secondVault);
+  await second.click(await second.css(".own-choice input")); // Mine
   await second.click(await second.button("Join"));
   await second.until("return document.querySelector('.pair-join')?.innerText.includes('Now confirm on Desk, too.')");
   assert.deepEqual(await readdir(secondPlaces).then((names) => Promise.all(names.map((name) => readdir(join(secondPlaces, name))))).then((all) => all.flat()), [],
     "no note arrives before both confirmed");
   console.log("two-app: approving on the first device");
+  await first.click(await first.css(".own-choice input")); // Mine
   await first.click(await first.button("Add Laptop"));
   await second.until("return document.querySelector('header .subtitle')?.textContent === 'First notes'");
   await openSync(second);

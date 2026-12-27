@@ -6,6 +6,8 @@ import {
   NeedsRelay, PUBLIC_RELAY, hostFailure, joinFailure, joinSteps, reachText, timeLeft, typedCode,
   type Failure, type HostProblem, type JoinProblem, type RelayStanding, type Way,
 } from "./pairing-copy";
+import { OwnChoice } from "./own-choice";
+import { sayOwn } from "./own-devices";
 import { startCodeScanner, type ScanResult } from "./code-scanner";
 import { SyncSteps } from "./sync-page";
 
@@ -26,9 +28,9 @@ export type PairingStatus =
 
 export type JoinStatus =
   | { state: "searching"; seconds: number }
-  | { state: "confirm"; device: string; notebook: string; fingerprint: string; way: Way; confirmed: boolean; folder: string | null }
+  | { state: "confirm"; device: string; notebook: string; fingerprint: string; /** The other device's, when it told it already. */ from: string | null; way: Way; confirmed: boolean; folder: string | null }
   | { state: "copying" }
-  | { state: "joined"; location: string | null; synced: boolean; relay: string | null }
+  | { state: "joined"; location: string | null; synced: boolean; relay: string | null; /** The other device, when its user was not asked for yet: an earlier app tells its key only now. */ unasked?: { name: string; fingerprint: string } | null }
   | ({ state: "failed" } & JoinProblem)
   | { state: "not_saved"; message: string };
 
@@ -115,6 +117,8 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
   const [status, setStatus] = useState<PairingStatus | null>(null);
   const [message, setMessage] = useState("");
   const [now, setNow] = useState(() => Date.now() / 1000);
+  /** Whose the new device is, by its fingerprint. */
+  const [own, setOwn] = useState<{ device: string; own: boolean } | null>(null);
   const open = status !== null && ["waiting", "approve", "syncing"].includes(status.state);
 
   // Follows an open window, including one opened before this view.
@@ -138,6 +142,7 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
     await host.cancelPairing();
   });
   const answer = (approve: boolean) => act(async () => {
+    if (approve && own) sayOwn(own.device, own.own);
     await host.answerPairing(approve);
     setStatus(await host.pairing());
   });
@@ -180,9 +185,10 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
             {status.relay_added && <p className="instruction">
               {t("pair.relayAdded", "The two found each other through {host}, not on this network. Both will use it from now on to stay in sync; it cannot read your notes. You can turn it off below, under Outside your home network.", { host: status.relay_added })}
             </p>}
-            {status.confirmed ? <p className="instruction" role="status">{t("pair.confirmThere", "Now confirm on {name}, too.", { name: status.name })}</p> : null}
+            {status.confirmed ? <p className="instruction" role="status">{t("pair.confirmThere", "Now confirm on {name}, too.", { name: status.name })}</p>
+              : <OwnChoice name={status.name} value={own && own.device === status.fingerprint ? own.own : null} onChange={(value) => setOwn({ device: status.fingerprint, own: value })} />}
             <div className="sync-setup-actions">
-              {!status.confirmed && <button type="button" className="primary" onClick={() => answer(true)}>{t("pair.add", "Add {name}", { name: status.name })}</button>}
+              {!status.confirmed && <button type="button" className="primary" disabled={!own || own.device !== status.fingerprint} onClick={() => answer(true)}>{t("pair.add", "Add {name}", { name: status.name })}</button>}
               <button type="button" className="ghost" onClick={() => answer(false)}>{t("pair.dontAdd", "Do not add")}</button>
             </div>
           </>
@@ -262,6 +268,8 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
   const starting = useRef(false);
   const [waiting, setWaiting] = useState(false);
   const [message, setMessage] = useState("");
+  /** Whose the other device is, by its fingerprint. */
+  const [own, setOwn] = useState<{ device: string; own: boolean } | null>(null);
   const busy = running && status?.state !== "joined" && status?.state !== "failed" && status?.state !== "not_saved";
 
   useEffect(() => { void host.deviceName().then((suggested) => setName((typed) => typed || suggested), () => undefined); }, [host]);
@@ -276,12 +284,13 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
   }, [host, busy, scanning]);
   const finished = useRef(false);
   useEffect(() => {
-    if (status?.state !== "joined" || !status.synced || finished.current) return;
+    if (status?.state !== "joined" || !status.synced || status.unasked || finished.current) return;
     finished.current = true;
     // The result stays readable before the notebook replaces this screen.
     const { location } = status;
-    window.setTimeout(() => void (location ? host.open(location) : Promise.resolve()).then(onJoined, (error) => setMessage(errorMessage(error))), 1200);
+    window.setTimeout(() => open(location), 1200);
   }, [status, host, onJoined]);
+  const open = (location: string | null) => void (location ? host.open(location) : Promise.resolve()).then(onJoined, (error) => setMessage(errorMessage(error)));
 
   const start = async (text: string) => {
     if (starting.current) return;
@@ -337,9 +346,13 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
           )}
           {here && <p className="instruction">{t("pair.hereHint", "Notes that are in this vault already are shared with it.")}</p>}
           {status.confirmed && <p className="instruction" role="status">{t("pair.confirmThere", "Now confirm on {name}, too.", { name: status.device })}</p>}
+          {!status.confirmed && status.from && <OwnChoice name={status.device} value={own && own.device === status.from ? own.own : null} onChange={(value) => setOwn({ device: status.from!, own: value })} />}
           {alert}
           <div className="sync-setup-actions">
-            {!status.confirmed && <button type="button" className="primary" onClick={() => act(() => host.answer(true))}>{t("pair.joinButton", "Join")}</button>}
+            {!status.confirmed && <button type="button" className="primary" disabled={!!status.from && own?.device !== status.from} onClick={() => act(() => {
+              if (own && own.device === status.from) sayOwn(own.device, own.own);
+              return host.answer(true);
+            })}>{t("pair.joinButton", "Join")}</button>}
             <button type="button" className="ghost" onClick={() => act(() => host.answer(false))}>{t("pair.dontJoin", "Do not join")}</button>
           </div>
         </section>
@@ -352,7 +365,9 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
           <p className="instruction">{t("pair.copyingHint", "Keep both devices on. With many files this takes a while.")}</p>
         </section>
       );
-    case "joined":
+    case "joined": {
+      const { location, unasked } = status;
+      const said = unasked && own?.device === unasked.fingerprint ? own : null;
       return (
         <section className="sync-setup pair-join" aria-label={heading}>
           {steps(3)}
@@ -361,12 +376,14 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
             : t("pair.joinedLater", "This device was added, but the copy was interrupted. The rest comes by itself when both devices are on.")}</p>
           {status.relay === PUBLIC_RELAY && <p className="instruction">{t("pair.joinedPublic", "Away from home, your devices meet through the Frostflake relay, which cannot read your notes. You can change that in Settings → Sync.")}</p>}
           {alert}
-          {!status.synced && <button type="button" className="primary" onClick={() => {
-            const { location } = status;
-            void (location ? host.open(location) : Promise.resolve()).then(onJoined, (error) => setMessage(errorMessage(error)));
+          {unasked && <OwnChoice name={unasked.name} value={said?.own ?? null} onChange={(value) => setOwn({ device: unasked.fingerprint, own: value })} />}
+          {(!status.synced || unasked) && <button type="button" className="primary" disabled={!!unasked && !said} onClick={() => {
+            if (said) sayOwn(said.device, said.own);
+            open(location);
           }}>{t("pair.openNotebook", "Open the notebook")}</button>}
         </section>
       );
+    }
     case "failed": {
       const failure = joinFailure(status, t);
       return (

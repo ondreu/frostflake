@@ -100,7 +100,9 @@ itself. The
 - **Between your devices**, directly on the same network or through a relay.
   Scan a QR code or type a short code, confirm on both, done. A new device can
   join from the start screen, without a notebook of its own. Two devices sync
-  while both are on. A browser joins too: it goes through a relay and syncs only
+  while both are on. Your own devices also get your AI setup with its keys and
+  your chats, and a note's history shows the versions kept on the others.
+  A browser joins too: it goes through a relay and syncs only
   while its tab is open.
 - **Through your own server**, with a small container: see
   [self-hosting](docs/self-hosting.md).

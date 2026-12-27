@@ -20,7 +20,7 @@
 use std::collections::BTreeSet;
 
 pub use pkm_pairing::{AUTH_CAP, AsyncConn, Conn, PRE_AUTH_CAP, ROSTER_CAP};
-use pkm_pairing::{Blocking, at_once};
+pub use pkm_pairing::{Blocking, at_once};
 
 use crate::{
     Author, Device, Entry, Frontier, Hash, MERGE_ALGORITHM, SyncError, VersionId,
@@ -81,6 +81,11 @@ const PROOF: u8 = 2;
 const OPS: u8 = 3;
 const VERDICT: u8 = 4;
 const HISTORY: u8 = 5;
+pub(crate) const PRIVATE: u8 = 6;
+pub(crate) const QUESTION: u8 = 7;
+pub(crate) const ANSWER: u8 = 8;
+/// The hello of a connection for one question.
+const HELLO_ASK: u8 = 9;
 
 pub struct Hello {
     pub create: OpId,
@@ -410,6 +415,73 @@ async fn recv_round(
     }
 }
 
+/// A connection whose first message was read already, to see what it is for
+/// ([`Purpose::of`]): the session reads it once more.
+pub struct Opened<'a, C: ?Sized> {
+    conn: &'a mut C,
+    first: Option<Vec<u8>>,
+}
+
+impl<'a, C: ?Sized> Opened<'a, C> {
+    pub fn new(conn: &'a mut C, first: Vec<u8>) -> Self {
+        Self {
+            conn,
+            first: Some(first),
+        }
+    }
+}
+
+impl Conn for Opened<'_, dyn Conn + '_> {
+    fn send(&mut self, message: &[u8]) -> std::io::Result<()> {
+        self.conn.send(message)
+    }
+    fn recv(&mut self) -> std::io::Result<Vec<u8>> {
+        self.first.take().map_or_else(|| self.conn.recv(), Ok)
+    }
+    fn proved(&mut self) {
+        self.conn.proved();
+    }
+    fn authenticate(&mut self) {
+        self.conn.authenticate();
+    }
+    fn binding(&self) -> [u8; 32] {
+        self.conn.binding()
+    }
+    fn through_relay(&self) -> bool {
+        self.conn.through_relay()
+    }
+    fn patience(&mut self, limit: std::time::Duration) {
+        self.conn.patience(limit);
+    }
+}
+
+impl<C: AsyncConn> AsyncConn for Opened<'_, C> {
+    async fn send(&mut self, message: &[u8]) -> std::io::Result<()> {
+        self.conn.send(message).await
+    }
+    async fn recv(&mut self) -> std::io::Result<Vec<u8>> {
+        match self.first.take() {
+            Some(first) => Ok(first),
+            None => self.conn.recv().await,
+        }
+    }
+    fn proved(&mut self) {
+        self.conn.proved();
+    }
+    fn authenticate(&mut self) {
+        self.conn.authenticate();
+    }
+    fn binding(&self) -> [u8; 32] {
+        self.conn.binding()
+    }
+    fn patience(&mut self, limit: std::time::Duration) {
+        self.conn.patience(limit);
+    }
+    async fn pause(&mut self, time: std::time::Duration) {
+        self.conn.pause(time).await;
+    }
+}
+
 /// Runs one sync with a peer. `initiator` is true on the side that opened
 /// the connection.
 pub fn run(
@@ -452,85 +524,7 @@ pub async fn run_async(
     initiator: bool,
     on_round: &dyn Fn(&MemberKey) -> bool,
 ) -> Result<Outcome, SessionError> {
-    // Whatever this device holds is saved before any of it leaves.
-    save.save(device).map_err(SessionError::Save)?;
-    let me = device.member_key();
-    let mine = Hello {
-        create: device.roster.create_op().id(),
-        merge: MERGE_ALGORITHM,
-        key: me,
-        challenge: random_challenge(),
-    };
-    let binding = conn.binding();
-
-    // 1. Hello.
-    let theirs = exchange(conn, initiator, hello(&mine)).await?;
-    let theirs = parse_hello(&theirs).ok_or(SessionError::Protocol)?;
-    if theirs.create != mine.create {
-        return Err(SessionError::OtherVault);
-    }
-    check_merge(theirs.merge)?;
-    let peer = theirs.key;
-
-    // 2. Proofs of the device keys, bound to this connection.
-    let signature = device
-        .key
-        .sign(&proof_message(&binding, &theirs.challenge, &me, &peer));
-    let mut proof = vec![PROOF];
-    proof.extend(signature);
-    let their_proof = exchange(conn, initiator, proof).await?;
-    let [PROOF, signature @ ..] = their_proof.as_slice() else {
-        return Err(SessionError::Protocol);
-    };
-    let signature: [u8; 64] = signature.try_into().map_err(|_| SessionError::Protocol)?;
-    let key =
-        ed25519_dalek::VerifyingKey::from_bytes(&peer.0).map_err(|_| SessionError::BadProof)?;
-    key.verify_strict(
-        &proof_message(&binding, &mine.challenge, &peer, &me),
-        &ed25519_dalek::Signature::from_bytes(&signature),
-    )
-    .map_err(|_| SessionError::BadProof)?;
-    // The peer proved a device key on this connection, though maybe not a
-    // member's: only OPS and VERDICT come next, so only they get room.
-    conn.proved();
-
-    // 3. Membership: the initiator sends what it has, the responder
-    // answers with what the initiator lacks and what it has, and the
-    // initiator sends what the responder lacks.
-    if initiator {
-        conn.send(&ops_message(Some(&device.roster.ids()), &[]))
-            .await?;
-        let (have, ops) = parse_ops(&conn.recv().await?).ok_or(SessionError::Protocol)?;
-        let have = have.ok_or(SessionError::Protocol)?;
-        device.roster.receive(&ops).map_err(SessionError::Roster)?;
-        conn.send(&ops_message(None, &device.roster.missing_for(&have)))
-            .await?;
-    } else {
-        let (have, _) = parse_ops(&conn.recv().await?).ok_or(SessionError::Protocol)?;
-        let have = have.ok_or(SessionError::Protocol)?;
-        let reply = ops_message(
-            Some(&device.roster.ids()),
-            &device.roster.missing_for(&have),
-        );
-        conn.send(&reply).await?;
-        let (_, ops) = parse_ops(&conn.recv().await?).ok_or(SessionError::Protocol)?;
-        device.roster.receive(&ops).map_err(SessionError::Roster)?;
-    }
-    device.refresh_cutoffs();
-    save.save(device).map_err(SessionError::Save)?;
-    // Both now hold the same operations, so they reach the same verdicts;
-    // each still says so before anything else is sent.
-    let accepted = device.roster.is_member(&peer);
-    let their_verdict = exchange(conn, initiator, verdict(accepted)).await?;
-    let their_verdict = parse_verdict(&their_verdict).ok_or(SessionError::Protocol)?;
-    if !accepted {
-        return Err(SessionError::NotMember(peer));
-    }
-    if !their_verdict {
-        return Err(SessionError::NotMember(me));
-    }
-    // A member: whole history rounds may come now.
-    conn.authenticate();
+    let peer = greet(device, save, conn, initiator, Purpose::Sync).await?;
 
     // 4. History, in bounded chunks applied as they arrive, with each side
     // saving after it receives. One atomic message per direction (the old
@@ -675,8 +669,129 @@ pub async fn run_async(
     })
 }
 
+/// What a connection between two devices is for: the first byte of its
+/// first message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Purpose {
+    /// A whole session ([`run_async`]).
+    Sync = HELLO,
+    /// One question, which waits for no session ([`crate::ask`]).
+    Ask = HELLO_ASK,
+}
+
+impl Purpose {
+    /// What the device that connected wants, by its first message. Anything
+    /// unknown is left to the session, which refuses it.
+    pub fn of(first: &[u8]) -> Self {
+        match first.first() {
+            Some(&HELLO_ASK) => Self::Ask,
+            _ => Self::Sync,
+        }
+    }
+}
+
+/// Steps 1 to 3 of a session: the same vault, proofs of both device keys,
+/// the membership both know together, and both verdicts. Returns the other
+/// device, which is a member now, as this one is for it.
+pub(crate) async fn greet(
+    device: &mut Device,
+    save: &mut dyn Save,
+    conn: &mut impl AsyncConn,
+    initiator: bool,
+    purpose: Purpose,
+) -> Result<MemberKey, SessionError> {
+    // Whatever this device holds is saved before any of it leaves.
+    save.save(device).map_err(SessionError::Save)?;
+    let me = device.member_key();
+    let mine = Hello {
+        create: device.roster.create_op().id(),
+        merge: MERGE_ALGORITHM,
+        key: me,
+        challenge: random_challenge(),
+    };
+    let binding = conn.binding();
+
+    // 1. Hello.
+    let mut greeting = hello(&mine);
+    greeting[0] = purpose as u8;
+    let mut theirs = exchange(conn, initiator, greeting).await?;
+    // Both ends mean the same kind of connection.
+    if theirs.first() != Some(&(purpose as u8)) {
+        return Err(SessionError::Protocol);
+    }
+    theirs[0] = HELLO;
+    let theirs = parse_hello(&theirs).ok_or(SessionError::Protocol)?;
+    if theirs.create != mine.create {
+        return Err(SessionError::OtherVault);
+    }
+    check_merge(theirs.merge)?;
+    let peer = theirs.key;
+
+    // 2. Proofs of the device keys, bound to this connection.
+    let signature = device
+        .key
+        .sign(&proof_message(&binding, &theirs.challenge, &me, &peer));
+    let mut proof = vec![PROOF];
+    proof.extend(signature);
+    let their_proof = exchange(conn, initiator, proof).await?;
+    let [PROOF, signature @ ..] = their_proof.as_slice() else {
+        return Err(SessionError::Protocol);
+    };
+    let signature: [u8; 64] = signature.try_into().map_err(|_| SessionError::Protocol)?;
+    let key =
+        ed25519_dalek::VerifyingKey::from_bytes(&peer.0).map_err(|_| SessionError::BadProof)?;
+    key.verify_strict(
+        &proof_message(&binding, &mine.challenge, &peer, &me),
+        &ed25519_dalek::Signature::from_bytes(&signature),
+    )
+    .map_err(|_| SessionError::BadProof)?;
+    // The peer proved a device key on this connection, though maybe not a
+    // member's: only OPS and VERDICT come next, so only they get room.
+    conn.proved();
+
+    // 3. Membership: the initiator sends what it has, the responder
+    // answers with what the initiator lacks and what it has, and the
+    // initiator sends what the responder lacks.
+    if initiator {
+        conn.send(&ops_message(Some(&device.roster.ids()), &[]))
+            .await?;
+        let (have, ops) = parse_ops(&conn.recv().await?).ok_or(SessionError::Protocol)?;
+        let have = have.ok_or(SessionError::Protocol)?;
+        device.roster.receive(&ops).map_err(SessionError::Roster)?;
+        conn.send(&ops_message(None, &device.roster.missing_for(&have)))
+            .await?;
+    } else {
+        let (have, _) = parse_ops(&conn.recv().await?).ok_or(SessionError::Protocol)?;
+        let have = have.ok_or(SessionError::Protocol)?;
+        let reply = ops_message(
+            Some(&device.roster.ids()),
+            &device.roster.missing_for(&have),
+        );
+        conn.send(&reply).await?;
+        let (_, ops) = parse_ops(&conn.recv().await?).ok_or(SessionError::Protocol)?;
+        device.roster.receive(&ops).map_err(SessionError::Roster)?;
+    }
+    device.refresh_cutoffs();
+    save.save(device).map_err(SessionError::Save)?;
+    // Both now hold the same operations, so they reach the same verdicts;
+    // each still says so before anything else is sent.
+    let accepted = device.roster.is_member(&peer);
+    let their_verdict = exchange(conn, initiator, verdict(accepted)).await?;
+    let their_verdict = parse_verdict(&their_verdict).ok_or(SessionError::Protocol)?;
+    if !accepted {
+        return Err(SessionError::NotMember(peer));
+    }
+    if !their_verdict {
+        return Err(SessionError::NotMember(me));
+    }
+    // A member: whole history rounds may come now.
+    conn.authenticate();
+    Ok(peer)
+}
+
 /// The initiator sends first and then reads; the responder reads first.
-async fn exchange(
+pub(crate) async fn exchange(
     conn: &mut impl AsyncConn,
     initiator: bool,
     mine: Vec<u8>,

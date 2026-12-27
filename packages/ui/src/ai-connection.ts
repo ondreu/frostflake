@@ -4,7 +4,8 @@
 // (`ai-config.ts`), and those take an address from a file only after the user
 // said yes to that very address here. The key is never in these files.
 import {
-  addressOf, agentConfig, agentKey, aiVaultId, announceAiConfig, keyFits, keyPlace, keyStuck, readAgentLink, readAiConfig, setAgentWaits, writeAgentLink, writeAiConfig, writeAiKey,
+  addressOf, agentConfig, agentKey, aiVaultId, announceAiConfig, keyFits, keyPlace, keyStuck, noteAiOrigin, readAgentLink, readAiConfig, SEARCH_ORIGIN, setAgentWaits, writeAgentLink, writeAiConfig, writeAiKey,
+  type AiSearcher,
 } from "./ai-config.ts";
 import { CONNECTIONS_FOLDER } from "./ai-files.ts";
 import type { NoteHost } from "./host.ts";
@@ -70,12 +71,73 @@ function see(name: string, connection: Connection) {
 
 export type Proposal = { agent: string | null; connection: Connection;
   /** The address used here until now, when there is one. */
-  now: string };
+  now: string;
+  /** The user's own device it was set up on, and whether that one sent its key along. */
+  from?: string; withKey?: boolean };
+/** From one of the user's own devices (`own-ai.ts`): with its key, which is never part of what the views get. */
+export type OwnProposal = { agent: string | null; connection: Connection; now: string; from: string; key: string; refused(): void };
+
+/** Another search service, set up on one of the user's own devices while one is in use here. */
+export type SearchProposal = { searcher: AiSearcher; searchUrl: string; now: { searcher: AiSearcher; searchUrl: string }; from: string; withKey: boolean };
+export type OwnSearch = { searcher: AiSearcher; searchUrl: string; from: string; key: string; refused(): void };
 
 type File = { connection: Connection; revision: string };
 type Store = { host: NoteHost | null; vault: string; files: Map<string, File>; loaded: boolean; reading?: Promise<void> };
 let store: Store = { host: null, vault: "", files: new Map(), loaded: false };
 let proposals: Proposal[] = [];
+let fromFiles: Proposal[] = [];
+let fromOwn: OwnProposal[] = [];
+const ownFor = (agent: string | null) => fromOwn.find((item) => item.agent === agent);
+let ownSearch: OwnSearch | null = null;
+let search: SearchProposal | null = null;
+/** What the user's own devices set up and this one does not use yet. */
+export function setOwnProposals(next: OwnProposal[], nextSearch: OwnSearch | null = null) { fromOwn = next; ownSearch = nextSearch; show(); showSearch(); }
+
+/** A search service's address: only its host when the rest may hold a secret. */
+const shownUrl = (item: { searcher: AiSearcher; searchUrl: string }) => ({ searcher: item.searcher, searchUrl: item.searcher === "searxng" ? shown(item.searchUrl) : "" });
+function showSearch() {
+  const next = ownSearch && { ...shownUrl(ownSearch), now: shownUrl(readAiConfig()), from: ownSearch.from, withKey: !!ownSearch.key };
+  if (JSON.stringify(next) === JSON.stringify(search)) return;
+  search = next;
+  announceAiConfig();
+}
+/** The search service that waits for a yes. Until then this device searches with its own, and keeps that one's key. */
+export const searchProposal = () => search;
+
+export async function acceptSearch(proposal: SearchProposal) {
+  const from = ownSearch;
+  if (proposal !== search || !from) return;
+  const vault = aiVaultId();
+  if (!await useSearch(from)) throw new Error(keyStuck());
+  if (aiVaultId() !== vault) return;
+  if (ownSearch === from) ownSearch = null;
+  showSearch();
+}
+export function declineSearch(proposal: SearchProposal) {
+  if (proposal !== search) return;
+  ownSearch?.refused();
+  ownSearch = null;
+  showSearch();
+}
+/** The old service's key goes first and the new one comes last: neither is ever sent to the other's service. */
+export async function useSearch({ searcher, searchUrl, from, key }: Omit<OwnSearch, "refused">): Promise<boolean> {
+  const vault = aiVaultId();
+  if (!await writeAiKey("", true, "search") || aiVaultId() !== vault) return false;
+  // Never asking was agreed to for the service in use until now.
+  writeAiConfig({ searcher, searchUrl, ...(readAiConfig().searchMode === "never" ? { searchMode: "ask" } : {}) });
+  noteAiOrigin(SEARCH_ORIGIN, searcher === "searxng" ? addressOf(searchUrl) : "", from);
+  return !key || writeAiKey(key, true, "search");
+}
+
+function show() {
+  const next = [...fromOwn.map(({ agent, connection, now, from, key }): Proposal => ({ agent, connection, now: shown(now), from, withKey: !!key })),
+    ...fromFiles.filter((item) => !ownFor(item.agent))];
+  if (JSON.stringify(next) === JSON.stringify(proposals)) return;
+  proposals = next;
+  // Until the user answers, an agent with an address of its own sends nothing: also not to the address in Settings.
+  setAgentWaits(new Set(next.flatMap((item) => item.agent === null ? [] : [item.agent])));
+  announceAiConfig();
+}
 
 /** An address for the card: only its host when the rest may hold a secret. */
 function shown(address: string): string {
@@ -115,18 +177,15 @@ function settle() {
     const config = agent === null ? readAiConfig() : agentConfig(agent);
     next.push({ agent, connection, now: shown(config.baseUrl) });
   }
-  if (JSON.stringify(next) === JSON.stringify(proposals)) return;
-  proposals = next;
-  // Until the user answers, an agent with an address of its own sends nothing: also not to the address in Settings.
-  setAgentWaits(new Set(next.flatMap((item) => item.agent === null ? [] : [item.agent])));
-  announceAiConfig();
+  fromFiles = next;
+  show();
 }
 
 /** The vault whose files are read; a proposal of another vault is gone at once. */
 export function setConnectionHost(host: NoteHost | null) {
   if (store.host === host && store.vault === aiVaultId()) return;
   store = { host, vault: aiVaultId(), files: new Map(), loaded: false };
-  proposals = [];
+  proposals = []; fromFiles = []; fromOwn = []; ownSearch = null; search = null;
   setAgentWaits(new Set());
 }
 
@@ -159,7 +218,7 @@ export async function acceptConnection(proposal: Proposal, key = "", remember = 
   const { agent, connection } = proposal;
   const vault = aiVaultId();
   if (!proposals.includes(proposal)) return;
-  const here = mine(agent);
+  if (proposal.from) key ||= ownFor(agent)?.key ?? "";
   if (agent === null) {
     // The old key goes first and the new one comes last: in between, neither may be sent to the other's address.
     if ((key || !keyFits(connection)) && !await writeAiKey("", remember, "provider")) throw new Error(keyStuck());
@@ -177,15 +236,23 @@ export async function acceptConnection(proposal: Proposal, key = "", remember = 
     writeAgentLink(agent, { own: connection.own, provider: connection.provider, baseUrl: connection.baseUrl, model: connection.model,
       shareMode: "each", shareAddress: connection.own ? connection.baseUrl : "" });
   }
-  see(nameOf(agent), connection);
+  answered(proposal);
+}
+
+function answered({ agent, connection, from }: Proposal) {
+  // An answer to another own device is the newer one: the file here still holds the address from before.
+  const file = store.files.get(nameOf(agent));
+  see(nameOf(agent), from && file ? file.connection : connection);
+  fromOwn = fromOwn.filter((item) => item.agent !== agent);
   settle();
+  show();
 }
 
 /** No: this device stays as it is, and the same address is not asked about again. */
 export function declineConnection(proposal: Proposal) {
   if (!proposals.includes(proposal)) return;
-  see(nameOf(proposal.agent), proposal.connection);
-  settle();
+  if (proposal.from) ownFor(proposal.agent)?.refused();
+  answered(proposal);
 }
 
 /** `kept`: the other devices can read it; `secret`: the address holds more than an address; `none`: there is nothing to write yet. */

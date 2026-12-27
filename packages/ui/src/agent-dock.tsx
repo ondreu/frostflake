@@ -4,10 +4,10 @@ import { chatsNotKept, currentConversation, deleteChat, olderChats, selectChat, 
 import { splitEventPath, CHATS_FOLDER } from "./ai-files";
 import { Composer } from "./ai-composer";
 import { onOpenAi, takeAiTarget, type AiPage } from "./ai-open";
-import { ConnectionAsk } from "./ai-connection-card";
+import { ConnectionAsk, SearchAsk } from "./ai-connection-card";
 import { destinationOf, readAgentLink } from "./ai-config";
 import { AgentThread, Thread } from "./ai-thread";
-import { assistantOf, chosenAgent, setWho, startChat, useAiVisible, useAssistant, useAssistants, useAttention, useChat, useProposal, useWho } from "./ai-view";
+import { assistantOf, chosenAgent, setWho, startChat, useAiVisible, useAssistant, useAssistants, useAttention, useChat, useProposal, useSearchProposal, useWho } from "./ai-view";
 import { FROSTY } from "./ai-assistants";
 import { STATE_TEXT } from "./agent-states";
 import { useAgents } from "./agent-lines";
@@ -110,14 +110,14 @@ function WhoPicker({ host, canWrite, onAddAgent, onNewAgent, onSetup }: { host: 
   </div>;
 }
 
-/** The question about an address from another device, for whoever answers this chat. */
+/** The question about an address from another device, for whoever answers this chat; about the web search only where a chat can use it. */
 function useAsk(host: NoteHost) {
-  const { assistant } = useAssistant(host);
+  const { assistant, ready } = useAssistant(host);
   const who = useWho();
-  const own = useProposal(assistant.id), main = useProposal(null);
+  const own = useProposal(assistant.id), main = useProposal(null), search = useSearchProposal();
   if (who.agent) return null;
   if (own) return <ConnectionAsk agent={assistant.id} name={assistant.name} />;
-  return main && !readAgentLink(assistant.id).own ? <ConnectionAsk agent={null} /> : null;
+  return main && !readAgentLink(assistant.id).own ? <ConnectionAsk agent={null} /> : ready && search ? <SearchAsk /> : null;
 }
 
 /** The shown conversation, with the model or with an agent. */

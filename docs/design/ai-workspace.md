@@ -349,15 +349,16 @@ The app and MCP differ in these, for these reasons:
   agent only receives the text; the app cannot hold its own edits to it.
 - **One list of agents.** Agents of the app first, then the ones outside it with
   Manage, Write to it and Remove. Connections lists servers and the web only.
-- **The connection syncs, the key does not** (`ai-connection.ts`, format in
-  [format](../format/README.md)). Another device shows "Use this here?" with the
+- **Through a sync server the connection syncs, the key does not**
+  (`ai-connection.ts`, format in [format](../format/README.md); between devices
+  that sync directly see "Your own devices" below). Another device shows "Use this here?" with the
   whole address and a field for the key. Nothing is sent there before the yes. A
   new address asks again and drops the old key; until the answer the device goes
   on with the address in use. An agent with an address of its own sends nothing
   until it is answered. A new model at an accepted address is taken as it is.
 - **What syncs.** Skills, agents, memory, chats with outside agents and
-  connections. The app's own chats are kept on the device (`pkm-ai-chats:`) and
-  do not sync.
+  connections. The app's own chats are kept on the device (`pkm-ai-chats:`)
+  and go to the user's own devices only.
 - **A finished turn folds** (`ai-fold.ts`): its interim messages, reads and
   applied changes become one line, "3 steps, 1 change". Errors, changes that
   are not in the vault (waiting, failed, refused, undone), open questions, charts and artifacts stay in the open, and
@@ -370,3 +371,46 @@ The app and MCP differ in these, for these reasons:
 Checks: `ai-selection.test.ts`, `ai-connection.test.ts`, `ai-fold.test.ts`,
 `scripts/web_ai_devices.mjs` (two browsers, a real sync server, a made-up model)
 and the `web_ai_*` probes.
+
+## Your own devices (December 27)
+
+A device that joins over direct sync and is the user's own simply goes on: same
+provider, key, model, search and chats.
+
+- **Whose device.** Both screens ask "Whose device is it?" before Join and Add;
+  nothing is chosen beforehand. With a member whose app is older the new device
+  asks right after joining. Settings → Sync shows the answer and changes it.
+  Only when both devices call each other their own does anything go across. A
+  device learns of a third one from an own device. "Someone else's" said on a
+  device stays until it is changed on that device, whatever another one's clock
+  says. The answers are in `pkm-own-devices` (`own-devices.ts`).
+- **The setup** (`own-ai.ts`) is one record each for Settings, for an agent with
+  its own connection and for the search service, with its key inside, so a key
+  never comes apart from its address. The later record counts. Where nothing is
+  set up it is taken at once. Where another address is in use the card "Use this
+  here?" names the device and both addresses; until the yes the old one goes on
+  and the new key is not used. Another search service is asked about in the same
+  way, in the chat and in Settings → Workspace: the one here searches on with its
+  key until the yes. A no is remembered. A key taken away by the user
+  is taken away everywhere; a device that merely has no key takes none away.
+- **Not sent:** what the AI may do (sending notes, changing them, searching),
+  the choice of MCP, an address while it is typed, and SearXNG before it has an
+  address. After a yes to another search service, "Never ask" is "Ask first" again.
+- **localhost** means another machine on every device. The settings, the card and
+  a failed answer say where the address was set up and what to enter instead.
+- **Where keys are.** Each device keeps them in its secret store like typed ones,
+  and the records too (`own-sync@<vault>`, encrypted). They are never in a file of
+  the vault, in the log, in readable storage or in a message between tabs.
+- **Chats** (`ai-chat-merge.ts`) are merged by turn, so two devices that write in
+  one chat lose nothing; a deletion goes along, is kept for good and wins over an
+  older copy. A chat that cannot be taken holds up none of the others. A chat
+  on its way is at most 1,000,000 characters: long tool results are shortened
+  first, and say so. Pictures stay on the device they were added on; the others
+  show their names.
+- **Removing a device** says that it still knows the keys, names the places where
+  to make new ones, and that new keys reach the remaining devices by themselves.
+- Both apps must be open at the same time. A sync server carries none of this.
+
+Checks: `own-sync.test.ts`, `ai-chat-merge.test.ts`, `crates/pkm-mesh/tests/own_devices.rs`,
+`crates/pkm-mesh-native/tests/own_devices.rs`, and `scripts/own_devices.mjs` (the
+real Linux app and a phone-size browser).

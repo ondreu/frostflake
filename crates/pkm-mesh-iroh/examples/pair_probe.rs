@@ -243,9 +243,10 @@ fn join(dir: &Path, file: &Path, seconds: u64) {
     match result {
         Ok(admitted) => {
             let vault = Vault::open(&vault).expect("a vault");
-            let (_, synced) = admitted
+            let synced = admitted
                 .settle(&dir.join("state"), &vault)
-                .expect("a home for the device");
+                .expect("a home for the device")
+                .synced;
             println!("joined synced={synced}");
         }
         Err(problem) => println!(

@@ -174,7 +174,8 @@ fn joins(desk: &Desk, phone: &Joiner) -> Option<RelayLink> {
             .unwrap_or_else(|problem| panic!("{problem:?}"));
         assert_eq!(admitted.peer, None);
         let relay = admitted.relay.link().cloned();
-        let (state, synced) = admitted.settle(&home.path().join("state"), &vault).unwrap();
+        let settled = admitted.settle(&home.path().join("state"), &vault).unwrap();
+        let (state, synced) = (settled.state, settled.synced);
         assert!(synced);
         let met = state.devices();
         assert!(

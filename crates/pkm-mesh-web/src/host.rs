@@ -3,7 +3,10 @@
 use std::{cell::RefCell, collections::HashMap};
 
 use js_sys::{Array, Uint8Array};
-use pkm_mesh::disk::AsyncDisk;
+use pkm_mesh::{
+    ask::Question,
+    disk::{AsyncDisk, stays_here},
+};
 use pkm_sync::excludes::{SyncRules, SyncSettings, syncable};
 use sha2::{Digest, Sha256};
 use wasm_bindgen::prelude::*;
@@ -34,6 +37,11 @@ export interface MeshHost {
   rewrite(bytes: Uint8Array): Promise<void>;
   saveApplied(applied: Uint8Array, unsettled: string): Promise<void>;
   saveContacts(text: string): Promise<void>;
+  /** The versions of a note kept in this browser, newest first, as JSON; for
+   * a member of the group that asks (`mesh-worker.ts`). */
+  localVersions(path: string): Promise<string>;
+  /** One of them, or null. */
+  localVersion(path: string, revision: string): Promise<Uint8Array | null>;
   /** The device map or what it shows changed; `written` are the files the
    * mesh just changed. */
   changed(written: string[]): void;
@@ -92,6 +100,11 @@ extern "C" {
     ) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = saveContacts)]
     async fn save_contacts(this: &MeshHost, text: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = localVersions)]
+    async fn local_versions(this: &MeshHost, path: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = localVersion)]
+    async fn local_version(this: &MeshHost, path: &str, revision: &str)
+    -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method)]
     pub fn changed(this: &MeshHost, written: Vec<String>);
 
@@ -139,6 +152,30 @@ impl MeshHost {
     }
     pub async fn keep_applied(&self, applied: &[u8], unsettled: &str) -> Result<(), String> {
         done(self.save_applied(applied.into(), unsettled).await)
+    }
+    /// The answer to another device's question, from this browser's own
+    /// versions; nothing about a file that does not sync.
+    pub async fn find(&self, question: &Question) -> Option<Vec<u8>> {
+        let path = question.path();
+        let disk = WebDisk {
+            host: self,
+            written: RefCell::default(),
+        };
+        let apart = disk.kept_apart(&[path]).await.ok()?;
+        if stays_here(path) || !apart.is_empty() {
+            return None;
+        }
+        match question {
+            Question::Versions { .. } => {
+                let list = self.local_versions(path).await.ok()?;
+                list.as_string().map(String::into_bytes)
+            }
+            Question::Version { revision, .. } => {
+                let bytes = self.local_version(path, revision).await.ok()?;
+                (!bytes.is_null() && !bytes.is_undefined())
+                    .then(|| Uint8Array::unchecked_from_js(bytes).to_vec())
+            }
+        }
     }
     pub async fn keep_contacts(&self, text: &str) -> Result<(), String> {
         done(self.save_contacts(text).await)

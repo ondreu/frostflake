@@ -30,6 +30,10 @@ export type DeviceMap = {
   writes: number;
 };
 
+/** The group's other devices, for the versions they keep; none for a device that was removed. */
+export const otherMembers = (map: DeviceMap) => map.this_removed ? []
+  : map.devices.filter((device) => device.status === "member").map(({ fingerprint, name }) => ({ id: fingerprint, name }));
+
 export const viaLabel: Record<NonNullable<MapDevice["via"]>, string> = {
   lan: "local network",
   internet: "internet",

@@ -5,7 +5,7 @@
 import init, { check_relay, Join, Mesh, read_code, relay_host, relay_text, type JoinStore, type MeshHost } from "./generated/pkm_mesh_web.js";
 import { hideRelayTokens } from "./mesh-socket.ts";
 import { Damaged, MeshState, NotOwner, readKey, readRelay, saveRelay, type SavedMesh } from "./mesh-state.ts";
-import type { MeshEvent, MeshRequest, MeshStatus, MeshVault } from "./mesh-types.ts";
+import type { DeviceVersion, MeshEvent, MeshRequest, MeshStatus, MeshVault } from "./mesh-types.ts";
 import { noCore } from "./no-core.ts";
 import { openWebSnapshots, withSnapshots } from "./snapshots.ts";
 import { IndexedDbStore, OpfsStore } from "./storage.ts";
@@ -73,6 +73,14 @@ async function meshHost(vault: MeshVault, files: OpfsStore | IndexedDbStore, sta
     rewrite: (bytes) => saving(state.rewrite(bytes)),
     saveApplied: (applied, unsettled) => saving(state.saveApplied(applied, unsettled)),
     saveContacts: (text) => saving(state.saveContacts(text)),
+    async localVersions(path) {
+      const rows = await snapshots?.list(path) ?? [];
+      return JSON.stringify(rows.map(({ hash, time, size, kind, deleted }): DeviceVersion => ({ revision: hash, time, size, kind, deleted })));
+    },
+    async localVersion(path, revision) {
+      const row = (await snapshots?.list(path))?.find((item) => item.hash === revision);
+      return row ? await snapshots!.bytes(row) : null;
+    },
     changed: onChange,
   };
 }
@@ -209,6 +217,10 @@ async function answer(request: MeshRequest): Promise<unknown> {
     case "resolve": return running().resolve(request[1], request[2]);
     case "versions": return JSON.parse(await running().versions(request[1]));
     case "readVersion": return await running().read_version(request[1], request[2]) ?? null;
+    case "deviceVersions": return JSON.parse(await running().device_versions(request[1], request[2]) || "[]");
+    case "deviceVersion": return await running().device_version(request[1], request[2], request[3]) ?? null;
+    case "setPrivate": return running().set_private(request[1], request[2].flat());
+    case "takePrivate": return JSON.parse(running().take_private());
     case "removeDevices": return running().remove_devices(request[1]);
     case "setRelay": return setRelay(request[1]);
     case "join": return join(request[1], request[2], request[3], request[4]);
