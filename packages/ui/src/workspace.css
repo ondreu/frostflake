@@ -86,7 +86,8 @@
 .vault-trigger > .icon { width: var(--icon-inline); transform: rotate(90deg); }
 .vault-choices {
   position: absolute;
-  z-index: 20;
+  /* Over the New button (31), which stands above its own menu. */
+  z-index: 32;
   top: calc(100% + var(--space-2));
   inset-inline-start: 0;
   width: max(100%, 200px);

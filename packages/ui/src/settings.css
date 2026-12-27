@@ -345,7 +345,12 @@ dialog.phone-settings {
 .phone-settings .rule-done .set-control .rule-values { flex: 1 1 100%; }
 
 /* ---------- about ---------- */
-.about-hero { display: grid; justify-items: center; gap: var(--space-3); padding-block: var(--space-7) var(--space-5); text-align: center; }
+.about-hero { position: relative; isolation: isolate; display: grid; justify-items: center; gap: var(--space-3); padding: var(--space-7) var(--space-5) 148px; border-radius: var(--radius-card); overflow: clip; text-align: center; }
+/* The welcome screen's winter, as a picture behind the name. The words stand in the sky. */
+.about-hero > :is(.welcome-scene, .welcome-snow) { position: absolute; z-index: -1; inset: 0; grid-area: auto; height: auto; }
+.about-hero .welcome-moon { top: var(--space-6); inset-inline-end: 7%; width: 36px; height: 36px; }
+.about-hero .welcome-land-wide { display: block; height: 136px; }
+.about-hero .welcome-land-narrow { display: none; }
 .about-mark { display: block; width: 88px; height: 88px; }
 .about-mark svg { display: block; width: 100%; height: 100%; }
 .about-hero h3 { margin: 0; font: 650 var(--type-heading, 22px)/1.2 var(--font-ui); letter-spacing: -.01em; }

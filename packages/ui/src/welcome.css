@@ -2,10 +2,12 @@
    ways in stand under the sky beside them, or below them on a phone. The snow
    of the landscape has the colour of the page, so there is no edge between.
    Loaded before ui.css: what a plain button would say is outweighed here. */
-.quiet-welcome {
+:is(.quiet-welcome, .about-hero) {
   --land-sky: var(--color-accent-soft); --land-moon: var(--color-surface); --land-far: var(--color-surface-4);
   --land-shade: color-mix(in srgb, var(--color-surface-4), var(--color-slate) 24%); --land-mid: var(--color-surface-3);
   --land-snow: var(--color-surface); --land-tree: var(--color-accent-strong); --cover-snow: var(--color-surface);
+}
+.quiet-welcome {
   position: relative;
   display: grid;
   grid-template: "page head" auto "page ways" auto "page ." minmax(0, 1fr) / minmax(0, 1.4fr) minmax(420px, 1fr);
@@ -13,7 +15,7 @@
   overflow: clip;
   background: var(--color-surface);
 }
-:root[data-theme="dark"] .quiet-welcome {
+:root[data-theme="dark"] :is(.quiet-welcome, .about-hero) {
   --land-sky: var(--color-sky); --land-moon: var(--color-frost); --land-far: var(--color-accent-soft); --land-shade: var(--color-accent-softer);
   --land-mid: color-mix(in srgb, var(--color-surface), var(--color-surface-2) 60%); --land-tree: var(--color-canvas-deep); --cover-snow: var(--color-surface-3);
 }
@@ -31,7 +33,7 @@
 .welcome-snow { grid-column: 2; grid-row: 1 / -1; position: absolute; inset: 0 0 26%; pointer-events: none; overflow: clip; }
 .welcome-snow i { position: absolute; width: 3px; height: 3px; border-radius: var(--radius-pill); background: var(--color-snow); animation: welcome-drift linear infinite; }
 .welcome-snow i:nth-child(3n) { width: 5px; height: 5px; }
-.quiet-welcome[data-snow="false"] .welcome-snow { display: none; }
+:is(.quiet-welcome, .about-hero)[data-snow="false"] .welcome-snow { display: none; }
 @keyframes welcome-drift { from { transform: translate(-12px, -100dvh); } to { transform: translate(20px, 100dvh); } }
 
 /* ---------- the name ---------- */

@@ -1,6 +1,7 @@
 // The welcome screen's winter: one landscape and the covers of the notebooks,
 // small views of the same place. Drawn in theme colours (welcome.css), so both
 // themes come from one drawing. Decoration only: hidden from a screen reader.
+import type { CSSProperties } from "react";
 
 const tree = (x: number, y: number, size: number) =>
   <path key={x} transform={`translate(${x} ${y}) scale(${size})`} d="M0-92L15-58H8L22-28H12L28 4H-28L-12-28H-22L-8-58H-15Z" />;
@@ -29,6 +30,17 @@ function NarrowLand() {
 
 export function WelcomeScene() {
   return <div className="welcome-scene" aria-hidden="true"><i className="welcome-moon" /><WideLand /><NarrowLand /></div>;
+}
+
+const flakes = Array.from({ length: 48 }, (_, index) => ({
+  left: `${(index * 37 + 13) % 100}%`, top: `${(index * 61 + 17) % 100}%`,
+  animationDelay: `${-(index * 17 % 36)}s`, animationDuration: `${21 + index * 13 % 18}s`,
+  opacity: 0.045 + (index * 7 % 10) / 100,
+} satisfies CSSProperties));
+
+/** Snow that falls over the landscape. */
+export function WelcomeSnow() {
+  return <div className="welcome-snow" aria-hidden="true">{flakes.map((style, index) => <i key={index} style={style} />)}</div>;
 }
 
 const snow = "var(--cover-snow)";
