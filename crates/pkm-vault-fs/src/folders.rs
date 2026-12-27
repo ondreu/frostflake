@@ -910,7 +910,7 @@ impl Vault {
                 }
             }
             (None, Some(after)) => {
-                let mut file = StagedFile::new_named(&directory)?;
+                let mut file = StagedFile::new(&directory)?;
                 file.write_all(after.as_bytes())?;
                 durable::sync_file(file.as_file(), "created_file")?;
                 file.commit_new(name)?;

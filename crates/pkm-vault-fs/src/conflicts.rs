@@ -311,7 +311,7 @@ impl Vault {
                         old.len(),
                     ),
                     || {
-                        let mut staged = StagedFile::new_named(&resolved_dir)?;
+                        let mut staged = StagedFile::new(&resolved_dir)?;
                         staged.write_all(&old)?;
                         durable::sync_file(staged.as_file(), "created_file")?;
                         staged.commit_new(resolved_name.as_ref())?;

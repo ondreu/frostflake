@@ -2187,13 +2187,9 @@ impl Vault {
                     });
                 }
                 let (directory, name) = self.note_location(Path::new(path))?;
-                // Windows (and FAT-family volumes) may have no hard links,
-                // and Android denies the linkat commit: commit_created
-                // stages by name there and hard-links elsewhere.
                 crate::staging::StagedFile::commit_created(
                     &directory,
                     name,
-                    "note",
                     note.source().as_bytes(),
                 )?;
                 crate::durable::sync_directory_after(&directory, "created_directory")?;
