@@ -18,13 +18,33 @@ Vendored source paths and runtime hashes:
 
 The upstream license texts are in `PREACT-LICENSE.txt` and `HTM-LICENSE.txt`.
 
-The sandbox worker bundles `quickjs-emscripten` 0.32.0 under the MIT license.
-`quickjs-emscripten.global.mjs` is the package's `dist/index.global.js` with
-an ES module export for `QJS` appended. Its SHA-256 is
-`ab8d51387f9c4c27e373082fab4378e0ae4596a303c8a4fb11468f8899c85ee6`.
-The [registry tarball](https://registry.npmjs.org/quickjs-emscripten/-/quickjs-emscripten-0.32.0.tgz)
-has npm integrity
-`sha512-So0Sqw869y/S2oE3Nuc0uT3Dhqgvsj8FSrwBdsuTosVsG8ME5/OcudU1GxsrIFdFABgy17GHnTVO9TYV/bLQcA==`.
+The sandbox worker runs QuickJS through `quickjs-emscripten` 0.32.0 under the
+MIT license, from three of its packages:
+
+| Package | npm integrity |
+| --- | --- |
+| [`quickjs-emscripten-core`](https://registry.npmjs.org/quickjs-emscripten-core/-/quickjs-emscripten-core-0.32.0.tgz) | `sha512-QFnPfjFey8EqknSrSxe1hZrf1/8z7/6s1QzGOmKo6++02r7QRRX7ZoyNaZh7JuVjWsVW87KnQrbZqnHkOAzUyg==` |
+| [`@jitl/quickjs-wasmfile-release-sync`](https://registry.npmjs.org/@jitl/quickjs-wasmfile-release-sync/-/quickjs-wasmfile-release-sync-0.32.0.tgz) | `sha512-BKNDI/TPBfGlLNGYpLrhcDGXmIk4xHm4MRAisOBnOzpXVn9HZWsfmMAc9WMBrAHjvvds6HOikKeaOBKdPdpVrg==` |
+| [`@jitl/quickjs-ffi-types`](https://registry.npmjs.org/@jitl/quickjs-ffi-types/-/quickjs-ffi-types-0.32.0.tgz) | `sha512-v9T+GQpmk43VDJ7d72sf0Nexhk+ArvtUihW27dy7lqAl0zBObFKtSBBIm5RBjwIhE8VwsPPm9PNuvPvNqLWUEg==` |
+
+- `emscripten-module.wasm` is the engine, unchanged from the second package's
+  `dist/`, SHA-256
+  `105c3bed22d457e43e3d1c3c1c6959fda62a8fe06f0fc8a985303c3a2be72232`. It is
+  the same engine, byte for byte, that `quickjs-emscripten` 0.32.0 carries as
+  text in its `dist/index.global.js`.
+- `quickjs-sync.mjs` is the code around it, SHA-256
+  `f9648d19598350baa3fa42b4b6caafc03edc3e2d1bdc4df0bdb36948f582102f`: this entry,
+  next to the three packages in `node_modules`, through esbuild 0.28.2
+  (`esbuild entry.mjs --bundle --minify --format=esm --outfile=quickjs-sync.mjs`).
+
+```js
+import { newQuickJSWASMModuleFromVariant, newVariant } from "quickjs-emscripten-core";
+import { QuickJSFFI } from "./node_modules/@jitl/quickjs-wasmfile-release-sync/dist/ffi.mjs";
+import loader from "./node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.browser.mjs";
+const engine = { type: "sync", importFFI: async () => QuickJSFFI, importModuleLoader: async () => loader };
+export const loadQuickJS = (wasmModule) => newQuickJSWASMModuleFromVariant(newVariant(engine, { wasmModule }));
+```
+
 The upstream wrapper license is in `quickjs-emscripten.LICENSE`.
 
 The bundled engine copyright and license are in `quickjs-engine.LICENSE`.

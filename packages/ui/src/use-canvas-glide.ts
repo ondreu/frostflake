@@ -1,27 +1,67 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { curvePoint, drawCurve, texturePlace, type EdgeEnd, type Rect } from "./canvas";
-import { CanvasGlide, onPixels, viewBetween, type GlideEdge, type View } from "./canvas-glide";
+import { arrowPath, curvePoint, drawCurve, texturePlace, type Curve, type EdgeEnd, type Rect } from "./canvas";
+import { cameraView, CanvasGlide, onPixels, viewBetween, type GlideEdge, type View } from "./canvas-glide";
 import { stillness } from "./motion";
 
-const planeOf = (frame: RefObject<HTMLElement | null>) => frame.current?.querySelector<HTMLElement>(":scope > .canvas-plane") ?? null;
+const planeOf = (frame: RefObject<HTMLElement | null>) => frame.current?.querySelector<HTMLElement>(":scope > .canvas-camera > .canvas-plane") ?? null;
+
+/** The drawn cards and lines of a plane by their id, so that a drag on a large board does not look through all of them for each picture. */
+class Drawn {
+  private plane: HTMLElement | null = null;
+  private cards = new Map<string, HTMLElement>();
+  private lines = new Map<string, SVGElement>();
+
+  card(plane: HTMLElement, id: string) {
+    const known = this.cards.get(id);
+    if (known?.parentNode === plane && known.dataset.id === id) return known;
+    this.look(plane);
+    return this.cards.get(id);
+  }
+  line(plane: HTMLElement, id: string) {
+    const known = this.lines.get(id);
+    if (known?.isConnected && this.plane === plane && known.dataset.glide === id) return known;
+    this.look(plane);
+    return this.lines.get(id);
+  }
+  private look(plane: HTMLElement) {
+    this.plane = plane;
+    this.cards.clear();
+    this.lines.clear();
+    for (const part of Array.from(plane.children)) {
+      if (part instanceof HTMLElement) { if (part.dataset.id) this.cards.set(part.dataset.id, part); }
+      else for (const item of Array.from(part.children) as SVGElement[]) if (item.dataset.glide) this.lines.set(item.dataset.glide, item);
+    }
+  }
+}
 
 /** Keeps the drawn cards and edges in `frame` gliding to where the last render put them. Only what moves is touched. */
 export function useCanvasGlide(frame: RefObject<HTMLElement | null>, cards: Iterable<[string, Rect]>, edges: GlideEdge[]) {
   const glide = useRef<CanvasGlide>(null);
   glide.current ??= new CanvasGlide();
   const run = useRef(0);
+  const drawn = useRef<Drawn>(null);
+  drawn.current ??= new Drawn();
   const paint = () => {
     const [state, plane] = [glide.current!, planeOf(frame)];
     if (!plane) return;
     const changed = state.changed();
     if (!changed.nodes.size && !changed.edges.size) return;
-    for (const part of Array.from(plane.children)) {
-      if (part instanceof SVGElement) {
-        for (const item of changed.edges.size ? Array.from(part.children) as SVGElement[] : []) paintEdge(state, item, changed.edges);
-      } else if (part instanceof HTMLElement && changed.nodes.has(part.dataset.id!)) {
-        const box = state.box(part.dataset.id!);
-        if (box) Object.assign(part.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
-      }
+    for (const id of changed.nodes) {
+      const box = state.box(id);
+      const card = box && drawn.current!.card(plane, id);
+      if (card) Object.assign(card.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
+    }
+    for (const id of changed.edges) {
+      const curve = state.curve(id);
+      const line = curve && drawn.current!.line(plane, id);
+      if (line) paintEdge(curve, line);
+    }
+    // The grips of the few chosen lines come and go.
+    if (changed.edges.size) for (const grip of Array.from(plane.getElementsByClassName("canvas-grip")) as SVGElement[]) {
+      const curve = changed.edges.has(grip.dataset.glideGrip!) ? state.curve(grip.dataset.glideGrip!) : undefined;
+      if (!curve) continue;
+      const { x, y } = curvePoint(curve, grip.dataset.end as EdgeEnd, Number(grip.dataset.out));
+      grip.setAttribute("transform", `translate(${x} ${y})`);
     }
   };
   // After every render: React has just drawn the targets, and nobody has seen them yet.
@@ -44,17 +84,12 @@ export function useCanvasGlide(frame: RefObject<HTMLElement | null>, cards: Iter
   useEffect(() => () => { cancelAnimationFrame(run.current); run.current = 0; }, []);
 }
 
-function paintEdge(state: CanvasGlide, item: SVGElement, changed: Set<string>) {
-  const { glide, glideGrip, end, out } = item.dataset;
-  const curve = glide && changed.has(glide) ? state.curve(glide) : glideGrip && changed.has(glideGrip) ? state.curve(glideGrip) : undefined;
-  if (!curve) return;
-  if (glideGrip) {
-    const { x, y } = curvePoint(curve, end as EdgeEnd, Number(out));
-    item.setAttribute("transform", `translate(${x} ${y})`);
-    return;
-  }
+function paintEdge(curve: Curve, item: SVGElement) {
   const { path, middle } = drawCurve(curve);
-  for (const line of item.matches("path") ? [item] : Array.from(item.querySelectorAll("path"))) line.setAttribute("d", path);
+  for (const line of Array.from(item.querySelectorAll("path"))) {
+    const { arrows } = line.dataset;
+    line.setAttribute("d", arrows === undefined ? path : arrowPath(curve, { from: arrows.includes("from"), to: arrows.includes("to") }));
+  }
   const label = item.querySelector("text");
   label?.setAttribute("x", `${middle.x}`);
   label?.setAttribute("y", `${middle.y}`);
@@ -62,6 +97,50 @@ function paintEdge(state: CanvasGlide, item: SVGElement, changed: Set<string>) {
 
 /** How long after its last move the view is at rest. */
 const REST = 120;
+/** Below this zoom a card's words are under 3 points high: nobody reads them, and they are not drawn. */
+const FAR = 0.2;
+/**
+ * WebKit (the Linux app) takes longer to make a layer of the board than to show
+ * a hundred frames of it, so there the board stays one, also at rest. Such a
+ * layer is painted at 100% and enlarged, which is not sharp. So the layer is
+ * the camera around the plane, and the plane in it stands at the zoom of the
+ * last rest: at rest the camera enlarges nothing, and only a new zoom is painted.
+ */
+const LASTING_LAYER = typeof navigator !== "undefined" && /^Apple/.test(navigator.vendor ?? "");
+/** What on the plane keeps its size on the screen, and so has to know the zoom, next to the card under the pointer. The rest is not touched by a zoom at all. */
+const FIXED_SIZE = ["group", "selected", "link-target", "editing", "canvas-marquee", "canvas-grip"];
+/**
+ * Another size of one outline has Chromium paint the whole board again. So on
+ * the way the size follows roughly, a quarter off at most, and at rest it is right.
+ */
+const ROUGH = 1.25;
+function sizePart(part: HTMLElement | SVGElement, inv: number, moving = false) {
+  const now = Number(part.style.getPropertyValue("--inv"));
+  if (now === inv || (moving && now > 0 && now < inv * ROUGH && inv < now * ROUGH)) return;
+  part.style.setProperty("--inv", `${inv}`);
+}
+
+/** Tells what keeps its size on the screen how large the board is drawn. */
+function sizeFixed(plane: HTMLElement, scale: number, reached: Iterable<HTMLElement>, moving = false) {
+  const inv = 1 / scale;
+  // Lists the browser keeps itself: this runs with every step of a drag, on a board of a thousand cards too.
+  for (const name of FIXED_SIZE) {
+    for (const part of Array.from(plane.getElementsByClassName(name)) as (HTMLElement | SVGElement)[]) {
+      if (part.parentNode === plane || name === "canvas-grip") sizePart(part, inv, moving);
+    }
+  }
+  for (const card of reached) sizePart(card, inv, moving);
+}
+
+/**
+ * How wide around the lines the pointer finds them, at rest. All of them are
+ * drawn again for it, so it changes only when the zoom halved or doubled.
+ */
+function sizeLines(plane: HTMLElement, scale: number) {
+  const inv = `${2 ** Math.round(Math.log2(1 / scale))}`;
+  const lines = plane.querySelector<SVGElement>(":scope > .canvas-edges");
+  if (lines && lines.style.getPropertyValue("--inv") !== inv) lines.style.setProperty("--inv", inv);
+}
 
 export type BoardView = ReturnType<typeof useBoardView>;
 
@@ -83,13 +162,36 @@ export function useBoardView(frame: RefObject<HTMLElement | null>) {
   const run = useRef(0);
   const goal = useRef<View | null>(null);
   const rest = useRef(0);
+  /** The cards the pointer or the keys came to. */
+  const near = useRef(new Set<HTMLElement>());
   /** The plane that was drawn, and with which size of controls. */
   const drawn = useRef<{ plane: HTMLElement | null; scale: number }>({ plane: null, scale: 0 });
+
+  /** Where the plane in a lasting layer was painted. */
+  const painted = useRef<View | null>(null);
+  /** It was painted at rest, on whole pixels. */
+  const whole = useRef(false);
 
   const draw = useCallback(() => {
     const [board, plane, { x, y, scale }] = [frame.current, planeOf(frame), shown.current];
     if (!board || !plane) return;
-    plane.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+    if (LASTING_LAYER) {
+      const camera = plane.parentElement!;
+      // From far too large a picture of the board there is too much to show; from far too small a one, nothing to see.
+      const zoomed = painted.current ? scale / painted.current.scale : 0;
+      const resting = !board.hasAttribute("data-moving");
+      if (camera.style.transform === "" || zoomed < 0.4 || zoomed > 4 || (resting && (zoomed !== 1 || !whole.current))) {
+        painted.current = shown.current;
+        // Painted on the way it stands between two pixels, which is not sharp either.
+        whole.current = resting;
+        plane.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+      }
+      const at = cameraView(shown.current, painted.current!);
+      camera.style.transform = `translate(${at.x}px, ${at.y}px) scale(${at.scale})`;
+    } else plane.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+    // The words go at once, and come back when the board is at rest: drawing those of every card takes longer than a frame.
+    if (scale < FAR) { if (!board.hasAttribute("data-far")) board.setAttribute("data-far", ""); }
+    else if (!board.hasAttribute("data-moving")) board.removeAttribute("data-far");
     const texture = board.querySelector<HTMLElement>(":scope > .canvas-texture");
     if (texture) {
       const dots = texturePlace(shown.current);
@@ -109,9 +211,10 @@ export function useBoardView(frame: RefObject<HTMLElement | null>) {
     const now = onPixels(shown.current, { x: at.left + board.clientLeft, y: at.top + board.clientTop }, window.devicePixelRatio || 1);
     if (now.x !== shown.current.x || now.y !== shown.current.y) shown.current = now;
     board.removeAttribute("data-moving");
+    sizeFixed(plane, now.scale, near.current);
     if (drawn.current.plane !== plane || drawn.current.scale !== now.scale) {
-      for (const part of Array.from(plane.children)) if (part instanceof HTMLElement) part.style.removeProperty("--inv");
-      plane.style.setProperty("--inv", `${1 / now.scale}`);
+      board.toggleAttribute("data-layer", LASTING_LAYER);
+      sizeLines(plane, now.scale);
       drawn.current = { plane, scale: now.scale };
     }
     draw();
@@ -124,9 +227,7 @@ export function useBoardView(frame: RefObject<HTMLElement | null>) {
     if (board && plane) {
       board.toggleAttribute("data-moving", true);
       // What keeps its size on the screen is a matter of every card on the board; while it zooms, only of what shows it.
-      if (drawn.current.scale !== next.scale) {
-        for (const part of Array.from(plane.querySelectorAll<HTMLElement>(":scope > :is(.group, .selected)"))) part.style.setProperty("--inv", `${1 / next.scale}`);
-      }
+      sizeFixed(plane, next.scale, near.current, true);
       draw();
     }
     window.clearTimeout(rest.current);
@@ -159,6 +260,19 @@ export function useBoardView(frame: RefObject<HTMLElement | null>) {
     return () => { followers.current.delete(follower); };
   }, []);
   // A plane drawn for the first time, or again after the file could not be read, has no place yet.
-  useLayoutEffect(() => { if (planeOf(frame) !== drawn.current.plane) settle(); });
-  return useMemo(() => ({ view, shown, jump, glide, settle, follow }), [view, jump, glide, settle, follow]);
+  useLayoutEffect(() => {
+    const plane = planeOf(frame);
+    if (plane !== drawn.current.plane) settle();
+    // What was just selected or added keeps its size from now on.
+    else if (plane) sizeFixed(plane, shown.current.scale, near.current, frame.current!.hasAttribute("data-moving"));
+  });
+  /** The pointer or the keys came to something on the board: a card then shows its dots or its focus. */
+  const reached = useCallback((target: EventTarget) => {
+    const card = (target as Element).closest?.<HTMLElement>(".canvas-plane > .canvas-node");
+    if (!card || near.current.has(card)) return;
+    for (const other of near.current) if (!other.isConnected || !other.matches(":hover, :focus-within")) near.current.delete(other);
+    near.current.add(card);
+    sizePart(card, 1 / shown.current.scale);
+  }, []);
+  return useMemo(() => ({ view, shown, jump, glide, settle, follow, reached }), [view, jump, glide, settle, follow, reached]);
 }

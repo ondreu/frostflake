@@ -26,15 +26,21 @@
 /* While a press on the board lasts, a page in a frame must not take the pointer from it. */
 .canvas-frame[data-pressed] iframe { pointer-events: none; }
 /* While the view moves, the plane moves as one picture; at rest everything on it is drawn sharp. */
-.canvas-frame[data-moving] .canvas-plane { will-change: transform; }
-.canvas-plane { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.canvas-frame[data-moving]:not([data-layer]) .canvas-plane { will-change: transform; }
+/* In WebKit the board stays one picture: the camera moves, and the plane in it is painted at the zoom of the last rest (use-canvas-glide.ts). */
+.canvas-frame[data-layer] .canvas-camera { will-change: transform; }
+.canvas-camera, .canvas-plane { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 
 /* Cards. */
 .canvas-node { position: absolute; box-sizing: border-box; border-radius: 10px; outline: none;
   --card-line: var(--line-2, var(--line)); --sel: var(--color-accent, var(--color-accent-ink)); }
 .canvas-card { position: absolute; inset: 0; box-sizing: border-box; overflow: hidden; padding: 12px 16px;
   background: var(--panel); border: 1.5px solid var(--card-line); border-radius: 10px;
-  color: var(--ink); font-size: var(--card-text, 15px); line-height: 1.5; box-shadow: var(--shadow); contain: layout paint style; }
+  color: var(--ink); font-size: var(--card-text, 15px); line-height: 1.5; contain: layout paint style;
+  /* A crisp edge, not a soft shadow: a blur is by far the dearest thing to draw on a board, and there is one for each card. */
+  box-shadow: 0 1.5px 0 0 color-mix(in oklab, var(--ink) 8%, transparent); }
+/* Too small to read: a card is its shape and color, and its words are not drawn. Pictures are. */
+.canvas-frame[data-far] .canvas-card > :not(.canvas-image) { visibility: hidden; }
 /* A new text card has larger words (textSize in the file); one that says nothing has the usual ones. */
 .canvas-node.large { --card-text: 22px; }
 .canvas-node.large .canvas-card { line-height: 1.4; }
@@ -49,7 +55,8 @@
 .canvas-node:focus-visible .canvas-card, .canvas-node.group:focus-visible { box-shadow: 0 0 0 calc(2px * var(--inv, 1)) var(--color-focus); }
 .canvas-node.link-target .canvas-card { box-shadow: 0 0 0 calc(2px * var(--inv, 1)) color-mix(in oklab, var(--sel) 55%, transparent); }
 .canvas-node.moving { opacity: .92; }
-.canvas-node.moving .canvas-card { box-shadow: var(--shadow-lg, var(--shadow)); }
+/* What is lifted has a soft shadow, as long as it is a few cards. */
+.canvas-frame:not([data-many]) .canvas-node.moving .canvas-card { box-shadow: var(--shadow-lg, var(--shadow)); }
 .canvas-node.editing .canvas-card { padding: 0; }
 
 /* Markdown on cards, as in reading mode. */
@@ -174,13 +181,14 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-dot { position: absolute; z-index: 2; width: calc(12px * var(--inv, 1)); height: calc(12px * var(--inv, 1));
   margin: calc(-6px * var(--inv, 1)); box-sizing: border-box; border-radius: 50%;
   border: calc(2px * var(--inv, 1)) solid var(--sel); background: var(--panel); cursor: crosshair;
-  opacity: 0; pointer-events: none; transition: opacity .12s; }
+  /* Not there until it is needed: four for each card, drawn or not, are most of what a large board holds. */
+  display: none; animation: canvas-dot-in .12s; }
+@keyframes canvas-dot-in { from { opacity: 0; } }
 .canvas-dot.top { left: 50%; top: 0; }
 .canvas-dot.bottom { left: 50%; top: 100%; }
 .canvas-dot.left { left: 0; top: 50%; }
 .canvas-dot.right { left: 100%; top: 50%; }
-.canvas-node:hover > .canvas-dot, .canvas-node.selected > .canvas-dot, .canvas-node.link-target > .canvas-dot { opacity: 1; pointer-events: auto; }
-.canvas-node.group:not(.selected):not(:hover) > .canvas-dot { pointer-events: none; }
+.canvas-node:hover > .canvas-dot, .canvas-node.selected > .canvas-dot, .canvas-node.link-target > .canvas-dot { display: block; }
 .canvas-dot.hot { background: var(--sel); transform: scale(1.3); }
 
 /* Resize corners on the selected card. */
@@ -234,7 +242,10 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-edges { position: absolute; overflow: visible; pointer-events: none; }
 .canvas-edge { color: var(--canvas-edge); outline: none; }
 .canvas-edge-line { fill: none; stroke: currentColor; stroke-width: 2.5; }
-.canvas-edge-hit { fill: none; stroke: transparent; pointer-events: stroke; cursor: pointer; }
+/* Takes the pointer without being drawn: a transparent stroke is still a stroke to draw. */
+.canvas-edge-hit { fill: none; stroke: none; pointer-events: stroke; cursor: pointer; }
+.canvas-edge-arrow { fill: currentColor; stroke: none; }
+.canvas-edge-arrow.pending, .canvas-edge:is(.selected, .held) .canvas-edge-arrow { fill: var(--color-accent, var(--color-accent-ink)); }
 .canvas-edge text { fill: var(--ink-2, var(--ink)); font-size: 14px; paint-order: stroke; stroke: var(--color-canvas, var(--panel-2)); stroke-width: 6px; pointer-events: none; }
 .canvas-edge.selected .canvas-edge-line { stroke: var(--color-accent, var(--color-accent-ink)); stroke-width: 3.5; }
 .canvas-edge:focus-visible .canvas-edge-line { stroke-width: 4; }
@@ -248,8 +259,11 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-grip.held { pointer-events: none; }
 .canvas-grip.held .canvas-grip-dot { fill: currentColor; }
 .canvas-edge-pending { fill: none; stroke: var(--color-accent, var(--color-accent-ink)); stroke-width: 2.5; stroke-dasharray: 6 5; }
-.canvas-guide { fill: none; stroke: var(--color-accent, var(--color-accent-ink)); stroke-width: calc(1px * var(--inv, 1)); stroke-dasharray: 4 3; }
-.canvas-gap { fill: none; stroke: var(--hue-red, #E5484D); stroke-width: calc(1.5px * var(--inv, 1)); }
+.canvas-guides { position: absolute; inset: 0; width: 100%; height: 100%; display: none; pointer-events: none; will-change: transform; }
+.canvas-guides[data-shown] { display: block; }
+.canvas-guide, .canvas-gap { fill: none; vector-effect: non-scaling-stroke; }
+.canvas-guide { stroke: var(--color-accent, var(--color-accent-ink)); stroke-width: 1px; stroke-dasharray: 4 3; }
+.canvas-gap { stroke: var(--hue-red, #E5484D); stroke-width: 1.5px; }
 .canvas-marquee { position: absolute; box-sizing: border-box; pointer-events: none;
   border: calc(1px * var(--inv, 1)) solid var(--color-accent, var(--color-accent-ink));
   background: color-mix(in oklab, var(--color-accent, var(--color-accent-ink)) 10%, transparent); }

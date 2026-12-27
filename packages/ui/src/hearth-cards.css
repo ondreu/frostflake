@@ -118,6 +118,6 @@
   .artifact-runner [data-ui="field"] { min-height: 44px; font-size: 16px; }
   .artifact-runner button[data-ui="day"] { min-height: 60px; }
   .artifact-runner [data-ui="month"] > button[data-ui="day"] { min-height: 44px; justify-content: center; }
-  .artifact-runner [data-ui="habit"] > [data-ui="week"] { flex: 1 1 100%; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .artifact-runner [data-ui="habit"] > [data-ui="week"] { flex: 1 1 100%; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
   .artifact-runner button[data-ui="tick"] { width: min(100%, 44px); height: auto; aspect-ratio: 1; font-size: 12px; justify-self: center; }
 }

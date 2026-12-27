@@ -2,7 +2,7 @@ import "./hearth-cards.css";
 import { newId } from "./id.ts";
 import { createStableHeartbeat } from "./heartbeat-timer.ts";
 import type { ArtifactDomNode } from "./artifact-vm-types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { artifactBusy, artifactDomElements, artifactFields, parseArtifactHtml, type ArtifactDomEvent } from "./artifact-dom";
 import { ARTIFACT_INLINE_MAX_BYTES, artifactSourceBytes } from "./artifact-runner-policy";
 import { createClickPass, noteToOpen, type ClickRefusal } from "./artifact-gesture.ts";
@@ -10,6 +10,7 @@ import type { ArtifactRun, StopReason } from "./artifact-runs.ts";
 import { stopText } from "./artifact-stops.ts";
 import { startArtifactVm, type ArtifactVmError } from "./artifact-vm";
 import { loadArtifactProfile } from "./artifact-profile";
+import { subscribeArtifactPermissions } from "./artifact-permissions";
 import { t } from "./i18n";
 
 export type ArtifactBridgeRequest = {
@@ -21,6 +22,7 @@ export type ArtifactBridgeRequest = {
 };
 const STOPS: Record<ArtifactVmError, StopReason> = { "too-large": "too-large", timeout: "timeout", runtime: "error", worker: "sandbox" };
 
+export type ArtifactIdle = { text: string; run: string; still: ReactNode };
 export type ArtifactRunnerProps = {
   source: string;
   byteLen?: number;
@@ -31,6 +33,8 @@ export type ArtifactRunnerProps = {
   stateVersion?: string | null;
   /** Visibility gate used by Hearth to terminate workers outside the viewport. */
   active?: boolean;
+  /** `active` says whether it is in sight, so it need not look for itself. */
+  placed?: boolean;
   /** Called on worker activity so the per-card watchdog can tell a live card. */
   onHeartbeat?: () => void;
   /** Called every 2 s while running so a silent busy loop is still a heartbeat. */
@@ -42,6 +46,8 @@ export type ArtifactRunnerProps = {
   autoRun?: boolean;
   /** Why it waits for the button, and what the button says then. */
   waiting?: { text: string; run: string };
+  /** For a page that can be looked at without its scripts: what it says, how the button reads, and the page itself, all until it runs. */
+  idle?: ArtifactIdle;
   /** What it does now, and why it stopped or waits. */
   onState?: (state: ArtifactRun["state"], why?: string) => void;
   /** An error in its code that did not stop it, or a call that was refused. */
@@ -65,11 +71,27 @@ function keepDraft(key: string, field: string, value: string) {
 }
 
 /** Forget typed text when its vault closes. */
-export function clearArtifactDrafts() { drafts.clear(); }
+export function clearArtifactDrafts() { drafts.clear(); pictures.clear(); }
+
+/**
+ * What each card last showed, for this session only: a card that opens again
+ * shows it at once, without taking input, until its own code has drawn anew.
+ * Only a card that may run gets its picture, and any change of what cards may
+ * do forgets them all.
+ */
+const pictures = new Map<string, { source: string; tree: ArtifactDomNode }>();
+const MAX_PICTURES = 12;
+subscribeArtifactPermissions(() => pictures.clear());
+
+function keepPicture(key: string, source: string, tree: ArtifactDomNode) {
+  pictures.delete(key);
+  pictures.set(key, { source, tree });
+  while (pictures.size > MAX_PICTURES) pictures.delete(pictures.keys().next().value!);
+}
 
 export function ArtifactRunner({
-  source, byteLen, profile, title = t("artifact.html", "HTML artifact"), className = "", height, stateVersion, active = true, onRun,
-  onRequest, autoRun, onHeartbeat, onWatchdogTick, refreshKey, draftKey, waiting, onState, onProblem, onRest,
+  source, byteLen, profile, title = t("artifact.html", "HTML artifact"), className = "", height, stateVersion, active = true, placed = false, onRun,
+  onRequest, autoRun, onHeartbeat, onWatchdogTick, refreshKey, draftKey, waiting, idle, onState, onProblem, onRest,
 }: ArtifactRunnerProps) {
   const [running, setRunning] = useState(Boolean(autoRun));
   // Auto-run is permission-derived by the host and may become true after the
@@ -85,13 +107,17 @@ export function ArtifactRunner({
     }
   }, [autoRun]);
   const [attempt, setAttempt] = useState(0);
-  const [snapshot, setSnapshot] = useState<ArtifactDomNode | null>(null);
+  const [snapshot, setSnapshot] = useState<ArtifactDomNode | null>(() => {
+    const last = autoRun && draftKey ? pictures.get(draftKey) : undefined;
+    return last?.source === source ? last.tree : null;
+  });
   // Between two workers of the same card (scrolled away and back) the last
   // picture stays, but takes no input: its node ids belong to the old worker.
-  const [stale, setStale] = useState(false);
+  const [stale, setStale] = useState(snapshot !== null);
   const container = useRef<HTMLElement | null>(null);
-  const [near, setNear] = useState(false);
+  const [near, setNear] = useState(placed);
   useEffect(() => {
+    if (near) return;
     if (!container.current || typeof IntersectionObserver === "undefined") {
       setNear(true);
       return;
@@ -135,6 +161,7 @@ export function ArtifactRunner({
       clearTimeout(patience);
       setSnapshot(latest);
       setStale(false);
+      if (draftKey) keepPicture(draftKey, source, latest);
     };
     const patience = setTimeout(settle, 3_000);
     const stop = () => {
@@ -234,7 +261,7 @@ export function ArtifactRunner({
     return () => { ticker.current.stop(); report.current.onRest?.(); };
   }, [running, active, Boolean(onWatchdogTick)]);
 
-  const why = tooLarge ? stopText("too-large") : failure || (!running ? waiting?.text : undefined);
+  const why = tooLarge ? stopText("too-large") : failure || (!running ? waiting?.text ?? idle?.text : undefined);
   const state: ArtifactRun["state"] = tooLarge || failure ? "stopped" : !running ? "waiting" : near && active ? "running" : "off-screen";
   useEffect(() => { report.current.onState?.(state, why || undefined); }, [state, why]);
   useEffect(() => () => report.current.onState?.("off-screen"), []);
@@ -248,7 +275,8 @@ export function ArtifactRunner({
         if (failure) setAttempt((previous) => previous + 1);
         setRunning(true);
       });
-    }}>{failure ? t("artifact.runAgain", "Run again") : waiting?.run ?? t("artifact.run", "Run artifact")}</button>}
+    }}>{failure ? t("artifact.runAgain", "Run again") : waiting?.run ?? idle?.run ?? t("artifact.run", "Run artifact")}</button>}
+    {(!running || failure || tooLarge) && idle?.still}
     {running && !failure && !tooLarge && <div className={className} style={{ maxHeight: height, overflow: "auto", position: "relative", isolation: "isolate" }} inert={stale && snapshot !== null || undefined}>
       {snapshot ? artifactDomElements(snapshot, send) : <p role="status" className="artifact-starting">{t("artifact.starting", "Loading card…")}</p>}
     </div>}

@@ -2,7 +2,7 @@ import { newId } from "./id.ts";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { ArtifactRecord, ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
-import { ArtifactRunner, clearArtifactDrafts } from "./artifact-runner";
+import { ArtifactRunner, clearArtifactDrafts, type ArtifactIdle } from "./artifact-runner";
 import { createArtifactBridgeGuard } from "./hearth-bridge-guard";
 import { artifactAsks, describeAsks, newAsks } from "./artifact-asks.ts";
 import { clickRefusal, type ClickRefusal } from "./artifact-gesture.ts";
@@ -125,17 +125,20 @@ function artifactStateRecords(source: string): ArtifactRecord[] {
   return records.filter((record) => !("del" in record) && !deleted.has(record.id));
 }
 
-export function ArtifactView({ host, path, selection, fence, fallbackSource = "", hearthId, visible = true,
+export function ArtifactView({ host, path, selection, fence, fallbackSource = "", hearthId, visible,
   templateId, allowTemplateAutorun = false, frequentNotes, selectedNotePath, onOpenNote, onOpenTasks,
-  onVaultChanged, onTemplateAutorun, embedded = false, sessionOnly = false, ephemeralPermissions = false, titleOverride, profileOverride, onHeartbeat, onWatchdogTick, onRest, onUndo, refreshKey, keepDrafts = false, fit = false }: {
+  onVaultChanged, onTemplateAutorun, embedded = false, sessionOnly = false, ephemeralPermissions = false, titleOverride, profileOverride, onHeartbeat, onWatchdogTick, onRest, onUndo, refreshKey, keepDrafts = false, fit = false, idle }: {
   host: NoteHost;
   path?: string;
   selection?: ArtifactSelection;
   fence?: ArtifactFence;
+  /** What a page shows that does not run its scripts. */
+  idle?: ArtifactIdle;
   /** As tall as its content, where nothing else says how tall. */
   fit?: boolean;
   fallbackSource?: string;
   hearthId?: string;
+  /** Whether it is in sight, where what holds the page knows; else the page finds out itself. */
   visible?: boolean;
   templateId?: string;
   allowTemplateAutorun?: boolean;
@@ -559,7 +562,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     ? <p role="status">{message ?? t("artifact.loading", "Loading artifact…")}</p>
     : <ArtifactRunner
     key={`${instance}:${hash ?? ""}:${remembered}:${vaultApi ? permissionVersion : 0}`}
-    active={visible}
+    active={visible ?? true}
+    placed={visible !== undefined}
     refreshKey={refreshKey}
     draftKey={hearthId || keepDrafts ? sessionKey : undefined}
     source={snapshot?.source ?? fallbackSource}
@@ -580,6 +584,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       return hasArtifactPermission(permissionVaultKey, instance, "run", hash);
     }}
     waiting={waiting}
+    idle={idle}
     onState={hash ? (state, why) => noteRun(instance, hash, state, why) : undefined}
     onProblem={(text) => noteRunError(instance, text)}
     onRequest={onRequest}

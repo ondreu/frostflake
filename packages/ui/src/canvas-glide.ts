@@ -131,3 +131,9 @@ export function onPixels(view: View, at: { x: number; y: number }, ratio: number
   const whole = (offset: number, start: number) => Math.round((start + offset) * ratio) / ratio - start;
   return { scale: view.scale, x: whole(view.x, at.x), y: whole(view.y, at.y) };
 }
+
+/** Where a picture of the board that was painted at `painted` has to stand to show `view`. */
+export function cameraView(view: View, painted: View): View {
+  const scale = view.scale / painted.scale;
+  return { scale, x: view.x - painted.x * scale, y: view.y - painted.y * scale };
+}

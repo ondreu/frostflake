@@ -352,6 +352,26 @@ export function drawCurve(curve: Curve): { path: string; middle: Point } {
   return { path, middle: pointAlong(points, lengthOf(points) / 2) };
 }
 
+/** An arrowhead: how far its tip reaches past the end of its line, how far back it goes, and half its width. */
+const ARROW = { tip: 1.75, back: 15.75, half: 8.75 };
+
+/**
+ * The arrowheads at the ends of a way, as one SVG path, or "" for none. They
+ * are drawn as shapes and not as SVG markers, which WebKit draws so slowly
+ * that a board of a few hundred connections stood still.
+ */
+export function arrowPath(curve: Curve, ends: { from: boolean; to: boolean }): string {
+  const points = corners(curve);
+  if (points.length < 2) return "";
+  const head = (tip: Point, before: Point) => {
+    const length = Math.hypot(tip.x - before.x, tip.y - before.y);
+    const [x, y] = [(tip.x - before.x) / length, (tip.y - before.y) / length];
+    const [bx, by] = [tip.x - x * ARROW.back, tip.y - y * ARROW.back];
+    return `M ${tip.x + x * ARROW.tip} ${tip.y + y * ARROW.tip} L ${bx - y * ARROW.half} ${by + x * ARROW.half} L ${bx + y * ARROW.half} ${by - x * ARROW.half} Z`;
+  };
+  return [ends.from ? head(points[0], points[1]) : "", ends.to ? head(points[points.length - 1], points[points.length - 2]) : ""].filter(Boolean).join(" ");
+}
+
 /** An edge as an SVG path, and the middle of its way for the label. */
 export function edgeGeometry(from: Rect, to: Rect, fromSide?: Side, toSide?: Side) {
   return drawCurve(edgeCurve(from, to, fromSide, toSide));
@@ -466,11 +486,6 @@ export function connectChange(id: string, fromNode: string, fromSide: Side, toNo
 /** The way from one side of a card to a free point, for an edge being drawn. */
 export function pendingEdgeCurve(from: Rect, fromSide: Side, to: Point, toSide?: Side, toBox?: Rect): Curve {
   return route({ ...anchor(from, fromSide), side: fromSide, box: from }, { x: to.x, y: to.y, side: toSide, box: toBox });
-}
-
-/** A path from one side of a card to a free point, for an edge being drawn. */
-export function pendingEdgePath(from: Rect, fromSide: Side, to: Point, toSide?: Side, toBox?: Rect): string {
-  return drawCurve(pendingEdgeCurve(from, fromSide, to, toSide, toBox)).path;
 }
 
 export type EdgeEnd = "from" | "to";

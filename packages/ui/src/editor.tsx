@@ -176,6 +176,7 @@ export type EditorProps = {
 const InboxRules = lazy(() => import("./rules-settings").then((module) => ({ default: module.InboxRules })));
 const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ default: module.CanvasView })));
 const ArtifactPage = lazy(() => import("./artifact-page"));
+const HtmlPage = lazy(() => import("./html-page"));
 const WorkbookView = lazy(() => import("./workbook-view"));
 const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ default: module.DrawingEditor })));
 /** Runs when the page has nothing to do, or after `later` ms where it cannot tell (WebKit). Returns the way to call it off. */
@@ -2448,7 +2449,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {shownAttachment && (
         <section className="att-view" key={shownFile ? `file ${shownFile.id}` : shownAttachment.path} data-file={shownAttachment.path}>
           {shownFile && <FilePage file={shownFile} canWrite={canWrite} tools={fileTools} />}
-          {!shownFile && !isArtifactPath(shownAttachment.path) && <DocHeader path={shownAttachment.path} name={baseName(shownAttachment.path)} />}
+          {!shownFile && !/\.html$/i.test(shownAttachment.path) && <DocHeader path={shownAttachment.path} name={baseName(shownAttachment.path)} />}
           {shownAttachment.kind.kind === "text" && (
             isArtifactPath(shownAttachment.path)
               ? <Suspense fallback={<p role="status">{t("artifact.loading", "Loading artifact…")}</p>}>
@@ -2458,6 +2459,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     onRename={canWrite && host.moveNote ? (name) => renameTitle(shownAttachment.path, name) : undefined} />}
                   onOpenNote={(next) => openPath(next)} onOpenTasks={() => selectView(TASKS)} onChanged={refreshFiles}
                   onAskAi={aiVisible ? () => openAiBeside(t("artifact.askDraft", "Change the artifact [[{name}]]: ", { name: noteName(shownAttachment.path) })) : undefined} />
+              </Suspense>
+              : /\.html$/i.test(shownAttachment.path)
+              ? <Suspense fallback={<p role="status">{t("htmlPage.loading", "Loading page…")}</p>}>
+                <HtmlPage host={host} path={shownAttachment.path} title={baseName(shownAttachment.path)}
+                  onOpenNote={(next) => openPath(next)} onOpenTasks={() => selectView(TASKS)} onChanged={refreshFiles} />
               </Suspense>
               : <TextView host={host} path={shownAttachment.path} language={shownAttachment.kind.language} />
           )}
@@ -2482,7 +2488,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           openPath={(next, at) => void openPath(next, at)} />
       </Suspense>}
       {note && noteShown && !activeTab.workbook && (
-        <section onBlur={(event) => {
+        <section className={view === "preview" && isSheet(note.path) ? "sheet-page" : undefined} onBlur={(event) => {
           if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
           <div ref={setMediaTarget} />

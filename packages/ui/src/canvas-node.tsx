@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useRef, type CSSProperties, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import {
-  canvasColor, drawCurve, edgeCurve, edgeSides, looseEdgeCurve,
+  arrowPath, canvasColor, drawCurve, edgeCurve, edgeSides, looseEdgeCurve,
   type CanvasEdge, type CanvasNode, type Corner, type Curve, type EdgeEnd, type Point, type Rect, type Side,
 } from "./canvas";
 import { FileCard, GroupBackground, TextCard, fileName, type CardContext } from "./canvas-card";
@@ -14,9 +14,6 @@ import { t } from "./i18n";
 
 export const SIDES: Side[] = ["top", "right", "bottom", "left"];
 const CORNERS: Corner[] = ["nw", "ne", "sw", "se"];
-/** The paints of an edge: the default, and the selection's accent. */
-export const EDGE = "var(--canvas-edge)";
-export const ACCENT = "var(--color-accent, var(--color-accent-ink))";
 
 /** How a card is named to assistive technology and in connection labels. */
 export function nodeLabel(node: CanvasNode): string {
@@ -149,15 +146,13 @@ export function drawnCurve(edge: CanvasEdge, from: Rect, to: Rect, loose: LooseE
   return looseEdgeCurve(kept, side, loose.end, loose.point);
 }
 
-/** The arrowheads of a board: one marker per paint, because a marker does not take its edge's color. */
-export const arrowId = (uid: string, paint: string) => `canvas-arrow-${uid}-${paint.replace(/[^\w]+/g, "_")}`;
-
-export const BoardEdge = memo(function BoardEdge({ edge, from, to, loose, selected, held, uid, calls }: {
-  edge: CanvasEdge; from: CanvasNode; to: CanvasNode; loose: LooseEnd | null; selected: boolean; held: boolean; uid: string; calls: BoardCalls;
+export const BoardEdge = memo(function BoardEdge({ edge, from, to, loose, selected, held, calls }: {
+  edge: CanvasEdge; from: CanvasNode; to: CanvasNode; loose: LooseEnd | null; selected: boolean; held: boolean; calls: BoardCalls;
 }) {
-  const { path, middle } = drawCurve(drawnCurve(edge, from, to, loose));
+  const curve = drawnCurve(edge, from, to, loose);
+  const { path, middle } = drawCurve(curve);
   const color = canvasColor(edge.color);
-  const arrow = `url(#${arrowId(uid, selected ? ACCENT : color ?? EDGE)})`;
+  const arrows = [edge.fromArrow && "from", edge.toArrow && "to"].filter(Boolean).join(" ");
   return (
     <g className={`canvas-edge${selected ? " selected" : ""}${held ? " held" : ""}`}
       onPointerEnter={(event) => { if (event.pointerType !== "touch") calls.hoverEdge(edge.id); }} onPointerLeave={() => calls.hoverEdge(null)}
@@ -166,7 +161,8 @@ export const BoardEdge = memo(function BoardEdge({ edge, from, to, loose, select
       aria-label={`${t("canvas.connection", "Connection")}: ${nodeLabel(from)} → ${nodeLabel(to)}${edge.label ? ` (${edge.label})` : ""}`}
       onFocus={() => calls.edgeFocused(edge.id)}>
       <path className="canvas-edge-hit" d={path} />
-      <path className="canvas-edge-line" d={path} markerEnd={edge.toArrow ? arrow : undefined} markerStart={edge.fromArrow ? arrow : undefined} />
+      <path className="canvas-edge-line" d={path} />
+      {arrows && <path className="canvas-edge-arrow" data-arrows={arrows} d={arrowPath(curve, { from: edge.fromArrow, to: edge.toArrow })} />}
       {edge.label && <text x={middle.x} y={middle.y} textAnchor="middle" dominantBaseline="middle">{edge.label}</text>}
     </g>
   );

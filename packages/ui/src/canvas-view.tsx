@@ -1,10 +1,10 @@
 import {
-  lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState,
+  lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState,
   type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
 import {
-  GRID, NOTHING, anchor, bounds, canvasColor, clickSelect, connectChange, deleteChanges, edgeGeometry, edgeSides, fit, keepSame,
-  groupsInOrder, isSelected, movedWith, nearestSide, newCanvasId, nodeAt, parseCanvas, pendingEdgeCurve, pendingEdgePath, rectBetween,
+  GRID, NOTHING, anchor, arrowPath, bounds, canvasColor, clickSelect, connectChange, deleteChanges, edgeGeometry, edgeSides, fit, keepSame,
+  groupsInOrder, isSelected, movedWith, nearestSide, newCanvasId, nodeAt, parseCanvas, drawCurve, pendingEdgeCurve, rectBetween,
   reconnectChange, reconnected, rectSelect, snapMove, snapResize, curvePoint, wheelZoom, ZOOM_STEP,
   type Canvas, type CanvasNode, type Corner, type EdgeEnd, type Gap, type Guide, type Point, type Rect,
   type Selection, type Side, type TextSize,
@@ -15,9 +15,10 @@ import { t } from "./i18n";
 import { writeProperty } from "./base-write";
 import { useSettings } from "./settings";
 import { viewShowing, type GlideEdge, type View } from "./canvas-glide";
+import { CanvasGuides } from "./canvas-guides";
 import { useBoardView, useCanvasGlide, type BoardView } from "./use-canvas-glide";
 import type { CardContext } from "./canvas-card";
-import { ACCENT, BoardCard, BoardEdge, EDGE, arrowId, drawnCurve, type BoardCalls, type CardLook } from "./canvas-node";
+import { BoardCard, BoardEdge, drawnCurve, type BoardCalls, type CardLook } from "./canvas-node";
 import { anchored, fitSize, groupFit } from "./canvas-fit";
 import { inSight, onScreen, toolbarPlace } from "./canvas-place";
 import { fileCardSize, soleFence } from "./canvas-embed";
@@ -134,15 +135,17 @@ function useBarPlace(bar: HTMLElement | null, frame: RefObject<HTMLElement | nul
   };
   const latest = useRef({ place, measure });
   latest.current = { place, measure };
-  useLayoutEffect(() => { latest.current.measure(); });
+  useLayoutEffect(() => { latest.current.measure(); }, [bar]);
+  // Only placed, not measured: that would have the browser lay the board out once more for every step of a drag.
+  useLayoutEffect(() => { latest.current.place(); });
   useEffect(() => follow(() => latest.current.place()), [follow]);
-  // The bar itself changes size: it loads, and it opens a field for a link.
+  // The bar changes size: it loads, and it opens a field for a link. So do the frame and what else stands on it.
   useEffect(() => {
     if (!bar) return;
     const watch = new ResizeObserver(() => latest.current.measure());
-    watch.observe(bar);
+    for (const part of [bar, frame.current, frame.current?.querySelector(".canvas-zoombar")]) if (part) watch.observe(part);
     return () => watch.disconnect();
-  }, [bar]);
+  }, [bar, frame]);
 }
 
 // A JSON Canvas editor (jsoncanvas.org/spec/1.0) in the manner of Obsidian's:
@@ -190,6 +193,9 @@ const MIDDLE_PASTE = 400;
 /** How long a paste chosen in the menu may take to arrive: a desktop asks the system for it. */
 const MENU_PASTE = 3000;
 
+/** So many cards moved at once are still drawn lifted, each with its shadow. */
+const LIFTED = 12;
+
 /** Room a group's label takes above it. */
 const LABEL_ROOM = 36;
 /** Room the phone's formatting tools take on the keyboard. */
@@ -205,6 +211,9 @@ const pictureUnder = (target: EventTarget): Element | null => (target instanceof
   && !target.closest(`${CONTROLS}, a, button, [draggable="true"], [contenteditable="true"]`) ? target : null);
 
 const boxOf = (node: Rect): Rect => ({ x: node.x, y: node.y, width: node.width, height: node.height });
+
+/** What a card or an edge was last drawn from, and what came of it. */
+type Drawn = { from: unknown[]; element: ReactNode };
 
 const NO_GUIDES: { lines: Guide[]; gaps: Gap[] } = { lines: [], gaps: [] };
 /** Whether something under the pointer, in a card in use, scrolls. */
@@ -261,8 +270,6 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
   onDraft?: (path: string, text: string) => void;
 }) {
   const frame = useRef<HTMLDivElement>(null);
-  /** Marker ids stay unique when two canvases are open. */
-  const uid = useId().replace(/[^\w-]/g, "");
   const gesture = useRef<Gesture | null>(null);
   /** Touch points on the frame, for a two-finger pinch. */
   const touches = useRef(new Map<number, Point>());
@@ -331,6 +338,13 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
   /** Where a card picked from the menu goes; the toolbar's go in the middle. */
   const addAt = useRef<Point | undefined>(undefined);
   const { settings } = useSettings();
+  /** The last place of the pointer in a drag, until the cards are there. */
+  const dragAt = useRef<{ clientX: number; clientY: number; altKey: boolean } | null>(null);
+  const dragRun = useRef(0);
+  const dragStepRef = useRef(() => {});
+  useEffect(() => () => cancelAnimationFrame(dragRun.current), []);
+  const drawnCards = useRef(new Map<string, Drawn>());
+  const drawnEdges = useRef(new Map<string, Drawn>());
   const latest = useRef(note);
   latest.current = note;
   const queue = useRef<Promise<void>>(Promise.resolve());
@@ -930,6 +944,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
         const held = gesture.current;
         if (held?.kind === "move" || held?.kind === "resize") {
           // The drag is dropped unsaved: its cards go back to the file's places.
+          dragAt.current = null;
           const ids = held.kind === "move" ? held.along.map((item) => item.id) : [held.id];
           setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))));
         }
@@ -1070,12 +1085,23 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
       setRewire({ id: held.id, end: held.end, point, target: over ? { id: over.id, side: nearestSide(over, point) } : undefined });
       return;
     }
-    const options = { enabled: !event.altKey, threshold: SNAP / scale, grid: GRID };
     if (held.kind === "pan") {
       frame.current?.toggleAttribute("data-panning", true);
       jump({ ...held.view, x: held.view.x + event.clientX - held.x, y: held.view.y + event.clientY - held.y });
       return;
     }
+    // A mouse may tell of many moves between two pictures: the cards take the last of them.
+    dragAt.current = { clientX: event.clientX, clientY: event.clientY, altKey: event.altKey };
+    dragRun.current ||= requestAnimationFrame(() => { dragRun.current = 0; dragStepRef.current(); });
+  };
+
+  /** Takes what is dragged to where the pointer last was. */
+  const dragStep = () => {
+    const [held, event] = [gesture.current, dragAt.current];
+    dragAt.current = null;
+    if (!event || (held?.kind !== "move" && held?.kind !== "resize")) return;
+    const { scale } = viewRef.current;
+    const options = { enabled: !event.altKey, threshold: SNAP / scale, grid: GRID };
     const dx = (event.clientX - held.x) / scale;
     const dy = (event.clientY - held.y) / scale;
     if (held.kind === "resize") {
@@ -1098,8 +1124,11 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     setGuides({ lines: result.guides, gaps: result.gaps });
     draftMove(held.along, held.dx, held.dy);
   };
+  dragStepRef.current = dragStep;
 
   const endGesture = (event: PointerEvent<HTMLDivElement>, cancelled = false) => {
+    if (cancelled) dragAt.current = null;
+    else dragStep();
     touches.current.delete(event.pointerId);
     if (touches.current.size < 2) pinch.current = null;
     pressing.current = false;
@@ -1434,8 +1463,19 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
   const single = selectedNodes.length + selectedEdges.length === 1;
 
   const aim = (pending ?? (gesture.current?.kind === "rewire" ? rewire : null))?.target;
+  const [pickedNodes, pickedEdges] = [new Set(selection.nodes), new Set(selection.edges)];
+  /** Something drawn before from the same things is the same element, and React passes over it without looking inside. */
+  const drawnBefore = (kind: Map<string, Drawn>, id: string, from: unknown[], draw: () => ReactNode): ReactNode => {
+    const before = kind.get(id);
+    if (before && before.from.length === from.length && before.from.every((part, at) => part === from[at])) return before.element;
+    const element = draw();
+    kind.set(id, { from, element });
+    return element;
+  };
+  if (drawnCards.current.size > 2 * nodes.length + 100) drawnCards.current.clear();
+  if (drawnEdges.current.size > 2 * edges.length + 100) drawnEdges.current.clear();
   const card = (node: CanvasNode) => {
-    const selected = selection.nodes.includes(node.id);
+    const selected = pickedNodes.has(node.id);
     const edited = editedId === node.id;
     const look: CardLook = {
       selected, edited, active: selected && single && !edited, corners: selected && single, moving: !!drafts[node.id],
@@ -1447,15 +1487,24 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
       : node.type === "file" && noteEdit === node.id
         ? <NoteEditor host={host} path={node.file} vaultKey={vaultKey} toolbar={formatBar} onSaved={setWritten} onDone={finishNote}
           onStatus={onStatus} openPath={onOpen} onDraft={onDraft} /> : undefined;
-    return <BoardCard key={node.id} node={node} text={node.type === "text" ? pendingCardText(node) : undefined} look={look} host={host} ctx={ctx} canWrite={canWrite}
-      saved={node.type === "file" && written?.path === node.file ? written : undefined} editor={editor}
-      onText={canWrite && node.type === "text" ? writerOf(node.id) : undefined} calls={cardCalls} />;
+    const text = node.type === "text" ? pendingCardText(node) : undefined;
+    const now = node.type === "file" && written?.path === node.file ? written : undefined;
+    return drawnBefore(drawnCards.current, node.id, [node, text, host, ctx, canWrite, now, editor, cardCalls, ...Object.values(look)],
+      () => <BoardCard key={node.id} node={node} text={text} look={look} host={host} ctx={ctx} canWrite={canWrite}
+        saved={now} editor={editor} onText={canWrite && node.type === "text" ? writerOf(node.id) : undefined} calls={cardCalls} />);
+  };
+  const edgeOf = (edge: (typeof edges)[number]) => {
+    const [from, to, free] = [byId.get(edge.fromNode)!, byId.get(edge.toNode)!, loose?.id === edge.id ? loose : null];
+    const [picked, held] = [pickedEdges.has(edge.id), rewire?.id === edge.id];
+    return drawnBefore(drawnEdges.current, edge.id, [edge, from, to, free, picked, held, cardCalls],
+      () => <BoardEdge key={edge.id} edge={edge} from={from} to={to} loose={free} selected={picked} held={held} calls={cardCalls} />);
   };
 
   // The edges layer covers every card and the edge being drawn, with room.
   const pendingFrom = pending ? byId.get(pending.from) : undefined;
   const layer = (() => {
-    const all = bounds(nodes) ?? { x: 0, y: 0, width: 0, height: 0 };
+    // Where the file has the cards: a card dragged further is still drawn, and the layer does not change with each move.
+    const all = bounds(parsed.canvas.nodes) ?? { x: 0, y: 0, width: 0, height: 0 };
     const left = Math.min(all.x, pending?.point.x ?? all.x) - 600;
     const top = Math.min(all.y, pending?.point.y ?? all.y) - 600;
     const right = Math.max(all.x + all.width, pending?.point.x ?? all.x) + 600;
@@ -1541,9 +1590,6 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
       ...(canWrite ? ["-" as const, item("delete", "trash", t("canvas.delete", "Delete"), removeSelection, { danger: true })] : []),
     ];
   };
-  const paints = new Set(shownEdges.filter((edge) => edge.toArrow || edge.fromArrow)
-    .map((edge) => (selection.edges.includes(edge.id) ? ACCENT : canvasColor(edge.color) ?? EDGE)));
-  if (pending) paints.add(ACCENT);
   const counts = `${nodes.length === 1 ? t("canvas.oneCard", "1 card") : t("canvas.cards", "{count} cards", { count: nodes.length })}, ${
     edges.length === 1 ? t("canvas.oneConnection", "1 connection") : t("canvas.connections", "{count} connections", { count: edges.length })}`;
   const stack = history.current;
@@ -1552,6 +1598,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     <section className="canvas-view" aria-label={t("canvas.region", "Canvas")}>
       <div ref={frame} className="canvas-frame" tabIndex={0} role="application"
         aria-label={t("canvas.application", "Canvas")}
+        data-many={Object.keys(drafts).length > LIFTED || undefined}
+        onPointerOver={(event) => board.reached(event.target)} onFocus={(event) => board.reached(event.target)}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove}
         onPointerUp={(event) => endGesture(event)} onPointerCancel={(event) => endGesture(event, true)}
         onPointerLeave={() => { pointer.current = null; }} onContextMenu={onContextMenu}
@@ -1559,33 +1607,21 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
         onCopy={onCopy} onCut={(event) => onCopy(event, canWrite)} onPaste={onPaste}
         onDragStart={onDragStart} onDoubleClick={onDoubleClick} onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
         <div className="canvas-texture" aria-hidden="true" />
-        <div className="canvas-plane">
+        <div className="canvas-camera"><div className="canvas-plane">
           {groupsInOrder(nodes).map(card)}
           {(box || pending) && (
             <svg className="canvas-edges" style={{ left: layer.x, top: layer.y }}
               width={layer.width} height={layer.height}
               viewBox={`${layer.x} ${layer.y} ${layer.width} ${layer.height}`}>
-              {shownEdges.map((edge) => <BoardEdge key={edge.id} edge={edge} from={byId.get(edge.fromNode)!} to={byId.get(edge.toNode)!}
-                loose={loose?.id === edge.id ? loose : null} selected={selection.edges.includes(edge.id)} held={rewire?.id === edge.id} uid={uid} calls={cardCalls} />)}
-              {pending && pendingFrom && (
-                <path className="canvas-edge-pending" data-glide="pending" markerEnd={`url(#${arrowId(uid, ACCENT)})`}
-                  d={pendingEdgePath(pendingFrom, pending.fromSide, pending.target
-                    ? anchor(byId.get(pending.target.id)!, pending.target.side) : pending.point, pending.target?.side, pending.target && byId.get(pending.target.id))} />
-              )}
-              <defs>
-                {[...paints].map((paint) => (
-                  <marker key={paint} id={arrowId(uid, paint)} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                    <path d="M0 0L10 5L0 10z" style={{ fill: paint }} />
-                  </marker>
-                ))}
-              </defs>
-              {/* Always there: a line that comes and goes in the page has the browser work out the style of every card again. */}
-              <path className="canvas-guide" d={guides.lines.map(({ axis, at, from, to }) => (axis === "x" ? `M${at} ${from - 20}V${to + 20}` : `M${from - 20} ${at}H${to + 20}`)).join("")} />
-              <path className="canvas-gap" d={guides.gaps.map(({ axis, at, from, to }) => {
-                const tick = 6 / view.scale;
-                return axis === "x" ? `M${from} ${at - tick}V${at + tick}M${from} ${at}H${to}M${to} ${at - tick}V${at + tick}`
-                  : `M${at - tick} ${from}H${at + tick}M${at} ${from}V${to}M${at - tick} ${to}H${at + tick}`;
-              }).join("")} />
+              {shownEdges.map(edgeOf)}
+              {pending && pendingFrom && (() => {
+                const to = pending.target && byId.get(pending.target.id);
+                const curve = pendingEdgeCurve(pendingFrom, pending.fromSide, to ? anchor(to, pending.target!.side) : pending.point, pending.target?.side, to);
+                return <g data-glide="pending">
+                  <path className="canvas-edge-pending" d={drawCurve(curve).path} />
+                  <path className="canvas-edge-arrow pending" data-arrows="to" d={arrowPath(curve, { from: false, to: true })} />
+                </g>;
+              })()}
             </svg>
           )}
           {nodes.filter((node) => node.type !== "group").map(card)}
@@ -1606,7 +1642,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
             </svg>
           )}
           {marquee && <div className="canvas-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
-        </div>
+        </div></div>
+        <CanvasGuides board={board} lines={guides.lines} gaps={guides.gaps} />
 
         {problems.length > 0 && (
           <details className="notice canvas-problems">

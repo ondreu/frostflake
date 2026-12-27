@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { edgeCurve, edgeSides, type Rect } from "../src/canvas.ts";
-import { CanvasGlide, viewBetween, viewShowing, type GlideEdge } from "../src/canvas-glide.ts";
+import { cameraView, CanvasGlide, viewBetween, viewShowing, type GlideEdge } from "../src/canvas-glide.ts";
 
 const at = (x: number, y: number): Rect => ({ x, y, width: 200, height: 100 });
 const edge = (a: Rect, b: Rect): GlideEdge => {
@@ -77,4 +77,15 @@ test("the view moves only as far as a card out of sight needs", () => {
   assert.deepEqual(viewShowing(view, at(0, -400), 800, 600), { scale: 0.5, x: 10, y: 24 + 200 });
   const all = { x: -4000, y: -4000, width: 9000, height: 9000 };
   assert.equal(viewShowing(view, all, 800, 600), view, "a group larger than the board already fills it");
+});
+
+test("the camera shows every point of a painted board where the view has it, and enlarges nothing once it is painted there", () => {
+  const painted = { scale: 0.5, x: 40, y: -20 }, view = { scale: 1.4, x: -300, y: 75 };
+  const camera = cameraView(view, painted);
+  for (const point of [0, 100, -950]) {
+    assert.ok(Math.abs(camera.x + camera.scale * (painted.x + painted.scale * point) - (view.x + view.scale * point)) < 1e-9);
+    assert.ok(Math.abs(camera.y + camera.scale * (painted.y + painted.scale * point) - (view.y + view.scale * point)) < 1e-9);
+  }
+  assert.deepEqual(cameraView(view, view), { scale: 1, x: 0, y: 0 });
+  assert.deepEqual(cameraView({ ...view, x: view.x + 24 }, view), { scale: 1, x: 24, y: 0 }, "a pan moves the picture and paints nothing");
 });

@@ -187,6 +187,8 @@ async function journey(name, viewport, phone, colorScheme) {
     await page.goBack();
     await menu.waitFor({ state: "hidden" });
     assert.equal(await hearth.count(), 1, `${name}: Back closed only the sheet`);
+    // The habits stand below the first view: without them there is nothing to measure.
+    await page.locator('.hearth-card-body button[data-ui="tick"]').first().waitFor({ state: "attached" });
     const small = await page.evaluate(() => [...document.querySelectorAll('.hearth-card-body button[data-ui]:not([data-ui="check"]):not([data-ui="meta"] *)')]
       .filter((node) => node.offsetParent && node.getBoundingClientRect().height < 36).map((node) => node.outerHTML.slice(0, 90)));
     assert.deepEqual(small, [], `${name}: controls too small for a finger`);
