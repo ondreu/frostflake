@@ -91,6 +91,7 @@ function useTyping() {
 
 /** Whether the user's own other devices get this setup. */
 const useOwnDevices = (): string => useSyncExternalStore(subscribeOwn, () => { const { map } = ownView(); return map ? ownMembers(map).map((device) => device.name).join(", ") : ""; }, () => "");
+const useTooLong = () => useSyncExternalStore(subscribeOwn, () => ownView().tooLong, () => 0);
 /** An address that means another device's own computer. */
 export function LocalNote({ agent }: { agent: string | null }) {
   const device = useSyncExternalStore(subscribeAiConfig, () => localElsewhere(agent), () => null);
@@ -196,6 +197,7 @@ function KeySettings() {
   const shared = useSyncExternalStore(subscribeAiConfig, aiShared, () => true);
   const moved = useSyncExternalStore(subscribeAiConfig, aiKeyMoved, () => false);
   const own = config.provider === "mcp";
+  const tooLong = useTooLong();
   const others = useOwnDevices();
   const [models, setModels] = useState<string[] | null>(null);
   const [check, setCheck] = useState<{ ok: boolean; text: string } | null>(null);
@@ -283,6 +285,7 @@ function KeySettings() {
         ? t("ai.state.ready", "Ready: the AI workspace and the dock can chat.")
         : t("ai.state.missing", "Add an address and a model{key} to start chatting.", { key: config.provider === "anthropic" && !hasKey ? t("ai.state.andKey", " and a key") : "" }))}</p>}
       <LocalNote agent={null} />
+      {tooLong > 0 && <p className="ai-settings-note">{t("ai.chatsTooLong", "Chats that stay only here, because they are too long to go to your other devices: {count}.", { count: String(tooLong) })}</p>}
       {others && isLocalServer(config.baseUrl) && localElsewhere(null) === null && <p className="ai-settings-note" role="note">{t("ai.localHere",
         "This address means “this device”, so the model answers only here. On {others} it does not work; for them, enter this device's address in your network instead of localhost.", { others })}</p>}
       <p className="ai-settings-note">{others

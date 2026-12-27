@@ -17,7 +17,7 @@ import { ConnectionAsk } from "./ai-connection-card";
 import { DotsMenu } from "./ai-frame";
 import { openAi } from "./ai-open";
 import { listModels } from "./ai-providers";
-import { Segments, useAiSetup } from "./ai-settings";
+import { LocalNote, Segments, useAiSetup } from "./ai-settings";
 import { startChat, useAgentSetup, useAssistants, useChat, useProposal } from "./ai-view";
 import { problem as words } from "./ai-change";
 import { State, type PageProps } from "./ai-pages";
@@ -166,6 +166,7 @@ function AgentForm({ host, agent, canWrite, problem, onSetup, onWrite, onRemove,
           : { own: false, model: saved.own ? "" : saved.model })} options={[
           { value: "main", label: t("assistants.main", "Same as in Settings") }, { value: "own", label: t("assistants.own", "Its own") }]} />
         <small>{t("assistants.device2", "The devices you marked as yours in Settings → Sync get the address, the model and the key. The key never goes into the vault and is never shown again.")}</small></div>
+      {agent && link.own && !changed && <LocalNote agent={agent.id} />}
       {link.own && <>
         <div className="ai-field"><span>{t("ai.provider", "Provider")}</span>
           <Segments label={t("ai.provider", "Provider")} value={link.provider} onChange={(provider) => change({ provider, model: "", shareMode: "each",
