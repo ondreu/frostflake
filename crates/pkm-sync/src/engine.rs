@@ -3181,11 +3181,22 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             match renamed {
                 Some(to) => {
                     claimed.insert(local.get_key_value(&to).expect("listed").0);
-                    changes.push(Change::Rename {
-                        file: id,
-                        parent: file.version,
-                        to,
-                        revision: file.revision.clone(),
+                    changes.push(if file.revive {
+                        // The head may be a tombstone, and a rename takes over
+                        // its parent's content: the bytes have to go along, or
+                        // the note stays deleted on every other device.
+                        Change::Edit {
+                            file: id,
+                            parent: file.version,
+                            path: to,
+                        }
+                    } else {
+                        Change::Rename {
+                            file: id,
+                            parent: file.version,
+                            to,
+                            revision: file.revision.clone(),
+                        }
                     });
                 }
                 None => changes.push(Change::Delete {
