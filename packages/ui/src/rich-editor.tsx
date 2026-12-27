@@ -813,6 +813,13 @@ const schemaMarks = [
   }),
 ];
 
+/** The block of the note an event hit, as its element. */
+function blockElementOf(note: Element, target: EventTarget | null): Element | null {
+  let element = target instanceof Element ? target : null;
+  while (element && element.parentElement !== note) element = element.parentElement;
+  return element;
+}
+
 /**
  * The note editor's controller: owns the Tiptap editor, the entries, the base
  * note, and the one write queue. React only renders what it reports.
@@ -889,6 +896,11 @@ class NoteController {
             if (this.behind) window.setTimeout(() => { if (this.behind && !this.editor.isDestroyed) void this.follow(this.behind); }, COMPOSED_AFTER_MS);
             return false;
           },
+          pointerdown: (view, event) => {
+            this.tapped = [this.tapped[1], event.pointerType === "touch" ? blockElementOf(view.dom, event.target) : null];
+            return false;
+          },
+          mousedown: (view, event) => this.tapElsewhere(view, event),
           click: (_view, event) => {
             // Click below the last block: caret in a new empty paragraph at
             // the end (pending, saved when typed), per COMPONENTS.md.
@@ -3975,6 +3987,26 @@ class NoteController {
     requestAnimationFrame(() => {
       if (!this.editor.isDestroyed && !this.editor.view.hasFocus() && this.focusStillWanted()) this.focusEnd();
     });
+  }
+
+  /** The blocks the last two taps of a finger hit, the newer one last; null for a mouse. */
+  private tapped: [Element | null, Element | null] = [null, null];
+
+  /**
+   * The note scrolls after a tap, so another block can come under the finger. The browser takes a
+   * quick second tap there for a double tap: it would select a word and open the menu with Cut
+   * under the next tap. Two taps on two blocks are two taps: the caret goes to the second.
+   */
+  private tapElsewhere(view: EditorView, event: MouseEvent): boolean {
+    const [first, second] = this.tapped;
+    if (event.detail < 2 || !first || !second || first === second) return false;
+    if (event.target instanceof Element && event.target.closest("button, a, input, textarea, select, .block-controls")) return false;
+    const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+    if (!at) return false;
+    event.preventDefault();
+    view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at.pos), -1)));
+    view.focus();
+    return true;
   }
 
   /**

@@ -3300,6 +3300,13 @@ Causes of what was reported:
 every item (the gallery's place only on the phone, where the bug was). Checks
 that read an empty new daily note now expect its `date`.
 
+**Quick taps on the phone.** With the tags under the title the next block came
+under the finger once the first tap had scrolled the note. The browser took the
+second tap for a double tap, selected the formula there and opened the menu, and
+the third tap hit Cut. Two taps on two blocks are now two taps
+(`tapElsewhere`); `web_block_editor_probe.mjs` has a case for it, and a real
+double tap still selects a word.
+
 Run in a session container without `scripts/run_heavy.sh`, which needs the build
 desktop, with the same limits on jobs and test threads. **Not run:** the Linux
 app by hand, a real phone.
