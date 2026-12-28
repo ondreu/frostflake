@@ -98,9 +98,52 @@ pub fn object_capture(source: &str) -> String {
     source.to_owned()
 }
 
+/// A new day's note as an object of the type Daily, which gives it the dates
+/// the app keeps. A template that names a type of its own keeps it.
+pub fn object_daily(source: &str) -> String {
+    let (mark, text) = match source.strip_prefix('\u{feff}') {
+        Some(text) => ("\u{feff}", text),
+        None => ("", source),
+    };
+    let Some((fence, rest)) = text
+        .split_once('\n')
+        .filter(|(fence, _)| fence.trim_end() == "---")
+    else {
+        return format!("{mark}---\ntype: Daily\n---\n{text}");
+    };
+    let typed = rest
+        .lines()
+        .take_while(|line| line.trim_end() != "---")
+        .any(|line| line.starts_with("type:"));
+    if typed {
+        return source.to_owned();
+    }
+    let end = if fence.ends_with('\r') { "\r\n" } else { "\n" };
+    format!("{mark}{fence}\ntype: Daily{end}{rest}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_day_is_a_daily() {
+        for (source, wanted) in [
+            ("", "---\ntype: Daily\n---\n"),
+            ("# Day\n", "---\ntype: Daily\n---\n# Day\n"),
+            (
+                "---\ndate: 2026-03-04\n---\ntype: x\n",
+                "---\ntype: Daily\ndate: 2026-03-04\n---\ntype: x\n",
+            ),
+            (
+                "\u{feff}---\r\na: 1\r\n---\r\n",
+                "\u{feff}---\r\ntype: Daily\r\na: 1\r\n---\r\n",
+            ),
+            ("---\ntype: Journal\n---\n", "---\ntype: Journal\n---\n"),
+        ] {
+            assert_eq!(object_daily(source), wanted);
+        }
+    }
 
     #[test]
     fn notebook_marker_and_placement() {

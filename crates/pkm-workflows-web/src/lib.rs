@@ -543,7 +543,7 @@ pub fn detect_conventions(request: &[u8]) -> (i32, String) {
 pub fn notebook(request: &[u8]) -> (i32, String) {
     use pkm_objects::{
         dates,
-        notebook::{NotebookKind, file_wrapper, object_capture},
+        notebook::{NotebookKind, file_wrapper, object_capture, object_daily},
         schema::{
             ByteSplice, SchemaChange, TypeChangeMode, plan_base_schema_edit, plan_link_retarget,
             plan_schema_edit, plan_template_schema_edit, plan_type_frontmatter,
@@ -601,6 +601,9 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
         },
         Wrapper {
             path: String,
+        },
+        Daily {
+            source: String,
         },
         Capture {
             source: String,
@@ -745,6 +748,7 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
             Request::Wrapper { path } => {
                 json!(file_wrapper(&path).ok_or("invalid_attachment_name")?)
             }
+            Request::Daily { source } => json!(object_daily(&source)),
             Request::Capture { source } => json!(object_capture(&source)),
             Request::Stamp {
                 path,

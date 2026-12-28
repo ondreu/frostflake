@@ -111,6 +111,7 @@ import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
 import { showBodyStatus } from "./editor-status.ts";
 import { badgeText, openCount } from "./tasks-model";
 import { importFiles, pickFiles } from "./file-upload.ts";
+import { useDailySettings } from "./ai-daily.ts";
 import { fileStem, hasCaptureName, shownName, shownPath, titleOf } from "./note-names.ts";
 import { onNoteMoved, useNames, useNoteTitles } from "./use-note-names.ts";
 import { isThere } from "./vault-paths.ts";
@@ -440,6 +441,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [inboxStatus, setInboxStatus] = useState<InboxStatus>({ enabled: false, count: null });
   const today = useToday();
   const dailyEnabled = hasDaily(host);
+  const dailyNoteSettings = useDailySettings();
   /** Whether the quick switcher is open (Ctrl+K or Cmd+K). */
   const [switching, setSwitching] = useState(false);
   /** A query carried into Deep search from Hearth's anchored results. */
@@ -875,17 +877,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
    * keeps it from reopening the old note over today's Daily view, and the
    * note's own editor flushes any pending edit as it unmounts.
    */
-  function openDaily() {
+  function openDaily(day = today) {
     settingsBridge.current.leave?.();
     if (activeTab.workbook) {
       void saveWorkbook().then((saved) => {
-        if (saved) { setDailyDay(today); selectTab(DAILY); }
+        if (saved) { setDailyDay(day); selectTab(DAILY); }
       });
       return;
     }
     ++request.current;
     setBusy(false);
-    setDailyDay(today);
+    setDailyDay(day);
     selectTab(DAILY);
   }
 
@@ -1769,7 +1771,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "daily", label: "Daily", icon: "calendar", visible: dailyEnabled,
       onSelect: () => setDailyDay(today),
       render: ({ showNote }) => (
-        <DailyView host={host} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
+        <DailyView version={filesVersion} host={host} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
           onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId} inlineStatus
           openPath={(next, at) => { void openPath(next, at); showNote(next); }}
           onCreated={() => setFilesVersion((version) => version + 1)} />
@@ -2314,6 +2316,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {creating && canCreateObject && (
             <NewObjectDialog host={host} types={objects.types} initialType={creating.type} template={creating.template} ask={creating.ask} canWrite={canWrite}
               onClose={() => setCreating(null)}
+              daily={dailyEnabled ? async (day) => {
+                const opened = await host.dailyNote!(day, dailyNoteSettings);
+                if (opened.created) setFilesVersion((version) => version + 1);
+                setCreating(null);
+                openDaily(day);
+              } : undefined}
               onCreated={(receipt, message) => void objectCreated(receipt.path, message)} />
           )}
           {changingType && note && canWrite && objectShell && (
@@ -2408,7 +2416,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           onProcessed={() => setFilesVersion((version) => version + 1)} />
       )}
       {dailyOn && !graphOn && (
-        <DailyView host={host} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
+        <DailyView version={filesVersion} host={host} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
           onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId}
           openPath={(next, at) => void openPath(next, at)}
           onCreated={() => setFilesVersion((version) => version + 1)} />
@@ -2450,7 +2458,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} onTarget={pickBaseView} onChanged={refreshFiles} files={filesOverview}
           object={overviewType && { type: overviewType, types: objects.types, onChanged: refreshFiles, onMoved: objectsMoved, editing: typePanelOn,
-            upload: overviewType.name === "File" && host.importAttachment ? uploadFiles : undefined,
+            upload: overviewType.name === "File" && host.importAttachment ? uploadFiles
+              : overviewType.name === "Daily" && dailyEnabled ? () => setCreating({ type: "Daily" }) : undefined,
             elsewhere: overviewType.name === "Task" && tasks.tasks ? { open: () => { selectView(TASKS); void tasks.reload(); },
               label: t("objects.openTasks", "{count} open tasks in all notes", { count: openCount(tasks.tasks, tasks.cut) }) } : undefined,
             onEditType: canEditTypes ? () => editType(overviewType.name) : undefined }}

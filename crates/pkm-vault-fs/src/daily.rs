@@ -10,6 +10,7 @@ use cap_fs_ext::DirExt;
 
 use pkm_core::Note;
 use pkm_daily::{DailyError, DailySettings};
+use pkm_objects::notebook::{NotebookKind, object_daily};
 use pkm_rules::{DailyRule, daily_day};
 use serde::Serialize;
 
@@ -177,6 +178,10 @@ impl Vault {
         let plan = pkm_daily::plan_daily_note(settings, date, &time, template.as_deref(), &earlier)
             .map_err(VaultError::Daily)?;
         let source = pkm_rules::stamp_daily(rule, plan.source, date).map_err(VaultError::Rule)?;
+        let source = match self.notebook_kind()? {
+            NotebookKind::Objects => object_daily(&source),
+            NotebookKind::Folders => source,
+        };
         let source = self.with_new_dates(source, &now)?;
         let created = self.create_daily_note(&path, &source)?;
         Ok(DailyNoteReceipt { path, created })

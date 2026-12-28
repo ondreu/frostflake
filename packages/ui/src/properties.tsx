@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cellParts, markdownLink } from "./display-copy.ts";
+import { dateTime } from "./date-format.ts";
 import type { Json, ObjectType, PathAsk, Properties, PropertyEdit } from "./host";
 import { declaredRows, linkAsks, linkTitles, linkValueTitle, type DeclaredRow } from "./objects-model";
 import { t } from "./i18n";
@@ -176,6 +177,10 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
     }
     if (declared.kind === "date") {
       const current = typeof value === "string" ? value : "";
+      // A day field cannot show a moment, it would look empty. The app's own dates are only shown.
+      const at = /^\d{4}-\d{2}-\d{2}[T ]\d/.test(current) ? Date.parse(current) : NaN;
+      if (declared.auto) return <span className="prop-moment" title={current}>{Number.isNaN(at) ? current || "–" : dateTime(at)}</span>;
+      if (!Number.isNaN(at)) return <TextField label={name} type="text" value={current} onCommit={(next) => set(next)} />;
       const iso = ISO_DATE.test(current) ? dateLink(current) : null;
       return (
         <span className="prop-date">
