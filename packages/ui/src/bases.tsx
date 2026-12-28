@@ -543,8 +543,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
               {menu && <Icon name="chevron" className="bv-caret" />}</button>;
           })}
         </div>
-        {object && saves && !embedded && <button type="button" className="ghost bv-new" aria-haspopup="dialog"
-          onClick={(event) => setPanel({ kind: "add", at: at(event) })}><Icon name="plus" />{t("bases.newView", "New view")}</button>}
+        {object && saves && !embedded && <button type="button" className="icobtn" aria-haspopup="dialog" aria-label={t("bases.newView", "New view")} title={t("bases.newView", "New view")}
+          onClick={(event) => setPanel({ kind: "add", at: at(event) })}><Icon name="plus" /></button>}
         {!object && canArrange && !embedded && opened !== null && <button type="button" className="icobtn" aria-label={t("bases.addView", "Add a view")} title={t("bases.addView", "Add a view")}
           onClick={(event) => setPanel({ kind: "add", at: at(event) })}><Icon name="plus" /></button>}
         {embedded && <><span className="grow" />{find}

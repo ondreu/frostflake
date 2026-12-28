@@ -199,6 +199,7 @@ const hasFindText = () => Array.from(document.querySelectorAll(".doc-scroll:not(
 // The object notebook's dialogs (schema, type change, its Inbox) load on demand.
 const TypePanel = lazy(() => import("./type-editor").then((module) => ({ default: module.TypePanel })));
 const TypeSettings = lazy(() => import("./type-editor").then((module) => ({ default: module.TypeSettings })));
+const NewBaseDialog = lazy(() => import("./base-new").then((module) => ({ default: module.NewBaseDialog })));
 const NewType = lazy(() => import("./type-editor").then((module) => ({ default: module.NewType })));
 const MergeObjects = lazy(() => import("./bulk-change").then((module) => ({ default: module.MergeObjects })));
 const ChangeTypeDialog = lazy(() => import("./type-change").then((module) => ({ default: module.ChangeTypeDialog })));
@@ -548,6 +549,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const lastType = useRef<ObjectType | null>(null);
   /** The New type dialog. */
   const [addingType, setAddingType] = useState(false);
+  const [addingView, setAddingView] = useState(false);
   /** The New object dialog: open with the type chosen (null: the first), or closed. */
   const [creatingNote, setCreatingNote] = useState(false);
   /** The Insert template dialog (quick-switcher command), or closed. */
@@ -773,13 +775,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   /** What the button of a list of files makes. */
   function newFileOf(kind: ListedKind) {
-    if (kind === "drawings" ? !host.createDrawing : !host.importAttachment) return undefined;
+    if (kind === "views" ? !host.createBaseFile : kind === "drawings" ? !host.createDrawing : !host.importAttachment) return undefined;
     switch (kind) {
       case "tables": return { label: t("objects.newTable", "New table"), run: () => void newFileObject("table") };
       case "canvases": return { label: t("objects.newCanvas", "New canvas"), run: () => void newFileObject("canvas") };
       case "artifacts": return { label: t("objects.newArtifact", "New artifact"), run: () => void newFileObject("artifact") };
       case "drawings": return { label: t("objects.newDrawing", "New drawing"), run: () => void newDrawingIn("Drawings") };
       case "files": return { label: t("objects.newFile", "New file"), run: () => void uploadFiles() };
+      case "views": return { label: t("bases.newView", "New view"), run: () => setAddingView(true) };
       default: return undefined;
     }
   }
@@ -1958,7 +1961,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       ["newDrawing", t("explorer.newDrawing", "New drawing"), "drawing", !!host.createDrawing], ["importFolder", t("files.importFolder", "Import a folder"), "inbox", !!host.importFolder],
     ] as const).filter((entry) => entry[3]).map(([command, label, icon]) => ({ id: command, label, icon, disabled: busy,
       onSelect: () => window.dispatchEvent(new CustomEvent("pkm-explorer-command", { detail: { command, path: "" } })) })) : [],
-    create: listType && (listType.name === "File" ? newFileOf("files") : undefined) || listType && { label: t("bases.newOfType", "New {type}", { type: typeWord(listType) }), run: () => setCreating({ type: listType.name, ask: true }) },
+    create: listType && (listType.name === "File" ? newFileOf("files") : undefined) || listType && { label: t("bases.newOfType", "New {type}", { type: typeWord(listType) }), run: () => setCreating({ type: listType.name, ask: true }) }
+      || (fileKind ? newFileOf(fileKind) : undefined),
   };
   function newButton() {
     if (objectShell) {
@@ -2401,6 +2405,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 }} />
             </Suspense>
           )}
+          {addingView && canWrite && <Suspense fallback={null}><NewBaseDialog host={host} folder="" mobile={mobile} title={t("bases.newView", "New view")} onClose={() => setAddingView(false)}
+            onCreated={(path) => { setAddingView(false); void objectCreated(path, t("objects.viewCreated", "View created.")); }} /></Suspense>}
           {addingType && canWrite && <Suspense fallback={null}><NewType host={host} types={objects.types} onClose={() => setAddingType(false)}
             onAdded={() => { void objects.reload(); refreshFiles(); }}
             onCreated={(name) => {
