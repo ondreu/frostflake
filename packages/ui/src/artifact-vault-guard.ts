@@ -142,24 +142,49 @@ export function codedIn(text: string): string[] {
 const CODE = /\{\{(?:[\s\S]{0,500}?\}\})?|\{%(?:[\s\S]{0,500}?%\})?|\{#(?:[\s\S]{0,500}?#\})?|<%(?:[\s\S]{0,500}?%>)?/g;
 /** A name, a date format, and the filters that change no more than letters' case, blanks and dates. */
 const NAME = /^\{\{\s*([\p{L}\p{N}_][\p{L}\p{N}_. -]*?)\s*(?:\|\s*(?:upper|lower|capitalize|title|trim|date(?:\s*:\s*(?:"[^"{}\\]*"|'[^'{}\\]*'))?)\s*)*(?::[^{}"'`|%#]*)?\}\}$/u;
+/** The names a template fills by itself, never with a page's words. */
+const CLOCK = /^(?:date|time|datetime|year|month|day)$/;
+/** What a piece may stand behind and still not finish an address: marks, a folder, or a host written out to its end. */
+const SAFE_BEFORE = /^(?:[*_#>~`!=-]*|[\p{L}\p{N}_.+-]+\/.*|https?:\/\/[^\0/\\?#@]+[/?#].*)$/iu;
+/** Whether two spellings may name one property; which of them a template reads is not decided here. */
+const folded = (name: string) => name.toLowerCase().replace(/[\s_-]+/g, "");
 /**
  * The addresses a template makes of what a page gives it, its title and its
- * properties; null when that cannot be told: with code that decides, sets, hides
- * or cuts, what comes out is not to be read from the text. The template's other
+ * properties (`null`: words the page may have chosen, but not known here); null
+ * when that cannot be told. Code that decides, sets, hides or cuts is not to be
+ * read from the text, and neither is a piece of an address that touches other
+ * text: only a value that stands alone was looked at whole. The template's other
  * addresses are the user's own words.
  */
-export function filledAddresses(words: readonly string[], given: Readonly<Record<string, string>>): string[] | null {
-  const found = new Set<string>(), values = new Map(Object.entries(given).map(([name, value]) => [name.toLowerCase(), value]));
+export function filledAddresses(words: readonly string[], given: Readonly<Record<string, string>> | null): string[] | null {
+  const found = new Set<string>(), values = new Map<string, Set<string>>();
+  for (const [name, value] of Object.entries(given ?? {})) values.set(folded(name), (values.get(folded(name)) ?? new Set()).add(value.trim()));
   for (const text of words) {
-    for (const [code] of text.matchAll(CODE)) if (!NAME.test(code) || code.endsWith("-}}")) return null;
+    const codes = [...text.matchAll(CODE)].map(([code]) => code);
+    if (codes.some((code) => !NAME.test(code) || code.endsWith("-}}"))) return null;
     // "{{a}}:/host" is an address when `a` is "https", which is not always known here.
     if (/\}\}\s*:[/\\]/.test(text)) return null;
     for (const part of codedIn(text)) for (const address of addressesIn(part)) found.add(address);
-    if (!text.includes("{{")) continue;
+    if (!codes.length) continue;
+    const names = codes.map((code) => NAME.exec(code)![1]!);
+    if (names.some((name) => (values.get(folded(name))?.size ?? 0) > 1)) return null;
+    const valueOf = (name: string) => CLOCK.test(name) ? undefined : [...values.get(folded(name)) ?? []][0];
+    let at = 0;
+    for (const token of text.replace(CODE, "\0").split(/[\s"'()[\]<>|]/)) {
+      const pieces = token.split("\0");
+      for (let index = 1; index < pieces.length; index += 1, at += 1) {
+        if (CLOCK.test(names[at]!)) continue;
+        const before = pieces.slice(0, index).join("\0"), after = pieces.slice(index).join("\0");
+        const whole = before.startsWith("http") && SAFE_BEFORE.test(before);
+        if (!whole && after.includes("//")) return null;
+        if (given && !/[:/\\&%@]/.test(valueOf(names[at]!) ?? "")) continue;
+        if (!SAFE_BEFORE.test(before) || !/^https?:|\//i.test(before) && /[\0:/\\&%@]/.test(after)) return null;
+      }
+    }
     const own = addressesIn(text);
     for (const rest of ["", "/"]) {
-      const said = text.replace(CODE, (code) => values.get(NAME.exec(code)?.[1]?.toLowerCase() ?? "") ?? rest);
-      for (const address of addressesIn(said)) if (!own.has(address)) found.add(address);
+      let next = 0;
+      for (const address of addressesIn(text.replace(CODE, () => valueOf(names[next++]!) ?? rest))) if (!own.has(address)) found.add(address);
     }
   }
   return [...found];

@@ -72,7 +72,9 @@ async function checkTemplates(host: NoteHost, name: string, given: Record<string
   const kind = named.length ? undefined : (await host.objectTypes?.().catch(() => null))?.types.find((one) => one.name.toLowerCase() === (type ?? "task"));
   const used = new Set([kind?.template, kind?.template_path, kind?.default_template].filter((one): one is string => !!one));
   const paths = new Set([...named, ...used, ...listed?.templates.map((one) => one.path) ?? []]);
-  const values = { ...Object.fromEntries(Object.entries(record(given.properties)).map(([key, value]) => [key, str(value)])), title: str(given.title), type: str(given.type) };
+  // Two spellings of one name are both kept: "Title" is a property, "title" the note's own.
+  const values = name === "createNote" || name === "createObject"
+    ? Object.fromEntries([...Object.entries(record(given.properties)).map(([key, value]) => [key, str(value)]), ["title", str(given.title)], ["type", str(given.type)]]) : null;
   for (const path of paths) {
     const source = await host.readNote(path).then((note) => note.source, () => "");
     if (!source) continue;
