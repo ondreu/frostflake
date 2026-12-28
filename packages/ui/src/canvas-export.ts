@@ -7,6 +7,7 @@ import { downloadBytes } from "./grid-controls";
 import type { NoteHost } from "./host";
 import { t } from "./i18n";
 import { svgPng } from "./svg-png";
+import { titleOf } from "./note-names.ts";
 import { kindFromName } from "./tree";
 
 type Board = Pick<Canvas, "nodes" | "edges">;
@@ -160,11 +161,17 @@ async function canvasSvg(host: NoteHost, path: string, board: Board, style: CSSS
   for (const node of board.nodes) {
     if (node.type === "group") continue;
     let content = node.type === "link" ? node.url : node.type === "file" ? node.file.split("/").pop()! + (node.subpath ?? "") : node.text;
+    let written = false;
     if (node.type === "file") {
       if (await media(svg, host, node, index++)) continue;
       if (/\.md$/i.test(node.file) && !node.subpath && !isDrawingPath(node.file) && !hasScheme(node.file) && !isRemoteSource(node.file)) {
         const note = await host.readNote(node.file).catch(() => null);
-        if (note?.source) content += "\n" + note.source;
+        // As the card shows it: its name and its text, without the properties and a title that says the name again.
+        const name = titleOf(node.file) ?? node.file.split("/").pop()!.replace(/\.md$/i, "");
+        const body = (note?.source ?? "").replace(/^\uFEFF?---\r?\n(?:[\s\S]*?\r?\n)??---[ \t]*(?:\r?\n|$)/, "").trimStart();
+        const first = /^#[ \t]+(.*?)[ \t]*(?:\r?\n|$)/.exec(body);
+        content = `### ${name}\n${first?.[1] === name ? body.slice(first[0].length).trimStart() : body}`;
+        written = true;
       }
     } else if (node.type === "text") {
       const live = soleFence(node.text);
@@ -179,7 +186,7 @@ async function canvasSvg(host: NoteHost, path: string, board: Board, style: CSSS
     const hue = color(node);
     add(svg, "rect", { ...box(node), rx: 10, fill: panel, stroke: hue ?? token("--line-2"), "stroke-width": 1.5 });
     if (hue) add(svg, "rect", { ...box(node), rx: 10, fill: hue, opacity: .09 });
-    words(svg, ctx, node, content);
+    words(svg, ctx, written ? { ...node, type: "text", text: content } as CanvasNode : node, content);
   }
   const width = Math.ceil(right - left) + 48, height = Math.ceil(bounds.height) + 48;
   const x = left - 24, y = bounds.y - 24;
