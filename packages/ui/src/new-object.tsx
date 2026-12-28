@@ -185,6 +185,15 @@ export function NewNoteDialog({ host, onClose, onCreated, onCreatedReceipt }: {
   );
 }
 
+/** A Daily is its day: the one thing asked before it is opened. */
+function DayForm({ day, disabled, onDay, onSubmit }: { day: string; disabled: boolean; onDay: (day: string) => void; onSubmit: () => void }) {
+  return (
+    <form id="new-daily" onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
+      <input type="date" autoFocus required aria-label={t("daily.day", "Day")} value={day} disabled={disabled} onChange={(event) => onDay(event.currentTarget.value)} />
+    </form>
+  );
+}
+
 /**
  * Creates the object from its type's template as soon as a type is chosen:
  * no title or property form first. The note opens in the editor with its title
@@ -272,14 +281,12 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="new-object-box">
         <header>
-          <h2>{label}</h2>
+          <h2>{askDay ? t("objects.newType", "New {type}", { type: "Daily" }) : label}</h2>
           <button type="button" className="icobtn" aria-label={t("common.close", "Close")} onClick={onClose}><Icon name="x" /></button>
         </header>
         <p className="instruction">{title}</p>
         {askDay ? (
-          <form id="new-daily" onSubmit={(event) => { event.preventDefault(); void openDay(); }}>
-            <input type="date" autoFocus required aria-label={t("daily.day", "Day")} value={day ?? todayString()} disabled={busy} onChange={(event) => setDay(event.currentTarget.value)} />
-          </form>
+          <DayForm day={day ?? todayString()} disabled={busy} onDay={setDay} onSubmit={() => { void openDay(); }} />
         ) : offered ? (
           <div className="new-object-fields" role="menu" aria-label={t("objects.templates", "Templates")}>
             {templatesOf(offered).map((path, index) => (
