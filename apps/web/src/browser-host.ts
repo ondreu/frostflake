@@ -3316,9 +3316,9 @@ export function browserHost(
       }
       throw failed("storage_failed", `The browser could not save the file. ${describe(lastError)}`);
     },
-    async readAttachment(path) {
+    async readAttachment(path, options) {
       let bytes = await store.readBytes(path);
-      if (bytes === null && attachments.objectUrl) {
+      if (bytes === null && !options?.localOnly && attachments.objectUrl) {
         // A file listed by the server but not fetched yet: showing it brings its bytes.
         const url = await attachments.objectUrl(path, "application/octet-stream");
         if (url) attachments.releaseUrl?.(url);

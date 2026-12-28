@@ -1,3 +1,4 @@
+import { svgPng } from "./svg-png";
 import { downloadBytes } from "./grid-controls";
 import { svgNode } from "./mermaid-draw";
 import { renderAsync } from "pele/lazy";
@@ -16,18 +17,7 @@ export async function saveDiagram(code: string, type: "svg" | "png"): Promise<vo
   if (!svgNode(file.text)) throw new Error("no picture");
   const name = `${pictureName(code)}.${type}`;
   if (type === "svg") { downloadBytes(name, new TextEncoder().encode(file.text), "image/svg+xml"); return; }
-  const url = URL.createObjectURL(new Blob([file.text], { type: "image/svg+xml" }));
-  try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-    const scale = scaleFor(file.width, file.height);
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(file.width * scale);
-    canvas.height = Math.round(file.height * scale);
-    canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
-    if (!blob) throw new Error("no picture");
-    downloadBytes(name, new Uint8Array(await blob.arrayBuffer()), "image/png");
-  } finally { URL.revokeObjectURL(url); }
+  const scale = scaleFor(file.width, file.height);
+  const bytes = await svgPng(file.text, Math.round(file.width * scale), Math.round(file.height * scale));
+  downloadBytes(name, bytes, "image/png");
 }
