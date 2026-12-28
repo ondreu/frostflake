@@ -352,7 +352,7 @@ try {
   await waitFor(async () => (await starts()).length > before, "the mesh to start again");
   run("sync", "--state", laptop.state, "--vault", laptop.vault, "--peer", (await starts()).at(-1)[1], "--allow-write");
   await waitFor(async () => (await files(vault))["Meanwhile.md"] !== undefined, "the laptop's note after sync was turned on again");
-  assert.equal((await files(laptop.vault))["While off.md"], "Written on the desktop while sync was off.\n");
+  assert.equal(await readFile(join(laptop.vault, "While off.md"), "utf8"), "Written on the desktop while sync was off.\n");
   assert.deepEqual(await files(vault), await files(laptop.vault));
   await window.run(`document.querySelector('.settings-workspace button[aria-label="Close settings"]')?.click()`);
 
