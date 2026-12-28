@@ -7,9 +7,20 @@ use std::path::{Path, PathBuf};
 use crate::{AppConfig, CommandError, Session, failed, forget, sync_setup::SyncFiles};
 
 /// Why the folder may not go, if so. `kept` are folders that must stay: the
-/// home folder, the app's own ones and the other vaults.
-fn refusal(folder: &Path, kept: &[PathBuf]) -> Option<&'static str> {
-    if folder.parent().is_none() || kept.iter().any(|kept| kept.starts_with(folder)) {
+/// home folder and the app's own ones. `vaults` are the other vaults: one of
+/// them around this folder would sync the missing files as deleted ones.
+fn refusal(folder: &Path, kept: &[PathBuf], vaults: &[PathBuf]) -> Option<&'static str> {
+    if vaults.iter().any(|vault| folder.starts_with(vault)) {
+        return Some(
+            "This folder is a part of another vault, which would delete its notes on your other devices too. Nothing was moved. Remove the vault from the list instead.",
+        );
+    }
+    if folder.parent().is_none()
+        || kept
+            .iter()
+            .chain(vaults)
+            .any(|kept| kept.starts_with(folder))
+    {
         return Some(
             "This folder holds more than the vault: your home folder, another vault or the app's own files. Nothing was moved. Remove the vault from the list, and tidy the folder in your file manager.",
         );
@@ -52,10 +63,14 @@ pub async fn trash_vault(
     folder: String,
 ) -> Result<(), CommandError> {
     let listed = PathBuf::from(&folder);
-    let id = config
-        .registry
-        .id_of(&listed)
-        .ok_or_else(|| failed("invalid_folder", "This vault is not in the app's list."))?;
+    let known = config.registry.id_of(&listed).and_then(|id| {
+        let mut list = config.registry.list().into_iter();
+        list.find(|vault| vault.id == id)
+    });
+    let known =
+        known.ok_or_else(|| failed("invalid_folder", "This vault is not in the app's list."))?;
+    // As the list spells it: once the folder is gone, no other spelling is found there.
+    let (id, listed) = (known.id, PathBuf::from(known.location));
     let real = canonical(&listed)?;
     if listed.is_symlink() {
         return Err(failed(
@@ -71,30 +86,43 @@ pub async fn trash_vault(
     }
     // A program that syncs it would take the missing files for deleted ones
     // and delete them on the other devices.
-    if SyncFiles::for_vault(&config.dir, &id).in_use() {
+    // The lock is held until the folder is gone and the vault is off the list;
+    // what older versions hold is asked for too.
+    let files = SyncFiles::for_vault(&config.dir, &id);
+    let _way = files.lock_way()?;
+    if files.in_use() {
         return Err(failed(
             "vault_open",
             "Another Frostflake window or program syncs this vault. Close it, then try again.",
         ));
     }
-    let mut kept: Vec<PathBuf> = config
+    let vaults: Vec<PathBuf> = config
         .registry
         .list()
         .into_iter()
         .filter(|vault| vault.id != id)
         .filter_map(|vault| Path::new(&vault.location).canonicalize().ok())
         .collect();
-    kept.extend(
-        [Some(config.dir.clone()), Some(config.data.clone())]
-            .into_iter()
-            .chain([std::env::var_os("HOME").map(PathBuf::from)])
-            .flatten()
-            .filter_map(|path| path.canonicalize().ok()),
-    );
-    if let Some(reason) = refusal(&real, &kept) {
+    let kept: Vec<PathBuf> = [
+        Some(config.dir.clone()),
+        Some(config.data.clone()),
+        std::env::var_os("HOME").map(PathBuf::from),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|path| path.canonicalize().ok())
+    .collect();
+    if let Some(reason) = refusal(&real, &kept, &vaults) {
         return Err(failed("invalid_folder", reason));
     }
+    // A window that still has the vault open must not start sync on a folder
+    // that is gone.
+    let before = files.active();
+    files.choose(None)?;
     trash(&real).map_err(|error| {
+        if files.choose(before).is_err() {
+            log_line!("pkm-desktop: sync of a vault that stayed is off now");
+        }
         log_line!("pkm-desktop: a vault could not be moved to the trash: {error}");
         failed(
             "delete_failed",
@@ -110,22 +138,26 @@ mod tests {
 
     #[test]
     fn a_folder_that_holds_more_than_the_vault_stays() {
-        let kept = ["/home/me", "/home/me/Notes/Work", "/home/me/.config/app"].map(PathBuf::from);
+        let kept = ["/home/me", "/home/me/.config/app"].map(PathBuf::from);
+        let vaults = ["/home/me/Notes/Work"].map(PathBuf::from);
         for folder in [
             "/",
             "/home",
             "/home/me",
             "/home/me/Notes",
             "/home/me/Notes/Work",
-        ] {
-            assert!(refusal(Path::new(folder), &kept).is_some(), "{folder}");
-        }
-        for folder in [
-            "/home/me/Garden",
-            "/home/me/Note",
             "/home/me/Notes/Work/Old",
         ] {
-            assert!(refusal(Path::new(folder), &kept).is_none(), "{folder}");
+            assert!(
+                refusal(Path::new(folder), &kept, &vaults).is_some(),
+                "{folder}"
+            );
+        }
+        for folder in ["/home/me/Garden", "/home/me/Note", "/home/me/Notes/Works"] {
+            assert!(
+                refusal(Path::new(folder), &kept, &vaults).is_none(),
+                "{folder}"
+            );
         }
     }
 

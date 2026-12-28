@@ -192,6 +192,8 @@ pub fn relay_ca() -> Result<Vec<Vec<u8>>, String> {
 /// Setup in progress for the open vault.
 #[derive(Default)]
 pub struct Setup {
+    /// The kit is for a server, not for a group.
+    server_kit: bool,
     /// The recovery kit shown on screen, until the group exists.
     kit: Option<KitDraft>,
     /// Whether the kit was saved to a file (else the user re-types words).
@@ -229,6 +231,8 @@ impl<'a> Busy<'a> {
             ));
         }
         check()?;
+        // Before anything is set up or changed: another window may sync it.
+        open.hold_way()?;
         setup.busy = true;
         Ok(Self { open })
     }
@@ -237,6 +241,7 @@ impl<'a> Busy<'a> {
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
         lock(&self.open.setup).busy = false;
+        self.open.release_idle_way();
     }
 }
 
@@ -302,6 +307,32 @@ impl SyncFiles {
         self.server_settings().is_file()
     }
 
+    /// The vault's one lock for syncing it any way at all, held for as long
+    /// as a way runs, is set up or changed. Each way locks only its own
+    /// state, so without this two windows could sync the folder both ways.
+    pub fn lock_way(&self) -> Result<std::fs::File, CommandError> {
+        let saved = |_| {
+            failed(
+                "config_failed",
+                "The sync settings could not be saved. Check that the app's storage is writable, then try again.",
+            )
+        };
+        std::fs::create_dir_all(&self.dir).map_err(saved)?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join("way.lock"))
+            .map_err(saved)?;
+        pkm_vault_fs::file_lock::try_lock(&file).map_err(|_| {
+            failed(
+                "vault_in_use",
+                "Another Frostflake window syncs this vault. Close it, then try again.",
+            )
+        })?;
+        Ok(file)
+    }
+
     fn has(&self, way: Way) -> bool {
         match way {
             Way::Mesh => self.has_device(),
@@ -329,7 +360,7 @@ impl SyncFiles {
 
     /// Keeps the choice. Nothing that was set up is removed, so the other
     /// way can be chosen again.
-    fn choose(&self, way: Option<Way>) -> Result<(), CommandError> {
+    pub fn choose(&self, way: Option<Way>) -> Result<(), CommandError> {
         std::fs::create_dir_all(&self.dir)
             .map_err(|error| error.to_string())
             .and_then(|()| {
@@ -846,6 +877,7 @@ pub async fn server_new_kit(
             challenge: kit.challenge().map(|position| position + 1),
         };
         let mut setup = lock(&open.setup);
+        setup.server_kit = true;
         setup.kit = Some(kit);
         setup.saved = false;
         Ok(view)
@@ -1154,9 +1186,21 @@ pub fn autostart(open: &Open) {
     let (Some(files), true) = (&open.sync_files, open.allow_write()) else {
         return;
     };
-    let Some(way) = files.active() else {
+    if files.active().is_none() {
         return;
-    };
+    }
+    if let Err(error) = open.hold_way() {
+        lock(&open.setup).problem = Some(command_text(error));
+        return;
+    }
+    // Read under the lock: another window may have changed it until now.
+    if let Some(way) = files.active() {
+        start_way(open, files, way);
+    }
+    open.release_idle_way();
+}
+
+fn start_way(open: &Open, files: &SyncFiles, way: Way) {
     if way == Way::Server {
         let started = (|| {
             let meta = files
@@ -1214,6 +1258,12 @@ pub async fn sync_use(
             .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
         if way.is_some_and(|way| !files.has(way)) {
             return Err(failed("sync_off", "This way to sync is not set up here."));
+        }
+        if way.is_some() && !open.path.is_dir() {
+            return Err(failed(
+                "invalid_folder",
+                "The vault's folder is not there any more.",
+            ));
         }
         // Kept first: after a crash the next start goes the way that was chosen.
         files.choose(way)?;
@@ -1337,6 +1387,7 @@ pub async fn mesh_new_kit(session: tauri::State<'_, Session>) -> Result<KitView,
             challenge: kit.challenge().map(|position| position + 1),
         };
         let mut setup = lock(&open.setup);
+        setup.server_kit = false;
         setup.kit = Some(kit);
         setup.saved = false;
         Ok(view)
@@ -1457,13 +1508,8 @@ pub async fn mesh_save_kit(
     session: tauri::State<'_, Session>,
 ) -> Result<bool, CommandError> {
     let open = session.current()?;
-    // A server setup on a legacy mesh group creates a new kit while the
-    // mesh group already exists; that kit uses the same save screen. A
-    // normal mesh group with a kit is still covered by refuse_setup.
-    let server_kit = open
-        .sync_files
-        .as_ref()
-        .is_some_and(|files| stored_server_key(&files.id).ok().flatten().is_none());
+    // The kit of a server is made and saved while a group is set up already.
+    let server_kit = lock(&open.setup).server_kit;
     if !server_kit {
         refuse_setup(&open, Way::Mesh)?;
     }
@@ -1932,6 +1978,21 @@ mod tests {
         assert_eq!(files.settings(), Path::new("/config/vaults/abc/mesh.json"));
         assert_eq!(files.state(), Path::new("/config/vaults/abc/mesh"));
         assert!(!files.has_device());
+    }
+
+    #[test]
+    fn only_one_window_syncs_a_vault_whichever_way() {
+        let place = std::env::temp_dir().join(format!("pkm-way-lock-{}", std::process::id()));
+        let (one, two) = (
+            SyncFiles::for_vault(&place, "abc"),
+            SyncFiles::for_vault(&place, "abc"),
+        );
+        let held = one.lock_way().ok().unwrap();
+        assert!(two.lock_way().is_err());
+        assert!(SyncFiles::for_vault(&place, "other").lock_way().is_ok());
+        drop(held);
+        assert!(two.lock_way().is_ok());
+        std::fs::remove_dir_all(&place).unwrap();
     }
 
     #[test]

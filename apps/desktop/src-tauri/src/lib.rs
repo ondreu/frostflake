@@ -83,6 +83,8 @@ struct Open {
     /// The vault's sync files in app configuration; `None` for a vault
     /// named on the command line, which is not in the app's list.
     sync_files: Option<sync_setup::SyncFiles>,
+    /// Held while this window syncs the vault or sets sync up.
+    way_lock: std::sync::Mutex<Option<fs::File>>,
     /// Sync setup in progress.
     setup: std::sync::Mutex<sync_setup::Setup>,
     /// The user's agents on this computer, while the vault is open.
@@ -251,6 +253,7 @@ impl Open {
             sync: std::sync::RwLock::new(None),
             mesh: std::sync::RwLock::new(None),
             sync_files: None,
+            way_lock: std::sync::Mutex::new(None),
             setup: std::sync::Mutex::new(sync_setup::Setup::default()),
             agents: std::sync::Mutex::new(None),
         }
@@ -358,6 +361,30 @@ impl Open {
         // First, so their last words still sync.
         self.stop_agents();
         self.stop_ways();
+        self.release_idle_way();
+    }
+
+    /// Takes the vault's sync lock, unless this window has it already.
+    fn hold_way(&self) -> Result<(), CommandError> {
+        let mut held = self
+            .way_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let (None, Some(files)) = (&*held, &self.sync_files) {
+            *held = Some(files.lock_way()?);
+        }
+        Ok(())
+    }
+
+    /// Lets the lock go once nothing here syncs the vault.
+    fn release_idle_way(&self) {
+        let mut held = self
+            .way_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.sync().is_none() && self.mesh().is_none() {
+            *held = None;
+        }
     }
 
     /// Stops the way the vault syncs; the agents stay.
