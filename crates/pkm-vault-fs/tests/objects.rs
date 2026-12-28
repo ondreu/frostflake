@@ -171,16 +171,33 @@ fn a_taken_name_is_a_collision_and_writes_nothing() {
 }
 
 #[test]
-fn a_name_that_differs_only_by_case_elsewhere_is_a_collision() {
+fn the_same_name_in_another_folder_is_a_second_object_and_links_keep_theirs() {
     let fixture = fixture();
     fs::create_dir(fixture.root.path().join("Research")).unwrap();
-    fs::write(fixture.root.path().join("Research/ada.md"), "Earlier.\n").unwrap();
+    let root = fixture.root.path();
+    fs::write(root.join("Research/ada.md"), "Earlier.\n").unwrap();
+    fs::write(
+        root.join("Links.md"),
+        "---\nwho: \"[[ada]]\"\n---\n[[Ada|her]] and [[Ada#Top]]\n",
+    )
+    .unwrap();
     let vault = open(&fixture);
-    let error = vault
+    let made = vault
         .create_object("objects-3", "Person", "Ada", NOW, &BTreeMap::new())
-        .unwrap_err();
-    assert_eq!(code(error), "equivalent_exists");
-    assert!(!fixture.root.path().join("People").exists());
+        .unwrap();
+    assert_eq!(made.path, "People/Ada.md");
+    // `People/Ada.md` is shorter, so the bare name would now lead there.
+    assert_eq!(
+        fs::read_to_string(root.join("Links.md")).unwrap(),
+        "---\nwho: \"[[Research/ada]]\"\n---\n[[Research/ada|her]] and [[Research/ada#Top]]\n"
+    );
+    // The same name in the same folder is refused, in any case.
+    for (id, title) in [("objects-4", "Ada"), ("objects-5", "ADA")] {
+        let error = vault
+            .create_object(id, "Person", title, NOW, &BTreeMap::new())
+            .unwrap_err();
+        assert_eq!(code(error), "exists", "{title}");
+    }
 }
 
 #[test]

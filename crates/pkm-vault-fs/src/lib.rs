@@ -217,6 +217,7 @@ pub const CRASH_POINTS: &[&str] = &[
     "folder_case_staged",
     "folder_renamed",
     "move_link_updated",
+    "create_link_updated",
     "move_pinned_updated",
     "tag_rename_note",
     "conflict_resolved_saved",

@@ -7,7 +7,7 @@ use std::hash::{BuildHasher, RandomState};
 use crate::metadata::{self, Link};
 
 /// Lowercased file name without `.md`.
-fn stem(path: &str) -> String {
+pub(crate) fn stem(path: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
     let lower = name.to_lowercase();
     lower

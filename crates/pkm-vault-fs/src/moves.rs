@@ -115,14 +115,14 @@ impl Vault {
         let target = Path::new(to);
         self.check_write(target)
             .map_err(|error| item.failure(error))?;
-        let (_, to_name) = match self.movable_location(target) {
-            Ok(location) => location,
+        match self.movable_location(target) {
+            Ok(_) => {}
             Err(error) if is_not_found(&error) => {
                 let folder = self.missing_folder(to);
                 return Err(item.rejected("folder_not_found", None, folder));
             }
             Err(error) => return Err(item.failure(error)),
-        };
+        }
         // A move keeps the kind: a note stays a note, a sheet a sheet, a
         // canvas a canvas, and a base a base.
         let kind = |path: &str| {
@@ -171,18 +171,6 @@ impl Vault {
         {
             let visible = self.access.can_read(&related).then_some(related);
             return Err(item.rejected(reason, None, visible));
-        }
-        // Moving without renaming adds no name to the vault, so an existing
-        // file of the same kind and name elsewhere is no reason to refuse.
-        let from_name = Path::new(&item.path).file_name().unwrap_or_default();
-        let renamed = crate::batch::name_key(from_name) != crate::batch::name_key(to_name);
-        if renamed
-            && let Some(related) = self
-                .equivalent_path_except(to_name, Some(&item.path))
-                .map_err(|error| item.failure(error))?
-        {
-            let visible = self.access.can_read(&related.path).then_some(related.path);
-            return Err(item.rejected(related.reason, None, visible));
         }
         let plan = self
             .plan_move_links(&item.path, to)
@@ -258,6 +246,76 @@ impl Vault {
             link_revisions,
             pinned,
         })
+    }
+
+    /// The link updates a new note at `item.path` needs: a link by name that
+    /// would lead to it gets the folder of the note it leads to now. Most new
+    /// notes have a name of their own, and then no note is read.
+    pub(crate) fn plan_create_links(
+        &self,
+        item: &BatchItem,
+        read: &dyn Fn(&Path) -> Result<Note, VaultError>,
+    ) -> Result<Vec<LinkUpdate>, BatchOutcome> {
+        let failed = |error: VaultError| item.failure(error);
+        let mut namesake = false;
+        crate::search::visit_files(
+            &self.root,
+            "",
+            &crate::access::Access::default(),
+            false,
+            &mut |_, _, path| {
+                namesake |= pkm_retrieval::link_update::has_namesake([path], &item.path);
+                Ok(())
+            },
+        )
+        .map_err(failed)?;
+        if !namesake {
+            return Ok(Vec::new());
+        }
+        let plan = self.plan_move_links("", &item.path).map_err(failed)?;
+        if !plan.problems.is_empty() {
+            let mut outcome = item.rejected("link_problems", None, None);
+            if let BatchOutcome::Rejected { link_problems, .. } = &mut outcome {
+                *link_problems = plan.problems;
+            }
+            return Err(outcome);
+        }
+        let mut revisions: BTreeMap<String, String> = BTreeMap::new();
+        for edit in &plan.edits {
+            if !revisions.contains_key(&edit.path) {
+                let note = read(Path::new(&edit.path)).map_err(failed)?;
+                revisions.insert(edit.path.clone(), note.revision().to_string());
+            }
+        }
+        let mut updates: Vec<LinkUpdate> = plan
+            .edits
+            .into_iter()
+            .map(|edit| LinkUpdate {
+                expected_revision: revisions[&edit.path].clone(),
+                path: edit.path,
+                start_byte: edit.start_byte,
+                end_byte: edit.end_byte,
+                replacement: edit.inserted,
+            })
+            .collect();
+        updates.sort();
+        Ok(updates)
+    }
+
+    /// Writes the updates of [`Vault::plan_create_links`]. A link with the
+    /// folder leads where it led without it, so stopping halfway is harmless.
+    pub(crate) fn apply_create_links(
+        &self,
+        updates: &[LinkUpdate],
+        batch: (&str, &str),
+        reason: Option<&str>,
+    ) -> Result<(), VaultError> {
+        for note in updates.chunk_by(|a, b| a.path == b.path) {
+            let note: Vec<&LinkUpdate> = note.iter().collect();
+            self.apply_link_updates(&note[0].path, &note, batch, reason, "link_update")?;
+            crate::crash_point("create_link_updated");
+        }
+        Ok(())
     }
 
     /// Renames the note, then applies the link updates note by note. Each

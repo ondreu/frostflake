@@ -45,7 +45,7 @@ fn an_unknown_variable_names_the_pattern() {
     let error = render("{{yaer}}", &vars(&extra), str::to_owned).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "unknown variable {{yaer}}; use one of title, type, date, year, month, day, time, datetime"
+        "unknown variable {{yaer}}; use one of title, type, date, year, month, day, time, datetime, weekday, week, yesterday, tomorrow, platform, device"
     );
     assert_eq!(error.code(), "invalid_template");
 }
@@ -232,5 +232,77 @@ fn a_daily_note_keeps_unknown_obsidian_variables_and_comments() {
         )
         .unwrap(),
         "# Saturday, March 07\n\n2026-12-15 at 14:05\n\n{{weather}}\n"
+    );
+}
+
+// ------------------------------------------------------- more variables
+
+#[test]
+fn days_weeks_formats_and_the_place_render() {
+    let mut extra = BTreeMap::new();
+    let first = Vars::new(
+        "T",
+        "Note",
+        LocalTime {
+            year: 2027,
+            month: 1,
+            day: 1,
+            hour: 14,
+            minute: 5,
+        },
+    );
+    let one = |pattern: &str| render(pattern, &first, str::to_owned).unwrap();
+    assert_eq!(
+        one("{{weekday}} {{week}} {{yesterday}} {{tomorrow}}"),
+        "Friday 53 2026-12-31 2027-01-02"
+    );
+    assert_eq!(
+        one("{{date:D. M. YYYY}}|{{date:dddd D MMMM YY}}|{{yesterday:DD/MM/YYYY}}|{{date:WW}}"),
+        "1. 1. 2027|Friday 1 January 27|31/12/2026|53"
+    );
+    assert_eq!(
+        one("{{time:HH:mm}}|{{time:h:mm A}}|{{datetime:D. M. YYYY H:mm}}"),
+        "14:05|2:05 PM|1. 1. 2027 14:05"
+    );
+    assert!(!one("{{device}}").is_empty());
+    assert!(render("{{time:YYYY}}", &first, str::to_owned).is_err());
+    // A property of the type has the name first: a game's platform is its own.
+    extra.insert("platform".to_owned(), "Switch".to_owned());
+    assert_eq!(
+        render(
+            "{{platform}}",
+            &first.clone().with_extra(&extra).unwrap(),
+            str::to_owned
+        )
+        .unwrap(),
+        "Switch"
+    );
+}
+
+#[test]
+fn iso_weeks_follow_the_calendar() {
+    for (day, week) in [
+        ((2026, 1, 1), 1),
+        ((2026, 12, 28), 53),
+        ((2027, 1, 3), 53),
+        ((2027, 1, 4), 1),
+        ((2024, 12, 30), 1),
+        ((2021, 1, 3), 53),
+        ((2023, 1, 1), 52),
+        ((2024, 2, 29), 9),
+    ] {
+        assert_eq!(pkm_template::iso_week(day), week, "{day:?}");
+    }
+}
+
+#[test]
+fn a_cursor_in_an_object_template_leaves_its_place_and_no_text() {
+    let vars = Vars::new("T", "Note", NOW);
+    let rendered =
+        pkm_template::render_with_cursor("# {{title}}\n{{cursor}}\n", &vars, str::to_owned)
+            .unwrap();
+    assert_eq!(
+        (rendered.text.as_str(), rendered.cursor_byte),
+        ("# T\n\n", Some(4))
     );
 }

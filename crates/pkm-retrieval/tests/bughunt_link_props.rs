@@ -348,7 +348,7 @@ fn markdown_link_to_name_with_hash_is_percent_encoded_not_broken() {
 }
 
 #[test]
-fn frontmatter_link_values_never_change() {
+fn frontmatter_links_follow_the_note_like_links_in_the_text() {
     let vault: Vec<(String, String)> = vec![
         ("Research/Spills.md".into(), "# S\n".into()),
         (
@@ -362,7 +362,7 @@ fn frontmatter_link_values_never_change() {
     let daily = &after.iter().find(|(p, _)| p == "Daily/Today.md").unwrap().1;
     assert_eq!(
         daily,
-        "---\r\nrelated: \"[[Spills]]\"\r\n---\r\nBody [[Spill kit]] and `[[Spills]]`.\r\n"
+        "---\r\nrelated: \"[[Spill kit]]\"\r\n---\r\nBody [[Spill kit]] and `[[Spills]]`.\r\n"
     );
 }
 
@@ -576,4 +576,71 @@ fn delete_reports_canvas_file_cards_pure_planner() {
         );
         assert_eq!(entry.link, format!("\"{}\"", entry.target));
     }
+}
+
+/// The bare names that would lead to a new note get the folder of the note
+/// they lead to now; links to a note nobody made yet lead to the new one.
+#[test]
+fn links_keep_their_note_when_a_new_one_takes_the_same_name() {
+    use pkm_retrieval::link_update::{has_namesake, plan_new_file_links};
+    use pkm_retrieval::metadata;
+    let vault: Vec<(String, String)> = [
+        ("Library/Fiction/Dune.md", "# Dune\n"),
+        ("Top.md", "# Top\n"),
+        (
+            "A.md",
+            "---\nbook: '[[Dune]]'\nbooks:\n  - \"[[Dune|D]]\"\n---\n[[Dune]] [[Dune#One|x]] `[[Dune]]`\n",
+        ),
+        ("Films/Seen.md", "[[Dune]] and [[Arrival]] and [[Top]]\n"),
+    ]
+    .map(|(path, source)| (path.to_owned(), source.to_owned()))
+    .to_vec();
+    let links: Vec<_> = vault
+        .iter()
+        .map(|(path, source)| (path, source, metadata::links_to(source, &["md"])))
+        .collect();
+    let notes: Vec<_> = links
+        .iter()
+        .map(|(path, source, links)| (path.as_str(), source.as_str(), links.as_slice()))
+        .collect();
+    let paths = || vault.iter().map(|(path, _)| path.as_str());
+    let after = |to: &str| {
+        assert!(has_namesake(paths(), to));
+        let plan = plan_new_file_links(&notes, &[], to);
+        assert!(plan.problems.is_empty(), "{plan:?}");
+        apply_plan(&vault, &plan, "", "")
+            .into_iter()
+            .map(|(_, source)| source)
+            .collect::<Vec<_>>()
+    };
+    let made = after("Films/Dune.md");
+    assert_eq!(
+        made[2],
+        "---\nbook: '[[Fiction/Dune]]'\nbooks:\n  - \"[[Fiction/Dune|D]]\"\n---\n[[Fiction/Dune]] [[Fiction/Dune#One|x]] `[[Dune]]`\n"
+    );
+    assert_eq!(made[3], "[[Fiction/Dune]] and [[Arrival]] and [[Top]]\n");
+    // A note at the top has no folder; the slash names it.
+    let made = after("Films/Top.md");
+    assert_eq!(made[3], "[[Dune]] and [[Arrival]] and [[/Top]]\n");
+    assert!(!has_namesake(paths(), "Films/Arrival.md"));
+    let plan = plan_new_file_links(&notes, &[], "Films/Arrival.md");
+    assert!(plan.edits.is_empty() && plan.problems.is_empty());
+}
+
+#[test]
+fn an_apostrophe_in_a_folder_keeps_a_quoted_property_whole() {
+    let vault: Vec<(String, String)> = vec![
+        ("Ann's/Tea.md".into(), "# Tea\n".into()),
+        (
+            "A.md".into(),
+            "---\ndrink: '[[Tea]]'\n---\n[[Tea]]\n".into(),
+        ),
+        ("Tea house.md".into(), "# House\n".into()),
+    ];
+    let plan = plan_link_updates(&vault, &[], "Tea house.md", "Tea.md");
+    let after = apply_plan(&vault, &plan, "Tea house.md", "Tea.md");
+    assert_eq!(
+        after.iter().find(|(path, _)| path == "A.md").unwrap().1,
+        "---\ndrink: '[[Ann''s/Tea]]'\n---\n[[Ann's/Tea]]\n"
+    );
 }

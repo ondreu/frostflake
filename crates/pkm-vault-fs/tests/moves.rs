@@ -255,8 +255,8 @@ fn targets_scopes_and_batch_shape_are_checked() {
         "folder_not_found"
     );
     assert_eq!(
-        reason(request("t", "Archive/other.md", json!([])), &vault),
-        "equivalent_exists"
+        reason(request("t", "Research/other.md", json!([])), &vault),
+        "case_collision"
     );
     // A case-only rename does not collide with the note itself.
     assert_eq!(

@@ -95,8 +95,7 @@ pub(crate) fn object_kind_error(error: PropertyKindMismatch) -> VaultError {
 /// `object_create_failed` rather than an invented code.
 fn batch_code(reason: &str) -> &'static str {
     match reason {
-        "exists" => "exists",
-        "equivalent_exists" => "equivalent_exists",
+        "exists" | "case_collision" => "exists",
         "equivalent_folder_exists" => "equivalent_folder_exists",
         "out_of_scope" => "out_of_scope",
         "not_a_note" => "unsafe_path",
@@ -1886,15 +1885,7 @@ fn object_from_batch(result: BatchResult) -> Result<(String, String), VaultError
             related_path,
             ..
         } => {
-            // A file at the planned path is `exists`; `equivalent_exists` is
-            // for the same name somewhere else, or a case/Unicode variant.
-            let code = if reason == "equivalent_exists"
-                && related_path.as_deref() == Some(path.as_str())
-            {
-                "exists"
-            } else {
-                batch_code(&reason)
-            };
+            let code = batch_code(&reason);
             let mut error = object_error(code, format!("the object was not created: {reason}"));
             if let VaultError::Object {
                 related_path: slot, ..

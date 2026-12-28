@@ -1,8 +1,9 @@
 //! Moment-style date formats, in one place: the daily-note paths and the
 //! `{{date:FMT}}` template variable use these tokens.
 //!
-//! The supported tokens are `YYYY`, `MM`, `DD`, `ddd`, `dddd`, `MMM`, and
-//! `MMMM`. Any other letter is refused, and so are brackets: moment reads
+//! The supported tokens are `YYYY`, `YY`, `MM`, `M`, `DD`, `D`, `ddd`, `dddd`,
+//! `MMM`, `MMMM`, and `WW` (the ISO week); a time has `HH`, `H`, `hh`, `h`,
+//! `mm`, and `A` ([`format_time`]). Any other letter is refused, and so are brackets: moment reads
 //! `[text]` as a literal, and a format that means something else there would
 //! silently write the wrong path or text.
 
@@ -17,6 +18,14 @@ pub enum DatePart {
     WeekdayLong,
     MonthShort,
     MonthLong,
+    /// The last two digits of the year, of this century when read back.
+    YearShort,
+    /// The month without a leading zero.
+    MonthNumber,
+    /// The day without a leading zero.
+    DayNumber,
+    /// The ISO week with two digits.
+    Week,
 }
 
 /// Why a date or a format cannot be used.
@@ -82,7 +91,9 @@ const WEEKDAYS_LONG: [&str; 7] = [
 ];
 
 /// The date tokens, longest first, so `MMMM` wins over `MMM` and `MM`.
-const TOKENS: [&str; 7] = ["YYYY", "MMMM", "dddd", "MMM", "ddd", "MM", "DD"];
+const TOKENS: [&str; 11] = [
+    "YYYY", "MMMM", "dddd", "MMM", "ddd", "YY", "MM", "DD", "WW", "M", "D",
+];
 
 fn part_of(token: &str) -> DatePart {
     match token {
@@ -93,6 +104,10 @@ fn part_of(token: &str) -> DatePart {
         "ddd" => DatePart::WeekdayShort,
         "MM" => DatePart::Month,
         "DD" => DatePart::Day,
+        "YY" => DatePart::YearShort,
+        "M" => DatePart::MonthNumber,
+        "D" => DatePart::DayNumber,
+        "WW" => DatePart::Week,
         _ => unreachable!("only tokens are passed"),
     }
 }
@@ -117,7 +132,7 @@ pub fn date_parts(format: &str) -> Result<Vec<DatePart>, DateFormatError> {
             rest = &rest[token.len()..];
         } else if character.is_ascii_alphabetic() {
             return Err(DateFormatError::InvalidFormat(format!(
-                "the date format has {rest:?}; only YYYY, MM, DD, ddd, dddd, MMM, and MMMM are supported"
+                "the date format has {rest:?}; only YYYY, YY, MM, M, DD, D, ddd, dddd, MMM, MMMM, and WW are supported"
             )));
         } else if character == '[' || character == ']' {
             return Err(DateFormatError::InvalidFormat(format!(
@@ -177,6 +192,76 @@ fn weekday(year: i32, month: u32, day: u32) -> usize {
     index as usize
 }
 
+/// Days since a fixed day, so that days can be added and weeks counted.
+fn day_number(year: i32, month: u32, day: u32) -> i32 {
+    let before = if month < 3 { year - 1 } else { year };
+    let of_year = (153 * ((month as i32 + 9) % 12) + 2) / 5 + day as i32 - 1;
+    365 * before + before.div_euclid(4) - before.div_euclid(100) + before.div_euclid(400) + of_year
+}
+
+/// The day after (`1`) or before (`-1`) a date.
+pub fn next_to((year, month, day): (i32, u32, u32), forward: bool) -> (i32, u32, u32) {
+    if forward {
+        if day < days_in_month(year, month) {
+            (year, month, day + 1)
+        } else if month < 12 {
+            (year, month + 1, 1)
+        } else {
+            (year + 1, 1, 1)
+        }
+    } else if day > 1 {
+        (year, month, day - 1)
+    } else if month > 1 {
+        (year, month - 1, days_in_month(year, month - 1))
+    } else {
+        (year - 1, 12, 31)
+    }
+}
+
+/// The ISO week of a date: weeks start on Monday, and the first one of a year
+/// has its first Thursday.
+pub fn iso_week((year, month, day): (i32, u32, u32)) -> u32 {
+    let number = day_number(year, month, day);
+    let thursday = number + 3 - (weekday(year, month, day) as i32 + 6) % 7;
+    // The year of that Thursday is the year of the week.
+    let own = if thursday < day_number(year, 1, 1) {
+        year - 1
+    } else if thursday >= day_number(year + 1, 1, 1) {
+        year + 1
+    } else {
+        year
+    };
+    ((thursday - day_number(own, 1, 1)) / 7 + 1) as u32
+}
+
+/// A time written with a moment-style format: `HH`, `H`, `hh`, `h`, `mm`, `A`.
+pub fn format_time(hour: u8, minute: u8, format: &str) -> Result<String, DateFormatError> {
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 };
+    let mut output = String::new();
+    let mut rest = format;
+    while let Some(character) = rest.chars().next() {
+        let token = ["HH", "hh", "mm", "H", "h", "A"]
+            .into_iter()
+            .find(|token| rest.starts_with(token));
+        match token {
+            Some("HH") => output.push_str(&format!("{hour:02}")),
+            Some("hh") => output.push_str(&format!("{twelve:02}")),
+            Some("mm") => output.push_str(&format!("{minute:02}")),
+            Some("H") => output.push_str(&hour.to_string()),
+            Some("h") => output.push_str(&twelve.to_string()),
+            Some(_) => output.push_str(if hour < 12 { "AM" } else { "PM" }),
+            None if character.is_ascii_alphabetic() || matches!(character, '[' | ']') => {
+                return Err(DateFormatError::InvalidFormat(format!(
+                    "the time format has {rest:?}; only HH, H, hh, h, mm, and A are supported"
+                )));
+            }
+            None => output.push(character),
+        }
+        rest = &rest[token.map_or(character.len_utf8(), str::len)..];
+    }
+    Ok(output)
+}
+
 /// The date written with `parts`.
 pub fn format_parts(date: (i32, u32, u32), parts: &[DatePart]) -> String {
     let (year, month, day) = date;
@@ -191,6 +276,10 @@ pub fn format_parts(date: (i32, u32, u32), parts: &[DatePart]) -> String {
             DatePart::WeekdayLong => output.push_str(WEEKDAYS_LONG[weekday(year, month, day)]),
             DatePart::MonthShort => output.push_str(MONTHS_SHORT[(month - 1) as usize]),
             DatePart::MonthLong => output.push_str(MONTHS_LONG[(month - 1) as usize]),
+            DatePart::YearShort => output.push_str(&format!("{:02}", year.rem_euclid(100))),
+            DatePart::MonthNumber => output.push_str(&month.to_string()),
+            DatePart::DayNumber => output.push_str(&day.to_string()),
+            DatePart::Week => output.push_str(&format!("{:02}", iso_week(date))),
         }
     }
     output
@@ -240,6 +329,22 @@ pub fn parse_parts(name: &str, parts: &[DatePart]) -> Option<(i32, u32, u32)> {
             DatePart::WeekdayLong => rest = take_name(rest, &WEEKDAYS_LONG)?,
             DatePart::MonthShort => rest = take_name(rest, &MONTHS_SHORT)?,
             DatePart::MonthLong => rest = take_name(rest, &MONTHS_LONG)?,
+            DatePart::YearShort => {
+                let (left, value) = take_digits(rest, 2)?;
+                year = year.or(Some(2000 + value as i32));
+                rest = left;
+            }
+            DatePart::MonthNumber => {
+                let (left, value) = take_digits(rest, 2).or_else(|| take_digits(rest, 1))?;
+                month = Some(value);
+                rest = left;
+            }
+            DatePart::DayNumber => {
+                let (left, value) = take_digits(rest, 2).or_else(|| take_digits(rest, 1))?;
+                day = Some(value);
+                rest = left;
+            }
+            DatePart::Week => rest = take_digits(rest, 2)?.0,
         }
     }
     if !rest.is_empty() {
