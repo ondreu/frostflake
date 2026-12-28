@@ -813,6 +813,22 @@ export function gridSpacing(scale: number, grid = GRID): number {
   return spacing;
 }
 
+/** The words on an arrow in lines of about `room` letters, so that a long label stays by its arrow and off the cards. A longer word is a line. */
+export function labelLines(label: string, room = 26): string[] {
+  const lines: string[] = [];
+  for (const part of label.split("\n")) {
+    let line = "";
+    for (const word of part.split(/\s+/).filter(Boolean)) {
+      if (line && [...line].length + 1 + [...word].length > room) { lines.push(line); line = word; }
+      else line = line ? `${line} ${word}` : word;
+    }
+    if (line) lines.push(line);
+  }
+  return lines;
+}
+/** How far apart the lines of a label are, in the size of its text. */
+export const LABEL_LINE = 1.3;
+
 /** The size of one tile of the board's texture, in whole pixels; canvas.css draws it. */
 export const TEXTURE_TILE = 40;
 

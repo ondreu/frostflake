@@ -19,7 +19,8 @@
 }
 .side-rail-actions, .rail-space, .right-rail { animation: fade-in var(--motion-slow) var(--ease-ui); }
 /* Clipped only while it moves: a focus ring at the panel's edge stays whole. */
-.glacier-shell[data-moving] .side { overflow: clip; }
+.glacier-shell[data-moving] :is(.side, .right-col, .doc-scroll) { overflow-x: clip; }
+.glacier-shell[data-moving] :is(.side, .right-col) { overflow: clip; }
 .glacier-shell[data-moving] .panel-grip { visibility: hidden; }
 
 /* "New" is never cut: the buttons beside it go to the next line first. */

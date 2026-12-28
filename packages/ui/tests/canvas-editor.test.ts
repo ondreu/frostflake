@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   MIN_CARD, NOTHING, canvasColor, clickSelect, connectChange, deleteChanges, edgeGeometry, edgeSides, facing,
-  TEXTURE_TILE, gridSpacing, groupsInOrder, texturePlace, nearestSide, wheelZoom, nodeAt, parseCanvas, rectSelect, resizeBox, snapMove, snapResize, type CanvasNode,
+  TEXTURE_TILE, gridSpacing, labelLines, groupsInOrder, texturePlace, nearestSide, wheelZoom, nodeAt, parseCanvas, rectSelect, resizeBox, snapMove, snapResize, type CanvasNode,
 } from "../src/canvas.ts";
 
 const FIXTURES = new URL("../../../crates/pkm-core/tests/fixtures/canvas/", import.meta.url);
@@ -221,4 +221,12 @@ test("the dots stay on the board's grid at every zoom, on whole tiles", () => {
     // The layer covers the board: a tile before its edge, and past the other one.
     assert.ok(place.x <= 0 && place.x + place.room * 400 * place.scale >= 400, `${scale}: ${JSON.stringify(place)}`);
   }
+});
+
+test("a long label of an arrow is broken into lines at its spaces", () => {
+  assert.deepEqual(labelLines("sends"), ["sends"]);
+  assert.deepEqual(labelLines("Sends every change to the office"), ["Sends every change to the", "office"]);
+  assert.deepEqual(labelLines("one\ntwo"), ["one", "two"]);
+  assert.deepEqual(labelLines(`a ${"b".repeat(40)} c`), ["a", "b".repeat(40), "c"]);
+  assert.deepEqual(labelLines("  "), []);
 });

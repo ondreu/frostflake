@@ -93,6 +93,7 @@ function paintEdge(curve: Curve, item: SVGElement) {
   const label = item.querySelector("text");
   label?.setAttribute("x", `${middle.x}`);
   label?.setAttribute("y", `${middle.y}`);
+  for (const line of Array.from(label?.children ?? [])) line.setAttribute("x", `${middle.x}`);
 }
 
 /** How long after its last move the view is at rest. */

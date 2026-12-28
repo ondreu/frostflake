@@ -94,12 +94,14 @@ export function glideList(root: HTMLElement, selector: string, placed = false): 
   return () => { added.disconnect(); resized.disconnect(); };
 }
 
-/** Where the parts of the window are: its panels, the text, and what stands above it. */
+/** Where the parts of the window are: its panels and the text between them. */
 type Drawn = Map<HTMLElement, { left: number; width: number }>;
 const PANEL = "panel-glide";
+/** What stands in the window from its left edge, so more room to its right moves nothing in it. */
+const BOARDS = ".canvas-view, .glacier-graph, .drawing-canvas";
 
 export function drawnParts(root: HTMLElement): Drawn {
-  const parts = root.querySelectorAll<HTMLElement>(":scope > :is(.side, .right-col), .doc-inner, .doc-head > * > *");
+  const parts = root.querySelectorAll<HTMLElement>(":scope > :is(.side, .right-col), .doc-inner");
   return new Map(Array.from(parts, (part) => {
     const { left, width } = part.getBoundingClientRect();
     return [part, { left, width }];
@@ -108,27 +110,43 @@ export function drawnParts(root: HTMLElement): Drawn {
 
 /**
  * Shows the way from `before` to how things are now, after a panel opened or
- * closed. The page is laid out once and only its picture moves: a width that
- * changes in every frame breaks the lines of a long note anew each time.
+ * closed: the panel grows or shrinks, and the page beside it follows its edge.
+ * What is in them has one width all the way, so the lines of a long note are
+ * broken once and not anew for each picture.
  */
 export function glideParts(root: HTMLElement, before: Drawn): void {
-  if (stillness()) return;
-  const timing = { duration: duration("--motion-slow"), easing: "cubic-bezier(.2,.8,.2,1)", id: PANEL };
-  for (const part of before.keys()) for (const on of [part, part.parentElement]) {
+  for (const part of before.keys()) for (const on of [part, ...Array.from(part.children), part.parentElement]) {
     for (const running of on?.getAnimations() ?? []) if (running.id === PANEL) running.cancel();
   }
-  for (const [part, now] of drawnParts(root)) {
+  if (stillness()) return;
+  const timing = { duration: duration("--motion-slow"), easing: "cubic-bezier(.2,.8,.2,1)", id: PANEL };
+  const hold = (part: Element, width: number) => part.animate([{ width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px` }, { width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px` }], timing);
+  const after = drawnParts(root);
+  const changed = Array.from(after).filter(([part, now]) => {
     const was = before.get(part);
-    if (!was?.width || !now.width) continue;
-    const grown = now.width - was.width;
-    if (part.parentElement === root) {
-      // A panel comes in from its edge of the window; what is left of one appears.
-      if (grown > 1) part.animate([{ transform: `translateX(${part.matches(".side") ? -grown : grown}px)` }, {}], timing);
-      else if (grown < -1) part.animate([{ opacity: 0 }, {}], timing);
-      continue;
+    return part.parentElement === root && was?.width && now.width && Math.abs(now.width - was.width) > 1;
+  });
+  if (!changed.length) return;
+  // All of it is measured before anything moves.
+  const contents = changed.map(([part]) => Array.from(part.children)
+    .filter((child) => child.getAttribute("role") !== "separator" && getComputedStyle(child).position !== "absolute")
+    .map((child) => ({ child, width: child.getBoundingClientRect().width })));
+  changed.forEach(([part, now], at) => {
+    const was = before.get(part)!;
+    part.animate([{ flexBasis: `${was.width}px` }, { flexBasis: `${now.width}px` }], timing);
+    for (const { child, width } of contents[at]) {
+      if (!width) continue;
+      if (now.width > was.width) hold(child, width);
+      else child.animate([{ opacity: 0 }, {}], timing);
     }
-    const by = was.left - now.left;
-    // The text moves with what it scrolls in, which clips it at the edge.
-    if (Math.abs(by) >= 1) (part.matches(".doc-inner") ? part.parentElement! : part).animate([{ transform: `translateX(${by}px)` }, {}], timing);
+  });
+  for (const [part, now] of after) {
+    const was = before.get(part);
+    if (part.parentElement === root || !was?.width || !now.width) continue;
+    if (part.querySelector(BOARDS)) { hold(part, Math.max(was.width, now.width)); continue; }
+    hold(part, now.width);
+    // Lines of another width start where the old ones did, and go to their place with the panel.
+    const by = was.left - part.getBoundingClientRect().left;
+    if (Math.abs(by) >= 1) part.parentElement!.animate([{ transform: `translateX(${by}px)` }, {}], timing);
   }
 }
