@@ -341,7 +341,7 @@ try {
   // Sync is turned off and on again: the setup stays, nothing goes over
   // meanwhile, and what both sides wrote then meets.
   await window.click(await window.button("Turn off sync on this device"));
-  await window.until("return document.querySelector('.sync-glance h3')?.textContent === 'Sync is off for this vault'");
+  await window.until("return [...document.querySelectorAll('.sync-setup p')].some((line) => line.textContent === 'Sync is off on this device.')");
   await writeFile(join(vault, "While off.md"), "Written on the desktop while sync was off.\n");
   await writeFile(join(laptop.vault, "Meanwhile.md"), "Written on the laptop meanwhile.\n");
   const starts = async () => [...(await readFile(desktopConfig + ".log", "utf8")).matchAll(/serverless sync, listening on (127\.0\.0\.1:\d+)/g)];

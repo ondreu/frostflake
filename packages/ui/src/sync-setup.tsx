@@ -646,9 +646,9 @@ export function SwitchSync({ host, way, now, setUp, onChanged }: {
   };
   return (
     <section className="sync-setup" aria-label={t("sync.use.label", "Change how this vault syncs")}>
-      {now && <p>{now === "mesh"
+      <p>{now === null ? t("sync.use.nowOff", "Sync is off on this device.") : now === "mesh"
         ? t("sync.use.nowMesh", "This vault now syncs straight between your devices. A device syncs a vault one way at a time.")
-        : t("sync.use.nowServer", "This vault now syncs through your server. A device syncs a vault one way at a time.")}</p>}
+        : t("sync.use.nowServer", "This vault now syncs through your server. A device syncs a vault one way at a time.")}</p>
       <p className="instruction">{setUp
         ? t("sync.use.ready", "It is set up on this device already. Your notes stay as they are and catch up.")
         : t("sync.use.new", "The way it syncs now stops, then you set this one up. Your notes stay here, and the setup you have now is kept, so you can go back.")}</p>
