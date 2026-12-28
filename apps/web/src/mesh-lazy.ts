@@ -12,6 +12,7 @@ export function lazyJoinHost(load: () => Promise<JoinHost>): JoinHost | undefine
   const host = () => loaded ??= load().catch((error) => { loaded = null; throw error; });
   return {
     hint: t("pair.browserHint", "The two find each other through a relay, which passes on data it cannot read. Both must be on at the same time. Afterwards this browser syncs only while Frostflake is open in a tab."),
+    ownRelay: true,
     deviceName: async () => (await host()).deviceName(),
     prepare: async () => (await host()).prepare?.(),
     start: async (...args) => (await host()).start(...args),

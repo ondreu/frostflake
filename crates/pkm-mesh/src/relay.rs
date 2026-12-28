@@ -47,7 +47,10 @@ impl RelayLink {
     /// ignored. Only `https` is accepted.
     pub fn parse(text: &str) -> Option<Self> {
         let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-        if text == PUBLIC {
+        // Its address says as much: a person who types it means this relay.
+        let address = text.strip_prefix("https://").unwrap_or(&text);
+        let address = address.strip_suffix('/').unwrap_or(address);
+        if text == PUBLIC || address.eq_ignore_ascii_case(PUBLIC_HOST) {
             // It asks for no token; the field keeps the saved form the same.
             return Some(Self {
                 host: PUBLIC_HOST.into(),
@@ -143,6 +146,19 @@ mod tests {
         let public = RelayLink::parse(PUBLIC).unwrap();
         assert_eq!(public.url(), format!("https://{PUBLIC_HOST}/"));
         let saved = format!("{}#token={}", public.url(), public.token());
+        for typed in [
+            "https://relay.frostflake.dev/",
+            " https://Relay.frostflake.dev\n",
+            "relay.frostflake.dev",
+        ] {
+            assert_eq!(RelayLink::parse(typed), Some(public.clone()), "{typed}");
+        }
+        for other in [
+            "http://relay.frostflake.dev/",
+            "https://relay.frostflake.dev/x",
+        ] {
+            assert!(RelayLink::parse(other).is_none(), "{other}");
+        }
         assert_eq!(RelayLink::parse(&saved), Some(public));
         assert_eq!(
             RelayLink::parse(&format!("https://localhost:8443/#to\n ken={token}"))

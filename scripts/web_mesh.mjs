@@ -379,7 +379,7 @@ const parts = {
       const { code } = await native.shown(which);
       await form.locator(".pair-input").fill(code);
       await form.getByRole("button", { name: "Continue" }).click();
-      await form.getByText("Your devices do not use the Frostflake relay").waitFor();
+      await form.getByText("that device does not use the Frostflake relay").waitFor();
       await shot(form.page(), `needs-relay-${which || 1}`);
       await form.getByLabel("Relay link").fill(link);
       await form.getByRole("button", { name: "Continue" }).click();
