@@ -68,9 +68,11 @@ function Problem({ message }: { message: string }) {
 }
 
 /** One day in the editor: opens its note, creating today's when missing; other missing days are offered, not minted. */
-function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onRecovery, openPath, onCreated }: Callbacks & {
+function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onRecovery, openPath, onCreated, version }: Callbacks & {
   host: NoteHost; canWrite: boolean; day: string; settings: DailySettings; today: string;
   onInfo: (info: DailyInfo | null) => void;
+  /** Counts changes of the vault's files. */
+  version: number;
 }) {
   const [note, setNote] = useState<Snapshot | null>(null);
   const [created, setCreated] = useState(false);
@@ -122,6 +124,25 @@ function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onR
   useEffect(() => {
     if (note) latest.current.onInfo({ day, path: note.path, created, words: wordCount(note.source) });
   }, [note, day, created]);
+
+  // Deleted while it is open: nobody is left typing into a note that is gone.
+  const path = note?.path;
+  useEffect(() => {
+    if (!path) return;
+    let live = true;
+    void host.listDailyNotes!(undefined, 366, settings).then(({ notes }) => {
+      if (!live || notes.some((entry) => entry.path === path)) return;
+      return host.readNote(path).then(() => {}, () => {
+        if (!live) return;
+        setNote(null);
+        latest.current.onInfo(null);
+        setOfferLabel("");
+        setMissing(day);
+      });
+    }, () => {});
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host, path, version, day]);
 
   async function createThisDay() {
     if (!missing || creating) return;
@@ -304,7 +325,7 @@ function Outliner({ host, canWrite, settings, today, onStatus, onRecovery, openP
  * Editor / Outliner switch, then one day or the column of days. `day` is
  * kept by the app so the sidebar and the phone dock open it on today.
  */
-export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineStatus = false, ...callbacks }: Callbacks & {
+export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineStatus = false, version = 0, ...callbacks }: Callbacks & {
   host: NoteHost;
   canWrite: boolean;
   day: string;
@@ -313,6 +334,8 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
   onInfo: (info: DailyInfo | null) => void;
   /** Show the save status in the view itself (the phone has no top bar for it). */
   inlineStatus?: boolean;
+  /** Counts changes of the vault's files, so that a deleted day is noticed. */
+  version?: number;
 }) {
   const { settings: app, update } = useSettings();
   const settings = useDailySettings();
@@ -415,7 +438,7 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
             : <p className="instruction" role="status">Checking this vault's daily notes…</p>)
           : outliner
             ? <Outliner key={rulesVersion} host={host} canWrite={canWrite} settings={settings} today={today} {...shown} />
-            : <DayEditor key={`${day} ${rulesVersion}`} host={host} canWrite={canWrite} day={day} settings={settings} today={today}
+            : <DayEditor key={`${day} ${rulesVersion}`} host={host} canWrite={canWrite} day={day} settings={settings} today={today} version={version}
               onInfo={onInfo} {...shown} />}
       </div>
     </section>

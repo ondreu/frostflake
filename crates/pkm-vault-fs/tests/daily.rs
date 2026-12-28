@@ -328,3 +328,27 @@ fn omitted_settings_use_defaults_never_the_detected_convention() -> Result<()> {
     assert!(!root.path().join("Diary").exists());
     Ok(())
 }
+
+/// Without a type a day got none of the dates the app keeps for its objects.
+#[test]
+fn a_new_day_of_an_object_vault_is_a_daily_with_its_dates() -> Result<()> {
+    let (root, _state, vault) = fixture()?;
+    write(
+        &root,
+        ".frostflake/notebook.json",
+        "{\"version\":1,\"kind\":\"objects\"}\n",
+    )?;
+    let types = pkm_objects::object_notebook_types();
+    let daily = types.get("Daily").expect("ships with the app");
+    write(
+        &root,
+        "Templates/Daily.md",
+        &pkm_objects::generated_template(daily),
+    )?;
+    let receipt = vault.daily_note("2026-12-09", &DailySettings::default(), Some(&at(8)), true)?;
+    let made = String::from_utf8(read(&root, &receipt.path)?)?;
+    for line in ["\ntype: Daily\n", "\ncreated: ", "\nupdated: "] {
+        assert!(made.contains(line), "{line:?} is missing in {made:?}");
+    }
+    Ok(())
+}

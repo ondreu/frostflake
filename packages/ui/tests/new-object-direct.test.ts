@@ -94,6 +94,7 @@ async function runHandler(): Promise<Calls> {
     createdSentence: model.createdSentence,
     template: undefined,
     objectNotebook: false,
+    daily: undefined,
     // Pre-fix stand-ins keep the old handler runnable; after the fix the real
     // exported helpers are used by the component and present in this context.
     directCreateRequest: (model as Record<string, unknown>).directCreateRequest

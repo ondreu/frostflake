@@ -2346,6 +2346,7 @@ export function browserHost(
       try {
         plan = await core.dailyPlan({ date, time, settings, template, earlier });
         if (own) plan.source = await core.rules(await rulesText(), { op: "daily_stamp", source: plan.source, day: date }) as string;
+        if (await notebookKind(core, store) === "objects") plan.source = await core.notebook<string>({ op: "daily", source: plan.source });
       } catch (error) {
         throw shape(error);
       }
