@@ -2570,16 +2570,16 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {!mobile && <div className="note-toolbar" ref={setToolbarTarget} />}
           <div ref={setMediaTarget} />
           {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} source={note.source} tagsSlot={richPage ? setTagsTarget : undefined}
-            chip={(noteType || isTemplate) && <>
-              <div className="type-line">
+            chip={noteType || (objectShell && isTemplate) ? <>
+              <div className="note-type-line">
                 {typeChip}
                 {isTemplate && canWrite && <button type="button" className="primary" disabled={savingTemplate || busy} onClick={() => void saveTemplate()}>
                   {t("objects.saveTemplate", "Save template")}
                 </button>}
-                <span className="type-line-adds" ref={setMediaAddsTarget} />
+                <span className="note-type-adds" ref={setMediaAddsTarget} />
               </div>
               {isTemplate && templateError && <p className="bv-problem" role="alert">{status || t("objects.templateUnsaved", "The template still has unsaved changes.")}</p>}
-            </>}
+            </> : undefined}
             onRename={!canWrite ? undefined : titleOf(note.path) !== null ? (title) => retitle(note.path, title) : host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />}
           {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} at={filePlace} canWrite={canWrite} />}
           <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
