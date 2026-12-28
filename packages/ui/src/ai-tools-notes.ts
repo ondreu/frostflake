@@ -13,7 +13,9 @@ import { taskEnd } from "./task-actions.ts";
 import { carryMode, carryRows, carryTo, changeTypes } from "./type-changes.ts";
 import { sliceBytes, wholeNotePatches } from "./units.ts";
 import { findTasks } from "./task-list.ts";
-import { findPaths, MOST, NOTES } from "./vault-paths.ts";
+import { findPaths, MOST, NOTES, noteLink } from "./vault-paths.ts";
+import { isDrawingPath } from "./drawing-model.ts";
+import { isProject } from "./task-project.ts";
 
 const core = <T,>(work: Promise<T>): Promise<T> => work.catch((error) => { throw new Error(problem(error)); });
 
@@ -118,6 +120,45 @@ async function moveDoneTasks(host: NoteHost, args: Record<string, unknown>): Pro
   };
 }
 
+// ---------- One task to another place ----------
+
+/** The task is where it should go: nothing to do, and no failure either. */
+const alreadyThere = (what: string) => Object.assign(new Error(`${what} is there already; nothing was changed.`), { code: "already_there" });
+
+/** A task with what is under it, to another note or under a heading; a task that is a note goes to another project. */
+async function moveTask(host: NoteHost, args: Record<string, unknown>): Promise<ProposedChange> {
+  const { path, note, task } = await taskAt(host, args);
+  const heading = str(args.heading).trim();
+  needs(str(args.to).trim() || heading, "Say where the task goes: `to`, a note, or `heading`.");
+  const target = str(args.to).trim() ? await noteNamed(host, args.to) : path;
+  const title = `Move “${task.text}” to ${target === path ? heading : target}`;
+  if (target === path && !heading) throw alreadyThere(`“${task.text}”`);
+  if (task.object) {
+    needs(!heading, `“${task.text}” is a note of its own; it stands under no heading.`);
+    const goal = await host.readNote(target);
+    needs(await isProject(host, goal.source), `“${task.text}” is a note of its own, so it can go to a project, and ${target} is none. Use move_note to put the file elsewhere.`);
+    const patch = await core(host.planPropertyEdit(note.source, { set: { project: await noteLink(host, target) }, remove: [] }));
+    if (!patch) throw alreadyThere(`“${task.text}”`);
+    const after = applyPatches(note.source, [patch]);
+    return rewriteChange(host, [{ path, revision: note.revision, before: note.source, after }], title, { path, ...changedLines(note.source, after) });
+  }
+  needs(!isDrawingPath(target), "A task cannot go into a drawing.");
+  const goal = target === path ? null : await host.readNote(target);
+  const plan = await core(host.planMoveTask!(note.source, task.start_byte, goal?.source ?? null, heading || undefined));
+  const text = sliceBytes(note.source, plan.removal.startByte, plan.removal.endByte) ?? "";
+  if (!goal) {
+    const after = applyPatches(note.source, [plan.removal, plan.insert].sort((a, b) => a.startByte - b.startByte || a.endByte - b.endByte));
+    return rewriteChange(host, [{ path, revision: note.revision, before: note.source, after }], title, { path, ...changedLines(note.source, after) });
+  }
+  // The task is in its new note before it leaves the old one.
+  const change = rewriteChange(host, [
+    { path: target, revision: goal.revision, before: goal.source, after: applyPatches(goal.source, [plan.insert]) },
+    { path, revision: note.revision, before: note.source, after: applyPatches(note.source, [plan.removal]) },
+  ], title, { path: target, before: "", after: `From ${path}:\n${text}` }, true);
+  const under = plan.moved - 1;
+  return { ...change, said: () => `It is in ${target} now${under > 0 ? `, with ${under} ${under === 1 ? "task" : "tasks"} under it` : ""}.` };
+}
+
 // ---------- Changing a note's type ----------
 
 async function changeType(host: NoteHost, args: Record<string, unknown>): Promise<ProposedChange> {
@@ -155,7 +196,7 @@ async function changeType(host: NoteHost, args: Record<string, unknown>): Promis
   };
 }
 
-export const read: AreaModule["read"] = async (call, { host, daily, report }: AreaContext) => {
+export const read: AreaModule["read"] = async (call, { host, daily, report, whole }: AreaContext) => {
   switch (call.name) {
     case "read_daily_note": {
       const day = dayAsked(call.args.date);
@@ -163,13 +204,13 @@ export const read: AreaModule["read"] = async (call, { host, daily, report }: Ar
       if (!path) return `There is no daily note for ${day}. create_daily_note makes it.`;
       const { source } = await host.readNote(path);
       report?.({ kind: "read", label: "Read the daily note", paths: [path] });
-      return `${path}\n\n${source.length > 20_000 ? `${source.slice(0, 20_000)}\n\n[…cut: it is longer]` : source}`;
+      return `${path}\n\n${!whole && source.length > 20_000 ? `${source.slice(0, 20_000)}\n\n[…cut: it is longer]` : source}`;
     }
     case "list_inbox": {
       const groups = await core(host.listInbox!());
       const notes = groups.flatMap((group) => group.notes);
       report?.({ kind: "read", label: "Looked in the Inbox", paths: notes.slice(0, 20).map((note) => note.path) });
-      return notes.length ? JSON.stringify(notes.slice(0, 100).map(({ path, title, source, created, preview }) => ({ path, title, source, created, preview }))) : "The Inbox is empty.";
+      return notes.length ? JSON.stringify((whole ? notes : notes.slice(0, 100)).map(({ path, title, source, created, preview }) => ({ path, title, source, created, preview }))) : "The Inbox is empty.";
     }
     case "list_templates": {
       const { templates } = await core(host.listTemplates!());
@@ -184,6 +225,7 @@ export const propose: AreaModule["propose"] = async (call, context) => {
   const { host, daily } = context;
   const { args } = call;
   switch (call.name) {
+    case "move_task": return moveTask(host, args);
     case "move_done_tasks": return moveDoneTasks(host, args);
     case "change_note_type": return changeType(host, args);
     case "convert_task_to_note": {

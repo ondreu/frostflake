@@ -965,11 +965,81 @@ code change.
   free-form byte range from the artifact, and is refused while the vault
   is read-only. The artifact never writes bytes, renames or deletes.
 
+### The whole vault, with one permission
+
+(User, December 27, 2026.) A page that needs more than the narrow bridges has
+`frostflake.vault`: the calls the app's AI has, by the same names in camel case
+(`move_task` is `moveTask`).
+
+- **One write path.** `artifact-vault-calls.ts` plans a change with the AI's own
+  tools (`ai-tools*.ts`, `ai-change.ts`) and writes it through the same
+  revision-checked host calls. It adds only the form of the answers: data
+  instead of text for a model. A change that cannot be undone is refused, and so
+  are changes to other pages.
+- **One permission**, "Read your vault" or "Read and change your vault", asked
+  at the first call, for everything the code needs. It holds for exactly the code
+  the user allowed, whatever "Ask again when code changes" says, and is listed
+  and revocable in Settings. The narrow permissions stay for pages that need only
+  those.
+- **Out of reach**: hidden folders and with them settings, keys and AI chats.
+  `pageHost` is a list of the host calls that are open, not of those that are closed.
+- **What a page may not write** (`artifact-vault-guard.ts`): the code of a page in
+  a note, a base whose formulas make pictures, a packed drawing, and template
+  code other than a name or date format that stands alone between spaces, quotes or
+  brackets. A template can be filled in later (a daily note), so the result cannot
+  be checked; alone, it cannot join its neighbours to an address.
+- **A page in a note** that holds template code, in the page or around it, does not
+  get the vault: used as a template, the note could let the page out of its block.
+  As a file of its own it may. Nor does a page fill in a template with a page in it,
+  move one into the templates folder, or put template code into a name.
+- **Web addresses.** An address can carry notes ("https://host/?d=…"), and
+  pictures, covers and frames load by themselves. So any address a page writes
+  that the vault does not have yet needs the permission for the internet for its
+  host, with the sentence "This page could send your notes to <host>.". It counts
+  however it is written (letters by number, templates, properties, canvas cards),
+  and also for the narrow calls of a page that may read the vault. The whole file
+  before and after is compared, so it cannot be put together from pieces. What
+  the user has already may stay and move. No markup is parsed: patterns for
+  pictures were tried first and a reviewer got past them in many ways.
+  A user's template that puts an address together ("https://host/?d={{title}}")
+  is asked about too, before it is filled in: the page gives what goes into it.
+  Names, date formats and simple filters are read with the page's own values; a
+  template with other code (`{% if %}`, `{% set %}`, comments, cut blanks) a page
+  cannot fill in, because what comes out cannot be told beforehand.
+  A mail link (`mailto:`) is an address of its reader's domain.
+- **The Trash** hides files of hidden folders from a page, and a page cannot delete or bring
+  back other pages (.html files). A note with a page in it goes there and back like any
+  note: nothing in it changes, and its page still needs the user's word to run.
+- **Reading** is open: a page may read notes with the code of other pages in them, and
+  .html files as text. Only their code stays as it is.
+- **A permission taken back** while a question is open stops the change that waited for it.
+- **The internet.** A page that may read notes and also names a host, or asks for
+  one later, says "This page could send your notes to <host>." in the question.
+- **Changes elsewhere.** A page hears `refresh` (`frostflake.vault.onchange`)
+  after its own changes and after others. While something is dragged it waits.
+- **Trying a page** uses a small made-up vault that remembers changes
+  (`artifact-vault-sample.ts`).
+
+### Gestures, dragging and keys
+
+A click, a drop, a key, a sent form, or a changed tick box or list is a gesture.
+Its handler may make up to 200 vault changes, one after another, as long as each
+call follows within 1.5 seconds of the answer before it, and for a minute at
+most; the time the user is asked something in does not count. All of them are
+one Undo. Two gestures whose changes mix (two quick presses) are one Undo, too. Load, timers, typing and events the page makes
+itself are no gesture.
+
+The sandbox has no layout, so the app follows the pointer (`artifact-drag.ts`):
+`draggable="true"` on an element or a shape of a drawing, then `dragstart`,
+`dragenter`, `dragover`, `dragleave`, `drop` and `dragend` reach the page with
+`dataTransfer`. With a mouse a drag starts after 6 pixels; a finger rests a
+moment first, so that it can still scroll; on drawings it starts at once.
+
 ### One click, one action
 
 (`artifact-gesture.ts`; December 24, 2026)
 
-Every `action.*` call, `state.append`, `state.replace` and the first request to
+For the narrow bridges: every `action.*` call, `state.append`, `state.replace` and the first request to
 a network host need the user's click. The host makes a pass for a real click;
 the sandbox says which click handler a call came from, also after a short
 `await` in it. The first call that needs the click uses the pass up. It lasts

@@ -9,10 +9,11 @@ use rmcp::model::{CallToolResponse, CallToolResult, JsonObject};
 use serde_json::{Value, json};
 
 /// The arguments that name a file or a folder, in the order they are named.
-const PATH_ARGUMENTS: [&str; 7] = [
+const PATH_ARGUMENTS: [&str; 8] = [
     "path",
     "new_path",
     "archive_path",
+    "target_path",
     "note_path",
     "artifact_path",
     "trash_path",

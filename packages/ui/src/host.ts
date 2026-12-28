@@ -1319,6 +1319,13 @@ export interface NoteHost {
    * task with an open one under or over it stays, counted in `kept`.
    */
   planMoveDone?(source: string, filter: string | null, archive: string): Promise<{ removals: Patch[]; append: Patch; moved: number; kept: number }>;
+  /**
+   * Moving the task whose line starts at `startByte`, with everything indented
+   * under it: out of `source`, and into `target`, the text of another note
+   * (null: the same note), at its end or under `heading`. Refused when the two
+   * notes together would not have the same tasks as before.
+   */
+  planMoveTask?(source: string, startByte: number, target: string | null, heading?: string): Promise<{ removal: Patch; insert: Patch; moved: number }>;
   /** The tasks in `source`, the note at `path`: its task lines, and the note itself when it is a Task object. */
   noteTasks?(source: string, path: string, filter: string): Promise<Omit<VaultTask, "revision">[]>;
   /** Reads dates, priority, tags and a repeat rule out of quickly typed words. */

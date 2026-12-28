@@ -12,7 +12,7 @@ import { ARTIFACT_RULES, checkArtifact, REPAIRS, reportText } from "./ai-artifac
 import { around, bytes, changeId, needs, patchChange, planReplace, problem, removeCreated, resolvePath, str, type ProposedChange } from "./ai-change.ts";
 import type { AreaContext, AreaModule, InboxDevice, LastChange } from "./ai-tool-kit.ts";
 import { askedGroups, GROUPS, groupOf, MORE_TOOLS, type Area, type GroupName } from "./ai-tool-specs.ts";
-import { json, proposeVaultWrite, runVaultRead, taskFacts, VAULT_READS, VAULT_WRITES } from "./ai-vault-tools.ts";
+import { json, proposeVaultWrite, runVaultRead, taskRows, VAULT_READS, VAULT_WRITES } from "./ai-vault-tools.ts";
 import type { DailySettings } from "./host.ts";
 import { MEMORY_TOOLS, proposeMemory } from "./ai-assistants.ts";
 import { insideSelection, locate, ONLY_SELECTION, OutsideSelection, SELECTION_LOST, SELECTION_WRITES, selectionHost, sliceBytes, type ScopeBox } from "./ai-selection.ts";
@@ -59,6 +59,8 @@ export type ToolContext = {
   /** The chat began on selected text: nothing else may be written. */
   selection?: ScopeBox;
   signal?: AbortSignal;
+  /** A page reads for itself (artifact-vault-calls.ts): lists and texts come whole, and a task with its note's revision. */
+  whole?: boolean;
   /** Web research; absent while it is off or not set up. Both ask the user first when the settings say so. */
   web?: { search(query: string): Promise<SearchAnswer | null>; read(url: string): Promise<{ url: string; title: string; text: string }> };
 };
@@ -79,7 +81,7 @@ const READ_TOOLS: ToolSpec[] = [
     parameters: { type: "object", properties: { tag: { type: "string" } }, required: ["tag"] } },
   { name: "count_notes_by_day", description: "How many notes last changed on each day of a period, and in which folders. Files do not record when a note was first written.",
     parameters: { type: "object", properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD" } }, required: ["from", "to"] } },
-  { name: "list_tasks", description: "Open tasks across the vault with their notes, lines and fields.",
+  { name: "list_tasks", description: "Open tasks across the vault with their notes, projects, lines and fields.",
     parameters: { type: "object", properties: { include_done: { type: "boolean" } } } },
   ...VAULT_READS.map((item) => item.spec),
   ...MORE_TOOLS.filter((item) => !item.write).map((item) => item.spec),
@@ -131,6 +133,9 @@ Rules:
 ${ARTIFACT_RULES}`,
     parameters: { type: "object", properties: { title: { type: "string" }, html: { type: "string" } }, required: ["title", "html"] } },
 ];
+
+/** What a tool takes, whoever offers it. */
+export const toolSpec = (name: string): ToolSpec | undefined => [...READ_TOOLS, ...WRITE_TOOLS].find((tool) => tool.name === name);
 
 const WRITE_NAMES = new Set([...WRITE_TOOLS, ...MEMORY_TOOLS].map((tool) => tool.name));
 
@@ -218,7 +223,8 @@ async function tested(source: string, context: ToolContext): Promise<{ repair: s
   return { repair: `${REPAIR}\n${reportText(report)}` };
 }
 
-async function proposeWrite(call: ToolCall, context: ToolContext): Promise<ProposedChange> {
+/** One write tool's change, planned and not yet written: for the chat, and for a page the user lets change the vault. */
+export async function proposeWrite(call: ToolCall, context: ToolContext): Promise<ProposedChange> {
   const { host } = context;
   const args = call.args;
   switch (call.name) {
@@ -322,7 +328,7 @@ async function proposeWrite(call: ToolCall, context: ToolContext): Promise<Propo
 
 const areaContext = (context: ToolContext): AreaContext => ({
   host: context.host, daily: context.daily, inbox: context.inbox, report: context.report,
-  lastChange: context.lastChange, files: context.files, pdfText: context.pdfText, signal: context.signal,
+  lastChange: context.lastChange, files: context.files, pdfText: context.pdfText, signal: context.signal, whole: context.whole,
 });
 
 /** Notes by the day they last changed, from `from` to `to`, in the user's own time zone. */
@@ -358,7 +364,7 @@ async function countByDay(host: NoteHost, from: string, to: string) {
 }
 
 /** An argument the tool does not have would change what it does without anyone knowing: refused, with those it has. */
-function checkArguments(call: ToolCall, spec: ToolSpec | undefined) {
+export function checkArguments(call: ToolCall, spec: ToolSpec | undefined) {
   const taken = (spec?.parameters as { properties?: Record<string, unknown> } | undefined)?.properties;
   if (!taken) return;
   const unknown = Object.keys(call.args).filter((name) => !Object.hasOwn(taken, name));
@@ -430,7 +436,7 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
       case "search_notes": {
         const query = str(args.query);
         const page = await host.search(query);
-        const hits = page.hits.slice(0, 8);
+        const hits = context.whole ? page.hits : page.hits.slice(0, 8);
         context.report?.({ kind: "read", label: `Searched “${query}”`, paths: hits.map((hit) => hit.path) });
         return json(hits.length ? hits.map(({ path, title, excerpt }) => ({ path, title, excerpt })) : "No matches.");
       }
@@ -444,9 +450,11 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
       }
       case "list_folder": {
         const folder = str(args.folder).replace(/^\/+|\/+$/g, "");
-        const page = await host.listFolder(folder);
+        let page = await host.listFolder(folder);
+        const entries = [...page.entries];
+        while (context.whole && page.next_cursor) entries.push(...(page = await host.listFolder(folder, page.next_cursor)).entries);
         context.report?.({ kind: "read", label: `Listed ${folder || "the vault root"}`, paths: [] });
-        return json(page.entries.slice(0, 200).map((entry) => ({ kind: entry.kind, path: entry.path })));
+        return json((context.whole ? entries : entries.slice(0, 200)).map((entry) => ({ kind: entry.kind, path: entry.path })));
       }
       case "note_links": {
         const path = await resolvePath(host, str(args.path));
@@ -464,19 +472,19 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
         const walk = (tags: typeof tree.tags) => tags.forEach((tag) => { flat.push({ tag: tag.name, notes: tag.total_notes }); walk(tag.children); });
         walk(tree.tags);
         context.report?.({ kind: "read", label: "Listed tags", paths: [] });
-        return json(flat.slice(0, 300));
+        return json(context.whole ? flat : flat.slice(0, 300));
       }
       case "notes_with_tag": {
         const tag = str(args.tag).replace(/^#/, "");
         const notes = await host.tagNotes!(tag);
         context.report?.({ kind: "read", label: `Notes tagged #${tag}`, paths: notes.slice(0, 20) });
-        return json(notes.slice(0, 200));
+        return json(context.whole ? notes : notes.slice(0, 200));
       }
       case "list_tasks": {
         const { tasks } = await findTasks(host, { global_filter: await host.taskFilter?.() || null, today: "", ...args.include_done ? {} : { columns: ["todo", "in_progress"] } });
-        const shown = tasks.slice(0, 100);
+        const shown = context.whole ? tasks : tasks.slice(0, 100);
         context.report?.({ kind: "read", label: "Listed tasks", paths: [] });
-        return json(shown.map(taskFacts));
+        return json(await taskRows(host, shown, context.whole));
       }
     }
     if (call.name === "load_tools") {

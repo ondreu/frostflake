@@ -1,4 +1,5 @@
 /** Device-local, per-vault and per-artifact grants for sandboxed artifacts. */
+import { VAULT_CHANGE, VAULT_READ, type VaultAccess } from "./artifact-vault-names.ts";
 
 export type ArtifactQuery =
   | "tasks" | "search" | "recent-notes" | "frequent-notes" | "pinned-notes" | "selected-note"
@@ -11,7 +12,9 @@ export type VaultCapability = "vault:query:daily-properties" | "vault:action:set
 export type ArtifactCapability = "run" | `network:${string}` | `vault:query:${ArtifactQuery}` | `vault:action:${ArtifactAction}`
   /** One note each: `append-note` alone allows nothing. */
   | `vault:action:append-note:${string}`
-  | VaultCapability;
+  | VaultCapability
+  /** The whole vault, with the AI's own tools: always bound to the code it was allowed for. */
+  | VaultAccess;
 
 export type ArtifactPermissionGrant = {
   artifactId: string;
@@ -60,7 +63,7 @@ function write(vaultKey: string, value: PermissionData): boolean {
 }
 function emit() { for (const listener of [...listeners]) listener(); }
 function validCapability(capability: string): capability is ArtifactCapability {
-  if (capability === "run") return true;
+  if (capability === "run" || capability === VAULT_READ || capability === VAULT_CHANGE) return true;
   if (capability.startsWith("network:")) {
     const host = capability.slice("network:".length);
     // Permission names are normalized hostnames, never URL patterns or wildcards.
@@ -98,6 +101,11 @@ export function hasArtifactPermission(vaultKey: string, artifactId: string, capa
   if (contentHash !== undefined && !validContentHash(contentHash)) return false;
   const data = read(vaultKey);
   const grant = data.grants.find((item) => item.artifactId === artifactId && item.capability === capability);
+  if (capability === VAULT_READ || capability === VAULT_CHANGE) {
+    // Changed code never keeps the vault, whatever the setting says. Who may change it may read it.
+    return data.grants.some((item) => item.artifactId === artifactId && (item.capability === capability || item.capability === VAULT_CHANGE)
+      && !!contentHash && item.contentHash === contentHash);
+  }
   return !!grant && (!data.askAgainOnChange || (!!contentHash && !!grant.contentHash && grant.contentHash === contentHash));
 }
 

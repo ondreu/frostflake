@@ -1,0 +1,52 @@
+<!doctype html><meta charset="utf-8"><title>Solar system</title>
+<main id="app"><svg id="sky" viewBox="0 0 400 520" role="group" aria-label="Projects and their tasks" style="width:100%;max-width:640px;display:block;margin:0 auto"></svg><div id="panel" data-ui="stack"></div><p id="said" role="status"></p></main>
+<script>
+const vault = frostflake.vault, sky = document.getElementById("sky"), panel = document.getElementById("panel"), said = document.getElementById("said");
+let projects = [], tasks = [], turn = 0;
+const colors = ["var(--color-accent)", "var(--color-success)", "var(--color-danger)", "var(--color-text-muted)"];
+const make = (tag, attrs, ...children) => { const node = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value); node.append(...children); return node; };
+const doing = async (work) => { said.textContent = ""; try { await work(); } catch (error) { said.textContent = error.message; } };
+const place = (at) => { const angle = at / projects.length * Math.PI * 2 - Math.PI / 2; return [200 + Math.cos(angle) * 125, 260 + Math.sin(angle) * 185]; };
+const orbit = (at, count) => { const angle = turn + at / count * Math.PI * 2; return "translate(" + (Math.cos(angle) * 52).toFixed(1) + " " + (Math.sin(angle) * 52).toFixed(1) + ")"; };
+function draw() {
+  sky.replaceChildren(make("circle", { cx: 200, cy: 260, r: 26, fill: "orange" }));
+  projects.forEach((project, at) => {
+    const [x, y] = place(at), own = tasks.filter((task) => task.project === project.path);
+    const planet = make("g", { transform: "translate(" + x.toFixed(1) + " " + y.toFixed(1) + ")" });
+    const body = make("g", { role: "img", "aria-label": "Planet " + project.title }, make("circle", { r: 30, fill: colors[at % colors.length] }), make("text", { "text-anchor": "middle", y: 5, fill: "var(--color-surface)", "font-size": 13 }, project.title));
+    planet.append(make("circle", { r: 52, fill: "none", stroke: "var(--color-border)" }), body);
+    planet.addEventListener("dragover", (event) => event.preventDefault());
+    planet.addEventListener("drop", (event) => { event.preventDefault(); const task = tasks[Number(event.dataTransfer.getData("text"))]; if (task) doing(() => vault.moveTask(task, project.path)); });
+    own.forEach((task, number) => {
+      const moon = make("g", { draggable: "true", role: "button", tabindex: "0", "aria-label": task.text, transform: orbit(number, own.length) },
+        make("circle", { r: 11, fill: "var(--color-surface-2)", stroke: "currentColor" }), make("title", {}, task.text));
+      moon.addEventListener("click", () => choose(task));
+      moon.addEventListener("keydown", (event) => { if (event.key === "Enter") choose(task); });
+      moon.addEventListener("dragstart", (event) => { event.dataTransfer.setData("text", String(tasks.indexOf(task))); });
+      planet.append(moon);
+    });
+    sky.append(planet);
+  });
+}
+function choose(task) {
+
+  const title = document.createElement("p"), done = document.createElement("button"), to = document.createElement("select");
+  title.textContent = task.text; done.textContent = "Complete"; done.dataset.ui = "primary"; to.setAttribute("aria-label", "Move to project");
+  for (const project of projects) { const option = document.createElement("option"); option.value = project.path; option.textContent = project.title; if (project.path === task.project) option.setAttribute("selected", ""); to.append(option); }
+  done.addEventListener("click", () => doing(async () => { await vault.completeTask(task); panel.replaceChildren(tidy); }));
+  to.addEventListener("change", () => doing(() => vault.moveTask(task, to.value)));
+  panel.replaceChildren(title, to, done, tidy);
+}
+const tidy = document.createElement("button"); tidy.textContent = "Tidy House"; tidy.dataset.ui = "link";
+tidy.addEventListener("click", () => doing(async () => {
+  await vault.setProperties("Projects/House.md", { status: "tidy" });
+  await vault.moveTask(tasks.find((task) => task.text === "Fix the door"), "Projects/Garden.md");
+}));
+async function load() {
+  projects = await vault.listObjects("Project"); tasks = (await vault.queryTasks("not done")).filter((task) => task.project);
+  draw();
+  if (!panel.children.length) panel.append(tidy);
+}
+vault.onchange = () => doing(load);
+doing(load);
+</script>

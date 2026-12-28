@@ -27,7 +27,7 @@ export function ArtifactPreview({ title, source }: { title: string; source: stri
   return <div className="ai-artifact-try">
     {code ? <pre className="ai-artifact-code"><code>{source.slice(0, 40_000)}</code></pre> : <ArtifactRunner source={source} title={title} autoRun onRequest={answer} />}
     <button type="button" className="link" aria-expanded={code} onClick={() => setCode(!code)}>{code ? t("ai.artifact.hideCode", "Hide the code") : t("ai.artifact.code", "Show the code")}</button>
-    {/frostflake\s*\.\s*(query|action)/.test(source) && !code && <small>{t("ai.artifact.madeUp", "Shown with made-up data.")}</small>}
+    {/frostflake\s*\.\s*(query|action|vault)/.test(source) && !code && <small>{t("ai.artifact.madeUp", "Shown with made-up data.")}</small>}
   </div>;
 }
 
