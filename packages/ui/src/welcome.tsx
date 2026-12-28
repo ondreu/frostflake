@@ -79,6 +79,9 @@ export interface VaultHost {
    * app's storage), so the screen asks first; otherwise the folder stays.
    */
   forgetDeletes?: boolean;
+  /** Moves a vault's folder to the trash of the computer and takes it off the list; missing where the system has none. */
+  trashVault?(location: string): Promise<void>;
+  canTrash?(): Promise<boolean>;
   /** Why this host cannot open a local folder, in words; null when it can. */
   folderUnavailableReason?(): string;
   /** Joins a notebook on another device; missing where devices cannot reach each other. */
@@ -258,6 +261,12 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   /** A folder picked for the first time. */
   const [asked, setAsked] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<KnownVault | null>(null);
+  const [trashes, setTrashes] = useState(false);
+  useEffect(() => {
+    let live = true;
+    if (host.trashVault && !host.forgetDeletes) void host.canTrash?.().then((can) => { if (live) setTrashes(can); }, () => undefined);
+    return () => { live = false; };
+  }, [host]);
   const content = useRef<HTMLElement>(null);
   const safeDelete = useRef<HTMLButtonElement>(null);
 
@@ -357,11 +366,12 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
     }
   }
 
-  async function forget(vault: KnownVault) {
+  /** Off the list; the notes go too where the screen asked about them first. */
+  async function forget(vault: KnownVault, trash = false) {
     setWorking(true);
     setMessage("");
     try {
-      await host.forgetVault(vault.location);
+      await (trash ? host.trashVault! : host.forgetVault)(vault.location);
       setDeleting(null);
       await refresh();
       requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-vault, .welcome-choice")?.focus());
@@ -420,12 +430,14 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
         { id: "open", icon: "book", label: t("common.open", "Open"), run: () => void open(vault.location) },
         { id: "forget", icon: "trash", danger: host.forgetDeletes, label: host.forgetDeletes ? t("welcome.deleteEllipsis", "Delete…") : t("welcome.removeFromList", "Remove from this list"),
           run: () => { if (host.forgetDeletes) setDeleting(vault); else void forget(vault); } },
+        ...(trashes ? [{ id: "trash", icon: "trash" as const, danger: true, label: t("welcome.trashEllipsis", "Move to trash…"), run: () => setDeleting(vault) }] : []),
       ] })); else if (row) thingMenus.delete(row); }}>
       {confirming ? <>
         <Cover view={view} mirrored={mirrored} />
-        <div className="welcome-confirm" role="group" aria-label={forgetLabel}>
-          <span>{t("welcome.deleteConsequence", "Delete {vault} and all its notes from this app? This cannot be undone.", { vault: vault.name })}</span>
-          <button type="button" className="danger" disabled={working} onClick={() => void forget(vault)}>{t("welcome.delete", "Delete")}</button>
+        <div className="welcome-confirm" role="group" aria-label={trashes ? t("welcome.trashNamed", "Move {vault} to the trash", { vault: vault.name }) : forgetLabel}>
+          <span>{trashes ? <>{t("welcome.trashConsequence", "Move {vault} to the trash of this computer? The whole folder goes, with everything in it. Other devices keep their copies.", { vault: vault.name })}<small className="welcome-vault-place">{vault.location}</small></>
+            : t("welcome.deleteConsequence", "Delete {vault} and all its notes from this app? This cannot be undone.", { vault: vault.name })}</span>
+          <button type="button" className="danger" disabled={working} onClick={() => void forget(vault, trashes)}>{trashes ? t("welcome.trash", "Move to trash") : t("welcome.delete", "Delete")}</button>
           <button type="button" className="ghost" disabled={working} ref={safeDelete} onClick={cancelDelete}>{t("welcome.keep", "Keep")}</button>
         </div>
       </> : index === 0 ? <>

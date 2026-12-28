@@ -23,11 +23,11 @@ if (shots) mkdirSync(shots, { recursive: true });
 
 const ui = join(root, "packages/ui/src");
 const entry = `
-import { createElement as h } from "react";
+import { createElement as h, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "${ui}/tokens.css"; import "${ui}/ui.css"; import "${ui}/workspace.css";
 import { SettingsProvider, SettingsWorkspace, SetCard, useSettings } from "${ui}/settings.tsx";
-import { meshOr, SyncSetup, ServerDevices, ServerAddDevice, useSetupState } from "${ui}/sync-setup.tsx";
+import { meshOr, PauseSync, SwitchSync, SyncSetup, ServerDevices, ServerAddDevice, useSetupState } from "${ui}/sync-setup.tsx";
 import { AddDevice } from "${ui}/pairing.tsx";
 import { SyncStatusCard, SyncWays } from "${ui}/sync-page.tsx";
 import { SyncRules } from "${ui}/sync-rules.tsx";
@@ -100,7 +100,17 @@ function Off({ host }) {
   const page = (way) => [h(SyncSetup, { key: way, host, way, setup, onStarted() {} }), rules];
   return h(SyncWays, { ready: !!setup.state || !!setup.failed, now: null, status: (setup.state || setup.failed) && h(SyncStatusCard, { glance: offGlance() }), mesh: meshOr(host, page("mesh")), server: { page: page("server") } });
 }
+/** A vault that syncs one way, with the other one a press away. */
+function Switch({ setUp, start }) {
+  const [now, setNow] = useState("server");
+  const both = { ...host, use: async (way) => { if (query.has("fail")) throw new Error("Sync could not start."); window.used = way; setNow(way); } };
+  const other = (way) => h(SwitchSync, { host: both, way, now, setUp: setUp || way === "server", onChanged() {} });
+  const page = (way) => now === way ? [rules, h(PauseSync, { key: "pause", host: both, onChanged() {} })] : other(way);
+  return h(SyncWays, { now, start, status: h(SyncStatusCard, { glance: now === "server" ? serverGlance(base, "sync.example.com") : now ? meshGlance(map) : offGlance() }), mesh: { page: page("mesh") }, server: { page: page("server") } });
+}
 const states = {
+  "switch": () => h(Switch, { setUp: true, start: start("mesh") }),
+  "switch-new": () => h(Switch, { setUp: false, start: start("mesh") }),
   "off-web": () => h(Off, { host }),
   "off-desktop": () => h(Off, { host: desktop }),
   "off-late": () => h(Off, { host: late }),
@@ -180,8 +190,32 @@ try {
       await slow.close();
     }
 
+    // Through the server now: the other way is one press away, and so is the way back.
+    let tab = await visit("switch");
+    await tab.getByText("This vault now syncs through your server.").waitFor();
+    await look(tab, "switch");
+    await choose(tab, "Sync through Mesh sync");
+    await tab.getByRole("button", { name: "Turn off sync on this device" }).waitFor();
+    assert.equal(await tab.evaluate(() => window.used), "mesh");
+    await look(tab, "switched");
+    await choose(tab, "Back to Sync");
+    assert.deepEqual(await tab.locator(".set-ways button").evaluateAll((all) => all.map((one) => one.disabled)), [true, false, false], "both ways stay open");
+    await choose(tab, "Self-hosted");
+    await choose(tab, "Sync through your sync server");
+    await tab.getByRole("button", { name: "Turn off sync on this device" }).waitFor();
+    assert.equal(await tab.evaluate(() => window.used), "server");
+    await choose(tab, "Turn off sync on this device");
+    await tab.getByRole("button", { name: "Sync through your sync server" }).waitFor();
+    assert.equal(await tab.evaluate(() => window.used), null);
+    await tab.close();
+    tab = await visit("switch-new", "&fail");
+    await choose(tab, "Change to Mesh sync");
+    await tab.getByRole("alert").filter({ hasText: "Sync could not start." }).waitFor();
+    await look(tab, "switch-new");
+    await tab.close();
+
     // Off: the state, then three ways to sync and nothing to type yet.
-    let tab = await visit("off-web");
+    tab = await visit("off-web");
     const ways = tab.locator(".set-ways button");
     assert.deepEqual(await ways.allTextContents(), ["Frostflake sync", "Mesh sync", "Self-hosted"]);
     assert.deepEqual(await ways.evaluateAll((all) => all.map((one) => one.disabled)), [true, true, false], "a browser has only its own server");

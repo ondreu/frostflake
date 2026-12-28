@@ -31,6 +31,7 @@ mod sync_setup;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod task_widget;
 mod vault_export;
+mod vault_trash;
 mod vaults;
 mod video;
 mod video_range;
@@ -82,6 +83,8 @@ struct Open {
     /// The vault's sync files in app configuration; `None` for a vault
     /// named on the command line, which is not in the app's list.
     sync_files: Option<sync_setup::SyncFiles>,
+    /// Held while this window syncs the vault or sets sync up.
+    way_lock: std::sync::Mutex<Option<fs::File>>,
     /// Sync setup in progress.
     setup: std::sync::Mutex<sync_setup::Setup>,
     /// The user's agents on this computer, while the vault is open.
@@ -250,6 +253,7 @@ impl Open {
             sync: std::sync::RwLock::new(None),
             mesh: std::sync::RwLock::new(None),
             sync_files: None,
+            way_lock: std::sync::Mutex::new(None),
             setup: std::sync::Mutex::new(sync_setup::Setup::default()),
             agents: std::sync::Mutex::new(None),
         }
@@ -356,7 +360,34 @@ impl Open {
     fn stop_sync(&self) {
         // First, so their last words still sync.
         self.stop_agents();
-        if let Some(sync) = self.sync() {
+        self.stop_ways();
+        let setup = self
+            .setup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sync_setup::release_idle_way(self, &setup);
+    }
+
+    /// Takes the vault's sync lock, unless this window has it already.
+    fn hold_way(&self) -> Result<(), CommandError> {
+        let mut held = self
+            .way_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let (None, Some(files)) = (&*held, &self.sync_files) {
+            *held = Some(files.lock_way()?);
+        }
+        Ok(())
+    }
+
+    /// Stops the way the vault syncs; the agents stay.
+    fn stop_ways(&self) {
+        let sync = self
+            .sync
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(sync) = sync {
             sync.stop();
         }
         let mesh = self
@@ -5622,8 +5653,11 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         open_vault,
         set_vault_writable,
         forget_vault,
+        vault_trash::can_trash_vault,
+        vault_trash::trash_vault,
         close_vault,
         sync_setup::sync_setup_state,
+        sync_setup::sync_use,
         sync_setup::mesh_new_kit,
         sync_setup::mesh_save_kit,
         sync_setup::mesh_discard_kit,

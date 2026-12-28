@@ -10,7 +10,7 @@ import { OutsideNetwork } from "../../../packages/ui/src/outside-network";
 import { SyncFold, SyncStatusCard, SyncWays } from "../../../packages/ui/src/sync-page";
 import { SyncRules } from "../../../packages/ui/src/sync-rules";
 import {
-  AddDevice, meshOr, ServerAddDevice, ServerCreate, ServerDevices, SyncSetup, useSetupState, type SetupStart,
+  AddDevice, meshOr, PauseSync, ServerAddDevice, ServerDevices, SwitchSync, SyncSetup, useSetupState, type SetupStart,
 } from "../../../packages/ui/src/sync-setup";
 import { meshGlance, offGlance, serverGlance } from "../../../packages/ui/src/sync-view";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings";
@@ -206,9 +206,17 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
   </>;
   const problem = error && <p className="sync-warning" role="alert">{error}</p>;
   const setupHost = mobile ? phoneSyncSetup : tauriSyncSetup;
-  const off = useSetupState(setupHost);
-  const started = () => void store.refresh();
   const now = server || status ? "server" : mesh ? "mesh" : null;
+  const [changes, setChanges] = useState(0);
+  const off = useSetupState(setupHost, `${now} ${changes}`);
+  const started = () => {
+    setChanges((count) => count + 1);
+    void tauriSyncSetup.serverConfigured().then(setServer, () => {});
+    void store.refresh();
+  };
+  const isSetUp = (way: "mesh" | "server") => off.state?.set_up?.includes(way) ?? false;
+  const change = (way: "mesh" | "server") => <SwitchSync host={setupHost} way={way} now={now} setUp={isSetUp(way)} onChanged={started} />;
+  const pause = <PauseSync host={setupHost} onChanged={started} />;
   const rules = <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />;
   const serverPage = <>
     {server && (
@@ -217,10 +225,8 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
         <ServerAddDevice host={tauriSyncSetup} onAdded={refreshServer} />
       </SetCard>
     )}
-    {now === null && <SyncSetup host={setupHost} way="server" setup={off} start={setup} onStarted={started} />}
-    {now === "mesh" && <SetCard title={t("sync.serverToo", "Use a sync server")}>
-      <ServerCreate host={tauriSyncSetup} suggested="This device" onDone={started} />
-    </SetCard>}
+    {now === "mesh" || now === null && isSetUp("server") ? change("server")
+      : now === null && <SyncSetup host={setupHost} way="server" setup={off} start={setup} onStarted={started} />}
     {now !== "mesh" && rules}
     {status && <SyncFold className="sync-card" title={t("sync.details", "Details")}>
       <dl className="sync-details">
@@ -229,6 +235,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
         <dt>{t("sync.details.sent", "Sent since the app started")}</dt><dd>{status.pushed}</dd>
       </dl>
     </SyncFold>}
+    {now === "server" && pause}
   </>;
   const meshPage = <>
     {mesh ? <>
@@ -241,13 +248,14 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
           <OutsideNetwork host={tauriRelay} refresh={mesh} />
         </SetCard>
       )}
-    </> : <SyncSetup host={setupHost} way="mesh" setup={off} onStarted={started} />}
-    {rules}
+    </> : now === "server" || isSetUp("mesh") ? change("mesh") : <SyncSetup host={setupHost} way="mesh" setup={off} onStarted={started} />}
+    {now !== "server" && rules}
+    {now === "mesh" && pause}
   </>;
   return (
     <div className="sync-settings-view">
       <SyncWays ready={now !== null || !!off.state || !!off.failed} now={now} start={setup ? "server" : null}
-        mesh={now === "server" ? { why: t("sync.way.meshTaken", "This vault syncs through your server.") } : meshOr(setupHost, meshPage)}
+        mesh={meshOr(setupHost, meshPage)}
         server={{ page: serverPage }}
         status={<>
           {problem}
