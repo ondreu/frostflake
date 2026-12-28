@@ -170,13 +170,17 @@ function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, s
   const app = useRef<HTMLDivElement>(null);
   // Read before the change is drawn, so that the way from there can be shown.
   const panels = `${showSide} ${column} ${widthKind}`;
+  const glidedAt = useRef(width);
   const drawn = useRef({ panels, parts: null as ReturnType<typeof drawnParts> | null });
   if (drawn.current.panels !== panels && !drawn.current.parts && app.current) drawn.current.parts = drawnParts(app.current);
   useLayoutEffect(() => {
     const { parts } = drawn.current;
     drawn.current = { panels, parts: null };
-    if (app.current && parts) glideParts(app.current, parts);
-  }, [panels]);
+    // A panel that goes because the window got narrow is simply gone: the page has to fit at once.
+    const resized = glidedAt.current !== width;
+    glidedAt.current = width;
+    if (app.current && parts && !resized) glideParts(app.current, parts);
+  }, [panels, width]);
   // While a panel opens or closes, what is wider than it for that moment is clipped.
   const settled = useRef(false);
   useLayoutEffect(() => {
