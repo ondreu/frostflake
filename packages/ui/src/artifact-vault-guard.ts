@@ -174,6 +174,8 @@ export function filledAddresses(words: readonly string[], given: Readonly<Record
       const pieces = token.split("\0");
       for (let index = 1; index < pieces.length; index += 1, at += 1) {
         if (CLOCK.test(names[at]!)) continue;
+        // A name nobody gave a value here may hold any piece.
+        if (given && pieces.length > 2 && !values.has(folded(names[at]!))) return null;
         const before = pieces.slice(0, index).join("\0"), after = pieces.slice(index).join("\0");
         const whole = before.startsWith("http") && SAFE_BEFORE.test(before);
         if (!whole && after.includes("//")) return null;

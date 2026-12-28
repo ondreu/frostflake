@@ -69,8 +69,8 @@ async function checkTemplates(host: NoteHost, name: string, given: Record<string
   const pairsOf = async (source: string) => (await host.properties(source)).properties ?? [];
   const listed = await host.listTemplates?.().catch(() => null);
   const type = name === "createObject" ? str(given.type).toLowerCase() : plain ? "note" : null;
-  const kind = named.length ? undefined : (await host.objectTypes?.().catch(() => null))?.types.find((one) => one.name.toLowerCase() === (type ?? "task"));
-  const used = new Set([kind?.template, kind?.template_path, kind?.default_template].filter((one): one is string => !!one));
+  const kind = (await host.objectTypes?.().catch(() => null))?.types.find((one) => one.name.toLowerCase() === (type ?? "task"));
+  const used = new Set(named.length ? [] : [kind?.template, kind?.template_path, kind?.default_template].filter((one): one is string => !!one));
   const paths = new Set([...named, ...used, ...listed?.templates.map((one) => one.path) ?? []]);
   // Two spellings of one name are both kept: "Title" is a property, "title" the note's own.
   const values = name === "createNote" || name === "createObject"
@@ -84,8 +84,12 @@ async function checkTemplates(host: NoteHost, name: string, given: Record<string
     if (!own && !typed) continue;
     needs(!pagesIn(source).length, NO_PAGE_TEMPLATE);
     // A task becomes a note by the type Task alone.
-    if (!own && type === null && kind) continue;
-    const made = filledAddresses(wordsOf(path, source, pairs), values);
+    if (!own && type === null && !named.length && kind) continue;
+    // What the page leaves out is the template's own value, and the page's words may touch it.
+    const usual = [...kind?.properties.map((one) => [one.key, one.default ?? ""] as const) ?? [], ...pairs];
+    const all = values && { ...values };
+    if (all) for (const [key, value] of usual) if (!(key in values)) all[key] = typeof value === "string" ? value : value == null ? "" : JSON.stringify(value);
+    const made = filledAddresses(wordsOf(path, source, pairs), all);
     needs(made, NO_CLEVER_TEMPLATE);
     await filled?.(made);
   }
