@@ -7,6 +7,14 @@ import {
   phoneSetupHint, planNewFolder, plainSnippet,
 } from "../src/display-copy.ts";
 
+test("a value that is one Markdown link shows its words and leads where it says", async () => {
+  const { markdownLink } = await import("../src/display-copy.ts");
+  assert.deepEqual(markdownLink("[Site](https://example.com/a?b=1)"), { text: "Site", target: "https://example.com/a?b=1" });
+  assert.deepEqual(markdownLink("[the note](Notes/My%20note.md#part)"), { text: "the note", target: "Notes/My note.md" });
+  assert.deepEqual(markdownLink("[](<Notes/My note.md>)"), { text: "Notes/My note.md", target: "Notes/My note.md" });
+  for (const plain of ["", "[[Note]]", "see [a](b) and more", "[a]", "![a]"]) assert.equal(markdownLink(plain), null, plain);
+});
+
 test("a Base cell keeps raw text and turns wikilinks into note links", () => {
   assert.deepEqual(cellParts("Hi [[Ada]], see [[Projects/Plan|the plan]]."), [
     { kind: "text", text: "Hi " },

@@ -414,6 +414,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [tagsTarget, setTagsTarget] = useState<HTMLDivElement | null>(null);
   const [besideTags, setBesideTags] = useState<HTMLDivElement | null>(null);
   const [mediaTarget, setMediaTarget] = useState<HTMLDivElement | null>(null);
+  const [mediaAddsTarget, setMediaAddsTarget] = useState<HTMLSpanElement | null>(null);
   const [blockDrafts, setBlockDrafts] = useState<Record<string, string[]>>({});
   const keepBlockDraft = useCallback((path: string, text: string) => {
     setBlockDrafts((existing) => {
@@ -2516,9 +2517,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {!mobile && <div className="note-toolbar" ref={setToolbarTarget} />}
           <div ref={setMediaTarget} />
           {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} source={note.source} tagsSlot={richPage ? setTagsTarget : undefined}
-            chip={noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
+            chip={noteType && <div className="type-line"><TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
               onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
-              onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />}
+              onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} /><span className="type-line-adds" ref={setMediaAddsTarget} /></div>}
             onRename={!canWrite ? undefined : titleOf(note.path) !== null ? (title) => retitle(note.path, title) : host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />}
           {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} at={filePlace} canWrite={canWrite} />}
           <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
@@ -2555,7 +2556,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               onChangeType={canWrite && objectShell && host.previewTypeChange ? () => setChangingType(true) : undefined}
               objects={objectShell && objects.types.length ? { types: objects.types, onTypeChanged: canEditTypes ? (next) => { setSaid(next); typesChanged(); } : undefined } : undefined}
-              propertiesTarget={mobile ? undefined : propertiesTarget} mediaTarget={mediaTarget} tagsTarget={tagsTarget}
+              propertiesTarget={mobile ? undefined : propertiesTarget} mediaTarget={mediaTarget} mediaAddsTarget={mediaAddsTarget} tagsTarget={tagsTarget}
               toolbarTarget={mobile ? undefined : toolbarTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} onOpenWorkbook={openWorkbook} openPath={openFromNote} />

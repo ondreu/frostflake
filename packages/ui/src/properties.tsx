@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { cellParts, markdownLink } from "./display-copy.ts";
 import type { Json, ObjectType, PathAsk, Properties, PropertyEdit } from "./host";
 import { declaredRows, linkAsks, linkTitles, linkValueTitle, type DeclaredRow } from "./objects-model";
 import { t } from "./i18n";
@@ -53,6 +54,9 @@ type Props = {
   propertyTypes?: Record<string, string>;
   /** Sets one vault-wide property type; null clears it. */
   onSetPropertyType?: (property: string, kind: string | null) => Promise<boolean>;
+  /** Opens what a value links to: a note, or an address of the web. */
+  onOpen?: (path: string) => void;
+  onUrl?: (url: string) => void;
   /** Registry conflicts naming this note's declared type, if any. */
   typeConflicts?: string[];
 };
@@ -144,6 +148,16 @@ function ListField({ label, items, tags, canWrite, onCommit }: {
       )}
     </span>
   );
+}
+
+/** What a value links to; its field shows it as it is written. */
+function linksIn(value: Json): { text: string; target: string; web: boolean }[] {
+  if (Array.isArray(value)) return value.flatMap(linksIn);
+  if (typeof value !== "string") return [];
+  if (/^https?:\/\/\S+$/i.test(value)) return [{ text: t("common.open", "Open"), target: value, web: true }];
+  const written = markdownLink(value);
+  if (written) return [{ ...written, web: /^https?:/i.test(written.target) }];
+  return cellParts(value).flatMap((part) => part.kind === "link" ? [{ text: part.text.replace(/\.md$/i, ""), target: part.path, web: false }] : []);
 }
 
 /** How a value shows and edits, by its type. */
@@ -259,7 +273,7 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
   return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
 }
 
-export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media }: Props) {
+export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media, onOpen, onUrl }: Props) {
   // In an object notebook a type owns its keys: values are edited here, keys
   // are added, renamed and removed only in Settings → Objects.
   const schemaLocked = useNotebook() === "objects";
@@ -332,6 +346,10 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
                 <Value name={name} value={current} canWrite={canWrite} relativeDates={relativeDates}
                   declared={row.declared} suggestions={titles} registered={registered}
                   set={(next) => onEdit({ set: { [name]: next } })} />
+                {linksIn(current).map(({ text: words, target, web }) => (web ? onUrl : onOpen) && (
+                  <button key={target} type="button" className="ghost prop-open" title={target} onClick={() => (web ? onUrl! : onOpen!)(target)}>
+                    <Icon name={web ? "external" : "link"} />{words}</button>
+                ))}
                 {mismatch && (
                   <span className="prop-relative" role="status">
                     {t("properties.typeMismatch", "This value is not a {kind} yet; it was left as stored.", { kind: registered ?? "" })}
