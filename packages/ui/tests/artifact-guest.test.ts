@@ -127,3 +127,36 @@ test("Preact with htm draws and updates", async () => {
   await guest.send("b", "click"); await guest.wait(150);
   assert.equal(guest.byId("box").attrs.hidden, "");
 });
+
+test("dragging carries its data from dragstart to drop, and marks what takes a drop", async () => {
+  const guest = await runGuest(`const app = document.getElementById("app");
+    app.innerHTML = '<svg><g id="moon" draggable="true"></g><g id="planet"><circle id="disc"></circle></g></svg>';
+    const seen = [];
+    document.getElementById("moon").addEventListener("dragstart", (event) => event.dataTransfer.setData("text/plain", "moon-1"));
+    document.getElementById("planet").addEventListener("drop", (event) => { event.preventDefault(); seen.push("drop " + event.dataTransfer.getData("text") + " " + event.clientX); });
+    document.getElementById("moon").addEventListener("dragend", () => { seen.push("end"); app.title = seen.join(","); });
+    app.addEventListener("pointerdown", () => {});`);
+  assert.equal(guest.error, null);
+  assert.equal(guest.byId("planet").attrs["data-hears"], "drop");
+  await guest.send("moon", "dragstart", { x: 1, y: 2 });
+  await guest.send("disc", "drop", { x: 30, y: 2, gesture: true, eventId: "d" });
+  await guest.send("moon", "dragend", {});
+  assert.equal(guest.byId("app").attrs.title, "drop moon-1 30,end");
+  assert.match(guest.logs.join("\n"), /"pointerdown" is not sent to an artifact.*draggable/);
+});
+
+test("a page hears that the vault changed, more than 16 calls wait their turn, and a wrong name is said", async () => {
+  const guest = await runGuest(`const app = document.getElementById("app");
+    frostflake.vault.onchange = () => { app.title = "changed"; };
+    let done = 0;
+    for (let at = 0; at < 40; at++) frostflake.vault.readNote("N" + at).then(() => { app.dataset.done = ++done; });
+    try { frostflake.vault.updateTask({}); } catch (error) { app.dataset.said = error.message; }`);
+  assert.equal(guest.error, null);
+  assert.match(guest.byId("app").attrs["data-said"], /updateTask is not a call\. The calls are: .*moveTask/);
+  assert.equal(guest.requests.length, 16);
+  for (let at = 0; at < 40; at++) await guest.respond(guest.requests[at]!.id as number, {});
+  await guest.wait(80);
+  assert.equal(guest.byId("app").attrs["data-done"], "40");
+  await guest.send("root", "refresh", {});
+  assert.equal(guest.byId("app").attrs.title, "changed");
+});

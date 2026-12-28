@@ -61,6 +61,7 @@ mod many;
 pub use many::{ChangedNote, Each, PropertyChange, Written};
 mod mermaids;
 mod move_done;
+mod move_task;
 mod moves;
 mod note_cache;
 mod paths;
@@ -145,6 +146,7 @@ pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use mermaids::MermaidReceipt;
 pub use move_done::{MoveDoneReceipt, MoveDoneRequest};
+pub use move_task::{MoveTaskReceipt, MoveTaskRequest};
 pub use moves::LinkUpdate;
 pub use note_info::{Backlink, BrokenLinkPage, NoteMetadata, NoteRange, ResolvedLink, read_window};
 pub use objects::{

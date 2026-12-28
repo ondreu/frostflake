@@ -58,8 +58,13 @@ export function previewData() {
     .map(([text, due, note], index) => ({ token: `t${index}`, text: String(text), status: "open", due: day(Number(due)), priority: null, note: { token: `n${note}`, title: NOTES[Number(note)] } }));
   const notes = NOTES.map((title, index) => ({ token: `n${index}`, title }));
   let records: Record<string, unknown>[] = [];
+  let vault: ((method: string, args: unknown[]) => unknown) | undefined;
   return async ({ method, args }: { method: string; args: unknown[] }): Promise<unknown> => {
     const input = (args[0] ?? {}) as Record<string, any>;
+    if (method.startsWith("vault.")) {
+      vault ??= (await import("./artifact-vault-sample.ts")).vaultSample(day);
+      return vault(method, args);
+    }
     switch (method) {
       case "host.can-write": return true;
       case "state.get": return { records, revision: "preview" };

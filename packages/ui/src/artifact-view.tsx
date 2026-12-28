@@ -4,7 +4,10 @@ import { createPortal } from "react-dom";
 import type { ArtifactRecord, ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import { ArtifactRunner, clearArtifactDrafts, type ArtifactIdle } from "./artifact-runner";
 import { createArtifactBridgeGuard } from "./hearth-bridge-guard";
-import { artifactAsks, describeAsks, newAsks } from "./artifact-asks.ts";
+import { artifactAsks, describeAsks, newAsks, sendsNotes } from "./artifact-asks.ts";
+import { TEMPLATE_CODE, VAULT_CHANGE, VAULT_READ, vaultAccess, type VaultAccess } from "./artifact-vault-names.ts";
+import { createUndoGroups, type UndoGroup } from "./artifact-undo.ts";
+import type { VaultCalls } from "./artifact-vault-calls.ts";
 import { clickRefusal, type ClickRefusal } from "./artifact-gesture.ts";
 import { clearArtifactRuns, noteRun, noteRunError } from "./artifact-runs.ts";
 import { stopText } from "./artifact-stops.ts";
@@ -32,9 +35,11 @@ export const ArtifactRuntimeContext = createContext<{
   vaultKey?: string;
   recent?: readonly string[];
   refresh?: number;
+  /** A page changed this file: what shows it reads it again. */
+  changed?: (path: string) => void;
 }>({});
 
-type ArtifactRequest = { method: string; args: unknown[]; gesture: boolean; refusal?: ClickRefusal };
+type ArtifactRequest = { method: string; args: unknown[]; gesture: boolean; event?: string; asking?: (open: boolean) => void; refusal?: ClickRefusal };
 const MAX_RECORD_INPUT = 16 * 1024;
 const MAX_RECORDS = 1000;
 const MAX_SESSION_ARTIFACTS = 100;
@@ -148,7 +153,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   onOpenTasks?: () => Promise<void> | void;
   onVaultChanged?: () => void;
   /** Hearth offers Undo in one place for all cards; without this the artifact shows its own button. */
-  onUndo?: (undo: () => Promise<unknown>, action: ArtifactAction) => void;
+  onUndo?: (undo: () => Promise<unknown>, action: ArtifactAction | "vault", said?: string) => void;
   /** Changes when a card should read the vault again. */
   refreshKey?: string | number;
   onTemplateAutorun?: () => void;
@@ -164,7 +169,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   titleOverride?: string;
   profileOverride?: "plain" | "preact-htm";
 }) {
-  const { vaultKey, recent, refresh } = useContext(ArtifactRuntimeContext);
+  const { vaultKey, recent, refresh, changed: fileChanged } = useContext(ArtifactRuntimeContext);
   const daily = useDailySettings();
   const dailyRef = useRef(daily);
   dailyRef.current = daily;
@@ -178,9 +183,9 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   const [permissionVersion, setPermissionVersion] = useState(0);
   // Cards ask in the app, not with a native confirm dialog: the question is
   // readable, stays with the card, and can be answered with a plain Allow.
-  const [permissionPrompt, setPermissionPrompt] = useState<{ text: string; answer: (allowed: boolean) => void } | null>(null);
-  const askPermission = useCallback((text: string) => new Promise<boolean>((resolve) => {
-    setPermissionPrompt({ text, answer: resolve });
+  const [permissionPrompt, setPermissionPrompt] = useState<{ text: string; heading?: string; answer: (allowed: boolean) => void } | null>(null);
+  const askPermission = useCallback((text: string, heading?: string) => new Promise<boolean>((resolve) => {
+    setPermissionPrompt({ text, heading, answer: resolve });
   }), []);
   const [vaultApi, setVaultApi] = useState<VaultBinding | null>(null);
   // A card that was told no does not ask again by itself; only pressing
@@ -188,11 +193,20 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   const refused = useRef(new Set<string>());
   const vaultReady = useRef<Promise<void> | null>(null);
   const vaultApiRef = useRef<VaultBinding | null>(null);
-  const [undo, setUndo] = useState<(() => Promise<unknown>) | null>(null);
+  const [undo, setUndo] = useState<{ text: string; run: () => Promise<unknown>; group?: UndoGroup } | null>(null);
+  const [undone, setUndone] = useState("");
   const recentRef = useRef(recent);
   recentRef.current = recent;
-  const bridgeInputs = useRef({ frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onUndo });
-  bridgeInputs.current = { frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onUndo };
+  const bridgeInputs = useRef({ frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onUndo, fileChanged });
+  bridgeInputs.current = { frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onUndo, fileChanged };
+  const vaultCalls = useRef<{ host: NoteHost; calls: VaultCalls } | null>(null);
+  /** Vault changes run one after another, so that each is planned on what the one before wrote. */
+  const changes = useRef<Promise<unknown>>(Promise.resolve());
+  const gestures = useRef(createUndoGroups());
+  const allowAddresses = useRef<(hosts: string[]) => Promise<boolean>>(async () => false);
+  const forgiven = useRef(new Set<string>());
+  const clickAsking = useRef<((open: boolean) => void) | null>(null);
+  const vaultQuestion = useRef<Promise<boolean> | null>(null);
   const hash = snapshot?.trustRevision;
   const source = snapshot?.source;
   // Inline fences lack persistent IDs. Including their cleaned content guards
@@ -296,6 +310,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       "{artifact} wants to use {target}.\n• {read}, up to {days} days back.\n• {write}.\nIt cannot open other files, change other text, columns or properties, or choose paths. If a file changes after it was read, the write is refused. You will be asked again if this card's code changes.\nAllow?",
       { artifact: title || instance, target: copy.target, read: copy.read, write: copy.write, days: String(info.maxDays) });
     if (!await askPermission(text)) { refused.current.add("vault"); return false; }
+    // Taken back in Settings, or changed, while the question was open.
+    if (current.current?.trustRevision !== hash || !permitted("run")) return false;
     for (const capability of binding.manifest.capabilities.map((item) => item.name)) {
       if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, capability as ArtifactCapability, hash, binding.digest, binding.label);
       else sessionPermissions.current.add(permissionKey(capability));
@@ -387,7 +403,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     dailySettings: () => dailyRef.current,
     onUndoAvailable: (undoAction, name) => {
       if (bridgeInputs.current.onUndo) bridgeInputs.current.onUndo(undoAction, name);
-      else setUndo(() => undoAction);
+      else setUndo({ text: name === "toggle-task" ? t("hearth.done.task", "Task updated.") : t("hearth.done.other", "Note saved."), run: undoAction });
     },
   }), [host, permissionVaultKey, hash, instance, title, templateTrusted]);
 
@@ -400,6 +416,10 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     if (!hash) return false;
     if (capability === "run" && asksMore().length) return false;
     if (capability !== "run" && builtInMay(templateId, templateTrusted, permitted("run"), capability, bridgeInputs.current.selectedNotePath)) return true;
+    // For this code only, whoever keeps the answer.
+    if (!permissionVaultKey && (capability === VAULT_READ || capability === VAULT_CHANGE)) {
+      return [capability, VAULT_CHANGE].some((one) => sessionPermissions.current.has(`${one}\u0000${hash}` as ArtifactCapability));
+    }
     const binding = vaultApiRef.current ?? vaultApi;
     if (binding && binding.module.isVaultCapability(capability)) {
       return permissionVaultKey
@@ -434,7 +454,12 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   }, [hearthId, templateTrusted, allowTemplateAutorun, hash, permissionVaultKey, instance, onTemplateAutorun]);
 
   async function onRequest(request: ArtifactRequest) {
-    if (request.gesture) refused.current.clear();
+    // Each thing the user does may ask once more; the calls of one do not ask again and again.
+    if (request.gesture && !(request.event && forgiven.current.has(request.event))) {
+      refused.current.clear();
+      if (request.event) forgiven.current.add(request.event);
+      if (forgiven.current.size > 100) forgiven.current.delete(forgiven.current.values().next().value!);
+    }
     // A trusted card can call the bridge before its lazy manifest module has
     // loaded; wait for the host-side parse instead of answering "no scope".
     if (!vaultApiRef.current && source?.includes("application/frostflake-manifest+json")) await vaultReady.current;
@@ -453,9 +478,26 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       }
       return fetchArtifactText(url, () => permitted("run") && permitted(`network:${url.host}`));
     }
+    const access = vaultAccess(request.method);
+    if (access) return vaultRequest(request, access);
+    if (request.method === "action.open-note" && request.gesture && permitted(VAULT_READ)) {
+      // A page that reads the vault names a note by its path.
+      const named = (request.args[0] as { token?: unknown } | undefined)?.token;
+      const found = typeof named === "string" ? await (await callsOf()).find(named) : null;
+      if (found) {
+        if (!bridgeInputs.current.onOpenNote) throw fault("Notes cannot be opened from here.");
+        await bridgeInputs.current.onOpenNote(found);
+        return { opened: true, title: shownName(found) };
+      }
+    }
     if (!request.method.startsWith("state.")) {
       const [type, name, extra] = request.method.split(".");
       if ((type !== "query" && type !== "action") || !name || extra || request.args.length > 1) throw fault("invalid_request");
+      // The narrow calls write as well: no way round the question about addresses.
+      if (type === "action" && permitted(VAULT_READ)) {
+        clickAsking.current = request.asking ?? null;
+        await (await callsOf()).narrow(name, request.args).catch((error: unknown) => { throw fault(String((error as Error).message)); });
+      }
       const reply = await bridge.dispatch({ type, name, args: request.args[0] }, { trustedGesture: request.gesture, refusal: request.refusal });
       if (!reply.ok) throw fault(reply.error);
       return reply.data;
@@ -473,6 +515,9 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       }
       return { records: latest.records, revision: latest.stateRevision ?? "" };
     }
+    if (permitted(VAULT_READ)) await inPlace();
+    // In a template these words would be filled in with it.
+    if (permitted(VAULT_READ) && path && !/\.html?$/i.test(path) && TEMPLATE_CODE.test(JSON.stringify(request.args))) throw fault("A page that reads the vault cannot save template code such as {{…}} in a note.");
     const canPersist = hearthId ? Boolean(host.hearthArtifactWrite) : Boolean(path && host.writeArtifactState);
     if (!request.gesture) throw fault(clickRefusal(request.method, request.refusal));
     device.current ??= deviceId();
@@ -536,12 +581,129 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     }
   }
 
-  async function allowNetwork(hosts: string[]) {
+  async function callsOf(): Promise<VaultCalls> {
+    if (vaultCalls.current?.host !== host) {
+      const { createVaultCalls } = await import("./artifact-vault-calls.ts");
+      vaultCalls.current = { host, calls: createVaultCalls(host, () => dailyRef.current, (hosts) => allowAddresses.current(hosts)) };
+    }
+    return vaultCalls.current!.calls;
+  }
+
+  /** The hosts this page may reach, or will ask for. */
+  function hostsOf(): string[] {
+    const held = permissionVaultKey ? allowedAsks(permissionVaultKey, instance)?.asks ?? [] : [];
+    return [...new Set([...artifactAsks(source ?? ""), ...held].filter((ask) => ask.startsWith("network:")).map((ask) => ask.slice("network:".length)))];
+  }
+
+  /** Asks once for all the page needs: whoever changes the vault is asked for both at the first read. */
+  async function askVault(needed: VaultAccess): Promise<boolean> {
+    const asks = artifactAsks(source ?? "");
+    const wanted = needed === VAULT_CHANGE || asks.includes(VAULT_CHANGE) && (await host.capabilities()).write ? VAULT_CHANGE : VAULT_READ;
+    if (refused.current.has(wanted)) return false;
+    // The page's own name: that of its file, else its title.
+    const name = titleOverride || fence?.title || (path && /\.html?$/i.test(path) ? path.slice(path.lastIndexOf("/") + 1).replace(/(\.artifact)?\.html?$/i, "") : title);
+    const heading = wanted === VAULT_CHANGE ? t("artifact.vaultChangeAsk", "Let “{artifact}” read and change your vault?", { artifact: name }) : t("artifact.vaultReadAsk", "Let “{artifact}” read your vault?", { artifact: name });
+    const hosts = hostsOf(), leak = sendsNotes([wanted, ...asks], hosts);
+    const text = [
+      // First, because it matters most.
+      ...(leak ? [leak] : []),
+      t("artifact.vaultReadWhat", "It can read all your notes, tasks, properties and file names."),
+      ...(wanted === VAULT_CHANGE ? [t("artifact.vaultChangeWhat", "When you press, drop or send something in it, it can change, create and move notes and tasks, or put them in the Trash. You can undo each time.")] : []),
+      `${t("artifact.vaultNever", "Hidden folders, settings, keys and AI chats stay closed to it.")} ${permissionVaultKey ? t("artifact.vaultKept", "If its code changes, it asks again. You can take this back in Settings.") : t("artifact.vaultSession", "This holds until you close the page.")}`,
+    ].join("\n\n");
+    if (!await askPermission(text, heading)) { refused.current.add(wanted); return false; }
+    // Taken back in Settings, or changed, while the question was open.
+    if (!hash || current.current?.trustRevision !== hash || !permitted("run")) return false;
+    if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, wanted, hash);
+    else sessionPermissions.current.add(`${wanted}\u0000${hash}` as ArtifactCapability);
+    return permitted(needed);
+  }
+
+  async function inPlace() {
+    if (path && !/\.html?$/i.test(path)) await (await callsOf()).place(path).catch((error: unknown) => { throw fault(String((error as Error).message)); });
+  }
+  async function vaultRequest(request: ArtifactRequest, access: VaultAccess): Promise<unknown> {
+    await inPlace();
+    const checked = await bridge.beforeRequest(request.method, request.gesture);
+    if (!checked.ok) throw fault(checked.error);
+    if (access === VAULT_CHANGE) {
+      if (!request.gesture || !request.event) throw fault(clickRefusal(request.method, request.refusal));
+      if (!(await host.capabilities()).write) throw fault("This vault is read-only, so nothing was changed.");
+    }
+    // Several calls at the start ask one question.
+    while (!permitted(access) && vaultQuestion.current) await vaultQuestion.current;
+    if (!permitted(access)) {
+      request.asking?.(true);
+      vaultQuestion.current = askVault(access).finally(() => { vaultQuestion.current = null; request.asking?.(false); });
+      if (!await vaultQuestion.current) throw fault("Permission denied.");
+    }
+    const calls = await callsOf();
+    const say = (error: unknown) => fault(String((error as Error)?.message || (error as { code?: string })?.code || "The vault did not answer."));
+    if (access === VAULT_READ) return calls.read(request.method, request.args).catch((error: unknown) => { throw say(error); });
+    const turn = changes.current.then(async () => {
+      if (!permitted("run") || !permitted(VAULT_CHANGE)) throw fault("Permission denied.");
+      clickAsking.current = request.asking ?? null;
+      const done = await calls.change(request.method, request.args).catch((error: unknown) => { throw say(error); });
+      if (done.undo) {
+        offerVaultUndo(request.event!, done.title, done.undo);
+        for (const path of done.paths) bridgeInputs.current.fileChanged?.(path);
+        bridgeInputs.current.onVaultChanged?.();
+      }
+      return done.data;
+    });
+    changes.current = turn.catch(() => {});
+    return turn;
+  }
+
+  /** One gesture, one Undo: what it changed is taken back together, the last first. */
+  function offerVaultUndo(event: string, changeTitle: string, undoOne: () => Promise<void>) {
+    offerUndo(gestures.current.add(event, changeTitle, undoOne));
+  }
+  function offerUndo(offered: UndoGroup) {
+    const run = async () => {
+      const back = changes.current.then(async () => {
+        // Changes that came while this Undo waited belong to it as well.
+        const group = gestures.current.whole(offered), count = group.undos.length;
+        try {
+          await gestures.current.takeBack(group);
+          setUndo((shown) => shown && shown.group && gestures.current.whole(shown.group) === group ? null : shown);
+        } catch (error) {
+          // What is left can be tried again.
+          offerUndo(group);
+          if (group.undos.length === count) throw error;
+          throw new Error(t("artifact.undoPart", "{done} of {count} changes were undone. {problem}", { done: count - group.undos.length, count, problem: errorMessage(error) }));
+        } finally { bridgeInputs.current.onVaultChanged?.(); bridgeInputs.current.fileChanged?.(""); }
+      });
+      changes.current = back.catch(() => {});
+      return back;
+    };
+    const said = offered.undos.length === 1 ? offered.title : t("artifact.changesMade", "{count} changes made.", { count: offered.undos.length });
+    if (bridgeInputs.current.onUndo) bridgeInputs.current.onUndo(run, "vault", said);
+    else { setUndone(""); setUndo({ text: said, run, group: offered }); }
+  }
+
+  /** A page that reads the vault wants to write a new web address into it: that can carry notes away as well. */
+  allowAddresses.current = async (hosts) => {
+    if (hosts.every((name) => permitted(`network:${name}`))) return true;
+    const key = `network:${hosts.join(",")}`;
+    if (refused.current.has(key)) return false;
+    clickAsking.current?.(true);
+    const could = permitted(VAULT_CHANGE);
+    try {
+      const said = await allowNetwork(hosts, t("artifact.addressAsk", "It wants to write a web address of {hosts} into your notes. An address can carry words from your notes.", { hosts: hosts.join(", ") }));
+      if (!said) refused.current.add(key);
+      // Taken back in Settings while the question was open: the change that waited is not made.
+      return said && permitted("run") && (!could || permitted(VAULT_CHANGE));
+    } finally { clickAsking.current?.(false); }
+  };
+  async function allowNetwork(hosts: string[], why = "") {
     if (!permissionVaultKey || !hash || !permitted("run")) return false;
     const capabilities = hosts.map((name): ArtifactCapability => `network:${name}`);
     const missing = capabilities.filter((capability) => !permitted(capability));
     if (missing.length && !await askPermission(permissionText(instance, title, missing[0],
-      t("artifact.networkHosts", "Connect to {hosts}?", { hosts: hosts.join(", ") })))) return false;
+      [t("artifact.networkHosts", "Connect to {hosts}?", { hosts: hosts.join(", ") }), why, sendsNotes([...artifactAsks(source ?? ""), ...(allowedNow()?.asks ?? []), ...(permitted(VAULT_READ) ? [VAULT_READ] : [])], hosts)].filter(Boolean).join("\n\n")))) return false;
+    // Taken back in Settings, or changed, while the question was open.
+    if (current.current?.trustRevision !== hash || !permitted("run")) return false;
     for (const capability of missing) grantArtifactPermission(permissionVaultKey, instance, capability, hash);
     return capabilities.every(permitted);
   }
@@ -564,7 +726,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     key={`${instance}:${hash ?? ""}:${remembered}:${vaultApi ? permissionVersion : 0}`}
     active={visible ?? true}
     placed={visible !== undefined}
-    refreshKey={refreshKey}
+    refreshKey={refreshKey ?? refresh}
     draftKey={hearthId || keepDrafts ? sessionKey : undefined}
     source={snapshot?.source ?? fallbackSource}
     profile={profile}
@@ -590,9 +752,9 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     onRequest={onRequest}
   />;
   const permissionDialog = permissionPrompt && <dialog open className="artifact-permission-dialog"
-    aria-label={t("artifact.permissionTitle", "Allow this card?")}>
-    <h3>{t("artifact.permissionTitle", "Allow this card?")}</h3>
-    <p>{t("artifact.permissionExplain", "Allowing lets this card show its content and do the task it asks for.")}</p>
+    aria-label={permissionPrompt.heading ?? t("artifact.permissionTitle", "Allow this card?")}>
+    <h3>{permissionPrompt.heading ?? t("artifact.permissionTitle", "Allow this card?")}</h3>
+    {!permissionPrompt.heading && <p>{t("artifact.permissionExplain", "Allowing lets this card show its content and do the task it asks for.")}</p>}
     <p>{permissionPrompt.text}</p>
     <button type="button" className="primary" onClick={() => { permissionPrompt.answer(true); setPermissionPrompt(null); }}>
       {t("artifact.allow", "Allow")}</button>
@@ -603,13 +765,21 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   // over this prompt. Port it to the body, where the fixed-positioned dialog
   // stacks above every card and stays inside the viewport.
   const permissionOverlay = permissionDialog ? createPortal(permissionDialog, document.body) : null;
+  /** What the page just did, with the way back; the page keeps its place under it. */
+  const undoBar = undo && createPortal(<div className="artifact-undo" role="status">
+    <span>{undo.text}</span>
+    <button type="button" className="ghost" onClick={() => {
+      setUndo(null);
+      void undo.run().then(() => setUndone(""), (error) => setUndone(errorMessage(error)));
+    }}>{t("artifact.undo", "Undo")}</button>
+    <button type="button" className="ghost" aria-label={t("common.dismiss", "Dismiss")} onClick={() => setUndo(null)}>×</button>
+  </div>, document.body);
+  const undoProblem = undone && <p role="alert" className="hearth-card-status">{undone}</p>;
   if (embedded) return <div className="artifact-view-embedded">
     {message && snapshot && <p role="status">{message}</p>}
     {guardMessage && <p className="hearth-card-status" role="alert">{guardMessage}</p>}
-    {undo && <button type="button" className="secondary" onClick={() => {
-      setUndo(null);
-      void undo().catch((error) => setMessage(errorMessage(error)));
-    }}>{t("artifact.undo", "Undo artifact action")}</button>}
+    {undoBar}
+    {undoProblem}
     {runner}
     {permissionOverlay}
   </div>;
@@ -619,12 +789,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     style={size ? { "--artifact-height": size === "full" ? "auto" : `${size}px` } as CSSProperties : undefined}>
     <button type="button" className="icobtn embed-full"
       title={t("artifact.fullScreen", "Full screen")} onClick={() => setFull(true)}><span className="sr-only">{t("artifact.fullScreen", "Full screen")}</span></button>
-    {undo && <div className="artefact-tools">
-      <button type="button" className="secondary" onClick={() => {
-        setUndo(null);
-        void undo().catch((error) => setMessage(errorMessage(error)));
-      }}>{t("artifact.undo", "Undo artifact action")}</button>
-    </div>}
+    {undoBar}
+    {undoProblem}
     {message && snapshot && <p role="status">{message}</p>}
     {full ? <FullScreen title={title} onClose={() => setFull(false)}>{runner}</FullScreen> : runner}
     {permissionOverlay}

@@ -161,3 +161,27 @@ test("a card that may add lines to one note may add them to no other", () => {
     else Reflect.deleteProperty(globalThis, "localStorage");
   }
 });
+
+test("the vault is allowed for the code the user saw, whatever the setting, and can be taken back", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  } });
+  try {
+    const hash = "a".repeat(64), changed = "b".repeat(64);
+    assert.equal(grantArtifactPermission("v", "page", "vault:change", hash), true);
+    assert.equal(hasArtifactPermission("v", "page", "vault:change", hash), true);
+    assert.equal(hasArtifactPermission("v", "page", "vault:read", hash), true, "who may change may read");
+    for (const access of ["vault:change", "vault:read"] as const) assert.equal(hasArtifactPermission("v", "page", access, changed), false);
+    assert.equal(hasArtifactPermission("v", "other", "vault:read", hash), false);
+    assert.equal(grantArtifactPermission("v", "reader", "vault:read", hash), true);
+    assert.equal(hasArtifactPermission("v", "reader", "vault:change", hash), false);
+    assert.equal(revokeArtifactPermission("v", "page", "vault:change"), true);
+    assert.equal(hasArtifactPermission("v", "page", "vault:read", hash), false);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});

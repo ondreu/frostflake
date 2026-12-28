@@ -76,25 +76,28 @@ export function createArtifactBridgeGuard(options: {
     onUndoAvailable: options.onUndoAvailable,
   });
 
-  let stamps: number[] = [];
+  let stamps: number[] = [], vaultStamps: number[] = [];
   let currentReason: BridgeGuardReason | null = null;
 
   function allowed(): boolean {
     return options.hasPermission("run");
   }
 
-  async function beforeRequest(_method: string, _gesture: boolean): Promise<BridgeGuardCheck> {
+  async function beforeRequest(method: string, _gesture: boolean): Promise<BridgeGuardCheck> {
     if (!allowed()) {
       currentReason = "revoked";
       return { ok: false, error: "Permission denied: this card's permission was revoked.", reason: "revoked" };
     }
     const at = now();
-    stamps = stamps.filter((stamp) => at - stamp < windowMs);
-    if (stamps.length >= maxRequests) {
+    // A page that has the vault may read many notes one by one.
+    const vault = method.startsWith("vault."), most = vault ? maxRequests * 10 : maxRequests;
+    const recent = (vault ? vaultStamps : stamps).filter((stamp) => at - stamp < windowMs);
+    if (vault) vaultStamps = recent; else stamps = recent;
+    if (recent.length >= most) {
       currentReason = "flooded";
       return { ok: false, error: "Too many bridge requests: this card was paused for flooding the bridge.", reason: "flooded" };
     }
-    stamps.push(at);
+    recent.push(at);
     currentReason = null;
     return { ok: true };
   }

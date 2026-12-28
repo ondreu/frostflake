@@ -118,6 +118,7 @@ rest2() {
   node scripts/web_tags_search.mjs "$@"
   node scripts/web_attachments.mjs "$@"
   node scripts/web_html_page_probe.mjs
+  node scripts/web_vault_page_probe.mjs
   node scripts/web_folder_operations.mjs "$@"
   node scripts/web_folder_journal.mjs "$@"
   node scripts/web_embeds.mjs "$@"
@@ -149,6 +150,7 @@ rest2() {
   node scripts/web_objects_explorer_probe.mjs
   node scripts/web_object_media_probe.mjs
   node scripts/web_type_cover_probe.mjs
+  node scripts/web_object_pictures_probe.mjs
   node scripts/web_objects_probe.mjs
   node scripts/web_cells_probe.mjs
   node scripts/web_object_open_probe.mjs

@@ -3310,3 +3310,49 @@ double tap still selects a word.
 Run in a session container without `scripts/run_heavy.sh`, which needs the build
 desktop, with the same limits on jobs and test threads. **Not run:** the Linux
 app by hand, a real phone.
+
+## Pages that use the vault (December 27, 2026)
+
+Branch `claude/gracious-mendel-oodzqt`. A page the user allowed once has the
+tools of the app's AI as `frostflake.vault`; the AI and MCP got `move_task`.
+
+- **Core**: moving one task with everything under it, into another note or under
+  a heading, with other line ends and other indentation, refused where the line
+  would land in code or is there already. A count of the moved tasks was wrong
+  for lines indented by four or more; its test failed before the fix.
+- **`page-vault.test.ts`** over the web host and the real core: every call
+  belongs to an AI tool that can be undone; reads as data; a task moved between
+  notes with sub-items and back to the byte; a note changed elsewhere; hidden
+  folders, settings, chats and other pages.
+- **Unit tests**: a refused call without a gesture (load, timer, an event the
+  page made, typing), several changes in one gesture, its time limit, permission
+  for one version of the code, what a page asks for, dragging, more than 16 calls
+  at once, the made-up vault for trying a page.
+- **`web_vault_page_probe.mjs`**: desktop 1440×900 with the mouse, phone 412×915
+  with a finger, files compared byte for byte.
+- **Small models without context** got only the help text and wrote three pages:
+  the solar system, a board by status and a week planner. All three ran at the
+  first try and left nothing out of the request. Their questions changed the help
+  (renaming, dates, where a new task goes, statuses, what `completeTask` ticks).
+  Using the pages found two faults in dragging, now fixed: the mouse had to hit a
+  small target exactly, and near the edge of a phone's screen nothing scrolled
+  because the edge was under the dock.
+
+- **Review**: a reviewer of its own attacked the change and gave a NO-GO with
+  seven blockers: deleted AI files reachable through the Trash, a restored page
+  whose Undo failed, changes lost from Undo when two presses mix, a press
+  stretched by slow reads, a refused question asked again by the same press, code
+  of pages in notes, and notes sent out in the address of a picture. Its second
+  look got past the first guard for addresses, so that was replaced: any new
+  address now needs the permission for its host. Six further looks found ways to
+  let a template put an address together; template code a page may write is now
+  limited to names and dates that stand alone. The last look was a GO. All are
+  fixed, each with a test that fails without the fix except the repeated
+  question, which the browser probe covers.
+
+An Undo puts the text back; on notes with an `updated` property the date is that
+of the Undo, as for the app's own Undo.
+
+Run in a session container without `scripts/run_heavy.sh`, which needs the build
+desktop, with the same limits on jobs and test threads. **Not run:** the Linux
+app by hand, a real phone.

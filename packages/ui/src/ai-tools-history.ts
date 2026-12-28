@@ -55,7 +55,7 @@ const undoable = (host: NoteHost, path: string, revision: string) => host.delete
   await host.deleteNote!({ path, expectedRevision: revision });
 } : null;
 
-export const read: AreaModule["read"] = async (call, { host, report }: AreaContext) => {
+export const read: AreaModule["read"] = async (call, { host, report, whole }: AreaContext) => {
   switch (call.name) {
     case "list_versions": {
       const path = await noteNamed(host, call.args.path);
@@ -63,7 +63,7 @@ export const read: AreaModule["read"] = async (call, { host, report }: AreaConte
       const rows = await versionsOf(host, path);
       report?.({ kind: "read", label: "Listed the saved versions of", paths: [path] });
       if (!rows.length) return `No earlier version of ${path} is kept yet.`;
-      return JSON.stringify({ path, now: localTime(Date.now()), versions: rows.slice(0, 60).map((row) => ({
+      return JSON.stringify({ path, now: localTime(Date.now()), versions: (whole ? rows : rows.slice(0, 60)).map((row) => ({
         id: row.revision, saved: localTime(row.time), by: row.device, bytes: row.size, ...(row.revision === now ? { same_as_now: true } : {}),
       })) });
     }
@@ -72,12 +72,12 @@ export const read: AreaModule["read"] = async (call, { host, report }: AreaConte
       const { saved, snapshot } = await versionOf(host, path, str(call.args.version));
       report?.({ kind: "read", label: "Read a saved version of", paths: [path] });
       const { source } = snapshot;
-      return `${path} as saved ${saved}\n\n${source.length > READ_LIMIT ? `${source.slice(0, READ_LIMIT)}\n\n[…cut: it is longer]` : source}`;
+      return `${path} as saved ${saved}\n\n${!whole && source.length > READ_LIMIT ? `${source.slice(0, READ_LIMIT)}\n\n[…cut: it is longer]` : source}`;
     }
     case "list_trash": {
       const rows = await deletedFiles(host);
       report?.({ kind: "read", label: "Looked in the Trash", paths: [] });
-      return rows.length ? JSON.stringify(rows.slice(0, 100).map((row) => ({ id: row.id, path: row.path, deleted: localTime(row.time), in: row.source === "trash" ? "Trash" : "saved versions" })))
+      return rows.length ? JSON.stringify((whole ? rows : rows.slice(0, 100)).map((row) => ({ id: row.id, path: row.path, deleted: localTime(row.time), in: row.source === "trash" ? "Trash" : "saved versions" })))
         : "The Trash is empty.";
     }
   }

@@ -17,7 +17,9 @@ import { applyPatch, sliceBytes, type Unit } from "./units.ts";
 import { csvBeside, fileValues } from "./sheet-book.ts";
 
 const LIMIT = 40_000;
-const cut = (value: string) => value.length > LIMIT ? `${value.slice(0, LIMIT)}\n[…cut: it is longer]` : value;
+/** Rows a page gets at most: what the core gives in one answer. */
+const WHOLE_ROWS = 2_000;
+const cut = (value: string, whole = false) => !whole && value.length > LIMIT ? `${value.slice(0, LIMIT)}\n[…cut: it is longer]` : value;
 /** A host call whose refusal is told in its own words. */
 const core = <T,>(work: Promise<T>): Promise<T> => work.catch((error) => { throw new Error(problem(error)); });
 
@@ -349,7 +351,7 @@ async function diagramsOf(host: NoteHost, args: Record<string, unknown>) {
   return { path, note, fences };
 }
 
-export const read: AreaModule["read"] = async (call, { host, report }: AreaContext) => {
+export const read: AreaModule["read"] = async (call, { host, report, whole }: AreaContext) => {
   const { args } = call;
   switch (call.name) {
     case "read_table": {
@@ -363,15 +365,15 @@ export const read: AreaModule["read"] = async (call, { host, report }: AreaConte
         rows: rows.slice(1).map((cells, at) => ({ row: at + 1, cells: cells.map((cell, c) => {
           const value = values[at + 1]?.[c];
           return value == null ? cell : { formula: cell, value, ...(isError(value) ? { problem: FORMULA_ERRORS[value] } : {}) };
-        }) })) }));
+        }) })) }), whole);
     }
     case "query_base": {
-      const limit = Math.min(Math.max(1, Math.floor(Number(args.limit) || 50)), 200);
+      const limit = Math.min(Math.max(1, Math.floor(Number(args.limit) || (whole ? WHOLE_ROWS : 50))), whole ? WHOLE_ROWS : 200);
       if (str(args.path).trim()) {
         const path = await baseFile(host, args.path);
         const result = await core(someRows(host, path, limit, { view: await viewNumber(host, path, args.view) }));
         report?.({ kind: "read", label: "Looked through the base", paths: [path] });
-        return cut(JSON.stringify({ path, ...shownRows(result, limit) }));
+        return cut(JSON.stringify({ path, ...shownRows(result, limit) }), whole);
       }
       const filters = filtersOf(args.filters), columns = columnsOf(args.columns), sort = sortOf(args.sort);
       const source = filters.length || columns.length || sort.length ? await core(composeBase(host, { kind: "table", name: "Query",
@@ -379,18 +381,18 @@ export const read: AreaModule["read"] = async (call, { host, report }: AreaConte
       const result = await core(someRows(host, null, limit, {}, source ? { source } : undefined));
       needs(!source || !result.unsupported.length, `This cannot be queried: ${result.unsupported.join("; ")}. load_tools with bases tells the expressions and functions.`);
       report?.({ kind: "read", label: "Queried the notes", paths: [] });
-      return cut(JSON.stringify(shownRows(result, limit)));
+      return cut(JSON.stringify(shownRows(result, limit)), whole);
     }
     case "list_comments": {
       const { path, note, comments } = await commentsOf(host, args);
       report?.({ kind: "read", label: "Read the comments of", paths: [path] });
-      return comments.length ? cut(JSON.stringify(comments.map((comment, at) => ({ number: at + 1, on: anchorOf(note.source, comment).slice(0, 200), text: comment.text }))))
+      return comments.length ? cut(JSON.stringify(comments.map((comment, at) => ({ number: at + 1, on: anchorOf(note.source, comment).slice(0, 200), text: comment.text }))), whole)
         : `${path} has no comments.`;
     }
     case "read_diagram": {
       const { path, fences } = await diagramsOf(host, args);
       report?.({ kind: "read", label: "Read the diagrams of", paths: [path] });
-      return cut(JSON.stringify({ path, diagrams: fences.map((fence, at) => ({ diagram: at + 1, kind: fence.kind, model: fence.model })) }));
+      return cut(JSON.stringify({ path, diagrams: fences.map((fence, at) => ({ diagram: at + 1, kind: fence.kind, model: fence.model })) }), whole);
     }
   }
   return null;

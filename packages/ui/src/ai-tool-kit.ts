@@ -25,6 +25,8 @@ export type AreaContext = {
   inbox?: InboxDevice;
   report?: (activity: { kind: "read"; label: string; paths: string[] }) => void;
   signal?: AbortSignal;
+  /** A page reads for itself: lists and texts come whole. */
+  whole?: boolean;
   lastChange?: () => LastChange | null;
   /** Files the user attached to this chat, newest last; they stay on the device. */
   files?: () => { name: string; data: Blob }[];

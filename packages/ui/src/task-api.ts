@@ -24,6 +24,10 @@ const WORDS: Record<string, string> = {
   object_title: "This task is a note; rename the note instead.",
   object_detail: "This task is a note; its description is the note's own text.",
   spans_lines: "A link, code or a comment starts on this line and ends on another. Change this task in Source view.",
+  task_not_a_list_line: "This task stands in a quote, a table or another block, so it cannot be moved on its own. Move the block instead.",
+  heading_not_found: "The note has no such heading.",
+  task_already_there: "The task is already there.",
+  task_place_unfit: "At that place the task would become part of something else, such as code that was never closed. Choose a heading, or repair the end of that note.",
   invalid_task_settings: "The task settings file cannot be read.",
 };
 
@@ -39,7 +43,7 @@ export function taskPatch(answer: unknown): TaskPatchWire | null {
 
 /** The host methods that only ask the core; both apps spread them into their host. */
 export function taskMethods(call: TaskCall): Required<Pick<NoteHost,
-  "noteTasks" | "planTaskEdit" | "planTaskCompletion" | "quickTask" | "taskDate" | "newTaskLine" | "planMoveDone">> {
+  "noteTasks" | "planTaskEdit" | "planTaskCompletion" | "quickTask" | "taskDate" | "newTaskLine" | "planMoveDone" | "planMoveTask">> {
   const edit = async (source: string, task: TaskPlace, request: unknown) => taskPatch(await call(source, {
     op: "edit",
     request: { start_byte: task.start_byte, end_byte: task.end_byte, object: !!task.object, edit: request },
@@ -54,6 +58,12 @@ export function taskMethods(call: TaskCall): Required<Pick<NoteHost,
       (await planNewTask(call, "", text, details, filter, today)).replacement.trimEnd(),
     quickTask: async (text, today) => await call("", { op: "quick", text, today }) as Awaited<ReturnType<Required<NoteHost>["quickTask"]>>,
     taskDate: async (text, today) => (await call("", { op: "date", text, today }) as { date: string | null }).date,
+    planMoveTask: async (source, startByte, target, heading) => {
+      const { removal, insert, moved } = await call(source, { op: "move", start_byte: startByte, target, heading: heading || null }) as
+        { removal: WirePatch; insert: WirePatch; moved: number };
+      const patch = ({ start_byte, end_byte, replacement }: WirePatch) => ({ startByte: start_byte, endByte: end_byte, replacement });
+      return { removal: patch(removal), insert: patch(insert), moved };
+    },
     planMoveDone: async (source, filter, archive) => {
       const answer = await call(source, { op: "move_done", filter: filter || null, archive }) as
         { removals: WirePatch[]; append: WirePatch; moved: number; kept: number };

@@ -152,6 +152,10 @@ and canvas file cards that lead to no file, a page at a time.
 under them, to the end of an archive note: the archive is written first and
 the tasks are removed second, each at the revision read, so a failure in
 between can leave a task in both notes but never loses one.
+`move_task` moves one task, with what is indented under it, to the end of
+another note that exists or under a heading of the same or another note. It
+writes in the same order; when the removal fails it takes the copy back, or
+says that the task may now be in both notes.
 `search_by_date` finds notes by the day they are about: the `date` property
 (or one you name), else the daily note's day, else a `YYYY-MM-DD` in the file
 name.
