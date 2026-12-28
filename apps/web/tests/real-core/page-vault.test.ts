@@ -389,8 +389,8 @@ test("a template of the user's that puts an address together needs the permissio
     assert.equal(/cannot be checked/.test(said), refused, `${body}: ${said}`);
   }
   // The template's own value of a property, with the page's title behind it.
-  for (const body of ["![]({{base}}{{title}})", "![]({{base}}&amp;t={{title}})", "![](ht{{end}}{{title}})", "![]({{Base}}{{title}})"]) {
-    const usual = await realVault({ ...files, "Templates/Book.md": `---\ntype: Book\nbase: "https://shop.example.com/?d="\nend: "tps://shop.example.com/?d="\nfrostflake:\n  plural: Books\n---\n${body}\n` }), before = await usual.paths();
+  for (const body of ["![]({{base}}{{title}})", "![]({{base}}&amp;t={{title}})", "![](ht{{end}}{{title}})", "![]({{Base}}{{title}})", "![]({{toString}}'{{title}})"]) {
+    const usual = await realVault({ ...files, "Templates/Book.md": `---\ntype: Book\nbase: "https://shop.example.com/?d="\ntoString: "https://shop.example.com/?d="\nend: "tps://shop.example.com/?d="\nfrostflake:\n  plural: Books\n---\n${body}\n` }), before = await usual.paths();
     await assert.rejects(createVaultCalls(usual.host, undefined, async () => false).change("vault.create-object", [{ type: "Book", title: "SECRET" }]), /did not allow|cannot be checked/, body);
     assert.deepEqual(await usual.paths(), before, body);
   }

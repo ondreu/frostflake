@@ -88,7 +88,7 @@ async function checkTemplates(host: NoteHost, name: string, given: Record<string
     // What the page leaves out is the template's own value, and the page's words may touch it.
     const usual = [...kind?.properties.map((one) => [one.key, one.default ?? ""] as const) ?? [], ...pairs];
     // Two different values of one name are both kept, so the check refuses rather than picks.
-    const all = values && [...Object.entries(values), ...usual.filter(([key]) => !(key in values))
+    const all = values && [...Object.entries(values), ...usual.filter(([key]) => !Object.hasOwn(values, key))
       .map(([key, value]) => [key, typeof value === "string" ? value : value == null ? "" : JSON.stringify(value)] as const)];
     const made = filledAddresses(wordsOf(path, source, pairs), all);
     needs(made, NO_CLEVER_TEMPLATE);
