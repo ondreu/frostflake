@@ -1434,6 +1434,7 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 
 
 .attachment-media audio { display: block; width: min(100%, 400px); }
+.attachment-media video { display: block; max-width: 100%; max-height: 70vh; border-radius: var(--radius-control); background: #000; }
 
 /* Floating comments (editor polish, finding 9): a rail in the doc's right
    margin, each card level with its anchor. The text column keeps its normal
