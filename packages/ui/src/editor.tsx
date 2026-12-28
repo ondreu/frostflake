@@ -1714,7 +1714,43 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ...(mobilePanels?.(context) ?? []),
   ];
   const phoneNote = !!note && noteShown && !activeTab.workbook;
-  const isTemplate = !!note && objects.types.some((type) => type.template === note.path || type.templates?.includes(note.path));
+  const templateType = note && objects.types.find((type) => type.template === note.path || type.templates?.includes(note.path));
+  const isTemplate = !!templateType;
+  const templateOrigin = useRef<{ path: string; settings: boolean; view: number } | null>(null);
+  const templateSave = useRef<() => Promise<boolean>>(null);
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [templateError, setTemplateError] = useState(false);
+  useEffect(() => setTemplateError(false), [noteActivation]);
+  function openTemplate(path: string, settings: boolean) {
+    templateOrigin.current = { path, settings, view: base?.base === editedType?.base ? base?.view ?? 0 : 0 };
+    if (mobile) setTypeOpen(null);
+    void openPath(path);
+  }
+  async function saveTemplate() {
+    if (!note || !templateType || !templateSave.current || savingTemplate) return;
+    const origin = templateOrigin.current?.path === note.path ? templateOrigin.current : null;
+    const id = request.current;
+    setSavingTemplate(true);
+    setTemplateError(false);
+    setStatus("");
+    try {
+      const saved = await templateSave.current();
+      if (request.current !== id || noteRef.current?.path !== note.path) return;
+      if (!saved) { setTemplateError(true); return; }
+      if (origin?.settings) {
+        setTypeShown({ name: templateType.name });
+        settingsBridge.current.open?.("objects");
+      } else {
+        pickBaseView({ base: templateType.base, view: origin?.view ?? 0 });
+        setTypeOpen(templateType.name);
+      }
+    } catch (problem) {
+      setStatus(errorMessage(problem));
+      setTemplateError(true);
+    } finally {
+      setSavingTemplate(false);
+    }
+  }
   // The type's own template goes with the type: it is not renamed, retyped or deleted on its own.
   const isDefinition = objectShell && !!note && objects.types.some((type) => type.template === note.path);
   const previewLabel = note ? (isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview") : "Preview";
@@ -1822,12 +1858,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const filesOverview = fileKind ? { kind: fileKind, ...fileKindLabel(fileKind, t), create: newFileOf(fileKind) } : undefined;
   const listType = canWrite && canCreateObject ? overviewType : undefined;
   const noteType = objectShell && note && noteShown ? objects.types.find((type) => type.name === typeNameOf(note.source)) : undefined;
+  const canEditTypes = objectShell && !!host.previewSchemaChange;
+  const typeChip = note && noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
+    onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
+    onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />;
   // A renamed type is read again under its new name; until then its panel stays as it was.
   const found = typeOpen === null ? undefined : objects.types.find((type) => type.name === typeOpen);
   if (found) lastType.current = found;
   const editedType = typeOpen === null ? null : found ?? lastType.current;
   const typePanelOn = !!editedType && !overlay && (base ? base.base === editedType.base : !!noteShown);
-  const canEditTypes = objectShell && !!host.previewSchemaChange;
   function editType(name: string) {
     if (!mobile && typePanelOn && typeOpen === name) { setTypeOpen(null); return; }
     setTypeOpen(name);
@@ -1862,7 +1901,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
   const typePanel = () => editedType && <Suspense fallback={<p role="status">{t("common.loading", "Loading…")}</p>}>
     <TypePanel host={host} types={objects.types} type={editedType} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onRenamed={typeRenamed} onMoved={objectsMoved}
-      onRemoved={(next) => { setTypeOpen(null); setSaid(next); }} onOpen={(path) => { if (mobile) setTypeOpen(null); void openPath(path); }} />
+      onRemoved={(next) => { setTypeOpen(null); setSaid(next); }} onOpen={(path) => openTemplate(path, false)} />
   </Suspense>;
   // What the right-click menu knows of the open vault; always as it is now.
   useEffect(() => {
@@ -2275,7 +2314,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           render: () => <>
             {!objects.error ? <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
               <TypeSettings host={host} types={objects.types} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onMoved={objectsMoved}
-                onOpen={(path) => { settingsBridge.current.leave?.(); void openPath(path); }} open={typeShown} /></Suspense>
+                onOpen={(path) => openTemplate(path, true)} open={typeShown} /></Suspense>
               : <BrokenTypes state={objects} />}
           </>,
         }] : []),
@@ -2530,9 +2569,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {!mobile && <div className="note-toolbar" ref={setToolbarTarget} />}
           <div ref={setMediaTarget} />
           {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} source={note.source} tagsSlot={richPage ? setTagsTarget : undefined}
-            chip={noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
-              onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
-              onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />}
+            chip={isTemplate && canWrite ? <>
+              <div className="template-actions">{typeChip}
+                <button type="button" className="primary" disabled={savingTemplate || busy} onClick={() => void saveTemplate()}>
+                  {t("objects.saveTemplate", "Save template")}
+                </button>
+              </div>
+              {templateError && <p className="bv-problem" role="alert">{status || t("objects.templateUnsaved", "The template still has unsaved changes.")}</p>}
+            </> : typeChip}
             onRename={!canWrite ? undefined : titleOf(note.path) !== null ? (title) => retitle(note.path, title) : host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />}
           {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} at={filePlace} canWrite={canWrite} />}
           <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
@@ -2565,7 +2609,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             </Suspense>
           )}
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
-            <Preview key={note.path} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
+            <Preview key={note.path} templateSave={isTemplate ? templateSave : undefined} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               onChangeType={canWrite && objectShell && host.previewTypeChange ? () => setChangingType(true) : undefined}
               objects={objectShell && objects.types.length ? { types: objects.types, onTypeChanged: canEditTypes ? (next) => { setSaid(next); typesChanged(); } : undefined } : undefined}
@@ -2620,7 +2664,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 looks like the editor and is directly editable (no Replacement panel). */}
             <Suspense fallback={<label className="source-field"><span className="sr-only">Markdown</span>
               <textarea value={source} className="source-input" readOnly spellCheck={false} /></label>}>
-              <SourceEditor key={note.path} host={host} note={note} canWrite={canWriteSource && !draftConflict}
+              <SourceEditor key={note.path} templateSave={isTemplate ? templateSave : undefined} host={host} note={note} canWrite={canWriteSource && !draftConflict}
                 onSaved={(saved) => { acceptNote(saved); rememberWorking(host, vaultKey, saved); }}
                 onConflict={(mine, theirs, base) => setDraftConflict({ mine, theirs, base })}
                 onStatus={setStatus} onRecovery={setRecoveryId} />

@@ -38,7 +38,13 @@ Tables/  Drawings/  Canvases/  Artifacts/  Attachments/
 
 **A:** a type's folder is flat (no subfolders): order comes from properties, links and views, not from folders.
 
+### Object views
+
+**New view** sits beside the tabs of a writable type base. Give the view a name and choose a layout in the popover or phone sheet. **Create** appends the view with the current columns and opens it. A refused write leaves the form open.
+
 ### The template is the schema
+
+- **Save template** finishes pending edits and returns to the type in Settings or its overview, according to where editing began. If saving fails, the template stays open with the error and the option to retry.
 
 - The template's plain frontmatter is the type's property list (as `docs/objects.md` already defines). It is edited beside the type's overview or one of its objects (**Edit type**), or in **Settings → Objects → <Type>**; its text is written like any note's (user, December 22).
 - **Add a property** to any object of a type (or in Object settings): it is added to the template, to every existing object of the type (with an empty value or the template's preset) and so to every future one.

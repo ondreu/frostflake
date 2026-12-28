@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { BASES } from "./object-shell-model.ts";
 import { findPaths, PathFinder, pathsOf } from "./vault-paths.ts";
 import { createPortal, flushSync } from "react-dom";
@@ -5610,6 +5610,7 @@ export default function RichEditor(props: PreviewProps) {
 
   const store = useTaskStore();
   const templateType = props.objects?.types.find((type) => type.template === note.path || type.templates?.includes(note.path));
+  const templateRefused = useRef(false);
   const env: Env = {
     blanks: templateType && {
       title: t("objects.blankTitle", "The name of the new {type} goes here", { type: typeWord(templateType) }),
@@ -5642,6 +5643,7 @@ export default function RichEditor(props: PreviewProps) {
       return made.path;
     },
     lost: (text) => {
+      templateRefused.current = true;
       // A bare Markdown marker is not the user's words: the old banner showed
       // "Your text was not saved: -" for a split multi-block edit.
       if (isMarkerOnlyLostText(text)) return;
@@ -5656,12 +5658,19 @@ export default function RichEditor(props: PreviewProps) {
         return { path: note.path, text: joined === held ? held : joined };
       });
     },
-    conflict: (mine, theirs) => setConflict({ mine, theirs }),
+    conflict: (mine, theirs) => { templateRefused.current = true; setConflict({ mine, theirs }); },
     clearConflict: () => setConflict(null),
     changed: () => setVersion((value) => value + 1),
   };
   const [controller] = useState(() => new NoteController(env));
   controller.env = env;
+  useImperativeHandle(props.templateSave, () => async () => {
+    if (conflict || blockDraft || controller.editor.view.composing) return false;
+    // Flush reports refusals through the UI callbacks, even when its promise resolves.
+    templateRefused.current = false;
+    await controller.flush();
+    return controller.base?.path === note.path && !templateRefused.current && !controller.hasUnsavedDraft();
+  });
   // The vault's settings are read after the first note opens; what a task is may then change.
   const taskTag = store?.filter;
   const drawnTag = useRef(taskTag);

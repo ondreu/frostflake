@@ -17,7 +17,7 @@ import { noteEdits, type CellEdit } from "./base-cells.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { editorKind, ValueEditor } from "./base-values";
 import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, partlyDone, notConfirmed, undoSteps, forMany, writeProperties, writeProperty, writeView, type UndoStep } from "./base-write.ts";
-import { errorMessage, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
+import { errorMessage, type BaseLayout, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
 import { t } from "./i18n";
 import { showInStrip } from "./keep-scroll.ts";
@@ -543,7 +543,9 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
               {menu && <Icon name="chevron" className="bv-caret" />}</button>;
           })}
         </div>
-        {canArrange && !embedded && opened !== null && <button type="button" className="icobtn" aria-label={t("bases.addView", "Add a view")} title={t("bases.addView", "Add a view")}
+        {object && saves && !embedded && <button type="button" className="ghost bv-new" aria-haspopup="dialog"
+          onClick={(event) => setPanel({ kind: "add", at: at(event) })}><Icon name="plus" />{t("bases.newView", "New view")}</button>}
+        {!object && canArrange && !embedded && opened !== null && <button type="button" className="icobtn" aria-label={t("bases.addView", "Add a view")} title={t("bases.addView", "Add a view")}
           onClick={(event) => setPanel({ kind: "add", at: at(event) })}><Icon name="plus" /></button>}
         {embedded && <><span className="grow" />{find}
           {canArrange && <button type="button" className="icobtn" aria-label={t("bases.settings", "View settings")} onClick={(event) => setPanel({ kind: "settings", at: at(event) })}><Icon name="filter" /></button>}</>}
@@ -606,7 +608,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       onDone={(said, { keep, other }) => { object!.onMoved?.(new Map([[other, keep]])); bulkDone(said); }} /></Suspense>;
     const shared = { result: fresh!, choices, change };
     const back = "back" in open && open.back ? () => setPanel({ kind: "settings", at: open.at }) : undefined;
-    const pop = (label: string, children: ReactNode, more: { wide?: boolean; title?: string } = {}) =>
+    const pop = (label: string, children: ReactNode, more: { wide?: boolean; title?: string; asks?: boolean } = {}) =>
       <Popover key={open.kind + ("id" in open ? open.id : "")} label={label} anchor={open.at} sheet={mobile} onClose={closeKeeping} onDismiss={close} onBack={back} title={back ? label : undefined} {...more}>{children}</Popover>;
     switch (open.kind) {
       case "settings": return pop(view.name, <div className="bv-menu">
@@ -632,14 +634,33 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           value={fresh!.summaries.find((item) => sameColumn(item.column, open.id))?.name ?? ""}
           onChange={(name) => { close(); void changeOrSay({ view: target.view, summaries: { [fileColumn(open.id)]: name } }); }} /></div>, { title: t("bases.summary", "Summary") });
       }
-      case "add": return pop(t("bases.addView", "Add a view"), <LayoutPicker onPick={(next) => {
-        const label = LAYOUTS.find((item) => item.layout === next)!.label;
-        close();
-        // The new view starts from this one's columns, not from an empty table.
-        const edit: BaseViewEdit = { view: target.view, op: "add", name: freeName(t(`bases.layout.${next}`, label), fresh!.views.map((item) => item.name)),
-          order: fresh!.columns.map((column) => fileColumn(column.id)), ...layoutEdit(next, { ...fresh!, definition: { ...definition, groupBy: null, dateField: null, coverImage: null } }, choices) };
-        void changeOrSay(edit, () => onTarget({ ...target, view: fresh!.views.length }), t("bases.viewAdded", "View added."));
-      }} />, { title: t("bases.addView", "Add a view") });
+      case "add": {
+        const names = views.map((item) => item.name);
+        const added = t("bases.viewAdded", "View added.");
+        // Start with the visible columns. The core appends just this view.
+        const addition = (next: BaseLayout, name: string): BaseViewEdit => ({
+          view: target.view, op: "add", name, order: fresh!.columns.map((column) => fileColumn(column.id)),
+          ...layoutEdit(next, { ...fresh!, definition: { ...definition, groupBy: null, dateField: null, coverImage: null } }, choices),
+        });
+        if (object) {
+          const title = t("bases.newView", "New view");
+          return pop(title, <NewViewForm onCancel={close} onCreate={async (next, name) => {
+            if (freeName(name, names) !== name) return t("bases.viewExists", "A view with this name already exists.");
+            const problem = await changeView(addition(next, name), close, added);
+            if (problem) return problem;
+            // Another app may have added a view while the form was open.
+            const saved = await baseViews(host, target.base).catch(() => null);
+            const index = saved?.views.map((item) => item.name).lastIndexOf(name) ?? -1;
+            onTarget({ ...target, view: index < 0 ? views.length : index });
+            return null;
+          }} />, { title, asks: true });
+        }
+        return pop(t("bases.addView", "Add a view"), <LayoutPicker onPick={(next) => {
+          const label = LAYOUTS.find((item) => item.layout === next)!.label;
+          close();
+          void changeOrSay(addition(next, freeName(t(`bases.layout.${next}`, label), names)), () => onTarget({ ...target, view: views.length }), added);
+        }} />, { title: t("bases.addView", "Add a view") });
+      }
       case "view": return pop(view.name, <ViewMenu name={view.name} onRename={(name) => { close(); void changeOrSay({ view: target.view, name }); }}>
         <MenuItem icon={layoutInfo.icon} label={t("bases.changeLayout", "Layout and its settings")} detail={layoutInfo.label} onClick={() => setPanel({ kind: "layout", at: open.at })} />
         <MenuItem icon="plus" label={t("bases.duplicate", "Duplicate")} onClick={() => { close(); void changeOrSay({ view: target.view, op: "duplicate", name: freeName(view.name, fresh!.views.map((item) => item.name)) },
@@ -714,7 +735,14 @@ function ViewMenu({ name, onRename, children }: { name: string; onRename: (name:
     onBlur={save} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} />{children}</div>;
 }
 
-function NameForm({ label, initial = "", action, onSubmit, children }: { label: string; initial?: string; action: string; onSubmit: (name: string) => Promise<string | null>; children?: ReactNode }) {
+function NewViewForm({ onCancel, onCreate }: { onCancel: () => void; onCreate: (layout: BaseLayout, name: string) => Promise<string | null> }) {
+  const [layout, setLayout] = useState<BaseLayout>("table");
+  return <NameForm onCancel={onCancel} label={t("bases.viewName", "Name of the view")} action={t("bases.create", "Create")} onSubmit={(name) => onCreate(layout, name)}>
+    <LayoutPicker current={layout} onPick={setLayout} />
+  </NameForm>;
+}
+
+function NameForm({ label, initial = "", action, onSubmit, onCancel, children }: { onCancel?: () => void; label: string; initial?: string; action: string; onSubmit: (name: string) => Promise<string | null>; children?: ReactNode }) {
   const [text, setText] = useState(initial);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -727,7 +755,9 @@ function NameForm({ label, initial = "", action, onSubmit, children }: { label: 
     <input autoFocus data-autofocus aria-label={label} placeholder={label} value={text} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setText(event.currentTarget.value); setProblem(""); }} />
     {children}
     {problem && <p className="bv-problem" role="alert">{problem}</p>}
-    <div className="bv-line"><span className="grow" /><button type="submit" className="primary" disabled={!text.trim() || busy}>{action}</button></div>
+    <div className="bv-line"><span className="grow" />
+      {onCancel && <button type="button" className="ghost" disabled={busy} onClick={onCancel}>{t("common.cancel", "Cancel")}</button>}
+      <button type="submit" className="primary" disabled={!text.trim() || busy}>{action}</button></div>
   </form>;
 }
 
