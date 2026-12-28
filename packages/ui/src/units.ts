@@ -469,3 +469,28 @@ export function relativeDate(iso: string, today: Date): string {
   }
   return shortDate(iso, year !== today.getFullYear());
 }
+
+/** Hide optional ATX closing marks in read-only views. The editable unit
+ * retains their exact bytes in its character map. */
+export function headingInline(unit: Unit): Inline[] {
+  const last = unit.inline.at(-1);
+  if (!unit.listHeading || last?.t !== "text") return unit.inline;
+  const text = last.text.replace(/[ \t]+#+[ \t]*$/, "");
+  return text === last.text ? unit.inline : [...unit.inline.slice(0, -1), { ...last, text }];
+}
+
+export function headingLevel(unit: Unit): number | undefined {
+  return unit.kind === "heading" ? unit.level : unit.listHeading;
+}
+
+/** A section ends at the next heading of equal or higher rank, independent of list depth. */
+export function headingSection(units: Unit[], name: string): Unit[] | null {
+  const key = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
+  const wanted = key(name);
+  const start = units.findIndex((unit) => headingLevel(unit) && key(visibleInlineText(headingInline(unit))) === wanted);
+  if (start < 0) return null;
+  const level = headingLevel(units[start])!;
+  let end = start + 1;
+  while (end < units.length && (headingLevel(units[end]) ?? Infinity) > level) end++;
+  return units.slice(start, end);
+}

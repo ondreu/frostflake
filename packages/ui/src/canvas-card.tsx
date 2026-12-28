@@ -6,7 +6,7 @@ import { createContext, Fragment, memo, useContext, useEffect, useId, useMemo, u
 import type { NoteHost, Snapshot, Unit } from "./host";
 import { BaseEmbed, BlockBody, InlineView, PdfEmbed, type PartsContext } from "./preview-parts";
 import { sanitizeHtmlBlock } from "./sanitized-html";
-import { sliceBytes, type Inline } from "./units";
+import { headingInline, headingSection, sliceBytes, type Inline } from "./units";
 import { StatusButton, StatusMark, TaskChips, useTaskStore } from "./task-parts";
 import { attachTasks, isCancelled, isDone, plainTitle, statusInfo } from "./tasks-model";
 import { AttachmentImage, TextView, useAttachmentUrl } from "./attachments";
@@ -213,7 +213,7 @@ function Blocks({ units, source, ctx, own, plain = false }: {
               <span className="tchips"><TaskChips task={task} /></span>
             </> : <>
             {item.task && <input type="checkbox" checked={item.task.checked} disabled readOnly aria-label="Task" />}
-            {item.listHeading ? <Title><InlineView nodes={item.inline} ctx={ctx} /></Title> : <InlineView nodes={item.inline} ctx={ctx} />}
+            {item.listHeading ? <Title><InlineView nodes={headingInline(item)} ctx={ctx} /></Title> : <InlineView nodes={item.inline} ctx={ctx} />}
             </>}
           </li>,
         );
@@ -359,15 +359,10 @@ function HearthEmbed({ id, title, ctx }: { id: string; title: string; ctx: CardC
 }
 
 /** The units of one heading's section (`#Heading`), or every unit for no or another subpath. */
-function section(units: Unit[], source: string, subpath: string | undefined): Unit[] {
+function section(units: Unit[], subpath: string | undefined): Unit[] {
   const heading = subpath?.startsWith("#") && !subpath.startsWith("#^") ? subpath.slice(1).trim() : "";
   if (!heading) return units;
-  const start = units.findIndex((unit) => (unit.kind === "heading" || unit.listHeading) &&
-    sliceBytes(source, unit.content_start, unit.content_end).trim() === heading);
-  if (start < 0) return units;
-  const level = units[start].listHeading ?? units[start].level;
-  const end = units.findIndex((unit, index) => index > start && (unit.kind === "heading" || unit.listHeading) && (unit.listHeading ?? unit.level) <= level);
-  return units.slice(start, end < 0 ? undefined : end);
+  return headingSection(units, heading) ?? units;
 }
 
 /** A note on a canvas: its content as in reading mode; its tasks can be ticked. */
@@ -390,7 +385,7 @@ function NoteCard({ path, subpath, ctx, saved }: { path: string; subpath?: strin
   if (note === "missing") return <p className="canvas-missing">{path}</p>;
   const drawn = read && units ? { source: read.source, units } : shown;
   if (!drawn) return null;
-  return <div className="canvas-md"><Blocks units={section(drawn.units, drawn.source, subpath)} source={drawn.source} ctx={parts} /></div>;
+  return <div className="canvas-md"><Blocks units={section(drawn.units, subpath)} source={drawn.source} ctx={parts} /></div>;
 }
 
 /** The name shown for a file: its last segment, without `.md`, or a capture's title. */

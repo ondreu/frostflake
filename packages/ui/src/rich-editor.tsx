@@ -1639,39 +1639,30 @@ class NoteController {
     const host = this.env.host;
     const notePath = this.base?.path;
     if (!host.importAttachment) return;
-    let at = from;
-    let end = to;
-    let landed = 0;
-    let doc = view.state.doc;
-    const current = () => !view.isDestroyed && this.env.canWrite && this.base?.path === notePath && view.state.doc.eq(doc);
+    const doc = view.state.doc;
+    const embeds: string[] = [];
     for (const file of files) {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        if (!current()) return;
+        if (view.isDestroyed || this.base?.path !== notePath || !this.env.canWrite) break;
         const imported = await host.importAttachment({ bytes, name: file.name, notePath });
-        if (!current()) {
-          this.env.onFilesImported?.();
-          this.env.onStatus(t("files.dropNoteChanged", "The files were imported. The note changed before their links could be inserted."));
-          return;
-        }
-        const text = imported.embed;
-        view.dispatch(view.state.tr.insertText(text, at, end));
-        doc = view.state.doc;
-        at += text.length;
-        end = at;
-        landed += 1;
-        this.env.onFilesImported?.();
+        embeds.push(imported.embed);
       } catch (error) {
-        this.env.onStatus(
-          landed > 0
-            ? t("files.pastePartial", "{landed} of {total} files were imported; {name} was not.", {
-                landed, total: files.length, name: file.name,
-              })
-            : errorMessage(error),
-        );
-        return;
+        this.env.onStatus(embeds.length
+          ? t("files.pastePartial", "{landed} of {total} files were imported; {name} was not.", {
+              landed: embeds.length, total: files.length, name: file.name,
+            })
+          : errorMessage(error));
+        break;
       }
     }
+    if (!embeds.length) return;
+    this.env.onFilesImported?.();
+    if (view.isDestroyed || this.base?.path !== notePath || !this.env.canWrite || !view.state.doc.eq(doc)) {
+      this.env.onStatus(t("files.dropNoteChanged", "The files were imported. The note changed before their links could be inserted."));
+      return;
+    }
+    view.dispatch(view.state.tr.insertText(embeds.join(" "), from, to));
     view.focus();
   }
 
@@ -5149,15 +5140,19 @@ class NoteController {
       this.closeMenu();
       if (!this.env.canWrite || !this.env.host.importAttachment) return true;
       const view = this.editor.view;
-      view.dispatch(state.tr.delete(menu.from, menu.to));
-      if (item.id === "photo" && phoneNative()) void this.takePhoto();
-      else {
+      if (item.id === "photo" && phoneNative()) {
+        view.dispatch(state.tr.delete(menu.from, menu.to));
+        void this.takePhoto();
+      } else {
         const doc = view.state.doc;
         const path = this.base?.path;
         void pickFiles(item.id === "photo").then((files) => {
           if (view.isDestroyed || this.base?.path !== path || !this.env.canWrite || !view.state.doc.eq(doc)) return;
-          if (files.length) void this.importFiles(view, files, menu.from, menu.from);
-          else view.focus();
+          if (files.length) void this.importFiles(view, files, menu.from, menu.to);
+          else {
+            view.dispatch(view.state.tr.delete(menu.from, menu.to));
+            view.focus();
+          }
         });
       }
       return true;

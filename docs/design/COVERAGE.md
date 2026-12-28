@@ -341,3 +341,14 @@ The user approved the notebook choice from screenshots, with the choice that is 
 ## A phone that goes on where the PC is (December 27, 2026)
 
 `node scripts/own_devices.mjs PKM_DESKTOP LOCAL_RELAY --shots DIR` takes the Linux window (960×700) and a phone (390×844), light and dark: whose device it is, the AI on the phone, a changed address, another search service, versions kept on the desktop, the same with the desktop off, the list of devices and removing one. Looked at: all of them ([pictures](../testing/own-devices-2026-12-27/)). The question after joining an older app comes from `web_sync_page_probe.mjs --shots DIR`, both shells and both themes.
+
+### List headings, slash uploads and video (December 28, 2026)
+
+Chromium, new local notebooks, 1440×900 and 412×915, light and dark.
+Typed bullet, numbered and checkbox headings, continued lists, reopened the
+note and followed a section link and embed. Exported a PDF and checked the
+text. The editor polish probe covers CRLF, closing marks and two files of
+the same name picked together. The phone camera option was exercised with
+a supplied image. Chromium played and sought in synthetic MP4 (H.264/AAC),
+MOV, MKV and WebM clips. Native camera and AppImage/Android playback still
+need device checks.

@@ -55,7 +55,13 @@ function place(x: number, y: number, lineTop: number) {
 
 /** Drops the click that ends the press going on now; the next press is a new one. */
 function swallowClick() {
-  const drop = (event: Event) => { event.preventDefault(); event.stopPropagation(); stop(); };
+  const drop = (event: Event) => {
+    // The file picker dispatches its own click before the pointer is released.
+    if (event.target instanceof HTMLInputElement && event.target.type === "file") return;
+    event.preventDefault();
+    event.stopPropagation();
+    stop();
+  };
   const stop = () => {
     window.removeEventListener("click", drop, true);
     window.removeEventListener("pointerdown", stop, true);

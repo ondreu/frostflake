@@ -6,8 +6,8 @@ import { continuation, type MarkSpec } from "./edit-map.ts";
 
 /** The editor's own facts about a text block. */
 export type BlockAttrs = { kind: string; level: number; checked: boolean | null; marker: string; ordered: boolean;
-  /** A checkbox's own status mark, when it is neither empty nor `x`. */
   listHeading?: number;
+  /** A checkbox's own status mark, when it is neither empty nor `x`. */
   mark?: string };
 
 export const PARAGRAPH: BlockAttrs = { kind: "paragraph", level: 0, checked: null, marker: "", ordered: false };

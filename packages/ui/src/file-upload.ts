@@ -20,7 +20,7 @@ export function pickFiles(camera = false): Promise<File[]> {
     const input = document.createElement("input");
     input.type = "file";
     input.multiple = !camera;
-    if (camera) { input.accept = "image/*"; input.capture = "environment"; }
+    if (camera) { input.accept = "image/*"; input.setAttribute("capture", "environment"); }
     input.hidden = true;
     input.dataset.uploadFiles = "";
     // One that was closed without a word (an old web view) goes when the next one opens.

@@ -35,7 +35,7 @@ import { baseViews } from "./base-rows.ts";
 import type { FileKind, NoteHost, PropertyEdit, Snapshot, TableEdit, Unit } from "./host";
 import { csvFromTableFence, noteEol } from "./csv-fence";
 import { jumpToFootnote } from "./footnotes";
-import { dateLink, footnoteDefinitions, mathBlockOf, relativeDate, safeHref, sliceBytes, visible, webHref, type Cell, type Inline } from "./units";
+import { headingInline, headingSection, dateLink, footnoteDefinitions, mathBlockOf, relativeDate, safeHref, sliceBytes, visible, webHref, type Cell, type Inline } from "./units";
 import { artifactFence, fenceKind } from "./fence-info";
 import { sanitizeHtmlBlock } from "./sanitized-html";
 import { highlightedParts, highlightTokens, type HighlightToken } from "./highlight";
@@ -105,16 +105,6 @@ type EmbedAnchor = { heading?: string; block?: string };
 const EmbedDepth = createContext(0);
 const MAX_EMBED_DEPTH = 3;
 
-function inlineText(nodes: Inline[]): string {
-  return nodes.map((node) => {
-    if (node.t === "text" || node.t === "code") return node.text;
-    if ("children" in node) return inlineText(node.children);
-    return "";
-  }).join("");
-}
-
-const normalized = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
-
 /** The units an embed shows: all of them, one block, or a heading and its section. */
 function embeddedUnits(units: Unit[], source: string, anchor: EmbedAnchor): Unit[] {
   if (anchor.block) {
@@ -124,16 +114,7 @@ function embeddedUnits(units: Unit[], source: string, anchor: EmbedAnchor): Unit
     return at < 0 ? [] : [units[at]];
   }
   if (!anchor.heading) return units;
-  const wanted = normalized(anchor.heading);
-  const at = units.findIndex((unit) => (unit.kind === "heading" || unit.listHeading) && normalized(inlineText(unit.inline)) === wanted);
-  if (at < 0) return [];
-  const level = units[at].listHeading ?? units[at].level;
-  const section = [units[at]];
-  for (let index = at + 1; index < units.length; index += 1) {
-    if ((units[index].kind === "heading" || units[index].listHeading) && (units[index].listHeading ?? units[index].level) <= level) break;
-    section.push(units[index]);
-  }
-  return section;
+  return headingSection(units, anchor.heading) ?? [];
 }
 
 /** A vault image's file, confirmed by the core: its MIME type, or "missing" when it is not an image. */
@@ -308,7 +289,7 @@ function EmbeddedBlocks({ units, source, ctx, insideCallout = false, setMark }: 
     const Title = unit.listHeading ? `h${unit.listHeading}` as "h1" : "span";
     if (unit.listHeading && !unit.task) return <div key={index} className="u-item" style={{ paddingInlineStart: `${unit.level * 0.5}em` }}>
       <span className="u-marker">{unit.ordered ? sliceBytes(source, unit.start, unit.content_start).trim().split(/\s/)[0] : "•"}</span>
-      <Title className="u-heading u-text"><InlineView nodes={unit.inline} ctx={ctx} /></Title>
+      <Title className="u-heading u-text"><InlineView nodes={headingInline(unit)} ctx={ctx} /></Title>
     </div>;
     const { task } = unit;
     if (task) {
@@ -316,7 +297,7 @@ function EmbeddedBlocks({ units, source, ctx, insideCallout = false, setMark }: 
       const write = setMark ? (mark: string) => setMark(unit, mark) : box ? box.setMark : null;
       return <div key={index} className="embed-line embed-check" style={{ paddingInlineStart: `${unit.level * 0.5}em` }}>
         <CheckStatus mark={task.mark} name={sliceBytes(source, unit.content_start, unit.content_end)} onMark={write} />
-        <Title className={`u-text${unit.listHeading ? " embed-heading" : ""}${/[xX-]/.test(task.mark) ? " done" : ""}`}><InlineView nodes={unit.inline} ctx={ctx} /></Title>
+        <Title className={`u-text${unit.listHeading ? " embed-heading" : ""}${/[xX-]/.test(task.mark) ? " done" : ""}`}><InlineView nodes={headingInline(unit)} ctx={ctx} /></Title>
       </div>;
     }
     return <p key={index} className="embed-line"><InlineView nodes={unit.inline} ctx={ctx} /></p>;
