@@ -524,6 +524,21 @@ impl Vault {
         Ok(file)
     }
 
+    /// The absolute path of a folder, for the operating system to show. Same
+    /// path, scope and link rules as [`Vault::external_path`].
+    pub fn external_folder(&self, path: &str) -> Result<PathBuf, VaultError> {
+        self.check_read(Path::new(path))?;
+        let mut directory = self.root.try_clone()?;
+        for folder in segments(path)? {
+            directory = open_folder(&directory, folder)?;
+        }
+        let folder = std::fs::canonicalize(self.root_path.join(path))?;
+        if !folder.starts_with(std::fs::canonicalize(&self.root_path)?) {
+            return Err(VaultError::InvalidNotePath);
+        }
+        Ok(folder)
+    }
+
     /// Size and modification time of one file (any kind, notes included),
     /// read from its metadata without reading its bytes. Same path, scope
     /// and link rules as [`Vault::read_attachment`].
@@ -825,6 +840,31 @@ mod tests {
             Err(VaultError::InvalidNotePath)
         ));
         assert!(vault.external_path("Attachments/a b.pdf").is_ok());
+        assert!(vault.external_folder("Linked").is_err());
+    }
+
+    #[test]
+    fn external_folder_accepts_a_folder_of_the_vault_and_nothing_else() {
+        let root = fixture();
+        let vault = Vault::open(root.path()).unwrap();
+        assert!(
+            vault
+                .external_folder("Attachments")
+                .unwrap()
+                .ends_with("Attachments")
+        );
+        for path in [
+            "",
+            "..",
+            "../x",
+            "/etc",
+            "Attachments/..",
+            "Attachments/a b.pdf",
+            "Missing",
+            ".git",
+        ] {
+            assert!(vault.external_folder(path).is_err(), "{path:?} accepted");
+        }
     }
 
     #[test]

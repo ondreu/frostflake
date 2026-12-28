@@ -50,6 +50,8 @@ export type AppMenu = {
   openBeside?: (path: string) => void;
   /** Moves the note of a tab there. */
   moveBeside?: (id: string) => void;
+  /** Shows a file or a folder in the system's file manager; left out where there is none. */
+  showInFolder?: (path: string) => void;
   openLinkBeside?: (target: string) => void;
   tab: (tab: TabRef) => { rename?: () => void; remove?: () => void };
   say: (message: string) => void;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, linkQuery, mentionLink, mentionRows, moveIndex, slashQuery,
+  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, linkQuery, linkable, mentionLink, mentionRows, moveIndex, slashQuery,
 } from "../src/slash-menu.ts";
 
 /** The ids of the items a query offers, in menu order. */
@@ -188,4 +188,9 @@ test("@ finds artifacts and canvases beside notes, and links them with their end
   assert.equal(mentionLink(paths[0]), "[[Files/Garden.canvas]]");
   assert.equal(mentionLink(paths[1]), "[[Files/Garden counter.artifact.html]]");
   assert.equal(mentionLink(paths[2]), "[[Notes/Garden]]");
+});
+
+test("@ offers notes and files, not the vault's templates", () => {
+  const paths = ["Alpha.md", "Templates/Person.md", "Work/Templates/Plan.md", "Board.canvas", "photo.png"];
+  assert.deepEqual(linkable(paths, new Set(["Templates/Person.md"])), ["Alpha.md", "Work/Templates/Plan.md", "Board.canvas"]);
 });

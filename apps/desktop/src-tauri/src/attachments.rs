@@ -199,7 +199,13 @@ pub async fn reveal_in_folder(
     }
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
-    let file = vault_task(move || resolve_external(&vault, &path)).await?;
+    let file = vault_task(move || {
+        resolve_external(&vault, &path).or_else(|error| {
+            // A folder of the vault is shown too; anything else keeps its refusal.
+            vault.external_folder(&path).map_err(|_| error)
+        })
+    })
+    .await?;
     app.opener().reveal_item_in_dir(&file).map_err(opener_error)
 }
 

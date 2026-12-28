@@ -65,11 +65,12 @@ test("in-progress checkboxes are mixed and drawn half full", () => {
   assert.match(source("tasks.css"), /\.tcheck\.progress \{[^}]*50%, transparent 50%/);
 });
 
-test("a picture, a PDF and a sound open inside the app, as a file and in a File object", () => {
+test("a picture, a PDF, a sound and a video open inside the app, as a file and in a File object", () => {
   const attachment = source("attachments.tsx");
   assert.match(attachment, /<audio controls/);
+  assert.match(attachment, /<video controls/);
   assert.match(source("file-tab.tsx"), /lazy\(\(\) => import\("\.\/pdf-page"\)\)/);
-  assert.equal((source("editor.tsx").match(/<AudioAttachment\b/g) ?? []).length, 2);
+  assert.equal((source("editor.tsx").match(/<MediaAttachment\b/g) ?? []).length, 2);
   assert.equal((source("editor.tsx").match(/<File(?:Page|Preview)\b/g) ?? []).length, 2);
 });
 

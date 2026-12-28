@@ -133,6 +133,10 @@ export function itemDay(id: string, today: Date): string | null {
 /** What `@` can link to: a note, a drawing, a canvas or an artifact. */
 export const isMentionable = (path: string): boolean => /\.(md|canvas|artifact\.html|excalidraw)$/i.test(path) && !/(^|\/)\./.test(path);
 
+/** What `@` can link: templates are shapes for new notes, not notes. */
+export const linkable = (paths: readonly string[], templates: ReadonlySet<string>): string[] =>
+  paths.filter((path) => isMentionable(path) && !templates.has(path));
+
 /** The link `@` writes: a note by its name alone, any other file with its ending. */
 export const mentionLink = (path: string): string => `[[${path.replace(/\.md$/i, "")}]]`;
 

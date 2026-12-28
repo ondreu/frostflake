@@ -88,7 +88,7 @@ import { refusedTexts } from "./refused-text";
 import { MathSpan } from "./math";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
-  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, isMentionable, itemDay, linkQuery, mentionLink, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
+  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, linkable, itemDay, linkQuery, mentionLink, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
 } from "./slash-menu";
 import { createNewBase } from "./new-base";
 import { chatState, subscribeChat } from "./ai-chat-store";
@@ -1561,6 +1561,14 @@ class NoteController {
     if (!detail?.templatePath || !this.base || this.base.path !== detail.path) return;
     await this.insertTemplateAtCaret(detail.templatePath, this.editor.state.selection);
   };
+
+  /** The vault's templates, which `@` leaves out; read again whenever its list is made anew. */
+  private shapes: Promise<ReadonlySet<string>> | null = null;
+  private shapePaths: ReadonlySet<string> = new Set();
+  private async templatePaths(): Promise<ReadonlySet<string>> {
+    const list = await this.env.host.listTemplates?.().catch(() => null);
+    return list ? new Set(list.templates.map((template) => template.path)) : this.shapePaths;
+  }
 
   /** Loads the vault templates for the slash picker (cached per controller). */
   private templatesCache: { path: string; name: string }[] | null = null;
@@ -4966,14 +4974,17 @@ class NoteController {
     }
     if (mention) {
       const finder = this.mentions ??= new PathFinder(this.env.host, { endings: [".md", ".canvas", ".artifact.html", ".excalidraw"] });
-      void finder.find(mention.query).then((other) => {
+      const templates = this.shapes ??= this.templatePaths();
+      void Promise.all([finder.find(mention.query), templates]).then(([other, shapes]) => {
         const menu = this.menu;
-        if (!other || menu?.kind !== "mentions" || finder !== this.mentions) return;
-        const paths = finder.paths!.filter(isMentionable);
+        const learned = shapes !== this.shapePaths;
+        this.shapePaths = shapes;
+        if (!other && !learned || menu?.kind !== "mentions" || finder !== this.mentions) return;
+        const paths = linkable(finder.paths!, shapes);
         this.menu = { ...menu, paths, selected: firstMention(mentionRows(paths, menu.query, !!menu.canCreate), menu.query) };
         this.env.changed();
       }, () => { /* leave the menu empty */ });
-      const mentioned = finder.paths?.filter(isMentionable) ?? [];
+      const mentioned = linkable(finder.paths ?? [], this.shapePaths);
       const from = sel.from - before.length + mention.from;
       const coords = this.editor.view.coordsAtPos(sel.from);
       const previous = this.menu;
@@ -5291,6 +5302,7 @@ class NoteController {
   /** A note was made from here: `@` and the file list know it at once. */
   noteCreated(): void {
     this.mentions = null;
+    this.shapes = null;
     this.env.onFilesImported?.();
   }
 
