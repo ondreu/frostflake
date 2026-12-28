@@ -40,7 +40,7 @@ import { Toast, type Said } from "./said";
 import { isArtifactPath, newFileSeed, newMenuEntries, newFileEntries, objectTypeLabel, fileKindLabel, type FileKind as ListedKind, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
-import { AudioAttachment, ExternalFile, FilePreview, TextView, baseName, type PdfPlace } from "./attachments";
+import { MediaAttachment, ExternalFile, FilePreview, TextView, baseName, type PdfPlace } from "./attachments";
 import { fileChanged } from "./attachment-changes";
 import { ImportWorkbook, isWorkbook } from "./sheet-import";
 import { isRemoteSource } from "./attachment-paths";
@@ -222,7 +222,7 @@ function fileObjectTarget(source: string): string | null {
 /** The page or annotation a link to a PDF names (`[[file.pdf#page=3]]`); a link followed again goes there again. */
 const pdfPlace = (at?: Anchor): AnnotationPlace | undefined => placeIn(at?.heading);
 
-const isSound = (kind: FileKind): kind is Extract<FileKind, { kind: "media" }> => kind.kind === "media" && kind.mime.startsWith("audio/");
+const isMedia = (kind: FileKind): kind is Extract<FileKind, { kind: "media" }> => kind.kind === "media" && /^(audio|video)\//.test(kind.mime);
 
 /** The file a File object wraps, shown above its notes. */
 function FileObjectPreview({ host, path, at, canWrite }: { host: NoteHost; path: string; at?: PdfPlace; canWrite: boolean }) {
@@ -239,8 +239,8 @@ function FileObjectPreview({ host, path, at, canWrite }: { host: NoteHost; path:
     {problem && <p className="notice" role="alert">{problem}</p>}
     {kind && (kind.kind === "image" || kind.kind === "pdf") && <FilePreview key={path} host={host} path={path} kind={kind} page={at?.page} canWrite={canWrite} />}
     {kind?.kind === "text" && <TextView host={host} path={path} language={kind.language} />}
-    {kind && kind.kind !== "image" && kind.kind !== "pdf" && kind.kind !== "text" && (isSound(kind)
-      ? <AudioAttachment key={path} host={host} path={path} kind={kind} />
+    {kind && kind.kind !== "image" && kind.kind !== "pdf" && kind.kind !== "text" && (isMedia(kind)
+      ? <MediaAttachment key={path} host={host} path={path} kind={kind} />
       : <ExternalFile host={host} path={path} kind={kind} />)}
   </section>;
 }
@@ -1886,6 +1886,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         ];
       },
       openBeside: mobile ? undefined : (path) => void openBeside(path),
+      showInFolder: host.revealInFolder ? (path) => void host.revealInFolder!(path).catch((error) => setStatus(errorMessage(error))) : undefined,
       moveBeside: mobile ? undefined : (id) => void moveBeside(id),
       typeSettings: objectShell ? (name) => { setTypeShown({ name }); settingsBridge.current.open?.("objects"); } : undefined,
       openLinkBeside: mobile ? undefined : (target) => void host.resolveLink(note?.path ?? "", target).then((found) => {
@@ -2249,6 +2250,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </>
       )}
       topRight={statusSlot?.(context)}
+      commandMenu={{ shortcut: shortcutLabel, open: () => setSwitching(true) }}
       settingsSections={[
         ...(vaultKey ? [{
           id: "artifact-permissions", name: t("artifactPermissions.title", "Artifact permissions"), icon: "objects" as const,
@@ -2493,8 +2495,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               : <TextView host={host} path={shownAttachment.path} language={shownAttachment.kind.language} />
           )}
           {!shownFile && shownAttachment.kind.kind !== "text" && (
-            isSound(shownAttachment.kind)
-              ? <AudioAttachment host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
+            isMedia(shownAttachment.kind)
+              ? <MediaAttachment host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
               : <>
                 {canWrite && isWorkbook(shownAttachment.path) && <ImportWorkbook key={shownAttachment.path} host={host} path={shownAttachment.path}
                   onMade={(made) => { refreshFiles(); void openPath(made); }} />}

@@ -46,7 +46,7 @@ type Picked = { text: string; before?: string; bytes?: () => Promise<SelectedByt
 
 const ICONS: Record<string, IconName | undefined> = {
   open: "file", openBeside: "panel", openLink: "link", openLinkBeside: "panel", rename: "type", copyPath: "link", copyLink: "link", delete: "trash",
-  newNoteHere: "file", newNote: "file", newFolderHere: "folder", newFolder: "folder", newDrawing: "drawing", close: "x", reveal: "folder",
+  newNoteHere: "file", newNote: "file", newFolderHere: "folder", newFolder: "folder", newDrawing: "drawing", close: "x", reveal: "folder", showInFolder: "external",
   groupMove: "folder", groupCopy: "link", groupClear: "x", groupDelete: "trash", select: "checkbox",
   create: "plus", moveUp: "arrowUp", moveDown: "arrowDown", typeSettings: "gear",
   closeOthers: "x", closeToRight: "arrowRight", undo: "undo", redo: "redo", cut: "cut", copy: "copy", paste: "paste", selectAll: "checkbox",
@@ -57,6 +57,10 @@ const explorerRoot = () => document.querySelector<HTMLElement>("[data-explorer-c
 const copy = (text: string) => () => {
   void navigator.clipboard?.writeText(text).catch(() => appMenu.current?.say(t("common.copyFailed", "The clipboard could not be written.")));
 };
+/** "Show in folder", where the system has a file manager to show it in. */
+const inFolder = (): ExplorerMenuItem[] => appMenu.current?.showInFolder ? [{ id: "showInFolder", label: t("embed.reveal", "Show in folder") }] : [];
+const withFolder = (items: ExplorerMenuItem[]) => items.flatMap((item) => item.id === "copyPath" ? [item, ...inFolder()] : [item]);
+const showInFolder = (path: string) => () => appMenu.current?.showInFolder?.(path);
 const send = (name: string, detail?: object) => () => { window.dispatchEvent(new CustomEvent(name, { detail })); };
 
 function explorerCaps(noteCount: number | null): ExplorerMenuCaps {
@@ -176,13 +180,14 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     const { rename, remove } = appMenu.current?.tab({ id, path }) ?? {};
     const beside = !sheet && /\.md$/i.test(path) ? appMenu.current?.moveBeside : undefined;
     const explorer = explorerRoot();
-    const items = tabMenuItems(path ? "document" : "view", {
+    const items = withFolder(tabMenuItems(path ? "document" : "view", {
       hasRename: !!rename, hasTrash: !!remove, hasReveal: !!explorer, hasBeside: !!beside,
       othersCount: Math.max(0, Number(tab.dataset.tabTotal ?? 1) - 1),
       rightCount: Math.max(0, Number(tab.dataset.tabTotal ?? 1) - Number(tab.dataset.tabIndex ?? 0) - 1),
-    });
+    }));
     return { title: path || tab.textContent?.trim() || undefined, sheet, selection: null, groups: [of(items, (entry) => {
       if (entry === "copyPath") return copy(path);
+      if (entry === "showInFolder") return showInFolder(path);
       if (entry === "openBeside") return () => beside!(id);
       if (entry === "reveal") return () => reveal(path);
       // In the tree where the row can be seen; else in the note's own dialog.
@@ -214,13 +219,13 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     const picked = explorerRoot()?.querySelectorAll("[data-picked]").length ?? 0;
     if (picked > 1 && row.dataset.picked) return { title: t("explorer.pickedCount", "{count} selected", { count: picked }), sheet, selection: null,
       groups: [of(pickedMenuItems(picked, caps), (id) => send("pkm-explorer-command", { command: id, path }), true)] };
-    const items = explorerMenuItems(note !== undefined ? "note" : folder !== undefined ? "folder" : "empty", caps)
+    const items = withFolder(explorerMenuItems(note !== undefined ? "note" : folder !== undefined ? "folder" : "empty", caps)
       .filter((item) => note === undefined || (item.id === "openBeside" ? !sheet && /\.md$/i.test(path)
-        : item.id === "rename" ? canRename(path, caps.hasFolderWrite) : item.id !== "delete" || canTrash(path, caps.hasFolderWrite)));
+        : item.id === "rename" ? canRename(path, caps.hasFolderWrite) : item.id !== "delete" || canTrash(path, caps.hasFolderWrite))));
     const undo = explorerRoot()?.dataset.explorerUndoLabel;
     // With a mouse Ctrl and Shift do it; a finger starts here.
     if (sheet && path && caps.canWrite) items.splice(items[0]?.id === "open" ? 1 : 0, 0, { id: "select", label: t("explorer.select", "Select") });
-    const groups = [of(items, (id) => send("pkm-explorer-command", { command: id, path }), true),
+    const groups = [of(items, (id) => id === "showInFolder" ? showInFolder(path) : send("pkm-explorer-command", { command: id, path }), true),
       ...(undo ? [[{ id: "explorerUndo", icon: "undo" as const, label: undo, run: send("pkm-explorer-undo") }]] : [])];
     if (path || items.length || undo) return { title: path || undefined, sheet, selection: null, groups };
   }
@@ -246,10 +251,10 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     return { title: path, sheet, selection: null, groups: [of([
       { id: "open", label: t("common.open", "Open") },
       ...(beside ? [{ id: "openBeside", label: t("explorer.openBeside", "Open in side panel") }] : []),
-      { id: "copyPath", label: t("common.copyPath", "Copy path") },
+      { id: "copyPath", label: t("common.copyPath", "Copy path") }, ...inFolder(),
       ...(explorerRoot() ? [{ id: "reveal", label: t("tab.reveal", "Reveal in Explorer") }] : []),
       ...(typeSettings ? [{ id: "typeSettings", label: t("objects.typeSettings", "Settings of {type}", { type: typeName! }) }] : []),
-    ], (id) => id === "typeSettings" ? () => typeSettings!(typeName!) : id === "open" ? () => file.click() : id === "openBeside" ? () => beside!(path) : id === "reveal" ? () => reveal(path) : copy(path))] };
+    ], (id) => id === "typeSettings" ? () => typeSettings!(typeName!) : id === "open" ? () => file.click() : id === "openBeside" ? () => beside!(path) : id === "reveal" ? () => reveal(path) : id === "showInFolder" ? showInFolder(path) : copy(path))] };
   }
 
   const field = fieldOf(target);

@@ -212,14 +212,16 @@ export function TextView({ host, path, language }: { host: NoteHost; path: strin
 /** A page of a PDF, from 1; a new object goes there again. */
 export type PdfPlace = { page: number };
 
-/** A sound with the browser's own controls. */
-export function AudioAttachment({ host, path, kind }: { host: NoteHost; path: string; kind: Extract<FileKind, { kind: "media" }> }) {
+/** A sound or a video with the browser's own controls. */
+export function MediaAttachment({ host, path, kind }: { host: NoteHost; path: string; kind: Extract<FileKind, { kind: "media" }> }) {
   const { url, error } = useAttachmentUrl(host, path, kind.mime);
   const [failed, setFailed] = useState(false);
+  const video = kind.mime.startsWith("video/");
   return <div className="attachment-media">
     {error ? <p role="alert">{error}</p> : !url ? <p role="status">{t("attachments.loading", "Loading file…")}</p>
-      : <audio controls preload="metadata" aria-label={baseName(path)} src={url} onError={() => setFailed(true)} />}
-    {failed && <p role="alert">{t("attachments.audioError", "This audio could not be played.")}</p>}
+      : video ? <video controls playsInline preload="metadata" aria-label={baseName(path)} src={url} onError={() => setFailed(true)} />
+        : <audio controls preload="metadata" aria-label={baseName(path)} src={url} onError={() => setFailed(true)} />}
+    {failed && <p role="alert">{video ? t("attachments.videoError", "This video could not be played here.") : t("attachments.audioError", "This audio could not be played.")}</p>}
     <ExternalFile host={host} path={path} kind={kind} compact />
   </div>;
 }

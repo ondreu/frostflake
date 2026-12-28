@@ -99,6 +99,14 @@ try {
   }
   console.log("PASS Paste in the menu pastes, and the note is saved");
 
+  // The Explorer's menu shows a file in the system's own file manager.
+  await run(`const row = document.querySelector('[data-explorer-note="Plan.md"]'), box = row.getBoundingClientRect();
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: box.x + 20, clientY: box.y + 8 }));`);
+  await until(`return !!document.querySelector('.app-context-menu [data-menu-command="showInFolder"]')`);
+  await run(`document.querySelector('.app-context-menu').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+  await until(`return !document.querySelector('.app-context-menu')`);
+  console.log("PASS the Explorer's menu has Show in folder");
+
   await click(".vault-trigger");
   await until("return [...document.querySelectorAll('.vault-choices button')].some((row) => row.textContent === 'Welcome screen')");
   await click(".vault-choices button:last-of-type");

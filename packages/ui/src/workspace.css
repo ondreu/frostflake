@@ -158,7 +158,8 @@
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--color-border);
 }
-.glacier-shell .doc-head:has(details[open]) { z-index: 9; }
+/* Over the grid's own toolbar (20), which stands right under it. */
+.glacier-shell .doc-head:has(details[open]) { z-index: 21; }
 .workspace-tabs { min-width: 0; display: flex; align-items: center; gap: var(--space-2); flex: 1 1 225px; }
 .workspace-tablist {
   min-width: 0;
@@ -477,7 +478,7 @@
   .phone-shell .explorer-head { gap: var(--space-2); padding: var(--space-2); }
   .phone-shell .explorer-title { display: none; }
   /* The mark is for the keyboard; on the phone it looked like an open note. */
-  .phone-shell .tree-row.is-selected:not([aria-current="true"]) { background: none; box-shadow: none; }
+  .phone-shell .tree-row.is-selected:not([aria-current="true"]) { background: none; }
   .phone-shell .explorer-head .cap { display: none; }
   .phone-shell .explorer-head .seg { margin: 0; max-width: none; justify-content: stretch; background: var(--color-surface-2); }
   .phone-shell .explorer-head .seg button { flex: 1; font-size: inherit; padding-inline: var(--space-2); }
@@ -1433,6 +1434,7 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 
 
 .attachment-media audio { display: block; width: min(100%, 400px); }
+.attachment-media video { display: block; max-width: 100%; max-height: 70vh; border-radius: var(--radius-control); background: #000; }
 
 /* Floating comments (editor polish, finding 9): a rail in the doc's right
    margin, each card level with its anchor. The text column keeps its normal

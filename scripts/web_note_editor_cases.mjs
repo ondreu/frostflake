@@ -414,8 +414,10 @@ const mentions = [
       await r.press("Enter");
       await r.saved("With [[People/Ada L]]\n");
       assert.match(await r.source("People/Ada L.md"), /type: Person/);
+      // The caret comes back once the card has closed; under load the note is saved sooner.
+      await r.page.waitForFunction(() => document.activeElement?.closest(".ProseMirror"));
       await r.type(" @Bet");
-      await r.wait(150);
+      await menu(r).locator(".slash-item", { hasText: "Beta" }).first().waitFor();
       await r.press("Enter");
       await r.saved("With [[People/Ada L]] [[Beta]]\n");
     },

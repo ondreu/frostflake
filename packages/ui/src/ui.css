@@ -1083,7 +1083,6 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
 /* The pointer moves the selection; a row that scrolls under it is no second choice. */
 .slash-menu .slash-item:hover:not(.selected) { background: transparent; }
 .slash-hint { flex: none; color: var(--color-text-muted); font-size: 12px; }
-.slash-item.selected { box-shadow: inset 2px 0 var(--color-accent-ink); }
 .slash-icon {
   display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px;
   border-radius: 7px; background: var(--panel-3); color: var(--accent-ink);
