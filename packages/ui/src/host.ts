@@ -1086,7 +1086,9 @@ export type BulkChange =
   /** Values that do not fit stay as written and are named in the notices. */
   | { action: "change_kind"; key: string; kind: NotebookPropertyKind; target?: string }
   /** What new objects of the type start from; null is the type's own template. */
-  | { action: "default_template"; name: string; template: string | null };
+  | { action: "default_template"; name: string; template: string | null }
+  /** The template and the objects without a value, or with the template's one, get this; null takes it away again. */
+  | { action: "fill_property"; name: string; key: string; value: string | null };
 export type BulkDifference = { key: string; keep: unknown; other: unknown; both: boolean; picked: BulkPick | null };
 export type BulkPlan = {
   id: string;

@@ -5,7 +5,10 @@ import { loadedAhead } from "./ahead";
 import type { NoteHost, Snapshot } from "./host";
 import type { WorkbookLocation } from "./workbook-view";
 
+export type TemplateSave = React.Ref<() => Promise<boolean>>;
+
 export type PreviewProps = {
+  templateSave?: TemplateSave;
   host: NoteHost;
   note: Snapshot;
   canWrite: boolean;

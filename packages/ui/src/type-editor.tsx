@@ -8,6 +8,7 @@ import "./type-editor.css";
 import { isBlank, toneOf, type ValueKind } from "./base-model.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { Value, ValueEditor } from "./base-values";
+import { mediaPropertyFor, type MediaRole } from "./object-media.ts";
 import { DATE_KEYS, missingDates, undated, type Moves } from "./bulk-model.ts";
 import type { BulkChange, Json, NoteHost, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
 import { t } from "./i18n";
@@ -25,6 +26,7 @@ import { applyChanges, typeUsage, updateType, type Usage } from "./type-changes.
 
 const ReadyTypes = lazy(() => import("./type-ready").then((module) => ({ default: module.ReadyTypes })));
 const AddDates = lazy(() => import("./bulk-change").then((module) => ({ default: module.AddDates })));
+const FillMedia = lazy(() => import("./bulk-change").then((module) => ({ default: module.FillMedia })));
 const SplitType = lazy(() => import("./bulk-change").then((module) => ({ default: module.SplitType })));
 const MergeTypes = lazy(() => import("./bulk-change").then((module) => ({ default: module.MergeTypes })));
 
@@ -296,7 +298,7 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<{ key: string | null; at: Box } | null>(null);
-  const [asking, setAsking] = useState<"template" | "remove" | "dates" | "split" | "merge" | null>(null);
+  const [asking, setAsking] = useState<"template" | "remove" | "dates" | MediaRole | "split" | "merge" | null>(null);
   const [name, setName] = useState(type.name);
   const [plural, setPlural] = useState(typePlural(type));
   const [pattern, setPattern] = useState(type.file_name);
@@ -307,6 +309,20 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
   const bulk = usable && !!host.previewBulkChange && type.name !== "File" && type.name !== "Inbox item";
   useEffect(() => { setName(type.name); setPlural(typePlural(type)); setPattern(type.file_name); }, [type.name, type.plural, type.file_name]);
   useEffect(() => { setProblem(""); setEditing(null); }, [type.name]);
+  /** The cover and picture its template gives to every new object. */
+  const [media, setMedia] = useState<{ type: string; found: Partial<Record<MediaRole, { key: string; value: string | null }>> }>({ type: "", found: {} });
+  useEffect(() => {
+    if (!bulk) return;
+    let live = true;
+    void host.readNote(type.template).then(({ source }) => host.properties(source)).then(({ properties }) => {
+      if (live) setMedia({ type: type.name, found: Object.fromEntries((["cover", "picture"] as const).flatMap((role) => {
+        const item = mediaPropertyFor(role, properties ?? [], type.properties);
+        return item ? [[role, { key: item.key, value: typeof item.value === "string" && item.value.trim() ? item.value : null }]] : [];
+      })) });
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [host, type, bulk, version, refresh]);
+  const given = media.type === type.name ? media.found : {};
   const changed = useCallback((next: Said) => { setEditing(null); setSaid(next); setVersion((count) => count + 1); onChanged(); }, [onChanged]);
 
   async function run(work: () => Promise<Said>, then: (said: Said) => void = changed) {
@@ -380,6 +396,8 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
     {type.properties.length === 0 && <p className="bv-faint">{t("objects.noProperties", "No properties yet.")}</p>}
     {usable && <button type="button" className="ghost type-add" data-add-property disabled={busy} onClick={(event) => setEditing({ key: null, at: boxOf(event.currentTarget) })}><Icon name="plus" />{t("objects.addProperty", "Add a property")}</button>}
 
+    {bulk && (["cover", "picture"] as const).map((role) => given[role] && <button key={role} type="button" className="ghost type-add" data-fill={role} disabled={busy} onClick={() => setAsking(role)}><Icon name="image" />{
+      role === "cover" ? t("bulk.coverOpen", "Cover for all {types}…", { types: pluralWord(type) }) : t("bulk.pictureOpen", "Picture for all {types}…", { types: pluralWord(type) })}</button>)}
     {bulk && missingDates(type).length > 0 && <button type="button" className="ghost type-add" data-add-dates disabled={busy} onClick={() => setAsking("dates")}><Icon name="calendar" />{t("bulk.datesOpen", "Add dates kept by Frostflake…")}</button>}
 
     <h3>{t("objects.templates", "Templates")}</h3>
@@ -414,6 +432,7 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
       }} />}
     <Suspense fallback={null}>
       {asking === "dates" && <AddDates host={host} types={types} only={type} onClose={() => setAsking(null)} onDone={(next) => { setAsking(null); changed(next); }} />}
+      {(asking === "cover" || asking === "picture") && given[asking] && <FillMedia host={host} type={type} role={asking} propertyKey={given[asking]!.key} now={given[asking]!.value} onClose={() => setAsking(null)} onDone={(next) => { setAsking(null); changed(next); }} />}
       {asking === "split" && <SplitType host={host} type={type} onMoved={onMoved} onClose={() => setAsking(null)} onDone={(next) => { setAsking(null); changed(next); }} />}
       {asking === "merge" && <MergeTypes host={host} types={types} type={type} onMoved={onMoved} onClose={() => setAsking(null)} onDone={(next, into) => { setAsking(null); onChanged(); (onRemoved ?? changed)(next); onOpen(into.base); }} />}
     </Suspense>

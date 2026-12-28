@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useImperativeHandle, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { highlightMarkdownSource } from "./markdown-source-highlight";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { applyPatch, lineEnding, sessionPatch, visible } from "./units";
@@ -43,7 +43,8 @@ export function SourceHighlight({ source }: { source: string }) {
   </pre>;
 }
 
-export default function SourceEditor({ host, note, canWrite, onSaved, onConflict, onStatus, onRecovery }: {
+export default function SourceEditor({ host, note, canWrite, onSaved, onConflict, onStatus, onRecovery, templateSave }: {
+  templateSave?: import("./preview").TemplateSave;
   host: NoteHost;
   note: Snapshot;
   canWrite: boolean;
@@ -57,6 +58,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
   const current = useRef(text);
   const base = useRef(note);
   const dirty = useRef(false);
+  const conflicted = useRef(false);
   const running = useRef<Promise<void> | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const drafts = useRef(new DraftQueue()).current;
@@ -181,6 +183,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
             show(shown(latest.source));
             setPhase("clean");
             onSaved(latest);
+            conflicted.current = true;
             onConflict(mine, latest.source, from.source);
           } catch (problem) {
             setPhase("error");
@@ -225,6 +228,11 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
     schedule();
   }
 
+  useImperativeHandle(templateSave, () => async () => {
+    conflicted.current = false;
+    await flush();
+    return canWrite && !dirty.current && !conflicted.current;
+  });
   // Save on close, reload, switching notes or leaving Source view.
   const flushRef = useRef(flush);
   flushRef.current = flush;

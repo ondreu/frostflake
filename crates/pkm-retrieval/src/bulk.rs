@@ -105,6 +105,15 @@ pub enum BulkChange {
         #[serde(default)]
         template: Option<String>,
     },
+    /// One text for the property in the type's template and in the objects
+    /// that have none, or still have the one the template had. No value takes
+    /// it from them again. An object's own value always stays.
+    FillProperty {
+        name: String,
+        key: String,
+        #[serde(default)]
+        value: Option<String>,
+    },
 }
 
 /// The notebook as the plan reads it.
@@ -413,6 +422,9 @@ pub fn plan(vault: &BulkVault, change: &BulkChange) -> Result<BulkPlan, BulkErro
         }
         BulkChange::DefaultTemplate { name, template } => {
             planner.default_template(name, template.as_deref())?;
+        }
+        BulkChange::FillProperty { name, key, value } => {
+            planner.fill_property(name, key, value.as_deref())?;
         }
     }
     // A note that is no text can hold nothing the app could change.
@@ -934,6 +946,70 @@ impl<'a> Planner<'a> {
         for (path, source) in further {
             let text = pkm_objects::mark_default_template(source, chosen == Some(path))
                 .map_err(|code| at(code, path))?;
+            self.write(path, source, &text);
+        }
+        Ok(())
+    }
+
+    fn fill_property(
+        &mut self,
+        name: &str,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<(), BulkError> {
+        let key = key.trim();
+        let value = value.map(str::trim).filter(|value| !value.is_empty());
+        if key.is_empty() {
+            return Err("invalid_request".into());
+        }
+        self.own_property(key)?;
+        let (template, definition) = self.definition(name)?;
+        let template = *template;
+        let fits = |kind| matches!(kind, PropertyKind::Text | PropertyKind::Link);
+        if let Some(property) = definition.properties.iter().find(|p| p.key == key)
+            && !fits(property.kind)
+        {
+            return Err(at("property_kind_conflict", key));
+        }
+        if self.registered(key)?.is_some_and(|word| word != "text") {
+            return Err(at("property_kind_conflict", key));
+        }
+        let held = |path: &str| -> Result<Value, BulkError> {
+            let mut values = join::values(self.texts[path]).map_err(|code| at(code, path))?;
+            Ok(values.remove(key).unwrap_or(Value::Null))
+        };
+        let blank = |value: &Value| {
+            value.is_null() || value.as_str().is_some_and(|text| text.trim().is_empty())
+        };
+        let before = held(template)?;
+        let set: serde_json::Map<String, Value> = value
+            .map(|value| (key.to_owned(), Value::from(value)))
+            .into_iter()
+            .collect();
+        let remove: Vec<String> = value
+            .is_none()
+            .then(|| key.to_owned())
+            .into_iter()
+            .collect();
+        let mut changes = vec![(template, false)];
+        for (path, source, _) in self.typed(&[name])? {
+            let own = held(path)?;
+            let follows = !blank(&before) && own == before;
+            if follows || (value.is_some() && blank(&own)) {
+                changes.push((path, !self.is_further(path, source)));
+            }
+        }
+        for (path, object) in changes {
+            let source = self.texts[path];
+            let mut text = source.to_owned();
+            if let Some(edit) =
+                metadata::edit_frontmatter(source, &set, &remove).map_err(|code| at(code, path))?
+            {
+                text.replace_range(edit.start_byte..edit.end_byte, &edit.replacement);
+            }
+            if text != source && object {
+                self.plan.objects.push(path.to_owned());
+            }
             self.write(path, source, &text);
         }
         Ok(())

@@ -9,7 +9,7 @@
 // its .base files under Databases. Screenshots of every state go to SHOTS
 // (or a temporary folder).
 //
-//   node scripts/web_object_shell_probe.mjs [--only=opfs|indexeddb] [--phone-only|--desktop-only]
+//   node scripts/web_object_shell_probe.mjs [--only=opfs|indexeddb] [--phone-only|--desktop-only] [--buttons-only]
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, stat } from "node:fs/promises";
@@ -247,7 +247,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
     await page.getByRole("dialog", { name: "Convert “Grace Hopper”" }).getByRole("button", { name: /^Object/ }).click();
     const convert = page.getByRole("dialog", { name: "Convert to an object" });
     await convert.getByRole("radio", { name: "Person" }).click();
-    await convert.getByRole("textbox", { name: "organization" }).fill("Navy");
+    await convert.getByRole("combobox", { name: "organization" }).fill("Navy");
     await shot(page, `${label}-8-convert`);
     await convert.locator("button[type=submit]").click();
     await inbox.locator("[data-inbox-made]").waitFor();
@@ -385,13 +385,88 @@ async function folderNotebook(browser, kind, viewport, theme) {
   }
 }
 
+async function objectButtons(browser, kind, viewport, theme, template) {
+  const { phone, width, height } = viewport;
+  const label = `${kind}-${viewport.name}-${theme}`;
+  const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, hasTouch: phone, isMobile: phone });
+  try {
+    if (theme === "light") await context.addInitScript(() => localStorage.setItem("pkm-settings", JSON.stringify({ density: "comfortable" })));
+    const { page, errors } = await open(context, kind, { objects: true, extra: [{ path: BYTE_CHECK, source: BYTE_SOURCE }] });
+    const nav = await showObjects(page, phone);
+    const settings = theme === "light";
+    if (!template || !settings) await nav.locator('[data-object-row="type:Task"]').click();
+    if (template) {
+      if (settings) await openTypeSettings(page, phone, "Task");
+      else await page.locator("[data-edit-type]").click();
+      const entry = page.locator('[data-type-panel="Task"] [data-template]').first();
+      const path = await entry.getAttribute("data-template");
+      const before = await text(page, path);
+      await entry.click();
+      const body = page.locator(".ProseMirror[contenteditable=true]").first();
+      await body.waitFor();
+      const save = page.getByRole("button", { name: "Save template" });
+      await save.waitFor({ timeout: 3000 });
+      await shot(page, label + "-template");
+      if (settings) await page.evaluate((path) => {
+        const { store } = window.pkmSpike;
+        const edit = store.edit.bind(store);
+        store.edit = (request) => request.path === path ? Promise.reject(new Error("Write refused")) : edit(request);
+        window.restoreEdit = () => { store.edit = edit; };
+      }, path);
+      await body.focus();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.insertText("Extra instructions");
+      if (settings) {
+        await save.click();
+        await page.getByRole("alert").filter({ hasText: /could not save/ }).first().waitFor();
+        assert.equal(await text(page, path), before);
+        assert.ok(await save.isVisible());
+        await page.evaluate(() => window.restoreEdit());
+      }
+      await save.click();
+      await page.locator(settings ? '.type-settings [data-type-panel="Task"]' : ".base-view [data-edit-type]").waitFor();
+      const saved = await text(page, path);
+      assert.ok(saved.includes("Extra instructions"));
+      assert.equal(saved.split("---")[1], before.split("---")[1]);
+    } else {
+      const path = "Views/Tasks.base";
+      await page.locator(".bv-tabs").waitFor();
+      const add = page.getByRole("button", { name: "New view", exact: true });
+      await add.waitFor({ timeout: 3000 });
+      await shot(page, label + "-tabs");
+      await add.click();
+      await page.getByRole("textbox", { name: "Name of the view" }).fill("Task cards");
+      await page.locator('[data-layout="cards"]').click();
+      await shot(page, label + "-form");
+      // An outside edit after the form opened adds a view and an unrelated key.
+      const before = "# External change\n" + (await text(page, path)).trimEnd() + "\n  - type: list\n    name: Outside\n";
+      const tail = "custom: kept # untouched\n";
+      await page.evaluate(({ path, before }) => window.pkmSpike.store.put(path, new TextEncoder().encode(before)), { path, before: before + tail });
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+      await page.getByRole("tab", { name: "Task cards", selected: true }).waitFor();
+      await page.locator(".bv-cards").first().waitFor();
+      const saved = await text(page, path);
+      assert.ok(saved.startsWith(before));
+      assert.ok(saved.endsWith(tail));
+      await shot(page, label + "-created");
+    }
+    assert.deepEqual(errors, []);
+    console.log("PASS", label, template ? "Save template" : "New view");
+  } finally {
+    await context.close();
+  }
+}
+
+const saveTemplate = (...args) => objectButtons(...args, true);
+const newView = (...args) => objectButtons(...args, false);
 const browser = await chromium.launch(process.env.PKM_BROWSER_EXECUTABLE ? { executablePath: process.env.PKM_BROWSER_EXECUTABLE } : {});
 const failures = [];
 try {
   for (const kind of stores) {
     for (const viewport of viewports) {
       for (const theme of themes) {
-        for (const run of [objectNotebook, folderNotebook]) {
+        const runs = args.includes("--buttons-only") ? [saveTemplate, newView] : [objectNotebook, folderNotebook, saveTemplate, newView];
+        for (const run of runs) {
           try { await run(browser, kind, viewport, theme); }
           catch (error) {
             failures.push(`${kind}-${viewport.name}-${theme} ${run.name}: ${error.message}`);

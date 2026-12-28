@@ -31,7 +31,7 @@ try {
     await open("One", "Books/One.md");
 
     // Beside the type, and the note is as it was.
-    const add = (role) => page.locator(`.type-line [data-add-media="${role}"]`);
+    const add = (role) => page.locator(`.note-type-line [data-add-media="${role}"]`);
     await add("cover").waitFor();
     await add("picture").waitFor();
     const [chip, word] = await Promise.all([page.locator(".type-chip").first().boundingBox(), add("cover").boundingBox()]);
