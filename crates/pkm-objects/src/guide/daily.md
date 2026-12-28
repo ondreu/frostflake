@@ -1,5 +1,6 @@
 ---
 type: Daily
+date: {{TODAY}}
 created:
 updated:
 ---

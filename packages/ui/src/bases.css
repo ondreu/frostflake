@@ -377,6 +377,9 @@ h1 .template-blank::before, .unit-h1 .template-blank::before { font-size: 20px; 
 .said-floating .bv-toast { position: fixed; bottom: var(--space-6); margin: 0; }
 .phone-shell .said-floating .bv-toast { inset: auto var(--space-5) calc(96px + var(--safe-bottom)); }
 /* ---------- the kinds of a new property ---------- */
+.kind-several { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 28px; color: var(--color-text-secondary); font-size: var(--type-meta); }
+@media (pointer: coarse) { .kind-several { min-height: var(--target-touch); } }
+.bv-done { display: flex; justify-content: flex-end; padding: var(--space-2); }
 .kind-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2); }
 .kind-tiles:has(> :nth-child(6)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .kind-tiles > button { display: grid; justify-items: center; align-content: center; gap: var(--space-2); min-width: 0; height: auto; min-height: 52px; padding: var(--space-3) var(--space-1); border: 1px solid transparent; border-radius: var(--radius-control); background: var(--color-surface-2); color: var(--color-text-secondary); font-size: var(--type-meta); font-weight: 500; }

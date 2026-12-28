@@ -1815,7 +1815,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "daily", label: "Daily", icon: "calendar", visible: dailyEnabled,
       onSelect: () => setDailyDay(today),
       render: ({ showNote }) => (
-        <DailyView version={filesVersion} host={host} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
+        <DailyView version={filesVersion} host={host} objects={pageObjects} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
           onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId} inlineStatus
           openPath={(next, at) => { void openPath(next, at); showNote(next); }}
           onCreated={() => setFilesVersion((version) => version + 1)} />
@@ -1863,6 +1863,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const listType = canWrite && canCreateObject ? overviewType : undefined;
   const noteType = objectShell && note && noteShown ? objects.types.find((type) => type.name === typeNameOf(note.source)) : undefined;
   const canEditTypes = objectShell && !!host.previewSchemaChange;
+  const pageObjects = objectShell && objects.types.length ? { types: objects.types, onTypeChanged: canEditTypes ? (next: Said) => { setSaid(next); typesChanged(); } : undefined } : undefined;
   const typeChip = note && noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
     onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
     onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />;
@@ -2262,7 +2263,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             const markdown = /\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing;
             const sections = <NoteSections host={host} path={note.path} revision={note.revision} refresh={filesVersion}
               onOpen={(next) => void openPath(next)}
-              properties={!markdown ? undefined : view === "source" ? <PropertiesSection host={host} source={note.source} />
+              properties={!markdown ? undefined : view === "source" ? <PropertiesSection host={host} source={note.source} onOpen={(next) => void openPath(next)} />
                 : <PropertiesSection target={setPropertiesTarget} />}
               outline={!markdown ? undefined : <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
                 onJump={(item) => {
@@ -2466,7 +2467,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           onProcessed={() => setFilesVersion((version) => version + 1)} />
       )}
       {dailyOn && !graphOn && (
-        <DailyView version={filesVersion} host={host} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
+        <DailyView version={filesVersion} host={host} objects={pageObjects} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
           onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId}
           openPath={(next, at) => void openPath(next, at)}
           onCreated={() => setFilesVersion((version) => version + 1)} />
@@ -2621,7 +2622,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <Preview key={note.path} templateSave={isTemplate ? templateSave : undefined} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               onChangeType={canWrite && objectShell && host.previewTypeChange ? () => setChangingType(true) : undefined}
-              objects={objectShell && objects.types.length ? { types: objects.types, onTypeChanged: canEditTypes ? (next) => { setSaid(next); typesChanged(); } : undefined } : undefined}
+              objects={pageObjects}
               propertiesTarget={mobile ? undefined : propertiesTarget} mediaTarget={mediaTarget} mediaAddsTarget={mediaAddsTarget} tagsTarget={tagsTarget}
               toolbarTarget={mobile ? undefined : toolbarTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}

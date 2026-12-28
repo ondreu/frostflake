@@ -421,6 +421,21 @@ fn number_json(number: f64) -> Json {
     }
 }
 
+/// The groups a value belongs to: a list of links is in the group of each
+/// object it names, any other list is one value, as in Obsidian.
+fn group_keys(value: &Value) -> Vec<&Value> {
+    match value {
+        Value::List(items)
+            if items
+                .iter()
+                .any(|item| matches!(item, Value::Text(text) if is_wikilink(text))) =>
+        {
+            items.iter().filter(|item| !item.is_empty()).collect()
+        }
+        _ => vec![value],
+    }
+}
+
 /// Equality as a filter sees it: a date equals the same date written as
 /// text; numbers compare by value.
 fn equal(left: &Value, right: &Value) -> bool {

@@ -46,6 +46,8 @@ export type PropertyChoice = {
   stars?: number;
   /** The type a link points at: the picker offers its objects. */
   target?: ObjectType;
+  /** Several links: the value is a list. */
+  many?: boolean;
   /** The icon beside its name, when its kind alone does not say enough. */
   icon?: string;
 };
@@ -111,11 +113,28 @@ export function kindOfValue(value: Json | undefined): ValueKind | null {
   if (typeof value !== "string") return null;
   if (DATE.test(value)) return "date";
   if (DATE_TIME.test(value)) return "datetime";
-  return /^\[\[[^[\]]+\]\]$/.test(value.trim()) ? "link" : "text";
+  return isLink(value) ? "link" : "text";
 }
+
+/** One wiki link and nothing else. */
+export const isLink = (value: Json | undefined): value is string => typeof value === "string" && /^\[\[[^[\]]+\]\]$/.test(value.trim());
 
 export const isBlank = (value: Json | undefined): boolean =>
   value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
+
+const target = (link: string) => link.trim().replace(/^\[\[|\]\]$/g, "").split("|")[0].trim().toLowerCase();
+
+/** What a card holds once it is dropped in another column: of several links only the one it was under changes. */
+export function movedValue(value: Json | undefined, from: Json, to: Json, many = false): Json {
+  const links = Array.isArray(value) && value.some((item) => typeof item === "string" && isLink(item));
+  if (!links && !many) return isBlank(to) ? null : to;
+  const items = Array.isArray(value) ? value : isBlank(value) ? [] : [value!];
+  const same = (a: Json, b: Json) => typeof a === "string" && typeof b === "string" && isLink(a) && isLink(b) ? target(a) === target(b) : JSON.stringify(a) === JSON.stringify(b);
+  const at = items.findIndex((item) => same(item, from));
+  const rest = items.filter((item) => !same(item, from) && !same(item, to));
+  if (!isBlank(to)) rest.splice(at < 0 ? rest.length : at, 0, to);
+  return rest.length ? rest : null;
+}
 
 // ---------------------------------------------------------------------------
 // Filters
@@ -134,7 +153,8 @@ export type FilterNode = FilterRow | FilterCode | FilterGroup;
 export const NO_VALUE: ReadonlySet<FilterOp> = new Set(["empty", "notEmpty", "checked", "unchecked"]);
 
 /** The operators a kind of property offers, the usual one first. */
-export function operatorsFor(id: string, kind: ValueKind): FilterOp[] {
+export function operatorsFor(id: string, kind: ValueKind, many = false): FilterOp[] {
+  if (many) return ["contains", "notContains", "empty", "notEmpty"];
   if (id === "file.tags") return ["hasTag", "notHasTag"];
   if (id === "file.folder") return ["inFolder", "notInFolder", "is", "isNot"];
   if (id === "file.links") return ["linksTo", "notLinksTo"];
@@ -393,6 +413,13 @@ export function filterLabel(node: FilterNode, choices: PropertyChoice[]): string
   if (NO_VALUE.has(node.op)) return `${name} ${label}`;
   const days = kind === "date" || kind === "datetime" ? relativeDays(node.value) : null;
   return `${name} ${label} ${days === null ? plainLink(node.value) : relativeLabel(days)}`;
+}
+
+/** What was typed for a filter as its value: the name of a linked note stands for the link. */
+export function filterValue(text: string, values: readonly string[], many = false): string {
+  const name = text.trim();
+  if (!name || isLink(text)) return text;
+  return values.find((value) => isLink(value) && plainLink(value).toLowerCase() === name.toLowerCase()) ?? (many ? `[[${name}]]` : text);
 }
 
 /** `[[Folder/Note|Shown]]` as the words a reader sees. */

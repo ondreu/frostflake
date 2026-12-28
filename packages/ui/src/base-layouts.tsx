@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { isImageName } from "./attachment-paths.ts";
 import {
-  addDays, addMonths, columnProperty, dateLabel, dayOf, daysBetween, isBlank, longDay, monthDays, monthLabel, readFilter, sameColumn,
+  addDays, addMonths, movedValue, columnProperty, dateLabel, dayOf, daysBetween, isBlank, longDay, monthDays, monthLabel, readFilter, sameColumn,
   summaryLabel, todayIso, weekdayLabel, weekStart, cellOf, cellText, type PropertyChoice, type ValueKind,
 } from "./base-model.ts";
 import { KIND_ICONS, Value, editable } from "./base-values";
@@ -123,10 +123,11 @@ function GroupKey({ value, props }: { value: Json; props: LayoutProps }) {
 }
 
 /** The value a new note needs to land in a group; null when it cannot be given. */
-function presetFor(result: BaseResult, key: Json): Record<string, Json> | null {
+function presetFor({ result, choices }: LayoutProps, key: Json): Record<string, Json> | null {
   if (!result.groupBy) return {};
   if (columnProperty(result.groupBy) === null) return null;
-  return isBlank(key) ? {} : { [result.groupBy]: key };
+  const several = !Array.isArray(key) && choices.some((choice) => sameColumn(choice.id, result.groupBy!) && (choice.many || choice.kind === "list"));
+  return isBlank(key) ? {} : { [result.groupBy]: several ? [key] : key };
 }
 
 function useFolded(result: BaseResult) {
@@ -174,7 +175,7 @@ function Rows({ props, list, open = true, height, grid = false, lists = 1, reach
 const Space = ({ of: height }: { of: number }) => height > 0 ? <div data-space="" style={{ height }} aria-hidden="true" /> : null;
 
 function GroupHead({ group, folded, toggle, props }: { group: Group; folded: boolean; toggle: () => void; props: LayoutProps }) {
-  const preset = presetFor(props.result, group.key);
+  const preset = presetFor(props, group.key);
   return <span className="bv-group-head">
     <button type="button" className="icobtn bv-fold" aria-expanded={!folded} aria-label={folded ? t("bases.expand", "Show group") : t("bases.collapse", "Fold group")} onClick={toggle}><Icon name="chevron" /></button>
     <GroupKey value={group.key} props={props} /><span className="bv-count">{group.count}</span>
@@ -269,7 +270,9 @@ export function TableLayout(props: LayoutProps) {
         if (!key || !canEdit(row, column.id, now)) { if (act !== "clear" || !isBlank(now)) fixed.push(column.name); continue; }
         const text = unescapeCell(stored);
         const own = kept.current.get(text);
-        const value = own && act !== "clear" && keepsValue(own.value, kinds[at.column], own.from) ? own.value : cellValue(kinds[at.column], text);
+        let value = own && act !== "clear" && keepsValue(own.value, kinds[at.column], own.from) ? own.value : cellValue(kinds[at.column], text);
+        // Several links are a list, also when only one is pasted.
+        if (typeof value === "string" && choices.some((choice) => choice.many && sameColumn(choice.id, column.id))) value = [value];
         if (value === undefined) { unread.push(column.name); continue; }
         if (JSON.stringify(isBlank(value) ? null : value) !== JSON.stringify(isBlank(now) ? null : now)) edits.push({ path: row.path, key, value });
       }
@@ -482,20 +485,22 @@ export function CardsLayout({ gallery, ...props }: LayoutProps & { gallery: bool
 
 const ROW_DRAG = "application/x-frostflake-base-row";
 
-function useDrop(onDrop: (path: string) => void, enabled: boolean) {
+function useDrop(onDrop: (path: string, group: number | null) => void, enabled: boolean) {
   const [over, setOver] = useState(false);
   return enabled ? {
     "data-over": over || undefined,
     onDragOver: (event: DragEvent) => { if (event.dataTransfer.types.includes(ROW_DRAG)) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setOver(true); } },
     onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); },
-    onDrop: (event: DragEvent) => { setOver(false); const path = event.dataTransfer.getData(ROW_DRAG); if (path) { event.preventDefault(); onDrop(path); } },
+    onDrop: (event: DragEvent) => { setOver(false); const path = event.dataTransfer.getData(ROW_DRAG); const group = event.dataTransfer.getData(ROW_GROUP); if (path) { event.preventDefault(); onDrop(path, group ? Number(group) : null); } },
   } : {};
 }
 
 /** A dropped row, which may have been scrolled away since. */
+/** The group a dragged card was in: a note with several links stands in more than one. */
+const ROW_GROUP = "application/x-frostflake-base-group";
 const rowOf = async ({ rows }: LayoutProps, path: string) => rows.find(path) ?? await rows.fetch(path).catch(() => null);
 
-const dragRow = (row: Row) => (event: DragEvent) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData(ROW_DRAG, row.path); carryCard(event); };
+const dragRow = (row: Row, group?: number) => (event: DragEvent) => { event.dataTransfer.effectAllowed = "move"; if (group !== undefined) event.dataTransfer.setData(ROW_GROUP, String(group)); event.dataTransfer.setData(ROW_DRAG, row.path); carryCard(event); };
 
 export function BoardLayout(props: LayoutProps) {
   const { result, rows, choices } = props;
@@ -518,14 +523,17 @@ export function BoardLayout(props: LayoutProps) {
 }
 
 function BoardColumn({ group, at, columns, by, writable, props }: { group: Group; at: number; columns: number; by: string; writable: boolean; props: LayoutProps }) {
-  const drop = useDrop((path) => void rowOf(props, path).then((found) => {
-    if (found && found.group !== at) props.onSet(found.row, by, isBlank(group.key) ? null : group.key);
+  const drop = useDrop((path, dragged) => void rowOf(props, path).then((found) => {
+    const from = dragged ?? found?.group;
+    if (!found || from === undefined || from === at) return;
+    const many = props.choices.find((choice) => sameColumn(choice.id, by))?.many;
+    props.onSet(found.row, by, movedValue(cellOf(props.result, found.row, by), props.rows.groups[from]?.key ?? null, group.key, many));
   }), writable);
-  const preset = presetFor(props.result, group.key);
+  const preset = presetFor(props, group.key);
   return <section className="bv-col" aria-label={cellText(group.key) || t("bases.noValue", "No value")} data-key={cellText(group.key)} {...drop}>
     <h3><GroupKey value={group.key} props={props} /><span className="bv-count">{group.count}</span></h3>
     {group.count > 0 && <Rows props={props} list={at} height={110} lists={columns}>{(drawn) => <>{drawn.bar}<div className="bv-col-cards" ref={drawn.ref}><Space of={drawn.before} />
-    {drawn.items.map(({ at: line, row }) => !row ? <div key={line} className="bv-card bv-wait" aria-busy="true" /> : <Card key={row.path} row={row} props={props} drag={canDragRow(row, writable, props.mobile) ? dragRow(row) : undefined}
+    {drawn.items.map(({ at: line, row }) => !row ? <div key={line} className="bv-card bv-wait" aria-busy="true" /> : <Card key={row.path} row={row} props={props} drag={canDragRow(row, writable, props.mobile) ? dragRow(row, at) : undefined}
       tools={writable && /\.md$/i.test(row.path) ? <button type="button" className="icobtn bv-move" aria-label={t("bases.moveCard", "Move {name} to another column", { name: rowTitle(row) })}
         onClick={(event) => props.onEdit(row, by, event.currentTarget)}><Icon name="board" /></button> : undefined} />)}
     <Space of={drawn.after} /></div>{drawn.bar}</>}</Rows>}

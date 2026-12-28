@@ -207,6 +207,7 @@ fn opening_syncing_moving_and_schema_changes_leave_it_alone() {
         target: None,
         choices: None,
         stars: None,
+        many: false,
         auto: false,
     };
     let plan = vault.preview_schema_change("Book", &change).unwrap();

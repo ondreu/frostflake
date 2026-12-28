@@ -317,6 +317,10 @@ fn define(
             };
             let shipped = before.iter().find(|property| property.key == *to);
             let kind_of = kind_from(&map.kind).unwrap_or_default();
+            // A list the type keeps as links to objects stays that.
+            let many =
+                kind_of == PropertyKind::List && shipped.is_some_and(|property| property.many);
+            let kind_of = if many { PropertyKind::Link } else { kind_of };
             let target = (kind_of == PropertyKind::Link).then(|| {
                 link_target(&map.from, &kind.members, notes, types, chosen)
                     .or_else(|| shipped.and_then(|property| property.target.clone()))
@@ -339,6 +343,7 @@ fn define(
                     .filter(|_| small && kind_of == PropertyKind::Number),
                 // The app keeps dates only where the person says so.
                 auto: false,
+                many,
             });
         }
         if known.properties.is_empty() {
@@ -399,7 +404,7 @@ fn define(
     for kind in &mut all {
         for property in &mut kind.properties {
             if let Some(chosen) = settled.get(property.key.as_str())
-                && registry_word(*chosen) != registry_word(property.kind)
+                && registry_word(*chosen) != property.registry_word()
             {
                 property.kind = if *chosen == PropertyKind::Link {
                     PropertyKind::Text

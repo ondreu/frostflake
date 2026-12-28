@@ -1,7 +1,12 @@
-import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { cellParts, markdownLink } from "./display-copy.ts";
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import "./bases.css";
+import { cellParts } from "./display-copy.ts";
+import { isBlank, type PropertyChoice } from "./base-model.ts";
+import { editorKind, Value as ShownValue, ValueEditor } from "./base-values";
+import { useIsMobile } from "./mobile";
+import { propertyChoice } from "./object-props.ts";
 import { dateTime } from "./date-format.ts";
-import type { Json, ObjectType, PathAsk, Properties, PropertyEdit } from "./host";
+import type { Json, NoteHost, ObjectType, PathAsk, Properties, PropertyEdit } from "./host";
 import { declaredRows, linkAsks, linkTitles, linkValueTitle, type DeclaredRow } from "./objects-model";
 import { t } from "./i18n";
 import { TagLink } from "./open-tag";
@@ -9,7 +14,7 @@ import { Icon, iconFor } from "./icons";
 import { propertyIcon, propertiesSummary } from "./property-icon";
 import { usePendingList } from "./pending-list.ts";
 import type { MediaChoice } from "./add-property";
-import { boxOf } from "./base-popover";
+import { boxOf, Popover } from "./base-popover";
 import type { Box } from "./menu-anchor.ts";
 import { useNotebook } from "./notebook-kind";
 import { dateLink, relativeDate } from "./units";
@@ -35,6 +40,9 @@ const AddProperty = lazy(() => import("./add-property").then((module) => ({ defa
 
 type Props = {
   properties: Properties;
+  /** What the file says; `properties` also holds what a daily note says by its name. */
+  stored?: Properties["properties"];
+  host?: NoteHost;
   /** A cover or a picture for this note. */
   media?: MediaChoice;
   canWrite: boolean;
@@ -151,22 +159,50 @@ function ListField({ label, items, tags, canWrite, onCommit }: {
   );
 }
 
-/** What a value links to; its field shows it as it is written. */
-function linksIn(value: Json): { text: string; target: string; web: boolean }[] {
-  if (Array.isArray(value)) return value.flatMap(linksIn);
-  if (typeof value !== "string") return [];
-  if (/^https?:\/\/\S+$/i.test(value)) return [{ text: t("common.open", "Open"), target: value, web: true }];
-  const written = markdownLink(value);
-  if (written) return [{ ...written, web: /^https?:/i.test(written.target) }];
-  return cellParts(value).flatMap((part) => part.kind === "link" ? [{ text: part.text.replace(/\.md$/i, ""), target: part.path, web: false }] : []);
+/** A value that has a link in it: shown as the link, never as it is written. */
+const hasLink = (value: Json): boolean => Array.isArray(value) ? value.some(hasLink)
+  : typeof value === "string" && (/^https?:\/\/\S+$/i.test(value) || cellParts(value).some((part) => part.kind !== "text"));
+const isMoment = (value: Json): boolean => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value);
+
+/** A value as it reads; a click beside its links opens the editor for it. */
+function Cell({ host, name, value, choice, canWrite, relativeDates, set, onOpen, onUrl }: {
+  host?: NoteHost; name: string; value: Json; choice: PropertyChoice; canWrite: boolean; relativeDates: boolean; set: (value: Json) => Promise<boolean>;
+  onOpen?: (path: string) => void; onUrl?: (url: string) => void;
+}) {
+  const [at, setAt] = useState<Box | null>(null);
+  const flush = useRef<(() => void) | null>(null);
+  const phone = useIsMobile();
+  const edits = canWrite && !!host;
+  const kind = editorKind(choice.kind, value);
+  return <>
+    <div className="prop-cell" {...(edits ? { role: "button", tabIndex: 0, "data-edit": true, "aria-label": t("objects.editValue", "Edit {name}", { name }),
+      onClick: (event: MouseEvent<HTMLElement>) => { if (!(event.target as HTMLElement).closest(".bv-link, .tag-open")) setAt(boxOf(event.currentTarget)); },
+      onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+        if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        setAt(boxOf(event.currentTarget));
+      } } : {})}>
+      {isBlank(value) ? edits && <span className="prop-relative">{t("common.add", "Add")}</span>
+        : <ShownValue value={value} kind={kind} relative={relativeDates} onOpen={onOpen ?? (() => {})} onUrl={onUrl} />}</div>
+    {at && <Popover label={name} title={phone ? name : undefined} anchor={at} sheet={phone} onDismiss={() => setAt(null)}
+      onClose={() => { const keep = flush.current; flush.current = null; setAt(null); keep?.(); }}>
+      <ValueEditor host={host!} choice={choice} kind={kind} value={value} flush={flush}
+        onSave={(next, opened) => { flush.current = null; setAt(null); if (JSON.stringify(next) !== JSON.stringify(opened)) void set(next); }} /></Popover>}
+  </>;
 }
 
 /** How a value shows and edits, by its type. */
-function Value({ name, value, canWrite, relativeDates, set, declared, suggestions, registered }: {
+function Value({ name, value, canWrite, relativeDates, set, declared, suggestions, registered, host, types, onOpen, onUrl }: {
+  host?: NoteHost; types: readonly ObjectType[]; onOpen?: (path: string) => void; onUrl?: (url: string) => void;
   name: string; value: Json; canWrite: boolean; relativeDates: boolean; set: (value: Json) => Promise<boolean>;
   declared?: DeclaredRow["declared"]; suggestions?: string[]; registered?: string;
 }): ReactNode {
   const tags = /^tags?$/i.test(name);
+  const cell = (kind: PropertyChoice["kind"]) => <Cell host={host} name={name} value={value} canWrite={canWrite} relativeDates={relativeDates} set={set} onOpen={onOpen} onUrl={onUrl}
+    choice={declared ? propertyChoice(declared, types) : { id: `note.${name}`, name, kind, values: [] }} />;
+  if (declared?.kind !== "link" && (hasLink(value) || (isMoment(value) && !declared?.auto)) && !(tags && !Array.isArray(value)))
+    return cell(Array.isArray(value) ? "list" : isMoment(value) ? "datetime" : "text");
+  if (declared?.kind === "link" && !canWrite) return cell("link");
   // A declared property edits by its declared kind, whatever shape the file
   // currently holds (a hand-edited note may carry the wrong shape; the core
   // refuses a wrong-kind commit with a plain sentence).
@@ -180,7 +216,6 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
       // A day field cannot show a moment, it would look empty. The app's own dates are only shown.
       const at = /^\d{4}-\d{2}-\d{2}[T ]\d/.test(current) ? Date.parse(current) : NaN;
       if (declared.auto) return <span className="prop-moment" title={current}>{Number.isNaN(at) ? current || "–" : dateTime(at)}</span>;
-      if (!Number.isNaN(at)) return <TextField label={name} type="text" value={current} onCommit={(next) => set(next)} />;
       const iso = ISO_DATE.test(current) ? dateLink(current) : null;
       return (
         <span className="prop-date">
@@ -198,15 +233,11 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
       return <ListField label={name} items={items} tags={false} canWrite={canWrite} onCommit={set} />;
     }
     if (declared.kind === "link") {
-      const listId = `${name}-links`;
-      const broken = typeof value === "string" && value.trim() !== "" && suggestions !== undefined
-        && !suggestions.includes(linkValueTitle(value));
+      const names = (Array.isArray(value) ? value : [value]).filter((item): item is string => typeof item === "string" && item.trim() !== "");
+      const broken = suggestions !== undefined && names.some((item) => !suggestions.includes(linkValueTitle(item)));
       return (
         <span>
-          <TextField label={name} value={value === null ? "" : String(value)} onCommit={(next) => set(next)} />
-          {suggestions && suggestions.length > 0 && (
-            <datalist id={listId}>{suggestions.slice(0, 200).map((title) => <option key={title} value={title} />)}</datalist>
-          )}
+          {cell("link")}
           {broken && <span className="prop-relative" role="status">{
             t("properties.noSuchLink", "No such {target} note yet.", { target: declared.target ?? "linked" })
           }</span>}
@@ -278,7 +309,7 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
   return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
 }
 
-export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media, onOpen, onUrl }: Props) {
+export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media, onOpen, onUrl, host, stored }: Props) {
   // In an object notebook a type owns its keys: values are edited here, keys
   // are added, renamed and removed only in Settings → Objects.
   const schemaLocked = useNotebook() === "objects";
@@ -289,7 +320,7 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
   // The names that are written in, so that one of many objects is not taken for missing.
   const asks = JSON.stringify((declaredType?.properties ?? []).filter((property) => property.kind === "link").flatMap((property) => {
     const value = list?.find(([key]) => key === property.key)?.[1];
-    return linkAsks(types, property, typeof value === "string" && value.trim() ? [linkValueTitle(value)] : []);
+    return linkAsks(types, property, (Array.isArray(value) ? value : [value]).flatMap((item) => typeof item === "string" && item.trim() ? [linkValueTitle(item)] : []));
   }));
   useEffect(() => {
     if (asks === "[]" || paths || !loadPaths) return;
@@ -349,19 +380,15 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
               </dt>
               <dd>
                 <Value name={name} value={current} canWrite={canWrite} relativeDates={relativeDates}
-                  declared={row.declared} suggestions={titles} registered={registered}
+                  host={host} types={types} onOpen={onOpen} onUrl={onUrl} declared={row.declared} suggestions={titles} registered={registered}
                   set={(next) => onEdit({ set: { [name]: next } })} />
-                {linksIn(current).map(({ text: words, target, web }) => (web ? onUrl : onOpen) && (
-                  <button key={target} type="button" className="ghost prop-open" title={target} onClick={() => (web ? onUrl! : onOpen!)(target)}>
-                    <Icon name={web ? "external" : "link"} />{words}</button>
-                ))}
                 {mismatch && (
                   <span className="prop-relative" role="status">
                     {t("properties.typeMismatch", "This value is not a {kind} yet; it was left as stored.", { kind: registered ?? "" })}
                   </span>
                 )}
               </dd>
-              {canWrite && !row.missing && !schemaLocked && (
+              {canWrite && !row.missing && !schemaLocked && (!stored || stored.some(([key]) => key === name)) && (
                 <button type="button" className="icobtn prop-remove" aria-label={`Remove property ${name}`}
                   onClick={() => void onEdit({ remove: [name] })}><Icon name="x" /></button>
               )}

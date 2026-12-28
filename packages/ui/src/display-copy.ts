@@ -4,9 +4,8 @@
 import type { t } from "./i18n.ts";
 import { hasCaptureName, shownLink, titleOf } from "./note-names.ts";
 
-export type CellPart = { kind: "text"; text: string } | { kind: "link"; text: string; path: string };
+export type CellPart = { kind: "text"; text: string } | { kind: "link"; text: string; path: string } | { kind: "web"; text: string; target: string };
 
-/** Splits a cell's text into plain text and clickable [[wiki links]]. */
 /** A value that is one Markdown link: its words and where it leads. A path is given as it is in the vault. */
 export function markdownLink(text: string): { text: string; target: string } | null {
   const found = /^\s*\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^\s()]+))\s*\)\s*$/.exec(text);
@@ -18,13 +17,22 @@ export function markdownLink(text: string): { text: string; target: string } | n
   return path ? { text: found[1] || path, target: path } : null;
 }
 
+/** Splits a cell's text into plain text and what can be clicked: `[[wiki links]]` and `[words](address)`. */
 export function cellParts(text: string): CellPart[] {
   const parts: CellPart[] = [];
-  const links = /\[\[([^\[\]\n]+)\]\]/g;
+  const links = /\[\[([^\[\]\n]+)\]\]|!?(\[[^\[\]\n]*\]\(\s*(?:<[^>\n]+>|[^\s()]+)\s*\))/g;
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = links.exec(text)) !== null) {
     if (match.index > last) parts.push({ kind: "text", text: text.slice(last, match.index) });
+    last = links.lastIndex;
+    if (match[2]) {
+      const written = markdownLink(match[2]);
+      if (!written || (/^[a-z][a-z0-9+.-]*:/i.test(written.target) && !/^https?:/i.test(written.target))) parts.push({ kind: "text", text: written?.text ?? match[0] });
+      else if (/^https?:/i.test(written.target)) parts.push({ kind: "web", ...written });
+      else parts.push({ kind: "link", text: written.text, path: written.target });
+      continue;
+    }
     const inner = match[1];
     const pipe = inner.indexOf("|");
     const rawTarget = (pipe < 0 ? inner : inner.slice(0, pipe)).trim();
@@ -39,7 +47,6 @@ export function cellParts(text: string): CellPart[] {
     } else {
       parts.push({ kind: "text", text: match[0] });
     }
-    last = links.lastIndex;
   }
   if (last < text.length) parts.push({ kind: "text", text: text.slice(last) });
   return parts.length ? parts : [{ kind: "text", text }];

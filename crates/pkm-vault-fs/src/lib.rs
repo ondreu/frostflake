@@ -1181,7 +1181,7 @@ impl Vault {
                         replaced,
                     )?
                 },
-                Some(edit.time),
+                edit.time,
             ),
             None => (
                 self.edit_note_as_given(

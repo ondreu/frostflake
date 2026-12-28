@@ -383,7 +383,7 @@ impl Vault {
                 &kind_of,
             );
             let (range, replacement, time) = match stamped {
-                Some(edit) => (edit.range, edit.replacement, Some(edit.time)),
+                Some(edit) => (edit.range, edit.replacement, edit.time),
                 None => (range, replacement, None),
             };
             let after = before.apply_edit(before.revision(), range.clone(), &replacement)?;

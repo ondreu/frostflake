@@ -1586,7 +1586,7 @@ impl Vault {
                     end: edit.range.end,
                     replacement: edit.replacement,
                 },
-                Some(edit.time),
+                edit.time,
             ),
             None => (prepared, None),
         }

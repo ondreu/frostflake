@@ -1158,6 +1158,10 @@ export function browserHost(
   };
   const dateRules = async (files: Pick<NoteStore, "readBytes" | "list">): Promise<DateRules> => ({
     templates: await templateNotes(files), registry: await readTextFile(files, PROPERTY_TYPES_PATH),
+    // Settings nobody can read are none: they must not stop a save.
+    rules: await rulesText().catch(() => null),
+    daily_notes: await readTextFile(files, DETECTION_CONFIGS[0]).catch(() => null),
+    periodic_notes: await readTextFile(files, DETECTION_CONFIGS[1]).catch(() => null),
   });
   const sessions = new EditSessions(core, () => dateRules(store));
   const text = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -2552,6 +2556,7 @@ export function browserHost(
         properties: (request.properties ?? []).map((property: any) => {
           const out: any = { key: String(property.key ?? ""), kind: String(property.kind ?? "text") };
           if (property.target) out.target = String(property.target);
+          if (property.many && out.kind === "link") out.many = true;
           if (property.preset !== undefined) out.default = property.preset;
           else if (property.default !== undefined) out.default = property.default;
           if (Array.isArray(property.choices)) out.choices = property.choices.map(String);
@@ -2626,6 +2631,7 @@ export function browserHost(
         properties: request.properties ? request.properties.map((property: any) => {
           const out: any = { key: String(property.key ?? ""), kind: String(property.kind ?? "text") };
           if (property.target) out.target = String(property.target);
+          if (property.many && out.kind === "link") out.many = true;
           if (property.preset !== undefined) out.default = property.preset;
           else if (property.default !== undefined) out.default = property.default;
           const known = before.properties.find(({ key }) => key === out.key);

@@ -1,9 +1,10 @@
 import { lazy, Suspense, useState } from "react";
 import "./add-property.css";
+import { plainLink } from "./base-model.ts";
 import { Popover } from "./base-popover";
 import type { Json, NoteHost, ObjectType, PropertyEdit } from "./host";
 import { t } from "./i18n";
-import { KindTiles } from "./kind-tiles";
+import { AllowSeveral, KindTiles } from "./kind-tiles";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
 import { mediaPropertyFor, type MediaRole } from "./object-media.ts";
@@ -15,6 +16,7 @@ import type { Said } from "./said";
 // notebook a type owns its properties, so a new one goes to all of its objects.
 
 const LinkEditor = lazy(() => import("./base-values").then((module) => ({ default: module.LinkEditor })));
+const LinksEditor = lazy(() => import("./base-values").then((module) => ({ default: module.LinksEditor })));
 const MediaPicker = lazy(() => import("./media-picker").then((module) => ({ default: module.MediaPicker })));
 const NewTypeProperty = lazy(() => import("./type-editor").then((module) => ({ default: module.NewTypeProperty })));
 
@@ -42,6 +44,9 @@ export function AddProperty({ at, media, properties, type, types = [], free = fa
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
   const [kind, setKind] = useState<Kind>("text");
+  /** The links of a property that holds several. */
+  const [links, setLinks] = useState<Json[]>([]);
+  const [several, setSeveral] = useState(false);
   /** The add is being saved: the form waits for it, so a second property cannot overtake it. */
   const [saving, setSaving] = useState(false);
   const roles = (["cover", "picture"] as const).flatMap((each) => { const item = mediaPropertyFor(each, properties, type?.properties); return item ? [{ role: each, item }] : []; });
@@ -54,7 +59,7 @@ export function AddProperty({ at, media, properties, type, types = [], free = fa
   async function add() {
     if (!name.trim() || saving) return;
     setSaving(true);
-    const saved = await onEdit({ set: { [name.trim()]: typed(kind, value) } }).catch(() => false);
+    const saved = await onEdit({ set: { [name.trim()]: kind === "link" && several ? links : typed(kind, value) } }).catch(() => false);
     setSaving(false);
     if (saved) onClose();
   }
@@ -76,8 +81,10 @@ export function AddProperty({ at, media, properties, type, types = [], free = fa
             <KindTiles kinds={KINDS.map((id) => ({ id, icon: LOOK_ICONS[id], label: lookLabel(id) }))} value={kind} disabled={saving}
               onPick={(next) => { if (next !== kind) { setKind(next); setValue(next === "checkbox" ? "true" : ""); } }} />
             {kind === "checkbox" ? <label className="add-check"><input type="checkbox" className="prop-check" checked={value === "true"} disabled={saving} onChange={(event) => setValue(String(event.currentTarget.checked))} />{t("properties.checked", "Checked")}</label>
-              : kind === "link" ? <Suspense fallback={null}><LinkEditor host={media.host} name={name.trim() || t("properties.value", "Property value")} value={value || null} onSave={(next) => setValue(typeof next === "string" ? next : "")} />
-                {value && <p className="bv-faint" role="status">{value.replace(/^\[\[|\]\]$/g, "")}</p>}</Suspense>
+              : kind === "link" ? <Suspense fallback={null}>
+                <AllowSeveral value={several} disabled={saving} onChange={(on) => { setSeveral(on); if (on) setLinks(value ? [value] : []); else setValue(typeof links[0] === "string" ? links[0] : ""); }} />
+                {several ? <LinksEditor host={media.host} name={name.trim() || t("properties.value", "Property value")} items={links} onChange={setLinks} /> : <><LinkEditor host={media.host} name={name.trim() || t("properties.value", "Property value")} value={value || null} onSave={(next) => setValue(typeof next === "string" ? next : "")} />
+                {value && <p className="bv-faint" role="status">{plainLink(value)}</p>}</>}</Suspense>
               : <input aria-label={t("properties.value", "Property value")} type={kind === "number" ? "number" : kind === "date" ? "date" : "text"} value={value} disabled={saving}
                 placeholder={kind === "list" ? t("properties.listHint", "One, two, three") : t("properties.valueHint", "Value")} onChange={(event) => setValue(event.currentTarget.value)} />}
             <div className="add-foot"><button type="submit" className="primary" disabled={saving || !name.trim()}>{t("common.add", "Add")}</button></div>

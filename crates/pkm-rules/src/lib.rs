@@ -13,7 +13,9 @@ mod daily;
 mod inbox;
 
 pub use api::{Change, Trial, call, tasks_with_filter};
-pub use daily::{DailyRule, daily_day, daily_settings, is_daily, stamp_daily};
+pub use daily::{
+    DailyPlace, DailyRule, daily_day, daily_settings, is_daily, plan_saved, stamp_daily,
+};
 pub use inbox::{
     CapturePlan, Done, DoneTo, InboxEntry, InboxGroup, InboxRules, NewCapture, SetProperty,
     capture, group, inbox_source,

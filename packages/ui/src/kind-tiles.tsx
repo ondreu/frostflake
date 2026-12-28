@@ -1,7 +1,13 @@
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 
-/** The kinds a new property can have, each with its sign: one glance instead of a closed list. */
+/** Whether a link property holds one link or several. */
+export function AllowSeveral({ value, disabled, onChange }: { value: boolean; disabled?: boolean; onChange: (value: boolean) => void }) {
+  return <label className="kind-several"><span>{t("objects.allowSeveral", "Allow several")}</span>
+    <input type="checkbox" className="prop-check" data-allow-several checked={value} disabled={disabled} onChange={(event) => onChange(event.currentTarget.checked)} /></label>;
+}
+
+/** The kinds a property can have, each with its sign: one glance instead of a closed list. */
 export function KindTiles<Kind extends string>({ kinds, value, disabled, onPick }: {
   kinds: readonly { id: Kind; icon: IconName; label: string }[]; value: Kind; disabled?: boolean; onPick: (kind: Kind) => void;
 }) {

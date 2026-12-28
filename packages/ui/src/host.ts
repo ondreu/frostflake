@@ -235,6 +235,8 @@ export type ObjectProperty = {
   kind: "text" | "number" | "date" | "checkbox" | "list" | "link";
   /** The type a `link` property points at. */
   target?: string;
+  /** A `link` property that holds several links; a note keeps them as a list. */
+  many?: boolean;
   /** The value a property takes when the caller and the template set none. */
   default?: Json;
   /** The options a text property offers. */
@@ -683,7 +685,10 @@ export type BaseResult = {
   /** Notes that match, before the view's own limit. */
   total: number;
   /** Rows in the view: within its limit, and with what was searched for. */
+  /** A note that stands in several groups counts in each. */
   shown: number;
+  /** The notes and files among those rows, each counted once. */
+  notes: number;
   /** Another one when other rows are shown or in another order. */
   order: string;
   /** Files may have changed since these rows were read: ask again without `changed`. */
@@ -1037,11 +1042,11 @@ export type FolderPlan = {
 export type NotebookKind = "folders" | "objects";
 export type NotebookPropertyKind = "text" | "number" | "date" | "checkbox" | "list" | "link";
 export type SchemaChange =
-  | { action: "add"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; choices?: string[]; stars?: number; /** `created` or `updated`, kept by the app. */ auto?: true }
+  | { action: "add"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; many?: boolean; choices?: string[]; stars?: number; /** `created` or `updated`, kept by the app. */ auto?: true }
   | { action: "remove"; key: string }
   | { action: "rename"; key: string; to: string }
   /** Restates what the property is; objects keep their values. An empty preset clears it. */
-  | { action: "define"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; choices?: string[]; stars?: number }
+  | { action: "define"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; many?: boolean; choices?: string[]; stars?: number }
   | { action: "rename_choice"; key: string; from: string; to: string; /** The two options trade names in one step. */ swap?: true }
   /** Puts a property before another one, or last. */
   | { action: "move"; key: string; before?: string }
@@ -1084,7 +1089,7 @@ export type BulkChange =
   /** In every note, template and saved view. */
   | { action: "rename_property"; key: string; to: string }
   /** Values that do not fit stay as written and are named in the notices. */
-  | { action: "change_kind"; key: string; kind: NotebookPropertyKind; target?: string }
+  | { action: "change_kind"; key: string; kind: NotebookPropertyKind; target?: string; many?: boolean }
   /** What new objects of the type start from; null is the type's own template. */
   | { action: "default_template"; name: string; template: string | null }
   /** The template and the objects without a value, or with the template's one, get this; null takes it away again. */

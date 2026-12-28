@@ -28,6 +28,8 @@ export type PreviewProps = {
   taskRefresh?: number;
   /** An object notebook: its types, and what to do when a property of one changed. */
   objects?: { types: ObjectType[]; onTypeChanged?: (said: Said) => void };
+  /** The day this note is about, where the view already knows it. */
+  day?: string;
   /** On the phone: the type chip under the title opens "Change type". */
   onChangeType?: () => void;
   /** Side panel destination on wide workspaces, or undefined for the inline phone layout. */
