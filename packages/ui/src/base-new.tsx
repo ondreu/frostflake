@@ -6,8 +6,8 @@ import { t } from "./i18n";
 import { baseNames, newBasePath, newBaseSource, type BaseCovers } from "./new-base.ts";
 
 /** Name a new base and say which notes belong in it; the columns come from those notes. */
-export function NewBaseDialog({ host, folder, mobile, onClose, onCreated }: {
-  host: NoteHost; folder: string; mobile: boolean; onClose: () => void; onCreated: (path: string) => void;
+export function NewBaseDialog({ host, folder, mobile, title = t("bases.newBase", "New base"), onClose, onCreated }: {
+  host: NoteHost; folder: string; mobile: boolean; title?: string; onClose: () => void; onCreated: (path: string) => void;
 }) {
   const [name, setName] = useState("");
   const [folders, setFolders] = useState<string[]>([]);
@@ -42,14 +42,14 @@ export function NewBaseDialog({ host, folder, mobile, onClose, onCreated }: {
     if (!ready || busy) return;
     setBusy(true);
     try {
-      const made = await host.createBaseFile!({ path: newBasePath(folder, await baseNames(host), name.trim() || undefined), source: await newBaseSource(host, covers) });
+      const made = await host.createBaseFile!({ path: newBasePath(folder, await baseNames(host), name.trim() || title), source: await newBaseSource(host, covers) });
       onCreated(made.path);
     } catch (failure) {
       setProblem(errorMessage(failure));
       setBusy(false);
     }
   }
-  return <Popover label={t("bases.newBase", "New base")} title={t("bases.newBase", "New base")} sheet={mobile} onClose={onClose}>
+  return <Popover label={title} title={title} sheet={mobile} onClose={onClose}>
     <form className="bv-form" onSubmit={(event) => { event.preventDefault(); void create(); }}>
       <label>{t("common.name", "Name")}<input autoFocus data-autofocus value={name} placeholder={t("bases.newBaseExample", "Projects")} onChange={(event) => { setName(event.currentTarget.value); setProblem(""); }} /></label>
       <fieldset className="bv-covers"><legend>{t("bases.covers", "Which notes belong here?")}</legend>
@@ -59,7 +59,7 @@ export function NewBaseDialog({ host, folder, mobile, onClose, onCreated }: {
           {(offers[covers.by].includes(covers.value) || !covers.value ? offers[covers.by] : [covers.value, ...offers[covers.by]]).map((value) => <option key={value} value={value}>{covers.by === "tag" ? `#${value}` : value}</option>)}</select>}
       </fieldset>
       <p className="bv-faint" role="status">{preview ? `${preview.total === 1 ? t("bases.oneNote", "1 note") : t("bases.notes", "{count} notes", { count: preview.total })} · ${preview.columns.join(", ")}` : "\u00a0"}</p>
-      <p className="bv-faint">{t("bases.newBaseHint", "A base only shows notes. It never moves or changes them, and you can change all of this later.")}</p>
+      <p className="bv-faint">{t("bases.newBaseHint", "It only shows notes and never moves or changes them. You can change all of this later.")}</p>
       {problem && <p className="bv-problem" role="alert">{problem}</p>}
       <div className="bv-line"><span className="grow" /><button type="button" className="ghost" onClick={onClose}>{t("common.cancel", "Cancel")}</button>
         <button type="submit" className="primary" disabled={!ready || busy}>{t("bases.create", "Create")}</button></div>

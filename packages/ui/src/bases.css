@@ -16,7 +16,6 @@
 
 /* ---------- views ---------- */
 .bv-tabs { display: flex; align-items: center; gap: var(--space-2); min-width: 0; border-bottom: 1px solid var(--color-border); }
-.bv-tabs > .bv-new { flex: none; }
 .bv-tablist { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .bv-tablist::-webkit-scrollbar { display: none; }
 .bv-tablist [role="tab"] {

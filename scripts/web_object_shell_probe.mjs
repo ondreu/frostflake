@@ -394,7 +394,22 @@ async function objectButtons(browser, kind, viewport, theme, template) {
     const { page, errors } = await open(context, kind, { objects: true, extra: [{ path: BYTE_CHECK, source: BYTE_SOURCE }] });
     const nav = await showObjects(page, phone);
     const settings = theme === "light";
-    if (!template || !settings) await nav.locator('[data-object-row="type:Task"]').click();
+    if (!template) {
+      // The page of all views makes one, as the page of a type makes an object.
+      await nav.locator('[data-object-row="views"]').click();
+      const fresh = phone ? page.getByRole("button", { name: "New view", exact: true }).last() : page.locator('[data-new-file="views"]');
+      await fresh.waitFor({ timeout: 5000 });
+      await shot(page, label + "-views");
+      await fresh.click();
+      const form = page.getByRole("dialog", { name: "New view" });
+      await form.getByRole("textbox", { name: "Name" }).fill("My plants");
+      await shot(page, label + "-new");
+      await form.getByRole("button", { name: "Create", exact: true }).click();
+      await (phone ? page.getByText("My plants", { exact: true }) : page.getByRole("heading", { name: "My plants" })).first().waitFor();
+      await page.locator(".bv-tabs").waitFor();
+      assert.ok(await page.evaluate(async () => (await window.pkmSpike.store.list()).some((file) => (file.path ?? file).endsWith("My plants.base"))));
+      await (await showObjects(page, phone)).locator('[data-object-row="type:Task"]').click();
+    } else if (!settings) await nav.locator('[data-object-row="type:Task"]').click();
     if (template) {
       if (settings) await openTypeSettings(page, phone, "Task");
       else await page.locator("[data-edit-type]").click();
