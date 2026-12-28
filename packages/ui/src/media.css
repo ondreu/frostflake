@@ -32,11 +32,14 @@
 .note-picture-face[data-media="file"], .note-picture-face[data-media="url"] { width: auto; }
 .note-media-add { height: 28px; min-height: 28px; padding-inline: var(--space-3); color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 450; }
 .note-media-add:first-child { margin-inline-start: calc(-1 * var(--space-3)); }
-.type-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
-.type-line > .type-chip-row { margin: 0; }
-.type-line-adds { display: inline-flex; gap: var(--space-1); }
-.type-line .note-media-add { height: 26px; min-height: 26px; margin: 0; padding-inline: var(--space-2); font-size: var(--type-label); opacity: .75; }
-.type-line .note-media-add:is(:hover, :focus-visible) { opacity: 1; }
+.note-type-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.note-type-line > .type-chip-row { margin: 0; }
+/* A template is saved from the end of the line; what can be added stays by the type. */
+.note-type-line > .primary { margin-inline-start: auto; }
+@media (min-width: 821px) { .note-type-line > .primary { order: 1; } }
+.note-type-adds { display: inline-flex; gap: var(--space-1); }
+.note-type-line .note-media-add { height: 26px; min-height: 26px; margin: 0; padding-inline: var(--space-2); font-size: var(--type-label); opacity: .75; }
+.note-type-line .note-media-add:is(:hover, :focus-visible) { opacity: 1; }
 .note-media .note-cover-change { height: 28px; min-height: 28px; padding-inline: var(--space-3); font-size: var(--type-label); }
 .media-picker:focus { outline: none; }
 .media-line { flex-wrap: wrap; }
@@ -48,7 +51,7 @@
 /* A card on a canvas has no room for them. */
 .canvas-card-editor .note-media { display: none; }
 @media (pointer: coarse) {
-  .type-line .note-media-add { height: 36px; min-height: 36px; }
+  .note-type-line .note-media-add { height: 36px; min-height: 36px; }
   .note-media .note-cover-change { opacity: 1; width: var(--target-touch); height: var(--target-touch); padding: 0; justify-content: center; }
   .note-cover-change > span { display: none; }
   .note-media-add { height: var(--target-touch); min-height: var(--target-touch); }

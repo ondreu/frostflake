@@ -143,7 +143,7 @@ async function scenario(viewport, theme) {
   const note = async (type, path) => { await list(`type:${type}`); await page.locator(`[data-note-path="${path}"]`).first().click(); await page.locator(".doc-scroll .preview .unit").first().waitFor(); };
   const media = page.locator("[data-note-media]");
   /** What is not there yet is offered beside the type. */
-  const offers = page.locator(".type-line");
+  const offers = page.locator(".note-type-line");
   const card = (path) => page.locator(`.bv-card[data-path="${path}"]`);
   const drawn = (image) => until("the picture", () => image.evaluate((node) => node.complete && node.naturalWidth).catch(() => 0));
   /** The note as it should be: only the cover's line is another (and the day the app keeps). */
