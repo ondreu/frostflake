@@ -5,7 +5,7 @@ import test from "node:test";
 register(new URL("./ts-transform-loader.mjs", import.meta.url).href, import.meta.url);
 const { hideRelayTokens, relaySocket } = await import("../src/mesh-socket.ts");
 const { freeName } = await import("../src/mesh-join.ts");
-const { relayProblem } = await import("../src/mesh.ts");
+const { codeError, relayProblem } = await import("../src/mesh-words.ts");
 
 const token = "ab".repeat(32);
 

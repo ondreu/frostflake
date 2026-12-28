@@ -18,7 +18,7 @@ use pkm_mesh_native::{
     noise::NoiseConn,
     pair::{
         CallOptions, HostOptions, HostProblem, Invite, InviteError, JoinOptions, JoinProblem,
-        JoinStatus, Joiner, PairingHost, PairingStatus, ShowOptions,
+        JoinStatus, Joiner, KeptOff, PairingHost, PairingStatus, ShowOptions,
     },
     relay::{KeptRelay, PUBLIC, PUBLIC_HOST, RelayChoice, RelayLink},
     service::{LanSettings, MeshService},
@@ -1117,7 +1117,12 @@ fn a_member_looks_on_the_public_relay_only_when_the_user_chose_nothing() {
             let hosts = here.hosts();
             assert_eq!(hosts.is_empty(), !asked, "{choice:?}");
             assert!(hosts.iter().all(|host| host == PUBLIC_HOST));
-            assert_eq!((relay.is_some(), kept_off), (asked, !asked), "{choice:?}");
+            let expected = match choice {
+                RelayChoice::Unset => None,
+                RelayChoice::Off => Some(KeptOff::Off),
+                RelayChoice::On(_) => (!asked).then_some(KeptOff::Own),
+            };
+            assert_eq!((relay.is_some(), kept_off), (asked, expected), "{choice:?}");
         }
     }
     member.stop();

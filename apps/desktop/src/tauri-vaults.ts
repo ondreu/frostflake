@@ -82,7 +82,8 @@ export const mobileVaults: VaultHost = {
   copyHearthArtifact: tauriVaults.copyHearthArtifact,
   openFolder: tauriVaults.openFolder,
   showWelcome,
-  forgetVault: tauriVaults.forgetVault,
+  // Deletes for good: a phone has no trash for folders.
+  forgetVault: tauriVaults.trashVault!,
   forgetDeletes: true,
   join: tauriVaults.join,
 };

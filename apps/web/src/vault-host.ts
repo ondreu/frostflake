@@ -11,6 +11,7 @@ import { forgetVectors } from "./search-vectors.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
 import { requestPersistence } from "./persistence.ts";
 import { lazyJoinHost } from "./mesh-lazy.ts";
+import { forgetWay } from "./sync-way.ts";
 import { forgetMesh, stopForDeletion, withoutMesh } from "./mesh-state.ts";
 import { WELCOME_URL } from "./boot-choice.ts";
 import {
@@ -104,6 +105,7 @@ export function webVaultHost(
         await deleteStore(vault.store, vault.location);
         list.forget(vault.id);
         await forgetMesh(vault.id).catch(() => undefined);
+        forgetWay(`${vault.id}-`);
       });
       dropKeptDrawings(vault.id);
       await forgetVectors(vault.id).catch(() => undefined);

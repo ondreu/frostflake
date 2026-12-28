@@ -210,6 +210,8 @@ export interface SyncRunner {
    * checkpoint resumes). Only runners for durable devices have it.
    */
   rotate?(settingsJson: string, fresh: boolean): Promise<string>;
+  /** Ends at once whatever still runs. */
+  close?(): void;
 }
 
 /** Runs the engine on this thread, over `host`. */
@@ -311,6 +313,11 @@ export function workerRunner(location: SyncLocation): SyncRunner {
     readVersion: (settingsJson, path, revision) =>
       call<{ path: string; revision: string; source: string }>({ op: "readVersion", settingsJson, path, revision }),
     confirmRestore: (settingsJson, notice) => call<boolean>({ op: "confirmRestore", settingsJson, notice }),
+    close() {
+      worker.terminate();
+      for (const one of waiting.values()) one.reject(new Error("Sync was turned off."));
+      waiting.clear();
+    },
   };
 }
 
@@ -319,7 +326,10 @@ export type Timing = {
   /** Spacing between fresh rotations; the default is ROTATION_SPACING_MS. */
   rotationSpacingMs?: number;
   rotationPerDay?: number;
+  /** How long a round in progress may take to finish when sync is turned off. */
+  stopMs?: number;
 };
+const STOP_MS = 5000;
 export const TIMING: Timing = { debounceMs: 500, intervalMs: 30_000, minBackoffMs: 1000, maxBackoffMs: 60_000, pollSeconds: 25 };
 
 /**
@@ -366,7 +376,9 @@ export class WebSync {
   private rotation: Omit<NonNullable<SyncStatus["key_rotation"]>, "retry_in_seconds"> | null = null;
   private policy: RotationPolicy | null = null;
 
-  constructor(private settings: SyncSettings, private runner: SyncRunner, private timing: Timing = TIMING) {
+  constructor(private settings: SyncSettings, private runner: SyncRunner, private timing: Timing = TIMING,
+    /** Waits for the vault to go this way and for nothing else to sync it; null when it goes another way (sync-way.ts). */
+    private hold: (signal: AbortSignal) => Promise<(() => void) | null> = async () => () => {}) {
     this.settingsJson = JSON.stringify(settings);
     this.backoff = timing.minBackoffMs;
     this.rotationBackoff = timing.minBackoffMs;
@@ -381,6 +393,9 @@ export class WebSync {
 
   private channel: BroadcastChannel | null = null;
   private leading = false;
+  /** Ended for good; `stopped` alone can be a failure that the user resolves. */
+  private readonly over = new AbortController();
+  private onIdle = () => {};
   private release: (() => void) | null = null;
 
   /**
@@ -409,27 +424,44 @@ export class WebSync {
       if (lock) return this.lead();
       this.status.other_tab = true;
       this.changed();
-      return navigator.locks.request(name, () => this.lead());
-    });
+      return navigator.locks.request(name, { signal: this.over.signal }, () => this.lead());
+    }).catch(() => undefined);
   }
 
-  private lead(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
+  private async lead(): Promise<void> {
+    if (this.stopped) return;
+    const free = await this.hold(this.over.signal);
+    if (!free) return;
+    if (this.stopped) return free();
     this.leading = true;
     this.status.other_tab = false;
     this.changed();
     this.schedule(0);
     void this.poll();
-    return new Promise((resolve) => (this.release = resolve));
+    return new Promise((resolve) => (this.release = () => { free(); resolve(); }));
   }
 
+  /**
+   * Ends sync in this tab. A round in progress gets a moment to finish; one
+   * that cannot, without a network say, is cut like a closed tab cuts it, and
+   * what it had not sent is sent when sync starts again. Only then may
+   * anything else sync the vault.
+   */
   stop() {
+    if (this.over.signal.aborted) return;
+    this.over.abort();
     this.stopped = true;
     // A rotation already running finishes (the engine cannot be interrupted); none starts.
     this.rotationRetryAt = null;
     window.clearTimeout(this.timer);
     this.channel?.close();
-    this.release?.();
+    const free = () => {
+      window.clearTimeout(cut);
+      this.runner.close?.();
+      this.release?.();
+    };
+    const cut = window.setTimeout(free, this.running ? this.timing.stopMs ?? STOP_MS : 0);
+    this.onIdle = free;
   }
 
   /** Call after every local write, so it syncs shortly. */
@@ -589,6 +621,7 @@ export class WebSync {
       this.status.rounds += 1;
       this.running = false;
       this.changed();
+      this.onIdle();
     }
     if (this.again || this.writes > writesBefore) {
       this.again = false;

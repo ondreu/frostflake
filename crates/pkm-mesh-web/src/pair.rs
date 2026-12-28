@@ -51,8 +51,9 @@ enum View {
         network: &'static str,
         vpn: bool,
         relay: Option<RelayView>,
-        /// The new device waits on a relay that this one does not use.
-        kept_off: bool,
+        /// `own`: the new device waits on the relay every app knows, and this
+        /// one uses its own.
+        kept_off: Option<&'static str>,
     },
     Approve {
         name: String,
@@ -172,7 +173,7 @@ impl Window {
                     network: "none",
                     vpn: false,
                     relay: None,
-                    kept_off,
+                    kept_off: Some("own"),
                 })
             } else {
                 Stage::Open { left: false }
@@ -272,7 +273,7 @@ impl Window {
                 network: "none",
                 vpn: false,
                 relay: Some(self.place.standing()),
-                kept_off: false,
+                kept_off: None,
             });
         }
     }

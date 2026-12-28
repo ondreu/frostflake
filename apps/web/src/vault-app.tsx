@@ -5,7 +5,7 @@ import { ConflictReview, conflictStore, reviewLabel, useConflicts, type Conflict
 import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui/src/pending-conflicts.tsx";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings.tsx";
-import { meshOr, ServerAddDevice, ServerDevices, setupStart, SyncSetup, useSetupState, type SetupStart } from "../../../packages/ui/src/sync-setup.tsx";
+import { meshOr, PauseSync, ServerAddDevice, ServerDevices, setupStart, SwitchSync, SyncSetup, useSetupState, type SetupStart } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
 import { otherMembers, type DeviceMap } from "../../../packages/ui/src/devices.ts";
 import { SyncFold, SyncStatusCard, SyncWays } from "../../../packages/ui/src/sync-page.tsx";
@@ -42,6 +42,7 @@ import { VaultList, type BrowserVault } from "./vaults.ts";
 import { persistenceState, requestPersistence } from "./persistence.ts";
 import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, rotationTiming, type SyncSettings, type SyncStatus } from "./sync.ts";
 import { loadSyncConfig, loadSyncPublicConfig, saveSyncConfig } from "./server-config.ts";
+import { wayStore, type WayStore } from "./sync-way.ts";
 import { createStarter, type SyncStarter } from "./sync-start.ts";
 import { webSetupHost } from "./setup-host.ts";
 import { lazyJoinHost } from "./mesh-lazy.ts";
@@ -91,7 +92,15 @@ const syncStore = (() => {
       if (sync && sync !== next) sync.stop();
       sync = next;
       problem = null;
-      next.subscribe(() => { status = next.current(); emit(); });
+      next.subscribe(() => { if (sync === next) { status = next.current(); emit(); } });
+    },
+    /** The vault goes another way now, or none. */
+    end() {
+      if (!sync) return;
+      sync.stop();
+      sync = null;
+      status = null;
+      emit();
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -247,13 +256,16 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
 /** The browser has no folder preference: say so instead of pretending. */
 const vaultHostStub = { defaultFolder: async () => null };
 
-function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles, reread, statePrefix, syncStart, setup, meshVault }: {
+function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles, reread, statePrefix, syncStart, setup, meshVault, vaultName, way }: {
   host: NoteHost; conflicts: ConflictStore; open: (path: string) => void; busy: boolean; canWrite: boolean;
   refreshFiles: () => void;
   /** Shows the open notes again. */
   reread: () => void;
   /** The vault, when it can join a device group. */
   meshVault: MeshVault | null;
+  vaultName: string;
+  /** Which way the vault syncs, in every tab. */
+  way: WayStore;
   /** The sync state's name, before the server's vault ID. */
   statePrefix: string;
   setup?: SetupStart;
@@ -283,26 +295,19 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
   useEffect(() => {
     setConfigured(loadSyncPublicConfig(statePrefix) !== null);
   }, [statePrefix]);
-  async function startSaved() {
-    const sync = await syncStart.start();
-    if (!sync) return;
-    setConfigured(true);
-    setMessage("");
-  }
   const hasMesh = useHasMesh();
   const mesh = useMesh();
   // Joining writes the first notes before the mesh here runs and can say so.
   const joined = useRef(() => {});
   joined.current = () => { refreshFiles(); reread(); };
-  const setupHost = useMemo(() => webSetupHost(statePrefix, () => { void startSaved(); }, meshVault ? lazyJoinHost(() =>
-    import("./mesh-join.ts").then(({ webJoinHost }) => webJoinHost(new VaultList(localStorage), () => {}, meshVault,
-      () => { joined.current(); void meshStore.start(meshVault); }))) : undefined), [statePrefix, syncStart, meshVault]);
-  useEffect(() => {
-    if (!configured || syncStore.sync()) return;
-    let live = true;
-    void syncStart.start().then((sync) => { if (live && sync) setConfigured(true); });
-    return () => { live = false; };
-  }, [configured, syncStart]);
+  const setupHost = useMemo(() => {
+    const joining = meshVault ? lazyJoinHost(() =>
+      import("./mesh-join.ts").then(({ webJoinHost }) => webJoinHost(new VaultList(localStorage), () => {}, meshVault,
+        () => { joined.current(); way.choose("mesh"); }))) : undefined;
+    return webSetupHost(statePrefix, way, joining && meshVault ? { vault: meshVault, name: vaultName, joining } : undefined);
+  }, [statePrefix, way, meshVault, vaultName]);
+  const chosen = useSyncExternalStore(way.subscribe, way.get);
+  useEffect(() => { setConfigured(loadSyncPublicConfig(statePrefix) !== null); }, [chosen, status, statePrefix]);
   async function start() {
     const trimmed = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, value.trim()])) as SyncSettings;
     const problem = syncProblem(trimmed);
@@ -312,6 +317,7 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
     }
     try {
       await saveSyncConfig(statePrefix, trimmed);
+      way.choose("server");
       const sync = await syncStart.start();
       if (!sync) {
         setMessage(syncStart.problem() ?? "Sync could not start.");
@@ -340,13 +346,19 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
         open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
   </>;
   const running = !!(status || syncStore.sync());
-  const off = useSetupState(setupHost);
-  const page = <>
+  const [changes, setChanges] = useState(0);
+  const now = chosen === "mesh" && hasMesh ? "mesh" : chosen === "server" && (running || configured) ? "server" : null;
+  const off = useSetupState(setupHost, `${chosen} ${now} ${changes}`);
+  const changed = () => setChanges((count) => count + 1);
+  const isSetUp = (one: "mesh" | "server") => off.state?.set_up?.includes(one) ?? false;
+  const change = (one: "mesh" | "server") => <SwitchSync host={setupHost} way={one} now={now} setUp={isSetUp(one)} onChanged={changed} />;
+  const pause = <PauseSync host={setupHost} onChanged={changed} />;
+  const page = now === "mesh" ? change("server") : now === null && isSetUp("server") ? <>{change("server")}{rules}</> : <>
     {running ? configured && <SetCard title={t("sync.devices", "Devices")}>
       <ServerDevices host={setupHost} refreshKey={devicesRefresh} thisDevice={live?.device} />
       <ServerAddDevice host={setupHost} onAdded={() => setDevicesRefresh((value) => value + 1)} />
     </SetCard> : !loaded ? <p className="sync-summary" role="status">Loading sync settings…</p> : <>
-      <SyncSetup host={setupHost} way="server" setup={off} start={setup} onStarted={() => { void startSaved(); }} />
+      <SyncSetup host={setupHost} way="server" setup={off} start={setup} onStarted={() => { setConfigured(true); setMessage(""); changed(); }} />
       <SyncFold className="sync-card" title={t("sync.manual", "Enter the values by hand (advanced)")}>
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (
@@ -373,21 +385,23 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
         {live.key_rotation_pending && <><dt>{t("sync.details.key", "Vault key")}</dt><dd>{t("sync.details.keyPending", "Switching to a new key")}</dd></>}
       </dl>
     </SyncFold>}
+    {now === "server" && pause}
   </>;
+  const meshPage = now === "mesh" && meshVault ? <Suspense fallback={null}><MeshPage rules={rules} setup={setupHost} pause={pause} /></Suspense>
+    : now === "server" || isSetUp("mesh") ? <>{change("mesh")}{now === null && rules}</>
+    : <><SyncSetup host={setupHost} way="mesh" setup={off} onStarted={changed} />{rules}</>;
   return (
     <div className="sync-settings-view">
-      <SyncWays ready={hasMesh || running || configured !== null} now={hasMesh ? "mesh" : running || configured ? "server" : null} start={setup ? "server" : null}
-        mesh={hasMesh && meshVault ? { page: <Suspense fallback={null}><MeshPage rules={rules} /></Suspense> }
-          : running || configured ? { why: t("sync.way.meshTaken", "This vault syncs through your server.") }
-          : meshOr(setupHost, <SyncSetup host={setupHost} way="mesh" setup={off} onStarted={() => {}} />)}
-        server={hasMesh ? { why: t("sync.way.serverTaken", "This vault syncs between your devices.") } : { page }}
+      <SyncWays ready={now !== null || !!off.state || !!off.failed} now={now} start={setup ? "server" : null}
+        mesh={meshOr(setupHost, meshPage)}
+        server={{ page }}
         status={<>
           {problem && <p className="sync-start-problem" role="alert">{problem}</p>}
-          {hasMesh && meshVault ? <Suspense fallback={null}><MeshStatus vault={meshVault} /></Suspense>
+          {now === "mesh" && meshVault ? <Suspense fallback={null}><MeshStatus vault={meshVault} /></Suspense>
             : live ? <SyncStatusCard glance={serverGlance(live, server)} tooLarge={live.too_large} restore={live.restore_notice}
               onConfirmRestore={() => void syncStore.sync()?.confirmRestore()} />
-            : running ? <p className="sync-summary" role="status">{SYNC_STATES.starting}</p>
-            : configured === false && <SyncStatusCard glance={offGlance(off.state?.problem)} />}
+            : now === "server" ? <p className="sync-summary" role="status">{SYNC_STATES.starting}</p>
+            : off.state && <SyncStatusCard glance={offGlance(off.state?.problem)} />}
           {reviews}
         </>} />
     </div>
@@ -498,13 +512,17 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
     ? { id: vault.id, kind: vault.store, name: store.name } : null;
   if (meshVault) Object.assign(host, meshVersions);
   const statePrefix = vault ? `${vault.id}-` : "vault-";
+  const way = wayStore(statePrefix);
   const syncStart = createStarter<SyncSettings, WebSync>({
-    load: () => loadSyncConfig(statePrefix),
+    async load() {
+      const saved = way.get() === "server" ? await loadSyncConfig(statePrefix) : null;
+      return way.get() === "server" ? saved : null;
+    },
     current: () => syncStore.sync(),
     create: (saved) => new WebSync(saved, workerRunner({
       kind: store.kind === "memory" ? "opfs" : store.kind, vault: store.name, state: `${statePrefix}${saved.vault_id}`,
       maxFileBytes: DEFAULT_MAX_FILE_BYTES, secrets: statePrefix,
-    }), rotationTiming(location.search)),
+    }), rotationTiming(location.search), (signal) => way.hold("server", signal)),
     set: (sync) => syncStore.set(sync),
     start: (sync) => sync.start(),
     report: (problem) => syncStore.report(problem),
@@ -516,8 +534,20 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
     if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(() => run(), { timeout: 2000 });
     else window.setTimeout(run, 1200);
   };
-  defer(() => { performance.mark("ff:vault:sync-start"); void syncStart.start(); });
-  if (meshVault && "locks" in navigator) defer(() => { void meshStore.start(meshVault).catch(() => undefined); });
+  /** Runs the way that was chosen, here or in another tab, and ends the other. */
+  const follow = () => {
+    const now = way.get();
+    if (now !== "server") syncStore.end();
+    if (now !== "mesh") meshStore.pause();
+    if (now === "server") {
+      // An attempt from before the choice finds nothing to start.
+      void syncStart.start().then((sync) => { if (!sync && way.get() === "server") return syncStart.start(); });
+    } else if (now === "mesh" && meshVault && "locks" in navigator) {
+      void meshStore.start(meshVault, way).then(() => meshStore.start(meshVault, way)).catch(() => undefined);
+    }
+  };
+  way.subscribe(follow);
+  defer(() => { performance.mark("ff:vault:sync-start"); follow(); });
   defer(() => { performance.mark("ff:vault:conflicts-start"); void conflicts.refresh(); });
   root.render(
     <SyncedEditor host={host} subtitle={vaultName} initialSettings={setup ? "sync" : undefined} vaultKey={vault?.id ?? directory?.id ?? `spike-${store.kind}`}
@@ -534,7 +564,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
           id: "sync", name: "Sync", icon: "sync",
           render: () => <SyncSettingsView host={host} conflicts={conflicts}
             open={(path) => void context.openPath(path)} busy={context.busy} canWrite={context.capabilities.write} refreshFiles={context.refreshFiles} reread={context.reread}
-            statePrefix={statePrefix} syncStart={syncStart} setup={setup} meshVault={meshVault} />,
+            statePrefix={statePrefix} syncStart={syncStart} setup={setup} meshVault={meshVault} vaultName={vaultName} way={way} />,
         },
         {
           id: "safety", name: t("safety.title", "Safety"), icon: "shield" as const,

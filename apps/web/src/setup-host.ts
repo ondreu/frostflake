@@ -2,7 +2,13 @@ import type {
   KitRestore, KitView, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
 } from "../../../packages/ui/src/sync-setup.tsx";
 import type { JoinHost } from "../../../packages/ui/src/pairing.tsx";
-import { loadSyncPublicConfig, saveSyncPublicConfig } from "./server-config.ts";
+import type { NewGroup } from "./mesh-group.ts";
+import { hasMesh } from "./mesh-state.ts";
+import { meshStore } from "./mesh-store.ts";
+import type { MeshVault } from "./mesh-types.ts";
+import { saveFile } from "./save-file.ts";
+import { loadSyncConfig, loadSyncPublicConfig, saveSyncPublicConfig } from "./server-config.ts";
+import type { WayStore } from "./sync-way.ts";
 
 /** Calls the dedicated setup worker; secrets stay there. */
 class SetupWorker {
@@ -37,56 +43,91 @@ class SetupWorker {
  * The browser's SyncSetupHost. The page passes only public settings and
  * user-entered words/codes; the worker owns the token and content key.
  */
-export function webSetupHost(stateKey: string, onStarted: () => void, joining?: JoinHost): SyncSetupHost {
+export function webSetupHost(stateKey: string, way: WayStore, /** The vault, when it can be a device, and what it is called. */
+  mesh?: { vault: MeshVault; name: string; joining: JoinHost }): SyncSetupHost {
   const worker = new SetupWorker();
   let kit: KitView | null = null;
   const save = async (server: string, vaultId: string, device: string) => {
     saveSyncPublicConfig(stateKey, { server, vault_id: vaultId, device });
   };
-  const unsupported = async <T,>(): Promise<T> => {
-    throw new Error("A browser cannot do this. Use the app on your computer or phone.");
+  /** The new group's kit, while it is on the screen. */
+  let group: NewGroup | null = null;
+  const vault = () => {
+    if (!mesh) throw new Error("This vault cannot sync between devices in the browser. Use the app on your computer or phone.");
+    return mesh;
+  };
+  const draft = () => {
+    if (!group) throw new Error("Start again: there is no recovery kit to save.");
+    return group;
   };
   return {
     async state(): Promise<SetupState> {
-      const saved = loadSyncPublicConfig(stateKey);
+      // The settings without their keys set nothing up.
+      const server = await loadSyncConfig(stateKey).then((saved) => saved !== null, () => false);
+      const device = mesh !== undefined && await hasMesh(mesh.vault.id).catch(() => false);
+      const chosen = way.get();
       return {
-        mode: saved ? "server" : "off",
+        mode: chosen === "server" && server ? "server" : chosen === "mesh" && device ? "mesh" : "off",
         can_set_up: true,
         reason: null,
         suggested_name: "Browser",
         problem: null,
+        set_up: [...(device ? ["mesh" as const] : []), ...(server ? ["server" as const] : [])],
       };
     },
-    ...(joining ? { joining, joinsOnly: true } : {}),
-    newKit: unsupported,
-    createGroup: unsupported,
-    addDevice: unsupported,
-    pairing: async () => null,
-    answerPairing: unsupported,
-    cancelPairing: unsupported,
-    removeDevices: unsupported,
+    browser: true,
+    use: async (next) => way.choose(next ?? "off"),
+    ...(mesh ? { joining: mesh.joining, readCode: mesh.joining.readCode } : {}),
+    async newKit() {
+      vault();
+      group?.end();
+      const { NewGroup } = await import("./mesh-group.ts");
+      group = new NewGroup();
+      return group.kit();
+    },
+    async createGroup(name, answers) {
+      const { vault: files, name: notebook } = vault();
+      await draft().create(files, name, notebook, answers);
+      group = null;
+      way.choose("mesh");
+    },
+    addDevice: async () => {
+      const { name } = vault();
+      const running = await meshStore.ready();
+      await running.addDevice(name);
+      return await running.pairing() ?? { state: "ended" };
+    },
+    async findDevice(code) {
+      const { name } = vault();
+      await (await meshStore.ready()).callDevice(name, code);
+    },
+    pairing: async () => await meshStore.mesh()?.pairing() ?? null,
+    answerPairing: async (approve) => meshStore.mesh()?.answerPairing(approve),
+    cancelPairing: async () => meshStore.mesh()?.cancelPairing(),
+    removeDevices: async (fingerprints) => (await meshStore.ready()).removeDevices(fingerprints),
     async serverNeedsKit() {
       return worker.call<boolean>({ op: "kitNeeds", stateKey });
     },
     async serverNewKit(passphrase = ""): Promise<KitView> {
+      group?.end();
+      group = null;
       kit = await worker.call<KitView>({ op: "kitNew", passphrase });
       return kit;
     },
     async saveKit() {
+      if (group) {
+        await group.saveKit();
+        return true;
+      }
       if (!kit) throw new Error("Start again: there is no recovery kit to save.");
       const text = `Frostflake device group recovery kit. Keep this file private and safe; it can restore access if devices are lost.\n${kit.words.join(" ")}\n`;
-      const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-      try {
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "Frostflake recovery kit.txt";
-        link.click();
-      } finally {
-        URL.revokeObjectURL(url);
-      }
+      saveFile("Frostflake recovery kit.txt", new TextEncoder().encode(text));
       return true;
     },
     async discardKit() {
+      group?.end();
+      group = null;
+      if (!kit) return;
       kit = null;
       await worker.call({ op: "kitDiscard" });
     },
@@ -96,14 +137,14 @@ export function webSetupHost(stateKey: string, onStarted: () => void, joining?: 
         : { op: "claim", stateKey, server: address, code: setupCode, name, answers });
       kit = null;
       await save(result.server, result.vault_id, result.device);
-      onStarted();
+      way.choose("server");
     },
     async serverJoin(address: string, code: string, name: string) {
       const result = await worker.call<{ server: string; vault_id: string; device: string }>({
         op: "join", stateKey, address, code, name,
       });
       await save(result.server, result.vault_id, result.device);
-      onStarted();
+      way.choose("server");
     },
     async serverConfigured() {
       return loadSyncPublicConfig(stateKey) !== null;

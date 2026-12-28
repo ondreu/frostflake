@@ -97,9 +97,8 @@ pub enum PairingStatus {
         network: &'static str,
         vpn: bool,
         relay: Option<RelayStanding>,
-        /// It waits on the relay every app knows, and this device's user has
-        /// turned relays off or named their own.
-        kept_off: bool,
+        /// Why this device did not look on the relay where new devices wait.
+        kept_off: Option<KeptOff>,
     },
     /// A device proved the code. `fingerprint` is shown on both screens.
     Approve {
@@ -217,10 +216,21 @@ pub struct CallOptions {
     pub adopt: Option<Adopt>,
 }
 
+/// A new device waits on the relay every app knows, and this one does not go
+/// there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeptOff {
+    /// The user turned relays off.
+    Off,
+    /// The user has their own.
+    Own,
+}
+
 /// What the member needs to find the new device.
 struct Calling {
     look: Arc<Look<Host>>,
-    kept_off: bool,
+    kept_off: Option<KeptOff>,
 }
 
 /// How the member meets the new device.
@@ -355,7 +365,13 @@ impl PairingHost {
         }
         .filter(|link| Some(link) == options.common_relay.as_ref())
         .filter(|_| invite.code.on_known_relay());
-        let kept_off = link.is_none() && invite.code.on_known_relay();
+        let kept_off = match &options.relay {
+            _ if link.is_some() || !invite.code.on_known_relay() => None,
+            RelayChoice::Off => Some(KeptOff::Off),
+            RelayChoice::On(_) => Some(KeptOff::Own),
+            // This app knows no such relay.
+            RelayChoice::Unset => None,
+        };
         let relay = options.meeting.zip(link);
         let through = relay.as_ref().map(|(_, link)| link.clone());
         let spent = tries.spent();
@@ -508,7 +524,10 @@ impl Shared {
                 network,
                 vpn,
                 relay,
-                kept_off: matches!(&self.means, Means::Call(it) if it.kept_off),
+                kept_off: match &self.means {
+                    Means::Call(it) => it.kept_off,
+                    Means::Door(_) => None,
+                },
             }),
         };
     }
