@@ -2702,6 +2702,10 @@ struct PreviewBulkChange {
     /// {"action":"default_template","name":"Book","template":
     /// "Templates/Novel.md"} sets the template new objects of a type start
     /// from (no template: the type's own).
+    /// {"action":"fill_property","name":"Book","key":"cover","value":
+    /// "[[shelf.png]]"} gives the type's template and every object without
+    /// one this text; an object's own value stays (no value: takes the
+    /// template's one away again).
     change: serde_json::Value,
 }
 

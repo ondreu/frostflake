@@ -791,3 +791,66 @@ fn a_merged_type_brings_no_default_template() {
     assert_eq!(all, ["Templates/Draft.md", "Templates/Paper.md"]);
     assert_eq!(default, None);
 }
+
+#[test]
+fn one_value_reaches_every_object_without_its_own() {
+    let mut vault = vault(&[
+        ("None.md", "---\ntype: Book\nauthor: é\n---\nText\n"),
+        (
+            "Empty.md",
+            "---\r\ntype: Book\r\ncover: # later\r\n---\r\nText\r\n",
+        ),
+        ("Own.md", "---\ntype: Book\ncover: \"[[mine.png]]\"\n---\n"),
+        ("Paper.md", "---\ntype: Paper\n---\n"),
+        ("Plain.md", "No type\n"),
+    ]);
+    let before: BTreeMap<String, String> = vault.notes.iter().cloned().collect();
+    let fill = |value: Option<&str>| BulkChange::FillProperty {
+        name: "Book".into(),
+        key: "cover".into(),
+        value: value.map(str::to_owned),
+    };
+    let cover = |files: &BTreeMap<String, String>, path: &str| {
+        pkm_objects::join::values(&files[path])
+            .unwrap()
+            .get("cover")
+            .cloned()
+    };
+    let mut keep = |value: Option<&str>| {
+        let made = plan(&vault, &fill(value)).unwrap();
+        let after = apply(&vault, &made);
+        for (path, text) in &mut vault.notes {
+            text.clone_from(&after[path]);
+        }
+        (made.objects, after)
+    };
+    let (objects, after) = keep(Some("[[shelf.png]]"));
+    assert_eq!(objects, ["Empty.md", "None.md"]);
+    for path in ["Templates/Book.md", "None.md", "Empty.md"] {
+        assert_eq!(cover(&after, path), Some("[[shelf.png]]".into()), "{path}");
+    }
+    assert!(after["Empty.md"].ends_with("\r\n---\r\nText\r\n"));
+    for path in ["Own.md", "Paper.md", "Plain.md"] {
+        assert_eq!(after[path], before[path], "{path}");
+    }
+    // Another one goes to those that had the first; an own one still stays.
+    let (objects, after) = keep(Some("frostflake:dawn"));
+    assert_eq!(objects, ["Empty.md", "None.md"]);
+    assert_eq!(cover(&after, "None.md"), Some("frostflake:dawn".into()));
+    assert_eq!(after["Own.md"], before["Own.md"]);
+    // Taken away, nothing empty is left.
+    let (_, after) = keep(None);
+    assert_eq!(after["None.md"], before["None.md"]);
+    assert_eq!(cover(&after, "Templates/Book.md"), None);
+    assert_eq!(after["Own.md"], before["Own.md"]);
+    let asked = |key: &str| {
+        let change = BulkChange::FillProperty {
+            name: "Book".into(),
+            key: key.into(),
+            value: Some("x".into()),
+        };
+        refused(&vault, &change).0
+    };
+    assert_eq!(asked("type"), "reserved_property");
+    assert_eq!(asked(" "), "invalid_request");
+}

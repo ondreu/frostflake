@@ -562,7 +562,7 @@ async function previewBrowserType(
 
 /** The same plan as the native hosts make, from the whole notebook. */
 /** Changes that leave every file where it is, so no canvas can mention them. */
-const NO_CANVASES = new Set<BulkChange["action"]>(["add_dates", "rename_property", "change_kind", "default_template"]);
+const NO_CANVASES = new Set<BulkChange["action"]>(["add_dates", "rename_property", "change_kind", "default_template", "fill_property"]);
 
 async function previewBrowserBulk(
   core: Core, session: FolderSession, view: LockedNotebook, change: BulkChange,

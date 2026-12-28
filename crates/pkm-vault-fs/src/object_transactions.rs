@@ -870,6 +870,7 @@ impl Vault {
                     | BulkChange::RenameProperty { .. }
                     | BulkChange::ChangeKind { .. }
                     | BulkChange::DefaultTemplate { .. }
+                    | BulkChange::FillProperty { .. }
             ) {
                 Vec::new()
             } else {
