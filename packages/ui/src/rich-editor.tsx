@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useImperativeH
 import { BASES } from "./object-shell-model.ts";
 import { findPaths, PathFinder, pathsOf } from "./vault-paths.ts";
 import { createPortal, flushSync } from "react-dom";
-import { Editor, Extension, Mark, Node } from "@tiptap/core";
+import { Editor, Extension, getMarkRange, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
@@ -76,7 +76,7 @@ import { useDailySettings } from "./ai-daily";
 import { UndoStack, applyPatches } from "./history";
 import { hunksOf, keptMine, movedBy, type Hunk } from "./text-hunks";
 import { planExpandedTable } from "./grid-growth";
-import { textMenus } from "./menu-targets";
+import { EDIT_LINK_EVENT, textMenus } from "./menu-targets";
 import { contentNodes, inlineShortcut, markSpec, plainText, setMark, textAndMarks, toMark, toggleMark, wears } from "./inline-edit";
 import { CellEditor, type CellTools } from "./cell-editor";
 import type { Anchor, PreviewProps } from "./preview";
@@ -814,6 +814,9 @@ const schemaMarks = [
   }),
 ];
 
+/** A web link in the text, or the words that become one. */
+export type LinkPlace = { from: number; to: number; address: string; name: string };
+
 /** The block of the note an event hit, as its element. */
 function blockElementOf(note: Element, target: EventTarget | null): Element | null {
   let element = target instanceof Element ? target : null;
@@ -1337,6 +1340,12 @@ class NoteController {
       } catch { /* Not this editor's: the plain text says the same. */ }
     }
     const text = event.clipboardData?.getData("text/plain") ?? "";
+    // An address alone is a link; on selected words it is where they lead.
+    const address = /^\s*(https?:\/\/[^\s<>]+)\s*$/i.exec(text)?.[1];
+    if (address && this.inOneBlock(selection) && selection.$from.parent.type.name === "textUnit") {
+      this.insertLink(address, false);
+      return true;
+    }
     if (text) this.insertText(text, selection.from, selection.to);
     else void this.pastePicture(view);
     return true;
@@ -1932,15 +1941,41 @@ class NoteController {
     this.editor.view.focus();
   }
 
-  insertLink(address: string, embed: boolean) {
+  /** The web link the caret is in, or the selected text that would become one. */
+  linkHere(): LinkPlace | null {
+    const { selection, schema } = this.editor.state;
+    if (this.cell || !this.inOneBlock(selection)) return null;
+    const { $from } = selection;
+    const range = getMarkRange($from, schema.marks.link) ?? getMarkRange(this.editor.state.doc.resolve(selection.to), schema.marks.link);
+    if (range && range.from <= selection.from && range.to >= selection.to) {
+      const mark = this.editor.state.doc.nodeAt(range.from)?.marks.find((each) => each.type === schema.marks.link);
+      return { ...range, address: String(mark?.attrs.href ?? ""), name: this.editor.state.doc.textBetween(range.from, range.to, "", "") };
+    }
+    return { from: selection.from, to: selection.to, address: "", name: this.editor.state.doc.textBetween(selection.from, selection.to, "", "") };
+  }
+
+  /** Puts the caret in a link of the text, so it can be changed. */
+  enterLink(link: Element): boolean {
+    const { view } = this.editor;
+    if (!this.env.canWrite || !view.dom.contains(link)) return false;
+    const at = view.posAtDOM(link, 0);
+    if (!getMarkRange(view.state.doc.resolve(at + 1), view.state.schema.marks.link)) return false;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at + 1)));
+    return true;
+  }
+
+  /** `name` is how the link reads; without one it reads as before, or as its address. */
+  insertLink(address: string, embed: boolean, name = "") {
     if (this.cell) { if (embed) this.cell.insert(`![[${address}]]`); else this.cell.link(address); return; }
     const { state, view } = this.editor;
     const { selection } = state;
     if (embed) { this.insertFormatted(`![[${address}]]`); return; }
     if (!this.env.canWrite || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
     const mark = this.mark({ type: "link", href: address.replace(/[\s()<>]/g, (char) => encodeURIComponent(char).replace("(", "%28").replace(")", "%29")) });
-    this.local(selection.empty ? state.tr.replaceSelectionWith(state.schema.text(address, [mark]), false)
-      : state.tr.removeMark(selection.from, selection.to, mark.type).addMark(selection.from, selection.to, mark), true);
+    const { from, to, name: before } = this.linkHere() ?? { from: selection.from, to: selection.to, name: "" };
+    const words = name.replace(/\s+/g, " ").trim() || before || address;
+    this.local(words === before ? state.tr.removeMark(from, to, mark.type).addMark(from, to, mark)
+      : state.tr.replaceWith(from, to, state.schema.text(words, [mark])), true);
     view.focus();
   }
 
@@ -6306,13 +6341,23 @@ export default function RichEditor(props: PreviewProps) {
       ...moving(unit),
     }),
   };
+  const openLink = useRef<(() => void) | null>(null);
   const edgeActions = useCallback(() => edge.current, []);
   const visibleLost = lost?.path === note.path ? lost.text : null;
+  // "Edit link" in a link's menu: the caret goes into it and the bar opens its window.
+  useEffect(() => {
+    const page = root.current;
+    if (!page || !canWrite) return;
+    const edit = (event: Event) => { if (event.target instanceof Element && controller.enterLink(event.target)) openLink.current?.(); };
+    page.addEventListener(EDIT_LINK_EVENT, edit);
+    return () => page.removeEventListener(EDIT_LINK_EVENT, edit);
+  }, [controller, canWrite]);
   const formatActions = {
     mark: (name: FormatMark) => controller.formatMark(name),
     transform: (kind: BlockKindTarget) => controller.formatBlock(kind),
     insertBlock: (source: string) => controller.insertFormatted(source, true),
-    applyLink: (url: string, embed: boolean) => controller.insertLink(url, embed),
+    applyLink: (url: string, embed: boolean, name?: string) => controller.insertLink(url, embed, name),
+    linkHere: () => controller.linkHere(), openLink,
     suggest: host,
     current: controller.currentBlockKind(), active: controller.marksAtSelection(),
     canUndo: controller.canUndo(), canRedo: controller.canRedo(),
