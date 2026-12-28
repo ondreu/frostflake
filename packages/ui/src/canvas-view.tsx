@@ -1542,6 +1542,19 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     ]);
   };
   const pick = (which: "note" | "file" | "live" | "link") => { addAt.current = undefined; setPanel(panel === which ? null : which); };
+  async function exportImage(format: "svg" | "png") {
+    if (!frame.current) return;
+    const board = { nodes: nodes.map(node => node.type === "text" ? { ...node, text: pendingCardText(node) } : node), edges };
+    const style = getComputedStyle(frame.current);
+    try {
+      const { saveCanvasImage } = await import("./canvas-export");
+      await saveCanvasImage(host, note.path, board, style, format);
+    } catch {
+      onStatus(format === "png" ? t("canvas.exportPngFailed", "Could not save the whole canvas as PNG. Try exporting as SVG.")
+        : t("canvas.exportFailed", "Could not save the canvas as SVG."));
+    }
+  }
+
   const menuItems = (at: Point, over: boolean): PopItem[] => {
     const item = (id: string, icon: ToolIcon | undefined, label: string, run: () => void, more: { danger?: boolean; disabled?: boolean } = {}): PopItem =>
       ({ id, label, run, mark: icon ? <CanvasIcon name={icon} /> : undefined, ...more });
@@ -1559,6 +1572,10 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
       ] : []),
       item("selectAll", "all", t("canvas.selectAll", "Select all"), () => select({ nodes: nodes.map((node) => node.id), edges: [] }), { disabled: !nodes.length }),
       item("fit", "fit", t("canvas.zoomFit", "Zoom to fit"), () => fitView()),
+      { id: "exportImage", label: t("canvas.exportImage", "Export as image"), disabled: !nodes.length, items: [
+        item("svg", undefined, t("canvas.svg", "SVG"), () => void exportImage("svg")),
+        item("png", undefined, t("canvas.png", "PNG"), () => void exportImage("png")),
+      ] },
     ];
     const only = single ? selectedNodes[0] : undefined;
     // Tasks and cards of the Hearth have their own look.

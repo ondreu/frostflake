@@ -1524,7 +1524,7 @@ export interface NoteHost {
    */
   importAttachment?(request: ImportAttachmentRequest): Promise<ImportedAttachment>;
   /** The exact bytes of a picture or PDF and their revision. Throws `{kind: "failed", code}`: not_found, too_large. */
-  readAttachment?(path: string): Promise<AttachmentBytes>;
+  readAttachment?(path: string, options?: { localOnly?: boolean }): Promise<AttachmentBytes>;
   /**
    * Replaces a picture or PDF still at `expectedRevision` and returns its new
    * revision. A file changed or removed since then is never written:

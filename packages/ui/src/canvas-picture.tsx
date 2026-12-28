@@ -1,3 +1,4 @@
+import { plain } from "./canvas-words";
 import { useEffect, useId, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { canvasColor, edgeGeometry, groupsInOrder, parseCanvas, pictureBounds, type Canvas, type CanvasNode } from "./canvas";
 import type { NoteHost } from "./host";
@@ -11,10 +12,6 @@ import { titleOf } from "./note-names.ts";
 // loads neither the editor nor what the cards hold.
 
 const nameOf = (path: string) => titleOf(path) ?? (path.split("/").pop() ?? path).replace(/\.(md|canvas)$/i, "");
-
-/** The words of a line of Markdown without its marks. */
-const plain = (line: string) => line.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-  .replace(/^(\s*)[-*+] \[( |x)\] /i, (_, space: string, mark: string) => `${space}${mark === " " ? "☐" : "☑"} `).replace(/^(\s*)[-*+] /, "$1• ").replace(/\*\*|__|[*`]/g, "");
 
 /** What a card says, as far as a picture needs it. */
 function Words({ node }: { node: CanvasNode }) {

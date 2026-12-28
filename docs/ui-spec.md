@@ -665,6 +665,11 @@ JSON Canvas files (`.canvas`), as Obsidian reads them: file, text, link, and
 group nodes, labelled edges between side ports. Fields Frostflake does not
 know are kept.
 
+- **Export as image.** Right-click or long-press empty space to choose SVG
+  or PNG, including on a read-only board. Both show the entire board in the
+  current theme. SVG keeps the words and shapes editable. PNG starts at 2×.
+  When it must be smaller, the confirmation gives the pixel dimensions and
+  recommends SVG. Unavailable media and live embeds show their names.
 - **Large boards.** Text is sharp whenever the board is at rest. Below 20% zoom
   the words of cards are not drawn; while the zoom changes, outlines and handles
   keep their size roughly, and exactly at rest. Cards have a crisp edge, no
