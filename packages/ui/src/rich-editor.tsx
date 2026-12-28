@@ -27,7 +27,7 @@ import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForO
 import { footnoteReads, hasFootnoteText, jumpToFootnote, nextFootnote, planFootnote } from "./footnotes";
 import { dateLink, displayMarkers, findUnit, footnoteDefinitions, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { addedBySave, undoPatches } from "./history";
-import { TaskActions, nextKeptText, sameTask, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
+import { TaskActions, nextKeptText, sameTask, taskEnd, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
 import { PopMenu, type MenuPoint } from "./pop-menu";
 import { TaskObjectBar, checkboxChoices, holdPress, TaskPanel, useTaskStore, type TaskStore } from "./task-parts";
 import { batchNodeViews } from "./node-view-batch";
@@ -149,6 +149,8 @@ type Env = {
   onNote: (note: Snapshot) => void;
   onStatus: (text: string) => void;
   onRecovery: (id: string) => void;
+  /** New tasks become objects: takes those whose lines were just written and left. */
+  tasksWritten?: (tasks: VaultTask[]) => void;
   /** Adds text to the "Your text was not saved" banner. */
   lost: (text: string) => void;
   /**
@@ -2693,7 +2695,10 @@ class NoteController {
       return this.editor.view.hasFocus() && !(selection instanceof BlockSelection)
         && index >= selection.$from.index(0) && index <= selection.$to.index(0);
     };
-    const ready = (entry: Entry, index: number) => entry.kind === "text" && !!entry.unit?.vaultTask && !typed(index);
+    const written = this.env.tasksWritten;
+    // A line with no words yet stays one to write in until it can be an object.
+    const ready = (entry: Entry, index: number) => entry.kind === "text" && !!entry.unit?.vaultTask && !typed(index)
+      && (!written || !!entry.unit.vaultTask.text.trim());
     if (this.settling || this.editor.isDestroyed || !this.entries.some(ready)) return;
     this.settling = true;
     void this.enqueue(async () => {
@@ -2701,13 +2706,16 @@ class NoteController {
       const { base } = this;
       if (!base || this.composing || this.editor.view.composing) return;
       const { blocks, nodes } = this.capture();
+      const settled: VaultTask[] = [];
       const items = this.entries.map((entry, i): Item => {
         const made = ready(entry, i) && blocks[i].clean ? this.build(entry.unit!, base.bytes) : null;
         if (!made) return { entry, node: nodes[i] };
+        settled.push(entry.unit!.vaultTask!);
         Object.assign(entry, { kind: "atom", map: null, base: null });
         return { entry, node: made.node };
       });
       this.show(items);
+      if (settled.length) written?.(settled);
     }).finally(() => { this.settling = false; });
   }
 
@@ -5738,6 +5746,23 @@ export default function RichEditor(props: PreviewProps) {
     controller.refreshTasks();
   }, [controller, taskTag]);
   const taskActions = useMemo(() => (taskTag === undefined ? null : new TaskActions(host, controller.taskWriter, taskTag)), [host, controller, taskTag]);
+  // Where new tasks are objects, a line becomes one once it was written.
+  const makesObjects = settings.newTasks === "object" && canWrite && !host.cardOnly && !!host.convertTask && !!taskActions;
+  useEffect(() => {
+    if (!makesObjects) return;
+    const { env } = controller;
+    const written = (tasks: VaultTask[]) => void (async () => {
+      let past = 0;
+      for (const task of tasks) {
+        // What is under a task goes with it.
+        if (task.start_byte < past) continue;
+        past = taskEnd(task);
+        await taskActions!.convert(task);
+      }
+    })();
+    env.tasksWritten = written;
+    return () => { if (controller.env.tasksWritten === written) controller.env.tasksWritten = undefined; };
+  });
   // The types can arrive after the text: draw the template's words then.
   const isTemplate = !!templateType;
   useEffect(() => {

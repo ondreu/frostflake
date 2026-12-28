@@ -11,7 +11,7 @@ import type { Box } from "./menu-anchor";
 import { useIsMobile } from "./mobile";
 import { PhoneSheet, usePhoneLayer } from "./phone-sheet";
 import { useSettings } from "./settings.tsx";
-import { addedTo, messageOf, taskNotice, type TaskActions } from "./task-actions.ts";
+import { addedAs, addedTo, messageOf, taskNotice, type TaskActions } from "./task-actions.ts";
 import { EMPTY_DRAFT, draftChange, draftDetails, draftOf, draftWith, type TaskDraft } from "./task-dialog-model.ts";
 import { FieldPopover, StatusMark, fieldInfo, useTaskStore, type TaskField } from "./task-parts";
 import { PRIORITIES, dateLabel, localDate, noteName, plainTitle, statusChoices, statusInfo, taskKey } from "./tasks-model.ts";
@@ -63,6 +63,8 @@ export function TaskDialog({ quick }: {
   const kind = useRef(objects);
   kind.current = objects;
   const { settings } = useSettings();
+  const asObject = useRef(false);
+  asObject.current = settings.newTasks === "object";
   const daily = useDailySettings();
   usePhoneLayer(request !== null, () => close());
 
@@ -72,7 +74,7 @@ export function TaskDialog({ quick }: {
       if (small.current && !detail.task && !detail.draft && !detail.insert) { setQuickly(true); return; }
       setRequest(detail);
       setDraft(detail.task ? draftOf(detail.task) : { ...EMPTY_DRAFT, ...detail.draft });
-      setOwnNote(kind.current);
+      setOwnNote(detail.capture ? kind.current : asObject.current && !detail.draft?.target);
       setError("");
       setField(null);
       if (!dialog.current?.open) dialog.current?.showModal();
@@ -143,6 +145,13 @@ export function TaskDialog({ quick }: {
       await request.capture.keep(() => makeTask(store!.host, { own, text, daily, today, target: target ? notePath(target) : undefined,
         details: { ...details, ...(request.capture!.rest ? { under: request.capture!.rest } : {}) } }));
       close();
+      return;
+    }
+    if (ownNote && store!.host.addTaskNote) {
+      const { path } = await store!.host.addTaskNote(text, details);
+      close();
+      window.dispatchEvent(new CustomEvent(TASKS_CHANGED_EVENT, { detail: { path } }));
+      taskNotice({ text: addedAs(path) });
       return;
     }
     const receipt = await store!.host.addTask!(text, target ? notePath(target) : undefined,
@@ -226,7 +235,7 @@ export function TaskDialog({ quick }: {
               <span className="none">{t("tasks.addTag", "Add a tag")}</span></span>
           </button>
         </div>
-        {request.capture && host?.addTaskNote && <fieldset disabled={saving || !canWrite}>
+        {choosesNote && host?.addTaskNote && <fieldset disabled={saving || !canWrite}>
           <legend>{t("tasks.saveAs", "Save as")}</legend>
           <div className="seg task-save-as" role="radiogroup" aria-label={t("tasks.saveAs", "Save as")}>
             {[true, false].map((own) => <button key={String(own)} type="button" role="radio" aria-checked={ownNote === own} aria-pressed={ownNote === own} onClick={() => setOwnNote(own)}>
@@ -234,7 +243,7 @@ export function TaskDialog({ quick }: {
                 : objects ? t("tasks.asObject", "An object") : t("tasks.asNote", "A note of its own")}</button>)}
           </div>
         </fieldset>}
-        {choosesNote && !(request.capture && ownNote) && <label className="task-form-field"><span>{t("tasks.newTarget", "Note")}</span>
+        {choosesNote && !(ownNote && host?.addTaskNote) && <label className="task-form-field"><span>{t("tasks.newTarget", "Note")}</span>
           <input list="task-notes" value={draft.target} disabled={saving} placeholder={t("tasks.newTargetHint", "Today’s daily note")}
             onChange={(event) => change({ target: event.currentTarget.value })} />
           <datalist id="task-notes">{paths.slice(0, 2000).map((path) => <option key={path} value={path} />)}</datalist></label>}

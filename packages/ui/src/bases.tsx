@@ -585,6 +585,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         : layout === "calendar" ? <CalendarLayout {...layoutProps} />
         : layout === "timeline" ? <TimelineLayout {...layoutProps} /> : <TableLayout {...layoutProps} />}
       {layout !== "calendar" && layout !== "timeline" && loaded.rows.groups.length < fresh.groupCount && <button type="button" className="ghost bv-show-more" onClick={() => void loaded.rows.more(GROUPS).catch(() => refreshRows([]))}>{t("bases.showMoreGroups", "Show more groups")}</button>}
+      {!loaded.search && fresh.total > fresh.shown && fresh.shown !== definition.limit && <p className="bv-faint" data-most>{t("bases.most", "Showing the first {most} of {count}. A filter brings out the others.", { most: fresh.shown.toLocaleString(), count: fresh.total.toLocaleString() })}</p>}
       {print && fresh.shown > PRINTED && <p className="bv-faint">{t("bases.printed", "The first {most} of {count} rows.", { most: PRINTED, count: fresh.shown })}</p>}
       {embedded && <footer className="bv-faint">{count}</footer>}
 
