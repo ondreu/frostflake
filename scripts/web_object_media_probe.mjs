@@ -142,6 +142,8 @@ async function scenario(viewport, theme) {
   const list = async (row) => { if (phone) await openScreen(page, "Objects"); await page.locator(`[data-object-row="${row}"]`).click(); await page.locator(".base-view [data-path]").first().waitFor(); };
   const note = async (type, path) => { await list(`type:${type}`); await page.locator(`[data-note-path="${path}"]`).first().click(); await page.locator(".doc-scroll .preview .unit").first().waitFor(); };
   const media = page.locator("[data-note-media]");
+  /** What is not there yet is offered beside the type. */
+  const offers = page.locator(".type-line");
   const card = (path) => page.locator(`.bv-card[data-path="${path}"]`);
   const drawn = (image) => until("the picture", () => image.evaluate((node) => node.complete && node.naturalWidth).catch(() => 0));
   /** The note as it should be: only the cover's line is another (and the day the app keeps). */
@@ -150,14 +152,15 @@ async function scenario(viewport, theme) {
     await until(line, async () => (await text(page, "Books/Plain words.md")).replace(/updated: [^\r\n]*\r\n/, "") === wanted).catch(async () => assert.equal(await text(page, "Books/Plain words.md"), wanted));
   };
   const change = async (way) => {
-    await media.locator('[data-add-media="cover"], [data-change-media="cover"]').first().click();
+    await page.locator(':is([data-add-media="cover"], [data-change-media="cover"])').first().click();
     await page.locator(`[data-media-way="${way}"]`).click();
   };
 
   await check("an empty cover shows only a quiet Add", async () => {
     await note("Book", "Books/Plain words.md");
-    await media.locator('[data-add-media="cover"]').waitFor();
-    assert.equal(await media.innerText(), "Add cover");
+    await offers.locator('[data-add-media="cover"]').waitFor();
+    assert.match(await offers.innerText(), /Add cover/);
+    assert.equal(await media.locator("img, [data-media]").count(), 0, "nothing is drawn for it");
     assert.equal(await page.locator('.obj-row[data-key="cover"]').count(), 0, "it is not offered twice");
     await shot("empty");
   });
@@ -181,7 +184,7 @@ async function scenario(viewport, theme) {
     await shot("cover");
     await change("vault");
     const bytes = Buffer.from(await page.evaluate(async () => [...await window.pkmSpike.store.readBytes("Attachments/ada.png")]));
-    await page.locator('.media-picker input[type="file"]').setInputFiles({ name: "My upload.png", mimeType: "image/png", buffer: bytes });
+    await page.locator('.media-picker input[type="file"]:not([capture])').setInputFiles({ name: "My upload.png", mimeType: "image/png", buffer: bytes });
     await onlyCover('cover: "[[My upload.png]]"');
     assert.deepEqual(Buffer.from(await page.evaluate(async () => [...await window.pkmSpike.store.readBytes("Attachments/My upload.png")])), bytes, "the upload is kept byte for byte");
     await change("url");
@@ -192,13 +195,13 @@ async function scenario(viewport, theme) {
     await media.locator('[data-change-media="cover"]').click();
     await page.locator("[data-remove-media]").click();
     await until("a note without a cover", async () => (await text(page, "Books/Plain words.md")).replace(/updated: [^\r\n]*\r\n/, "") === PLAIN.replace("cover:\r\n", ""));
-    await media.locator('[data-add-media="cover"]').waitFor();
+    await offers.locator('[data-add-media="cover"]').waitFor();
     if (!phone) {
       await page.getByRole("button", { name: /^Undo/ }).first().click();
       await onlyCover(`cover: "${origin}/icon-192.png"`);
       await media.locator('[data-change-media="cover"]').click();
       await page.locator("[data-remove-media]").click();
-      await media.locator('[data-add-media="cover"]').waitFor();
+      await offers.locator('[data-add-media="cover"]').waitFor();
     }
   });
   if (!phone) await check("a cover's cell in a table opens the same picker", async () => {
