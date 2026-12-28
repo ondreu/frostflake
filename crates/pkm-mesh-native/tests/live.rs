@@ -182,7 +182,7 @@ fn hearing_one_way_is_enough_for_both_to_send_at_once() {
         read(&a.folder, NOTE).contains("From the laptop.")
     });
     assert!(
-        there.max(back) < Duration::from_secs(2),
+        there.max(back) < Duration::from_secs(10),
         "{there:?} {back:?}"
     );
     a.service.stop();

@@ -7,8 +7,8 @@
 //! `pkm-mesh run` tool and `pkm-mcp --mesh` both use it.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, TryLockError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -150,8 +150,16 @@ const LAN_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// once more.
 const RETRY_AFTER: Duration = Duration::from_millis(300);
 
-/// How often one device that announces itself is answered.
+/// How often an address that announces a device is answered.
 const ANSWER_EVERY: Duration = Duration::from_secs(5);
+
+/// How often an address can start a round before its time. Where devices hear
+/// each other and cannot connect, each round would else start the next one.
+const WAKE_EVERY: Duration = Duration::from_secs(30);
+
+/// How many heard addresses are kept to be tried. An announcement proves
+/// nothing, so whoever sends many must not fill the memory or the rounds.
+const MOST_HEARD: usize = 64;
 
 /// The longest pause between attempts to reach a device over the internet
 /// that is not answering. It dials the others itself when it comes back, and
@@ -937,7 +945,9 @@ impl MeshService {
 
     fn hear(&self, socket: UdpSocket) {
         let mut buffer = [0u8; 64];
-        let mut answered: BTreeMap<SocketAddr, Instant> = BTreeMap::new();
+        // By address without the port, which anyone can change at will.
+        let mut answered: BTreeMap<IpAddr, Instant> = BTreeMap::new();
+        let mut woken: BTreeMap<IpAddr, Instant> = BTreeMap::new();
         while !self.stopped() {
             let (length, from) = match socket.recv_from(&mut buffer) {
                 Ok(received) => received,
@@ -968,16 +978,24 @@ impl MeshService {
                 // wait to be dialed. The limit also ends the exchange, since
                 // the answer is an announcement too.
                 answered.retain(|_, at| at.elapsed() < ANSWER_EVERY);
-                if let std::collections::btree_map::Entry::Vacant(first) = answered.entry(from) {
+                if let Entry::Vacant(first) = answered.entry(from.ip()) {
                     first.insert(Instant::now());
                     let tag = discovery::tag(&self.vault_id, hour);
                     let answer = discovery::encode(self.instance, &tag, self.listening.port());
                     let _ = socket.send_to(&answer, from);
                 }
-                if lock(&self.heard).insert(peer.clone()) {
+                let new = {
+                    let mut heard = lock(&self.heard);
+                    heard.len() < MOST_HEARD && heard.insert(peer.clone())
+                };
+                if new {
                     self.log(&format!("discovered {peer}"));
                     // What was written while it was away goes out now.
-                    self.round_soon();
+                    woken.retain(|_, at| at.elapsed() < WAKE_EVERY);
+                    if let Entry::Vacant(first) = woken.entry(from.ip()) {
+                        first.insert(Instant::now());
+                        self.round_soon();
+                    }
                 }
             }
         }
@@ -1283,6 +1301,48 @@ mod tests {
         let service = MeshService::start(a, vault, settings(), Box::new(|_| {})).unwrap();
         service.round();
         (service, laptop, dirs)
+    }
+
+    /// Whoever repeats an announcement with other ports, or cannot be
+    /// connected to, starts one round and not one after another.
+    #[test]
+    fn announcements_do_not_drive_the_rounds() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let root = RecoveryKit::generate().root_key("pass");
+        let state = MeshState::create_first(dirs[0].path(), &root, "Desktop").unwrap();
+        let free = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let calling = LanSettings {
+            discover: Some(port),
+            announce: Some(([127, 0, 0, 1], 9).into()),
+            interval: 300,
+            ..settings()
+        };
+        let vault = Vault::open(dirs[1].path()).unwrap();
+        let service = MeshService::start(state, vault, calling, Box::new(|_| {})).unwrap();
+        service.spawn();
+        let rounds = || service.rounds.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(rounds(), 1);
+        let caller = UdpSocket::bind("127.0.0.1:0").unwrap();
+        caller
+            .set_read_timeout(Some(Duration::from_millis(1)))
+            .unwrap();
+        let tag = discovery::tag(&service.vault_id, discovery::hour_now());
+        let mut answers = 0;
+        for port in 1..=200u16 {
+            let call = discovery::encode(7, &tag, port);
+            caller
+                .send_to(&call, ("127.0.0.1", service.settings.discover.unwrap()))
+                .unwrap();
+            answers += usize::from(caller.recv(&mut [0; 64]).is_ok());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(answers <= 1, "{answers}");
+        assert_eq!(rounds(), 2);
+        assert!(lock(&service.heard).len() <= MOST_HEARD);
+        service.stop();
     }
 
     /// A path on which nobody answers.
