@@ -44,8 +44,8 @@ function harness() {
   };
   // The fixed handler lives in editor.tsx; run that exact function, not a
   // stand-in. Before the fix the button calls `selectView` directly.
-  const openDaily = /function openDaily\(\) \{([\s\S]*?)\n  \}/.exec(source);
-  if (openDaily) context.openDaily = vm.runInNewContext(`(function () {${openDaily[1]}})`, context);
+  const openDaily = /function openDaily\(day = today\) \{([\s\S]*?)\n  \}/.exec(source);
+  if (openDaily) context.openDaily = vm.runInNewContext(`(function (day = today) {${openDaily[1]}})`, context);
   const click = vm.runInNewContext(`(${onClickExpr})`, context) as () => void;
   const controls = [
     { id: "quick", name: quickName, title: quickTitle, click },

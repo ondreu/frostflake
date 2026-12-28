@@ -26,8 +26,7 @@ async function renameTag(host: NoteHost, args: Record<string, unknown>): Promise
       const receipt = await core(host.applyTagRename!(plan));
       const written = new Map<string, { revision: string; source: string }>();
       for (const path of receipt.updated) written.set(path, await host.readNote(path));
-      needs(!receipt.conflicts.length, `${count(receipt.updated.length, "note")} renamed; these changed meanwhile and were left: ${receipt.conflicts.join(", ")}`);
-      return async () => {
+      const takeBack = async () => {
         const kept: string[] = [];
         for (const [path, after] of written) {
           if ((await host.readNote(path)).revision !== after.revision) { kept.push(path); continue; }
@@ -35,6 +34,12 @@ async function renameTag(host: NoteHost, args: Record<string, unknown>): Promise
         }
         needs(!kept.length, `These changed since and keep the new tag: ${kept.join(", ")}`);
       };
+      // All or nothing: half a rename would be left without an Undo.
+      if (receipt.conflicts.length) {
+        await takeBack();
+        needs(false, `These changed meanwhile, so nothing was renamed: ${receipt.conflicts.join(", ")}`);
+      }
+      return takeBack;
     },
   };
 }

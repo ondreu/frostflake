@@ -45,12 +45,17 @@ struct Grant {
 #[derive(Default)]
 pub struct Streams(Mutex<HashMap<String, Grant>>);
 
+/// `None` on Linux: WebKitGTK's player (GStreamer) opens only http, https and
+/// blob addresses, so there the page plays the file's bytes from a blob.
 #[tauri::command]
 pub async fn start_video(
     session: State<'_, Session>,
     streams: State<'_, Streams>,
     path: String,
-) -> Result<String, CommandError> {
+) -> Result<Option<String>, CommandError> {
+    if cfg!(target_os = "linux") {
+        return Ok(None);
+    }
     let open = session.current()?;
     let vault = Arc::clone(&open.vault);
     let name = path.clone();
@@ -75,7 +80,7 @@ pub async fn start_video(
             mime,
         },
     );
-    Ok(id)
+    Ok(Some(id))
 }
 
 #[tauri::command]

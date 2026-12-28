@@ -25,6 +25,10 @@ export type ArtifactRuntimeEvent = {
   value?: string;
   key?: string;
   checked?: boolean;
+  shiftKey?: boolean;
+  repeat?: boolean;
+  x?: number;
+  y?: number;
 };
 
 export type ArtifactVmRequest = {

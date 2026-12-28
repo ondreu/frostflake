@@ -95,6 +95,7 @@ rest1() {
   node scripts/web_formula_safety_probe.mjs
   node scripts/web_focus_rings.mjs
   node scripts/web_note_editor_probe.mjs
+  node scripts/web_daily_probe.mjs
   node scripts/web_drawings_probe.mjs "$@"
   node scripts/web_drawings_probe.mjs --store indexeddb "$@"
   node scripts/web_tasks_probe.mjs
@@ -117,6 +118,7 @@ rest2() {
   node scripts/web_tags_search.mjs "$@"
   node scripts/web_attachments.mjs "$@"
   node scripts/web_html_page_probe.mjs
+  node scripts/web_vault_page_probe.mjs
   node scripts/web_folder_operations.mjs "$@"
   node scripts/web_folder_journal.mjs "$@"
   node scripts/web_embeds.mjs "$@"

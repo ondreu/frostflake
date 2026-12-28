@@ -70,6 +70,9 @@ audio and PDFs appear in the note. Other files get links. On a phone,
   meaning runs on your own device.
 - **Hearth.** A home page made of cards, which you or an AI can build. A card can
   follow a page in your notes and always shows its newest version.
+- **Pages that work with your notes.** Ask the AI for a page, such as your
+  projects as a solar system. Once you allow it, you can tick off and drag tasks
+  in it, and undo each step.
 - **Looks.** Light and dark, and more than thirty colour themes.
 - **Export.** A note as a carefully typeset PDF, with a preview where you move
   the page breaks, and the whole vault as one ZIP.

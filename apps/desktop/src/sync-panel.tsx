@@ -246,7 +246,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
   </>;
   return (
     <div className="sync-settings-view">
-      <SyncWays now={now} start={setup ? "server" : null}
+      <SyncWays ready={now !== null || !!off.state || !!off.failed} now={now} start={setup ? "server" : null}
         mesh={now === "server" ? { why: t("sync.way.meshTaken", "This vault syncs through your server.") } : meshOr(setupHost, meshPage)}
         server={{ page: serverPage }}
         status={<>

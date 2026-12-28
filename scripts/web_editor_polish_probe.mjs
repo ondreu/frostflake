@@ -91,6 +91,9 @@ async function open(browser, { viewport, theme, phone }) {
 async function openNote(page, path, phone) {
   if (phone) {
     // From an open note, go back to the list first.
+    // While typing, the writing bar stands where the dock is.
+    const typing = page.getByRole("button", { name: "Hide keyboard", exact: true });
+    if (await typing.isVisible()) { await typing.click(); await typing.waitFor({ state: "hidden" }); }
     const back = page.locator(".phone-doc").getByRole("button", { name: "Back" });
     if (await back.count() && await back.first().isVisible()) await back.first().click();
     const explorer = page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" });

@@ -653,8 +653,9 @@ export const tauriHost: NoteHost = {
   videoSample: (path) => invoke<ArrayBuffer>("video_sample", { path }),
   async attachmentUrl(path, mime) {
     if (mime.startsWith("video/")) {
-      const id = await invoke<string>("start_video", { path });
-      return { url: convertFileSrc(id, "vaultvideo"), release: () => { void invoke("stop_video", { id }); } };
+      const id = await invoke<string | null>("start_video", { path });
+      // WebKitGTK plays no address of the app's own, only a blob.
+      if (id) return { url: convertFileSrc(id, "vaultvideo"), release: () => { void invoke("stop_video", { id }); } };
     }
     const bytes = await invoke<ArrayBuffer>("read_attachment", { path });
     return blobUrl(bytes, mime);

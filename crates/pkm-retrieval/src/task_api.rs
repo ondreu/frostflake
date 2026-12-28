@@ -105,6 +105,16 @@ enum Request {
         #[serde(default)]
         archive: String,
     },
+    /// Plans moving the task whose line starts at `start_byte`, with what is
+    /// under it, into `target` (the text of another note; left out for the
+    /// same note), at its end or under `heading`.
+    Move {
+        start_byte: usize,
+        #[serde(default)]
+        target: Option<String>,
+        #[serde(default)]
+        heading: Option<String>,
+    },
     /// Reads dates, priority and tags out of quickly typed words.
     Quick { text: String, today: String },
     /// One date in words.
@@ -203,6 +213,24 @@ pub fn call(source: &str, request: &str) -> Result<String, TaskError> {
                 "append": { "start_byte": at, "end_byte": at, "replacement": text },
                 "moved": plan.moved,
                 "kept": plan.kept,
+            })
+            .to_string())
+        }
+        Request::Move {
+            start_byte,
+            target,
+            heading,
+        } => {
+            let plan = task_move::plan_move_one(
+                source,
+                start_byte,
+                target.as_deref(),
+                heading.as_deref(),
+            )?;
+            Ok(json!({
+                "removal": { "start_byte": plan.removal.0, "end_byte": plan.removal.1, "replacement": "" },
+                "insert": { "start_byte": plan.at, "end_byte": plan.at, "replacement": plan.text },
+                "moved": plan.moved,
             })
             .to_string())
         }

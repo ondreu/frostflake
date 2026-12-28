@@ -68,7 +68,7 @@ export type ObjectOverview = {
   onEditType?: () => void; editing?: boolean;
   /** Objects moved to another type or to the trash: read everything again. */
   onChanged: () => void;
-  /** Files are added from the device, not made empty: asks for them and gives each these properties. */
+  /** Its objects are not made by a name: a File is picked on the device, with these properties; a Daily asks for its day. */
   upload?: (properties: Record<string, Json>) => void;
   /** Objects are at other paths now. */
   onMoved?: (moves: ReadonlyMap<string, string>) => void;
