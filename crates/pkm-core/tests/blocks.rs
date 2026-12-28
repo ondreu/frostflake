@@ -393,3 +393,21 @@ fn tasks_and_blocks_agree_on_every_status() {
         }
     }
 }
+
+#[test]
+fn list_headings_have_a_separate_depth_and_editable_range() {
+    let source = "- ### Café\r\n  2) [x] ## Next\n  continuation\n";
+    let items = blocks(source);
+    tiles(source, &items);
+    assert_eq!(items[0].kind, K::ListItem);
+    assert_eq!(
+        &source[items[0].content_start..items[0].content_end],
+        "Café"
+    );
+    assert_eq!(items[1].level, 2);
+    assert!(items[1].ordered && items[1].task.unwrap().checked);
+    assert_eq!(
+        &source[items[1].content_start..items[1].content_end],
+        "Next"
+    );
+}

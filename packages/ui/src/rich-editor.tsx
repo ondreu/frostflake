@@ -40,6 +40,7 @@ import { infoWithHeight, type EmbedHeight, type BlockFacts } from "./block-menu-
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { PhoneFormatBar } from "./phone-format-bar";
+import { pickFiles } from "./file-upload";
 import { phoneNative, photoIntoNote } from "./phone-native.ts";
 import { ObjectLinks, ObjectProperties } from "./object-page";
 import { NoteMedia } from "./note-media";
@@ -267,21 +268,21 @@ function holds(map: CharMap, unit: Unit): boolean {
 
 /** The editor's facts about a text node, without what is only drawn. */
 function attrsOf(node: PMNode): BlockAttrs {
-  const { kind, level, checked, mark, marker, ordered } = node.attrs;
-  return { kind, level, checked, marker, ordered, ...(mark && { mark }) };
+  const { kind, level, checked, mark, marker, ordered, listHeading } = node.attrs;
+  return { kind, level, checked, marker, ordered, ...(listHeading && { listHeading }), ...(mark && { mark }) };
 }
 
 /** Whether the note's block reads as the one in the editor; `map` tells what was left out of the bytes. */
 function alike(read: PMNode, live: PMNode, map: CharMap | null): boolean {
   if (read.type !== live.type) return false;
-  for (const key of ["kind", "level", "checked", "mark", "ordered", "info"]) if (read.attrs[key] !== live.attrs[key]) return false;
+  for (const key of ["kind", "level", "listHeading", "checked", "mark", "ordered", "info"]) if (read.attrs[key] !== live.attrs[key]) return false;
   const a = textAndMarks(read);
   const b = textAndMarks(live);
   const shown = Array.from(b.text, (_char) => _char).length ? Array.from({ length: b.text.length }, (_unused, i) => i)
     .filter((i) => map?.marks[i] !== UNWRITTEN) : [];
   // An id or closing marks just typed stay in sight until the note is opened again.
   const rest = b.text.slice(a.text.length);
-  const ending = rest && b.text.startsWith(a.text) && (BLOCK_ID.test(rest) || (live.attrs.kind === "heading" && CLOSING_MARKS.test(rest)));
+  const ending = rest && b.text.startsWith(a.text) && (BLOCK_ID.test(rest) || ((live.attrs.kind === "heading" || live.attrs.listHeading) && CLOSING_MARKS.test(rest)));
   if (ending) shown.length = a.text.length;
   if (shown.length !== a.text.length) return false;
   return shown.every((at, i) => a.text[i] === b.text[at]
@@ -361,7 +362,7 @@ class TextUnitView implements NodeView {
         this.marker = marker;
         wrap.append(marker);
       }
-      const textSpan = document.createElement("span");
+      const textSpan = document.createElement(node.attrs.listHeading ? `h${node.attrs.listHeading}` : "span");
       this.textSpan = textSpan;
       item.append(wrap, textSpan);
       outer.append(item);
@@ -393,7 +394,7 @@ class TextUnitView implements NodeView {
     }
     if (this.marker) this.marker.textContent = attrs.ordered
       ? String(attrs.displayMarker || attrs.marker || "1.") : "•";
-    if (this.textSpan) this.textSpan.className = checked || attrs.mark === "-" ? "u-text done" : "u-text";
+    if (this.textSpan) this.textSpan.className = `u-text${attrs.listHeading ? " u-heading" : ""}${checked || attrs.mark === "-" ? " done" : ""}`;
   }
 
   private toggle(box: HTMLInputElement): void {
@@ -404,7 +405,7 @@ class TextUnitView implements NodeView {
 
   update(node: PMNode): boolean {
     if (node.type !== this.node.type) return false;
-    if (node.attrs.kind !== this.node.attrs.kind || node.attrs.level !== this.node.attrs.level) return false;
+    if (node.attrs.listHeading !== this.node.attrs.listHeading || node.attrs.kind !== this.node.attrs.kind || node.attrs.level !== this.node.attrs.level) return false;
     if ((node.attrs.checked === null) !== (this.node.attrs.checked === null)) return false;
     this.node = node;
     this.paint();
@@ -955,6 +956,7 @@ class NoteController {
           checked: { default: null, rendered: false },
           /** The status between the box's brackets when it is neither empty nor done. */
           mark: { default: "", rendered: false },
+          listHeading: { default: 0, rendered: false },
           marker: { default: "", rendered: false },
           displayMarker: { default: "", rendered: false },
           ordered: { default: false, rendered: false },
@@ -1252,7 +1254,7 @@ class NoteController {
     const tr = state.tr.delete(start, start + rule.cut);
     if (rule.lead !== null) {
       this.outdentChildren(tr, index, rule.attrs);
-      this.retype(tr, index, rule.attrs, rule.lead);
+      this.retype(tr, index, rule.attrs, rule.attrs.listHeading && !attrs.listHeading ? this.leadOf(index) + before : rule.lead);
     }
     this.local(tr);
     this.converted = rule.lead === null ? null : { entry, doc: this.editor.state.doc, attrs, typed: before };
@@ -1640,12 +1642,21 @@ class NoteController {
     let at = from;
     let end = to;
     let landed = 0;
+    let doc = view.state.doc;
+    const current = () => !view.isDestroyed && this.env.canWrite && this.base?.path === notePath && view.state.doc.eq(doc);
     for (const file of files) {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
+        if (!current()) return;
         const imported = await host.importAttachment({ bytes, name: file.name, notePath });
+        if (!current()) {
+          this.env.onFilesImported?.();
+          this.env.onStatus(t("files.dropNoteChanged", "The files were imported. The note changed before their links could be inserted."));
+          return;
+        }
         const text = imported.embed;
         view.dispatch(view.state.tr.insertText(text, at, end));
+        doc = view.state.doc;
         at += text.length;
         end = at;
         landed += 1;
@@ -2121,7 +2132,7 @@ class NoteController {
         ? /^\s*(\d+[.)]|[-*+])/.exec(visibleOf(bytes, unit.start, unit.content_start))?.[1] ?? "-"
         : "";
       const node = schema.nodes.textUnit.create({
-        kind: unit.kind, level: unit.level, checked: unit.task?.checked ?? null, mark: unit.task && !/[ x]/i.test(unit.task.mark) ? unit.task.mark : "", marker, ordered: unit.ordered,
+        kind: unit.kind, level: unit.level, listHeading: unit.listHeading ?? 0, checked: unit.task?.checked ?? null, mark: unit.task && !/[ x]/i.test(unit.task.mark) ? unit.task.mark : "", marker, ordered: unit.ordered,
       }, contentNodes(schema, pieces, map, (start, end) => visibleRaw(bytes, start, end)));
       return { node, entry: { kind: "text", unit, lead: null, map, base: node.content } };
     }
@@ -2196,7 +2207,7 @@ class NoteController {
   private ownText(base: Base, notes: readonly Pick<Base, "bytes" | "units">[]): string {
     const key = (node: PMNode): string => {
       const { text, marks, raws } = textAndMarks(node);
-      return JSON.stringify([node.type.name, ...["kind", "level", "checked", "mark", "ordered", "info"].map((name) => node.attrs[name] ?? null), text, marks, raws]);
+      return JSON.stringify([node.type.name, ...["kind", "level", "listHeading", "checked", "mark", "ordered", "info"].map((name) => node.attrs[name] ?? null), text, marks, raws]);
     };
     /** How often each block is in the note that has it most often. */
     const read = new Map<string, number>();
@@ -2850,7 +2861,7 @@ class NoteController {
       const old = unit && lead === null ? this.build(unit, base.bytes, true) : null;
       const map = old?.entry.map;
       if (!old || !map || old.node.type !== node.type
-        || ["kind", "level", "checked", "mark", "ordered", "info"].some((key) => old.node.attrs[key] !== node.attrs[key])) return false;
+        || ["kind", "level", "listHeading", "checked", "mark", "ordered", "info"].some((key) => old.node.attrs[key] !== node.attrs[key])) return false;
       const start = old.node.content.findDiffStart(node.content);
       const end = old.node.content.findDiffEnd(node.content);
       if (start === null || !end) return false;
@@ -5134,6 +5145,23 @@ class NoteController {
       this.closeMenu();
       return true;
     }
+    if (item.id === "upload" || item.id === "photo") {
+      this.closeMenu();
+      if (!this.env.canWrite || !this.env.host.importAttachment) return true;
+      const view = this.editor.view;
+      view.dispatch(state.tr.delete(menu.from, menu.to));
+      if (item.id === "photo" && phoneNative()) void this.takePhoto();
+      else {
+        const doc = view.state.doc;
+        const path = this.base?.path;
+        void pickFiles(item.id === "photo").then((files) => {
+          if (view.isDestroyed || this.base?.path !== path || !this.env.canWrite || !view.state.doc.eq(doc)) return;
+          if (files.length) void this.importFiles(view, files, menu.from, menu.from);
+          else view.focus();
+        });
+      }
+      return true;
+    }
     if (item.id === "date" || item.id === "symbol") { this.openCard(item.id, "", menu); return true; }
     if (item.id === "task-list") { this.openCard("tasks", "", menu); return true; }
     const day = itemDay(item.id, new Date());
@@ -5465,7 +5493,7 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
   if (anchor.heading) {
     const key = headingKey(anchor.heading);
     return Array.from(root.querySelectorAll<HTMLElement>(".unit"))
-      .find((block) => block.dataset.unit === "heading"
+      .find((block) => block.querySelector(".u-heading")
         && headingKey((block.querySelector(".u-heading") ?? block).textContent ?? "") === key) ?? null;
   }
   if (anchor.block) {
@@ -6144,7 +6172,7 @@ export default function RichEditor(props: PreviewProps) {
     const pm = controller.editor.state.doc.maybeChild(index);
     const nodeKind = String(pm?.attrs.kind ?? "");
     const info = entry.unit.kind === "fence" && base ? fenceBody(base.bytes, entry.unit).info : undefined;
-    const heading = entry.unit.kind === "heading" ? (pm?.textContent ?? "").trim() : "";
+    const heading = entry.unit.kind === "heading" || entry.unit.listHeading ? (pm?.textContent ?? "").trim() : "";
     const facts: BlockFacts = {
       unitKind: entry.unit.kind, entryKind: entry.kind, info, callout: nodeKind === "callout",
       hasUp: index > controller.bodyStart(), hasDown: index + 1 < controller.entries.length,

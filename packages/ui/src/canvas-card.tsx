@@ -200,6 +200,7 @@ function Blocks({ units, source, ctx, own, plain = false }: {
       for (; index < units.length && units[index].kind === "list_item"; index += 1) {
         const item = units[index];
         const task = item.vaultTask;
+        const Title = `h${item.listHeading}` as "h1";
         const style = { marginInlineStart: `${Math.max(0, item.level - base) * 1.25}em` } as CSSProperties;
         items.push(
           <li key={index} style={style} className={item.task ? "task" : undefined}>
@@ -212,7 +213,7 @@ function Blocks({ units, source, ctx, own, plain = false }: {
               <span className="tchips"><TaskChips task={task} /></span>
             </> : <>
             {item.task && <input type="checkbox" checked={item.task.checked} disabled readOnly aria-label="Task" />}
-            <InlineView nodes={item.inline} ctx={ctx} />
+            {item.listHeading ? <Title><InlineView nodes={item.inline} ctx={ctx} /></Title> : <InlineView nodes={item.inline} ctx={ctx} />}
             </>}
           </li>,
         );
@@ -361,11 +362,11 @@ function HearthEmbed({ id, title, ctx }: { id: string; title: string; ctx: CardC
 function section(units: Unit[], source: string, subpath: string | undefined): Unit[] {
   const heading = subpath?.startsWith("#") && !subpath.startsWith("#^") ? subpath.slice(1).trim() : "";
   if (!heading) return units;
-  const start = units.findIndex((unit) => unit.kind === "heading" &&
+  const start = units.findIndex((unit) => (unit.kind === "heading" || unit.listHeading) &&
     sliceBytes(source, unit.content_start, unit.content_end).trim() === heading);
   if (start < 0) return units;
-  const level = units[start].level;
-  const end = units.findIndex((unit, index) => index > start && unit.kind === "heading" && unit.level <= level);
+  const level = units[start].listHeading ?? units[start].level;
+  const end = units.findIndex((unit, index) => index > start && (unit.kind === "heading" || unit.listHeading) && (unit.listHeading ?? unit.level) <= level);
   return units.slice(start, end < 0 ? undefined : end);
 }
 

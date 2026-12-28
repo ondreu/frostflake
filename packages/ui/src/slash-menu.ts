@@ -2,6 +2,8 @@
 // each one inserts. No React here, so `node --experimental-strip-types`
 // runs the unit tests directly, like edit-map.ts.
 
+import { t } from "./i18n.ts";
+import { phoneNative } from "./phone-native.ts";
 import { shownName } from "./note-names.ts";
 
 export type SlashGroup = "Text" | "Lists" | "Blocks" | "Dates" | "Templates" | "Agents";
@@ -70,6 +72,8 @@ export const SLASH_ITEMS: SlashItem[] = [
     description: "A new JSON Canvas whiteboard", keywords: ["canvas", "whiteboard", "board"], insert: "" },
   { id: "base", label: "Base", group: "Blocks", icon: "table",
     description: "Embed a base, or create a new one", keywords: ["bases", "db", "view", "query", "embed"], insert: "" },
+  { id: "upload", label: t("slash.upload", "Upload file"), group: "Blocks", icon: "upload",
+    description: t("slash.uploadHint", "Choose files from this device"), keywords: ["file", "picture", "video", "audio", "pdf"], insert: "" },
   { id: "today", label: "Today", group: "Dates", icon: "calendar",
     description: "A link to today's date", keywords: ["date", "now"], insert: "" },
   { id: "tomorrow", label: "Tomorrow", group: "Dates", icon: "calendar",
@@ -90,7 +94,7 @@ export const CODE_LANGUAGES: string[] = [
 ];
 
 /** Insert commands that create a file or open a file-creating dialog. */
-export const CARD_WRITE_ITEMS = new Set(["base", "template", "drawing", "canvas", "task"]);
+export const CARD_WRITE_ITEMS = new Set(["upload", "photo", "base", "template", "drawing", "canvas", "task"]);
 
 let agentItems: SlashItem[] = [];
 export const ADD_AGENT = "agent-add";
@@ -110,6 +114,12 @@ export function setAgentItems(agents: readonly { name: string; label: string; pl
 export function filterItems(query: string, allowWrites = true): SlashItem[] {
   const q = query.trim().toLowerCase();
   const items = allowWrites ? [...SLASH_ITEMS, ...agentItems] : SLASH_ITEMS.filter((item) => !CARD_WRITE_ITEMS.has(item.id));
+  if (allowWrites && (phoneNative() || (typeof matchMedia === "function" && matchMedia("(max-width: 760px), (pointer: coarse)").matches))) {
+    items.splice(items.findIndex((item) => item.id === "upload") + 1, 0, {
+      id: "photo", label: t("slash.photo", "Take photo"), group: "Blocks", icon: "camera",
+      description: t("slash.photoHint", "Use the camera"), keywords: ["camera"], insert: "",
+    });
+  }
   if (q === "") return items.filter((item) => !item.named);
   return items.filter((item) => [item.label, item.id, ...item.keywords]
     .some((value) => value.toLowerCase().includes(q)));

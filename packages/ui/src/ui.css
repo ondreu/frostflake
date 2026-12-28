@@ -399,6 +399,7 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 .unit.k-list_item + .unit.k-list_item { margin-top: 0; }
 .u-heading + .unit { margin-top: var(--space-1); }
 .u-heading { scroll-margin-top: 80px; }
+.u-item > .u-heading.u-text { margin: 0; }
 .u-item { display: flex; gap: var(--space-3); align-items: flex-start; }
 .u-marker { flex: none; min-width: 14px; color: var(--color-accent-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .u-item input[type="checkbox"] {

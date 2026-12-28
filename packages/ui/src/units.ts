@@ -19,6 +19,7 @@ export type Unit = {
   content_start: number;
   content_end: number;
   level: number;
+  listHeading?: number;
   ordered: boolean;
   task: { offset: number; checked: boolean; mark: string } | null;
   hash: string;

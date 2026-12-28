@@ -125,12 +125,12 @@ function embeddedUnits(units: Unit[], source: string, anchor: EmbedAnchor): Unit
   }
   if (!anchor.heading) return units;
   const wanted = normalized(anchor.heading);
-  const at = units.findIndex((unit) => unit.kind === "heading" && normalized(inlineText(unit.inline)) === wanted);
+  const at = units.findIndex((unit) => (unit.kind === "heading" || unit.listHeading) && normalized(inlineText(unit.inline)) === wanted);
   if (at < 0) return [];
-  const level = units[at].level;
+  const level = units[at].listHeading ?? units[at].level;
   const section = [units[at]];
   for (let index = at + 1; index < units.length; index += 1) {
-    if (units[index].kind === "heading" && units[index].level <= level) break;
+    if ((units[index].kind === "heading" || units[index].listHeading) && (units[index].listHeading ?? units[index].level) <= level) break;
     section.push(units[index]);
   }
   return section;
@@ -305,13 +305,18 @@ function EmbeddedBlocks({ units, source, ctx, insideCallout = false, setMark }: 
     // The parser gives a formula on lines of its own as a paragraph.
     const tex = unit.kind === "paragraph" ? mathBlockOf(visible(sliceBytes(source, unit.content_start, unit.content_end))) : null;
     if (tex) return <MathSpan key={index} tex={tex} display />;
+    const Title = unit.listHeading ? `h${unit.listHeading}` as "h1" : "span";
+    if (unit.listHeading && !unit.task) return <div key={index} className="u-item" style={{ paddingInlineStart: `${unit.level * 0.5}em` }}>
+      <span className="u-marker">{unit.ordered ? sliceBytes(source, unit.start, unit.content_start).trim().split(/\s/)[0] : "•"}</span>
+      <Title className="u-heading u-text"><InlineView nodes={unit.inline} ctx={ctx} /></Title>
+    </div>;
     const { task } = unit;
     if (task) {
       const box = setMark ? null : place?.({ t: "text", text: "", start: task.offset - 1, end: task.offset + 2 });
       const write = setMark ? (mark: string) => setMark(unit, mark) : box ? box.setMark : null;
       return <div key={index} className="embed-line embed-check" style={{ paddingInlineStart: `${unit.level * 0.5}em` }}>
         <CheckStatus mark={task.mark} name={sliceBytes(source, unit.content_start, unit.content_end)} onMark={write} />
-        <span className={/[xX-]/.test(task.mark) ? "u-text done" : "u-text"}><InlineView nodes={unit.inline} ctx={ctx} /></span>
+        <Title className={`u-text${unit.listHeading ? " embed-heading" : ""}${/[xX-]/.test(task.mark) ? " done" : ""}`}><InlineView nodes={unit.inline} ctx={ctx} /></Title>
       </div>;
     }
     return <p key={index} className="embed-line"><InlineView nodes={unit.inline} ctx={ctx} /></p>;

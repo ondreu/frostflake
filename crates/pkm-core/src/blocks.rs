@@ -523,10 +523,11 @@ pub fn blocks(source: &str) -> Vec<Block> {
             continue;
         }
         if let Some(marker) = list_marker(line_text) {
+            let heading = atx(&line_text[marker.content..]);
             // The item's own lines: indented continuation lines and lazy
             // lines, up to a blank line, a new item, or another block.
             let mut j = i + 1;
-            while j < all.len() {
+            while heading.is_none() && j < all.len() {
                 let next = text(&all[j]);
                 if is_blank(next) || list_marker(next).is_some() || interrupts(next) {
                     break;
@@ -534,7 +535,7 @@ pub fn blocks(source: &str) -> Vec<Block> {
                 j += 1;
             }
             let last = all[j - 1];
-            let content_start = (line.start + marker.content).min(line.text_end);
+            let content_start = line.start + marker.content + heading.map_or(0, |(_, width)| width);
             out.push(Block {
                 kind: BlockKind::ListItem,
                 start: line.start,
@@ -736,12 +737,20 @@ pub fn blocks_json_with(source: &str, tree: &pkm_syntax::Tree) -> String {
             ),
             None => "null".into(),
         };
+        let mut extra = String::new();
+        if block.kind == BlockKind::ListItem {
+            let lead = source[block.start..block.content_start].trim_end();
+            let level = lead.len() - lead.trim_end_matches('#').len();
+            if level > 0 {
+                extra = format!(",\"listHeading\":{level}");
+            }
+        }
         let data = units.data(block.content_start..block.content_end);
         let inline = serde_json::to_string(&data.inline).unwrap_or_else(|_| "[]".into());
         let cells = serde_json::to_string(&data.cells).unwrap_or_else(|_| "[]".into());
         let aligns = serde_json::to_string(&data.aligns).unwrap_or_else(|_| "[]".into());
         out.push_str(&format!(
-            "{{\"kind\":\"{}\",\"start\":{},\"end\":{},\"content_start\":{},\"content_end\":{},\"level\":{},\"ordered\":{},\"task\":{},\"hash\":\"{}\",\"inline\":{},\"cells\":{},\"aligns\":{}}}",
+            "{{\"kind\":\"{}\",\"start\":{},\"end\":{},\"content_start\":{},\"content_end\":{},\"level\":{},\"ordered\":{},\"task\":{},\"hash\":\"{}\",\"inline\":{},\"cells\":{},\"aligns\":{}{extra}}}",
             block.kind.name(),
             block.start,
             block.end,

@@ -1272,7 +1272,7 @@ export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], bloc
       const contentEnd = w.at;
       // A heading keeps the closing marks after its text.
       const after = unit?.content_end ?? 0;
-      const ends = own && unit!.kind === "heading" ? block.map!.right[block.map!.text.length] : after;
+      const ends = own && (unit!.kind === "heading" || unit!.listHeading) ? block.map!.right[block.map!.text.length] : after;
       const closing = ends < after && /^\s*#+\s*$/.test(decoder.decode(bytes.subarray(ends, after)));
       if (own) w.keep(Math.max(w.cursor, closing ? ends : after), endOf(bytes, unit!));
       placed.push({ start, contentStart, contentEnd, end: w.at, map });

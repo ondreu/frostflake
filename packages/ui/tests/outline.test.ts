@@ -50,3 +50,10 @@ test("currentHeading is the last heading at or before the position", () => {
   assert.equal(currentHeading(items, 10_000), 1);
   assert.equal(currentHeading([], 5), -1);
 });
+
+test("list headings keep their line offsets and ignore code and ordinary items", () => {
+  const source = "- ### Café\r\n  2) ## Next ##\n* [x] # Done\n- #tag\n-     # code\n~~~\n- # hidden\n~~~";
+  assert.deepEqual(outlineOf(source).map(({ level, text, byte }) => [level, text, byte]), [
+    [3, "Café", 0], [2, "Next", bytes("- ### Café\r\n")], [1, "Done", bytes("- ### Café\r\n  2) ## Next ##\n")],
+  ]);
+});

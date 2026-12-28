@@ -32,6 +32,7 @@ export type UnitLike = {
   content_end: number;
   hash: string;
   inline: Inline[];
+  listHeading?: number;
   ordered?: boolean;
   task?: { offset: number; checked: boolean } | null;
 };
@@ -703,7 +704,7 @@ function readable(bytes: Uint8Array, unit: UnitLike, parsed: { pieces: Piece[]; 
   // Code shows its tags and entities as they are written.
   const plain = (from: number, to: number) => map.marks.slice(from, to).every((key, k) => !laid?.code[from + k] && !isAtomKey(key) && !marksOf(key)?.some((mark) => mark.type === "code"));
   const found = readings(text).filter(({ from, to }) => plain(from, to) && decode(bytes, map.right[from], map.left[to]) === text.slice(from, to));
-  const atx = unit.kind === "heading" && /^\s*#/.test(decode(bytes, unit.start, unit.content_start));
+  const atx = unit.listHeading || unit.kind === "heading" && /^\s*#/.test(decode(bytes, unit.start, unit.content_start));
   for (const end of [BLOCK_ID.exec(text), atx ? CLOSING_MARKS.exec(text) : null]) {
     if (end && end.index + end[0].length === text.length && plain(end.index, text.length)
       && decode(bytes, map.right[end.index], map.left[text.length]) === end[0]) found.push({ from: end.index, to: text.length, node: null });

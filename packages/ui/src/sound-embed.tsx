@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useAttachmentUrl } from "./attachments";
+import { useAttachmentUrl, useVideoProblem } from "./attachments";
 import { clock } from "./embed-edit";
 import { EmbedBar, FileRow, MediaFrame, useFileItems } from "./embed-frame";
 import { errorMessage, type NoteHost } from "./host";
@@ -54,14 +54,15 @@ function SoundRow({ host, path, url, open, onFail }: Props & { url: string; onFa
 
 export function MediaEmbed({ host, path, mime, open }: Props) {
   const { url, error } = useAttachmentUrl(host, path, mime);
+  const problem = useVideoProblem(host, path, url);
   const [failed, setFailed] = useState(false);
   const { items } = useFileItems(host, path, open);
   const name = path.split("/").pop() ?? path;
-  if (error || failed) return <FileRow host={host} path={path} open={open} note={error ?? t("sound.cannotPlay", "This file cannot be played here")} />;
+  if (error || failed || problem.message) return <FileRow host={host} path={path} open={open} note={error ?? problem.message ?? t("sound.cannotPlay", "This file cannot be played here")} />;
   if (!url) return <span className="file-row att-pending" style={{ minHeight: 58 }}>{name}</span>;
   if (!mime.startsWith("video/")) return <SoundRow host={host} path={path} mime={mime} url={url} open={open} onFail={() => setFailed(true)} />;
   return <MediaFrame name={name} buttons={[]} items={items}>
-    <video className="att-media" controls preload="metadata" src={url} aria-label={name} onError={() => setFailed(true)}
+    <video className="att-media" controls playsInline preload="metadata" src={url} aria-label={name} onError={problem.onError}
       onClick={(event) => event.stopPropagation()} />
   </MediaFrame>;
 }

@@ -7,6 +7,7 @@ import { continuation, type MarkSpec } from "./edit-map.ts";
 /** The editor's own facts about a text block. */
 export type BlockAttrs = { kind: string; level: number; checked: boolean | null; marker: string; ordered: boolean;
   /** A checkbox's own status mark, when it is neither empty nor `x`. */
+  listHeading?: number;
   mark?: string };
 
 export const PARAGRAPH: BlockAttrs = { kind: "paragraph", level: 0, checked: null, marker: "", ordered: false };
@@ -28,14 +29,15 @@ export function leadFor(attrs: BlockAttrs): string {
   if (attrs.kind === "quote") return "> ";
   if (attrs.kind !== "list_item") return "";
   const task = attrs.checked === null ? "" : `[${attrs.checked ? "x" : attrs.mark || " "}] `;
-  return `${" ".repeat(Math.max(0, attrs.level))}${attrs.marker || "-"} ${task}`;
+  return `${" ".repeat(Math.max(0, attrs.level))}${attrs.marker || "-"} ${task}${attrs.listHeading ? "#".repeat(attrs.listHeading) + " " : ""}`;
 }
 
 /** The item after one that starts with `lead`: the next number, an open task. */
 export function nextItem(attrs: BlockAttrs, lead: string): { attrs: BlockAttrs; lead: string } {
   const next = continuation(lead);
+  const { listHeading, ...item } = attrs;
   const marker = /^[ \t]*(\d+[.)]|[-*+])/.exec(next)?.[1] ?? "-";
-  return { attrs: { ...attrs, marker, checked: attrs.checked === null ? null : false, ...(attrs.mark && { mark: "" }) }, lead: next };
+  return { attrs: { ...item, marker, checked: attrs.checked === null ? null : false, ...(attrs.mark && { mark: "" }) }, lead: next };
 }
 
 export type BlockRule = { attrs: BlockAttrs; lead: string | null; cut: number };
@@ -49,6 +51,7 @@ export function blockRule(attrs: BlockAttrs, before: string): BlockRule | null {
   const of = (next: BlockAttrs, cut = before.length): BlockRule => ({ attrs: next, lead: leadFor(next), cut });
   const plain = attrs.kind === "paragraph" || attrs.kind === "list_paragraph";
   const heading = /^(#{1,6}) $/.exec(before);
+  if (heading && attrs.kind === "list_item" && !attrs.listHeading) return of({ ...attrs, listHeading: heading[1].length });
   if (heading && (plain || attrs.kind === "heading")) return of({ ...PARAGRAPH, kind: "heading", level: heading[1].length });
   const box = /^(?:[-*+] )?\[([ xX]?)\] $/.exec(before);
   if (box && (plain || attrs.kind === "list_item")) {
@@ -196,9 +199,10 @@ export function pastedBlocks(text: string): PastedBlock[] {
     if (item) {
       const marker = item[2] === "•" ? "-" : item[2];
       const level = item[1].replace(/\t/g, "    ").length;
-      const attrs = { kind: "list_item", level, marker, ordered: /\d/.test(marker), checked: item[3] === undefined ? null : /x/i.test(item[3]),
+      const prefix = /^(#{1,6})[ \t]+/.exec(item[4]);
+      const attrs = { kind: "list_item", level, marker, ...(prefix && { listHeading: prefix[1].length }), ordered: /\d/.test(marker), checked: item[3] === undefined ? null : /x/i.test(item[3]),
         ...(item[3] && !/[ x]/i.test(item[3]) && { mark: item[3] }) };
-      out.push({ type: "text", attrs, lead: `${item[1]}${marker} ${item[3] === undefined ? "" : `[${item[3]}] `}`, text: item[4].trim() });
+      out.push({ type: "text", attrs, lead: line.slice(0, line.length - item[4].length).replace("•", "-") + (prefix?.[0] ?? ""), text: item[4].slice(prefix?.[0].length ?? 0).trim() });
       continue;
     }
     out.push({ type: "text", attrs: PARAGRAPH, lead: "", text: line.trim() });
