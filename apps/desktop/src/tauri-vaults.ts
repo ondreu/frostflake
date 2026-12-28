@@ -61,6 +61,8 @@ export const tauriVaults: VaultHost = {
   },
   showWelcome,
   forgetVault: (location) => invoke("forget_vault", { folder: location }),
+  trashVault: (location) => invoke("trash_vault", { folder: location }),
+  canTrash: () => invoke<boolean>("can_trash_vault"),
   join(parent, name) {
     const separator = parent.includes("\\") && !parent.includes("/") ? "\\" : "/";
     return parent.endsWith(separator) ? `${parent}${name}` : `${parent}${separator}${name}`;

@@ -212,7 +212,15 @@ pub struct Busy<'a> {
 }
 
 impl<'a> Busy<'a> {
-    pub fn begin(open: &'a Open) -> Result<Self, CommandError> {
+    pub fn begin(open: &'a Open, way: Way) -> Result<Self, CommandError> {
+        // Checked under the lock, so two requests cannot both pass.
+        Self::hold(open, || refuse_setup(open, way).map(|_| ()))
+    }
+
+    fn hold(
+        open: &'a Open,
+        check: impl FnOnce() -> Result<(), CommandError>,
+    ) -> Result<Self, CommandError> {
         let mut setup = lock(&open.setup);
         if setup.busy {
             return Err(failed(
@@ -220,8 +228,7 @@ impl<'a> Busy<'a> {
                 "Sync is being set up for this vault already.",
             ));
         }
-        // Checked under the lock, so two requests cannot both pass.
-        refuse_setup(open)?;
+        check()?;
         setup.busy = true;
         Ok(Self { open })
     }
@@ -230,6 +237,23 @@ impl<'a> Busy<'a> {
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
         lock(&self.open.setup).busy = false;
+    }
+}
+
+/// How a vault syncs. One device can have both set up; one runs at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Way {
+    Mesh,
+    Server,
+}
+
+impl Way {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Mesh => "mesh",
+            Self::Server => "server",
+        }
     }
 }
 
@@ -274,8 +298,65 @@ impl SyncFiles {
         MeshState::exists(&self.state())
     }
 
-    fn has_server(&self) -> bool {
+    pub fn has_server(&self) -> bool {
         self.server_settings().is_file()
+    }
+
+    fn has(&self, way: Way) -> bool {
+        match way {
+            Way::Mesh => self.has_device(),
+            Way::Server => self.has_server(),
+        }
+    }
+
+    /// The way the user chose last. Not there until the first choice.
+    fn choice(&self) -> PathBuf {
+        self.dir.join("sync-way")
+    }
+
+    /// The way that runs, or would; `None` when sync is off.
+    pub fn active(&self) -> Option<Way> {
+        let chosen = std::fs::read_to_string(self.choice()).unwrap_or_default();
+        let way = match chosen.trim() {
+            "off" => return None,
+            "mesh" => Way::Mesh,
+            "server" => Way::Server,
+            _ if self.has_server() => Way::Server,
+            _ => Way::Mesh,
+        };
+        self.has(way).then_some(way)
+    }
+
+    /// Keeps the choice. Nothing that was set up is removed, so the other
+    /// way can be chosen again.
+    fn choose(&self, way: Option<Way>) -> Result<(), CommandError> {
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|error| error.to_string())
+            .and_then(|()| {
+                crate::durable_file::write_file_durably(
+                    &self.choice(),
+                    way.map_or("off", Way::name).as_bytes(),
+                    None,
+                )
+                .map_err(|error| error.to_string())
+            })
+            .map_err(|_| {
+                failed(
+                    "config_failed",
+                    "The sync settings could not be saved. Check that the app's storage is writable, then try again.",
+                )
+            })
+    }
+
+    /// Whether a program holds the vault's sync state right now. What cannot
+    /// be told counts as held.
+    pub fn in_use(&self) -> bool {
+        let held = |root: &Path| FileStateStore::open_owned(root).is_err();
+        (self.has_server()
+            && self
+                .read_server()
+                .map_or(true, |meta| held(&self.dir.join(meta.state))))
+            || (self.has_device() && MeshState::open(&self.state()).is_err())
     }
 
     fn read_server(&self) -> Result<ServerMeta, String> {
@@ -547,7 +628,7 @@ pub async fn server_setup(
         return Err(failed("no_address", "Type the sync server address."));
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let _busy = Busy::begin(&open)?;
+        let _busy = Busy::begin(&open, Way::Server)?;
         let files = open
             .sync_files
             .as_ref()
@@ -640,6 +721,7 @@ pub async fn server_setup(
             setup.kit = None;
             setup.saved = false;
         }
+        files.choose(Some(Way::Server))?;
         start_server(&open, files, &meta)
     })
     .await
@@ -752,12 +834,6 @@ pub async fn server_new_kit(
                 "Sync needs a vault this app can edit.",
             ));
         }
-        if stored_server_key(&files.id)?.is_some() {
-            return Err(failed(
-                "kit_not_needed",
-                "This vault already has a server key from its recovery kit.",
-            ));
-        }
         let kit =
             KitDraft::new_with_passphrase(passphrase.as_deref().unwrap_or("")).map_err(|_| {
                 failed(
@@ -784,7 +860,9 @@ pub async fn server_needs_kit(session: tauri::State<'_, Session>) -> Result<bool
             .sync_files
             .as_ref()
             .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
-        Ok(stored_server_key(&files.id)?.is_none())
+        // A server is claimed with the kit in hand. The key that a group's kit
+        // left here is not enough for that.
+        Ok(!files.has_server())
     })
     .await
 }
@@ -798,8 +876,8 @@ pub async fn server_join(
     let open = session.current()?;
     let name = checked_name(&name)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let _busy = Busy::begin(&open)?;
-        let files = refuse_setup(&open)?;
+        let _busy = Busy::begin(&open, Way::Server)?;
+        let files = refuse_setup(&open, Way::Server)?;
         let credentials = server_setup::join(&address, &code, &name)
             .map_err(|error| failed("join_failed", error.to_string()))?;
         let meta = server_meta(credentials.server.clone(), &credentials, &name);
@@ -815,6 +893,7 @@ pub async fn server_join(
                 "The server settings could not be saved. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
+        files.choose(Some(Way::Server))?;
         start_server(&open, files, &meta)
     })
     .await
@@ -822,7 +901,7 @@ pub async fn server_join(
 }
 
 fn server_configured(open: &Open) -> bool {
-    open.sync_files.as_ref().is_some_and(SyncFiles::has_server)
+    open.sync_files.as_ref().and_then(SyncFiles::active) == Some(Way::Server)
 }
 
 /// Whether Settings → Sync should offer the server device list.
@@ -1075,7 +1154,10 @@ pub fn autostart(open: &Open) {
     let (Some(files), true) = (&open.sync_files, open.allow_write()) else {
         return;
     };
-    if files.has_server() {
+    let Some(way) = files.active() else {
+        return;
+    };
+    if way == Way::Server {
         let started = (|| {
             let meta = files
                 .read_server()
@@ -1088,9 +1170,6 @@ pub fn autostart(open: &Open) {
             lock(&open.setup).problem =
                 Some("Sync could not start. Check the settings, then try again.".into());
         }
-        return;
-    }
-    if !files.has_device() {
         return;
     }
     let started = (|| {
@@ -1117,11 +1196,53 @@ pub fn autostart(open: &Open) {
     }
 }
 
+/// Has the open vault sync the other way, or not at all. What runs is ended
+/// first, and what was set up stays on this device: the keys, the state and
+/// the notes. To the way that starts again, what changed in the vault
+/// meanwhile is what changed while the app was closed.
+#[tauri::command]
+pub async fn sync_use(
+    session: tauri::State<'_, Session>,
+    way: Option<Way>,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    run_blocking(move || {
+        let _busy = Busy::hold(&open, || Ok(()))?;
+        let files = open
+            .sync_files
+            .as_ref()
+            .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
+        if way.is_some_and(|way| !files.has(way)) {
+            return Err(failed("sync_off", "This way to sync is not set up here."));
+        }
+        // Kept first: after a crash the next start goes the way that was chosen.
+        files.choose(way)?;
+        if let Some(pairing) = lock(&open.setup).server_pairing.take() {
+            pairing.cancel();
+        }
+        open.stop_ways();
+        {
+            let mut setup = lock(&open.setup);
+            setup.problem = None;
+            setup.kit = None;
+            setup.saved = false;
+        }
+        autostart(&open);
+        match lock(&open.setup).problem.clone() {
+            Some(problem) => Err(failed("sync_failed", problem)),
+            None => Ok(()),
+        }
+    })
+    .await
+}
+
 /// What Settings → Sync offers for the open vault.
 #[derive(Serialize)]
 pub struct SetupState {
     /// `off`, `mesh` (between devices), or `server`.
     mode: &'static str,
+    /// What is set up on this device, whether it runs or not.
+    set_up: Vec<Way>,
     /// Whether sync can be set up here; `reason` says why not.
     can_set_up: bool,
     reason: Option<String>,
@@ -1135,7 +1256,7 @@ fn not_offered(open: &Open) -> Option<String> {
     if open.sync().is_some() {
         return Some("This vault syncs with a server.".into());
     }
-    if open.sync_files.as_ref().is_some_and(SyncFiles::has_server) {
+    if open.sync_files.as_ref().and_then(SyncFiles::active) == Some(Way::Server) {
         return Some("This vault already has a server setup on this device.".into());
     }
     if open.mesh().is_some() {
@@ -1152,12 +1273,14 @@ fn not_offered(open: &Open) -> Option<String> {
     None
 }
 
-pub fn refuse_setup(open: &Open) -> Result<&SyncFiles, CommandError> {
+/// Refuses to set up `way` while the vault syncs, and over an earlier setup
+/// of the same way, whose keys would be lost.
+pub fn refuse_setup(open: &Open, way: Way) -> Result<&SyncFiles, CommandError> {
     if let Some(reason) = not_offered(open) {
         return Err(failed("sync_unavailable", reason));
     }
     let files = open.sync_files.as_ref().expect("checked by not_offered");
-    if files.has_device() || files.has_server() {
+    if files.active().is_some() || files.has(way) {
         return Err(failed(
             "sync_exists",
             "This vault already has sync set up. Reopen the vault to start syncing.",
@@ -1171,8 +1294,14 @@ pub fn sync_setup_state(session: tauri::State<'_, Session>) -> Result<SetupState
     let open = session.current()?;
     let reason = not_offered(&open);
     Ok(SetupState {
+        set_up: open.sync_files.as_ref().map_or_else(Vec::new, |files| {
+            [Way::Mesh, Way::Server]
+                .into_iter()
+                .filter(|way| files.has(*way))
+                .collect()
+        }),
         mode: if open.sync().is_some()
-            || open.sync_files.as_ref().is_some_and(SyncFiles::has_server)
+            || open.sync_files.as_ref().and_then(SyncFiles::active) == Some(Way::Server)
         {
             "server"
         } else if open.mesh().is_some() {
@@ -1201,7 +1330,7 @@ pub struct KitView {
 pub async fn mesh_new_kit(session: tauri::State<'_, Session>) -> Result<KitView, CommandError> {
     let open = session.current()?;
     run_blocking(move || {
-        refuse_setup(&open)?;
+        refuse_setup(&open, Way::Mesh)?;
         let kit = KitDraft::new();
         let view = KitView {
             words: kit.words(),
@@ -1336,7 +1465,7 @@ pub async fn mesh_save_kit(
         .as_ref()
         .is_some_and(|files| stored_server_key(&files.id).ok().flatten().is_none());
     if !server_kit {
-        refuse_setup(&open)?;
+        refuse_setup(&open, Way::Mesh)?;
     }
     if lock(&open.setup).kit.is_none() {
         return Err(failed(
@@ -1419,8 +1548,8 @@ pub async fn mesh_create_group(
     let open = session.current()?;
     let name = checked_name(&name)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let _busy = Busy::begin(&open)?;
-        let files = refuse_setup(&open)?;
+        let _busy = Busy::begin(&open, Way::Mesh)?;
+        let files = refuse_setup(&open, Way::Mesh)?;
         let mut setup = lock(&open.setup);
         let kit = setup.kit.as_ref().ok_or_else(|| {
             failed(
@@ -1450,7 +1579,8 @@ pub async fn mesh_create_group(
                 "The device group could not be created. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
-        if let Some(id) = &open.info().id {
+        // A server set up here before keeps the key of its own kit.
+        if let Some(id) = open.info().id.as_ref().filter(|_| !files.has_server()) {
             save_server_key(id, kit.server_content_key())?;
         }
         // The words are no longer needed by the app.
@@ -1467,6 +1597,9 @@ pub async fn mesh_create_group(
 /// Starts the mesh for a group just created or joined; a failure is kept
 /// for Settings → Sync (the next open tries again).
 pub fn start_now(open: &Open, config: &MeshConfig, state: MeshState) -> Result<(), CommandError> {
+    if let Some(files) = &open.sync_files {
+        files.choose(Some(Way::Mesh))?;
+    }
     match start_mesh(&open.vault, &open.path, open.audit.as_ref(), config, state) {
         Ok(run) => {
             open.set_mesh(run);
@@ -1799,6 +1932,28 @@ mod tests {
         assert_eq!(files.settings(), Path::new("/config/vaults/abc/mesh.json"));
         assert_eq!(files.state(), Path::new("/config/vaults/abc/mesh"));
         assert!(!files.has_device());
+    }
+
+    #[test]
+    fn one_way_runs_and_the_other_setup_stays() {
+        let place = std::env::temp_dir().join(format!("pkm-sync-way-{}", std::process::id()));
+        let files = SyncFiles::for_vault(&place, "abc");
+        assert_eq!(files.active(), None, "nothing is set up");
+        std::fs::create_dir_all(files.state()).unwrap();
+        std::fs::write(files.server_settings(), "{}").unwrap();
+        assert_eq!(
+            files.active(),
+            Some(Way::Server),
+            "as before there was a choice"
+        );
+        files.choose(None).ok().unwrap();
+        assert_eq!(files.active(), None, "turned off");
+        assert!(files.has_server(), "and still set up");
+        files.choose(Some(Way::Mesh)).ok().unwrap();
+        assert_eq!(files.active(), None, "chosen, but no device is there");
+        files.choose(Some(Way::Server)).ok().unwrap();
+        assert_eq!(files.active(), Some(Way::Server), "and back");
+        std::fs::remove_dir_all(&place).unwrap();
     }
 
     #[test]

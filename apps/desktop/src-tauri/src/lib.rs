@@ -31,6 +31,7 @@ mod sync_setup;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod task_widget;
 mod vault_export;
+mod vault_trash;
 mod vaults;
 mod video;
 mod video_range;
@@ -356,7 +357,17 @@ impl Open {
     fn stop_sync(&self) {
         // First, so their last words still sync.
         self.stop_agents();
-        if let Some(sync) = self.sync() {
+        self.stop_ways();
+    }
+
+    /// Stops the way the vault syncs; the agents stay.
+    fn stop_ways(&self) {
+        let sync = self
+            .sync
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(sync) = sync {
             sync.stop();
         }
         let mesh = self
@@ -5622,8 +5633,11 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         open_vault,
         set_vault_writable,
         forget_vault,
+        vault_trash::can_trash_vault,
+        vault_trash::trash_vault,
         close_vault,
         sync_setup::sync_setup_state,
+        sync_setup::sync_use,
         sync_setup::mesh_new_kit,
         sync_setup::mesh_save_kit,
         sync_setup::mesh_discard_kit,

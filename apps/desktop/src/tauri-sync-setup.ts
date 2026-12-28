@@ -44,6 +44,7 @@ export const phoneJoin: JoinHost = {
 /** Sync setup on the desktop: settings and device state in app config, the system's save dialog. */
 export const tauriSyncSetup: SyncSetupHost = {
   state: () => invoke<SetupState>("sync_setup_state"),
+  use: (way) => invoke("sync_use", { way }),
   newKit: () => invoke<KitView>("mesh_new_kit"),
   saveKit: () => invoke<boolean>("mesh_save_kit"),
   discardKit: () => invoke("mesh_discard_kit"),

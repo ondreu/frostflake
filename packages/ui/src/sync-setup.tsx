@@ -21,6 +21,8 @@ export type SetupState = {
   can_set_up: boolean;
   reason: string | null;
   suggested_name: string;
+  /** What is set up on this device, whether it runs or not. */
+  set_up?: SyncWay[];
   /** Why the vault's sync did not start, if it did not. */
   problem: string | null;
 };
@@ -51,6 +53,8 @@ export interface SyncSetupHost extends ShowCodeHost {
   joining?: JoinHost;
   /** This device can join a group but not start one or let others in (the browser). */
   joinsOnly?: boolean;
+  /** Has the vault sync this way, which is set up here already, or not at all. Everything set up stays. Missing where a vault cannot change its way. */
+  use?(way: SyncWay | null): Promise<void>;
   /** Removes devices from the group, by the fingerprints the device map shows. */
   removeDevices(fingerprints: string[]): Promise<void>;
   /** Whether first server setup still needs the recovery-kit screen. */
@@ -614,15 +618,66 @@ export const setupStart = (value: string | null): SetupStart | undefined =>
   value === "server-join" || value === "restore" ? value : undefined;
 
 /** What the vault can set up, read once; `null` until then. */
-export function useSetupState(host: SyncSetupHost): { state: SetupState | null; failed: string } {
+export function useSetupState(host: SyncSetupHost, /** Read again when this changes. */ changed?: unknown): { state: SetupState | null; failed: string } {
   const [state, setState] = useState<SetupState | null>(null);
   const [failed, setFailed] = useState("");
   useEffect(() => {
     let live = true;
     void host.state().then((next) => { if (live) setState(next); }, (error) => { if (live) setFailed(errorMessage(error)); });
     return () => { live = false; };
-  }, [host]);
+  }, [host, changed]);
   return { state, failed };
+}
+
+const wayName = (way: SyncWay) => way === "mesh" ? t("sync.way.mesh", "Mesh sync") : t("sync.use.server", "your sync server");
+
+/** The way a vault does not sync now: one press changes to it, and one back. */
+export function SwitchSync({ host, way, now, setUp, onChanged }: {
+  host: SyncSetupHost; way: SyncWay; now: SyncWay | null;
+  /** This way is set up on this device already. */
+  setUp: boolean; onChanged: () => void;
+}) {
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState("");
+  const change = () => {
+    setWorking(true);
+    setMessage("");
+    void host.use!(setUp ? way : null).catch((error) => setMessage(errorMessage(error))).finally(() => { setWorking(false); onChanged(); });
+  };
+  return (
+    <section className="sync-setup" aria-label={t("sync.use.label", "Change how this vault syncs")}>
+      {now && <p>{now === "mesh"
+        ? t("sync.use.nowMesh", "This vault now syncs straight between your devices. A device syncs a vault one way at a time.")
+        : t("sync.use.nowServer", "This vault now syncs through your server. A device syncs a vault one way at a time.")}</p>}
+      <p className="instruction">{setUp
+        ? t("sync.use.ready", "It is set up on this device already. Your notes stay as they are and catch up.")
+        : t("sync.use.new", "The way it syncs now stops, then you set this one up. Your notes stay here, and the setup you have now is kept, so you can go back.")}</p>
+      {now && <p className="instruction">{t("sync.use.others", "This changes only this device. Change your other devices too, so that they keep meeting.")}</p>}
+      {message && <p role="alert">{message}</p>}
+      <div className="sync-setup-actions">
+        <button type="button" className="primary" disabled={working} onClick={change}>
+          {working ? t("sync.use.working", "Changing…") : setUp ? t("sync.use.turnOn", "Sync through {way}", { way: wayName(way) }) : t("sync.use.change", "Change to {way}", { way: wayName(way) })}</button>
+      </div>
+    </section>
+  );
+}
+
+/** Ends sync on this device without losing its setup. */
+export function PauseSync({ host, onChanged }: { host: SyncSetupHost; onChanged: () => void }) {
+  const [message, setMessage] = useState("");
+  const [working, setWorking] = useState(false);
+  return (
+    <section className="sync-card" aria-label={t("sync.use.off", "Turn off sync on this device")}>
+      {message && <p role="alert">{message}</p>}
+      <div className="sync-setup-actions">
+        <button type="button" className="ghost" disabled={working} aria-describedby="sync-pause-hint" onClick={() => {
+          setWorking(true);
+          void host.use!(null).catch((error) => setMessage(errorMessage(error))).finally(() => { setWorking(false); onChanged(); });
+        }}>{t("sync.use.off", "Turn off sync on this device")}</button>
+      </div>
+      <p id="sync-pause-hint" className="instruction">{t("sync.use.offHint", "Your notes and this setup stay. You can turn it on again here.")}</p>
+    </section>
+  );
 }
 
 /** One way to sync while sync is off: set it up here, or join what another device has. `onStarted` runs once sync runs. */

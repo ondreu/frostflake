@@ -337,6 +337,23 @@ try {
   run("sync", "--state", laptop.state, "--vault", laptop.vault, "--peer", desktopAddress, "--allow-write");
   await waitFor(async () => (await files(vault))["From the laptop.md"] !== undefined, "the laptop's note on the desktop");
   assert.deepEqual(await files(vault), await files(laptop.vault));
+
+  // Sync is turned off and on again: the setup stays, nothing goes over
+  // meanwhile, and what both sides wrote then meets.
+  await window.click(await window.button("Turn off sync on this device"));
+  await window.until("return document.querySelector('.sync-glance h3')?.textContent === 'Sync is off for this vault'");
+  await writeFile(join(vault, "While off.md"), "Written on the desktop while sync was off.\n");
+  await writeFile(join(laptop.vault, "Meanwhile.md"), "Written on the laptop meanwhile.\n");
+  const starts = async () => [...(await readFile(desktopConfig + ".log", "utf8")).matchAll(/serverless sync, listening on (127\.0\.0\.1:\d+)/g)];
+  const before = (await starts()).length;
+  assert.equal((await files(vault))["Meanwhile.md"], undefined);
+  await window.click(await window.button("Sync through Mesh sync"));
+  await window.until("return [...document.querySelectorAll('.device-list .device-name')].some((name) => name.textContent === 'Laptop')");
+  await waitFor(async () => (await starts()).length > before, "the mesh to start again");
+  run("sync", "--state", laptop.state, "--vault", laptop.vault, "--peer", (await starts()).at(-1)[1], "--allow-write");
+  await waitFor(async () => (await files(vault))["Meanwhile.md"] !== undefined, "the laptop's note after sync was turned on again");
+  assert.equal((await files(laptop.vault))["While off.md"], "Written on the desktop while sync was off.\n");
+  assert.deepEqual(await files(vault), await files(laptop.vault));
   await window.run(`document.querySelector('.settings-workspace button[aria-label="Close settings"]')?.click()`);
 
   // 4. Join from the start screen, with no notebook yet: the code is typed,

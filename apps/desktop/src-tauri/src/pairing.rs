@@ -167,8 +167,9 @@ pub async fn mesh_add_device(session: tauri::State<'_, Session>) -> Result<HostV
             previous.cancel();
         }
         let server_key = match &open.sync_files {
-            Some(files) => sync_setup::stored_server_key(files.id())?,
-            None => None,
+            // The key of a server that is set up here is not the group's.
+            Some(files) if !files.has_server() => sync_setup::stored_server_key(files.id())?,
+            _ => None,
         };
         let keeper = Arc::downgrade(&run);
         let host = PairingHost::open(
@@ -374,7 +375,7 @@ pub async fn mesh_join_start(
     })?;
     let into = here.then(|| session.current()).transpose()?;
     if let Some(open) = &into {
-        sync_setup::refuse_setup(open)?;
+        sync_setup::refuse_setup(open, sync_setup::Way::Mesh)?;
     }
     let settings = sync_setup::app_settings();
     let call = settings.discover.map(|port| {
@@ -419,7 +420,12 @@ impl Attempt {
     fn run(&self, app: &tauri::AppHandle) -> End {
         // Another way to set sync up must not start in the open vault
         // meanwhile.
-        let _busy = match self.into.as_deref().map(Busy::begin).transpose() {
+        let _busy = match self
+            .into
+            .as_deref()
+            .map(|open| Busy::begin(open, sync_setup::Way::Mesh))
+            .transpose()
+        {
             Ok(busy) => busy,
             Err(error) => return not_saved(error),
         };
@@ -444,7 +450,7 @@ impl Attempt {
             relay: relay.as_ref().map(|link| link.host().to_owned()),
         };
         if let Some(open) = &self.into {
-            let files = sync_setup::refuse_setup(open)?;
+            let files = sync_setup::refuse_setup(open, sync_setup::Way::Mesh)?;
             let mut replica = open.vault.view().map_err(CommandError::from)?;
             replica.set_scopes(None, None).map_err(CommandError::from)?;
             if let Some(log) = &open.audit {
@@ -515,7 +521,7 @@ fn keep(
     })?;
     let config =
         MeshConfig::load(&files.settings()).map_err(|error| failed("config_failed", error))?;
-    if let Some(key) = server_key {
+    if let Some(key) = server_key.filter(|_| !files.has_server()) {
         sync_setup::save_server_key(files.id(), key)?;
     }
     Ok((config, settled))
