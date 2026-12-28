@@ -216,15 +216,19 @@ const boxOf = (node: Rect): Rect => ({ x: node.x, y: node.y, width: node.width, 
 type Drawn = { from: unknown[]; element: ReactNode };
 
 const NO_GUIDES: { lines: Guide[]; gaps: Gap[] } = { lines: [], gaps: [] };
-/** Whether something under the pointer, in a card in use, scrolls. */
-function scrolls(target: Element): boolean {
+/** What scrolls in a card. In a lasting layer canvas.css hides its overflow, and the board scrolls it (see `data-layer` there). */
+const SCROLLERS = ".canvas-file-body, .canvas-card-editor, .pdf-stage, .bv-tablist, .bv-scroll, .bv-board, .bv-tl-scroll, .bv-list, .base-scroll, .tboard, .embed-table, .u-table, .u-raw, .u-code pre, .u-math-display, .mermaid-frame, .canvas-md :is(pre, table)";
+/** What scrolls under the pointer, in a card in use. */
+function scroller(target: Element): Element | null {
+  const layer = target.closest(".canvas-frame[data-layer]") !== null;
   const card = target.closest(".canvas-node.live");
   for (let at: Element | null = target; card && at && at !== card; at = at.parentElement) {
     const { overflowX, overflowY } = getComputedStyle(at);
-    if ((/auto|scroll/.test(overflowY) && at.scrollHeight > at.clientHeight + 1)
-      || (/auto|scroll/.test(overflowX) && at.scrollWidth > at.clientWidth + 1)) return true;
+    const kind = layer && at.matches(SCROLLERS) ? /auto|scroll|hidden/ : /auto|scroll/;
+    if ((kind.test(overflowY) && at.scrollHeight > at.clientHeight + 1)
+      || (kind.test(overflowX) && at.scrollWidth > at.clientWidth + 1)) return at;
   }
-  return false;
+  return null;
 }
 
 /** Writes one change list, planning it again on a newer version of the file. */
@@ -492,11 +496,20 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     if (!element) return;
     const onWheel = (event: globalThis.WheelEvent) => {
       const target = event.target as HTMLElement;
-      if (target.closest(CONTROLS)) return;
+      const editor = element.hasAttribute("data-layer") ? target.closest(".canvas-card-editor") : null;
+      if (!editor && target.closest(CONTROLS)) return;
       const pinch = event.ctrlKey || event.metaKey;
       // Over the selected card's own content the wheel scrolls that.
-      if (!pinch && scrolls(target)) return;
+      if (editor && pinch) return;
+      const inside = pinch ? null : editor ?? scroller(target);
+      if (inside && !element.hasAttribute("data-layer")) return;
       event.preventDefault();
+      if (inside) {
+        const unit = event.deltaMode === 1 ? 100 / 3 : event.deltaMode === 2 ? inside.clientHeight : 1;
+        const [dx, dy] = event.shiftKey && event.deltaX === 0 ? [event.deltaY, 0] : [event.deltaX, event.deltaY];
+        inside.scrollBy({ left: dx * unit, top: dy * unit, behavior: "instant" });
+        return;
+      }
       const rect = element.getBoundingClientRect();
       // A trackpad sends many small steps and is followed at once; a mouse
       // wheel sends few large ones, and the view glides between them.

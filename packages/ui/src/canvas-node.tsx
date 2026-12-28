@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useRef, type CSSProperties, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import {
-  arrowPath, canvasColor, drawCurve, edgeCurve, edgeSides, looseEdgeCurve,
+  arrowPath, canvasColor, drawCurve, labelLines, LABEL_LINE, edgeCurve, edgeSides, looseEdgeCurve,
   type CanvasEdge, type CanvasNode, type Corner, type Curve, type EdgeEnd, type Point, type Rect, type Side,
 } from "./canvas";
 import { FileCard, GroupBackground, TextCard, fileName, type CardContext } from "./canvas-card";
@@ -151,6 +151,7 @@ export const BoardEdge = memo(function BoardEdge({ edge, from, to, loose, select
 }) {
   const curve = drawnCurve(edge, from, to, loose);
   const { path, middle } = drawCurve(curve);
+  const words = labelLines(edge.label ?? "");
   const color = canvasColor(edge.color);
   const arrows = [edge.fromArrow && "from", edge.toArrow && "to"].filter(Boolean).join(" ");
   return (
@@ -163,7 +164,8 @@ export const BoardEdge = memo(function BoardEdge({ edge, from, to, loose, select
       <path className="canvas-edge-hit" d={path} />
       <path className="canvas-edge-line" d={path} />
       {arrows && <path className="canvas-edge-arrow" data-arrows={arrows} d={arrowPath(curve, { from: edge.fromArrow, to: edge.toArrow })} />}
-      {edge.label && <text x={middle.x} y={middle.y} textAnchor="middle" dominantBaseline="middle">{edge.label}</text>}
+      {words.length > 0 && <text x={middle.x} y={middle.y} textAnchor="middle" dominantBaseline="middle">
+        {words.map((line, at) => <tspan key={at} x={middle.x} dy={`${at ? LABEL_LINE : -(words.length - 1) / 2 * LABEL_LINE}em`}>{line}</tspan>)}</text>}
     </g>
   );
 });

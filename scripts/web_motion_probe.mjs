@@ -122,11 +122,22 @@ for (const still of [false, true]) {
       window.widthWatch?.disconnect();
       const widths = window.widths = [];
       window.widthWatch = new ResizeObserver(([entry]) => widths.push(Math.round(entry.contentRect.width)));
-      window.widthWatch.observe(document.querySelector("main.doc"));
+      window.widthWatch.observe(document.querySelector(".doc-inner"));
+      // The page and the panels keep their distance in every picture: nothing jumps ahead and leaves a hole.
+      const gaps = window.gaps = [];
+      const until = performance.now() + 600;
+      const look = () => {
+        const [side, doc, right] = [".side", "main.doc", ".right-col"].map((part) => document.querySelector(part).getBoundingClientRect());
+        gaps.push(Math.round(doc.left - side.right), Math.round(right.left - doc.right));
+        if (performance.now() < until) requestAnimationFrame(look);
+      };
+      look();
     });
     await track(page, say(`the text when ${name}`), "box", ".doc-inner", () => page.getByRole("button", { name: button, exact: true }).first().click(), { still });
     const widths = await page.evaluate(() => window.widths);
-    if (widths.length > 3) failures.push(say(`the page was laid out again and again when ${name}: ${widths}`));
+    const gaps = await page.evaluate(() => window.gaps);
+    if (Math.max(...gaps) - Math.min(...gaps) > 2) failures.push(say(`a hole between the page and a panel when ${name}: ${Math.min(...gaps)} to ${Math.max(...gaps)}`));
+    if (widths.length > 3) failures.push(say(`the lines were broken again and again when ${name}: ${widths}`));
   }
   await row("Board.canvas").click();
   const b = page.locator('.canvas-node[data-id="b"]');

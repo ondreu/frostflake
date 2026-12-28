@@ -29,6 +29,11 @@
 .canvas-frame[data-moving]:not([data-layer]) .canvas-plane { will-change: transform; }
 /* In WebKit the board stays one picture: the camera moves, and the plane in it is painted at the zoom of the last rest (use-canvas-glide.ts). */
 .canvas-frame[data-layer] .canvas-camera { will-change: transform; }
+/* Anything in it with a layer of its own (an animation, a transition, what scrolls) makes WebKit draw the whole plane at 100% and enlarge it: every card is
+   blurred. So nothing here has one, and the wheel scrolls a card by hand (SCROLLERS in canvas-view.tsx names the same). */
+.canvas-frame[data-layer] .canvas-plane :is(*, ::before, ::after) { animation: none !important; transition: none !important; will-change: auto !important; }
+.canvas-frame[data-layer] .canvas-plane :is(.canvas-file-body, .canvas-card-editor, .pdf-stage, .bv-tablist, .bv-scroll, .bv-board, .bv-tl-scroll, .bv-list, .base-scroll,
+  .tboard, .embed-table, .u-table, .u-raw, .u-code pre, .u-math-display, .mermaid-frame, .canvas-md pre, .canvas-md table) { overflow: hidden !important; }
 .canvas-camera, .canvas-plane { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 
 /* Cards. */

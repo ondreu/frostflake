@@ -179,6 +179,7 @@ rest3() {
   # 300 cards: what one step of a zoom or a drag has the browser work out again.
   node scripts/web_canvas_speed_probe.mjs
   node scripts/web_canvas_live_probe.mjs
+  node scripts/web_canvas_sharp_probe.mjs "$@"
   node scripts/web_boards_probe.mjs
   node scripts/web_writing_probe.mjs
   node scripts/web_canvas_cards_probe.mjs
