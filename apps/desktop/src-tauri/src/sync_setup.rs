@@ -139,15 +139,6 @@ impl MeshRun {
         *lock(&self.relay) = Some(Some(link.host().to_owned()));
     }
 
-    /// Ends a window that waits on the relay chosen before. Not while
-    /// `changing_relay` is held: the window may be adopting one.
-    fn end_pairing(&self) {
-        let window = lock(&self.pairing).clone();
-        if let Some(window) = window {
-            window.cancel();
-        }
-    }
-
     fn relay_view(&self) -> Option<RelayView> {
         let Some(host) = lock(&self.relay).clone() else {
             return (self.relay_choice() == RelayChoice::Off).then_some(RelayView {
@@ -1134,7 +1125,7 @@ pub fn app_settings() -> MeshConfig {
 }
 
 /// The host part of a `HOST:PORT` listen setting.
-fn listen_host(listen: &str) -> String {
+pub fn listen_host(listen: &str) -> String {
     match listen.parse::<SocketAddr>() {
         Ok(address) => address.ip().to_string(),
         Err(_) => listen
@@ -1916,7 +1907,7 @@ pub async fn mesh_set_relay(
             *lock(&run.relay) = None;
             let stopped = run.service.set_internet(None).map_err(not_started);
             drop(changing);
-            run.end_pairing();
+            crate::pairing::renew_window(&open, &run);
             return stopped;
         };
         let link = RelayLink::parse(&link).ok_or_else(|| {
@@ -1965,7 +1956,7 @@ pub async fn mesh_set_relay(
         )?;
         *lock(&run.relay) = Some(Some(link.host().to_owned()));
         drop(changing);
-        run.end_pairing();
+        crate::pairing::renew_window(&open, &run);
         Ok(())
     })
     .await

@@ -3,8 +3,9 @@
 //!
 //! The first three characters (15 bits) only say *where* to meet: they name
 //! the waiting device on the local network and on a relay. One of those bits
-//! says that it does not wait on the relay every app knows, so that the new
-//! device does not ask there either. The next five
+//! says that it does not wait on the relay every app knows, so that the other
+//! device does not ask there either; another one says which of the two shows
+//! the code, the device that has the notes or the new one. The next five
 //! (25 bits) are the secret, and are used in nothing but SPAKE2. The last
 //! one is a check character, so a slip of the finger is caught before a
 //! guess is spent on it. A code opens one pairing window, which ends after
@@ -26,6 +27,10 @@ pub const MAX_WRONG: u8 = 5;
 /// Set in the first symbol of a code whose window is not on the relay every
 /// app knows.
 const APART: u8 = 16;
+
+/// Set in the first symbol of a code that the new device shows, for the
+/// device that has the notes to scan or type.
+const NEW_DEVICE: u8 = 8;
 
 /// A pairing code. It has no Debug or Display on purpose: it is a secret
 /// for as long as its window is open.
@@ -54,13 +59,25 @@ fn check(symbols: &[u8]) -> u8 {
 impl Code {
     /// A fresh code for a window on the relay every app knows.
     pub fn random() -> Self {
-        Self::fresh(false)
+        Self::fresh(0)
     }
 
     /// A fresh code for a window that is not on that relay: the user turned
     /// relays off or has their own.
     pub fn random_apart() -> Self {
-        Self::fresh(true)
+        Self::fresh(APART)
+    }
+
+    /// A fresh code for a new device to show. `apart` as in
+    /// [`Self::random_apart`].
+    pub fn of_new_device(apart: bool) -> Self {
+        Self::fresh(NEW_DEVICE | if apart { APART } else { 0 })
+    }
+
+    /// Whether the new device shows this code. Otherwise the device that has
+    /// the notes does.
+    pub fn shown_by_new_device(&self) -> bool {
+        self.0[0] & NEW_DEVICE != 0
     }
 
     /// Whether the window may be looked for on the relay every app knows.
@@ -68,13 +85,13 @@ impl Code {
         self.0[0] & APART == 0
     }
 
-    fn fresh(apart: bool) -> Self {
+    fn fresh(marks: u8) -> Self {
         let mut symbols = [0u8; LENGTH];
         getrandom::fill(&mut symbols[..LENGTH - 1]).expect("the system random generator works");
         for symbol in &mut symbols {
             *symbol &= 31;
         }
-        symbols[0] = symbols[0] & !APART | if apart { APART } else { 0 };
+        symbols[0] = symbols[0] & !(APART | NEW_DEVICE) | marks;
         symbols[LENGTH - 1] = check(&symbols[..LENGTH - 1]);
         Self(symbols)
     }
@@ -158,6 +175,11 @@ mod tests {
             for (code, known) in [(Code::random(), true), (Code::random_apart(), false)] {
                 let typed = Code::parse(&code.shown().to_lowercase()).unwrap();
                 assert_eq!(typed.on_known_relay(), known);
+                assert!(!typed.shown_by_new_device());
+                let new = Code::of_new_device(!known);
+                let typed = Code::parse(&new.shown()).unwrap();
+                assert_eq!(typed.on_known_relay(), known);
+                assert!(typed.shown_by_new_device());
             }
         }
     }

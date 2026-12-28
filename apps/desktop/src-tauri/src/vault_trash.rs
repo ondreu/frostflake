@@ -1,6 +1,8 @@
-//! Moves a vault's folder to the trash of the computer, from the welcome
-//! screen. Nothing here deletes: when the system cannot trash the folder, it
-//! stays, and so does the vault in the list.
+//! Removes a vault with its folder, from the welcome screen. On a computer
+//! the folder goes to the system's trash, and nothing here deletes: when the
+//! system cannot trash the folder, it stays, and so does the vault in the
+//! list. A phone has no trash for folders, so there the vault, which lives in
+//! the app's own storage, is deleted for good.
 
 use std::path::{Path, PathBuf};
 
@@ -37,23 +39,31 @@ fn canonical(path: &Path) -> Result<PathBuf, CommandError> {
     })
 }
 
-#[cfg(target_os = "linux")]
-fn trash(folder: &Path) -> Result<(), String> {
-    use gtk::{gio, prelude::FileExt};
-    gio::File::for_path(folder)
-        .trash(gio::Cancellable::NONE)
-        .map_err(|error| error.to_string())
+/// Takes the folder away: to the trash, or for good on a phone.
+fn take_away(config: &AppConfig, folder: &Path) -> Result<(), CommandError> {
+    #[cfg(not(mobile))]
+    let (done, message) = {
+        let _ = config;
+        (
+            crate::system_trash::trash(folder),
+            "The system could not move the folder to the trash. Nothing was deleted.",
+        )
+    };
+    #[cfg(mobile)]
+    let (done, message) = (
+        pkm_vault_fs::remove_vault(&config.data, folder).map_err(|error| error.to_string()),
+        "The vault could not be deleted. If it holds a link to another folder, nothing was deleted.",
+    );
+    done.map_err(|error| {
+        log_line!("pkm-desktop: a vault could not be taken away: {error}");
+        failed("delete_failed", message)
+    })
 }
 
-#[cfg(not(target_os = "linux"))]
-fn trash(_folder: &Path) -> Result<(), String> {
-    Err("not offered on this system".into())
-}
-
-/// Whether the welcome screen offers it.
+/// Whether the welcome screen offers the trash of the computer.
 #[tauri::command]
 pub fn can_trash_vault() -> bool {
-    cfg!(target_os = "linux")
+    cfg!(not(mobile))
 }
 
 #[tauri::command]
@@ -71,6 +81,11 @@ pub async fn trash_vault(
         known.ok_or_else(|| failed("invalid_folder", "This vault is not in the app's list."))?;
     // As the list spells it: once the folder is gone, no other spelling is found there.
     let (id, listed) = (known.id, PathBuf::from(known.location));
+    // Its folder went another way, or a removal was cut short after it.
+    #[cfg(mobile)]
+    if !listed.exists() && !listed.is_symlink() {
+        return forget(&config.registry, &config.data, &listed);
+    }
     let real = canonical(&listed)?;
     if listed.is_symlink() {
         return Err(failed(
@@ -107,6 +122,7 @@ pub async fn trash_vault(
         Some(config.dir.clone()),
         Some(config.data.clone()),
         std::env::var_os("HOME").map(PathBuf::from),
+        std::env::var_os("USERPROFILE").map(PathBuf::from),
     ]
     .into_iter()
     .flatten()
@@ -119,16 +135,14 @@ pub async fn trash_vault(
     // that is gone.
     let before = files.active();
     files.choose(None)?;
-    trash(&real).map_err(|error| {
-        if files.choose(before).is_err() {
+    if let Err(error) = take_away(&config, &real) {
+        // Not when it is gone in part: its missing files would be taken for
+        // deleted ones.
+        if real.exists() && files.choose(before).is_err() {
             log_line!("pkm-desktop: sync of a vault that stayed is off now");
         }
-        log_line!("pkm-desktop: a vault could not be moved to the trash: {error}");
-        failed(
-            "delete_failed",
-            "The system could not move the folder to the trash. Nothing was deleted.",
-        )
-    })?;
+        return Err(error);
+    }
     forget(&config.registry, &config.data, &listed)
 }
 
@@ -172,7 +186,7 @@ mod tests {
         let folder = home.join(&name);
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("Note.md"), "kept\n").unwrap();
-        trash(&folder).unwrap();
+        crate::system_trash::trash(&folder).unwrap();
         assert!(!folder.exists());
         let data = std::env::var_os("XDG_DATA_HOME")
             .map_or_else(|| home.join(".local/share"), PathBuf::from);
@@ -183,5 +197,25 @@ mod tests {
         );
         std::fs::remove_dir_all(&trashed).unwrap();
         let _ = std::fs::remove_file(data.join(format!("Trash/info/{name}.trashinfo")));
+    }
+
+    /// The recycle bin holds folders under names of its own, so this looks
+    /// only at what must not happen: an error, or a folder that stays.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_folder_goes_to_the_trash() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join(format!("frostflake-trash-test-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("Note.md"), "kept\n").unwrap();
+        let beside = dir.path().join("Beside.md");
+        std::fs::write(&beside, "stays\n").unwrap();
+        crate::system_trash::trash(&folder).unwrap();
+        assert!(!folder.exists() && beside.exists());
+        assert!(crate::system_trash::trash(&folder).is_err(), "it is gone");
     }
 }

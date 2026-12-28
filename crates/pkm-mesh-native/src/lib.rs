@@ -7,6 +7,7 @@ pub mod contacts;
 pub mod discovery;
 pub mod internet;
 pub mod map;
+mod meet;
 pub mod noise;
 pub mod pair;
 pub mod relay;
@@ -14,6 +15,9 @@ pub mod running;
 pub mod service;
 pub mod setup;
 pub mod state;
+mod tries;
+
+use std::sync::{Mutex, MutexGuard};
 
 use pkm_core::Revision;
 use pkm_mesh::disk::Disk;
@@ -22,6 +26,12 @@ use pkm_vault_fs::{Vault, VaultError};
 /// Conflict copies are found by name in the vault, the same for server
 /// sync and the mesh; see [`Vault::conflict_copies`].
 pub use pkm_vault_fs::ConflictCopy;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// The conflict copies among the files `vault` may read, sorted by path:
 /// those of server sync and of the mesh alike.

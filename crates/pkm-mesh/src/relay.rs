@@ -51,20 +51,34 @@ impl RelayLink {
         let address = text.strip_prefix("https://").unwrap_or(&text);
         let address = address.strip_suffix('/').unwrap_or(address);
         if text == PUBLIC || address.eq_ignore_ascii_case(PUBLIC_HOST) {
-            // It asks for no token; the field keeps the saved form the same.
-            return Some(Self {
-                host: PUBLIC_HOST.into(),
-                token: "0".repeat(TOKEN_HEX),
-            });
+            return Some(Self::public());
         }
         let (host, token) = text.strip_prefix("https://")?.split_once("/#token=")?;
         let valid = is_host(host)
             && token.len() == TOKEN_HEX
             && token.bytes().all(|byte| byte.is_ascii_hexdigit());
+        // One relay, one link, whatever token it was saved with: two links to
+        // it that differ would pass for two relays.
+        if valid && host.eq_ignore_ascii_case(PUBLIC_HOST) {
+            return Some(Self::public());
+        }
         valid.then(|| Self {
             host: host.to_ascii_lowercase(),
             token: token.to_ascii_lowercase(),
         })
+    }
+
+    /// Whether this is the relay every app knows.
+    pub fn is_public(&self) -> bool {
+        self.host == PUBLIC_HOST
+    }
+
+    /// It asks for no token; the field keeps the saved form the same.
+    fn public() -> Self {
+        Self {
+            host: PUBLIC_HOST.into(),
+            token: "0".repeat(TOKEN_HEX),
+        }
     }
 
     /// The host (and port, when not 443), for the settings screen.
@@ -159,7 +173,9 @@ mod tests {
         ] {
             assert!(RelayLink::parse(other).is_none(), "{other}");
         }
-        assert_eq!(RelayLink::parse(&saved), Some(public));
+        assert_eq!(RelayLink::parse(&saved), Some(public.clone()));
+        let with_token = format!("https://Relay.frostflake.dev/#token={token}");
+        assert_eq!(RelayLink::parse(&with_token), Some(public));
         assert_eq!(
             RelayLink::parse(&format!("https://localhost:8443/#to\n ken={token}"))
                 .unwrap()

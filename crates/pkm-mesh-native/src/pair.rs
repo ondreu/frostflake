@@ -1,8 +1,12 @@
 //! Adding a device: one shows a code, the other scans or types it, both
 //! confirm (`pkm_mesh::handshake` is what they say to each other).
 //!
+//! The users choose which of the two shows it ([`PairingHost::open`] or
+//! [`Joiner::show`]), and the other one looks ([`Joiner::new`] or
+//! [`PairingHost::call`]). The code itself says which kind it is.
+//!
 //! Nobody picks a way to connect. The waiting device can be reached on the
-//! local network and on a relay at the same time, and the new device tries
+//! local network and on a relay at the same time, and the other one tries
 //! everything it knows at once: the addresses in the QR code, a call on the
 //! local network (to everybody, and to each neighbour for routers that pass
 //! no broadcasts), and the relay. The first way that leads to a device with
@@ -10,16 +14,15 @@
 //!
 //! Connections that fail before the code was proved cost nothing: the window
 //! stays open for the next one. Five wrong codes or ten minutes end it. The
-//! new device counts too: see [`Tries`].
+//! device that looks counts too: see [`Tries`].
 
 use std::{
-    collections::BTreeSet,
     io,
-    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -36,75 +39,24 @@ use serde::Serialize;
 
 use crate::{
     contacts::{self, Via},
-    discovery,
-    internet::{Internet, InternetConn, OpenMeeting, RelayState},
-    noise::{IDLE_TIMEOUT, NoiseConn},
+    internet::OpenMeeting,
+    lock,
+    meet::{self, Door, DoorOptions, Found, Greeted, Hello, Link, Look, Lost, Waits},
+    noise::IDLE_TIMEOUT,
     relay::{RelayChoice, RelayLink},
-    service::{MeshService, PairingCall},
-    setup::addresses_for,
-    state::{MeshState, StateError, create_private, sync_folder},
+    service::MeshService,
+    state::{MeshState, StateError},
+    tries::Tries,
 };
+
+pub use pkm_mesh::invite::{Invite, InviteError};
 
 /// How long a code works.
 pub const LIFETIME: Duration = Duration::from_secs(10 * 60);
 /// How long after its end a window still tells callers that it is over.
 const AFTERWARDS: Duration = Duration::from_secs(10 * 60);
-/// How many connections a window serves at once.
-const MAX_SERVED: usize = 8;
-/// How long the new device looks for the other one.
+/// How long a device looks for the one that shows the code.
 pub const SEARCH: Duration = Duration::from_secs(30);
-/// How long a relay may take to answer before the path to it is made anew.
-const RELAY_PATIENCE: Duration = Duration::from_secs(6);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-// --- what is scanned or typed -------------------------------------------
-
-use pkm_mesh::invite::MAX_ADDRESSES;
-pub use pkm_mesh::invite::{Invite, InviteError};
-
-// --- finding each other on the local network ----------------------------
-
-const SEEK: &[u8; 8] = b"pkm-seek";
-const HERE: &[u8; 8] = b"pkm-here";
-const VERSION: u8 = 2;
-/// Prefix, version, tag, port. A call has the same length, so an answer is
-/// never larger than what asked for it.
-pub const PACKET: usize = 8 + 1 + 8 + 2;
-
-fn packet(prefix: &[u8; 8], tag: &[u8; 8], port: u16) -> [u8; PACKET] {
-    let mut out = [0u8; PACKET];
-    out[..8].copy_from_slice(prefix);
-    out[8] = VERSION;
-    out[9..17].copy_from_slice(tag);
-    out[17..].copy_from_slice(&port.to_be_bytes());
-    out
-}
-
-fn unpack(datagram: &[u8], prefix: &[u8; 8]) -> Option<([u8; 8], u16)> {
-    let datagram: &[u8; PACKET] = datagram.try_into().ok()?;
-    if &datagram[..8] != prefix || datagram[8] != VERSION {
-        return None;
-    }
-    let port = u16::from_be_bytes([datagram[17], datagram[18]]);
-    Some((datagram[9..17].try_into().ok()?, port))
-}
-
-/// The tag a new device calls for, if the datagram is such a call.
-pub(crate) fn called(datagram: &[u8]) -> Option<[u8; 8]> {
-    unpack(datagram, SEEK).map(|(tag, _)| tag)
-}
-
-/// "The device with this tag waits here, on this port."
-pub(crate) fn here(tag: &[u8; 8], port: u16) -> [u8; PACKET] {
-    packet(HERE, tag, port)
-}
-
 // --- the member's side ---------------------------------------------------
 
 /// How the other device was reached.
@@ -115,7 +67,7 @@ pub enum Way {
     Relay,
 }
 
-/// What the screen of the device that shows the code shows.
+/// What the member's screen shows.
 #[derive(Clone, Serialize, PartialEq)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PairingStatus {
@@ -133,6 +85,21 @@ pub enum PairingStatus {
         left: bool,
         /// The relays the window can also be reached through.
         relays: Vec<RelayStanding>,
+    },
+    /// Looking for the new device, which shows the code.
+    Searching {
+        /// Seconds until it gives up.
+        seconds: u64,
+    },
+    /// The new device was not found in [`SEARCH`]; see
+    /// [`JoinProblem::NotFound`].
+    NotFound {
+        network: &'static str,
+        vpn: bool,
+        relay: Option<RelayStanding>,
+        /// It waits on the relay every app knows, and this device's user has
+        /// turned relays off or named their own.
+        kept_off: bool,
     },
     /// A device proved the code. `fingerprint` is shown on both screens.
     Approve {
@@ -166,6 +133,8 @@ impl std::fmt::Debug for PairingStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Waiting { .. } => "Waiting",
+            Self::Searching { .. } => "Searching",
+            Self::NotFound { .. } => "NotFound",
             Self::Approve { .. } => "Approve",
             Self::Syncing { .. } => "Syncing",
             Self::Added { .. } => "Added",
@@ -196,15 +165,11 @@ pub enum HostProblem {
     NotAMember,
     /// The approval could not be saved.
     NotSaved,
-}
-
-fn relay_word(state: RelayState) -> &'static str {
-    match state {
-        RelayState::Connecting => "connecting",
-        RelayState::Connected => "connected",
-        RelayState::Refused => "refused",
-        RelayState::Unreachable => "unreachable",
-    }
+    /// The code this device scanned or typed is not the one on the new
+    /// device.
+    WrongCode,
+    /// The new device stopped answering while the users confirmed.
+    Left,
 }
 
 /// How a window is opened.
@@ -235,13 +200,35 @@ pub struct HostOptions {
 
 pub type Adopt = Box<dyn Fn(&RelayLink) + Send + Sync>;
 
-/// Where the window is reachable through a relay.
-struct Meeting {
-    link: RelayLink,
-    /// With the time it was opened.
-    path: Mutex<Option<(Arc<dyn Internet>, Instant)>>,
-    /// A path was given up before.
-    failed: AtomicBool,
+/// How the member looks for a new device that shows the code. As in
+/// [`HostOptions`] where the names are the same.
+pub struct CallOptions {
+    pub invite: Invite,
+    /// Where to call on the local network; `None` for nowhere.
+    pub call: Option<SocketAddr>,
+    pub notebook: String,
+    pub server_key: Option<[u8; 32]>,
+    pub relay: RelayChoice,
+    pub common_relay: Option<RelayLink>,
+    /// Where [`Tries`] are counted; the same file for every attempt.
+    pub tries: PathBuf,
+    pub meeting: Option<OpenMeeting>,
+    pub search: Duration,
+    pub adopt: Option<Adopt>,
+}
+
+/// What the member needs to find the new device.
+struct Calling {
+    look: Arc<Look<Host>>,
+    kept_off: bool,
+}
+
+/// How the member meets the new device.
+enum Means {
+    /// Shows the code.
+    Door(Door),
+    /// Scanned or typed it.
+    Call(Calling),
 }
 
 struct Shared {
@@ -251,16 +238,14 @@ struct Shared {
     server_key: Option<[u8; 32]>,
     /// What this device's user chose.
     relay: RelayChoice,
-    meetings: Vec<Meeting>,
+    means: Means,
     expires_at: u64,
     deadline: Instant,
     invite: String,
     stage: Mutex<Stage>,
     /// How many wrong codes were tried; held while one is checked.
     wrong: Mutex<u8>,
-    serving: AtomicUsize,
     cancelled: AtomicBool,
-    changed: Condvar,
     adopt: Option<Adopt>,
 }
 
@@ -282,6 +267,7 @@ impl From<PairError> for HostEnd {
 }
 
 enum Stage {
+    Searching,
     Waiting {
         left: bool,
     },
@@ -303,10 +289,8 @@ pub struct PairingHost {
 }
 
 impl PairingHost {
+    /// Shows a code and waits for the new device.
     pub fn open(service: Arc<MeshService>, options: HostOptions) -> io::Result<Arc<Self>> {
-        let listener = TcpListener::bind((options.listen_host.as_str(), options.listen_port))?;
-        listener.set_nonblocking(true)?;
-        let port = listener.local_addr()?.port();
         // Whoever turned relays off or named their own is never on another.
         let link = match &options.relay {
             RelayChoice::Unset => options.common_relay.clone(),
@@ -320,65 +304,110 @@ impl PairingHost {
             Code::random_apart()
         };
         let expires_at = contacts::now().saturating_add(options.lifetime.as_secs());
-        let mut addresses: Vec<SocketAddr> = addresses_for(&options.listen_host, port)
-            .iter()
-            .filter_map(|address| address.parse().ok())
-            .collect();
-        addresses.truncate(MAX_ADDRESSES);
+        let (door, listening, addresses) = Door::bind(
+            &code,
+            DoorOptions {
+                listen_host: options.listen_host,
+                listen_port: options.listen_port,
+                announce: options.announce,
+                relay: link.clone(),
+                service: Some(Arc::clone(&service)),
+            },
+        )?;
         let invite = Invite {
             code: code.clone(),
             addresses,
-            relay: link.clone(),
+            relay: link,
             expires_at: Some(expires_at),
         };
         let shared = Arc::new(Shared {
-            info: Info {
-                device: service.device_name(),
-                notebook: options.notebook,
-                key: Some(service.status().device),
-            },
+            info: info(&service, options.notebook),
             service,
             server_key: options.server_key,
             relay: options.relay,
-            meetings: link
-                .into_iter()
-                .map(|link| Meeting {
-                    link,
-                    path: Mutex::new(None),
-                    failed: AtomicBool::new(false),
-                })
-                .collect(),
+            means: Means::Door(door),
             expires_at,
             deadline: Instant::now() + options.lifetime,
             invite: invite.text(),
             code,
             stage: Mutex::new(Stage::Waiting { left: false }),
             wrong: Mutex::new(0),
-            serving: AtomicUsize::new(0),
             cancelled: AtomicBool::new(false),
-            changed: Condvar::new(),
             adopt: options.adopt,
         });
-        let tag = shared.code.lan_tag();
-        shared.service.answer_calls(Some(PairingCall { tag, port }));
-        let caller = options
-            .announce
-            .map(|to| Caller::open(to, tag, port, shared.service.hears(to.port())))
-            .transpose()?;
-        let mut threads = Vec::new();
-        let lan = Arc::clone(&shared);
-        threads.push(thread::spawn(move || {
-            lan.wait_on_network(&listener, caller)
-        }));
-        for at in 0..shared.meetings.len() {
-            let open = Arc::clone(options.meeting.as_ref().expect("links need it"));
-            let shared = Arc::clone(&shared);
-            threads.push(thread::spawn(move || shared.wait_at_relay(at, &open)));
-        }
+        let threads = meet::wait(&shared, listening, options.meeting.as_ref());
         Ok(Arc::new(Self {
             shared,
             threads: Mutex::new(threads),
         }))
+    }
+
+    /// Looks for the new device that shows the code.
+    pub fn call(service: Arc<MeshService>, options: CallOptions) -> Arc<Self> {
+        let CallOptions { invite, search, .. } = options;
+        let (code, tries) = (invite.code.clone(), Tries::of(options.tries, &invite.code));
+        // The new device waits on the relay every app knows or on none. Who
+        // turned relays off or named their own does not go there for it.
+        let link = match &options.relay {
+            RelayChoice::Unset => options.common_relay.clone(),
+            RelayChoice::Off => None,
+            RelayChoice::On(own) => Some(own.clone()),
+        }
+        .filter(|link| Some(link) == options.common_relay.as_ref())
+        .filter(|_| invite.code.on_known_relay());
+        let kept_off = link.is_none() && invite.code.on_known_relay();
+        let relay = options.meeting.zip(link);
+        let through = relay.as_ref().map(|(_, link)| link.clone());
+        let spent = tries.spent();
+        let look = Look::new(
+            invite,
+            search,
+            Arc::new({
+                let code = code.clone();
+                move |conn: &mut dyn Conn| calls(conn, &code, &tries)
+            }),
+        );
+        let shared = Arc::new(Shared {
+            info: info(&service, options.notebook),
+            service,
+            server_key: options.server_key,
+            relay: options.relay,
+            means: Means::Call(Calling {
+                look: Arc::clone(&look),
+                kept_off,
+            }),
+            expires_at: 0,
+            deadline: Instant::now() + search,
+            invite: String::new(),
+            code,
+            stage: Mutex::new(if spent {
+                failed(HostProblem::TooManyWrong)
+            } else {
+                Stage::Searching
+            }),
+            wrong: Mutex::new(0),
+            cancelled: AtomicBool::new(false),
+            adopt: options.adopt,
+        });
+        let looking = (!spent).then(|| {
+            let shared = Arc::clone(&shared);
+            thread::spawn(move || match look.run(options.call, relay) {
+                Ok(Found {
+                    mut link,
+                    hello,
+                    way,
+                }) => {
+                    let through = through.filter(|_| way == Way::Relay);
+                    shared.meets(hello, link.conn(), way, through.as_ref());
+                    link.hang_up();
+                }
+                Err(lost) => shared.lost(lost),
+            })
+        });
+        Arc::new(Self {
+            shared,
+            threads: Mutex::new(looking.into_iter().collect()),
+        })
     }
 
     /// What to show now. Only a waiting window tells its code.
@@ -396,9 +425,10 @@ impl PairingHost {
     /// Ends the window now.
     pub fn cancel(&self) {
         self.shared.cancelled.store(true, Ordering::SeqCst);
-        self.shared.changed.notify_all();
-        self.shared.service.answer_calls(None);
-        self.shared.close_relays();
+        match &self.shared.means {
+            Means::Door(door) => door.close(),
+            Means::Call(calling) => calling.look.cancel(),
+        }
         let threads: Vec<_> = lock(&self.threads).drain(..).collect();
         for thread in threads {
             let _ = thread.join();
@@ -416,60 +446,71 @@ impl Drop for PairingHost {
     }
 }
 
-/// Calls out on the local network and answers calls.
-struct Caller {
-    socket: UdpSocket,
-    /// The discovery port, when it can be shared and the running service
-    /// does not answer calls there itself.
-    port: Option<UdpSocket>,
-    to: SocketAddr,
-    packet: [u8; PACKET],
-    tag: [u8; 8],
-    next: Instant,
-}
-
-impl Caller {
-    fn open(to: SocketAddr, tag: [u8; 8], port: u16, answered: bool) -> io::Result<Self> {
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-        socket.set_broadcast(true)?;
-        let shared = (!answered && discovery::is_broadcast(to))
-            .then(|| discovery::socket(to.port()).ok())
-            .flatten();
-        if let Some(shared) = &shared {
-            shared.set_nonblocking(true)?;
-        }
-        Ok(Self {
-            socket,
-            port: shared,
-            to,
-            packet: here(&tag, port),
-            tag,
-            next: Instant::now(),
-        })
-    }
-
-    fn turn(&mut self) {
-        if Instant::now() >= self.next {
-            let _ = discovery::send(&self.socket, &self.packet, self.to);
-            self.next = Instant::now() + Duration::from_secs(1);
-        }
-        let Some(port) = &self.port else { return };
-        let mut buffer = [0u8; 64];
-        // At most a few in each turn, so calls never hold up pairing.
-        for _ in 0..16 {
-            let Ok((length, from)) = port.recv_from(&mut buffer) else {
-                break;
-            };
-            if called(&buffer[..length]) == Some(self.tag) {
-                let _ = self.socket.send_to(&self.packet, from);
-            }
-        }
+fn info(service: &MeshService, notebook: String) -> Info {
+    Info {
+        device: service.device_name(),
+        notebook,
+        key: Some(service.status().device),
     }
 }
+
+fn failed(problem: HostProblem) -> Stage {
+    Stage::Done(PairingStatus::Failed { problem })
+}
+
+/// The member's first words to whoever may be the new device. Each check of
+/// a proof lets a stranger test one guess, so they are counted.
+fn calls(conn: &mut dyn Conn, code: &Code, tries: &Tries) -> Greeted<Host> {
+    if handshake::announce(conn).is_err() {
+        return Greeted::Again;
+    }
+    let mut spent = false;
+    let greeted = Host::greet(conn, code, &mut |right| {
+        spent = !tries.take();
+        if spent {
+            return None;
+        }
+        let right = right();
+        if right {
+            tries.give_back();
+        }
+        Some(right)
+    });
+    match greeted {
+        Ok(host) => Greeted::Right(host),
+        Err(_) if spent => Greeted::Over(Notice::TooManyWrong),
+        Err(PairError::WrongCode) => Greeted::Over(Notice::WrongCode),
+        Err(_) => Greeted::Again,
+    }
+}
+
+impl Hello for Host {
+    fn not_needed(&self, conn: &mut dyn Conn) {
+        // It gets its proof back.
+        let _ = self.busy(conn);
+    }
+}
+
+impl Hello for handshake::Joiner {}
 
 impl Shared {
-    fn cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
+    fn lost(&self, lost: Lost) {
+        *lock(&self.stage) = match lost {
+            Lost::Cancelled => Stage::Done(PairingStatus::Ended),
+            Lost::Over(Notice::Expired) => failed(HostProblem::Expired),
+            Lost::Over(Notice::TooManyWrong) => failed(HostProblem::TooManyWrong),
+            Lost::Over(Notice::WrongCode) => failed(HostProblem::WrongCode),
+            Lost::Nowhere {
+                network,
+                vpn,
+                relay,
+            } => Stage::Done(PairingStatus::NotFound {
+                network,
+                vpn,
+                relay,
+                kept_off: matches!(&self.means, Means::Call(it) if it.kept_off),
+            }),
+        };
     }
 
     /// Ends the window when its time is over, unless someone is confirming.
@@ -494,33 +535,26 @@ impl Shared {
         }
     }
 
-    /// Whether the window needs its threads no more. One that expired or was
-    /// closed by wrong codes still says so to who asks, for a while.
-    fn finished(&self) -> bool {
-        if self.cancelled() || Instant::now() >= self.deadline + AFTERWARDS {
-            return true;
-        }
-        match &*lock(&self.stage) {
-            Stage::Done(PairingStatus::Syncing { .. })
-            | Stage::Done(PairingStatus::Failed {
-                problem: HostProblem::Expired | HostProblem::TooManyWrong,
-            }) => false,
-            Stage::Done(_) => true,
-            _ => false,
-        }
-    }
-
     fn status(&self) -> PairingStatus {
         self.check_time();
         let wrong = *lock(&self.wrong);
         match &*lock(&self.stage) {
+            Stage::Searching => PairingStatus::Searching {
+                seconds: match &self.means {
+                    Means::Call(calling) => calling.look.seconds(),
+                    Means::Door(_) => 0,
+                },
+            },
             Stage::Waiting { left } => PairingStatus::Waiting {
                 code: self.code.shown(),
                 invite: self.invite.clone(),
                 expires_at: self.expires_at,
                 wrong,
                 left: *left,
-                relays: self.meetings.iter().map(Meeting::standing).collect(),
+                relays: match &self.means {
+                    Means::Door(door) => door.relays(),
+                    Means::Call(_) => Vec::new(),
+                },
             },
             Stage::Confirming {
                 name,
@@ -539,121 +573,9 @@ impl Shared {
         }
     }
 
-    fn close_relays(&self) {
-        for meeting in &self.meetings {
-            if let Some((path, _)) = lock(&meeting.path).take() {
-                path.close();
-            }
-        }
-    }
-
-    fn wait_on_network(self: Arc<Self>, listener: &TcpListener, mut caller: Option<Caller>) {
-        let mut serving: Vec<JoinHandle<()>> = Vec::new();
-        while !self.finished() {
-            if let Some(caller) = &mut caller {
-                caller.turn();
-            }
-            if self.serving.load(Ordering::SeqCst) == 0 {
-                self.retry_relays();
-            }
-            serving.retain(|thread| !thread.is_finished());
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    if let Some(place) = Place::take(&self) {
-                        serving.push(thread::spawn(move || {
-                            let shared = Arc::clone(&place.0);
-                            if let Ok(mut conn) =
-                                NoiseConn::handshake_within(stream, false, handshake::PATIENCE)
-                            {
-                                shared.serve(&mut conn, Way::Network, None);
-                            }
-                        }));
-                    }
-                }
-                // A connection cut before it was taken is no reason to stop.
-                Err(_) => thread::sleep(Duration::from_millis(50)),
-            }
-        }
-        for thread in serving {
-            let _ = thread.join();
-        }
-        self.service.answer_calls(None);
-        // A connection through a relay may still hand over its last bytes.
-        let patience = Instant::now() + Duration::from_secs(15);
-        while !self.cancelled()
-            && self.serving.load(Ordering::SeqCst) > 0
-            && Instant::now() < patience
-        {
-            thread::sleep(Duration::from_millis(50));
-        }
-        self.close_relays();
-    }
-
-    fn wait_at_relay(self: Arc<Self>, at: usize, open: &OpenMeeting) {
-        let meeting = &self.meetings[at];
-        let mut serving: Vec<JoinHandle<()>> = Vec::new();
-        while !self.finished() {
-            // Fails without any network; one may come back.
-            let Ok(path) = open(&meeting.link, self.code.meeting_key()) else {
-                meeting.failed.store(true, Ordering::SeqCst);
-                self.pause(Duration::from_secs(2));
-                continue;
-            };
-            {
-                let mut place = lock(&meeting.path);
-                // `cancel` closes what it finds here.
-                if self.cancelled() {
-                    path.close();
-                    break;
-                }
-                *place = Some((Arc::clone(&path), Instant::now()));
-            }
-            // Ends when the path is closed: by a cancel, at the end, or by
-            // `retry_relays`.
-            while let Some(mut conn) = path.accept() {
-                serving.retain(|thread| !thread.is_finished());
-                if let Some(place) = Place::take(&self) {
-                    let link = meeting.link.clone();
-                    serving.push(thread::spawn(move || {
-                        place.0.serve(&mut *conn, Way::Relay, Some(&link));
-                        conn.finish();
-                    }));
-                }
-            }
-        }
-        for thread in serving {
-            let _ = thread.join();
-        }
-    }
-
-    /// Starts over with relays that do not answer: a path waits longer and
-    /// longer between its own attempts, and the user waits at the screen.
-    fn retry_relays(&self) {
-        for meeting in &self.meetings {
-            let stuck = lock(&meeting.path).take_if(|(path, since)| {
-                since.elapsed() > RELAY_PATIENCE
-                    && matches!(
-                        path.relay(),
-                        RelayState::Connecting | RelayState::Unreachable
-                    )
-            });
-            if let Some((path, _)) = stuck {
-                meeting.failed.store(true, Ordering::SeqCst);
-                path.close();
-            }
-        }
-    }
-
-    /// Sleeps, but not past a cancel.
-    fn pause(&self, time: Duration) {
-        let stage = lock(&self.stage);
-        if !self.cancelled() {
-            drop(self.changed.wait_timeout(stage, time));
-        }
-    }
-
-    /// One connection, from the first message to the first sync.
-    fn serve(&self, conn: &mut dyn Conn, way: Way, through: Option<&RelayLink>) {
+    /// One connection to the code on this screen, from the first message to
+    /// the first sync.
+    fn answers(&self, conn: &mut dyn Conn, way: Way, through: Option<&RelayLink>) {
         if let Some(notice) = self.over() {
             let _ = handshake::refuse(conn, notice);
             return;
@@ -681,10 +603,17 @@ impl Shared {
             }
             Some(right)
         });
-        let Ok(host) = greeted else { return };
+        if let Ok(host) = greeted {
+            self.meets(host, conn, way, through);
+        }
+    }
+
+    /// The new device proved the code: both users decide, then the notes go
+    /// over.
+    fn meets(&self, host: Host, conn: &mut dyn Conn, way: Way, through: Option<&RelayLink>) {
         {
             let mut stage = lock(&self.stage);
-            if !matches!(*stage, Stage::Waiting { .. }) {
+            if !matches!(*stage, Stage::Waiting { .. } | Stage::Searching) {
                 let _ = host.busy(conn);
                 return;
             }
@@ -738,6 +667,7 @@ impl Shared {
                     problem: HostProblem::TooManyWrong,
                 })
             }
+            Err(HostEnd::Away) if matches!(self.means, Means::Call(_)) => failed(HostProblem::Left),
             // The window waits for it to come back.
             Err(HostEnd::Away) => Stage::Waiting { left: true },
         };
@@ -764,7 +694,7 @@ impl Shared {
         let mut admitting: Option<JoinHandle<Result<pkm_mesh::membership::Op, PairError>>> = None;
         let mut created = None;
         host.confirm(conn, &self.info, &mut |theirs| {
-            if self.cancelled() {
+            if self.cancelled.load(Ordering::SeqCst) {
                 return Answer::Say(Say::No);
             }
             let mine = match &*lock(&self.stage) {
@@ -815,34 +745,37 @@ impl Shared {
     }
 }
 
-impl Meeting {
-    fn standing(&self) -> RelayStanding {
-        let path = lock(&self.path).clone();
-        let mut state = path.map_or(RelayState::Connecting, |(path, _)| path.relay());
-        if state == RelayState::Connecting && self.failed.load(Ordering::SeqCst) {
-            state = RelayState::Unreachable;
-        }
-        RelayStanding {
-            host: self.link.host().to_owned(),
-            state: relay_word(state),
+impl Waits for Shared {
+    fn door(&self) -> &Door {
+        match &self.means {
+            Means::Door(door) => door,
+            Means::Call(_) => unreachable!("only a window waits"),
         }
     }
-}
 
-/// One of the [`MAX_SERVED`] places, given back when dropped.
-struct Place(Arc<Shared>);
-
-impl Place {
-    fn take(shared: &Arc<Shared>) -> Option<Self> {
-        let taken = shared.serving.fetch_add(1, Ordering::SeqCst);
-        let place = Self(Arc::clone(shared));
-        (taken < MAX_SERVED).then_some(place)
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
     }
-}
 
-impl Drop for Place {
-    fn drop(&mut self) {
-        self.0.serving.fetch_sub(1, Ordering::SeqCst);
+    /// Whether the window needs its threads no more. One that expired or was
+    /// closed by wrong codes still says so to who asks, for a while.
+    fn finished(&self) -> bool {
+        if self.cancelled() || Instant::now() >= self.deadline + AFTERWARDS {
+            return true;
+        }
+        match &*lock(&self.stage) {
+            Stage::Done(PairingStatus::Syncing { .. })
+            | Stage::Done(PairingStatus::Failed {
+                problem: HostProblem::Expired | HostProblem::TooManyWrong,
+            }) => false,
+            Stage::Done(_) => true,
+            _ => false,
+        }
+    }
+
+    fn serve(&self, mut link: Link, way: Way, through: Option<&RelayLink>) {
+        self.answers(link.conn(), way, through);
+        link.finish();
     }
 }
 
@@ -881,9 +814,18 @@ pub enum JoinProblem {
 }
 
 /// What the new device's screen shows until it is a member.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum JoinStatus {
+    /// The code is on this device's screen; as [`PairingStatus::Waiting`].
+    Waiting {
+        code: String,
+        #[serde(skip)]
+        invite: String,
+        expires_at: u64,
+        wrong: u8,
+        relays: Vec<RelayStanding>,
+    },
     Searching {
         /// Seconds until it gives up.
         seconds: u64,
@@ -902,6 +844,19 @@ pub enum JoinStatus {
     Failed(JoinProblem),
 }
 
+/// Without the code.
+impl std::fmt::Debug for JoinStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Waiting { .. } => "Waiting",
+            Self::Searching { .. } => "Searching",
+            Self::Confirm { .. } => "Confirm",
+            Self::Admitted => "Admitted",
+            Self::Failed(problem) => return write!(f, "Failed({problem:?})"),
+        })
+    }
+}
+
 /// How a new device looks for the other one.
 pub struct JoinOptions {
     pub invite: Invite,
@@ -918,29 +873,19 @@ pub struct JoinOptions {
     pub search: Duration,
 }
 
-/// A connection to the other device that is still open.
-enum Link {
-    Lan(NoiseConn),
-    Relay(Box<dyn InternetConn>, Arc<dyn Internet>),
-}
-
-impl Link {
-    fn conn(&mut self) -> &mut dyn Conn {
-        match self {
-            Self::Lan(conn) => conn,
-            Self::Relay(conn, _) => &mut **conn,
-        }
-    }
-}
-
-impl Link {
-    /// Lets the other device read the last of it, then hangs up.
-    fn hang_up(self) {
-        if let Self::Relay(conn, path) = self {
-            conn.finish();
-            path.close();
-        }
-    }
+/// How a new device shows a code; as in [`HostOptions`] where the names are
+/// the same.
+pub struct ShowOptions {
+    pub listen_host: String,
+    pub announce: Option<SocketAddr>,
+    pub lifetime: Duration,
+    /// This device's name.
+    pub name: String,
+    pub common_relay: Option<RelayLink>,
+    pub tries: PathBuf,
+    pub meeting: Option<OpenMeeting>,
+    /// The service of the vault that is open here, if there is one.
+    pub service: Option<Arc<MeshService>>,
 }
 
 /// A device that both users let in. The connection stays open for the first
@@ -1016,184 +961,256 @@ impl Admitted {
     }
 }
 
-/// How many proofs of one code this device sent to someone who did not show
-/// that they have it too. Whoever takes the member's place on the network
-/// can test one guess with each, so there are [`MAX_WRONG`] of them for a
-/// code, however often the user tries again and also after a restart: the
-/// count is in a file. The file names the code by its meeting tag, which the
-/// device calls out on the network anyway.
-struct Tries {
-    file: PathBuf,
-    tag: String,
+/// What the new device needs to prove that it has the code.
+struct Proofs {
+    code: Code,
+    name: String,
+    key: DeviceKey,
+    tries: Tries,
+    /// Proofs whose answer is still awaited.
+    proving: AtomicUsize,
 }
 
-/// How long a count is kept: much longer than any code works.
-const TRIES_KEPT: u64 = 24 * 60 * 60;
-/// Held while a count changes; attempts overlap when one is replaced.
-static COUNTING: Mutex<()> = Mutex::new(());
-
-impl Tries {
-    fn of(file: PathBuf, code: &Code) -> Self {
-        let tag = code.lan_tag();
-        Self {
-            file,
-            tag: tag.iter().map(|byte| format!("{byte:02x}")).collect(),
-        }
-    }
-
-    /// The counts still kept: tag, count, and when it last changed.
-    fn read(&self) -> io::Result<Vec<(String, u8, u64)>> {
-        let text = match std::fs::read_to_string(&self.file) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            text => text?,
-        };
-        let now = contacts::now();
-        Ok(text
-            .lines()
-            .filter_map(|line| {
-                let mut fields = line.split(' ');
-                let (tag, count, at) = (fields.next()?, fields.next()?, fields.next()?);
-                Some((tag.to_owned(), count.parse().ok()?, at.parse::<u64>().ok()?))
-            })
-            .filter(|(_, _, at)| at.saturating_add(TRIES_KEPT) > now)
-            .collect())
-    }
-
-    /// Changes the count of this code; `None` leaves it.
-    fn change(&self, next: impl FnOnce(u8) -> Option<u8>) -> io::Result<bool> {
-        let _counting = lock(&COUNTING);
-        let mut counts = self.read()?;
-        let here = counts.iter().position(|(tag, _, _)| *tag == self.tag);
-        let count = here.map_or(0, |at| counts.remove(at).1);
-        let Some(next) = next(count) else {
-            return Ok(false);
-        };
-        if next > 0 {
-            counts.push((self.tag.clone(), next, contacts::now()));
-        }
-        let text: String = counts
-            .iter()
-            .map(|(tag, count, at)| format!("{tag} {count} {at}\n"))
-            .collect();
-        let folder = self.file.parent().unwrap_or(Path::new("."));
-        std::fs::create_dir_all(folder)?;
-        let mut aside = self.file.clone().into_os_string();
-        aside.push(".new");
-        match std::fs::remove_file(&aside) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-        create_private(Path::new(&aside), text.as_bytes())?;
-        std::fs::rename(&aside, &self.file)?;
-        sync_folder(folder)?;
-        Ok(true)
-    }
-
-    /// Whether one more proof may be sent. It is counted on disk first, and
-    /// what cannot be counted is not sent.
-    fn take(&self) -> bool {
-        self.change(|count| (count < MAX_WRONG).then(|| count + 1))
-            .unwrap_or(false)
-    }
-
-    fn give_back(&self) {
-        let _ = self.change(|count| count.checked_sub(1));
-    }
-
-    fn spent(&self) -> bool {
-        let _counting = lock(&COUNTING);
-        self.read().is_ok_and(|counts| {
-            counts
-                .iter()
-                .any(|(tag, count, _)| *tag == self.tag && *count >= MAX_WRONG)
+impl Proofs {
+    fn new(code: Code, name: String, tries: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            tries: Tries::of(tries, &code),
+            code,
+            name,
+            key: DeviceKey::generate(),
+            proving: AtomicUsize::new(0),
         })
     }
+
+    fn greet(&self, conn: &mut dyn Conn) -> Greeted<handshake::Joiner> {
+        // Counted before it is sent: of many strangers that answer at once,
+        // only as many get a proof as are left.
+        let mut proving = false;
+        let mut may_prove = || {
+            self.proving.fetch_add(1, Ordering::SeqCst);
+            proving = self.tries.take();
+            if !proving {
+                self.proving.fetch_sub(1, Ordering::SeqCst);
+            }
+            proving
+        };
+        let greeted =
+            handshake::Joiner::greet(conn, &self.code, &self.key, &self.name, &mut may_prove);
+        if matches!(greeted, Ok(_) | Err(GreetError::Busy)) {
+            // It showed that it has the code, so its proof was no guess.
+            self.tries.give_back();
+        }
+        if proving {
+            self.proving.fetch_sub(1, Ordering::SeqCst);
+        }
+        match greeted {
+            Ok(joiner) => Greeted::Right(joiner),
+            Err(GreetError::Refused(notice)) => Greeted::Over(notice),
+            Err(GreetError::Busy) => Greeted::Again,
+            Err(GreetError::Nobody) if self.all_failed() => Greeted::Over(Notice::TooManyWrong),
+            Err(GreetError::Nobody) => Greeted::Again,
+        }
+    }
+
+    /// No proof is left, and none under way can still turn out right.
+    fn all_failed(&self) -> bool {
+        self.proving.load(Ordering::SeqCst) == 0 && self.tries.spent()
+    }
 }
 
-struct Found {
-    link: Link,
-    joiner: handshake::Joiner,
-    way: Way,
-    peer: Option<IpAddr>,
+/// A new device that shows the code.
+struct Showing {
+    proofs: Arc<Proofs>,
+    door: Door,
+    invite: String,
+    expires_at: u64,
+    deadline: Instant,
+    /// Callers with another code.
+    wrong: AtomicU8,
+    cancelled: AtomicBool,
+    decided: AtomicBool,
+    found: Mutex<Option<Found<handshake::Joiner>>>,
 }
 
-/// Looks for the other device and carries the user's answer to it.
+impl Showing {
+    fn run(&self) -> Result<Found<handshake::Joiner>, JoinProblem> {
+        loop {
+            if self.cancelled() {
+                return Err(JoinProblem::Cancelled);
+            }
+            if let Some(found) = lock(&self.found).take() {
+                return Ok(found);
+            }
+            let problem = if Instant::now() >= self.deadline {
+                Some(JoinProblem::Expired)
+            } else {
+                self.proofs
+                    .all_failed()
+                    .then_some(JoinProblem::TooManyWrong)
+            };
+            if let Some(problem) = problem
+                && !self.decided.swap(true, Ordering::SeqCst)
+            {
+                return Err(problem);
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Waits for Showing {
+    fn door(&self) -> &Door {
+        &self.door
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    fn finished(&self) -> bool {
+        self.cancelled() || self.decided.load(Ordering::SeqCst)
+    }
+
+    fn serve(&self, mut link: Link, way: Way, _: Option<&RelayLink>) {
+        if self.finished() || handshake::announced(link.conn()).is_err() {
+            return;
+        }
+        match self.proofs.greet(link.conn()) {
+            Greeted::Right(hello) => {
+                // Held until the path is safe from the door's end.
+                let mut found = lock(&self.found);
+                if !self.decided.swap(true, Ordering::SeqCst) {
+                    if way == Way::Relay {
+                        self.door.hand_over();
+                    }
+                    *found = Some(Found { link, hello, way });
+                }
+            }
+            // Of that caller only; others may still come.
+            Greeted::Over(Notice::WrongCode) => {
+                self.wrong.fetch_add(1, Ordering::SeqCst);
+            }
+            Greeted::Over(_) | Greeted::Again => {}
+        }
+    }
+}
+
+/// The new device's side: finds the other device and carries the user's
+/// answer to it.
 pub struct Joiner {
     shared: Arc<Search>,
 }
 
+type AtRelay = Option<(OpenMeeting, RelayLink)>;
+
+enum Finding {
+    Look {
+        look: Arc<Look<handshake::Joiner>>,
+        call: Option<SocketAddr>,
+        relay: Mutex<AtRelay>,
+    },
+    Show(Arc<Showing>),
+}
+
 struct Search {
-    invite: Invite,
-    name: String,
-    key: DeviceKey,
-    call: Option<SocketAddr>,
-    common_relay: Option<RelayLink>,
-    meeting: Option<OpenMeeting>,
-    deadline: Instant,
+    proofs: Arc<Proofs>,
+    finding: Finding,
     status: Mutex<JoinStatus>,
     answer: Mutex<Option<bool>>,
     cancelled: AtomicBool,
-    /// Set when one way won or the search is over.
-    decided: AtomicBool,
-    found: Mutex<Option<Found>>,
-    changed: Condvar,
-    tries: Tries,
-    /// Proofs whose answer is still awaited.
-    proving: AtomicUsize,
-    /// The best the local network has done; see [`JoinProblem::NotFound`].
-    answered: AtomicBool,
-    allowed: AtomicBool,
-    relay: Mutex<Option<RelayTried>>,
-    /// The relay path that won; it carries the connection.
-    found_relay: Mutex<Option<Arc<dyn Internet>>>,
-}
-
-struct RelayTried {
-    host: String,
-    /// `None` while there is no way to it; asked for how it stands.
-    path: Option<Arc<dyn Internet>>,
 }
 
 impl Joiner {
+    /// Looks for the device that shows the code.
     pub fn new(options: JoinOptions) -> Self {
+        let JoinOptions { invite, search, .. } = options;
+        let proofs = Proofs::new(invite.code.clone(), options.name, options.tries);
+        let link = invite.relay.clone().or(options
+            .common_relay
+            .filter(|_| invite.code.on_known_relay()));
+        let greet = Arc::clone(&proofs);
+        Self::with(
+            proofs,
+            Finding::Look {
+                look: Look::new(
+                    invite,
+                    search,
+                    Arc::new(move |conn: &mut dyn Conn| greet.greet(conn)),
+                ),
+                call: options.call,
+                relay: Mutex::new(options.meeting.zip(link)),
+            },
+            JoinStatus::Searching {
+                seconds: search.as_secs(),
+            },
+        )
+    }
+
+    /// Shows a code for the other device to scan or type.
+    pub fn show(options: ShowOptions) -> io::Result<Self> {
+        let link = options.common_relay.filter(|_| options.meeting.is_some());
+        let code = Code::of_new_device(link.is_none());
+        let expires_at = contacts::now().saturating_add(options.lifetime.as_secs());
+        let (door, listening, addresses) = Door::bind(
+            &code,
+            DoorOptions {
+                listen_host: options.listen_host,
+                listen_port: 0,
+                announce: options.announce,
+                relay: link.clone(),
+                service: options.service,
+            },
+        )?;
+        let invite = Invite {
+            code: code.clone(),
+            addresses,
+            relay: link,
+            expires_at: Some(expires_at),
+        };
+        let proofs = Proofs::new(code, options.name, options.tries);
+        let showing = Arc::new(Showing {
+            proofs: Arc::clone(&proofs),
+            door,
+            invite: invite.text(),
+            expires_at,
+            deadline: Instant::now() + options.lifetime,
+            wrong: AtomicU8::new(0),
+            cancelled: AtomicBool::new(false),
+            decided: AtomicBool::new(false),
+            found: Mutex::new(None),
+        });
+        meet::wait(&showing, listening, options.meeting.as_ref());
+        // What is on the screen meanwhile is told by `status`.
+        let status = JoinStatus::Searching { seconds: 0 };
+        Ok(Self::with(proofs, Finding::Show(showing), status))
+    }
+
+    fn with(proofs: Arc<Proofs>, finding: Finding, status: JoinStatus) -> Self {
         Self {
             shared: Arc::new(Search {
-                tries: Tries::of(options.tries, &options.invite.code),
-                invite: options.invite,
-                name: options.name,
-                key: DeviceKey::generate(),
-                call: options.call,
-                common_relay: options.common_relay,
-                meeting: options.meeting,
-                deadline: Instant::now() + options.search,
-                status: Mutex::new(JoinStatus::Searching {
-                    seconds: options.search.as_secs(),
-                }),
+                proofs,
+                finding,
+                status: Mutex::new(status),
                 answer: Mutex::new(None),
                 cancelled: AtomicBool::new(false),
-                decided: AtomicBool::new(false),
-                found: Mutex::new(None),
-                changed: Condvar::new(),
-                proving: AtomicUsize::new(0),
-                answered: AtomicBool::new(false),
-                allowed: AtomicBool::new(true),
-                relay: Mutex::new(None),
-                found_relay: Mutex::new(None),
             }),
         }
     }
 
     pub fn status(&self) -> JoinStatus {
         let status = lock(&self.shared.status).clone();
-        match status {
-            JoinStatus::Searching { .. } => JoinStatus::Searching {
-                seconds: self
-                    .shared
-                    .deadline
-                    .saturating_duration_since(Instant::now())
-                    .as_secs(),
+        match (status, &self.shared.finding) {
+            (JoinStatus::Searching { .. }, Finding::Look { look, .. }) => JoinStatus::Searching {
+                seconds: look.seconds(),
             },
-            other => other,
+            (JoinStatus::Searching { .. }, Finding::Show(showing)) => JoinStatus::Waiting {
+                code: showing.proofs.code.shown(),
+                invite: showing.invite.clone(),
+                expires_at: showing.expires_at,
+                wrong: showing.wrong.load(Ordering::SeqCst),
+                relays: showing.door.relays(),
+            },
+            (other, _) => other,
         }
     }
 
@@ -1209,13 +1226,22 @@ impl Joiner {
 
     pub fn cancel(&self) {
         self.shared.cancelled.store(true, Ordering::SeqCst);
-        self.shared.changed.notify_all();
+        match &self.shared.finding {
+            Finding::Look { look, .. } => look.cancel(),
+            Finding::Show(showing) => {
+                showing.cancelled.store(true, Ordering::SeqCst);
+                showing.door.close();
+            }
+        }
     }
 
     /// Runs the search and the confirmation; returns once this device was
     /// admitted or a step failed.
     pub fn run(&self) -> Result<Admitted, JoinProblem> {
-        let result = self.shared.run();
+        let result = self
+            .shared
+            .find()
+            .and_then(|found| self.shared.confirm(found));
         *lock(&self.shared.status) = match &result {
             Ok(_) => JoinStatus::Admitted,
             Err(problem) => JoinStatus::Failed(problem.clone()),
@@ -1224,305 +1250,54 @@ impl Joiner {
     }
 }
 
+/// Nobody is let in by a code that is no longer on the screen.
+impl Drop for Joiner {
+    fn drop(&mut self) {
+        if let Finding::Show(showing) = &self.shared.finding {
+            showing.cancelled.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 impl Search {
-    fn over(&self) -> bool {
-        self.decided.load(Ordering::SeqCst)
-            || self.cancelled.load(Ordering::SeqCst)
-            || Instant::now() >= self.deadline
-    }
-
-    fn fail(&self, problem: JoinProblem) {
-        if !self.decided.swap(true, Ordering::SeqCst) {
-            *lock(&self.status) = JoinStatus::Failed(problem);
-            self.changed.notify_all();
-        }
-    }
-
-    fn run(self: &Arc<Self>) -> Result<Admitted, JoinProblem> {
-        if self.tries.spent() {
-            return Err(JoinProblem::TooManyWrong);
-        }
-        for &address in &self.invite.addresses {
-            let search = Arc::clone(self);
-            thread::spawn(move || search.try_address(address));
-        }
-        if let Some(to) = self.call {
-            let search = Arc::clone(self);
-            thread::spawn(move || search.look_around(to));
-        }
-        if let Some(open) = &self.meeting
-            && let Some(link) = self.invite.relay.as_ref().or(self
-                .common_relay
-                .as_ref()
-                .filter(|_| self.invite.code.on_known_relay()))
-        {
-            let (search, open, link) = (Arc::clone(self), Arc::clone(open), link.clone());
-            *lock(&self.relay) = Some(RelayTried {
-                host: link.host().to_owned(),
-                path: None,
-            });
-            thread::spawn(move || search.try_relay(&open, &link));
-        }
-        let mut found = lock(&self.found);
-        loop {
-            if self.cancelled.load(Ordering::SeqCst) {
-                return Err(JoinProblem::Cancelled);
-            }
-            if let Some(found) = found.take() {
-                return self.confirm(found);
-            }
-            if let JoinStatus::Failed(problem) = &*lock(&self.status) {
-                return Err(problem.clone());
-            }
-            // A connection may be in the middle of its proof: the ways end by
-            // themselves, and one that wins now still counts.
-            if Instant::now() >= self.deadline && !self.decided.swap(true, Ordering::SeqCst) {
-                return Err(self.not_found());
-            }
-            found = self
-                .changed
-                .wait_timeout(found, Duration::from_millis(100))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
-        }
-    }
-
-    fn not_found(&self) -> JoinProblem {
-        if self
-            .invite
-            .expires_at
-            .is_some_and(|at| contacts::now() > at)
-        {
-            return JoinProblem::Expired;
-        }
-        JoinProblem::NotFound {
-            network: if self.answered.load(Ordering::SeqCst) {
-                "answered"
-            } else if self.allowed.load(Ordering::SeqCst) {
-                "silent"
-            } else {
-                "blocked"
-            },
-            vpn: discovery::tunnel(),
-            relay: lock(&self.relay).as_ref().map(|tried| RelayStanding {
-                host: tried.host.clone(),
-                state: relay_word(
-                    tried
-                        .path
-                        .as_ref()
-                        .map_or(RelayState::Unreachable, |path| path.relay()),
-                ),
-            }),
-        }
-    }
-
-    /// Notes what a failed attempt on the local network says about it.
-    fn note(&self, error: &io::Error) {
-        match error.kind() {
-            io::ErrorKind::PermissionDenied => self.allowed.store(false, Ordering::SeqCst),
-            io::ErrorKind::ConnectionRefused => self.answered.store(true, Ordering::SeqCst),
-            _ => {}
-        }
-    }
-
-    fn try_address(self: &Arc<Self>, address: SocketAddr) {
-        while !self.over() {
-            match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
-                Ok(stream) => {
-                    self.answered.store(true, Ordering::SeqCst);
-                    if let Ok(conn) = NoiseConn::handshake_within(stream, true, handshake::PATIENCE)
-                        && self.greet(Link::Lan(conn), Way::Network, Some(address.ip()))
-                    {
-                        return;
-                    }
+    fn find(&self) -> Result<Found<handshake::Joiner>, JoinProblem> {
+        match &self.finding {
+            Finding::Show(showing) => showing.run(),
+            Finding::Look { look, call, relay } => {
+                if self.proofs.tries.spent() {
+                    return Err(JoinProblem::TooManyWrong);
                 }
-                Err(error) => self.note(&error),
-            }
-            self.pause(Duration::from_secs(1));
-        }
-    }
-
-    /// Calls everybody on the local network, and each neighbour, until the
-    /// device with this code answers.
-    fn look_around(self: &Arc<Self>, to: SocketAddr) {
-        let tag = self.invite.code.lan_tag();
-        let call = packet(SEEK, &tag, 0);
-        let shared = discovery::socket(to.port()).ok();
-        let mut known: BTreeSet<SocketAddr> = self.invite.addresses.iter().copied().collect();
-        let mut next = Instant::now();
-        let mut own: Option<UdpSocket> = None;
-        while !self.over() {
-            if Instant::now() >= next {
-                next = Instant::now() + Duration::from_secs(1);
-                // A new socket each time: where several share the port at the
-                // other end, only one of them gets a call to that device
-                // alone, and which one depends on where it came from.
-                if let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
-                    let _ = socket.set_broadcast(true);
-                    let _ = socket.set_nonblocking(true);
-                    let sent = discovery::send(&socket, &call, to);
-                    if let Err(error) = &sent {
-                        self.note(error);
-                    }
-                    if to.ip() == Ipv4Addr::BROADCAST {
-                        discovery::sweep(&socket, &call, to.port());
-                    }
-                    own = Some(socket);
-                }
-            }
-            if let Some(shared) = &shared {
-                let _ = shared.set_nonblocking(true);
-            }
-            for socket in [&shared, &own].into_iter().flatten() {
-                let mut buffer = [0u8; 64];
-                while let Ok((length, from)) = socket.recv_from(&mut buffer) {
-                    let Some((theirs, port)) = unpack(&buffer[..length], HERE) else {
-                        continue;
-                    };
-                    let at = SocketAddr::new(from.ip(), port);
-                    // A few at most: anyone on the network can answer.
-                    if theirs == tag
-                        && port != 0
-                        && known.len() < 2 * MAX_ADDRESSES
-                        && known.insert(at)
-                    {
-                        let search = Arc::clone(self);
-                        thread::spawn(move || search.try_address(at));
-                    }
-                }
-            }
-            thread::sleep(Duration::from_millis(25));
-        }
-    }
-
-    fn try_relay(self: &Arc<Self>, open: &OpenMeeting, link: &RelayLink) {
-        while !self.over() {
-            let Ok(path) = open(link, DeviceKey::generate().secret()) else {
-                self.pause(Duration::from_secs(2));
-                continue;
-            };
-            if let Some(tried) = &mut *lock(&self.relay) {
-                tried.path = Some(Arc::clone(&path));
-            }
-            // An attempt made before the other device is there takes long to
-            // notice when it comes, so a new one starts every few seconds.
-            let mut attempts: Vec<JoinHandle<()>> = Vec::new();
-            let since = Instant::now();
-            while !self.over() {
-                attempts.retain(|attempt| !attempt.is_finished());
-                let (search, path_there) = (Arc::clone(self), Arc::clone(&path));
-                attempts.push(thread::spawn(move || search.meet(&path_there)));
-                self.pause(Duration::from_secs(3));
-                let standing = path.relay();
-                if since.elapsed() > RELAY_PATIENCE
-                    && !matches!(standing, RelayState::Connected | RelayState::Refused)
-                {
-                    // Made anew: a path waits longer and longer between its
-                    // own attempts to reach the relay.
-                    break;
-                }
-            }
-            if !matches!(&*lock(&self.found_relay), Some(won) if Arc::ptr_eq(won, &path)) {
-                // Ends the attempts, too.
-                path.close();
+                look.run(*call, lock(relay).take())
+                    .map_err(|lost| match lost {
+                        Lost::Cancelled => JoinProblem::Cancelled,
+                        Lost::Over(Notice::Expired) => JoinProblem::Expired,
+                        Lost::Over(Notice::TooManyWrong) => JoinProblem::TooManyWrong,
+                        Lost::Over(Notice::WrongCode) => JoinProblem::WrongCode,
+                        Lost::Nowhere {
+                            network,
+                            vpn,
+                            relay,
+                        } => JoinProblem::NotFound {
+                            network,
+                            vpn,
+                            relay,
+                        },
+                    })
             }
         }
     }
 
-    /// One attempt to reach the other device on the relay.
-    fn meet(&self, path: &Arc<dyn Internet>) {
-        let there = DeviceKey::from_secret(self.invite.code.meeting_key()).member_key();
-        if let Ok(conn) = path.connect(there) {
-            self.greet(Link::Relay(conn, Arc::clone(path)), Way::Relay, None);
-        }
-    }
-
-    /// Sleeps, but not past the end of the search.
-    fn pause(&self, time: Duration) {
-        let until = Instant::now() + time;
-        while !self.over() && Instant::now() < until {
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    /// Whether this way needs no further attempt.
-    fn greet(&self, mut link: Link, way: Way, peer: Option<IpAddr>) -> bool {
-        // Counted before it is sent: of many strangers that answer at once,
-        // only as many get a proof as are left.
-        let mut proving = false;
-        let mut may_prove = || {
-            self.proving.fetch_add(1, Ordering::SeqCst);
-            proving = self.tries.take();
-            if !proving {
-                self.proving.fetch_sub(1, Ordering::SeqCst);
-            }
-            proving
-        };
-        let greeted = handshake::Joiner::greet(
-            link.conn(),
-            &self.invite.code,
-            &self.key,
-            &self.name,
-            &mut may_prove,
-        );
-        if matches!(greeted, Ok(_) | Err(GreetError::Busy)) {
-            // It showed that it has the code, so its proof was no guess.
-            self.tries.give_back();
-        }
-        if proving {
-            self.proving.fetch_sub(1, Ordering::SeqCst);
-        }
-        match greeted {
-            Ok(joiner) => {
-                // Only one connection gets this far: the member keeps the
-                // others busy.
-                // Held until the winner is noted, for `try_relay`.
-                let mut won = lock(&self.found_relay);
-                if !self.decided.swap(true, Ordering::SeqCst) {
-                    if let Link::Relay(_, path) = &link {
-                        *won = Some(Arc::clone(path));
-                    }
-                    *lock(&self.found) = Some(Found {
-                        link,
-                        joiner,
-                        way,
-                        peer,
-                    });
-                    self.changed.notify_all();
-                }
-                true
-            }
-            Err(GreetError::Refused(notice)) => {
-                self.fail(match notice {
-                    Notice::Expired => JoinProblem::Expired,
-                    Notice::TooManyWrong => JoinProblem::TooManyWrong,
-                    Notice::WrongCode => JoinProblem::WrongCode,
-                });
-                true
-            }
-            Err(GreetError::Busy) => false,
-            Err(GreetError::Nobody) => {
-                // One of the others may still turn out to be the member.
-                if self.proving.load(Ordering::SeqCst) == 0 && self.tries.spent() {
-                    self.fail(JoinProblem::TooManyWrong);
-                    return true;
-                }
-                false
-            }
-        }
-    }
-
-    fn confirm(&self, mut found: Found) -> Result<Admitted, JoinProblem> {
+    fn confirm(&self, mut found: Found<handshake::Joiner>) -> Result<Admitted, JoinProblem> {
         *lock(&self.status) = JoinStatus::Confirm {
-            device: found.joiner.info.device.clone(),
-            notebook: found.joiner.info.notebook.clone(),
-            fingerprint: fingerprint(&self.key.member_key()),
-            from: found.joiner.info.key.as_ref().map(fingerprint),
+            device: found.hello.info.device.clone(),
+            notebook: found.hello.info.notebook.clone(),
+            fingerprint: fingerprint(&self.proofs.key.member_key()),
+            from: found.hello.info.key.as_ref().map(fingerprint),
             way: found.way,
             confirmed: false,
         };
-        let key = DeviceKey::from_secret(self.key.secret());
-        let result = found.joiner.confirm(found.link.conn(), key, &mut |_| {
+        let key = DeviceKey::from_secret(self.proofs.key.secret());
+        let result = found.hello.confirm(found.link.conn(), key, &mut |_| {
             if self.cancelled.load(Ordering::SeqCst) {
                 return Say::No;
             }
@@ -1548,11 +1323,12 @@ impl Search {
                 .and_then(RelayChoice::parse)
                 .unwrap_or_default(),
             peer: found
-                .peer
+                .link
+                .peer()
                 .filter(|_| gift.port != 0)
                 .map(|ip| SocketAddr::new(ip, gift.port)),
-            notebook: found.joiner.info.notebook,
-            host: (found.joiner.info.device, found.joiner.info.key),
+            notebook: found.hello.info.notebook,
+            host: (found.hello.info.device, found.hello.info.key),
             way: found.way,
             link: found.link,
         })
@@ -1561,8 +1337,10 @@ impl Search {
 
 #[cfg(test)]
 mod tests {
+    use std::net::UdpSocket;
+
     use super::*;
-    use crate::{service::LanSettings, state::MeshState};
+    use crate::{discovery, service::LanSettings};
 
     /// Where no broadcasts pass, a device tells each neighbour by itself. A
     /// pairing window that is open here must not take what is meant for the
@@ -1627,33 +1405,5 @@ mod tests {
         assert_eq!(heard.load(Ordering::SeqCst), 32);
         window.cancel();
         service.stop();
-    }
-
-    #[test]
-    fn proofs_are_counted_in_the_file_and_given_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("app/tries");
-        let code = Code::random();
-        let tries = || Tries::of(file.clone(), &code);
-        // A member that showed the code costs nothing.
-        for _ in 0..20 {
-            assert!(tries().take());
-            tries().give_back();
-        }
-        for _ in 0..MAX_WRONG {
-            assert!(!tries().spent());
-            assert!(tries().take());
-        }
-        assert!(tries().spent() && !tries().take());
-        tries().give_back();
-        assert!(!tries().spent() && tries().take() && !tries().take());
-        // What cannot be counted is not sent.
-        let nowhere = Tries::of(dir.path().join("app/tries/below"), &code);
-        assert!(!nowhere.take());
-        // Codes from long ago make room.
-        let old = contacts::now() - TRIES_KEPT - 1;
-        std::fs::write(&file, format!("{} 5 {old}\n", tries().tag)).unwrap();
-        assert!(tries().take());
-        assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 1);
     }
 }
