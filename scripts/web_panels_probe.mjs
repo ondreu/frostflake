@@ -178,6 +178,51 @@ try {
   await long.waitFor();
   const [room, needs] = await long.evaluate((title) => [title.offsetHeight, title.scrollHeight]);
   assert.ok(needs <= room + 2 && room > 50, `the title is whole (${needs} in ${room} px)`);
+  // `@` links notes; the templates they are made from are not among them.
+  await page.getByRole("button", { name: /^New/ }).first().waitFor();
+  await page.evaluate(() => window.pkmSpike.store.put("Notes/Book fair.md", new TextEncoder().encode("---\ntype: Note\n---\nWe go.\n")));
+  await page.reload();
+  await ready();
+  await page.locator(".side-foot").getByRole("button", { name: /^Command menu/ }).click();
+  await page.keyboard.type("Book fair");
+  await page.getByRole("option", { name: /Book fair/ }).first().click();
+  await page.getByText("We go.").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" @Book");
+  const offered = page.locator(".slash-menu .slash-item");
+  await offered.filter({ hasText: "Book fair" }).waitFor();
+  await shot("mention");
+  const rows = await offered.allInnerTexts();
+  assert.ok(!rows.some((row) => /Templates/.test(row)), `no template is offered (${rows.join(" | ")})`);
+  assert.equal(await page.locator(".slash-item.selected").evaluate((row) => getComputedStyle(row).boxShadow), "none");
+  await page.keyboard.press("Escape");
+
+  // The command menu has a button at the foot, across from Settings.
+  await page.locator(".side-foot").getByRole("button", { name: /^Command menu/ }).click();
+  await page.getByRole("dialog").locator("input").first().waitFor();
+  await shot("command-menu");
+  await page.keyboard.press("Escape");
+
+  // The note's menu lies over a grid's own toolbar, not under it.
+  await page.evaluate(() => window.pkmSpike.store.put("Prices.csv", new TextEncoder().encode("Item,Price\nTea,3\n")));
+  await page.reload();
+  await ready();
+  await page.locator(".side-foot").getByRole("button", { name: /^Command menu/ }).click();
+  await page.keyboard.type("Prices");
+  await page.getByRole("option", { name: /Prices/ }).first().click();
+  await page.locator(".grid-toolbar").waitFor();
+  await page.locator(".doc-head .editor-options > summary").click();
+  const covered = await page.locator(".doc-head .editor-options-menu").evaluate((menu) => [...menu.querySelectorAll("button")].filter((button) => {
+    const box = button.getBoundingClientRect();
+    return !button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }).map((button) => button.textContent));
+  await shot("grid-note-menu");
+  assert.deepEqual(covered, [], "the note's menu is not under the grid's toolbar");
+  await page.keyboard.press("Escape");
+
+  // A file that is only selected or open has no accent stripe at its side.
+  assert.equal(await page.locator(".tree-row.is-selected").evaluateAll((rows) => rows.filter((row) => getComputedStyle(row).boxShadow !== "none").length), 0);
+
   assert.deepEqual(errors, []);
   console.log("PASS panels: folded parts, the Settings tab, the side panel");
 } finally {

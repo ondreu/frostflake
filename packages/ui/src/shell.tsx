@@ -32,6 +32,8 @@ export type ShellProps = {
   topRight?: ReactNode;
   sidebar: ReactNode;
   railActions?: ReactNode;
+  /** Opens the command menu; `shortcut` is its key, for the button's title. */
+  commandMenu?: { shortcut: string; open: () => void };
   sidebarTop?: ReactNode;
   /** Anchored sidebar content (Pinned, Bases) above the scrolling tree. */
   sidebarTop2?: ReactNode;
@@ -122,7 +124,7 @@ function ShellButton({ icon, label, onClick, expanded }: {
   return <button type="button" className="icobtn" aria-label={label} title={label} aria-expanded={expanded} onClick={onClick}><Icon name={icon} /></button>;
 }
 
-function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
+function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
   contextPeek = false, contextCustomise, onTabToSide, onOpenAi, agent, settingsSections = [] }: ShellProps) {
   const aiAvailable = useAiAnswers(agent?.host);
@@ -316,6 +318,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom,
         <div className="side-foot">
           <ShellButton icon="gear" label={settingsLabel} onClick={() => openSettings()} />
           <span className="grow" />{topRight}
+          {commandMenu && <ShellButton icon="command" label={t("workspace.commandMenu", "Command menu ({shortcut})", { shortcut: commandMenu.shortcut })} onClick={commandMenu.open} />}
         </div>
         {showSide && !narrowSide && grip("side", t("workspace.resizeSidebar", "Resize sidebar"), sideWidth)}
       </nav>

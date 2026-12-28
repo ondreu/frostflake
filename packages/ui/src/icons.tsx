@@ -21,6 +21,7 @@ const paths = {
   pause: "M8 5v14 M16 5v14",
   square: "M6 6h12v12H6z",
   panel: "M4 5h16v14H4z M9 5v14",
+  command: "M5 7l5 5-5 5 M12.5 17H19",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20 20l-4-4",
   plus: "M12 5v14 M5 12h14",
   x: "M6 6l12 12 M18 6L6 18",

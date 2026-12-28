@@ -2244,6 +2244,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </>
       )}
       topRight={statusSlot?.(context)}
+      commandMenu={{ shortcut: shortcutLabel, open: () => setSwitching(true) }}
       settingsSections={[
         ...(vaultKey ? [{
           id: "artifact-permissions", name: t("artifactPermissions.title", "Artifact permissions"), icon: "objects" as const,
