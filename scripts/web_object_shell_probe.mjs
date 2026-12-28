@@ -247,7 +247,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
     await page.getByRole("dialog", { name: "Convert “Grace Hopper”" }).getByRole("button", { name: /^Object/ }).click();
     const convert = page.getByRole("dialog", { name: "Convert to an object" });
     await convert.getByRole("radio", { name: "Person" }).click();
-    await convert.getByRole("textbox", { name: "organization" }).fill("Navy");
+    await convert.getByRole("combobox", { name: "organization" }).fill("Navy");
     await shot(page, `${label}-8-convert`);
     await convert.locator("button[type=submit]").click();
     await inbox.locator("[data-inbox-made]").waitFor();

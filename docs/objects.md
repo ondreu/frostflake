@@ -90,6 +90,7 @@ as a schema change (`pkm-retrieval/src/bulk.rs` plans, the host writes):
 | `rename_property` | The property `key` is called `to` in every note, template, type and saved view, and in the property registry. The change is refused when any note, template or type already has a property called `to` |
 | `change_kind` | The property holds another kind in the whole vault. A value that reads the same as the new kind is written that way; one that does not fit stays as it is written and is named in the preview |
 | `default_template` | Another template of `type` is the one a new object starts from. The type's own template stays the definition |
+| `fill_property` | The template of `name` and its objects get `value` as their `key`: those with none, and those that have the one the template had. An object's own value stays. Without a `value` it is taken away again |
 
 - The preview names every file with its revision and exact edits, and whatever
   a person should know (`notices`). Nothing is written until it is applied by

@@ -1,4 +1,5 @@
 import { FileIcon } from "./file-icon";
+import { someRows } from "./base-rows.ts";
 import { typeColor } from "./type-color.ts";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Json, NoteHost, ObjectProperty, ObjectType, VaultRules } from "./host";
@@ -40,6 +41,9 @@ function Window({ label, busy, onClose, onSubmit, children }: {
   </dialog>;
 }
 
+/** Every object of a type, as a base asks for them. */
+const objectsOf = (type: string) => `filters: ${JSON.stringify(`type == ${JSON.stringify(type)}`)}\nviews:\n  - type: table\n    name: All\n    order:\n      - file.name\n`;
+
 type Extra = { key: string; value: string };
 
 /** Names a note or an object, fills in its properties, and makes it. The capture's text becomes its text. */
@@ -62,6 +66,17 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
   const [problem, setProblem] = useState("");
   const templates = useTemplates(host);
   const id = useId();
+  /** What the type's other objects have in each property, offered while it is typed. */
+  const [used, setUsed] = useState<{ type: string; values: Record<string, string[]> }>({ type: "", values: {} });
+  const chosen = type?.name;
+  useEffect(() => {
+    if (!chosen) return;
+    const stop = new AbortController();
+    someRows(host, null, 1, { properties: true }, { source: objectsOf(chosen), signal: stop.signal }).then((result) => {
+      if (!stop.signal.aborted) setUsed({ type: chosen, values: Object.fromEntries(result.properties.map((one) => [one.id.replace(/^note\./, ""), one.values])) });
+    }, () => {});
+    return () => stop.abort();
+  }, [host, chosen]);
   useEffect(() => {
     let live = true;
     foldersOfVault(host).then((all) => { if (live) setFolders(all.filter((path) => !path.startsWith("."))); }, () => {});
@@ -118,7 +133,7 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
     {type && type.properties.some(({ auto }) => !auto) && <div className="task-form-grid">
       {type.properties.filter(({ auto }) => !auto).map((property) => <PropertyField key={`${type.name} ${property.key}`} property={property} busy={busy}
         value={values[property.key] ?? ""} onChange={(value) => setValues((all) => ({ ...all, [property.key]: value }))}
-        host={host} target={types?.find(({ name: other }) => other === property.target)} />)}
+        used={used.type === type.name ? used.values[property.key] : undefined} host={host} target={types?.find(({ name: other }) => other === property.target)} />)}
     </div>}
     {!types && <>
       <div className="task-form-grid">
@@ -158,9 +173,18 @@ export function CaptureText({ id, label, text }: { id?: string; label: string; t
   return <div className="inbox-rest" id={id}><b>{label}</b><p>{text}</p></div>;
 }
 
+/** What a list "One, tw" may become: the items before stay, the last one is completed by one not in it yet. */
+export function listCompletions(typed: string, used: readonly string[]): string[] {
+  const before = typed.slice(0, typed.lastIndexOf(",") + 1).trim();
+  const has = new Set(before.split(",").map((item) => item.trim().toLowerCase()));
+  return used.filter((one) => !has.has(one.toLowerCase())).map((one) => (before ? `${before} ${one}` : one));
+}
+
 /** One property of the new object, asked for in its own kind. */
-function PropertyField({ property: { key, kind, choices, stars }, value, busy, host, target, onChange }: {
+function PropertyField({ property: { key, kind, choices, stars }, value, busy, host, target, used = [], onChange }: {
   property: ObjectProperty; value: string; busy: boolean; host: NoteHost; target?: ObjectType; onChange: (value: string) => void;
+  /** Values other objects have here. */
+  used?: readonly string[];
 }) {
   const id = useId();
   const links = usePaths(host, kind === "link" ? { endings: [".md"], outside: "Templates", folder: target?.folder } : null, value.replace(/^\[\[|\]\]$/g, "")).paths ?? [];
@@ -172,8 +196,11 @@ function PropertyField({ property: { key, kind, choices, stars }, value, busy, h
     : kind === "link" ? <><input list={id} disabled={busy} defaultValue={value.replace(/^\[\[|\]\]$/g, "")} placeholder={t("inbox.pickNote", "Pick a note")}
       onChange={(event) => { const typed = event.currentTarget.value.trim(); onChange(!typed || typed.startsWith("[[") ? typed : wikilink(typed)); }} />
       <datalist id={id}>{links.map((path) => <option key={path} value={path.replace(/\.md$/i, "")} />)}</datalist></>
+    : kind === "text" || kind === "list" ? <><input list={id} type="text" disabled={busy} value={value}
+      placeholder={kind === "list" ? t("inbox.listHint", "One, two, three") : t("inbox.empty", "Empty")} onChange={(event) => onChange(event.currentTarget.value)} />
+      <datalist id={id}>{(kind === "list" ? listCompletions(value, used) : used).slice(0, 50).map((one) => <option key={one} value={one} />)}</datalist></>
     : <input type={kind === "date" ? "date" : kind === "number" ? "number" : "text"} step="any" min={stars ? 0 : undefined} max={stars} disabled={busy} value={value}
-      placeholder={kind === "list" ? t("inbox.listHint", "One, two, three") : t("inbox.empty", "Empty")} onChange={(event) => onChange(event.currentTarget.value)} />}
+      placeholder={t("inbox.empty", "Empty")} onChange={(event) => onChange(event.currentTarget.value)} />}
   </label>;
 }
 

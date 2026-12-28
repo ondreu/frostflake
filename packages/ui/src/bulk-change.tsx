@@ -9,6 +9,9 @@ import { t } from "./i18n";
 import { Icon } from "./icons";
 import { useIsMobile } from "./mobile";
 import { KIND_ICONS } from "./base-values";
+import { MediaPicker } from "./media-picker";
+import { MediaView } from "./media-view";
+import { mediaOf, type MediaRole } from "./object-media.ts";
 import { propertyKeyProblem } from "./object-shell-model.ts";
 import { kindLabel, PROPERTY_KINDS, type PropertyKind } from "./objects-model";
 import { countOf, propertyKey, pluralWord, propertyLabel, shownPair, shownValue, typePlural } from "./object-props.ts";
@@ -138,6 +141,31 @@ export function AddDates({ host, types, only, onClose, onDone }: {
       <span>{propertyLabel(key)}<small>{dates[key]}</small></span></label>)}
     {!only && <><h3>{t("bulk.datesTypes", "Types")}</h3><div className="bulk-types">{offered.map((type) => <label key={type.name} className="bulk-check"><input type="checkbox" className="prop-check" checked={picked.has(type.name)}
       onChange={(event) => setPicked(toggle(picked, type.name, event.currentTarget.checked))} /><span>{type.name}</span></label>)}</div></>}
+  </BulkWindow>;
+}
+
+/** One cover or picture for every object of a type that has none of its own. */
+export function FillMedia({ host, type, role, propertyKey, now, onClose, onDone }: {
+  host: NoteHost; type: ObjectType; role: MediaRole; propertyKey: string;
+  /** What the type's template has. */
+  now: string | null; onClose: () => void; onDone: (said: Said) => void;
+}) {
+  const mobile = useIsMobile();
+  const [value, setValue] = useState<string | null | undefined>(undefined);
+  const title = role === "cover" ? t("bulk.coverTitle", "Cover for all {types}", { types: pluralWord(type) }) : t("bulk.pictureTitle", "Picture for all {types}", { types: pluralWord(type) });
+  // First what, then what it does: the picker has a form of its own.
+  if (value === undefined) return <Popover label={title} title={title} sheet={mobile} onClose={onClose}>
+    <MediaPicker host={host} from={type.template} role={role} value={now ?? undefined} onPick={setValue} /></Popover>;
+  const media = mediaOf(value);
+  const change: BulkChange = { action: "fill_property", name: type.name, key: propertyKey, value };
+  return <BulkWindow host={host} title={title} from="" change={change} action={value === null ? t("common.remove", "Remove") : t("bulk.fillAction", "Use it")} onClose={onClose}
+    summary={(plan) => <><p><strong>{value === null
+      ? plan.objects.length === 1 ? t("bulk.fillTakenOne", "It is taken from 1 object.") : t("bulk.fillTaken", "It is taken from {count} objects.", { count: plan.objects.length })
+      : plan.objects.length === 1 ? t("bulk.fillOne", "1 object gets it, and every new one.") : t("bulk.fillCount", "{count} objects get it, and every new one.", { count: plan.objects.length })}</strong></p>
+      <p>{t("bulk.fillOwn", "An object with its own keeps it.")}</p><Names paths={plan.objects} /></>}
+    onDone={(plan, undo) => onDone({ text: value === null ? t("bulk.fillTakenDone", "Taken from {count} objects.", { count: plan.objects.length }) : t("bulk.fillDone", "{count} objects have it now.", { count: plan.objects.length }), undo })}>
+    {media && <div className="bulk-media" data-fill-shown><MediaView host={host} from={type.template} media={media} loadRemote={false} className="bulk-media-face" fallback={() => <Icon name="image" />} /></div>}
+    <button type="button" className="ghost type-add" data-fill-other onClick={() => setValue(undefined)}><Icon name="image" />{t("bulk.fillOther", "Choose another")}</button>
   </BulkWindow>;
 }
 
