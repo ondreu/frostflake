@@ -59,18 +59,17 @@ pub(crate) fn sentence(code: &str) -> Option<&'static str> {
         "kit_mismatch" => "The recovery kit does not belong to this vault.",
         "invalid_task_query" => "The task query could not be read.",
         "confirmation_required" => "This needs the person's confirmation; nothing was written.",
-        "exists" => "There is already a file at the target path; nothing was overwritten.",
-        "note_exists" => "A note with this name already exists; nothing was overwritten.",
-        "equivalent_exists" => {
-            "A file whose name differs only in upper and lower case (or Unicode form) already \
-             exists; nothing was overwritten."
+        "exists" => {
+            "This folder already has a file with this name; nothing was overwritten. Use another \
+             name or another folder."
         }
+        "note_exists" => "A note with this name already exists; nothing was overwritten.",
         "equivalent_folder_exists" => {
             "A folder whose name differs only in upper and lower case (or Unicode form) already \
              exists; use its spelling."
         }
         "case_collision" => {
-            "The name differs only in upper and lower case (or Unicode form) from an existing one."
+            "This folder already has this name in other upper and lower case (or Unicode form); use another name."
         }
         "folder_not_found" => "The target folder does not exist.",
         "note_not_found" => "There is no file at this path.",

@@ -292,6 +292,9 @@ struct DailyPlanRequest {
     template: Option<String>,
     #[serde(default)]
     earlier: Vec<DailyEarlier>,
+    /// Where this runs, for `{{platform}}` and `{{device}}`.
+    #[serde(default)]
+    place: pkm_template::Place,
 }
 
 /// The daily notes among `paths`: `{"settings": {...}, "paths": [...]}`.
@@ -349,6 +352,7 @@ pub fn daily_plan(request: &[u8]) -> (i32, String) {
         Ok(request) => request,
         Err(error) => return invalid_request(error),
     };
+    pkm_template::set_place(request.place);
     let earlier: Vec<(String, String)> = request
         .earlier
         .into_iter()
@@ -418,6 +422,9 @@ struct ObjectCreateRequest {
     properties: std::collections::BTreeMap<String, String>,
     template: String,
     now: ObjectNow,
+    /// Where this runs, for `{{platform}}` and `{{device}}`.
+    #[serde(default)]
+    place: pkm_template::Place,
 }
 
 /// The caller's local wall-clock fields, as `newNote` takes them.
@@ -468,6 +475,7 @@ pub fn create_object(request: &[u8]) -> (i32, String) {
         Ok(request) => request,
         Err(error) => return invalid_request(error),
     };
+    pkm_template::set_place(request.place);
     let set = match pkm_objects::TypeSet::parse(&request.types) {
         Ok(set) => set,
         Err(error) => return object_error(error.code(), error.to_string()),
@@ -495,6 +503,7 @@ pub fn create_object(request: &[u8]) -> (i32, String) {
             serde_json::json!({
                 "path": plan.path,
                 "source": plan.source,
+                "cursor_from_end": plan.cursor_from_end,
                 "base": {
                     "path": kind.base,
                     "source": pkm_objects::plan_type_base(kind),

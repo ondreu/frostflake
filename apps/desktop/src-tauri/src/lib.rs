@@ -2170,6 +2170,7 @@ fn object_receipt(created: pkm_vault_fs::ObjectCreate) -> serde_json::Value {
         "path": created.path,
         "revision": created.revision,
         "base": base,
+        "cursor_byte": created.cursor_byte,
     })
 }
 
@@ -4612,7 +4613,7 @@ async fn create_drawing(
         Err(reason)
             if matches!(
                 reason.as_str(),
-                "exists" | "equivalent_exists" | "case_collision"
+                "exists" | "case_collision"
             ) =>
         {
             Err(CommandError::Failed {

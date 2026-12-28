@@ -63,7 +63,7 @@ import type { InboxNote } from "./inbox-model";
 import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { loadedAhead } from "./ahead";
 import { loadRichEditor, Preview, type Anchor } from "./preview";
-import { firstBlockIsTitleHeading, namedForTitle, firstTitleHeading, titleRenameTarget } from "./note-title";
+import { firstBlockIsTitleHeading, namedForTitle, firstTitleHeading, titleRenameTarget, addsToTitle, retitledFile } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell, type SettingsBridge } from "./shell";
 import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
@@ -1014,6 +1014,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   useEffect(() => setDrawingVault(vaultKey), [vaultKey]);
 
+  /** The title a file had when it was opened, for one whose type adds something to it. */
+  const patternTitle = useRef<{ path: string; title: string } | null>(null);
   const renameTitleRef = useRef<(path: string, title: string) => Promise<void>>(async () => {});
   renameTitleRef.current = renameTitle;
   /**
@@ -1041,7 +1043,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       // nothing left to rename: stay quiet rather than overwrite that
       // operation's own status. Only the rename's own failure is reported.
       void host.readNote(path).then((latest) => {
-        const title = titleRenameTarget(latest.source, latest.source, fileStem(path), true);
+        const before = patternTitle.current?.path === path ? patternTitle.current.title : null;
+        const title = before === null ? titleRenameTarget(latest.source, latest.source, fileStem(path), true)
+          : retitledFile(fileStem(path), before, firstTitleHeading(latest.source) ?? "");
         return title ? renameTitleRef.current(path, title).catch((reason) => setStatus(errorMessage(reason))) : undefined;
       }, () => undefined)
         .finally(() => setTitleCommit((current) => current === path ? null : current));
@@ -1554,10 +1558,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // a page heading above it would be a second title.
   const richPage = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing;
   const titleInBody = richPage && firstTitleHeading(note.source) !== null;
+  const typePattern = note ? objects.types.find(({ name }) => name === typeNameOf(note.source))?.file_name : undefined;
   // The file is named otherwise, and no rename to the title is on its way. A file whose type names it
   // (a meeting is `{{date}} {{title}}`), or that only adds a day to the title, says nothing new.
   const ownFileName = titleInBody && !hasCaptureName(note.path) && titled !== note.path && titleCommit !== note.path
-    && !namedForTitle(note.source, fileStem(note.path), objects.types.find(({ name }) => name === typeNameOf(note.source))?.file_name);
+    && !namedForTitle(note.source, fileStem(note.path), typePattern);
   // A note shown with its title as the first H1 is tracked for renames.
   useEffect(() => {
     if (!note || !canWrite || !host.moveNote || view !== "preview" || !/\.md$/i.test(note.path)
@@ -1565,9 +1570,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (titledRef.current !== note.path && titleCommit !== note.path
       && firstBlockIsTitleHeading(note.source, fileStem(note.path))) {
       titledRef.current = note.path;
+      patternTitle.current = null;
+      setTitled(note.path);
+      return;
+    }
+    // A type that adds a day to the title: the file follows the title in its name.
+    const heading = firstTitleHeading(note.source);
+    if (titledRef.current !== note.path && titleCommit !== note.path && heading && addsToTitle(typePattern) && retitledFile(fileStem(note.path), heading, `${heading} 2`)) {
+      titledRef.current = note.path;
+      patternTitle.current = { path: note.path, title: heading };
       setTitled(note.path);
     }
-  }, [note, canWrite, host, view, titleCommit]);
+  }, [note, canWrite, host, view, titleCommit, typePattern]);
   // Canvases and drawings are never edited as raw text here.
   const canWriteSource = canWrite && !!note && !isCanvas(note.path) && !drawing;
 
@@ -2370,6 +2384,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 setCreating(null);
                 openDaily(day);
               } : undefined}
+              onCursor={(byte) => { pendingCursor.current = byte; }}
               onCreated={(receipt, message) => void objectCreated(receipt.path, message)} />
           )}
           {changingType && note && canWrite && objectShell && (

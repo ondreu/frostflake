@@ -248,7 +248,7 @@ export async function createTitled(capture: string, title: string, create: (titl
       return { path, set: inboxTitle(path) === title ? {} : { title } };
     } catch (error) {
       const { code = "" } = (error ?? {}) as { code?: string };
-      if (number >= 500 || !["exists", "equivalent_exists", "equivalent_candidate", "case_collision"].includes(code)) throw error;
+      if (number >= 500 || !["exists", "case_collision"].includes(code)) throw error;
     }
   }
 }

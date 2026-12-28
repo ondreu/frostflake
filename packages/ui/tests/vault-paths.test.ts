@@ -56,10 +56,10 @@ test("a picker in a small vault asks once, in a large one for what is typed", as
   assert.equal(two.total, 1);
 });
 
-test("a link is a name only when no other note has it, and the whole path when nobody can say", async () => {
+test("a link is a name only when no other note has it, and gets its folder when another has, or nobody can say", async () => {
   const host = (paths: string[]) => ({ listPaths: async () => paths }) as unknown as NoteHost;
   assert.equal(await noteLink(host(["Work/Plan.md", "Home/Tax.md"]), "Work/Plan.md"), "[[Plan]]");
-  assert.equal(await noteLink(host(["Work/Plan.md", "Home/plan.md"]), "Work/Plan.md"), "[[Work/Plan|Plan]]");
+  assert.equal(await noteLink(host(["Work/Plan.md", "Home/plan.md"]), "Work/Plan.md"), "[[Work/Plan]]");
   const broken = { listPaths: async () => { throw new Error("busy"); } } as unknown as NoteHost;
-  assert.equal(await noteLink(broken, "Work/Plan.md"), "[[Work/Plan|Plan]]");
+  assert.equal(await noteLink(broken, "Work/Plan.md"), "[[Work/Plan]]");
 });

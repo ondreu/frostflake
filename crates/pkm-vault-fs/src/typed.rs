@@ -257,7 +257,7 @@ impl Vault {
     /// Creates one plain note (T5): the type's folder, file name, and
     /// template from [`Vault::plan_note`] — the same planner MCP
     /// `create_note` uses — written through the batch create path, so the
-    /// bytes and the refusal codes (`exists`, `equivalent_exists`, the
+    /// bytes and the refusal codes (`exists`, `case_collision`, the
     /// template and title refusals) match MCP for the same request.
     /// `folder` places the note instead of the type's folder when given;
     /// `template_path` renders that vault note (the shared template

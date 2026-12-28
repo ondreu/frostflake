@@ -263,9 +263,9 @@ test("a finished capture is called what its title says, and one Undo brings ever
 });
 
 test("a taken title gets a number, and a title that names nothing leaves the name alone", async () => {
-  const taken = linked({ [AT]: "title: Idea\n", "Notes/idea.md": "Theirs\n" });
+  const taken = linked({ [AT]: "title: Idea\n", "Inbox/idea.md": "Theirs\n", "Notes/Idea 2.md": "Elsewhere\n" });
   assert.equal((await finishCapture(taken.host, AT, { to: "stay", set: flag })).path, "Inbox/Idea 2.md");
-  assert.equal(taken.files.get("Notes/idea.md"), "Theirs\n");
+  assert.equal(taken.files.get("Inbox/idea.md"), "Theirs\n");
   for (const title of ["???", ""]) {
     const { host, files } = linked({ [AT]: `title: ${title}\n`, ...LINKS });
     assert.equal((await finishCapture(host, AT, { to: "folder", folder: "Filed" })).path, "Filed/202612240905.md");

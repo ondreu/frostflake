@@ -1,0 +1,26 @@
+/* A template variable is the only thing in the app in this colour. */
+.var-chip, button.var-chip { display: inline-flex; align-items: center; flex: none; width: auto; height: auto; min-height: 0; padding: var(--space-1) var(--space-3); border: 0; border-radius: var(--radius-pill); background: var(--color-variable-soft); color: var(--color-variable); font: inherit; font-size: var(--type-ui); font-weight: 550; line-height: 1.35; letter-spacing: 0; white-space: nowrap; }
+button.var-chip { cursor: pointer; }
+button.var-chip:hover { background: color-mix(in srgb, var(--color-variable) 22%, var(--color-variable-soft)); color: var(--color-variable); }
+.var-field { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-height: var(--control-height); padding: var(--space-2) var(--control-pad); border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); background: var(--color-surface); cursor: text; }
+.var-field:focus-within { border-color: var(--color-focus); }
+.var-field[data-disabled] { opacity: .6; }
+.var-field > input, .var-field > input:focus { flex: none; max-width: 100%; min-width: 0; height: 26px; min-height: 0; padding: 0; border: 0; outline: 0; box-shadow: none; background: none; color: var(--color-text); font: inherit; font-size: var(--type-ui); field-sizing: content; }
+.var-field > input:last-of-type { flex: 1 1 3ch; }
+.var-field > .var-add { flex: none; width: auto; height: 26px; min-height: 0; margin-inline-start: auto; padding: 0 var(--space-3); color: var(--color-variable); font-size: var(--type-meta); }
+.var-list { min-width: 260px; }
+.var-list small { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-muted); white-space: nowrap; }
+.var-example { overflow-wrap: anywhere; }
+.var-remove { margin-top: var(--space-2); }
+.var-or { margin: var(--space-3) 0 var(--space-2); }
+/* In the note the characters of the file stay under the chip, so what is saved is what was there. */
+.var-in-text { display: inline-block; max-width: 100%; font-size: 0; cursor: pointer; user-select: none; }
+.var-in-text::before { content: attr(data-says); padding: .1em .55em; border-radius: var(--radius-pill); background: var(--color-variable-soft); color: var(--color-variable); font-family: var(--font-ui); font-size: var(--type-ui); font-weight: 550; letter-spacing: 0; }
+h1 .var-in-text::before, .unit-h1 .var-in-text::before { font-size: 20px; }
+@media (pointer: coarse) {
+  button.var-chip { min-height: 32px; }
+  .var-field > input, .var-field > .var-add { height: 32px; font-size: 16px; }
+  .var-field > .var-add { font-size: var(--type-ui); }
+}
+.var-line { display: flex; margin: 0 0 var(--space-3); }
+.var-insert, .note-type-line .var-insert { color: var(--color-variable); opacity: 1; }

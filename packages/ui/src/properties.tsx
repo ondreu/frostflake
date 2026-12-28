@@ -6,6 +6,8 @@ import { declaredRows, linkAsks, linkTitles, linkValueTitle, type DeclaredRow } 
 import { t } from "./i18n";
 import { TagLink } from "./open-tag";
 import { Icon, iconFor } from "./icons";
+import { hasVariables, type Sample } from "./template-variables.ts";
+import { VariableField, VariableText } from "./variable-field";
 import { propertyIcon, propertiesSummary } from "./property-icon";
 import { usePendingList } from "./pending-list.ts";
 import type { MediaChoice } from "./add-property";
@@ -60,6 +62,8 @@ type Props = {
   onUrl?: (url: string) => void;
   /** Registry conflicts naming this note's declared type, if any. */
   typeConflicts?: string[];
+  /** The note is a template: its values may hold variables, shown with these examples. */
+  variables?: Sample;
 };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -161,12 +165,24 @@ function linksIn(value: Json): { text: string; target: string; web: boolean }[] 
   return cellParts(value).flatMap((part) => part.kind === "link" ? [{ text: part.text.replace(/\.md$/i, ""), target: part.path, web: false }] : []);
 }
 
+function VariableValue({ name, value, sample, place, set }: { name: string; value: string; sample: Sample; place: "date" | "value"; set: (value: Json) => Promise<boolean> }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const save = () => { if (text !== value) void set(text); };
+  return <VariableField label={name} value={text} place={place} sample={sample} onChange={setText} onEnter={save} onBlur={save} />;
+}
+
 /** How a value shows and edits, by its type. */
-function Value({ name, value, canWrite, relativeDates, set, declared, suggestions, registered }: {
+function Value({ name, value, canWrite, relativeDates, set, declared, suggestions, registered, variables }: {
+  variables?: Sample;
   name: string; value: Json; canWrite: boolean; relativeDates: boolean; set: (value: Json) => Promise<boolean>;
   declared?: DeclaredRow["declared"]; suggestions?: string[]; registered?: string;
 }): ReactNode {
   const tags = /^tags?$/i.test(name);
+  // In a template: text and dates may be filled in when it is used.
+  if (variables && hasVariables(value)) {
+    return canWrite ? <VariableValue name={name} value={String(value)} sample={variables} place={(declared?.kind ?? registered) === "date" ? "date" : "value"} set={set} /> : <VariableText text={String(value)} />;
+  }
   // A declared property edits by its declared kind, whatever shape the file
   // currently holds (a hand-edited note may carry the wrong shape; the core
   // refuses a wrong-kind commit with a plain sentence).
@@ -278,7 +294,7 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
   return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
 }
 
-export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media, onOpen, onUrl }: Props) {
+export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media, onOpen, onUrl, variables }: Props) {
   // In an object notebook a type owns its keys: values are edited here, keys
   // are added, renamed and removed only in Settings → Objects.
   const schemaLocked = useNotebook() === "objects";
@@ -349,7 +365,7 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
               </dt>
               <dd>
                 <Value name={name} value={current} canWrite={canWrite} relativeDates={relativeDates}
-                  declared={row.declared} suggestions={titles} registered={registered}
+                  declared={row.declared} suggestions={titles} registered={registered} variables={variables}
                   set={(next) => onEdit({ set: { [name]: next } })} />
                 {linksIn(current).map(({ text: words, target, web }) => (web ? onUrl : onOpen) && (
                   <button key={target} type="button" className="ghost prop-open" title={target} onClick={() => (web ? onUrl! : onOpen!)(target)}>

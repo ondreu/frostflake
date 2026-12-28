@@ -25,10 +25,10 @@ test("R11 finding 2: a raw core name collision becomes plain folder wording", ()
   assert.equal(typeof copy.folderErrorSentence, "function", "the folder row owns a plain sentence");
   const sentence = copy.folderErrorSentence({
     kind: "failed", code: "type_error",
-    message: "item note: the note was not created: equivalent_exists; nothing was written",
+    message: "item note: the note was not created: exists; nothing was written",
   }, t);
-  assert.match(sentence, /already exists/i);
-  assert.doesNotMatch(sentence, /equivalent_exists|nothing was written|item note|type_error/);
+  assert.match(sentence, /already exists here/i);
+  assert.doesNotMatch(sentence, /nothing was written|item note|type_error/);
 });
 
 test("R11 finding 4: folder actions the host cannot do are not offered, and the rest keep their keys", async () => {

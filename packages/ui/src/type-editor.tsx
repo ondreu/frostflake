@@ -7,6 +7,9 @@ import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, t
 import "./type-editor.css";
 import { isBlank, toneOf, type ValueKind } from "./base-model.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
+import { nameFrom, sampleNow } from "./template-variables.ts";
+import { VariableField } from "./variable-field";
+import { placeholderTitle } from "./new-untitled.ts";
 import { Value, ValueEditor } from "./base-values";
 import { mediaPropertyFor, type MediaRole } from "./object-media.ts";
 import { DATE_KEYS, missingDates, undated, type Moves } from "./bulk-model.ts";
@@ -197,7 +200,7 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
       <button type="submit" className="primary" data-property-save disabled={busy || !draft.label.trim() || changes.length === 0}>{property ? t("common.save", "Save") : t("common.add", "Add")}</button>
     </div>
     {presetAt && <Popover label={choice.name} title={choice.name} anchor={presetAt} sheet={mobile} onClose={() => { const keep = flush.current; flush.current = null; setPresetAt(null); keep?.(); }} onDismiss={() => setPresetAt(null)}>
-      <ValueEditor host={host} choice={choice} kind={choice.kind as ValueKind} value={starts} flush={flush} onSave={(preset: Json) => { setPresetAt(null); change(withPreset(draft, preset)); }} /></Popover>}
+      <ValueEditor host={host} choice={choice} kind={choice.kind as ValueKind} value={starts} flush={flush} variables={sampleNow(type.name, placeholderTitle(type))} onSave={(preset: Json) => { setPresetAt(null); change(withPreset(draft, preset)); }} /></Popover>}
   </form>;
 }
 
@@ -361,6 +364,7 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
   });
 
   const templates = templatesOf(type);
+  const sample = sampleNow(type.name, placeholderTitle(type));
   return <section className="type-panel" aria-label={t("objects.editType", "Edit type")} data-type-panel={type.name}>
     <form className="type-head" onSubmit={(event) => {
       event.preventDefault();
@@ -411,9 +415,9 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
 
     {usable && <details className="type-more"><summary>{t("common.more", "More")}</summary>
       {host.updateObjectType && <form onSubmit={(event) => { event.preventDefault(); if (pattern.trim() !== type.file_name) void setField({ file_name: pattern.trim() || DEFAULT_FILE_NAME }, t("objects.didPattern", "New {types} are named this way from now on.", { types: pluralWord(type) })); }}>
-        <label>{t("objects.pattern", "Name of a new {type}", { type: typeWord(type) })}
-          <input value={pattern} disabled={busy} onChange={(event) => setPattern(event.currentTarget.value)} /></label>
-        <p className="bv-faint">{t("objects.patternHint", "{title} is the name you type, {date} is today.", { title: "{{title}}", date: "{{date}}" })}</p>
+        <div className="type-pattern"><span>{t("objects.pattern", "Name of a new {type}", { type: typeWord(type) })}</span>
+          <VariableField label={t("objects.pattern", "Name of a new {type}", { type: typeWord(type) })} value={pattern} place="name" sample={sample} disabled={busy} onChange={setPattern} /></div>
+        <p className="bv-faint var-example" data-pattern-example>{nameFrom(pattern.trim() || DEFAULT_FILE_NAME, sample) ? t("variables.gives", "For example: {example}", { example: nameFrom(pattern.trim() || DEFAULT_FILE_NAME, sample)! }) : t("objects.patternEmpty", "Add some text or a variable that gives a name.")}</p>
         {pattern.trim() !== type.file_name && <button type="submit" className="secondary" disabled={busy}>{t("common.save", "Save")}</button>}
       </form>}
       {bulk && total > 1 && <button type="button" className="ghost type-add" data-split-type disabled={busy} onClick={() => setAsking("split")}><Icon name="copy" />{t("bulk.splitOpen", "Split into two types…")}</button>}

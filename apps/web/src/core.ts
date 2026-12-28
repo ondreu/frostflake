@@ -94,6 +94,11 @@ export type NewNoteRequest = {
   body?: string;
 };
 
+/** An object to write; the caret belongs `cursor_from_end` bytes before the end of `source`. */
+export type PlannedObject = {
+  path: string; source: string; cursor_from_end?: number | null; base: { path: string; source: string };
+};
+
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
@@ -357,7 +362,7 @@ export type Core = {
   createObject(request: {
     types: string; type: string; title: string; properties?: Record<string, string>;
     template: string; now: NewNoteRequest["now"];
-  }): Promise<{ path: string; source: string; base: { path: string; source: string } }>;
+  }): Promise<PlannedObject>;
   /** Refuses a host config path outside `.frostflake/`; throws `{code, message}`. */
   configPath(path: string): void;
   /**
@@ -391,6 +396,14 @@ export function localNow(date = new Date()): NewNoteRequest["now"] {
     year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate(),
     hour: date.getHours(), minute: date.getMinutes(),
   };
+}
+
+/** What `{{platform}}` and `{{device}}` say in a browser: it knows no name of the device, so its own name and the system's. */
+export function webPlace(agent = globalThis.navigator?.userAgent ?? ""): { platform: string; device: string } {
+  const pick = (names: [RegExp, string][]) => names.find(([test]) => test.test(agent))?.[1];
+  const browser = pick([[/Edg\//, "Edge"], [/OPR\//, "Opera"], [/SamsungBrowser/, "Samsung Internet"], [/Firefox|FxiOS/, "Firefox"], [/Chrome|CriOS/, "Chrome"], [/Safari/, "Safari"]]) ?? "Browser";
+  const system = pick([[/Android/, "Android"], [/iPhone|iPad/, "iOS"], [/Windows/, "Windows"], [/Mac OS/, "macOS"], [/CrOS/, "ChromeOS"], [/Linux/, "Linux"]]);
+  return { platform: "Web", device: system ? `${browser} on ${system}` : browser };
 }
 
 const ERRORS = { 2: "invalid_range", 3: "invalid_utf8", 4: "invalid_revision", 8: "overlapping_patches" } as const;
@@ -613,7 +626,7 @@ export function loadTemplate(url = wasmUrl("pkm_template.wasm")): Promise<{
         const [status, output] = call("pkm_plan_template_insert", {
           target: request.target, template: request.template, title: request.title,
           kind: request.kind ?? "", date: request.date, time: request.time,
-          at_byte: request.at_byte, replace_len: request.replace_len ?? 0,
+          at_byte: request.at_byte, replace_len: request.replace_len ?? 0, place: webPlace(),
         });
         if (status !== 0) throw output as NoteTypeError;
         return output as TemplateInsertPlan;
@@ -621,13 +634,13 @@ export function loadTemplate(url = wasmUrl("pkm_template.wasm")): Promise<{
       planNote(request) {
         const [status, output] = call("pkm_plan_note", {
           title: request.title, folder: request.folder ?? null, body: request.body ?? "",
-          template: request.template, now: request.now, kind: request.kind ?? "",
+          template: request.template, now: request.now, kind: request.kind ?? "", place: webPlace(),
         });
         if (status !== 0) throw output as NoteTypeError;
         return output as TemplateNote;
       },
       newNote(request) {
-        const [status, output] = call("pkm_new_note", request);
+        const [status, output] = call("pkm_new_note", { ...request, place: webPlace() });
         return status === 0
           ? { ok: true, note: output as NewNote }
           : { ok: false, error: output as NoteTypeError };
@@ -1318,7 +1331,7 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       return output.path as string;
     },
     async dailyPlan(request) {
-      const body = new TextEncoder().encode(JSON.stringify(request));
+      const body = new TextEncoder().encode(JSON.stringify({ ...request, place: webPlace() }));
       const { call } = await loadWorkflows();
       const [status, text] = call("pkm_daily_plan", [body]);
       const output = JSON.parse(text);
@@ -1390,12 +1403,12 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       return output.has === true;
     },
     async createObject(request) {
-      const input = new TextEncoder().encode(JSON.stringify(request));
+      const input = new TextEncoder().encode(JSON.stringify({ ...request, place: webPlace() }));
       const { call } = await loadWorkflows();
       const [status, text] = call("pkm_create_object", [input]);
       const output = JSON.parse(text);
       if (status !== 0) throw { code: output?.code ?? "invalid_template", message: output?.message ?? "The object could not be planned." };
-      return output as { path: string; source: string; base: { path: string; source: string } };
+      return output as PlannedObject;
     },
     configPath(path) {
       const bytes = new TextEncoder().encode(path);

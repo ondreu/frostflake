@@ -4355,6 +4355,7 @@ dependencies = [
  "pkm-core",
  "pkm-daily",
  "pkm-profile",
+ "pkm-template",
  "pkm-vault-fs",
  "serde",
  "serde_json",

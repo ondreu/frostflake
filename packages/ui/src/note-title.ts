@@ -30,7 +30,7 @@ export function namedForTitle(source: string, fileName: string, pattern = "{{tit
   if (firstBlockIsTitleHeading(source, fileName)) return true;
   const heading = firstTitleHeading(source);
   if (heading === null) return false;
-  if (/\{\{\s*title\s*\}\}/.test(pattern) && pattern.trim() !== "{{title}}") return true;
+  if (addsToTitle(pattern)) return true;
   const bare = titleKey(fileName).replace(/^\d{4}[-. ]?\d{2}[-. ]?\d{2}(?:[t _-]+\d{2}[-.:]?\d{2})?[\s_-]+/, "").replace(/ \d+$/, "");
   return bare === titleKey(heading) || bare === titleKey(titleAsFileName(heading));
 }
@@ -72,6 +72,20 @@ export function titleAsFileName(heading: string): string {
     .replace(/[\\/:?"<>|\u0000-\u001f]/g, " ")
     .replace(/\s+/g, " ").trim().replace(/^\.+/, "").replace(/[. ]+$/, "");
 }
+
+/**
+ * The name of a file its type names by a pattern, once its title changed:
+ * "2026-12-28 Untitled meeting" becomes "2026-12-28 Budget". Null when the
+ * name does not hold the old title exactly once, for then it is somebody's own.
+ */
+export function retitledFile(fileName: string, before: string, after: string): string | null {
+  const [old, next] = [titleAsFileName(before), titleAsFileName(after)];
+  if (!old || !next || old === next || fileName.split(old).length !== 2) return null;
+  return fileName.replace(old, () => next);
+}
+
+/** Whether a pattern puts the title among other things. */
+export const addsToTitle = (pattern = "{{title}}"): boolean => /\{\{\s*title\s*\}\}/.test(pattern) && pattern.trim() !== "{{title}}";
 
 /**
  * The note title the user typed into the body's title heading, or null when

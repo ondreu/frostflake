@@ -71,6 +71,8 @@ pub struct ObjectCreate {
     pub path: String,
     pub revision: String,
     pub base: BaseOutcome,
+    /// Where the template's `{{cursor}}` was, in bytes from the start.
+    pub cursor_byte: Option<usize>,
 }
 
 pub(crate) fn object_error(code: &'static str, message: impl Into<String>) -> VaultError {
@@ -1364,6 +1366,9 @@ impl Vault {
             other => object_error(other.code(), other.to_string()),
         })?;
         let source = self.with_new_dates(planned.source, &now)?;
+        let cursor_byte = planned
+            .cursor_from_end
+            .map(|from_end| source.len() - from_end);
         let request = BatchRequest {
             batch_id: batch_id.to_owned(),
             items: vec![BatchItem {
@@ -1390,6 +1395,7 @@ impl Vault {
             path,
             revision,
             base,
+            cursor_byte,
         })
     }
 

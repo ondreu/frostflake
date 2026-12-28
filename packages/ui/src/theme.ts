@@ -219,6 +219,9 @@ export function themeRoles(base: Palette, dark: boolean): Record<string, string>
     frost: accentInk, snow: accentInk, sky: deep, "sky-2": panel,
     "code-keyword": base.keyword, "code-string": base.string, "code-number": base.number, "code-comment": base.comment, "code-function": base.func,
   };
+  // Template variables: one color in every theme, that nothing else has.
+  roles["variable-soft"] = soft("#D42FBC", dark ? 24 : 14);
+  roles.variable = strong(dark ? "#FF9FEC" : "#9B1C86", 0, ink, [roles["variable-soft"], panel], 4.5);
   const vars = Object.fromEntries(Object.entries(roles).map(([role, color]) => [`--color-${role}`, color]));
   // Colors people tell things apart by. A theme that uses one twice gets a paler second one.
   const taken: string[] = [];
