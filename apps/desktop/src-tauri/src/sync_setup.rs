@@ -238,10 +238,21 @@ impl<'a> Busy<'a> {
     }
 }
 
+/// Lets the vault's sync lock go once nothing here syncs it or sets sync up.
+/// A join goes on for minutes, also when its vault was closed meanwhile.
+pub fn release_idle_way(open: &Open, setup: &Setup) {
+    if !setup.busy && open.sync().is_none() && open.mesh().is_none() {
+        *lock(&open.way_lock) = None;
+    }
+}
+
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
-        lock(&self.open.setup).busy = false;
-        self.open.release_idle_way();
+        // One step under the setup lock: a setup that begins right after must
+        // not lose the vault's lock to the end of this one.
+        let mut setup = lock(&self.open.setup);
+        setup.busy = false;
+        release_idle_way(self.open, &setup);
     }
 }
 
@@ -1197,7 +1208,7 @@ pub fn autostart(open: &Open) {
     if let Some(way) = files.active() {
         start_way(open, files, way);
     }
-    open.release_idle_way();
+    release_idle_way(open, &lock(&open.setup));
 }
 
 fn start_way(open: &Open, files: &SyncFiles, way: Way) {
@@ -1992,6 +2003,35 @@ mod tests {
         assert!(SyncFiles::for_vault(&place, "other").lock_way().is_ok());
         drop(held);
         assert!(two.lock_way().is_ok());
+        std::fs::remove_dir_all(&place).unwrap();
+    }
+
+    #[test]
+    fn a_vault_closed_while_it_joins_stays_locked_until_the_join_ends() {
+        let place = std::env::temp_dir().join(format!("pkm-way-busy-{}", std::process::id()));
+        let folder = place.join("Notes");
+        std::fs::create_dir_all(&folder).unwrap();
+        let vault = Arc::new(Vault::open(&folder).ok().unwrap());
+        let info = crate::VaultInfo {
+            id: None,
+            name: "Notes".into(),
+            path: folder.display().to_string(),
+            kind: crate::VaultKind::App,
+            writable: true,
+        };
+        let mut open = Open::new(info, vault, folder, true);
+        open.sync_files = Some(SyncFiles::for_vault(&place, "abc"));
+        let window = SyncFiles::for_vault(&place, "abc");
+        let join = Busy::begin(&open, Way::Mesh).ok().unwrap();
+        open.stop_sync();
+        assert!(window.lock_way().is_err(), "the join still goes on");
+        assert!(
+            Busy::begin(&open, Way::Mesh).is_err(),
+            "one setup at a time"
+        );
+        drop(join);
+        assert!(window.lock_way().is_ok(), "and lets go at its end");
+        drop(open);
         std::fs::remove_dir_all(&place).unwrap();
     }
 

@@ -361,7 +361,11 @@ impl Open {
         // First, so their last words still sync.
         self.stop_agents();
         self.stop_ways();
-        self.release_idle_way();
+        let setup = self
+            .setup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sync_setup::release_idle_way(self, &setup);
     }
 
     /// Takes the vault's sync lock, unless this window has it already.
@@ -374,17 +378,6 @@ impl Open {
             *held = Some(files.lock_way()?);
         }
         Ok(())
-    }
-
-    /// Lets the lock go once nothing here syncs the vault.
-    fn release_idle_way(&self) {
-        let mut held = self
-            .way_lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if self.sync().is_none() && self.mesh().is_none() {
-            *held = None;
-        }
     }
 
     /// Stops the way the vault syncs; the agents stay.
