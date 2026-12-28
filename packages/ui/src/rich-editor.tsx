@@ -6001,7 +6001,7 @@ export default function RichEditor(props: PreviewProps) {
   const objectType = props.objects && typeof noteTypeValue === "string" ? props.objects.types.find((type) => type.name === noteTypeValue) : undefined;
   const media = !host.cardOnly && base !== null && properties ? mediaProperties(properties.properties ?? [], objectType?.properties) : {};
   const mediaKeys = new Set(Object.values(media).filter((item) => item.media || canWrite).map((item) => item.key));
-  const noteMedia = mediaKeys.size > 0 && <NoteMedia host={host} path={note.path} properties={properties!.properties ?? []} type={objectType} canWrite={canWrite} loadRemote={settings.loadRemote}
+  const noteMedia = (mediaKeys.size > 0 || !!objectType && canWrite && !host.cardOnly && base !== null && !!properties) && <NoteMedia addsTarget={props.mediaAddsTarget} host={host} path={note.path} properties={properties!.properties ?? []} type={objectType} canWrite={canWrite} loadRemote={settings.loadRemote}
     busy={propertiesOf !== note.path || base?.path !== note.path} onEdit={(edit) => controller.editProperties(edit)} onOpen={(path) => openPath(path)} onImported={props.onFilesImported} />;
   // Tags stand right under the title, where they are changed: an object's rows do not say them again.
   /** What "Add property" needs to give the note a cover or a picture, whether or not its type has one. */
@@ -6018,7 +6018,7 @@ export default function RichEditor(props: PreviewProps) {
   const propertiesInSide = placement === "side" && props.propertiesTarget !== undefined;
   const propertyCard = showCard && placement !== "hidden" && (objectPage ? <div className="unit k-frontmatter" data-unit="frontmatter" inert={cardBefore}>{objectPage}</div> :
     <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined} inert={cardBefore}>
-      {properties && <PropertiesCard key={propertiesOf} properties={properties} media={mediaChoice} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
+      {properties && <PropertiesCard key={propertiesOf} onOpen={(path) => openPath(path)} onUrl={(url) => void host.openUrl(url)} properties={properties} media={mediaChoice} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
         declaredType={declaredObjectType} types={objectTypes}
         loadPaths={loadPaths} unknownType={unknownObjectType}
         propertyTypes={propertyTypes}

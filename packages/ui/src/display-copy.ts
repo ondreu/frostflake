@@ -7,6 +7,17 @@ import { hasCaptureName, shownLink, titleOf } from "./note-names.ts";
 export type CellPart = { kind: "text"; text: string } | { kind: "link"; text: string; path: string };
 
 /** Splits a cell's text into plain text and clickable [[wiki links]]. */
+/** A value that is one Markdown link: its words and where it leads. A path is given as it is in the vault. */
+export function markdownLink(text: string): { text: string; target: string } | null {
+  const found = /^\s*\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^\s()]+))\s*\)\s*$/.exec(text);
+  const target = found && (found[2] ?? found[3])!;
+  if (!found || !target) return null;
+  if (/^https?:\/\//i.test(target)) return { text: found[1] || target, target };
+  let path = target.replace(/^\.?\//, "").split("#")[0];
+  try { path = decodeURIComponent(path); } catch { /* as it is written */ }
+  return path ? { text: found[1] || path, target: path } : null;
+}
+
 export function cellParts(text: string): CellPart[] {
   const parts: CellPart[] = [];
   const links = /\[\[([^\[\]\n]+)\]\]/g;

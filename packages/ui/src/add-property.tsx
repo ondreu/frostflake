@@ -14,12 +14,13 @@ import type { Said } from "./said";
 // own. One window under its button, a sheet on the phone. In an object
 // notebook a type owns its properties, so a new one goes to all of its objects.
 
+const LinkEditor = lazy(() => import("./base-values").then((module) => ({ default: module.LinkEditor })));
 const MediaPicker = lazy(() => import("./media-picker").then((module) => ({ default: module.MediaPicker })));
 const NewTypeProperty = lazy(() => import("./type-editor").then((module) => ({ default: module.NewTypeProperty })));
 
 export type MediaChoice = { host: NoteHost; path: string; onImported?: () => void };
 
-const KINDS = ["text", "number", "date", "checkbox", "list"] as const;
+const KINDS = ["text", "number", "date", "checkbox", "list", "link"] as const;
 type Kind = (typeof KINDS)[number];
 
 /** What was typed, as the property keeps it. */
@@ -75,6 +76,8 @@ export function AddProperty({ at, media, properties, type, types = [], free = fa
             <KindTiles kinds={KINDS.map((id) => ({ id, icon: LOOK_ICONS[id], label: lookLabel(id) }))} value={kind} disabled={saving}
               onPick={(next) => { if (next !== kind) { setKind(next); setValue(next === "checkbox" ? "true" : ""); } }} />
             {kind === "checkbox" ? <label className="add-check"><input type="checkbox" className="prop-check" checked={value === "true"} disabled={saving} onChange={(event) => setValue(String(event.currentTarget.checked))} />{t("properties.checked", "Checked")}</label>
+              : kind === "link" ? <Suspense fallback={null}><LinkEditor host={media.host} name={name.trim() || t("properties.value", "Property value")} value={value || null} onSave={(next) => setValue(typeof next === "string" ? next : "")} />
+                {value && <p className="bv-faint" role="status">{value.replace(/^\[\[|\]\]$/g, "")}</p>}</Suspense>
               : <input aria-label={t("properties.value", "Property value")} type={kind === "number" ? "number" : kind === "date" ? "date" : "text"} value={value} disabled={saving}
                 placeholder={kind === "list" ? t("properties.listHint", "One, two, three") : t("properties.valueHint", "Value")} onChange={(event) => setValue(event.currentTarget.value)} />}
             <div className="add-foot"><button type="submit" className="primary" disabled={saving || !name.trim()}>{t("common.add", "Add")}</button></div>

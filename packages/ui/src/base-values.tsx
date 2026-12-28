@@ -9,7 +9,7 @@ import {
   addDays, addMonths, dateLabel, dayOf, isBlank, kindOfValue, longDay, monthDays, monthLabel, numberLabel, plainLink, todayIso,
   toneOf, weekdayLabel, type PropertyChoice, type ValueKind,
 } from "./base-model.ts";
-import { cellParts } from "./display-copy.ts";
+import { cellParts, markdownLink } from "./display-copy.ts";
 import type { Json, NoteHost, ObjectType } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor, type IconName } from "./icons";
@@ -55,6 +55,13 @@ export function Value({ value, kind, relative, onOpen, onUrl, stars, tags = fals
       ? <button key={index} type="button" className="bv-link base-wikilink" data-wikilink={part.path}
           onClick={(event) => { event.stopPropagation(); onOpen(part.path); }}><LinkIcon target={part.path} />{part.text === part.path.replace(/\.md$/i, "") ? plainLink(`[[${part.text}]]`) : part.text}</button>
       : <span key={index}>{part.text}</span>)}</span>;
+  }
+  // "[text](address)": the text is shown, a click opens it.
+  const written = markdownLink(text);
+  if (written) {
+    const web = /^https?:\/\//i.test(written.target);
+    if (web ? onUrl : !/^[a-z][a-z0-9+.-]*:/i.test(written.target)) return <button type="button" className="bv-link" title={written.target}
+      onClick={(event) => { event.stopPropagation(); if (web) onUrl!(written.target); else onOpen(written.target); }}>{written.text}</button>;
   }
   const day = dayOf(text);
   if (day) return <time dateTime={text} title={text}>{relative && text.length === 10 ? relativeDate(day, new Date()) : dateLabel(text)}</time>;
@@ -241,7 +248,7 @@ function ListEditor({ name, options, value, onSave, flush }: {
   </div>;
 }
 
-function LinkEditor({ host, name, target, value, onSave }: { host: NoteHost; name: string; target?: ObjectType; value: Json | undefined; onSave: (value: Json) => void }) {
+export function LinkEditor({ host, name, target, value, onSave }: { host: NoteHost; name: string; target?: ObjectType; value: Json | undefined; onSave: (value: Json) => void }) {
   const [text, setText] = useState("");
   // A link to a type offers that type's objects; without a folder of its own, every note.
   const folder = target && target.folder && !target.folder.includes("{{") ? `${target.folder}/` : "";

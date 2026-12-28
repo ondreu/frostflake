@@ -8,6 +8,10 @@ import { MediaView, useNear } from "./media-view";
 import { addressOf, COVER_COLORS, linkToPicture, mediaOf, mediaValue, READY_COVERS, type MediaRole } from "./object-media.ts";
 import { shownPath } from "./note-names.ts";
 import { useSettings } from "./settings";
+import { systemFiles } from "./canvas-paste.ts";
+import { canPaste, pasteInto } from "./menu-clipboard";
+import { isImageName } from "./attachment-paths.ts";
+import { useIsMobile } from "./mobile";
 
 // Chooses a cover or a picture: a colour, one that comes with the app, a
 // picture of the vault, an upload, or an address. Nobody writes a link.
@@ -67,7 +71,8 @@ export function MediaPicker({ host, from = "", role, value, onPick, onImported }
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [current, setCurrent] = useState<string | null>(null);
-  const file = useRef<HTMLInputElement>(null);
+  const file = useRef<HTMLInputElement>(null), camera = useRef<HTMLInputElement>(null);
+  const phone = useIsMobile();
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => {
@@ -97,6 +102,39 @@ export function MediaPicker({ host, from = "", role, value, onPick, onImported }
       await choose(made.path);
     } catch (failure) { if (live.current) { setProblem(errorMessage(failure)); setBusy(false); } }
   }
+  const box = useRef<HTMLDivElement>(null);
+  const system = !!host.clipboardPicture || !!host.clipboardFiles;
+  const nothing = () => setProblem(t("media.noPicturePasted", "There is no picture in the clipboard."));
+  async function paste() {
+    setProblem("");
+    if (!system) { if (box.current) await pasteInto(box.current); return; }
+    try {
+      const [picture] = await systemFiles(host, from);
+      if (!live.current) return;
+      if (typeof picture === "string") { onImported?.(); if (isImageName(picture)) await choose(picture); else nothing(); }
+      else if (picture) await upload(picture);
+      else nothing();
+    } catch (failure) { if (live.current) setProblem(errorMessage(failure)); }
+  }
+  const latest = useRef({ upload, paste, nothing, busy });
+  latest.current = { upload, paste, nothing, busy };
+  // Ctrl+V anywhere while this is open; text still goes to the field it is pasted into.
+  useEffect(() => {
+    if (!host.importAttachment) return;
+    const take = (event: ClipboardEvent) => {
+      const { upload, paste, nothing, busy } = latest.current;
+      const picture = Array.from(event.clipboardData?.files ?? []).find((one) => one.type.startsWith("image/"));
+      if (!picture && event.clipboardData?.types.includes("text/plain") && event.target instanceof HTMLInputElement) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (busy) return;
+      if (picture) void upload(picture);
+      else if (system) void paste();
+      else nothing();
+    };
+    window.addEventListener("paste", take, true);
+    return () => window.removeEventListener("paste", take, true);
+  }, [host, system]);
   const url = addressOf(address);
   const arrows = (event: KeyboardEvent<HTMLElement>) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
@@ -106,7 +144,7 @@ export function MediaPicker({ host, from = "", role, value, onPick, onImported }
     if (next) { event.preventDefault(); next.focus(); }
   };
 
-  return <div className="media-picker" data-media-picker={role} aria-busy={busy}>
+  return <div ref={box} tabIndex={-1} className="media-picker" data-media-picker={role} aria-busy={busy}>
     <div className="seg" role="group" aria-label={t("media.kind", "Kind of picture")}>{ways.map((item) => <button key={item.way} type="button" aria-pressed={way === item.way} data-media-way={item.way}
       onClick={() => { setWay(item.way); setProblem(""); }}>{item.label}</button>)}</div>
     {way === "color" && <>
@@ -120,6 +158,9 @@ export function MediaPicker({ host, from = "", role, value, onPick, onImported }
       aria-pressed={now?.kind === "ready" && now.name === name} onClick={() => onPick(mediaValue({ kind: "ready", name }))}><span data-media="ready" data-ready={name} /><small>{READY_NAMES[name]()}</small></button>)}</div>}
     {way === "vault" && <>
       <div className="media-line">
+        {host.importAttachment && phone && <><button type="button" className="secondary" data-camera disabled={busy} onClick={() => camera.current?.click()}><Icon name="camera" />{t("media.camera", "Take a photo")}</button>
+          <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { void upload(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></>}
+        {host.importAttachment && (system || canPaste()) && <button type="button" className="secondary" data-paste disabled={busy} onClick={() => void paste()}><Icon name="copy" />{t("media.paste", "Paste")}</button>}
         {host.importAttachment && <><button type="button" className="secondary" data-upload disabled={busy} onClick={() => file.current?.click()}><Icon name="plus" />{t("media.upload", "Upload")}</button>
           <input ref={file} type="file" accept="image/*" hidden onChange={(event) => { void upload(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></>}
         <input type="search" aria-label={t("media.find", "Find a picture")} placeholder={t("media.find", "Find a picture")} value={query} onChange={(event) => { setQuery(event.currentTarget.value); setShown(PAGE); }} />
