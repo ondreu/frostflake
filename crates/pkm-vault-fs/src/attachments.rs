@@ -124,6 +124,16 @@ impl Vault {
         Ok(file)
     }
 
+    /// A seekable read-only stream and the size of that same open file.
+    pub fn stream_attachment(
+        &self,
+        path: &str,
+    ) -> Result<(impl Read + std::io::Seek, u64), VaultError> {
+        let file = self.open_attachment(path)?;
+        let size = file.metadata()?.len();
+        Ok((file, size))
+    }
+
     /// The kind of an attachment, from its name and its first bytes (at most
     /// [`SNIFF_LEN`] are read).
     pub fn file_kind(&self, path: &str) -> Result<FileKind, VaultError> {
@@ -677,6 +687,25 @@ mod tests {
     }
 
     #[test]
+    fn seeks_beyond_the_whole_file_limit() {
+        use std::io::{Seek, SeekFrom};
+        let root = fixture();
+        let mut file = std::fs::File::create(root.path().join("clip.mp4")).unwrap();
+        let offset = 70 * 1024 * 1024;
+        file.seek(SeekFrom::Start(offset)).unwrap();
+        file.write_all(b"tail").unwrap();
+        drop(file);
+        let vault = Vault::open(root.path()).unwrap();
+        let (mut stream, size) = vault.stream_attachment("clip.mp4").unwrap();
+        assert_eq!(size, offset + 4);
+        stream.seek(SeekFrom::Start(offset)).unwrap();
+        let mut bytes = [0; 4];
+        stream.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"tail");
+        assert!(vault.stream_attachment("../clip.mp4").is_err());
+    }
+
+    #[test]
     fn reads_bytes_exactly_and_refuses_a_too_large_file() {
         let root = fixture();
         let vault = Vault::open(root.path()).unwrap();
@@ -830,6 +859,7 @@ mod tests {
             assert!(vault.external_path(path).is_err(), "{path} accepted");
             assert!(vault.read_attachment(path, 1024).is_err(), "{path} read");
             assert!(vault.file_kind(path).is_err(), "{path} kind");
+            assert!(vault.stream_attachment(path).is_err());
         }
         assert!(matches!(
             vault.external_path("Attachments/link.pdf"),
@@ -1200,6 +1230,10 @@ mod tests {
             .set_scopes(Some(FolderScope::new(&["Projects"]).unwrap()), None)
             .unwrap();
         assert!(vault.external_path("Projects/p.pdf").is_ok());
+        assert!(matches!(
+            vault.stream_attachment("Secret.pdf"),
+            Err(VaultError::OutOfScope)
+        ));
         assert_eq!(
             vault.read_attachment("Projects/p.pdf", 64).unwrap(),
             b"in scope"

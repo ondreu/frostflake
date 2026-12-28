@@ -51,7 +51,7 @@ export function outlineOf(source: string): OutlineItem[] {
       continue;
     }
     if (marker) { fence = { char: marker[1][0], length: marker[1].length }; continue; }
-    const heading = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/.exec(bare);
+    const heading = /^(?: {0,3}|[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]{1,4}(?:\[[ !#-\/:-Za-z{-~]\][ \t]{1,4})?)(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/.exec(bare);
     if (!heading) continue;
     const content = plainHeading((heading[2] ?? "").replace(/(^|[ \t]+)#+$/, ""));
     if (!content) continue;

@@ -15,11 +15,12 @@ export type Uploaded = {
 };
 
 /** Asks for files with the device's own dialog; none when it is closed without a choice. */
-export function pickFiles(): Promise<File[]> {
+export function pickFiles(camera = false): Promise<File[]> {
   return new Promise((done) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.multiple = true;
+    input.multiple = !camera;
+    if (camera) { input.accept = "image/*"; input.setAttribute("capture", "environment"); }
     input.hidden = true;
     input.dataset.uploadFiles = "";
     // One that was closed without a word (an old web view) goes when the next one opens.

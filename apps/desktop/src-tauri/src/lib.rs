@@ -32,6 +32,8 @@ mod sync_setup;
 mod task_widget;
 mod vault_export;
 mod vaults;
+mod video;
+mod video_range;
 mod web_page;
 
 use std::{
@@ -5583,7 +5585,7 @@ async fn clipboard_files(window: tauri::WebviewWindow) -> Result<Vec<String>, Co
 }
 
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    let builder = builder
+    let builder = video::register(builder)
         .manage(imports::Imports::default())
         .manage(Questions::default())
         .manage(pairing::Joining::default());
@@ -5846,6 +5848,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         attachments::file_info,
         attachments::file_backlinks,
         attachments::read_attachment,
+        video::video_sample,
+        video::start_video,
+        video::stop_video,
         attachments::read_text,
         attachments::decode_image,
         attachments::open_external,

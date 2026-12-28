@@ -50,7 +50,8 @@ for (let i = 0; i < 160; i += 1) {
   LONG += `Paragraph ${i} with **bold**, \`code\` and a [[Link ${i}]] #tag${i % 7}.\n\n- item ${i}\n  - nested ${i}\n- [ ] task ${i}\n\n`;
   if (i % 10 === 0) LONG += "```js\nlet x = " + i + ";\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n";
 }
-const SEED = { "Tour.md": TOUR, "Long.md": LONG, "Views/Books.base": "views: []\n" };
+const FIELD = "\uFEFF# Field\r\n\r\n-   ### Café ###\r\n1) ## Water\r\n- [x] ## Wildlife\r\n\r\nFiles here.\r\n";
+const SEED = { "Field.md": FIELD, "Tour.md": TOUR, "Long.md": LONG, "Views/Books.base": "views: []\n" };
 
 const report = { browser: options.browser, runs: [], screenshots: [] };
 const decode = (bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
@@ -90,6 +91,9 @@ async function open(browser, { viewport, theme, phone }) {
 async function openNote(page, path, phone) {
   if (phone) {
     // From an open note, go back to the list first.
+    // While typing, the writing bar stands where the dock is.
+    const typing = page.getByRole("button", { name: "Hide keyboard", exact: true });
+    if (await typing.isVisible()) { await typing.click(); await typing.waitFor({ state: "hidden" }); }
     const back = page.locator(".phone-doc").getByRole("button", { name: "Back" });
     if (await back.count() && await back.first().isVisible()) await back.first().click();
     const explorer = page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" });
@@ -403,6 +407,25 @@ async function run(browser, config) {
     await shot(page, `${name}-source`);
     await setView(page, "Preview", phone);
     done("3 editable Source view", look.font.split(",")[0]);
+
+    await openNote(page, "Field.md", phone);
+    const headings = page.locator(".preview .ProseMirror .u-item .u-heading");
+    await headings.first().waitFor();
+    assert.deepEqual(await headings.allTextContents(), ["Café", "Water", "Wildlife"]);
+    await caretAfter(page, headings.first(), "Café");
+    await page.keyboard.type(" map");
+    const fieldNote = FIELD.replace("Café", "Café map");
+    await waitForText(page, "Field.md", fieldNote, "closing marks and list spacing");
+    await caretAfter(page, unit(page, "paragraph", "Files here."), "Files here.");
+    await page.keyboard.type(" /upload");
+    const upload = page.locator('[data-slash-id="upload"]');
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), phone ? upload.tap() : upload.click()]);
+    assert.ok(chooser.isMultiple());
+    await chooser.setFiles(["one", "two"].map((text) => ({ name: "Field.txt", mimeType: "text/plain", buffer: Buffer.from(text) })));
+    const linked = fieldNote.replace("Files here.", "Files here. [[Attachments/Field.txt]] [[Attachments/Field 1.txt]]");
+    await waitForText(page, "Field.md", linked, "slash upload at the caret");
+    await shot(page, `${name}-list-headings`);
+    done("List headings and slash uploads");
 
     // 11. Smoothness: scrolling a long note while the caret is in it moves
     // no caret and commits nothing; the frame times are recorded.

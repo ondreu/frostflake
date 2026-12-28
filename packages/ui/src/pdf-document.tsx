@@ -13,7 +13,7 @@ import { PrintContext } from "./print-context";
 import { sanitizeHtmlBlock } from "./sanitized-html";
 import { StatusMark, TaskChips } from "./task-parts";
 import { isCancelled, isDone, plainTitle, statusInfo, statusOf } from "./tasks-model";
-import { displayMarkers, footnoteDefinition, mathBlockOf, sliceBytes, visible, type Inline } from "./units";
+import { headingInline, headingLevel, displayMarkers, footnoteDefinition, mathBlockOf, sliceBytes, visible, type Inline } from "./units";
 
 // A note as one long column for paper: the same parts that draw it in the app,
 // with nothing to press, fold or scroll. Its pages are cut in pdf-measure.ts.
@@ -35,7 +35,8 @@ export function piecesOf(units: Unit[], source: string): { pieces: Piece[]; brea
     seen.set(unit.hash, nth + 1);
     const key = `${unit.hash.slice(0, 16)}.${nth}`;
     if (pending !== null) { breaks.push(key); pending = null; }
-    pieces.push({ key, units: [unit], ...(unit.kind === "heading" && { heading: { level: unit.level, text: words(unit.inline).trim() } }) });
+    const level = headingLevel(unit);
+    pieces.push({ key, units: [unit], ...(level && { heading: { level, text: words(headingInline(unit)).trim() } }) });
   }
   return { pieces, breaks };
 }
@@ -68,15 +69,16 @@ function Block({ unit, place: { marker, depth }, source, ctx }: { unit: Unit; pl
     return <Tag><InlineView nodes={unit.inline} ctx={ctx} /></Tag>;
   }
   if (unit.kind === "list_item" || unit.kind === "list_paragraph") {
+    const Title = unit.listHeading ? `h${unit.listHeading}` as "h1" : "div";
     const task = unit.vaultTask, mark = unit.task?.mark ?? null, status = task?.status ?? statusOf(mark ?? " ");
     const done = task ? isDone(task) || isCancelled(task) : mark !== null && /[xX-]/.test(mark);
     return <div className="pdf-item" style={{ "--depth": depth } as CSSProperties}>
       {unit.kind === "list_paragraph" ? <span className="pdf-marker" /> : task || mark !== null
         ? <span className="pdf-marker" role="img" aria-label={statusInfo(status).label}><StatusMark status={status} object={task?.object} /></span>
         : <span className={unit.ordered ? "pdf-marker number" : "pdf-marker"}>{marker}</span>}
-      <div className={done ? "pdf-item-text done" : "pdf-item-text"}>{task ? <>
+      <Title className={done ? "pdf-item-text done" : "pdf-item-text"}>{task ? <>
         <span>{unit.titleInline ? <InlineView nodes={unit.titleInline} ctx={ctx} /> : plainTitle(task)}</span> <span className="tchips"><TaskChips task={task} /></span></>
-        : <Words nodes={unit.inline} ctx={ctx} />}</div>
+        : <Words nodes={headingInline(unit)} ctx={ctx} />}</Title>
     </div>;
   }
   if (unit.kind === "quote") {

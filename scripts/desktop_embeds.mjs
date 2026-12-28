@@ -114,6 +114,7 @@ class Window {
   }
 }
 
+const CLIP = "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";
 const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-embeds-"));
 const vault = join(workspace, "vault");
 let session;
@@ -123,6 +124,9 @@ try {
     `<iframe src="${origin}/frame.html" title="Synthetic frame"></iframe>`,
     "",
   ].join("\n"));
+  // One second of a test picture, 32×32, VP8.
+  await writeFile(join(vault, "clip.webm"), Buffer.from(CLIP, "base64"));
+  await writeFile(join(vault, "Clip.md"), "![[clip.webm]]\n");
   await writeFile(join(vault, "Board.canvas"), `${JSON.stringify({
     nodes: [
       { id: "l1", type: "link", url: `${origin}/page.html`, x: 0, y: 0, width: 400, height: 300 },
@@ -162,6 +166,14 @@ try {
   await window.call("POST", "/refresh", {});
   await window.until(`return document.querySelector('nav[aria-label="Files"] button[title="Embeds.md"]') !== null`);
   await window.captureErrors();
+
+  // 0. A video in a note plays. WebKitGTK's player opens no address of the app's own.
+  await window.open("Clip.md");
+  assert.ok(await window.until(`
+    const video = document.querySelector("video.att-media");
+    if (!video) return document.querySelector(".file-row:not(.att-pending)") ? "refused" : null;
+    return video.readyState >= 1 && video.videoWidth === 32 ? "plays" : null;
+  `) === "plays", "a video in a note plays");
 
   // 1. The note's raw iframe is a sandboxed web embed that loads from the synthetic server.
   await window.open("Embeds.md");

@@ -9,7 +9,7 @@ const ids = (query) => filterItems(query).map((item) => item.id);
 
 test("every item belongs to a declared group and carries an icon and description", () => {
   assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks", "Dates", "Templates", "Agents"]);
-  assert.equal(SLASH_ITEMS.length, 31);
+  assert.equal(SLASH_ITEMS.length, 32);
   for (const item of SLASH_ITEMS) {
     assert.ok(SLASH_GROUPS.includes(item.group), `${item.id} group`);
     assert.ok(item.icon.length > 0, `${item.id} icon`);
@@ -22,7 +22,7 @@ test("items are ordered by group, then by their place in the group", () => {
   assert.deepEqual(SLASH_ITEMS.map((item) => item.id), [
     "h1", "h2", "h3", "h4", "quote", "divider",
     "bulleted", "numbered", "task", "task-list", "checkbox",
-    "callout", "code", "table", "mermaid", "math", "symbol", "drawing", "canvas", "base",
+    "callout", "code", "table", "mermaid", "math", "symbol", "drawing", "canvas", "base", "upload",
     "today", "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "date", "template",
   ]);
 });
@@ -50,7 +50,7 @@ test("every item inserts exactly its Markdown, and code takes its language", () 
     ["bulleted", "- "], ["numbered", "1. "], ["task", ""], ["checkbox", "- [ ] "],
     ["callout", "> [!note]\n>"], ["table", "|  |  |  |\n| --- | --- | --- |\n|  |  |  |"],
     ["mermaid", "```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```"], [ "math", "$$\n$$" ],
-    ["base", ""], ["symbol", ""], ["task-list", ""],
+    ["upload", ""], ["base", ""], ["symbol", ""], ["task-list", ""],
   ]);
   for (const item of SLASH_ITEMS) {
     if (item.group === "Dates") { assert.equal(insertFor(item), "", "a date is written when it is chosen"); continue; }

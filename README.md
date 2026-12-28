@@ -10,6 +10,10 @@ disk. No account, no subscription, no lock-in.
 
 ![A trip with its properties and tasks, and the notes that link to it](docs/images/note.webp)
 
+Type `/upload` in a note to add files from your device. Images, videos,
+audio and PDFs appear in the note. Other files get links. On a phone,
+`/photo` opens the camera. A file with the same name gets a number.
+
 ## Why Frostflake
 
 - **It is complete.** Tasks, databases, spreadsheets, canvas, drawings, PDF

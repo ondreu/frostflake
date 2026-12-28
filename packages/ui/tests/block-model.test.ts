@@ -74,3 +74,11 @@ test("everything the slash menu inserts as Markdown is a block, an empty quote t
   assert.deepEqual(pastedBlocks("> "), [{ type: "text", attrs: { ...PARAGRAPH, kind: "quote" }, lead: "> ", text: "" }]);
   assert.equal(pastedBlocks("> a\n>\n> b").length, 2);
 });
+
+test("list headings keep their marker and Enter continues only the list", () => {
+  const attrs = item({ marker: "7)", ordered: true, checked: false, level: 2 });
+  const result = blockRule(attrs, "### ");
+  assert.equal(result?.lead, "  7) [ ] ### ");
+  assert.equal(result?.attrs.listHeading, 3);
+  assert.deepEqual(nextItem(result!.attrs, result!.lead!), { attrs: { ...attrs, marker: "8)" }, lead: "  8) [ ] " });
+});

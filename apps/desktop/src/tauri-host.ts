@@ -3,7 +3,7 @@ import { otherMembers, type DeviceMap } from "../../../packages/ui/src/devices";
 import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPlan, FolderReceipt } from "../../../packages/ui/src/host";
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { ExportProgress, ExportReport } from "../../../packages/ui/src/vault-export-model.ts";
 import type { LocalAgent, AttachmentUrl, BasePage, BaseResult, PathsFound, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkEdits, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, RulePreview, VaultRules, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksFound, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
@@ -650,7 +650,13 @@ export const tauriHost: NoteHost = {
   fileKind: (path) => invoke<FileKind>("file_kind", { path }),
   attachmentBacklinks: (path) => invoke<FileBacklinks>("file_backlinks", { path }),
   fileInfo: (path) => invoke<FileInfo>("file_info", { path }),
+  videoSample: (path) => invoke<ArrayBuffer>("video_sample", { path }),
   async attachmentUrl(path, mime) {
+    if (mime.startsWith("video/")) {
+      const id = await invoke<string | null>("start_video", { path });
+      // WebKitGTK plays no address of the app's own, only a blob.
+      if (id) return { url: convertFileSrc(id, "vaultvideo"), release: () => { void invoke("stop_video", { id }); } };
+    }
     const bytes = await invoke<ArrayBuffer>("read_attachment", { path });
     return blobUrl(bytes, mime);
   },

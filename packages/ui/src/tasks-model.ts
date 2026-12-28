@@ -554,7 +554,7 @@ export async function attachTasks(host: Pick<NoteHost, "blocks" | "noteTasks">, 
   const found: { unit: Unit; title: string }[] = [];
   let next = 0;
   const marked = units.map((unit) => {
-    if (unit.kind !== "list_item") return unit;
+    if (unit.kind !== "list_item" || unit.listHeading) return unit;
     while (next < tasks.length && tasks[next].end_byte < unit.content_start) next += 1;
     const task = tasks[next];
     if (!task || task.start_byte > unit.content_start) return unit;

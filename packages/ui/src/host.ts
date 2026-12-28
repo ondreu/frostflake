@@ -1842,6 +1842,7 @@ export interface NoteHost {
    */
   attachmentBacklinks?(path: string): Promise<FileBacklinks>;
   /** Size in bytes and, when the store keeps one, last modification in ms since the epoch. */
+  videoSample?(path: string): Promise<ArrayBuffer>;
   fileInfo?(path: string): Promise<FileInfo>;
   /** A URL the webview can load (blob: URL), and its release. Throws {kind:"failed", code} (`too_large`, `not_found`). */
   attachmentUrl(path: string, mime: string): Promise<AttachmentUrl>;
