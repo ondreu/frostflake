@@ -98,11 +98,12 @@ const meshed = (change, ...page) => h(SyncWays, { now: "mesh", start: start("mes
 function Off({ host }) {
   const setup = useSetupState(host);
   const page = (way) => [h(SyncSetup, { key: way, host, way, setup, onStarted() {} }), rules];
-  return h(SyncWays, { now: null, status: h(SyncStatusCard, { glance: offGlance() }), mesh: meshOr(host, page("mesh")), server: { page: page("server") } });
+  return h(SyncWays, { ready: !!setup.state || !!setup.failed, now: null, status: (setup.state || setup.failed) && h(SyncStatusCard, { glance: offGlance() }), mesh: meshOr(host, page("mesh")), server: { page: page("server") } });
 }
 const states = {
   "off-web": () => h(Off, { host }),
   "off-desktop": () => h(Off, { host: desktop }),
+  "off-late": () => h(Off, { host: late }),
   "server-ok": () => server({}),
   "server-offline": () => server({ state: "retrying", retry_in_seconds: 30, last_error: "The server refused the connection." },
     { tooLarge: ["Attachments/A very long video name from the summer.mp4"], restore: { old_sequence: 42, new_sequence: 7 } }),
@@ -112,6 +113,8 @@ const states = {
   "mesh-removed": () => meshed({ this_removed: true }, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, this_removed: true }, onRemove: async () => {} }))),
 };
 const desktop = { ...host, joining };
+// Its state comes when the test says so.
+const late = { ...desktop, state: () => new Promise((done) => { window.answer = () => done(desktop.state()); }) };
 const sections = [{ id: "sync", name: "Sync", icon: "sync", render: () => h("div", { className: "sync-settings-view" }, states[state]()) }];
 function Open() { const { open } = useSettings(); return h("button", { onClick: () => open("sync") }, "open"); }
 document.documentElement.dataset.theme = query.get("theme") ?? "light";
@@ -163,6 +166,19 @@ try {
       checked += 1;
     };
     const choose = (tab, name) => tab.getByRole("button", { name, exact: true }).click();
+
+    // The choices wait for the state card above them: coming later, it would push them away from under the pointer.
+    {
+      const slow = await context.newPage();
+      await slow.goto(`${origin}/sync-probe.html?state=off-late&theme=${theme}${phone ? "&phone" : ""}`);
+      if (phone) await slow.getByRole("button", { name: "open" }).click();
+      await slow.waitForFunction(() => window.answer && document.querySelector(".sync-settings-view"));
+      assert.equal(await slow.locator(".set-ways").count(), 0, "no choice before the state is known");
+      await slow.evaluate(() => window.answer());
+      await slow.locator(".set-ways").waitFor();
+      assert.equal(await slow.locator(".sync-glance").count(), 1, "the card and the choices come together");
+      await slow.close();
+    }
 
     // Off: the state, then three ways to sync and nothing to type yet.
     let tab = await visit("off-web");

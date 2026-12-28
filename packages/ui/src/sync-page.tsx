@@ -41,7 +41,9 @@ export function SyncStatusCard({ glance, tooLarge = [], restore, onConfirmRestor
 
 export type SyncWay = "mesh" | "server";
 /** Settings → Sync: the state on top, then who carries the notes. Each choice opens only its own settings. */
-export function SyncWays({ status, now, start = null, mesh, server }: {
+export function SyncWays({ status, now, start = null, mesh, server, ready = true }: {
+  /** What stands above the choices is known. Until then nothing shows: a card that came later would push them away from under the pointer. */
+  ready?: boolean;
   /** The state card and whatever waits for the user. */
   status: ReactNode;
   /** The way this vault syncs by; null when sync is off. */
@@ -51,6 +53,7 @@ export function SyncWays({ status, now, start = null, mesh, server }: {
   mesh: { page: ReactNode } | { why: string }; server: { page: ReactNode } | { why: string };
 }) {
   const [way, setWay] = useState<SyncWay | null>(start);
+  if (!ready) return null;
   const titles = { mesh: t("sync.way.mesh", "Mesh sync"), server: t("sync.way.server", "Self-hosted") };
   const pages = { mesh, server };
   const parts = (one: SyncWay) => (now ?? ("page" in server ? "server" : "mesh")) === one ? "rules" : undefined;
