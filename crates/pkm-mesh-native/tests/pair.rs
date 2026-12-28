@@ -97,7 +97,9 @@ impl Member {
             Box::new(move |line| captured.lock().unwrap().push(line.to_owned())),
         )
         .unwrap();
-        let call = ([127, 0, 0, 1], discovery).into();
+        // To everyone, as in the app: the service and a new device share this
+        // port here, and a call to one address reaches only one of them.
+        let call = ([127, 255, 255, 255], discovery).into();
         let host = PairingHost::open(
             Arc::clone(&service),
             HostOptions {
