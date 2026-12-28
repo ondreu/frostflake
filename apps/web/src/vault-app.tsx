@@ -376,7 +376,7 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
   </>;
   return (
     <div className="sync-settings-view">
-      <SyncWays now={hasMesh ? "mesh" : running || configured ? "server" : null} start={setup ? "server" : null}
+      <SyncWays ready={hasMesh || running || configured !== null} now={hasMesh ? "mesh" : running || configured ? "server" : null} start={setup ? "server" : null}
         mesh={hasMesh && meshVault ? { page: <Suspense fallback={null}><MeshPage rules={rules} /></Suspense> }
           : running || configured ? { why: t("sync.way.meshTaken", "This vault syncs through your server.") }
           : meshOr(setupHost, <SyncSetup host={setupHost} way="mesh" setup={off} onStarted={() => {}} />)}
