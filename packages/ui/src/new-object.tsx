@@ -1,4 +1,5 @@
 import { typeColor } from "./type-color.ts";
+import { isDay, todayString } from "./daily-model";
 import { useEffect, useId, useRef, useState } from "react";
 import { errorMessage, type NoteHost, type ObjectProperty, type ObjectReceipt, type ObjectType } from "./host";
 import { TemplatePicker, templateFolder, useTemplates } from "./templates";
@@ -190,7 +191,7 @@ export function NewNoteDialog({ host, onClose, onCreated, onCreatedReceipt }: {
  * selected, and its frontmatter keys are filled in the normal properties card.
  * All writes go through the revision-checked host path.
  */
-export function NewObjectDialog({ host, types, initialType, template, ask = false, canWrite, onClose, onCreated }: {
+export function NewObjectDialog({ host, types, initialType, template, ask = false, canWrite, onClose, onCreated, daily }: {
   host: NoteHost;
   types: ObjectType[];
   /** A chosen type creates at once; null first offers the compact type menu. */
@@ -203,6 +204,8 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
   onClose: () => void;
   /** Called with the receipt once the object exists; the caller opens it. */
   onCreated: (receipt: ObjectReceipt, status: string) => void;
+  /** Opens a day's note, made when it is missing. With it a new Daily asks for its day, never for a title. */
+  daily?: (day: string) => Promise<void>;
 }) {
   const objectNotebook = useNotebook() === "objects";
   const dialog = useRef<HTMLDialogElement>(null);
@@ -226,7 +229,17 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
   const [asking, setAsking] = useState<string | null>(null);
   const offered = types.find((candidate) => candidate.name === (asking ?? (ask && !template ? typeName : "")) && candidate.templates?.length);
 
+  const [day, setDay] = useState<string | null>(null);
+  const askDay = !!daily && (day !== null || typeName === "Daily");
+  async function openDay() {
+    if (!isDay(day ?? todayString()) || busy || !canWrite) return;
+    setBusy(true);
+    setProblem("");
+    try { await daily!(day ?? todayString()); } catch (error) { setProblem(objectErrorMessage(error)); setBusy(false); }
+  }
+
   async function createDirect(chosen: ObjectType | undefined = type, from = template) {
+    if (daily && chosen?.name === "Daily") { setDay(day ?? todayString()); return; }
     if (!chosen || !host.createObject || busy || !canWrite || started.current === chosen.name) return;
     started.current = chosen.name;
     setBusy(true);
@@ -252,7 +265,7 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
   }, [type?.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const label = t("workspace.newObject", "New object");
-  const title = offered ? t("objects.chooseTemplate", "Choose what the new {type} starts from.", { type: typeWord(offered) }) : t("objects.createdHint", "Choose a type to create it now, then fill in its details in the note.");
+  const title = askDay ? t("daily.whichDay", "Which day? A day that has a note already is opened.") : offered ? t("objects.chooseTemplate", "Choose what the new {type} starts from.", { type: typeWord(offered) }) : t("objects.createdHint", "Choose a type to create it now, then fill in its details in the note.");
   return (
     <dialog ref={dialog} className="new-object" aria-label="New object"
       onClose={() => { if (!closing.current) onClose(); }}
@@ -263,7 +276,11 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
           <button type="button" className="icobtn" aria-label={t("common.close", "Close")} onClick={onClose}><Icon name="x" /></button>
         </header>
         <p className="instruction">{title}</p>
-        {offered ? (
+        {askDay ? (
+          <form id="new-daily" onSubmit={(event) => { event.preventDefault(); void openDay(); }}>
+            <input type="date" autoFocus required aria-label={t("daily.day", "Day")} value={day ?? todayString()} disabled={busy} onChange={(event) => setDay(event.currentTarget.value)} />
+          </form>
+        ) : offered ? (
           <div className="new-object-fields" role="menu" aria-label={t("objects.templates", "Templates")}>
             {templatesOf(offered).map((path, index) => (
               <button key={path} type="button" role="menuitem" data-start-from={path} autoFocus={index === 0} disabled={!canWrite || busy} onClick={() => { void createDirect(offered, path); }}>
@@ -275,7 +292,7 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
           <div className="new-object-fields" role="menu" aria-label={t("objects.types", "Object types")}>
             {types.map((candidate) => (
               <button key={candidate.name} type="button" role="menuitem" tabIndex={-1}
-                disabled={!canWrite || busy} onClick={() => { if (candidate.templates?.length) setAsking(candidate.name); else void createDirect(candidate); }}>
+                disabled={!canWrite || busy} onClick={() => { if (candidate.templates?.length && !(daily && candidate.name === "Daily")) setAsking(candidate.name); else void createDirect(candidate); }}>
                 <Icon name={iconFor(candidate.icon)} color={typeColor(candidate)} /><span>{candidate.name}</span>
               </button>
             ))}
@@ -288,6 +305,7 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
         {!canWrite && <p className="instruction" role="status">{t("objects.readOnly", "This vault is open read-only.")}</p>}
         {problem && <p className="obj-problem" role="alert">{problem}</p>}
         <div className="actions">
+          {askDay && <button type="submit" form="new-daily" disabled={busy || !canWrite}>{t("daily.openDay", "Open day")}</button>}
           <button type="button" className="secondary" onClick={onClose}>{t("common.cancel", "Cancel")}</button>
         </div>
       </div>
