@@ -9,7 +9,7 @@ import {
 import { OwnChoice } from "./own-choice";
 import { sayOwn } from "./own-devices";
 import { startCodeScanner, type ScanResult } from "./code-scanner";
-import { SyncSteps } from "./sync-page";
+import { SyncFold, SyncSteps } from "./sync-page";
 
 // Adding a device: one screen shows a QR code and a short code to type, the
 // other device scans or types it, and both confirm. Nobody is asked how the
@@ -60,6 +60,8 @@ export interface JoinHost {
   /** With a camera: looks for a code in one grey picture. */
   readCode?(width: number, grey: Uint8Array): Promise<ScanResult>;
   awake?(on: boolean): void;
+  /** Meets the other device only through a relay, so the user's own one can be given with the code. */
+  ownRelay?: boolean;
   /** In a browser, said before joining: what is different there. */
   hint?: string;
   /** Opens the notebook that was just joined. */
@@ -260,8 +262,9 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [scanning, setScanning] = useState(false);
-  /** The link of the user's own relay; null until the code turned out to need it. */
-  const [relay, setRelay] = useState<string | null>(null);
+  /** The link of the user's own relay. Few have one, so it is folded away until the code turned out to need more than itself. */
+  const [relay, setRelay] = useState("");
+  const [needsRelay, setNeedsRelay] = useState(false);
   const [status, setStatus] = useState<JoinStatus | null>(null);
   const [running, setRunning] = useState(false);
   /** The host was asked and has not answered yet; a second start would end the first. */
@@ -300,10 +303,10 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
     setMessage("");
     setStatus(null);
     try {
-      await host.start(text, name, here, relay?.trim() || undefined);
+      await host.start(text, name, here, relay.trim() || undefined);
       setRunning(true);
     } catch (error) {
-      if (error instanceof NeedsRelay) setRelay((given) => given ?? "");
+      if (error instanceof NeedsRelay) setNeedsRelay(true);
       setMessage(errorMessage(error));
     } finally {
       starting.current = false;
@@ -421,10 +424,6 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
             placeholder="ABC-DEF-GHJ" autoFocus={!host.readCode}
             onChange={(event) => setCode(typedCode(event.target.value))} />
         </label>
-        {relay !== null && <label>
-          {t("sync.relay.link", "Relay link")}
-          <input type="password" value={relay} autoComplete="off" spellCheck={false} onChange={(event) => setRelay(event.target.value)} />
-        </label>}
         <label>
           {t("pair.deviceName", "Name of this device")}
           <input value={name} maxLength={64} required onChange={(event) => setName(event.target.value)} />
@@ -437,6 +436,13 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
           {waiting ? t("pair.connecting", "Connecting…") : t("pair.continue", "Continue")}</button>
         <button type="button" className="ghost" onClick={onBack}>{t("common.back", "Back")}</button>
       </div>}
+      {!scanning && (host.ownRelay || needsRelay) && <SyncFold title={t("pair.ownRelay", "My devices use my own relay")} open={needsRelay}>
+        <label>
+          {t("sync.relay.link", "Relay link")}
+          <input type="password" value={relay} autoComplete="off" spellCheck={false} onChange={(event) => setRelay(event.target.value)} />
+        </label>
+        <p className="instruction">{t("pair.ownRelayHint", "The line your relay printed, from https:// to the end. Leave it empty for the Frostflake relay.")}</p>
+      </SyncFold>}
       {!scanning && children}
     </form>
   );

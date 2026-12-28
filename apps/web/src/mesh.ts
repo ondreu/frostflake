@@ -285,7 +285,7 @@ export function relayProblem(code: string): string {
   switch (state) {
     case "relay_link_invalid":
     case "relay_invalid":
-      return t("sync.relay.invalid", "This is not a whole relay link. Copy the full line the relay printed, from https:// to the end.");
+      return t("sync.relay.invalid", "This is not a whole relay link. For your own relay, copy the full line it printed, from https:// to the end. The Frostflake relay needs no link.");
     case "relay_refused":
       if (host !== PUBLIC_RELAY) return t("sync.relay.notAccepted", "The relay answered but did not accept the link. Print a new one on the server and paste it here.");
     // falls through

@@ -42,7 +42,7 @@ function startProblem(code: string): Error {
     case "code_mistyped": return new Error(t("pair.code.mistyped", "One character of the code is not right. Compare it with your other device."));
     case "code_invalid": return new Error(t("pair.code.invalid", "The code has nine letters and digits. Your other device shows it under Settings → Sync → Add a device."));
     case "needs_relay": return new NeedsRelay(t("pair.code.needsRelay",
-      "Your devices do not use the Frostflake relay, so a browser cannot find them by this code alone. Scan the QR code, or paste the link of your own relay. If your other device uses no relay, turn one on there first, under Settings → Sync → Outside your home network."));
+      "This code does not lead a browser to your other device, because that device does not use the Frostflake relay. There, open Settings → Sync → Mesh sync, choose Frostflake relay under Outside your home network, and show a new code. With your own relay, scan the QR code instead, or paste its link below."));
     default: return new Error(relayProblem(code));
   }
 }
