@@ -310,6 +310,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       "{artifact} wants to use {target}.\n• {read}, up to {days} days back.\n• {write}.\nIt cannot open other files, change other text, columns or properties, or choose paths. If a file changes after it was read, the write is refused. You will be asked again if this card's code changes.\nAllow?",
       { artifact: title || instance, target: copy.target, read: copy.read, write: copy.write, days: String(info.maxDays) });
     if (!await askPermission(text)) { refused.current.add("vault"); return false; }
+    // Taken back in Settings, or changed, while the question was open.
+    if (current.current?.trustRevision !== hash || !permitted("run")) return false;
     for (const capability of binding.manifest.capabilities.map((item) => item.name)) {
       if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, capability as ArtifactCapability, hash, binding.digest, binding.label);
       else sessionPermissions.current.add(permissionKey(capability));
@@ -686,10 +688,12 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     const key = `network:${hosts.join(",")}`;
     if (refused.current.has(key)) return false;
     clickAsking.current?.(true);
+    const could = permitted(VAULT_CHANGE);
     try {
       const said = await allowNetwork(hosts, t("artifact.addressAsk", "It wants to write a web address of {hosts} into your notes. An address can carry words from your notes.", { hosts: hosts.join(", ") }));
       if (!said) refused.current.add(key);
-      return said;
+      // Taken back in Settings while the question was open: the change that waited is not made.
+      return said && permitted("run") && (!could || permitted(VAULT_CHANGE));
     } finally { clickAsking.current?.(false); }
   };
   async function allowNetwork(hosts: string[], why = "") {
@@ -698,6 +702,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     const missing = capabilities.filter((capability) => !permitted(capability));
     if (missing.length && !await askPermission(permissionText(instance, title, missing[0],
       [t("artifact.networkHosts", "Connect to {hosts}?", { hosts: hosts.join(", ") }), why, sendsNotes([...artifactAsks(source ?? ""), ...(allowedNow()?.asks ?? []), ...(permitted(VAULT_READ) ? [VAULT_READ] : [])], hosts)].filter(Boolean).join("\n\n")))) return false;
+    // Taken back in Settings, or changed, while the question was open.
+    if (current.current?.trustRevision !== hash || !permitted("run")) return false;
     for (const capability of missing) grantArtifactPermission(permissionVaultKey, instance, capability, hash);
     return capabilities.every(permitted);
   }

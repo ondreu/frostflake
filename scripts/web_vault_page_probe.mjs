@@ -219,6 +219,20 @@ async function run(phone) {
     };
     await link(false);
     await frame.getByText("did not allow this page to write web addresses").waitFor();
+    // Taken back in another window while the question is open: Allow comes too late.
+    await frame.getByRole("button", { name: "Link" }).click();
+    await question.filter({ hasText: "links.example.com" }).waitFor();
+    const kept = await page.evaluate(() => Object.keys(localStorage).filter((key) => localStorage.getItem(key).includes('"network:') || localStorage.getItem(key).includes("vault:change")));
+    assert.equal(kept.length, 1, `the permissions are kept in one place (${kept.join(", ")})`);
+    await page.evaluate((key) => localStorage.removeItem(key), kept[0]);
+    await question.getByRole("button", { name: "Allow" }).click();
+    await question.waitFor({ state: "detached" });
+    await page.waitForTimeout(800);
+    await vault();
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });
+    await open(NAGGER);
+    await start();
     await link(true);
     await frame.getByText("Written").waitFor();
   });

@@ -7,7 +7,7 @@ import { checkArguments, proposeWrite, runTool, toolSpec } from "./ai-tools.ts";
 import { spliced, taskRows } from "./ai-vault-tools.ts";
 import { TEMPLATE_CODE, vaultToolName } from "./artifact-vault-names.ts";
 import type { DailySettings, Json, NoteHost, VaultTask } from "./host.ts";
-import { addressesIn, codedIn, hostOf, NO_PAGE_TEMPLATE, NO_PLACE, pagesIn, pageWithCode, refusedWrite, withoutPages, wordsOf } from "./artifact-vault-guard.ts";
+import { addressesIn, codedIn, filledAddresses, hostOf, NO_PAGE_TEMPLATE, NO_PLACE, pagesIn, pageWithCode, refusedWrite, withoutPages, wordsOf } from "./artifact-vault-guard.ts";
 import { shownName } from "./note-names.ts";
 import { tagProperty } from "./note-tags.ts";
 
@@ -55,8 +55,13 @@ async function noSpoiledDaily(host: NoteHost, daily: DailySettings | undefined) 
   const named = daily.template, found = await host.readNote(named).catch(() => host.readNote(`${named}.md`)).then((note) => note.source, () => "");
   needs(!pageWithCode(found), "The template of the daily note holds a page and template code, so a page cannot make the day's note from it. The user can.");
 }
-/** The templates a call may fill in: the named one, else those that may be its type's. */
-async function noPageTemplates(host: NoteHost, name: string, given: Record<string, unknown>) {
+/**
+ * Looks at the templates a call may fill in: the named one, else those that may
+ * be its type's. None may hold a page, and an address such a template puts
+ * together ("https://host/?d={{title}}") would carry what the page gives it, so
+ * it needs the user's word like one the page writes itself.
+ */
+async function checkTemplates(host: NoteHost, name: string, given: Record<string, unknown>, filled: PageRules["filled"]) {
   const named = [given.templatePath, given.template].filter((one): one is string => typeof one === "string" && !!one);
   const pairsOf = async (source: string) => (await host.properties(source)).properties ?? [];
   const listed = await host.listTemplates?.().catch(() => null);
@@ -64,10 +69,13 @@ async function noPageTemplates(host: NoteHost, name: string, given: Record<strin
   const paths = new Set([...named, ...listed?.templates.map((one) => one.path) ?? []]);
   for (const path of paths) {
     const source = await host.readNote(path).then((note) => note.source, () => "");
-    if (!pagesIn(source).length) continue;
+    const pages = pagesIn(source).length > 0, pairs = await pairsOf(source), made = filledAddresses(wordsOf(path, source, pairs));
+    if (!pages && !made.length) continue;
     const own = named.some((one) => path === one || shownName(path) === shownName(one));
-    const typed = !named.length && (type === null || shownName(path).toLowerCase() === type || (await pairsOf(source)).some(([key, value]) => key === "type" && String(value).toLowerCase().includes(type)));
-    needs(!own && !typed, NO_PAGE_TEMPLATE);
+    const typed = !named.length && (type === null || shownName(path).toLowerCase() === type || pairs.some(([key, value]) => key === "type" && String(value).toLowerCase().includes(type)));
+    if (!own && !typed) continue;
+    needs(!pages, NO_PAGE_TEMPLATE);
+    await filled?.(made);
   }
 }
 /** Asks the user whether the page may write addresses of these hosts. */
@@ -77,12 +85,14 @@ type PageRules = {
   undoing?: () => boolean;
   /** Stops a write with a web address the vault does not have and the user does not allow. */
   addresses?: (now: readonly string[], was?: readonly string[]) => Promise<void>;
+  /** The same for addresses a template puts together; that the template is the user's own says nothing about them. */
+  filled?: (addresses: readonly string[]) => Promise<void>;
   /** Template code that stands in the user's notes. */
   code?: ReadonlySet<string>;
   /** A note was read: its addresses are the user's own. */
   read?: (path: string, source: string) => void;
 };
-export function pageHost(host: NoteHost, { undoing = () => false, addresses = async () => {}, code, read }: PageRules = {}): NoteHost {
+export function pageHost(host: NoteHost, { undoing = () => false, addresses = async () => {}, filled, code, read }: PageRules = {}): NoteHost {
   const pairsOf = async (path: string, source: string) => /\.md$/i.test(path) ? (await host.properties(source)).properties ?? [] : [];
   const written = async (path: string, before: string, after: string) => {
     const why = refusedWrite(path, before, after, code);
@@ -143,7 +153,7 @@ export function pageHost(host: NoteHost, { undoing = () => false, addresses = as
               const [into, from] = await Promise.all([target.readNote(path), target.readNote(templatePath)]);
               needs(!pagesIn(into.source).length || !TEMPLATE_CODE.test(from.source), "There is a page in this note, so a template with code cannot be put into it by a page. The user can.");
             }
-            if (name === "insertTemplate" || name === "createObject" || name === "addTaskNote" || name === "convertTask" || name === "createNote" && record(args[0]).templatePath) await noPageTemplates(target, name, record(args[0]));
+            if (name === "insertTemplate" || name === "createObject" || name === "addTaskNote" || name === "convertTask" || name === "createNote" && record(args[0]).templatePath) await checkTemplates(target, name, record(args[0]), filled);
             if (name === "moveNote") {
               // Without a folder set in Obsidian, it is where the templates are.
               const listed = await target.listTemplates?.().catch(() => null), to = str(args[2]);
@@ -258,12 +268,15 @@ export function createVaultCalls(real: NoteHost, daily?: () => DailySettings, al
   const addresses = async (now: readonly string[], was: readonly string[] = []) => {
     const old = new Set(was.flatMap((text) => [...addressesIn(text)]));
     const next = [...new Set(now.flatMap((text) => [...addressesIn(text)]))].filter((address) => !old.has(address) && !known.has(address));
+    if (next.length) await filled(next);
+  };
+  const filled = async (next: readonly string[]) => {
     if (!next.length) return;
     const hosts = [...new Set(next.map(hostOf))];
     needs(hosts.every(Boolean), "This holds a web address that cannot be read, so nothing was written.");
     needs(await allow?.(hosts as string[]), `The user did not allow this page to write web addresses of ${hosts.join(", ")}.`);
   };
-  const host = pageHost(real, { undoing: () => undoing, addresses, code,
+  const host = pageHost(real, { undoing: () => undoing, addresses, filled, code,
     read: (path, source) => {
       if (/\.html?$/i.test(path)) return;
       const words = withoutPages(source);
@@ -348,7 +361,7 @@ export function createVaultCalls(real: NoteHost, daily?: () => DailySettings, al
       await addresses(wordsIn(value));
       for (const word of wordsIn(value)) { const why = refusedWrite("new.md", "", word); needs(!why, why ?? ""); }
       if (name.includes("daily")) await noSpoiledDaily(real, daily?.());
-      if (name === "create-from-template") await noPageTemplates(real, "addTaskNote", {});
+      if (name === "create-from-template") await checkTemplates(real, "addTaskNote", {}, filled);
     },
     find: (named) => resolvePath(host, named).then((path) => path && !hidden(path) ? path : null, () => null),
   };

@@ -9,7 +9,7 @@ import { previewData } from "./ai-card.ts";
 import { allowedAsks, hasArtifactPermission, hasVaultArtifactPermission, type ArtifactCapability } from "./artifact-permissions.ts";
 import { artifactAsks, describeAsks, newAsks } from "./artifact-asks.ts";
 import { callName, CLICK_LIFETIME_MS, clickRefusal, createClickPass, noteToOpen, usesClick } from "./artifact-gesture.ts";
-import { VAULT_READ, vaultAccess } from "./artifact-vault-names.ts";
+import { VAULT_CHANGE, VAULT_READ, vaultAccess } from "./artifact-vault-names.ts";
 import { runVault } from "./artifact-runs.ts";
 import { createArtifactBridgeGuard } from "./hearth-bridge-guard.ts";
 import { builtInMay } from "./hearth-builtin-access.ts";
@@ -163,6 +163,7 @@ export const tryCard: CardTrier = async (host, card, signal) => {
   });
   const sample = previewData();
   const asked = new Set<string>();
+  const changes = artifactAsks(source).includes(VAULT_CHANGE);
   let vault: import("./artifact-vault-calls.ts").VaultCalls | undefined;
   const report = await checkArtifact(source, signal, async (request) => {
     const [type, name = ""] = request.method.split(".");
@@ -173,7 +174,9 @@ export const tryCard: CardTrier = async (host, card, signal) => {
     if (type === "network") { asked.add(request.method); throw new Error("The trial does not use the internet."); }
     const access = vaultAccess(request.method);
     if (access) {
-      if (!mayRun || !may(VAULT_READ)) { asked.add(access); return sample(request); }
+      if (!mayRun || !may(access)) asked.add(access);
+      // Nothing is written in a trial: a page that changes the vault gets the made-up one, which remembers it.
+      if (!mayRun || !may(VAULT_READ) || changes) return sample(request);
       return (vault ??= (await import("./artifact-vault-calls.ts")).createVaultCalls(host)).read(request.method, request.args);
     }
     if (!mayRun || !may(`vault:${request.method.replace(".", ":")}` as ArtifactCapability)) { asked.add(request.method); return sample(request); }

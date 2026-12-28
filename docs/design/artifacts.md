@@ -1001,8 +1001,15 @@ code change.
   before and after is compared, so it cannot be put together from pieces. What
   the user has already may stay and move. No markup is parsed: patterns for
   pictures were tried first and a reviewer got past them in many ways.
-- **The Trash** hides files of hidden folders from a page, and a page cannot bring back
-  other pages.
+  A user's template that puts an address together ("https://host/?d={{title}}")
+  is asked about too, before it is filled in: the page gives what goes into it.
+  A mail link (`mailto:`) is an address of its reader's domain.
+- **The Trash** hides files of hidden folders from a page, and a page cannot delete or bring
+  back other pages (.html files). A note with a page in it goes there and back like any
+  note: nothing in it changes, and its page still needs the user's word to run.
+- **Reading** is open: a page may read notes with the code of other pages in them, and
+  .html files as text. Only their code stays as it is.
+- **A permission taken back** while a question is open stops the change that waited for it.
 - **The internet.** A page that may read notes and also names a host, or asks for
   one later, says "This page could send your notes to <host>." in the question.
 - **Changes elsewhere.** A page hears `refresh` (`frostflake.vault.onchange`)

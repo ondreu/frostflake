@@ -5,7 +5,8 @@
 // its host, wherever it stands: in a link, picture, property, canvas, diagram,
 // template. No markup is parsed for it, because a pattern would miss some. The
 // whole file before and after is compared, so it cannot be put together from
-// pieces. Every loader of the app wants `http(s):` or `//` as written.
+// pieces. Every loader of the app wants `http(s):` or `//` as written. A mail
+// link (`mailto:`) is an address too: its subject and body can carry as much.
 import { TEMPLATE_CODE } from "./artifact-vault-names.ts";
 import { artifactFence } from "./fence-info.ts";
 
@@ -21,7 +22,7 @@ const plain = (text: string) => text
   .replace(/%(3a|2f|5c)/gi, (_, hex) => letter(hex, 16));
 
 /** Where an address may start: `//` counts only where a value starts, not in "and//or", "1//2" or "ftp://". */
-const START = /https?:|(?<![\p{L}\p{N}_/\\.-]|[\w+.-]:)[/\\]{2,}(?=[^\s/\\])/giu;
+const START = /https?:|mailto:|(?<![\p{L}\p{N}_/\\.-]|[\w+.-]:)[/\\]{2,}(?=[^\s/\\])/giu;
 const FILLED = /\{\{([^}]*)\}\}|<%[\s\S]*?%>/g;
 
 /** The longest reading of the address that starts here. Only the bracket it stands in ends it early. */
@@ -49,7 +50,7 @@ export function addressesIn(text: string): Set<string> {
   for (const form of forms) for (const match of form.matchAll(START)) {
     const address = readAddress(form, match.index, match.index + match[0].length);
     // "http:" in a sentence leads nowhere.
-    if (/^(?:https?|[/\\]*)$/i.test(address)) continue;
+    if (/^(?:https?|mailto|[/\\]*)$/i.test(address)) continue;
     if (/^http:\/\/www\.w3\.org\/(?:2000\/svg|1999\/xhtml|1999\/xlink)$/.test(address)) continue;
     found.add(address);
   }
@@ -58,6 +59,9 @@ export function addressesIn(text: string): Set<string> {
 
 /** The host an address leads to; null when that cannot be told for sure. */
 export function hostOf(address: string): string | null {
+  const mail = /^mailto:([^?#]*)(.*)$/i.exec(address);
+  // One reader, named where everybody looks; a second one hides in `cc`, `bcc` or a comma.
+  if (mail) return /[?&](?:to|b?cc)=/i.test(mail[2]!) ? null : /^[^\s@,;%]+@((?:[a-z\d-]+\.)+[a-z\d-]+)$/i.exec(mail[1]!)?.[1]?.toLowerCase() ?? null;
   const name = /^(?:https?:)?[/\\]*([^/?#]*)/i.exec(address)?.[1] ?? "";
   // Readers differ about these: one takes `\` for a slash, another leaves it out.
   if (/[\\@&{}|"'`]/.test(name)) return null;
@@ -134,6 +138,12 @@ export function codedIn(text: string): string[] {
     found.push(text.slice(from, to).trim());
   }
   return found;
+}
+/** Code that decides, sets, hides or changes what is filled in: what it touches cannot be told from the text. */
+const CLEVER = /\{[%#]|<%|\{\{(?![-\s]*[\p{L}\p{N}_. -]+(?::[^{}"'`|%#]*)?\}\})/u;
+/** The addresses a template puts together from what it is filled in with. Its other addresses are the user's own words. */
+export function filledAddresses(words: readonly string[]): string[] {
+  return [...new Set(words.flatMap((text) => (CLEVER.test(text) ? [text] : codedIn(text)).flatMap((part) => [...addressesIn(part)])))];
 }
 /**
  * Whether a note holds a page and code that would run if the note were filled in
