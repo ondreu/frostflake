@@ -1003,6 +1003,9 @@ code change.
   pictures were tried first and a reviewer got past them in many ways.
   A user's template that puts an address together ("https://host/?d={{title}}")
   is asked about too, before it is filled in: the page gives what goes into it.
+  Names, date formats and simple filters are read with the page's own values; a
+  template with other code (`{% if %}`, `{% set %}`, comments, cut blanks) a page
+  cannot fill in, because what comes out cannot be told beforehand.
   A mail link (`mailto:`) is an address of its reader's domain.
 - **The Trash** hides files of hidden folders from a page, and a page cannot delete or bring
   back other pages (.html files). A note with a page in it goes there and back like any

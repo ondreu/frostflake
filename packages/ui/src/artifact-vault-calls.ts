@@ -7,7 +7,7 @@ import { checkArguments, proposeWrite, runTool, toolSpec } from "./ai-tools.ts";
 import { spliced, taskRows } from "./ai-vault-tools.ts";
 import { TEMPLATE_CODE, vaultToolName } from "./artifact-vault-names.ts";
 import type { DailySettings, Json, NoteHost, VaultTask } from "./host.ts";
-import { addressesIn, codedIn, filledAddresses, hostOf, NO_PAGE_TEMPLATE, NO_PLACE, pagesIn, pageWithCode, refusedWrite, withoutPages, wordsOf } from "./artifact-vault-guard.ts";
+import { addressesIn, codedIn, filledAddresses, hostOf, NO_CLEVER_TEMPLATE, NO_PAGE_TEMPLATE, NO_PLACE, pagesIn, pageWithCode, refusedWrite, withoutPages, wordsOf } from "./artifact-vault-guard.ts";
 import { shownName } from "./note-names.ts";
 import { tagProperty } from "./note-tags.ts";
 
@@ -63,18 +63,28 @@ async function noSpoiledDaily(host: NoteHost, daily: DailySettings | undefined) 
  */
 async function checkTemplates(host: NoteHost, name: string, given: Record<string, unknown>, filled: PageRules["filled"]) {
   const named = [given.templatePath, given.template].filter((one): one is string => typeof one === "string" && !!one);
+  const plain = name === "createNote" && !named.length;
+  // Without a template a note is one of the type Note, and only where there are types.
+  if (plain && await host.notebookKind?.().catch(() => null) !== "objects") return;
   const pairsOf = async (source: string) => (await host.properties(source)).properties ?? [];
   const listed = await host.listTemplates?.().catch(() => null);
-  const type = name === "createObject" ? str(given.type).toLowerCase() : null;
-  const paths = new Set([...named, ...listed?.templates.map((one) => one.path) ?? []]);
+  const type = name === "createObject" ? str(given.type).toLowerCase() : plain ? "note" : null;
+  const kind = named.length ? undefined : (await host.objectTypes?.().catch(() => null))?.types.find((one) => one.name.toLowerCase() === (type ?? "task"));
+  const used = new Set([kind?.template, kind?.template_path, kind?.default_template].filter((one): one is string => !!one));
+  const paths = new Set([...named, ...used, ...listed?.templates.map((one) => one.path) ?? []]);
+  const values = { ...Object.fromEntries(Object.entries(record(given.properties)).map(([key, value]) => [key, str(value)])), title: str(given.title), type: str(given.type) };
   for (const path of paths) {
     const source = await host.readNote(path).then((note) => note.source, () => "");
-    const pages = pagesIn(source).length > 0, pairs = await pairsOf(source), made = filledAddresses(wordsOf(path, source, pairs));
-    if (!pages && !made.length) continue;
-    const own = named.some((one) => path === one || shownName(path) === shownName(one));
+    if (!source) continue;
+    const pairs = await pairsOf(source);
+    const own = used.has(path) || named.some((one) => path === one || shownName(path) === shownName(one));
     const typed = !named.length && (type === null || shownName(path).toLowerCase() === type || pairs.some(([key, value]) => key === "type" && String(value).toLowerCase().includes(type)));
     if (!own && !typed) continue;
-    needs(!pages, NO_PAGE_TEMPLATE);
+    needs(!pagesIn(source).length, NO_PAGE_TEMPLATE);
+    // A task becomes a note by the type Task alone.
+    if (!own && type === null && kind) continue;
+    const made = filledAddresses(wordsOf(path, source, pairs), values);
+    needs(made, NO_CLEVER_TEMPLATE);
     await filled?.(made);
   }
 }
@@ -153,7 +163,7 @@ export function pageHost(host: NoteHost, { undoing = () => false, addresses = as
               const [into, from] = await Promise.all([target.readNote(path), target.readNote(templatePath)]);
               needs(!pagesIn(into.source).length || !TEMPLATE_CODE.test(from.source), "There is a page in this note, so a template with code cannot be put into it by a page. The user can.");
             }
-            if (name === "insertTemplate" || name === "createObject" || name === "addTaskNote" || name === "convertTask" || name === "createNote" && record(args[0]).templatePath) await checkTemplates(target, name, record(args[0]), filled);
+            if (name === "insertTemplate" || name === "createObject" || name === "addTaskNote" || name === "convertTask" || name === "createNote") await checkTemplates(target, name, record(args[0]), filled);
             if (name === "moveNote") {
               // Without a folder set in Obsidian, it is where the templates are.
               const listed = await target.listTemplates?.().catch(() => null), to = str(args[2]);

@@ -61,7 +61,7 @@ export function addressesIn(text: string): Set<string> {
 export function hostOf(address: string): string | null {
   const mail = /^mailto:([^?#]*)(.*)$/i.exec(address);
   // One reader, named where everybody looks; a second one hides in `cc`, `bcc` or a comma.
-  if (mail) return /[?&](?:to|b?cc)=/i.test(mail[2]!) ? null : /^[^\s@,;%]+@((?:[a-z\d-]+\.)+[a-z\d-]+)$/i.exec(mail[1]!)?.[1]?.toLowerCase() ?? null;
+  if (mail) return /[?&](?:to|b?cc)=|[?&][^=&]*%/i.test(mail[2]!) ? null : /^[^\s@,;%]+@((?:[a-z\d-]+\.)+[a-z\d-]+)$/i.exec(mail[1]!)?.[1]?.toLowerCase() ?? null;
   const name = /^(?:https?:)?[/\\]*([^/?#]*)/i.exec(address)?.[1] ?? "";
   // Readers differ about these: one takes `\` for a slash, another leaves it out.
   if (/[\\@&{}|"'`]/.test(name)) return null;
@@ -139,11 +139,30 @@ export function codedIn(text: string): string[] {
   }
   return found;
 }
-/** Code that decides, sets, hides or changes what is filled in: what it touches cannot be told from the text. */
-const CLEVER = /\{[%#]|<%|\{\{(?![-\s]*[\p{L}\p{N}_. -]+(?::[^{}"'`|%#]*)?\}\})/u;
-/** The addresses a template puts together from what it is filled in with. Its other addresses are the user's own words. */
-export function filledAddresses(words: readonly string[]): string[] {
-  return [...new Set(words.flatMap((text) => (CLEVER.test(text) ? [text] : codedIn(text)).flatMap((part) => [...addressesIn(part)])))];
+const CODE = /\{\{(?:[\s\S]{0,500}?\}\})?|\{%(?:[\s\S]{0,500}?%\})?|\{#(?:[\s\S]{0,500}?#\})?|<%(?:[\s\S]{0,500}?%>)?/g;
+/** A name, a date format, and the filters that change no more than letters' case, blanks and dates. */
+const NAME = /^\{\{\s*([\p{L}\p{N}_][\p{L}\p{N}_. -]*?)\s*(?:\|\s*(?:upper|lower|capitalize|title|trim|date(?:\s*:\s*(?:"[^"{}\\]*"|'[^'{}\\]*'))?)\s*)*(?::[^{}"'`|%#]*)?\}\}$/u;
+/**
+ * The addresses a template makes of what a page gives it, its title and its
+ * properties; null when that cannot be told: with code that decides, sets, hides
+ * or cuts, what comes out is not to be read from the text. The template's other
+ * addresses are the user's own words.
+ */
+export function filledAddresses(words: readonly string[], given: Readonly<Record<string, string>>): string[] | null {
+  const found = new Set<string>(), values = new Map(Object.entries(given).map(([name, value]) => [name.toLowerCase(), value]));
+  for (const text of words) {
+    for (const [code] of text.matchAll(CODE)) if (!NAME.test(code) || code.endsWith("-}}")) return null;
+    // "{{a}}:/host" is an address when `a` is "https", which is not always known here.
+    if (/\}\}\s*:[/\\]/.test(text)) return null;
+    for (const part of codedIn(text)) for (const address of addressesIn(part)) found.add(address);
+    if (!text.includes("{{")) continue;
+    const own = addressesIn(text);
+    for (const rest of ["", "/"]) {
+      const said = text.replace(CODE, (code) => values.get(NAME.exec(code)?.[1]?.toLowerCase() ?? "") ?? rest);
+      for (const address of addressesIn(said)) if (!own.has(address)) found.add(address);
+    }
+  }
+  return [...found];
 }
 /**
  * Whether a note holds a page and code that would run if the note were filled in
@@ -155,6 +174,7 @@ export const pageWithCode = (text: string) => {
   return pages.length > 0 && (pages.some((page) => TEMPLATE_CODE.test(page)) || codedIn(text).length > 0);
 };
 export const NO_PLACE = "This page stands in a note that holds template code ({{, {%, {# or <%), so it cannot use the vault there. Take that code out of the note and the page, or keep the page in a file of its own (.html).";
+export const NO_CLEVER_TEMPLATE = "This template holds code that decides, sets, hides or cuts text, so what it makes of a page's words cannot be checked, and a page cannot fill it in. The user can, or the app's AI.";
 export const NO_PAGE_TEMPLATE = "There is a page in this template, so another page cannot fill it in or put it there. The user can, or the app's AI.";
 const packed = (text: string) => [...text.matchAll(/compressed-json[^`]*/gi)].map(([whole]) => whole);
 

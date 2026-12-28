@@ -176,7 +176,7 @@ export const tryCard: CardTrier = async (host, card, signal) => {
     if (access) {
       if (!mayRun || !may(access)) asked.add(access);
       // Nothing is written in a trial: a page that changes the vault gets the made-up one, which remembers it.
-      if (!mayRun || !may(VAULT_READ) || changes) return sample(request);
+      if (!mayRun || !may(VAULT_READ) || changes || access === VAULT_CHANGE) return sample(request);
       return (vault ??= (await import("./artifact-vault-calls.ts")).createVaultCalls(host)).read(request.method, request.args);
     }
     if (!mayRun || !may(`vault:${request.method.replace(".", ":")}` as ArtifactCapability)) { asked.add(request.method); return sample(request); }
