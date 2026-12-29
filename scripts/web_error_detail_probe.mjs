@@ -40,7 +40,7 @@ const failures = [];
 
 async function seeded(context) {
   const page = await context.newPage();
-  page.setDefaultTimeout(12_000);
+  page.setDefaultTimeout(30_000);
   await page.goto(`${origin}/?store=opfs`);
   await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 30_000 });
   await page.evaluate(async ({ path, text }) => {

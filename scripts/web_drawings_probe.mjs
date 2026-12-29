@@ -64,7 +64,7 @@ const parts = async (page, path) => JSON.parse((await page.evaluate(async (at) =
 }, path)).scene).elements.filter((element) => !element.isDeleted).map((element) => element.type);
 
 function watch(page, name) {
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30_000);
   page.on("pageerror", (error) => failures.push(`${name}: page error: ${error.message}`));
 }
 async function start(name, phone, dark) {

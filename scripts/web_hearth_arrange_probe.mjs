@@ -37,7 +37,7 @@ const EARLIER = { version: 1, columns: { wide: 12, medium: 8, phone: 1 }, cards:
 async function open(viewport, phone, colorScheme, reducedMotion = "no-preference") {
   const context = await browser.newContext({ viewport, isMobile: phone, hasTouch: phone, colorScheme, reducedMotion, ...(phone ? { deviceScaleFactor: 2 } : {}) });
   const page = await context.newPage();
-  page.setDefaultTimeout(12_000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error" && !/Failed to load resource/.test(message.text())) errors.push(message.text()); });

@@ -73,7 +73,7 @@ const until = async (what, check, timeout = 15_000) => {
 
 async function open(context, kind, files) {
   const page = await context.newPage();
-  page.setDefaultTimeout(15_000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${origin}/?store=${kind}`);

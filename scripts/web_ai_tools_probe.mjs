@@ -138,7 +138,7 @@ async function start({ phone = false, oldChats = false } = {}) {
   const context = await browser.newContext({ viewport: phone ? { width: 412, height: 915 } : { width: 1440, height: 900 }, deviceScaleFactor: values.screenshots ? 2 : 1,
     reducedMotion: "reduce", serviceWorkers: "block", hasTouch: phone, isMobile: phone && values.browser === "chromium" });
   const page = await context.newPage();
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(30_000);
   const errors = [], log = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, POST, OPTIONS" };

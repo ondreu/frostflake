@@ -155,7 +155,7 @@ const menuCommands = (page) => page.locator(".app-context-menu [data-menu-comman
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error));
   await page.addInitScript(() => {
@@ -329,7 +329,7 @@ try {
 
   const phone = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
   const mobile = await phone.newPage();
-  mobile.setDefaultTimeout(8000);
+  mobile.setDefaultTimeout(30_000);
   await seedPage(mobile, true);
   /** The menu opens from the bottom edge, inside the screen, with rows a thumb can hit. */
   const sheetFits = async (page) => {

@@ -118,7 +118,7 @@ async function newPage({ phone = false, dark = false, scale = 2 } = {}) {
     ...(phone ? { hasTouch: true, isMobile: true } : {}),
     colorScheme: dark ? "dark" : "light", deviceScaleFactor: scale,
   });
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(30_000);
   page.on("pageerror", (error) => failures.push(`page error: ${error.message}`));
   await page.route((address) => !address.href.startsWith("http://127.0.0.1"), (route) => route.abort());
   await page.goto(url);

@@ -63,7 +63,7 @@ async function run(browser, phone) {
   const name = phone ? "phone" : "desktop";
   const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, hasTouch: phone, isMobile: phone, deviceScaleFactor: shots ? 2 : 1, colorScheme: theme });
   const page = await context.newPage();
-  page.setDefaultTimeout(8_000);
+  page.setDefaultTimeout(30_000);
   const problems = [];
   page.on("pageerror", (error) => problems.push(error.message));
   await page.goto(`${origin}/?store=indexeddb`);

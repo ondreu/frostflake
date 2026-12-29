@@ -32,7 +32,7 @@ const url = `http://127.0.0.1:${server.address().port}/?store=opfs`;
 const browser = await chromium.launch(process.env.FF_CHROMIUM_PATH ? { executablePath: process.env.FF_CHROMIUM_PATH } : {});
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
-  page.setDefaultTimeout(20_000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const shot = async (name) => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`) }); };

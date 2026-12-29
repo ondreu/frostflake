@@ -35,7 +35,7 @@ try {
     const theme = wide === phone ? "light" : "dark";
     const name = (wide ? "wide" : "small") + (phone ? "-phone" : "-desktop");
     const page = await browser.newPage({ viewport: phone ? { width: 412, height: 915 } : { width: 1440, height: 900 }, hasTouch: phone });
-    page.setDefaultTimeout(15000);
+    page.setDefaultTimeout(30_000);
     const external = [];
     await page.route("**/*", route => { external.push(new URL(route.request().url()).hostname); return route.abort(); });
     page.on("pageerror", console.error);

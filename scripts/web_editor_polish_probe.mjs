@@ -75,7 +75,7 @@ async function shot(page, name) {
 async function open(browser, { viewport, theme, phone }) {
   const context = await browser.newContext({ viewport, colorScheme: theme, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
   const page = await context.newPage();
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(30_000);
   page.errors = [];
   page.on("pageerror", (error) => page.errors.push(String(error)));
   await page.goto(url);

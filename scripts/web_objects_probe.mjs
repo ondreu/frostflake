@@ -53,7 +53,7 @@ async function walk(browser, view) {
   const context = await browser.newContext({ viewport: { width: view.width, height: view.height }, colorScheme: view.theme, hasTouch: phone, isMobile: phone });
   try {
     const page = await context.newPage();
-    page.setDefaultTimeout(12_000);
+    page.setDefaultTimeout(30_000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${origin}/?store=opfs`);

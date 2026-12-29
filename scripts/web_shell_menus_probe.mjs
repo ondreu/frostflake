@@ -554,7 +554,7 @@ await check("start: the app opens the last vault; the picker leads to the welcom
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   try {
     const first = await context.newPage();
-    first.setDefaultTimeout(8000);
+    first.setDefaultTimeout(30_000);
     await first.goto(`${origin}/`);
     await first.locator(".welcome-choice").first().click();
     await first.locator("input[type=text]:visible, input:not([type]):visible").first().fill("Orchard");

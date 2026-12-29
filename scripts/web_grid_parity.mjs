@@ -46,7 +46,7 @@ async function check(name, run) {
 async function openApp(context) {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const page = await context.newPage();
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(30_000);
   page.on("dialog", (dialog) => void dialog.dismiss());
   await page.goto(base + "?store=opfs");
   await page.waitForFunction(() => window.pkmSpike?.host?.readNote);

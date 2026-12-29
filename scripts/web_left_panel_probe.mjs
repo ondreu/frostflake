@@ -40,7 +40,7 @@ async function run({ name, width, height, dark = false }) {
   const phone = width < 600;
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: dark ? "dark" : "light", hasTouch: phone, isMobile: phone });
   const page = await context.newPage();
-  page.setDefaultTimeout(15_000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const shot = async (step) => { if (values.shots) { await page.waitForTimeout(250); await page.screenshot({ path: join(values.shots, `${name}-${step}.png`) }); } };

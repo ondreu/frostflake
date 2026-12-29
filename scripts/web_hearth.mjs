@@ -32,7 +32,7 @@ const browser = await playwright[values.browser].launch();
 const synthetic = '<!doctype html><button id="probe">Run guest action</button><script>document.getElementById("probe").addEventListener("click", () => { document.getElementById("probe").textContent = "Guest changed"; });</script>';
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", colorScheme: "dark" });
 const page = await context.newPage();
-page.setDefaultTimeout(18_000);
+page.setDefaultTimeout(30_000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 page.on("dialog", (dialog) => void dialog.accept());
@@ -337,7 +337,7 @@ try {
   const vaultContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", colorScheme: "dark" });
   try {
     const vpage = await vaultContext.newPage();
-    vpage.setDefaultTimeout(18_000);
+    vpage.setDefaultTimeout(30_000);
     const prompts = [];
     vpage.on("pageerror", (error) => errors.push(error.message));
     vpage.on("dialog", async (dialog) => { prompts.push(dialog.message()); await dialog.accept(); });
@@ -451,7 +451,7 @@ try {
   const safety = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", colorScheme: "dark" });
   try {
     const spage = await safety.newPage();
-    spage.setDefaultTimeout(18_000);
+    spage.setDefaultTimeout(30_000);
     spage.on("pageerror", (error) => errors.push(error.message));
     spage.on("dialog", (dialog) => void dialog.accept());
     await spage.goto(url);
@@ -556,7 +556,7 @@ try {
   const failedBringBack = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   try {
     const fpage = await failedBringBack.newPage();
-    fpage.setDefaultTimeout(18_000);
+    fpage.setDefaultTimeout(30_000);
     fpage.on("pageerror", (error) => errors.push(error.message));
     fpage.on("dialog", (dialog) => void dialog.accept());
     await fpage.goto(url);

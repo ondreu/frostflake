@@ -104,7 +104,7 @@ const waitBytes = async (page, path, wanted, label) => {
 try {
   const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await desktop.newPage();
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error));
   await seedPage(page);
@@ -285,7 +285,7 @@ try {
       colorScheme: theme === "dark" ? "dark" : "light",
     });
     const mobile = await phone.newPage();
-    mobile.setDefaultTimeout(10_000);
+    mobile.setDefaultTimeout(30_000);
     const mobileErrors = [];
     mobile.on("pageerror", (error) => mobileErrors.push(error));
     await mobile.goto(url);

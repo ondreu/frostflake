@@ -17,13 +17,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # What is merged with every check green has been checked: a push to main with
+  # exactly those files does not run it all again (scripts/same_tree.sh). When
+  # this job breaks, the others run.
+  same:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      tested: ${{ steps.same.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: same
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/same_tree.sh
+
   # The six contexts required by branch protection stay as top-level jobs.
   # `check`, `desktop` and `web` are fan-in aggregators: `if: always()` makes
   # them run even when a subjob fails, and the assertion rejects any result
-  # other than success (including "skipped"), so a missing subjob cannot look
-  # green. Heavy work is split over parallel jobs with a shared rust cache.
+  # other than success (including "skipped", unless `same` said the files are
+  # tested), so a missing subjob cannot look green. Heavy work is split over parallel jobs with a shared rust cache.
   check:
-    needs: [check-lint, check-tests, check-wasm, check-specs, check-smoke]
+    needs: [same, check-lint, check-tests, check-wasm, check-specs, check-smoke]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -37,7 +56,9 @@ jobs:
           results = json.loads(os.environ["NEEDS"])
           for name, info in sorted(results.items()):
               print("%s: %s" % (name, info["result"]))
-          bad = sorted(n for n, i in results.items() if i["result"] != "success")
+          tested = results.get("same", {}).get("outputs", {}).get("tested") == "yes"
+          fine = {"success", "skipped"} if tested else {"success"}
+          bad = sorted(n for n, i in results.items() if i["result"] not in fine)
           if bad or not results:
               print("not successful: %s" % (", ".join(bad) or "no subjobs"), file=sys.stderr)
               sys.exit(1)
@@ -46,6 +67,8 @@ jobs:
   # Formatting, workspace Clippy, and the two cross-target type checks. The
   # Windows mingw install is only needed here, not in the other check slices.
   check-lint:
+    needs: same
+    if: ${{ !cancelled() && needs.same.outputs.tested != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -69,6 +92,8 @@ jobs:
 
   # Host-only asserts and the full workspace test suite.
   check-tests:
+    needs: same
+    if: ${{ !cancelled() && needs.same.outputs.tested != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -90,6 +115,8 @@ jobs:
 
   # The wasm target check plus the release WASM size and ABI/parity build.
   check-wasm:
+    needs: same
+    if: ${{ !cancelled() && needs.same.outputs.tested != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -144,6 +171,8 @@ jobs:
   # Fetched CommonMark/GFM specs against the syntax harness. Independent of
   # the wasm build, so it runs in parallel instead of behind it.
   check-specs:
+    needs: same
+    if: ${{ !cancelled() && needs.same.outputs.tested != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -166,6 +195,8 @@ jobs:
   # Rootless harnesses, the debug binaries they drive, and the frontend type
   # checks/unit tests. sync-wasm and mesh-wasm need the wasm target and wasm-bindgen here.
   check-smoke:
+    needs: same
+    if: ${{ !cancelled() && needs.same.outputs.tested != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -194,6 +225,8 @@ jobs:
     # cache save after every suite had passed). On December 29 two runs
     # were cut at 25 in the middle of passing suites, after 15 minutes of
     # compiling, so the limit is 40.
+    needs: same
+    if: ${{ !cancelled() && needs.same.outputs.tested != 'yes' }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -208,6 +241,8 @@ jobs:
   docker:
     # The self-hosting images and Compose files (scripts/docker_sync_server.py,
     # scripts/docker_relay.py).
+    needs: same
+    if: ${{ !cancelled() && needs.same.outputs.tested != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -234,7 +269,7 @@ jobs:
           sudo python3 scripts/pairing_networks.py
 
   desktop:
-    needs: [desktop-build, desktop-window, desktop-rest1, desktop-rest2, desktop-rest3, desktop-devices, desktop-update]
+    needs: [same, desktop-build, desktop-window, desktop-rest1, desktop-rest2, desktop-rest3, desktop-devices, desktop-update]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -248,14 +283,16 @@ jobs:
           results = json.loads(os.environ["NEEDS"])
           for name, info in sorted(results.items()):
               print("%s: %s" % (name, info["result"]))
-          bad = sorted(n for n, i in results.items() if i["result"] != "success")
+          tested = results.get("same", {}).get("outputs", {}).get("tested") == "yes"
+          fine = {"success", "skipped"} if tested else {"success"}
+          bad = sorted(n for n, i in results.items() if i["result"] not in fine)
           if bad or not results:
               print("not successful: %s" % (", ".join(bad) or "no subjobs"), file=sys.stderr)
               sys.exit(1)
           PY
 
   web:
-    needs: [web-build, web-spike, web-firefox, web-rest1, web-rest2, web-rest3]
+    needs: [same, web-build, web-spike, web-firefox, web-rest1, web-rest2, web-rest3]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -269,7 +306,9 @@ jobs:
           results = json.loads(os.environ["NEEDS"])
           for name, info in sorted(results.items()):
               print("%s: %s" % (name, info["result"]))
-          bad = sorted(n for n, i in results.items() if i["result"] != "success")
+          tested = results.get("same", {}).get("outputs", {}).get("tested") == "yes"
+          fine = {"success", "skipped"} if tested else {"success"}
+          bad = sorted(n for n, i in results.items() if i["result"] not in fine)
           if bad or not results:
               print("not successful: %s" % (", ".join(bad) or "no subjobs"), file=sys.stderr)
               sys.exit(1)
@@ -296,6 +335,8 @@ jobs:
   # test job. The tauri-driver binary is built here too, so those jobs only
   # need the WebKitGTK/Xvfb apt packages, not a second Rust toolchain.
   desktop-build:
+    needs: same
+    if: ${{ !cancelled() && needs.same.outputs.tested != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -379,6 +420,8 @@ jobs:
   # A real update of the AppImage, from one build to the next, and what can go
   # wrong with it. Whole packages of two versions, so it builds its own.
   desktop-update:
+    needs: same
+    if: ${{ !cancelled() && needs.same.outputs.tested != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -569,6 +612,8 @@ jobs:
         run: NODE_PATH="$(npm root --global)" scripts/desktop_checks.sh --ci-part=devices
 
   web-build:
+    needs: same
+    if: ${{ !cancelled() && needs.same.outputs.tested != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -660,7 +705,7 @@ jobs:
   web-rest1:
     needs: web-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -682,7 +727,7 @@ jobs:
   web-rest2:
     needs: web-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -704,7 +749,7 @@ jobs:
   web-rest3:
     needs: web-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

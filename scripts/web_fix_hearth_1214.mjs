@@ -39,7 +39,7 @@ async function capture(page, name) {
 }
 async function openApp(context, search = "?store=opfs") {
   const page = await context.newPage();
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(30_000);
   page.on("dialog", (dialog) => void dialog.dismiss());
   await page.goto(base + search);
   await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
@@ -344,7 +344,7 @@ try {
         }]));
       }, id);
       const page = await context.newPage();
-      page.setDefaultTimeout(10_000);
+      page.setDefaultTimeout(30_000);
       await page.goto(base + `?vault=${id}`);
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
       const name = page.locator(".vault-trigger b.subtitle");

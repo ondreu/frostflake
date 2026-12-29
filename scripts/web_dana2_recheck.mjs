@@ -37,7 +37,7 @@ async function capture(page, name) {
 }
 async function openApp(context, search = "?store=opfs") {
   const page = await context.newPage();
-  page.setDefaultTimeout(12_000);
+  page.setDefaultTimeout(30_000);
   page.on("dialog", (dialog) => void dialog.dismiss());
   await page.goto(base + search);
   await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);

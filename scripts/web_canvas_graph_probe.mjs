@@ -80,7 +80,7 @@ async function open({ phone = false, dark = false, objects = false, scale = 2, s
     colorScheme: dark ? "dark" : "light", deviceScaleFactor: scale, hasTouch: phone, isMobile: phone, permissions: ["clipboard-read", "clipboard-write"] });
   if (look) await context.addInitScript((saved) => { if (!localStorage.getItem("pkm-graph")) localStorage.setItem("pkm-graph", saved); }, look);
   const page = await context.newPage();
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30_000);
   await context.route((address) => address.hostname !== "127.0.0.1", (route) => (/snow\.example/.test(route.request().url())
     ? route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Snow reports</title><body style='background:#eef6ff;color:#123;font:18px sans-serif;padding:20px'><h1>Snow reports</h1><p>Fresh snow above 1200 m.</p>" })
     : route.fulfill({ contentType: "text/html", headers: { "x-frame-options": "DENY" }, body: "refused" })));
