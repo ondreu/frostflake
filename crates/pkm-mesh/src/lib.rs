@@ -41,6 +41,7 @@ pub mod handshake;
 pub mod invite;
 mod keep;
 pub mod kit;
+pub mod mailbox;
 pub mod map;
 pub mod membership;
 pub mod passphrase;
@@ -2016,6 +2017,26 @@ impl Replica {
         out
     }
 
+    /// The entries at the positions `wanted` names, in an order a peer can
+    /// apply; `None` when the bytes of one were given up here.
+    pub(crate) fn whole_entries(
+        &self,
+        wanted: &dyn Fn(&Author, u64) -> bool,
+    ) -> Option<Vec<Entry>> {
+        let entries: Vec<Entry> = self
+            .logs
+            .iter()
+            .flat_map(|(author, log)| log.iter().map(move |(entry, _)| (author, entry)))
+            .filter(|(author, entry)| wanted(author, entry.seq))
+            .map(|(_, entry)| entry.clone())
+            .collect();
+        let whole = |entry: &Entry| entry.version.content_loaded();
+        entries
+            .iter()
+            .all(whole)
+            .then(|| self.dependency_order(entries))
+    }
+
     /// Content lookup for the store/snapshot layers: bytes if loaded.
     pub fn version_content(&self, id: &VersionId) -> Option<std::sync::Arc<[u8]>> {
         self.versions.get(id).and_then(|v| v.content_bytes())
@@ -2190,6 +2211,22 @@ impl Device {
             bytes: Vec::new(),
             ..self.clone()
         }
+    }
+
+    /// Merges back what `snapshot`, a copy of this device, gained: entries,
+    /// membership and answers. The caller saves it before anything leaves.
+    pub fn take_over(&mut self, snapshot: &Self) -> Result<(), String> {
+        let entries = snapshot.replica.missing_for(&self.replica.frontier());
+        self.replica
+            .receive(&entries)
+            .map_err(|error| format!("merge back: {error:?}"))?;
+        let ops = snapshot.roster.missing_for(&self.roster.ids());
+        self.roster
+            .receive(&ops)
+            .map_err(|error| format!("merge back roster: {error:?}"))?;
+        self.refresh_cutoffs();
+        self.replica.take_answers(&snapshot.replica);
+        Ok(())
     }
 }
 

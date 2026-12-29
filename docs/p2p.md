@@ -21,7 +21,9 @@ the main path.
 
 What this means, plainly:
 
-- **No server stores the vault, even encrypted.** Devices authenticate
+- **No server stores the vault, even encrypted** (changed on December 29:
+  [the user's own server](#the-users-own-server-as-a-mailbox-december-29) may
+  keep sealed changes until the devices have them). Devices authenticate
   each other with keys exchanged at QR pairing. Connecting across the
   internet may still use helpers (see below), which see encrypted traffic
   and connection metadata but no notes.
@@ -586,6 +588,7 @@ narrowed the first wording, which claimed it unconditionally.
   `docs/sync.md`, and a removal there must rotate it (wrap the new key to
   each remaining device's key, re-encrypt head versions). That design
   belongs with the server path, not the mesh.
+  The mesh's own mailbox does the same in small: a new key at every removal.
 
 ### Serverless sync in pkm-mcp (December 7)
 
@@ -802,6 +805,91 @@ part of the design now.
   and pairs separately: a QR code scanned by a paired phone, or a URL with
   the one-time secret in the fragment, then approval on the hub, which
   returns a token and the vault key.
+
+## The user's own server as a mailbox (December 29)
+
+Two devices that are never on at the same time do not sync over the mesh. The
+user's own `pkm-sync-server` can stand in between: the devices leave their
+changes there, sealed, and pick them up later. It is a mailbox, not a member and
+not a second source of truth. Direct sync goes on as before and does not wait
+for it. The Frostflake relay is not part of this and stores nothing.
+Code: `crates/pkm-mesh/src/mailbox/`, `crates/pkm-sync-server/src/mailbox.rs`.
+Keys and messages: [crypto.md](crypto.md) 4.13.
+
+**What lies there.** One box for a group, under a name made from the group's
+create operation:
+
+- *The key list*: a random mailbox key sealed for each member, and the
+  membership operations sealed under that key. Signed by the member that made it.
+- *One note per device*: how far its logs reach, which bytes it misses, and which
+  of the others' missing bytes it does not have either.
+- *Parcels*: ordinary signed log entries, at most 1 MiB of text each (one entry
+  always travels whole, in sealed pieces of 1 MiB).
+
+**A round** follows the rules of a session:
+
+1. Read the box. Apply the membership from the key list first, then take the
+   parcels that hold something new. `Replica::receive` checks them as it checks a
+   peer's: signature, position, hash chain, parents.
+2. Merge into the live device and save.
+3. Say how far this device has come. Only now, because the others delete what
+   everyone has by it.
+4. Upload what some member lacks and the box does not hold. Delete what every
+   member has.
+
+A change that came directly is a log position already held, so it counts once,
+and conflicts are the same function of the same entries. There is no cursor to
+lose: what to upload follows from what the others say they lack. So an emptied
+box fills again, and a device away for months gets what was deleted in the
+meantime from any device that comes on later.
+
+**A server restored from an old backup** holds beginnings of logs that every
+device already has. A deletion is a later entry in the same logs, so an old
+parcel cannot bring a note back. Devices keep the highest number of the key list
+they saw; an older one is read, never written under, and replaced. Settings says
+that the server went back.
+
+**Removal.** A member writes to the box only under a key list whose recipients
+are exactly the members it knows, and whose operations are exactly its own. After
+a removal the next member to come makes a new key, seals it for those who stay,
+empties the box and gives the server the new list of keys that may log in, all in
+one step. The parcels the others still lack are uploaded again. From then on the
+removed device is refused by the server, and could read nothing if it were not.
+As on every path, a device that has not heard of the removal still writes for the
+old group; it hears of it from the box before anything else. Until one member
+that knows has reached the server, the removed device can still log in there.
+
+**Bounds.** A parcel stays until every member has it. A member that has not come
+to the mailbox for 60 days is not waited for (until then, one that never came
+counts as having nothing, unless this device met it directly). Small parcels are
+put together. A box holds 10 GiB unless the server says otherwise; a full one
+refuses uploads and Settings says so. Nothing is deleted that the deleting device
+does not hold itself.
+
+**Setup.** Each device takes the step itself: address and a one-time code from
+the server (`mailbox-code`). A device that the box already lists as a member needs
+only the address. A code always works, also when the server is new or was taken
+over by a device removed since; it empties the box, and the devices fill it. Off
+again takes this device's note away; when the last one leaves, the server deletes
+the box.
+
+**What the server sees:** the box's name, the devices' public keys and so how
+many there are, which device comes when, from which address, how many parcels it
+leaves and of what size (in steps of 4 KiB to 64 KiB, then powers of two), when
+the members change, and when all have something. Not: names of notes, devices or
+the notebook, paths, text, keys, or who wrote what.
+
+**What it can still do:** refuse service, delete, or hold parcels back. It cannot
+do that to direct sync, and loses no note by it. A changed or invented parcel
+does not open or does not verify; a swapped or repeated one is a position already
+held or one that does not fit. What was held back is asked for again, and a list
+that went back is noticed.
+
+**Not solved here:** a device does not learn the server's address from the
+others, and a server on its own does not restore a notebook when all devices are
+gone. A device that made the only copy of a change, left it in the box and never
+came back is the reason a parcel waits for as long as one that lacks it is
+expected.
 
 ## Setting up from an app
 

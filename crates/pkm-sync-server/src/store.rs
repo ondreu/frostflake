@@ -11,6 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use crate::mailbox::Mailboxes;
 use base64::Engine as _;
 use pkm_sync::{
     BlobId, ChainChange, ChainOp, Changes, Checkpoint, ConflictPublish, Content, DeviceId,
@@ -225,6 +226,7 @@ pub struct PassphraseBox {
 const BOX_BYTES: usize = 24 + 32 + 16;
 
 pub struct Store {
+    mailbox: Mailboxes,
     database: Mutex<Connection>,
     root: PathBuf,
     clock: RwLock<Option<Clock>>,
@@ -374,6 +376,7 @@ impl Store {
         connection.execute_batch(SCHEMA)?;
         Ok(Self {
             database: Mutex::new(connection),
+            mailbox: Mailboxes::open(root)?,
             root: root.to_owned(),
             clock: RwLock::new(None),
         })
@@ -385,6 +388,11 @@ impl Store {
             .clock
             .write()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(clock);
+    }
+
+    /// The mailboxes of groups that sync directly (docs/p2p.md).
+    pub fn mailbox(&self) -> &Mailboxes {
+        &self.mailbox
     }
 
     /// The store's current time in unix seconds.
@@ -2879,7 +2887,7 @@ fn random_error(error: getrandom::Error) -> StoreError {
     StoreError::Io(io::Error::other(error.to_string()))
 }
 
-fn random_hex(bytes: usize) -> Result<String> {
+pub(crate) fn random_hex(bytes: usize) -> Result<String> {
     let mut data = vec![0u8; bytes];
     getrandom::fill(&mut data).map_err(random_error)?;
     Ok(data.iter().map(|byte| format!("{byte:02x}")).collect())
@@ -2888,7 +2896,7 @@ fn random_hex(bytes: usize) -> Result<String> {
 /// Creates the database owner-only (and tightens an existing one) before
 /// SQLite opens it. SQLite gives `-wal` and `-shm` the database's mode, so
 /// they are owner-only too.
-fn private_database(path: &Path) -> io::Result<()> {
+pub(crate) fn private_database(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -3044,7 +3052,7 @@ fn insert_device_with_id(
     Ok((device, token))
 }
 
-fn digest(token: &str) -> String {
+pub(crate) fn digest(token: &str) -> String {
     Sha256::digest(token.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))

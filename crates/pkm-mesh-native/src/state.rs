@@ -412,6 +412,11 @@ impl MeshState {
         run(&mut self.device, &mut self.log, conn, initiator)
     }
 
+    /// The device's private state folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// Takes edits made in the vault folder into the mesh and writes the
     /// mesh's view there, then saves what the folder now agrees with.
     pub fn reconcile(&mut self, vault: &Vault) -> Result<Report, StateError> {

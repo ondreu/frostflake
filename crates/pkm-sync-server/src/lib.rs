@@ -2,4 +2,5 @@
 //! with compare-and-swap, and serves the change feed; see `docs/sync.md`.
 
 pub mod api;
+pub mod mailbox;
 pub mod store;

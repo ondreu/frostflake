@@ -48,6 +48,12 @@ fn wait_briefly(state: &Mutex<MeshState>) -> Option<MutexGuard<'_, MeshState>> {
     None
 }
 
+/// The device a session was with, and what both had at its end.
+pub struct Met {
+    pub peer: pkm_mesh::MemberKey,
+    pub frontier: pkm_mesh::Frontier,
+}
+
 /// One session over an open connection, reconciling before and after;
 /// failures are printed and the device carries on (peers come and go).
 /// Returns what the reconciles did, for a running device's status, and the
@@ -69,7 +75,7 @@ pub fn session(
     initiator: bool,
     via: Via,
     log: Log,
-) -> (Vec<Report>, Option<pkm_mesh::MemberKey>) {
+) -> (Vec<Report>, Option<Met>) {
     // No admission gate: with `Arc`-shared contents a snapshot clone is
     // index-sized, and every admission scheme tried here (global quota,
     // per-peer slots) starved mutual dials in testing — each side's
@@ -142,24 +148,27 @@ pub fn session(
             }
             outcome
         };
-        Ok::<_, String>(outcome)
+        Ok::<_, String>((outcome, snapshot.replica.frontier()))
     })();
-    let peer = match result {
-        Ok(outcome) => {
+    let met = match result {
+        Ok((outcome, frontier)) => {
             log(&format!(
                 "synced with {}: {} received, {} sent",
                 outcome.peer.hex(),
                 outcome.received,
                 outcome.sent
             ));
-            Some(outcome.peer)
+            Some(Met {
+                peer: outcome.peer,
+                frontier,
+            })
         }
         Err(message) => {
             log(&format!("session failed: {message}"));
             None
         }
     };
-    (reports, peer)
+    (reports, met)
 }
 
 /// The state lock, blocking: used only when this session holds nothing the

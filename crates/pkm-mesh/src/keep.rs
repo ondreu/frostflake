@@ -490,6 +490,18 @@ impl Replica {
         }
     }
 
+    /// `peer` said that it does not have the bytes of `ids` either.
+    pub(crate) fn was_answered_without(&mut self, peer: MemberKey, ids: &[VersionId]) {
+        if ids.is_empty() {
+            return;
+        }
+        for id in self.missing_content_wants() {
+            if ids.contains(&id) {
+                self.asked.entry(id).or_default().insert(peer);
+            }
+        }
+    }
+
     /// Takes over what a session on a snapshot of this replica was sent again,
     /// and what it asked for in vain.
     pub fn take_answers(&mut self, session: &Replica) {

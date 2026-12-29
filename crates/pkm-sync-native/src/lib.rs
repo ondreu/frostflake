@@ -85,6 +85,40 @@ impl UreqHttp {
     }
 }
 
+/// Sends the requests of a mesh device to the user's own server used as a
+/// mailbox (`pkm_mesh::mailbox`), with the same trust as sync with a server.
+pub fn mailbox_courier(
+    ca_pem: Option<&[u8]>,
+) -> Result<
+    impl Fn(pkm_mesh::mailbox::Request<'_>) -> Result<(u16, Vec<u8>), String> + Send + Sync + 'static,
+    String,
+> {
+    let http = std::sync::Mutex::new(UreqHttp::new(trusted_roots(ca_pem)?));
+    Ok(move |request: pkm_mesh::mailbox::Request<'_>| {
+        // The agent alone: one slow request does not hold up another.
+        let agent = http
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .agent
+            .clone();
+        let http = UreqHttp {
+            agent,
+            retry_after: Cell::new(None),
+        };
+        let login = request.token.map(|token| format!("Bearer {token}"));
+        let mut headers = Vec::new();
+        if let Some(login) = &login {
+            headers.push(("Authorization", login.as_str()));
+        }
+        if let Some(kind) = request.content_type {
+            headers.push(("Content-Type", kind));
+        }
+        let body = (!request.body.is_empty()).then_some(request.body.as_slice());
+        let asked = http.request(request.method, &request.url, &headers, body);
+        futures_executor::block_on(asked).map_err(|error| format!("{error:?}"))
+    })
+}
+
 /// The transport for `server` (such as `https://sync.example.internal`),
 /// adding the certificate authorities in `ca_pem` (PEM) to the public roots.
 pub fn http_transport(

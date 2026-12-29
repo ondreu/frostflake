@@ -33,6 +33,7 @@ use crate::{
     contacts::{self, Via},
     discovery,
     internet::{Internet, InternetConn, OpenInternet, RelayState},
+    mailbox::{self, Address, Courier, MailboxError, MailboxSide, MailboxStatus, Posting, Run},
     noise::NoiseConn,
     running,
     state::{DeviceStatus, DeviceView, MeshState},
@@ -229,6 +230,27 @@ fn listed(row: pkm_vault_fs::Snapshot) -> AskedVersion {
     }
 }
 
+/// Why [`MeshService::set_mailbox`] changed nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SetMailbox {
+    /// The address cannot be read, or is not HTTPS.
+    Address,
+    Server(MailboxError),
+    /// This device could not keep it.
+    Save,
+}
+
+impl SetMailbox {
+    /// Its name in the app's texts.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Address => "address",
+            Self::Server(error) => error.code(),
+            Self::Save => "save",
+        }
+    }
+}
+
 /// Why a question to another device has no answer.
 #[derive(Debug, PartialEq, Eq)]
 pub enum AskError {
@@ -258,6 +280,7 @@ pub struct MeshService {
     /// Which device answered at an address of the local network.
     met_at: Mutex<BTreeMap<String, MemberKey>>,
     private: Mutex<Private>,
+    mailbox: MailboxSide,
     snapshot: Mutex<MeshStatus>,
     /// Wakes [`MeshService::wait_for_writes`]; goes with `snapshot`.
     written: Condvar,
@@ -349,6 +372,7 @@ impl MeshService {
             heard: Mutex::new(BTreeSet::new()),
             met_at: Mutex::new(BTreeMap::new()),
             private: Mutex::default(),
+            mailbox: MailboxSide::default(),
             snapshot: Mutex::new(snapshot),
             written: Condvar::new(),
             rounds: AtomicU64::new(0),
@@ -646,11 +670,16 @@ impl MeshService {
         initiator: bool,
         via: Via,
     ) -> Option<MemberKey> {
-        let (reports, peer) =
+        let (reports, met) =
             running::session(&self.state, &self.vault, conn, initiator, via, &|message| {
                 self.log(message)
             });
         self.wrote(&reports);
+        let peer = met.as_ref().map(|met| met.peer);
+        if let Some(met) = met {
+            let since = (contacts::now(), met.frontier);
+            lock(&self.mailbox.met).insert(met.peer, since);
+        }
         // It is there again, whoever dialed: what is written here next must
         // not wait for the end of a pause from when it was away.
         if let Some(peer) = peer
@@ -787,6 +816,280 @@ impl MeshService {
                 }
             }));
         }
+    }
+
+    /// Lets this device use the user's own server as a mailbox, through
+    /// `courier`, and goes on with the server that is kept in the state
+    /// folder, if there is one.
+    pub fn use_mailbox(self: &Arc<Self>, courier: Courier) {
+        *lock(&self.mailbox.courier) = Some(courier);
+        let kept = Run::load(lock(&self.state).dir());
+        let status = |address: &str, state| MailboxStatus {
+            address: address.to_owned(),
+            state,
+            last: None,
+            went_back: false,
+            trouble: false,
+            other_version: false,
+        };
+        match kept {
+            Ok(None) => return,
+            Ok(Some(run)) => {
+                let shown = status(run.mailbox.address().shown(), "connecting");
+                *lock(&self.mailbox.status) = Some(shown);
+                *lock(&self.mailbox.run) = Some(run);
+            }
+            Err(error) => {
+                self.log(&format!("the saved server could not be read: {error}"));
+                *lock(&self.mailbox.status) = Some(status("", "unreadable"));
+            }
+        }
+        self.round_soon();
+    }
+
+    /// How this device stands with the server; `None` when it uses none.
+    pub fn mailbox_status(&self) -> Option<MailboxStatus> {
+        lock(&self.mailbox.status).clone()
+    }
+
+    /// Ends a visit that runs and returns the connection.
+    fn take_mailbox(&self) -> MutexGuard<'_, Option<Run>> {
+        self.mailbox.cancel.store(true, Ordering::SeqCst);
+        let run = lock(&self.mailbox.run);
+        self.mailbox.cancel.store(false, Ordering::SeqCst);
+        run
+    }
+
+    /// Also uses the server at `address`: with a one-time code from it, when
+    /// it does not know this device yet. Waits for the server's answers. When
+    /// this fails, all stays as it was.
+    pub fn set_mailbox(self: &Arc<Self>, address: &str, code: &str) -> Result<(), SetMailbox> {
+        let courier = lock(&self.mailbox.courier).clone();
+        let courier = courier.ok_or(SetMailbox::Server(MailboxError::NotAServer))?;
+        let address = Address::parse(address).ok_or(SetMailbox::Address)?;
+        let mut run = self.take_mailbox();
+        let (device, folder) = {
+            let state = lock(&self.state);
+            (state.device.session_snapshot(), state.dir().to_owned())
+        };
+        let post = Posting {
+            courier,
+            ended: &|| self.stopped(),
+        };
+        let before = run.as_ref().map(|run| &run.mailbox);
+        let mailbox = at_once(pkm_mesh::mailbox::Mailbox::connect(
+            before, address, code, &device, &post,
+        ))
+        .map_err(SetMailbox::Server)?;
+        let mut next = Run::new(mailbox);
+        next.save(&folder).map_err(|error| {
+            self.log(&format!("the server could not be kept: {error}"));
+            SetMailbox::Save
+        })?;
+        let moved = run
+            .as_ref()
+            .is_some_and(|run| run.mailbox.address() != next.mailbox.address());
+        if moved && let Some(old) = run.as_mut() {
+            // The one before waits for this device no longer; without an
+            // answer it stops waiting by itself, after two months.
+            let _ = at_once(old.mailbox.leave(&device, &post));
+        }
+        *lock(&self.mailbox.status) = Some(MailboxStatus {
+            address: next.mailbox.address().shown().to_owned(),
+            state: "connecting",
+            last: None,
+            went_back: false,
+            trouble: false,
+            other_version: false,
+        });
+        *run = Some(next);
+        drop(run);
+        {
+            let mut timing = lock(&self.mailbox.timing);
+            (timing.failures, timing.not_before) = (0, None);
+        }
+        self.round_soon();
+        Ok(())
+    }
+
+    /// Stops using the server and tells it, if it can be reached. What only
+    /// the server had for others stays there for them.
+    pub fn leave_mailbox(&self) -> std::io::Result<()> {
+        let mut run = self.take_mailbox();
+        let (device, folder) = {
+            let state = lock(&self.state);
+            (state.device.session_snapshot(), state.dir().to_owned())
+        };
+        // First here: also without an answer it is off.
+        mailbox::forget(&folder)?;
+        let left = run.take();
+        *lock(&self.mailbox.status) = None;
+        let courier = lock(&self.mailbox.courier).clone();
+        if let (Some(mut left), Some(courier)) = (left, courier) {
+            let post = Posting {
+                courier,
+                ended: &|| self.stopped(),
+            };
+            if let Err(error) = at_once(left.mailbox.leave(&device, &post)) {
+                self.log(&format!("the server was not told: {error}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Goes to the server on a thread of its own, when it is time. A round
+    /// that comes too soon after a visit is made up for by one more.
+    fn visit_soon(self: &Arc<Self>) {
+        if lock(&self.mailbox.status).is_none() {
+            return;
+        }
+        {
+            let mut timing = lock(&self.mailbox.timing);
+            if timing.busy {
+                timing.again = true;
+                return;
+            }
+            let now = Instant::now();
+            if timing.failures > 0 && timing.not_before.is_some_and(|at| at > now) {
+                return;
+            }
+            timing.busy = true;
+        }
+        let service = Arc::clone(self);
+        self.track(std::thread::spawn(move || service.visits()));
+    }
+
+    fn visits(&self) {
+        let mut reconcile = false;
+        loop {
+            // The pause after the visit before, unless the service stops.
+            while !self.stopped()
+                && lock(&self.mailbox.timing)
+                    .not_before
+                    .is_some_and(|at| at > Instant::now())
+            {
+                reconcile = true;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            lock(&self.mailbox.timing).again = false;
+            let result = if self.stopped() {
+                Ok(())
+            } else {
+                self.visit(reconcile)
+            };
+            let mut timing = lock(&self.mailbox.timing);
+            match result {
+                Ok(()) => {
+                    timing.failures = 0;
+                    timing.not_before = Some(Instant::now() + mailbox::PAUSE);
+                }
+                // Another device was faster: again, from what it left.
+                Err(MailboxError::Overtaken | MailboxError::MembersChanged)
+                    if timing.failures < 5 =>
+                {
+                    timing.failures += 1;
+                    timing.not_before = Some(Instant::now() + mailbox::PAUSE);
+                    timing.again = true;
+                }
+                Err(_) => {
+                    timing.failures += 1;
+                    timing.not_before =
+                        Some(Instant::now() + backoff(self.settings.interval, timing.failures));
+                    timing.again = false;
+                }
+            }
+            if !timing.again || self.stopped() {
+                timing.busy = false;
+                return;
+            }
+        }
+    }
+
+    /// One visit to the server: takes what is there, saves it, shows it in the
+    /// folder, and leaves what the others lack. Requests go out with nothing
+    /// locked but the connection itself.
+    fn visit(&self, reconcile: bool) -> Result<(), MailboxError> {
+        let Some(courier) = lock(&self.mailbox.courier).clone() else {
+            return Ok(());
+        };
+        let mut guard = lock(&self.mailbox.run);
+        let Some(run) = guard.as_mut() else {
+            return Ok(());
+        };
+        let ended = || self.stopped() || self.mailbox.cancelled();
+        let post = Posting {
+            courier,
+            ended: &ended,
+        };
+        for (peer, (at, frontier)) in std::mem::take(&mut *lock(&self.mailbox.met)) {
+            run.mailbox.met(peer, frontier, at);
+        }
+        let result = self.visit_with(run, reconcile, &post);
+        if ended() {
+            return Ok(());
+        }
+        let folder = lock(&self.state).dir().to_owned();
+        if let Err(error) = run.save(&folder) {
+            self.log(&format!(
+                "what is known of the server was not kept: {error}"
+            ));
+        }
+        let now = contacts::now();
+        if let Some(status) = &mut *lock(&self.mailbox.status) {
+            match &result {
+                Ok(()) => (status.state, status.last) = ("on", Some(now)),
+                Err(MailboxError::Overtaken | MailboxError::MembersChanged) => {}
+                Err(error) => status.state = error.code(),
+            }
+            status.went_back = run.mailbox.went_back(now);
+            status.trouble = run.mailbox.trouble();
+            status.other_version = run.mailbox.other_version();
+        }
+        if let Err(error) = &result {
+            self.log(&format!("server: {error}"));
+        }
+        result
+    }
+
+    fn visit_with(
+        &self,
+        run: &mut Run,
+        reconcile: bool,
+        post: &Posting<'_>,
+    ) -> Result<(), MailboxError> {
+        let own = |message: String| {
+            self.log(&format!("server: {message}"));
+            MailboxError::Local
+        };
+        let mut snapshot = lock(&self.state).device.session_snapshot();
+        let before = snapshot.replica.frontier();
+        let fetched = at_once(run.mailbox.fetch(&mut snapshot, contacts::now(), post));
+        let snapshot = {
+            let mut state = lock(&self.state);
+            let news = fetched != Ok(Default::default()) || snapshot.replica.frontier() != before;
+            state.device.take_over(&snapshot).map_err(own)?;
+            // On disk before the others hear that it is here.
+            state.flush().map_err(|error| own(error.to_string()))?;
+            if news || reconcile {
+                let report =
+                    running::report(&mut state, &self.vault, "with the server", &|m| self.log(m))
+                        .map_err(own)?;
+                self.wrote(std::slice::from_ref(&report));
+            }
+            self.refresh(&state);
+            state.device.session_snapshot()
+        };
+        fetched?;
+        let still = |members: &BTreeSet<MemberKey>| {
+            let same = |state: &MeshState| state.device.roster.members().keys().eq(members);
+            match self.state.try_lock() {
+                Ok(state) => same(&state),
+                Err(TryLockError::Poisoned(poisoned)) => same(&poisoned.into_inner()),
+                Err(TryLockError::WouldBlock) => true,
+            }
+        };
+        let sent = run.mailbox.send(&snapshot, contacts::now(), post, &still);
+        at_once(sent).map(|_| ())
     }
 
     /// Notes the paths the mesh wrote to the folder.
@@ -1080,6 +1383,7 @@ impl MeshService {
         }
         if !self.stopped() {
             self.dial_internet(&met);
+            self.visit_soon();
         }
         // Auto-compaction trigger (mesh stress hunt, MESH-STRESS-03):
         // `flush()` is where a log past its byte budget is rewritten.
@@ -1119,7 +1423,9 @@ impl MeshService {
             self.soon.store(false, Ordering::SeqCst);
         }
         lock(&self.snapshot).next_round_at = None;
-        while rounds.is_some() && lock(&self.dials).values().any(|dial| dial.busy) {
+        while rounds.is_some()
+            && (lock(&self.dials).values().any(|dial| dial.busy) || lock(&self.mailbox.timing).busy)
+        {
             std::thread::sleep(Duration::from_millis(10));
         }
     }

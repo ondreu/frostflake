@@ -4019,6 +4019,7 @@ name = "pkm-mesh"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "base64 0.23.1",
  "bip39",
  "chacha20poly1305 0.10.1",
  "ed25519-dalek 2.2.0",
@@ -4055,12 +4056,15 @@ dependencies = [
 name = "pkm-mesh-native"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "getrandom 0.3.4",
  "netdev",
  "pkm-core",
  "pkm-mesh",
  "pkm-objects",
  "pkm-pairing",
+ "pkm-sync-native",
+ "pkm-sync-server",
  "pkm-vault-fs",
  "serde",
  "serde_json",
@@ -4068,6 +4072,7 @@ dependencies = [
  "snow",
  "socket2",
  "tempfile",
+ "tokio",
  "zeroize",
 ]
 
@@ -4256,10 +4261,12 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "ed25519-dalek 2.2.0",
  "futures-executor",
  "futures-util",
  "getrandom 0.3.4",
  "pkm-core",
+ "pkm-mesh",
  "pkm-pairing",
  "pkm-sync",
  "pkm-sync-keys",
@@ -4270,6 +4277,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tower",
  "ureq",
 ]
 

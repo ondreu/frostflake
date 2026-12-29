@@ -21,5 +21,9 @@ snow = "0.10.3"
 socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+pkm-sync-native = { path = "../pkm-sync-native" }
+pkm-sync-server = { path = "../pkm-sync-server" }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 pkm-objects = { path = "../pkm-objects" }
 tempfile = "3"
