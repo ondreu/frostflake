@@ -90,7 +90,7 @@ impl UreqHttp {
 pub fn mailbox_courier(
     ca_pem: Option<&[u8]>,
 ) -> Result<
-    impl Fn(pkm_mesh::mailbox::Request<'_>) -> Result<(u16, Vec<u8>), String> + Send + Sync + 'static,
+    impl Fn(pkm_mesh::mailbox::Request<'_>) -> Result<(u16, Vec<u8>), String> + Send + Sync + use<>,
     String,
 > {
     let http = std::sync::Mutex::new(UreqHttp::new(trusted_roots(ca_pem)?));

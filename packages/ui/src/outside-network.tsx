@@ -17,7 +17,7 @@ import { SyncSteps } from "./sync-page";
 const steps = [t("sync.relay.step.server", "Your server"), t("sync.relay.step.start", "Start the relay"), t("sync.relay.step.link", "Connect")];
 
 /** Text to take to the server, with a button that copies it. */
-function Copyable({ label, text }: { label: string; text: string }) {
+export function Copyable({ label, text }: { label: string; text: string }) {
   const [copied, setCopied] = useState("");
   const copy = () => navigator.clipboard.writeText(text).then(
     () => setCopied(t("sync.relay.copied", "Copied")),

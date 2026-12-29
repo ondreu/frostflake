@@ -1,6 +1,7 @@
 import { meshSummary, seenAgo, type DeviceMap } from "./devices.ts";
 import { PUBLIC_RELAY, type RelayStanding } from "./pairing-copy.ts";
 import { t } from "./i18n.ts";
+import { mailboxWorks, type MailboxView } from "./mailbox-view.ts";
 
 // Settings → Sync at a glance: what the top card says for each sync state.
 // Apart from React so node --test covers every state.
@@ -64,8 +65,17 @@ export function serverGlance(status: ServerSyncView, server?: string | null): Sy
   }
 }
 
+/** No other device is on, and the user's own server keeps the changes for them. */
+function throughMailbox(map: DeviceMap, mailbox: MailboxView): SyncGlance {
+  const through = t("sync.glance.throughHost", "Through {server}", { server: mailbox.address });
+  return { tone: "ok", title: t("sync.glance.mailbox", "Synced with your server"), lines: [
+    mailbox.last === null ? through : `${lastSynced(Math.max(0, map.as_of - mailbox.last))} · ${through.replace(/^./, (c) => c.toLowerCase())}`,
+    t("sync.glance.mailboxHint", "Your other devices get the changes from it when they are on."),
+  ] };
+}
+
 /** Sync straight between the user's devices. */
-export function meshGlance(map: DeviceMap): SyncGlance {
+export function meshGlance(map: DeviceMap, mailbox: MailboxView | null = null): SyncGlance {
   const others = map.devices.filter((device) => device.status === "member");
   const active = others.filter((device) => device.active);
   const direct = active.length && active.every((device) => device.via === "relay")
@@ -87,6 +97,7 @@ export function meshGlance(map: DeviceMap): SyncGlance {
     tone: "busy", title: t("sync.glance.alone", "Only this device so far"),
     lines: [t("sync.glance.aloneHint", "Add your other device below to start syncing.")],
   };
+  if (!active.length && mailboxWorks(mailbox)) return throughMailbox(map, mailbox!);
   const met = Math.max(...others.map((device) => device.last_session_at ?? -1));
   const lines = met < 0 ? [direct] : [`${lastSynced(Math.max(0, map.as_of - met))} · ${direct.replace(/^./, (c) => c.toLowerCase())}`];
   return active.length
@@ -96,13 +107,15 @@ export function meshGlance(map: DeviceMap): SyncGlance {
 }
 
 /** The same for a browser, which has only the relay and only while its tab is open. */
-export function browserGlance(map: DeviceMap, relay: RelayStanding | null): SyncGlance {
-  const glance = meshGlance(map);
+export function browserGlance(map: DeviceMap, relay: RelayStanding | null, mailbox: MailboxView | null = null): SyncGlance {
+  const glance = meshGlance(map, mailbox);
   const others = map.devices.filter((device) => device.status === "member");
   if (glance.tone === "trouble") return map.state === "error" && !map.this_removed && !map.removal_unsaved
     ? { ...glance, title: t("sync.glance.browserProblem", "Sync could not read or write this browser's storage") } : glance;
   if (map.state !== "starting" && !others.length) return map.devices.length === 1 ? glance : { ...glance,
     lines: [t("sync.glance.browserAlone", "Your other devices were removed from the group.")] };
+  // The relay's troubles hold nothing up then; its own line below tells them.
+  if (map.state !== "starting" && mailboxWorks(mailbox)) return others.some((device) => device.active) ? glance : throughMailbox(map, mailbox!);
   const open = t("sync.glance.browserOpen", "Changes travel only while this tab and another device with the app open are online at the same time. Until then they wait here.");
   if (relay?.state === "unreachable") return { tone: "trouble",
     title: t("sync.glance.browserNoRelay", "The relay cannot be reached"), lines: [open] };
@@ -119,9 +132,10 @@ export function browserGlance(map: DeviceMap, relay: RelayStanding | null): Sync
 }
 
 /** The same in the corner: never "Synced" while nothing can sync. */
-export function browserSummary(map: DeviceMap, relay: RelayStanding | null): ReturnType<typeof meshSummary> {
-  const summary = meshSummary(map);
-  if (summary.tone === "trouble" || map.state === "starting") return summary;
+export function browserSummary(map: DeviceMap, relay: RelayStanding | null, mailbox: MailboxView | null = null): ReturnType<typeof meshSummary> {
+  const server = mailboxWorks(mailbox);
+  const summary = meshSummary(map, server);
+  if (server || summary.tone === "trouble" || map.state === "starting") return summary;
   if (!relay) return { tone: "trouble", label: t("sync.pill.withoutRelay", "No relay") };
   if (relay.state === "refused") return { tone: "trouble", label: t("sync.pill.refused", "Relay refused") };
   return relay.state === "unreachable" ? { tone: "trouble", label: t("sync.pill.noRelay", "Relay not reached") } : summary;

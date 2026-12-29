@@ -871,7 +871,10 @@ the server (`mailbox-code`). A device that the box already lists as a member nee
 only the address. A code always works, also when the server is new or was taken
 over by a device removed since; it empties the box, and the devices fill it. Off
 again takes this device's note away; when the last one leaves, the server deletes
-the box.
+the box. An app recognises a server that can do this by `GET /v1/mailbox`. The
+app keeps the address and how far the devices were, without a code or a key: in
+a 0600 file in the device's state folder, and in the browser's storage beside
+the rest of the device's state.
 
 **What the server sees:** the box's name, the devices' public keys and so how
 many there are, which device comes when, from which address, how many parcels it
@@ -886,8 +889,15 @@ held or one that does not fit. What was held back is asked for again, and a list
 that went back is noticed.
 
 **Not solved here:** a device does not learn the server's address from the
-others, and a server on its own does not restore a notebook when all devices are
-gone. A device that made the only copy of a change, left it in the box and never
+others. What only travels between own devices or is asked from a member (AI
+setup, chats, versions kept elsewhere) still needs both on at the same time. An
+edit from the last seconds before the app closes goes out when it opens again.
+Turning sync between devices off altogether does not tell the server, which then
+counts the device for 60 days. `pkm-mcp` uses a server that the app set up and
+cannot set one up itself. And a server on its own does not restore a notebook when all devices are
+gone.
+
+A device that made the only copy of a change, left it in the box and never
 came back is the reason a parcel waits for as long as one that lacks it is
 expected.
 

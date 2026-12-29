@@ -36,6 +36,8 @@ use crate::{
     pair::Window,
 };
 
+mod mailbox;
+
 /// Seconds between rounds, as in the apps; a write starts one at once.
 const INTERVAL: u64 = 30;
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
@@ -200,6 +202,7 @@ struct Private {
 
 pub struct Inner {
     private: RefCell<Private>,
+    mailbox: mailbox::Side,
     host: MeshHost,
     secret: [u8; 32],
     state: Live<State>,
@@ -436,6 +439,8 @@ impl Inner {
         state.flush(&self.host).await?;
         let peer = outcome.map_err(|error| format!("{error:?}"));
         if let Ok(outcome) = &peer {
+            let since = (now(), snapshot.replica.frontier());
+            self.mailbox.met.borrow_mut().insert(outcome.peer, since);
             let (received, sent) = (outcome.received, outcome.sent);
             state
                 .contacts
@@ -578,6 +583,7 @@ impl Inner {
                 drop(shown);
                 if done.is_ok() {
                     self.dial();
+                    self.visit_soon();
                 }
                 self.host.changed(Vec::new());
             }
@@ -613,6 +619,7 @@ impl Mesh {
         applied: Option<Vec<u8>>,
         unsettled: &str,
         contacts: &str,
+        mailbox: &str,
     ) -> Result<Mesh, JsError> {
         let secret: [u8; 32] = secret
             .try_into()
@@ -636,6 +643,7 @@ impl Mesh {
             host,
             secret,
             private: RefCell::default(),
+            mailbox: mailbox::Side::open(mailbox),
             state: Live::new(State {
                 // A record that was cut off is dropped by the next save.
                 persisted: kept,
@@ -672,6 +680,7 @@ impl Mesh {
     /// (`online`), which also ends every wait.
     pub async fn round_soon(&self, online: bool) {
         if online {
+            self.0.mailbox.no_wait();
             for dial in self.0.dials.borrow_mut().values_mut() {
                 (dial.failures, dial.not_before) = (0, None);
             }
@@ -694,6 +703,17 @@ impl Mesh {
         if let Some(shown) = shown.filter(|window| window.shows_code()) {
             let _ = self.add_device(shown.notebook()).await;
         }
+    }
+
+    /// Also uses the user's own server at `address`, with a one-time code from
+    /// it when it does not know this device yet. Rejects with a code.
+    pub async fn set_mailbox(&self, address: String, code: String) -> Result<(), JsError> {
+        let set = self.0.set_mailbox(&address, &code).await;
+        set.map_err(JsError::new)
+    }
+
+    pub async fn leave_mailbox(&self) -> Result<(), JsError> {
+        self.0.leave_mailbox().await.map_err(JsError::new)
     }
 
     /// Shows a code for a new device, in place of one before it;
@@ -764,6 +784,7 @@ impl Mesh {
         serde_json::json!({
             "map": map,
             "relay": relay,
+            "mailbox": self.0.mailbox.status(),
             "conflicts": shown.conflicts,
             "problem": shown.problem,
         })

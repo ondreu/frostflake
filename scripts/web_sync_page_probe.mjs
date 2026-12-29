@@ -32,6 +32,7 @@ import { AddDevice } from "${ui}/pairing.tsx";
 import { SyncStatusCard, SyncWays } from "${ui}/sync-page.tsx";
 import { SyncRules } from "${ui}/sync-rules.tsx";
 import { OutsideNetwork } from "${ui}/outside-network.tsx";
+import { OwnServer } from "${ui}/own-server.tsx";
 import { DeviceMapView } from "${ui}/device-map.tsx";
 import { offGlance, serverGlance, meshGlance } from "${ui}/sync-view.ts";
 const query = new URLSearchParams(location.search), state = query.get("state"), phone = query.has("phone");
@@ -91,6 +92,12 @@ const relayHost = { relay: async () => relay, setRelay: async (link) => {
   if (link === "bad") throw new Error("The relay answered but did not accept the link.");
   relay = link === null ? { host: null, state: "off" } : { host: "relay.example.com", state: "connected" };
 } };
+const box = query.get("box");
+let mailbox = box ? { address: "sync.example.com", state: box, last: Math.floor(Date.now() / 1000) - 130, went_back: false, trouble: false, other_version: false, ...JSON.parse(query.get("more") ?? "{}") } : null;
+const mailboxHost = { mailbox: async () => mailbox, leaveMailbox: async () => { mailbox = null; }, setMailbox: async (address, code) => {
+  if (code === "bad") throw new Error("This code is not right, was used already, or is more than an hour old. Print a new one on the server.");
+  mailbox = { address: "sync.example.com", state: "connecting", last: null, went_back: false, trouble: false, other_version: false };
+} };
 const devices = h(SetCard, { title: "Devices" }, h(ServerDevices, { host, thisDevice: "Laptop" }), h(ServerAddDevice, { host }));
 const rules = h(SyncRules, { host: notes });
 // The page of one choice is open at first, as after a click on it; \`top\` stays on the choices.
@@ -122,6 +129,7 @@ const states = {
     { tooLarge: ["Attachments/A very long video name from the summer.mp4"], restore: { old_sequence: 42, new_sequence: 7 } }),
   mesh: () => meshed({}, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map, onRemove: async (list) => { if (query.has("fail")) throw new Error("Try again."); window.removed = list; } }), h(AddDevice, { host }))),
   outside: () => h(SetCard, { title: "Outside your home network" }, h(OutsideNetwork, { host: relayHost, refresh: 0 })),
+  "own-server": () => h(SetCard, { title: "Your own server" }, h(OwnServer, { host: mailboxHost, refresh: 0 })),
   "mesh-unsaved": () => meshed({ removal_unsaved: true }, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, removal_unsaved: true }, onRemove: async () => {} }))),
   "mesh-removed": () => meshed({ this_removed: true }, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, this_removed: true }, onRemove: async () => {} }))),
 };
@@ -515,6 +523,33 @@ try {
     await outside.getByRole("radio", { name: /^Off/ }).click();
     await outside.getByText("Connected to relay.frostflake.dev").waitFor({ state: "detached" });
     await outside.close();
+    // The user's own server beside the devices: one step, one line, and off again.
+    const mine = await visit("own-server");
+    await mine.getByText("With your own sync server, your devices also sync when they are never on at the same time.").waitFor();
+    assert.equal(await mine.locator(".own-server input").count(), 0, "no fields before a choice");
+    await look(mine, "own-server-off");
+    await choose(mine, "Also use my server");
+    await mine.getByLabel("Server address").fill("https://sync.example.com");
+    await mine.getByLabel("Code from the server").fill("bad");
+    await choose(mine, "Connect");
+    await mine.getByRole("alert").filter({ hasText: "This code is not right" }).waitFor();
+    assert.equal(await mine.getByLabel("Server address").inputValue(), "https://sync.example.com", "nothing has to be typed again");
+    await look(mine, "own-server-wrong");
+    await mine.getByLabel("Code from the server").fill("");
+    await choose(mine, "Connect");
+    await mine.getByText("Connecting to sync.example.com…").waitFor();
+    await look(mine, "own-server-connecting");
+    await choose(mine, "Turn off");
+    await mine.getByRole("button", { name: "Also use my server" }).waitFor();
+    await mine.close();
+    for (const [box, more, words, again] of [["on", "{}", "Last synced 2 min ago", 0], ["offline", "{}", "does not answer", 0], ["gone", "{}", "no longer knows", 1],
+      ["refused", "{}", "does not let this device in", 1], ["full", "{}", "no room left", 0], ["on", '{"trouble":true}', "was left out", 0]]) {
+      const state = await visit("own-server", `&box=${box}&more=${encodeURIComponent(more)}`);
+      await state.getByText(words).waitFor();
+      assert.equal(await state.getByRole("button", { name: "Connect again" }).count(), again, box);
+      await look(state, `own-server-${more === "{}" ? box : "trouble"}`);
+      await state.close();
+    }
     const trouble = await visit("outside", "&relay=unreachable");
     await trouble.getByText("does not answer").waitFor();
     await look(trouble, "outside-trouble");

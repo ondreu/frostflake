@@ -1034,7 +1034,12 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   needed it turns it on and says so. With Off or an own relay it is never used. Own relay opens three steps (what you need and your
   domain; the file and two commands for the server; paste the link, tested
   before it counts) with a way straight to the last step for the next device.
-  Once on, it shows the relay's host and state, never the link. The device map, key fingerprints, own file rules, values by hand and details
+  Once on, it shows the relay's host and state, never the link. "Your own server"
+  comes next, on every platform: one step, Also use my server, with the address
+  and a code (only the first device needs one) and the command that prints it.
+  Then one line says how the server is and when this device last synced through
+  it, with Turn off, and Connect again when a new code is needed. While the
+  server works, nothing says that the app waits for other devices. The device map, key fingerprints, own file rules, values by hand and details
   are folded.
 
 ## Mobile

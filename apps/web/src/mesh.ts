@@ -7,6 +7,7 @@ import { t } from "../../../packages/ui/src/i18n.ts";
 import type { PendingConflict } from "../../../packages/ui/src/host.ts";
 import type { PairingStatus } from "../../../packages/ui/src/pairing.tsx";
 import { USE_PUBLIC_RELAY, type RelayView } from "../../../packages/ui/src/relay-setup.ts";
+import { mailboxProblem, type MailboxView } from "../../../packages/ui/src/mailbox-view.ts";
 import { codeProblem, relayProblem } from "./mesh-words.ts";
 import { MeshClient } from "./mesh-client.ts";
 import { meshLock } from "./mesh-state.ts";
@@ -256,6 +257,20 @@ export class WebMesh {
   async setRelay(link: string | null) {
     await this.ask(["setRelay", link ?? USE_PUBLIC_RELAY]).catch((error: Error) => {
       throw new Error(relayProblem(error.message));
+    });
+  }
+
+  mailbox = async (): Promise<MailboxView | null> => this.status?.mailbox ?? null;
+
+  async setMailbox(address: string, code: string) {
+    await this.ask(["setMailbox", address, code]).catch((error: Error) => {
+      throw new Error(mailboxProblem(error.message, true));
+    });
+  }
+
+  async leaveMailbox() {
+    await this.ask(["leaveMailbox"]).catch((error: Error) => {
+      throw new Error(mailboxProblem(error.message, true));
     });
   }
 

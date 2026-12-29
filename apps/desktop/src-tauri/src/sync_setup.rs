@@ -1161,6 +1161,11 @@ pub fn start_mesh(
         "pkm-desktop: serverless sync, listening on {}",
         service.listening()
     );
+    // With the same trust as a notebook that syncs through a server alone.
+    match pkm_sync_native::mailbox_courier(None) {
+        Ok(courier) => service.use_mailbox(Arc::new(courier)),
+        Err(error) => log_line!("pkm-desktop: mesh: the user's server: {error}"),
+    }
     service.spawn();
     let announce = config.discover.map(|port| {
         config
@@ -1864,6 +1869,81 @@ pub async fn mesh_relay(
     let run = session.get().and_then(|open| open.mesh());
     // Waits while a relay is being replaced, so not on the window's thread.
     run_blocking(move || Ok(run.and_then(|run| run.relay_view()))).await
+}
+
+/// The user's own server beside sync between the devices, for Settings → Sync.
+#[derive(Serialize)]
+pub struct MailboxView {
+    address: String,
+    state: &'static str,
+    last: Option<u64>,
+    went_back: bool,
+    trouble: bool,
+    other_version: bool,
+}
+
+/// How this device stands with it; `None` when it uses none.
+#[tauri::command]
+pub fn mesh_mailbox(session: tauri::State<'_, Session>) -> Option<MailboxView> {
+    let run = session.get()?.mesh()?;
+    let status = run.service.mailbox_status()?;
+    Some(MailboxView {
+        address: status.address,
+        state: status.state,
+        last: status.last,
+        went_back: status.went_back,
+        trouble: status.trouble,
+        other_version: status.other_version,
+    })
+}
+
+/// Also uses the server at `address`, with a one-time code from it when it does
+/// not know this device yet. When it fails nothing changes; the app has the
+/// words for the codes (`mailboxProblem`).
+#[tauri::command]
+pub async fn mesh_set_mailbox(
+    session: tauri::State<'_, Session>,
+    address: String,
+    code: String,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    run_blocking(move || {
+        let run = running(&open)?;
+        let set = run.service.set_mailbox(&address, &code);
+        set.map_err(|error| CommandError::Failed {
+            code: match error.code() {
+                "address" => "mailbox_address",
+                "offline" => "mailbox_offline",
+                "not_a_server" => "mailbox_not_a_server",
+                "gone" => "mailbox_gone",
+                "refused" => "mailbox_refused",
+                "wrong_code" => "mailbox_wrong_code",
+                "too_many" => "mailbox_too_many",
+                "full" => "mailbox_full",
+                "not_a_member" => "mailbox_not_a_member",
+                "save" => "mailbox_save",
+                _ => "mailbox_server_error",
+            },
+            message: "The server could not be connected.".into(),
+        })
+    })
+    .await
+}
+
+/// Stops using the server.
+#[tauri::command]
+pub async fn mesh_leave_mailbox(session: tauri::State<'_, Session>) -> Result<(), CommandError> {
+    let open = session.current()?;
+    run_blocking(move || {
+        running(&open)?.service.leave_mailbox().map_err(|error| {
+            log_line!("pkm-desktop: mesh: the user's server: {error}");
+            failed(
+                "mailbox_not_saved",
+                "This could not be saved. Check that the app's storage is writable, then try again.",
+            )
+        })
+    })
+    .await
 }
 
 /// Does `first`, then `second`; when either fails, `back` restores what was.

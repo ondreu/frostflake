@@ -4,6 +4,7 @@ import type { ScanResult } from "../../../packages/ui/src/code-scanner";
 import type { JoinHost, JoinStatus, PairingStatus } from "../../../packages/ui/src/pairing";
 import { allowNetwork, keepAwake } from "./phone-shell";
 import { USE_PUBLIC_RELAY, type RelayHost, type RelayView } from "../../../packages/ui/src/relay-setup";
+import { mailboxProblem, type MailboxHost, type MailboxView } from "../../../packages/ui/src/mailbox-view";
 import type {
   KitView, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
 } from "../../../packages/ui/src/sync-setup";
@@ -83,6 +84,18 @@ export const tauriSyncSetup: SyncSetupHost = {
 
 /** The same on a phone, which can scan a code. */
 export const phoneSyncSetup: SyncSetupHost = { ...tauriSyncSetup, joining: phoneJoin, readCode: phoneJoin.readCode };
+
+/** The user's own server beside sync between the devices. */
+export const tauriMailbox: MailboxHost = {
+  mailbox: () => invoke<MailboxView | null>("mesh_mailbox"),
+  setMailbox: async (address, code) => {
+    await allowNetwork();
+    await invoke("mesh_set_mailbox", { address, code }).catch((error: { code?: string }) => {
+      throw error.code?.startsWith("mailbox_") ? new Error(mailboxProblem(error.code.slice("mailbox_".length))) : error;
+    });
+  },
+  leaveMailbox: () => invoke("mesh_leave_mailbox"),
+};
 
 /** The path beyond the local network. The link holds the relay's token: it goes in, never out. */
 export const tauriRelay: RelayHost = {

@@ -169,7 +169,7 @@ function MeshPill({ host, reread, conflicts }: { host: NoteHost; reread: () => v
     latest.current();
   }, [writes, conflicts]);
   if (!map) return null;
-  const summary = browserSummary(map, status?.relay ?? null);
+  const summary = browserSummary(map, status?.relay ?? null, status?.mailbox ?? null);
   const review = reviewCount > 0 && summary.tone !== "trouble";
   return <SyncPill tone={review ? "trouble" : summary.tone} label={review ? reviewLabel(reviewCount) : summary.label} state={map.state} />;
 }
