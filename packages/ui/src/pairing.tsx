@@ -229,9 +229,12 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
   const wasOpen = useRef(false);
   /** Counts what the user did: an answer from before that is old. */
   const turn = useRef(0);
+  /** While a code is being taken back, the host may still tell of it. */
+  const leaving = useRef(false);
 
   // Follows an open window, including one opened before this view.
   usePoll(useCallback(async () => {
+    if (leaving.current) return;
     const asked = turn.current;
     const next = await host.pairing();
     if (asked !== turn.current) return;
@@ -266,11 +269,15 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
     setScanning(false);
     setStatus(await host.addDevice());
   });
+  const takeBack = async () => {
+    setStatus(null);
+    leaving.current = true;
+    try { await host.cancelPairing(); } finally { leaving.current = false; }
+  };
   const enter = () => act(async () => {
     setEntering(true);
     setCode("");
-    setStatus(null);
-    await host.cancelPairing();
+    await takeBack();
   });
   const find = (text: string) => act(async () => {
     setScanning(false);
@@ -280,8 +287,7 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
   const close = () => act(async () => {
     setEntering(false);
     setScanning(false);
-    setStatus(null);
-    await host.cancelPairing();
+    await takeBack();
   });
   const answer = (approve: boolean) => act(async () => {
     if (approve && own) sayOwn(own.device, own.own);
