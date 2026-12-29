@@ -97,6 +97,10 @@ impl SyncRules {
         if path.is_empty() || path_key(path) == path_key(SETTINGS_PATH) {
             return false;
         }
+        // The properties kept beside a canvas, drawing or table sync exactly
+        // when the file does: one without the other is of no use there.
+        let owner = pkm_core::companion::companion_owner(path);
+        let path = owner.as_deref().unwrap_or(path);
         if self.settings.include.iter().any(|p| glob(p, path)) {
             return false;
         }
@@ -194,6 +198,29 @@ fn wild(pattern: &str, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_properties_beside_a_file_sync_exactly_when_the_file_does() {
+        let settings = SyncSettings {
+            exclude: vec!["*.canvas".into(), ".*".into(), "Private/*.csv".into()],
+            ..SyncSettings::default()
+        };
+        let rules = SyncRules::new(settings);
+        for (path, companion) in [
+            ("A/Map.canvas", "A/.Map.canvas.properties.md"),
+            ("A/Data.csv", "A/.Data.csv.properties.md"),
+            ("Private/Data.csv", "Private/.Data.csv.properties.md"),
+            (".trash/Data.csv", ".trash/.Data.csv.properties.md"),
+        ] {
+            assert_eq!(
+                syncable(path, &rules),
+                syncable(companion, &rules),
+                "{path}"
+            );
+        }
+        assert!(syncable("A/.Data.csv.properties.md", &rules));
+        assert!(!syncable("A/.Map.canvas.properties.md", &rules));
+    }
 
     #[test]
     fn hidden_folders_sync_except_the_default_exclusions() {

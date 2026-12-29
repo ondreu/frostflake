@@ -359,7 +359,8 @@ try {
   await swipe(60);
   assert.equal(await toolbar.getAttribute("data-state"), "compact");
 
-  // Edit and save; every byte outside the replaced range stays identical.
+  // Edit and save; every byte outside the replaced range stays identical, but for
+  // the day the first edit of a daily note writes into it.
   const before = await bytes(page, notePath);
   await selectText(page, "Thursday", "Thursday note");
   await save(page);
@@ -367,9 +368,10 @@ try {
   const needle = Buffer.from("Thursday");
   const at = expected.indexOf(needle);
   assert.ok(at >= 0, "the note contains the edited text");
-  const wanted = Buffer.concat([expected.subarray(0, at), Buffer.from("Thursday note"), expected.subarray(at + needle.length)]);
+  const dayLine = Buffer.from(`date: ${notePath.match(/\d{4}-\d{2}-\d{2}/)[0]}\r\n`), close = expected.indexOf("\r\n---\r\n") + 2;
+  const wanted = Buffer.concat([expected.subarray(0, close), dayLine, expected.subarray(close, at), Buffer.from("Thursday note"), expected.subarray(at + needle.length)]);
   const after = await waitForBytes(page, notePath, wanted);
-  assert.equal(after.length, expected.length + 5);
+  assert.equal(after.length, expected.length + 5 + dayLine.length);
   assert.equal(sha256(after), sha256(wanted));
   assert.equal(await page.locator(".phone-doc .note-header").count(), 1, "the note stays open after saving");
 

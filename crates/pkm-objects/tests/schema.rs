@@ -531,3 +531,58 @@ fn a_new_notebook_has_no_pages_and_the_guide_has_every_kind() {
     ];
     assert_eq!(kinds, wanted);
 }
+
+/// Several links are a list in the note. A list becomes one without a value
+/// being touched, and one link goes in as the first of several.
+#[test]
+fn a_link_property_may_hold_several() {
+    let source = "---\ntype: Meeting\nattendees:\n  - Ada\n  - \"[[Bo]]\"\n---\n";
+    let next = template(
+        source,
+        json!({"action": "define", "key": "attendees", "kind": "link", "target": "Person", "many": true}),
+    )
+    .unwrap();
+    assert!(
+        next.contains("attendees:\n  - Ada\n  - \"[[Bo]]\"\n"),
+        "{next}"
+    );
+    assert!(next.contains("many"), "{next}");
+    let kind = definition_of(&next)
+        .unwrap()
+        .into_type("Templates/Meeting.md", &[])
+        .unwrap();
+    let property = &kind.properties[0];
+    assert_eq!(property.kind, PropertyKind::Link);
+    assert!(property.many);
+    assert_eq!(property.target.as_deref(), Some("Person"));
+    assert_eq!(property.value_kind(), PropertyKind::List);
+
+    let bad = json!({"action": "add", "key": "n", "kind": "text", "many": true});
+    assert!(change(bad).validate().is_err());
+    assert_eq!(
+        pkm_objects::split_items("[[Smith, Ada]], Bo ,, [[C|c, d]]").collect::<Vec<_>>(),
+        ["[[Smith, Ada]]", "Bo", "[[C|c, d]]"]
+    );
+}
+
+/// The template a new notebook starts with says what the built-in type says.
+#[test]
+fn the_meeting_a_notebook_starts_with_links_to_several_people() {
+    let source = pkm_objects::default_template("Meeting").unwrap().to_owned();
+    let kinds = pkm_objects::definitions_from_templates(&[("Templates/Meeting.md".into(), source)]);
+    let attendees = kinds[0]
+        .properties
+        .iter()
+        .find(|property| property.key == "attendees")
+        .unwrap();
+    assert_eq!(attendees.kind, pkm_objects::PropertyKind::Link);
+    assert_eq!(attendees.target.as_deref(), Some("Person"));
+    assert!(attendees.many);
+    // The day the template fills in is a property of the type, not of one note.
+    let held_on = kinds[0]
+        .properties
+        .iter()
+        .find(|property| property.key == "held_on")
+        .unwrap();
+    assert_eq!(held_on.kind, pkm_objects::PropertyKind::Date);
+}

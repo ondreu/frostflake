@@ -118,6 +118,7 @@ fn every_change() -> Vec<BulkChange> {
             key: "author".into(),
             kind: pkm_objects::PropertyKind::List,
             target: None,
+            many: false,
         },
         BulkChange::DefaultTemplate {
             name: "Book".into(),

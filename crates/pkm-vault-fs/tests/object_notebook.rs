@@ -27,6 +27,7 @@ fn add() -> SchemaChange {
         target: None,
         choices: None,
         stars: None,
+        many: false,
         auto: false,
     }
 }

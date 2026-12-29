@@ -1297,6 +1297,7 @@ fn type_kind_from_request(
                             .get("stars")
                             .and_then(|value| serde_json::from_value(value.clone()).ok()),
                         auto: item.get("auto").and_then(|value| value.as_bool()) == Some(true),
+                        many: item.get("many").and_then(|value| value.as_bool()) == Some(true),
                     }
                 })
                 .collect::<Vec<_>>()
@@ -1782,6 +1783,27 @@ struct CreateNoteRequest {
 /// Creates one plain note through the shared core (the same planner and
 /// bytes as MCP `create_note`), and reports its path. A second create of
 /// the same note is `exists`.
+/// Writes the first properties of a canvas, drawing or table into the hidden
+/// note beside it, which is then an ordinary note to read and edit.
+#[tauri::command]
+async fn create_companion(
+    session: tauri::State<'_, Session>,
+    path: String,
+    source: String,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        let receipt = vault.create_companion(&path, &source)?;
+        let note = vault.read_note(&receipt.path)?;
+        Ok(Snapshot::new(receipt.path, note))
+    })
+    .await;
+    session.wrote();
+    result
+}
+
 #[tauri::command]
 async fn create_note(
     session: tauri::State<'_, Session>,
@@ -5810,6 +5832,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         create_object,
         create_type_template,
         ensure_object_base,
+        create_companion,
         create_note,
         list_templates,
         insert_template,
@@ -6556,6 +6579,21 @@ mod many_answer_tests {
 
     /// What `Answer` in the UI's host.ts reads: a change that the disk did not
     /// confirm still carries what Undo needs.
+    #[test]
+    fn a_link_that_allows_several_keeps_that() {
+        let asked = serde_json::json!({"name": "Meeting", "properties": [
+            {"key": "attendees", "kind": "link", "target": "Person", "many": true},
+            {"key": "project", "kind": "link", "target": "Project"},
+        ]});
+        let made = super::type_kind_from_request(&asked).unwrap_or_else(|_| panic!("refused"));
+        let many: Vec<bool> = made
+            .properties
+            .iter()
+            .map(|property| property.many)
+            .collect();
+        assert_eq!(many, [true, false]);
+    }
+
     #[test]
     fn an_unconfirmed_change_is_an_answer_with_what_was_done() {
         let json = |answer: Result<pkm_vault_fs::Written<&str>, VaultError>| {

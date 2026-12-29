@@ -136,6 +136,7 @@ rest2() {
   node scripts/web_settings_about.mjs "$@"
   node scripts/web_updates_look.mjs
   node scripts/web_leave_probe.mjs
+  node scripts/web_scene_probe.mjs
   node scripts/web_settings_probe.mjs "$@"
   node scripts/web_sync_page_probe.mjs "$@"
   node scripts/web_search_index_probe.mjs "$@"
@@ -166,6 +167,7 @@ rest2() {
 # Half of what rest2 was: together they ran into the job's 30-minute limit (December 23).
 rest3() {
   node scripts/web_object_pages_probe.mjs
+  node scripts/web_properties_probe.mjs
   node scripts/web_error_detail_probe.mjs
   node scripts/web_ai_surfaces_probe.mjs "$@"
   node scripts/web_ai_chat_probe.mjs "$@"

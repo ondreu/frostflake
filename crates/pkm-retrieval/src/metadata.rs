@@ -2920,7 +2920,7 @@ fn checked_set(
     let mut checked = Map::new();
     for (key, value) in set {
         let normalized = match kind.properties.iter().find(|property| property.key == *key) {
-            Some(property) => property_value(key, property.kind, value)?,
+            Some(property) => property_value(key, property.value_kind(), value)?,
             None => value.clone(),
         };
         checked.insert(key.clone(), normalized);

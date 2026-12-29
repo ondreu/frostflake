@@ -10,6 +10,7 @@ import { keptMine } from "./text-hunks.ts";
 import { visibleSource } from "./selection";
 import { type DraftItem } from "./batch-item";
 import { BaseView, type BaseTarget } from "./bases";
+import { hasProperties } from "./companion.ts";
 import { AttachmentSections, CustomiseSections, InfoSection, NoteSections, PeekMain, PropertiesSection } from "./context-panel";
 import { jumpInSource, OutlineSection } from "./outline-section";
 import { BacklinkChip, BacklinkCount, linksAndInfo, NoteSheet } from "./note-sheet";
@@ -105,10 +106,10 @@ import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks }
 import { TaskStoreContext, TaskToast } from "./task-parts";
 import { tagsOf } from "./note-tags.ts";
 import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
-import { taskNotice } from "./task-actions.ts";
+import { movedStatus, taskNotice } from "./task-actions.ts";
 import { widgetTask, type WidgetNews, type WidgetOpening } from "./tasks-widget.ts";
 import { TrashView } from "./trash-view";
-import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
+import { movedCopy, movedToTrashUndo, missingNoteCopy } from "./display-copy";
 import { showBodyStatus } from "./editor-status.ts";
 import { badgeText, openCount } from "./tasks-model";
 import { importFiles, pickFiles } from "./file-upload.ts";
@@ -177,6 +178,7 @@ export type EditorProps = {
 
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
 // The canvas editor is its own chunk, loaded when a canvas opens.
+const FileProperties = lazy(() => import("./file-properties"));
 const InboxRules = lazy(() => import("./rules-settings").then((module) => ({ default: module.InboxRules })));
 const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ default: module.CanvasView })));
 const ArtifactPage = lazy(() => import("./artifact-page"));
@@ -525,7 +527,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     void tasks.reload();
   }
   useEffect(() => {
-    const changed = () => { refreshFiles(); void tasks.reload(); };
+    // The note a task went into may be open: it shows it at once.
+    const changed = (event: Event) => {
+      const path = (event as CustomEvent<{ path?: string } | null>).detail?.path;
+      if (path) taskFileChanged(path); else refreshFiles();
+      void tasks.reload();
+    };
     window.addEventListener(TASKS_CHANGED_EVENT, changed);
     return () => window.removeEventListener(TASKS_CHANGED_EVENT, changed);
     // The event is the contract; the handler is intentionally re-bound only when its dependencies change.
@@ -1091,7 +1098,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setAttachment((current) => current?.path === path ? { ...current, path: moved.path } : current);
       setRecent((paths) => movedRecent(paths, path, moved.path));
       refreshFiles();
-      setStatus(t("note.renamedTo", "Renamed to {path}.", { path: moved.path }));
+      setStatus(movedStatus(movedCopy(t, moved.path, moved.unlinked, true), moved.unlinked));
     } catch (reason) {
       const code = (reason as { code?: string } | null)?.code ?? "";
       if (/exists|taken|collision/i.test(code) || /already exists|name is taken/i.test(errorMessage(reason))) {
@@ -1735,6 +1742,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }] : []),
     ...(mobilePanels?.(context) ?? []),
   ];
+  /** The properties of an open canvas, drawing or table; a note has its own on its page. */
+  const fileProperties = (onOpen: (path: string) => void) => note && <PropertiesSection><Suspense fallback={null}>
+      <FileProperties key={note.path} host={host} path={note.path} revision={note.revision} refresh={filesVersion} canWrite={canWrite}
+        onOpen={onOpen} onImported={refreshFiles} onChanged={() => {
+          refreshFiles();
+          // A drawing that is a note has another text now.
+          if (/\.md$/i.test(note.path)) void host.readNote(note.path).then((saved) => setNote((current) => current?.path === saved.path ? saved : current), () => {});
+        }} /></Suspense></PropertiesSection>;
   const phoneNote = !!note && noteShown && !activeTab.workbook;
   const templateType = note && objects.types.find((type) => type.template === note.path || type.templates?.includes(note.path));
   const isTemplate = !!templateType;
@@ -1835,7 +1850,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "daily", label: "Daily", icon: "calendar", visible: dailyEnabled,
       onSelect: () => setDailyDay(today),
       render: ({ showNote }) => (
-        <DailyView version={filesVersion} host={host} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
+        <DailyView version={filesVersion} host={host} objects={pageObjects} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
           onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId} inlineStatus
           openPath={(next, at) => { void openPath(next, at); showNote(next); }}
           onCreated={() => setFilesVersion((version) => version + 1)} />
@@ -1883,6 +1898,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const listType = canWrite && canCreateObject ? overviewType : undefined;
   const noteType = objectShell && note && noteShown ? objects.types.find((type) => type.name === typeNameOf(note.source)) : undefined;
   const canEditTypes = objectShell && !!host.previewSchemaChange;
+  const pageObjects = objectShell && objects.types.length ? { types: objects.types, onTypeChanged: canEditTypes ? (next: Said) => { setSaid(next); typesChanged(); } : undefined } : undefined;
   const typeChip = note && noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
     onEditType={canEditTypes ? () => editType(noteType.name) : undefined}
     onChangeType={canWrite && !isTemplate && host.previewTypeChange ? () => setChangingType(true) : undefined} />;
@@ -2124,7 +2140,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               setAttachment((current) => current?.path === from ? { ...current, path: moved.path } : current);
               setRecent((paths) => movedRecent(paths, from, moved.path));
               refreshFiles();
-              setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
+              const unlinked = "unlinked" in moved ? moved.unlinked : undefined;
+              setStatus(movedStatus(movedCopy(t, moved.path, unlinked), unlinked));
             }}
             onImported={(message) => { refreshFiles(); setStatus(message); }}
             onInlineProblem={() => setStatus("")}
@@ -2295,7 +2312,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             const markdown = /\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing;
             const sections = <NoteSections host={host} path={note.path} revision={note.revision} refresh={filesVersion}
               onOpen={(next) => void openPath(next)}
-              properties={!markdown ? undefined : view === "source" ? <PropertiesSection host={host} source={note.source} />
+              properties={hasProperties(note.path) && !markdown ? fileProperties((next) => void openPath(next))
+                : !markdown ? undefined : view === "source" ? <PropertiesSection host={host} source={note.source} onOpen={(next) => void openPath(next)} />
                 : <PropertiesSection target={setPropertiesTarget} />}
               outline={!markdown ? undefined : <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
                 onJump={(item) => {
@@ -2460,7 +2478,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 setNote(moved);
                 setRecent((paths) => movedRecent(paths, from, moved.path));
                 refreshFiles();
-                setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
+                const unlinked = "unlinked" in moved ? moved.unlinked : undefined;
+                setStatus(movedStatus(movedCopy(t, moved.path, unlinked), unlinked));
               }} />
           )}
           {organising?.what === "delete" && note?.path === organising.path && canWrite && host.deleteNote && (
@@ -2499,7 +2518,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           onProcessed={() => setFilesVersion((version) => version + 1)} />
       )}
       {dailyOn && !graphOn && (
-        <DailyView version={filesVersion} host={host} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
+        <DailyView version={filesVersion} host={host} objects={pageObjects} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
           onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId}
           openPath={(next, at) => void openPath(next, at)}
           onCreated={() => setFilesVersion((version) => version + 1)} />
@@ -2654,7 +2673,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <Preview key={note.path} templateSave={isTemplate ? templateSave : undefined} host={host} note={note} canWrite={canWrite} vaultKey={vaultKey}
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               onChangeType={canWrite && objectShell && host.previewTypeChange ? () => setChangingType(true) : undefined}
-              objects={objectShell && objects.types.length ? { types: objects.types, onTypeChanged: canEditTypes ? (next) => { setSaid(next); typesChanged(); } : undefined } : undefined}
+              objects={pageObjects}
               propertiesTarget={mobile ? undefined : propertiesTarget} mediaTarget={mediaTarget} mediaAddsTarget={mediaAddsTarget} tagsTarget={tagsTarget}
               toolbarTarget={mobile ? undefined : toolbarTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
@@ -2717,6 +2736,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {mobile && noteSheet && <NoteSheet onClose={() => setNoteSheet(false)}>
             <NoteSections host={host} path={note.path} revision={note.revision} refresh={filesVersion}
               onOpen={(next) => { setNoteSheet(false); void openPath(next); }}
+              properties={hasProperties(note.path) && (!/\.md$/i.test(note.path) || drawing) ? fileProperties((next) => { setNoteSheet(false); void openPath(next); }) : undefined}
               outline={!/\.md$/i.test(note.path) || isCanvas(note.path) || drawing ? undefined
                 : <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
                   onJump={(item) => {

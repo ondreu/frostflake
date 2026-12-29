@@ -6,9 +6,13 @@
 //! not seen.
 #![allow(clippy::result_large_err)]
 
-use std::{collections::BTreeMap, io, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    path::Path,
+};
 
-use pkm_core::{EditError, Note, Revision};
+use pkm_core::{EditError, Note, Revision, companion::companion_path};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +55,8 @@ pub(crate) struct PlannedMove {
     /// The pin file's new text and its planned revision, when the moved
     /// note is pinned: the entry follows the note in the same batch.
     pub(crate) pinned: Option<(Revision, String)>,
+    /// Files with a link in their properties that stays as it was.
+    pub(crate) unwritten: Vec<String>,
 }
 
 /// A replacement of `start..end` with the text.
@@ -194,6 +200,12 @@ impl Vault {
             }
             return Err(outcome);
         }
+        let unwritten: BTreeSet<String> = plan
+            .unwritten
+            .iter()
+            .map(|link| link.path.clone())
+            .filter(|path| self.access.can_read(path))
+            .collect();
         let mut updates = Vec::with_capacity(plan.edits.len());
         let mut own: Vec<&LinkEdit> = Vec::new();
         let mut sources: BTreeMap<&str, (Note, Vec<Edit<'_>>)> = BTreeMap::new();
@@ -257,6 +269,7 @@ impl Vault {
             note,
             link_revisions,
             pinned,
+            unwritten: unwritten.into_iter().collect(),
         })
     }
 
@@ -275,7 +288,8 @@ impl Vault {
         }
         let (from_dir, from_name) = self.movable_location(Path::new(&planned.from))?;
         let (to_dir, to_name) = self.movable_location(Path::new(&planned.to))?;
-        self.audited(
+        self.bring_companion(&planned.from, &planned.to)?;
+        let moved = self.audited(
             PlannedWrite {
                 kind: "move",
                 batch: Some(batch),
@@ -302,14 +316,21 @@ impl Vault {
                 Ok(())
             },
             |_| None,
-        )?;
+        );
+        if let Err(error) = moved {
+            if !error.is_sync_failed() {
+                self.leave_companion(&planned.from, &planned.to);
+            }
+            return Err(error);
+        }
         self.edit_sessions.moved(&planned.from, &planned.to);
         crate::crash_point("move_renamed");
+        self.settle_companion(&planned.from, &planned.to);
+        let mut conflicts = self.follow_own_properties(&planned.from, &planned.to, batch, reason);
         let mut grouped: BTreeMap<&str, Vec<&LinkUpdate>> = BTreeMap::new();
         for update in &planned.updates {
             grouped.entry(&update.path).or_default().push(update);
         }
-        let mut conflicts = Vec::new();
         for (path, updates) in grouped {
             match self.apply_link_updates(path, &updates, batch, reason, "link_update") {
                 Ok(()) => {}
@@ -330,6 +351,11 @@ impl Vault {
             }
         }
         crate::crash_point("move_pinned_updated");
+        for path in &planned.unwritten {
+            if !conflicts.contains(path) {
+                conflicts.push(path.clone());
+            }
+        }
         Ok(conflicts)
     }
 
@@ -441,6 +467,53 @@ impl Vault {
             }
         }
         conflicts
+    }
+
+    /// After a file moved: the links in its own properties that lead to it
+    /// follow. They are planned where they are now, so a move that was cut
+    /// short does the same again and finds nothing left. Returns the
+    /// properties when a link in them could not be written.
+    pub(crate) fn follow_own_properties(
+        &self,
+        from: &str,
+        to: &str,
+        batch: (&str, &str),
+        reason: Option<&str>,
+    ) -> Vec<String> {
+        let Some(own) = companion_path(to) else {
+            return Vec::new();
+        };
+        let Ok(properties) = self.read_note(&own) else {
+            return Vec::new();
+        };
+        if !properties.source().contains("[[") {
+            return Vec::new();
+        }
+        let done = self
+            .plan_own_properties(from, to, &properties)
+            .and_then(|plan| {
+                let updates: Vec<LinkUpdate> = plan
+                    .edits
+                    .into_iter()
+                    .map(|edit| LinkUpdate {
+                        path: edit.path,
+                        expected_revision: properties.revision().to_string(),
+                        start_byte: edit.start_byte,
+                        end_byte: edit.end_byte,
+                        replacement: edit.inserted,
+                    })
+                    .collect();
+                if !updates.is_empty() {
+                    let updates: Vec<&LinkUpdate> = updates.iter().collect();
+                    self.apply_link_updates(&own, &updates, batch, reason, "link_update")?;
+                }
+                Ok(plan.unwritten.is_empty())
+            });
+        if done.unwrap_or(false) {
+            Vec::new()
+        } else {
+            vec![own]
+        }
     }
 
     /// Applies the updates of one note as one revision-checked edit spanning

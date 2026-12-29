@@ -5,6 +5,7 @@
 import type { Answer, BaseResult, BaseViewEdit, Json, NoteHost, Patch, PropertyChange, PropertyEdit } from "./host";
 import { t } from "./i18n.ts";
 import { fileColumn } from "./base-model.ts";
+import { companionOwner, companionPath } from "./companion.ts";
 import { undoPatches } from "./history.ts";
 
 /** One change to take back: the bytes to put back, valid at `revision`. */
@@ -28,6 +29,16 @@ export const inversePatch = (source: string, patch: Patch, saved: string): Patch
 const isConflict = (error: unknown) => (error as { kind?: string } | null)?.kind === "conflict";
 const conflictError = () => ({ kind: "failed", code: "conflict", message: "The file keeps changing; try again." });
 
+const isMissing = (error: unknown) => ["note_missing", "note_not_found", "not_found"].includes((error as { code?: string } | null)?.code ?? "");
+
+/** The text that holds the properties of the file at `path`: its own, or that of the note beside it. */
+export async function readProperties(host: NoteHost, path: string): Promise<string> {
+  return (await host.readNote(companionPath(path) ?? path).catch((error) => {
+    if (companionPath(path) && isMissing(error)) return { source: "" };
+    throw error;
+  })).source;
+}
+
 /** Plans on the newest text and writes; a change made meanwhile is planned over, never overwritten. */
 async function write(
   host: NoteHost,
@@ -36,8 +47,21 @@ async function write(
   replan?: (before: string, after: string) => boolean,
 ): Promise<UndoStep | null> {
   let before: string | null = null;
+  const owner = companionOwner(path);
   for (let attempt = 0; ; attempt += 1) {
-    const latest = await host.readNote(path);
+    const latest = await host.readNote(path).catch((error) => { if (owner && host.createCompanion && isMissing(error)) return null; throw error; });
+    if (!latest) {
+      const first = await plan("");
+      if (!first) return null;
+      try {
+        const saved = await host.createCompanion!(owner!, applyPatch("", first));
+        return { path, revision: saved.revision, patch: inversePatch("", first, saved.source) };
+      } catch (error) {
+        // Written meanwhile, by a sync or in another window: planned on that.
+        if (attempt >= 2 || !["exists", "note_exists"].includes((error as { code?: string } | null)?.code ?? "")) throw error;
+        continue;
+      }
+    }
     if (before !== null && replan && !replan(before, latest.source)) throw conflictError();
     const patch = await plan(latest.source);
     if (!patch) return null;
@@ -57,7 +81,7 @@ export async function writeProperty(host: NoteHost, path: string, edit: Property
   // A canvas card has no other note to write; its host refuses foreign edits,
   // so a Base embedded in a card stays read-only instead of showing an error.
   if (host.cardOnly) return null;
-  return write(host, path, (source) => host.planPropertyEdit(source, edit));
+  return write(host, companionPath(path) ?? path, (source) => host.planPropertyEdit(source, edit));
 }
 
 /** How many files go to the core at once: Stop is heard between two batches. */
@@ -88,7 +112,8 @@ export async function forMany<I, T>(items: readonly I[], alone: (item: I) => Pro
 
 /** Writes a property edit to each of many notes. */
 export function writeProperties(host: NoteHost, edits: readonly PropertyChange[], stopped?: (done: number) => Promise<boolean>): Promise<Answer<UndoStep | null>[]> {
-  const { changeProperties } = host;
+  // The core changes notes together; what is kept beside a file may still have to be made.
+  const changeProperties = edits.some(({ path }) => companionPath(path)) ? undefined : host.changeProperties;
   return forMany(edits, ({ path, edit }) => writeProperty(host, path, edit),
     changeProperties && !host.cardOnly ? async (batch) => (await changeProperties.call(host, batch))
       .map((answer) => "problem" in answer && isConflict(answer.problem) ? { problem: conflictError() } : answer) : undefined, stopped);
@@ -227,7 +252,8 @@ export const partlyDone = (done: string, failed: readonly string[], stopped: str
 
 /** What is said once `undoSteps` is through. What failed or it did not come to can still be undone from there. */
 export function undoNotice({ refused, failed, left, again, doubt }: Awaited<ReturnType<typeof undoSteps>>, errorMessage: (problem: unknown) => string): { text: string; undo?: UndoStep[]; problem?: boolean; stays?: boolean } {
-  const kept = [...refused, ...failed.map((item) => `${item.path}: ${errorMessage(item.problem)}`)];
+  const shown = (path: string) => companionOwner(path) ?? path;
+  const kept = [...refused.map(shown), ...failed.map((item) => `${shown(item.path)}: ${errorMessage(item.problem)}`)];
   const text = [
     failed.length ? t("bases.undoFailed", "Not undone: {files}", { files: named(kept) })
       : kept.length ? t("bases.undoRefused", "Not undone: {files} changed in the meantime.", { files: named(kept) }) : "",

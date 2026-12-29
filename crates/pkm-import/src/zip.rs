@@ -123,7 +123,13 @@ pub fn read_zip_bytes(bytes: &[u8]) -> Result<ZipRead, ImportError> {
             skip(&name, "too_large", &mut skipped);
             continue;
         }
-        if entries.len() >= MAX_FILES {
+        // Properties stay with their file, also with the last one taken.
+        let room = if pkm_core::companion::companion_owner(&name).is_some() {
+            2 * MAX_FILES
+        } else {
+            MAX_FILES
+        };
+        if entries.len() >= room {
             skip(&name, "file_limit", &mut skipped);
             continue;
         }

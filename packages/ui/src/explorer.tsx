@@ -9,8 +9,9 @@ import { t } from "./i18n";
 import { OpenTag } from "./open-tag";
 import { SideSection } from "./side-section";
 import { Icon, iconFor } from "./icons";
+import { movedStatus } from "./task-actions.ts";
 import { drawingName, withDrawingDeleted, withDrawingSaved, withFolderSaved } from "./drawing-model";
-import { planNewFolder, explorerDeleteNotice, folderErrorSentence, placeholderTitle } from "./display-copy";
+import { planNewFolder, explorerDeleteNotice, movedCopy, folderErrorSentence, placeholderTitle } from "./display-copy";
 import { knownNoteCount, explorerUndoLabel, failedListing, nextListing, retryBrowserCall, movePath, nextSelection,
   parentFolder, renameTitle, targetFolder, folderAction, folderApplyDecision, folderBlockMessage, folderCollisionMessage,
   folderConfirmText, folderDropTarget, folderMovePath, folderNoteCount, folderRenamePath,
@@ -389,7 +390,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     const moved = await withDrawingSaved(path, async (saved) =>
       host.moveNote!(path, (saved ?? await host.readNote(path)).revision, to));
     onMoved?.(moved, path);
-    return { kind: "move", from: path, to: moved.path, revision: moved.revision, path };
+    return { kind: "move", from: path, to: moved.path, revision: moved.revision, path, ...(moved.unlinked ? { unlinked: moved.unlinked } : {}) };
   }
 
   /** One row move: plan the path, then the host's link-aware, revision-
@@ -404,12 +405,12 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     try {
       const undo = await moveNoteStep(path, plan.path);
       onUndoChange?.(undo);
-      const moved = { path: undo.to! };
+      const moved = { path: undo.to!, unlinked: undo.unlinked };
       setSelection({ kind: "note", path: moved.path });
       if (folder) setExpanded((all) => new Set(all).add(folder));
       void load(parentFolder(path));
       if (folder) void load(folder);
-      onImported?.(t("explorer.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
+      onImported?.(movedStatus(movedCopy(t, moved.path, moved.unlinked), moved.unlinked));
     } catch (error) {
       onImported?.(errorMessage(error));
     }
@@ -481,7 +482,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       for (const { from, to } of moves) onMoved?.(await movedFile(to), from);
       await moveDrafts(held, moves);
     }
-    return { kind: `folder-${op}`, file, path: plan.from, from: plan.from, to: plan.to, receiptId: receipt.id, entries: moves };
+    return { kind: `folder-${op}`, file, path: plan.from, from: plan.from, to: plan.to, receiptId: receipt.id, entries: moves,
+      ...(plan.unwritten ? { unlinked: plan.unwritten.map((link) => link.path) } : {}) };
   }
 
   async function applyFolderPlan(plan: FolderPlan, op: FolderOp, held: Map<string, NoteDraft>) {
@@ -500,7 +502,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         onImported?.(file ? t("note.trashed", "Moved {path} to the trash.", { path: plan.from }) : t("explorer.folderTrashed", "Moved folder {folder} and its {count} notes to Trash.",
           { folder: plan.from.slice(plan.from.lastIndexOf("/") + 1), count: folderNoteCount(plan) }));
       } else {
-        onImported?.(t("explorer.movedTo", "Moved to {path}. Links to it were updated.", { path: plan.to }));
+        onImported?.(movedStatus(movedCopy(t, plan.to, undo.unlinked), undo.unlinked));
       }
     } catch (error) {
       onImported?.(errorMessage(error));
@@ -564,7 +566,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     setSelection(null);
     if (folder) setExpanded((all) => new Set(all).add(folder));
     for (const parent of new Set([folder, ...paths.map(parentFolder)])) void load(parent);
-    onImported?.(groupMessage(verb, steps.length, failed, folder));
+    const unlinked = steps.flatMap((done) => done.unlinked ?? []);
+    onImported?.(movedStatus(groupMessage(verb, steps.length, failed, folder, unlinked), unlinked));
   }
 
   /** Plans one folder, or a file no note's move reads; refuses what the plan does not allow. */
@@ -744,7 +747,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       onMoved?.(moved, inline.path);
       setSelection({ kind: "note", path: moved.path });
       void load(parentFolder(inline.path));
-      onImported?.(t("explorer.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
+      onImported?.(movedStatus(movedCopy(t, moved.path, moved.unlinked), moved.unlinked));
     } catch (error) {
       setInlineProblem(errorMessage(error));
     } finally {

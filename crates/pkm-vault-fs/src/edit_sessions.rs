@@ -97,7 +97,8 @@ impl EditSessions {
 pub(crate) struct StampedEdit {
     pub range: Range<usize>,
     pub replacement: String,
-    pub time: String,
+    /// The `updated` it wrote, when it did.
+    pub time: Option<String>,
     /// Where the time went in the text as the edit left it, and how far it
     /// moves what follows.
     pub moves: (usize, isize),
@@ -183,6 +184,27 @@ impl Vault {
         Ok(dates::fill_new(&source, &kind, &note_time(now)?))
     }
 
+    /// The day the note at `path` is about, when the vault keeps it as a daily
+    /// note. A name without a digit is never one, so most notes ask nothing.
+    pub(crate) fn day_of_note(&self, path: &str, source: &str) -> Option<String> {
+        if !path.bytes().any(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let rules = self.rules_or_none().ok()?;
+        let config = |path: &str| {
+            let bytes = self.read_vault_file(path, 64 * 1024).ok()??;
+            String::from_utf8(bytes).ok()
+        };
+        let daily_notes = config(pkm_core::conventions::DAILY_NOTES);
+        let periodic_notes = config(pkm_core::conventions::PERIODIC_NOTES);
+        pkm_rules::DailyPlace {
+            rule: rules.daily.as_ref(),
+            daily_notes: daily_notes.as_deref(),
+            periodic_notes: periodic_notes.as_deref(),
+        }
+        .day(path, source)
+    }
+
     /// The edit as it is written: with the time folded in when this is the
     /// first save of a session on an object whose type keeps `updated`.
     pub(crate) fn stamp_edit(
@@ -241,12 +263,15 @@ impl Vault {
             replacement: replacement.to_owned(),
         };
         let after = dates::apply(before, std::slice::from_ref(&patch));
-        let kind = kind_of(&dates::type_of(&after)?)?;
-        if !dates::keeps(&kind, dates::UPDATED) {
+        let kind = dates::type_of(&after).and_then(|name| kind_of(&name));
+        let day = self.day_of_note(path, &after);
+        if kind.is_none() && day.is_none() {
             return None;
         }
         let time = note_time(&crate::typed::resolve_now(None, None).ok()?).ok()?;
-        let splice = dates::plan_updated(before, &after, &time)?;
+        let splice = pkm_rules::plan_saved(before, &after, kind.as_ref(), day.as_deref(), &time)?;
+        let saved = dates::apply(&after, std::slice::from_ref(&splice));
+        let time = (dates::updated_of(&saved).as_ref() == Some(&time)).then_some(time);
         let moves = (
             splice.end_byte,
             splice.replacement.len() as isize - (splice.end_byte - splice.start_byte) as isize,

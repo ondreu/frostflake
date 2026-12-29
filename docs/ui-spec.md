@@ -321,8 +321,10 @@ ATX headings outside frontmatter and code, indented by level; a click jumps to
 the heading in the Preview or puts the caret on its line in the Source view;
 the heading being read is marked), Backlinks, Links
 from this note, Similar (from the local embedding index, with the score), and
-Info (kind, folder, words; collapsed by default). Empty sections say so in
-one line. Sections can be hidden and reordered (a checkbox and Up/Down per
+Info (kind, folder, words; collapsed by default). A canvas, a drawing and a
+CSV table have Properties here too, with Undo of the last change (user,
+December 28); nothing is stored until something is filled in. Empty sections
+say so in one line. Sections can be hidden and reordered (a checkbox and Up/Down per
 section) from the panel header's Customise panel… and from Settings →
 Workspace → Side panel; the phone sheet follows the same choice, and a
 hidden section is not fetched. An open attachment (image, PDF, media, text or
@@ -632,7 +634,9 @@ asks for no typed date. The day's name stands once, above its note.
   folders, properties and tags like the Inbox. The day is always read from the
   file name; a matching note without a day in its name belongs to no day, and
   the card says so. A new daily note gets what the rule asks for, and its day as
-  the property `date`; notes that are there already are left alone.
+  the property `date`. A note that is there already is not written to: its day
+  is read from the file name and shown as `date`, and `created` and `updated`
+  from the file, until a person edits that note; then the day is saved with it.
 - **The strip** shows whole days with the month and year above them. An arrow
   opens the day before or after and the strip glides along by that one day; a
   wheel, a drag or a swipe only looks. The month is that of the day in the
@@ -812,6 +816,17 @@ In an object notebook (user, December 22):
   on the phone: a **Cover** and a **Picture** for any note, also when its type
   has neither, then a new property with its name and a tile for each kind. In
   an object notebook that one goes to every object of the type, and says so.
+- **Links in properties** (user, December 28) are shown as the names of the
+  notes, never as `[[…]]`. A link property can **Allow several**: its picker
+  keeps the names as chips, finds an object or makes it, and a list can become
+  one without losing a value. A base shows and filters them and, grouped by
+  them, has a note in the group of every object it names; the note is counted
+  once.
+- **Every property is one line of the same height** (user, December 29): 28px,
+  44px on a phone, whatever it holds. A link is text in the accent colour, not a
+  padded pill. Only a value that does not fit makes its line taller.
+- **Edit the property** has the same window as a new one: name, a tile for each
+  kind, and what the kind asks for.
 - **Cards and a gallery** draw the same face; they differ in the width of a card. On the phone a
   view keeps its place when its rows are read again.
 - **A gallery** shows the picture (of a File, the file itself), the first page of
@@ -821,6 +836,7 @@ In an object notebook (user, December 22):
 - **Cover and picture** (user, December 26): `cover` (or `banner`) is a band
   above the note; `picture`, `photo`, `logo`, `poster`, `portrait`, `headshot` or
   `avatar` is a tile above the title, over the band's lower edge. Both are
+  large: the band 288px high, the tile 232px (208px and 176px on a phone). Both are
   chosen, never typed: a picture of the vault, an upload or a web address, and
   for a cover also a colour or a ready-made one. An empty one is a quiet "Add
   cover". They are not listed among the properties again. A cover whose shape
@@ -904,6 +920,13 @@ with the line for an error in its code, and has **Run again** (December 24;
 - **Two surfaces.** The notebooks stand on a page of snow, the other ways in on
   a winter morning beside it; on a phone the morning is a strip above and the
   ways in are a panel below. The kit is `welcome-art.tsx` and `welcome.css`.
+- **The landscape** stands here and in Settings → About: one high faceted peak,
+  two paler ranges in mist, folds of snow and a few pines, lit from the moon's
+  side, in the theme's colours. Its shape decides how the mountains are put
+  together: beside the notebooks, a tall window, a phone's strip, a long low
+  band. No mountain stands behind words. Snow falls in three depths, from above
+  the edge to the ground; it stops with its setting, with reduced motion and
+  while the window is hidden. It is drawn after the screen's first frame.
 - **Notebooks first.** The one opened last is large, with its cover, when it was
   opened, and Open. The next ones are rows; Show all opens the rest. "…", a
   right click or a long press gives Open and, on the desktop, Remove from this

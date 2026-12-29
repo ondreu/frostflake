@@ -1081,3 +1081,61 @@ fn a_note_that_says_its_type_keeps_it_among_many_in_one_folder() {
     assert_ne!(of("Lide/Trip.md"), of("Lide/Person 0.md"));
     assert_eq!(of("Lide/Person 0.md"), of("Lide/Person 5.md"));
 }
+
+#[test]
+fn hidden_properties_follow_their_file_and_are_never_objects() {
+    let props = "---\ntype: Book\nauthor: \"[[Lib/Jana]]\"\n---\n";
+    let source = vault(&[
+        ("Books/Dune.md", "---\ntype: Book\nauthor: Frank\n---\n"),
+        ("Books/Emma.md", "---\ntype: Book\nauthor: Jane\n---\n"),
+        ("Lib/Jana.md", "---\nemail: j@example.com\n---\n"),
+        ("Lib/Jana2.md", "See [[Lib/Jana]]\n"),
+        ("Plans/Map.canvas", "{}"),
+        ("Plans/.Map.canvas.properties.md", props),
+        ("Old/Map.canvas", "{\"nodes\":[]}"),
+        ("Old/.Map.canvas.properties.md", "---\nstatus: Old\n---\n"),
+        ("Data/Parts.csv", "a,b\n"),
+        ("Data/.Parts.csv.properties.md", "---\nstatus: Parts\n---\n"),
+    ]);
+    let found = suggest(&source);
+    for kind in &found.types {
+        assert!(
+            kind.sure.iter().all(|path| !path.contains("/.")),
+            "{kind:#?}"
+        );
+    }
+    let (plan, files) =
+        plan_snapshot("Old notes", "New", &source, Some(&found.as_suggested())).unwrap();
+    let mut seen = 0;
+    for item in &files {
+        let Some(owner) = pkm_core::companion::companion_owner(&item.file.source) else {
+            continue;
+        };
+        seen += 1;
+        let file = files.iter().find(|file| file.file.source == owner).unwrap();
+        assert_eq!(
+            pkm_core::companion::companion_path(&file.file.destination).as_deref(),
+            Some(item.file.destination.as_str())
+        );
+        assert_eq!(
+            (&*item.file.kind, &item.file.object_type),
+            ("properties", &None)
+        );
+    }
+    assert_eq!(seen, 3, "none is left out");
+    // The link follows; nothing else in the properties changes.
+    let jana = files
+        .iter()
+        .find(|item| item.file.source == "Lib/Jana.md")
+        .unwrap();
+    let to = jana.file.destination.trim_end_matches(".md");
+    let kept = files
+        .iter()
+        .find(|item| item.file.source == "Plans/.Map.canvas.properties.md")
+        .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&kept.bytes).unwrap(),
+        props.replace("Lib/Jana", to)
+    );
+    assert_eq!(plan.counts.notes, 4);
+}

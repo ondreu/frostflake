@@ -3425,3 +3425,39 @@ under a new number. On Windows also: no restart while another process uses the a
 **Not run**: a real phone, a Windows PC by hand, an ARM phone's APK, the real
 signing key and a real GitHub release, a GNOME or KDE session of a user, the
 camera in the Flatpak.
+
+## The landscape of Welcome and About (December 29, 2026)
+
+Branch `claude/gifted-carson-3z98io`. `scripts/web_scene_probe.mjs`: 26 windows in
+Chromium, all pass; `web_settings_about.mjs`, `web_welcome.mjs` and the UI unit
+tests (1842) pass. Measured against `main` at d2ee3da in a container without a
+graphics card:
+
+| | Before | After |
+| --- | --- | --- |
+| Welcome screen up, phone size, processor 6× slower, median of 9 | 570 ms | 544 ms |
+| JavaScript and CSS, Brotli | | +1.9 KB |
+| Chromium with snow, phone size, 6× slower: main thread; frames | 1.1%; 60/s | 3.3%; 60/s |
+| Chromium, snow off | | 0.04% |
+| WebKitGTK 2.52.6, 1440×900, snow: share of one core | 117% | 68% |
+| The same, hidden or snow off | | 0% |
+
+WebKitGTK composes the whole window for each step of an animation: one flake alone
+cost 112% here, 42 cost 149%. So in that engine a clock takes 20 steps a second.
+Where a graphics card composes, the share is lower; that was not measured.
+
+**Not run**: the packaged Linux app, a real phone, Firefox and Safari.
+
+## December 29, 2026: review of properties
+
+The data-safety review of the properties work (branch `claude/hopeful-einstein-9jweu0`) found two blockers and five smaller faults. The new tests were run on the code before the fixes and failed there, except two: the browser's test of the links a delete names passes there too, and the test of the notice's words was not run there.
+
+- **Import** left the hidden properties notes out. They now come with their file from a folder and a ZIP, follow it to a new name and into objects, and are never notes or objects. `crates/pkm-mcp/tests/export_import.rs` exports a vault and imports it again both ways; `apps/web/tests/real-core/companions.test.ts` does it in the browser's code, also with objects. "Import a folder" into an open vault takes them along too.
+- **Leftovers**: a canvas, drawing, table or File made where another left its properties sets them aside in the Trash first, on every write path a person starts. A write by sync leaves them, since they may arrive before their file.
+- **Delete forever** removes the file first; a stop between the two leaves no file without its properties.
+- **A link to the file itself** follows its rename, also after a stop halfway and after Undo.
+- **Deleting** names the links in properties that break, those of notes included.
+- **A link YAML would misread** is left as it was, and a notice that stays until it is closed names the file.
+- **A task added** while its daily note is open shows in it at once.
+
+`web_properties_probe.mjs` has the last two, and a drawing over a leftover, in the browser on desktop and phone, light and dark. Not checked: moving through the Inbox or the AI assistant does not name links that were left; importing a vault has no YAML check of the links it rewrites, as before.

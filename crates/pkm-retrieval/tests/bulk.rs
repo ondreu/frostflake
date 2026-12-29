@@ -512,6 +512,7 @@ fn change_kind(key: &str, kind: PropertyKind) -> BulkChange {
         key: key.into(),
         kind,
         target: None,
+        many: false,
     }
 }
 
@@ -720,6 +721,7 @@ fn a_changed_kind_restates_every_definition() {
         key: "author".into(),
         kind: PropertyKind::Link,
         target: target.map(str::to_owned),
+        many: false,
     };
     assert_eq!(refused(&vault, &link(None)).0, "missing_link_target");
     assert_eq!(refused(&vault, &link(Some("Nobody"))).0, "unknown_type");

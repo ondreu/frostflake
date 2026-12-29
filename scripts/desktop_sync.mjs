@@ -354,7 +354,9 @@ try {
   // 2. A window edit reaches the other device.
   await openNote(window, DAILY);
   await replace(window, desktop, "plan the review", "plan the review with Ana");
-  let daily = fixture[DAILY].replace("plan the review", "plan the review with Ana");
+  let daily = fixture[DAILY].replace("plan the review", "plan the review with Ana")
+    // The first edit of a daily note writes its day into it.
+    .replace("\r\n---\r\n", "\r\ndate: 2026-12-05\r\n---\r\n");
   await laptopHas(daily);
 
   // 3. The other device's edit: the open note reloads on its own.
