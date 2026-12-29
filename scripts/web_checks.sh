@@ -120,6 +120,8 @@ rest2() {
   node scripts/web_shell_fixes_probe.mjs "$@"
   node scripts/web_tags_search.mjs "$@"
   node scripts/web_attachments.mjs "$@"
+  # A video over 2 GB in the browser plays without being read whole.
+  node scripts/web_media_probe.mjs
   node scripts/web_html_page_probe.mjs
   node scripts/web_vault_page_probe.mjs
   node scripts/web_folder_operations.mjs "$@"

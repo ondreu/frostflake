@@ -1,4 +1,5 @@
 import { bounds, MIN_CARD, movedWith, type CanvasNode, type Corner, type Rect } from "./canvas.ts";
+import { findInCard } from "./float-rooms.ts";
 
 // A double click on a card's corner fits the card to what is in it. A card of
 // words takes the width of its longest line, as far as it had that width, and
@@ -36,12 +37,12 @@ export function groupFit(nodes: CanvasNode[], group: CanvasNode): Rect | null {
 function shapeOf(card: HTMLElement): { ratio: number; part: HTMLElement | SVGElement } | null {
   const image = card.querySelector<HTMLImageElement>(":scope > .canvas-image");
   if (image) return image.naturalWidth ? { ratio: image.naturalWidth / image.naturalHeight, part: image } : null;
-  const video = card.querySelector<HTMLVideoElement>(".canvas-media video");
+  const video = findInCard<HTMLVideoElement>(card, ".canvas-media video", "video");
   if (video) return video.videoWidth ? { ratio: video.videoWidth / video.videoHeight, part: video } : null;
   const drawn = card.querySelector<SVGSVGElement>(":scope > .canvas-file-body > .canvas-mini, .canvas-file-body > .canvas-picture .drawing-picture > svg");
   const box = drawn?.viewBox.baseVal;
   if (drawn && box?.width && box.height) return { ratio: box.width / box.height, part: drawn };
-  const player = card.querySelector<HTMLElement>("[data-web-embed$='youtube.com'] > iframe, [data-web-embed='youtu.be'] > iframe");
+  const player = card.querySelector<HTMLElement>(":is([data-web-embed$='youtube.com'], [data-web-embed='youtu.be']) > :is(iframe, .canvas-float-room)");
   return player && { ratio: 16 / 9, part: player };
 }
 

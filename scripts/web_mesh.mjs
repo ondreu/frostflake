@@ -528,15 +528,25 @@ const parts = {
     const steal = () => page.evaluate((vault) => navigator.locks.request(`rust-pkm-mesh:${vault}`, { steal: true }, async () => {}), new URL(page.url()).searchParams.get("vault"));
     // Either tab may have begun: this one is to lose it.
     const leads = (tab) => tab.workers().some((worker) => worker.url().includes("mesh-worker"));
-    if (leads(earlier)) await steal();
-    await until("this tab to sync", async () => leads(page) && await page.evaluate(() => window.pkmSpike.mesh.current()?.map.state === "running"));
+    // Until its own worker has the device, this tab still shows what the other one last said of it.
+    const had = leads(earlier) ? await owner() : null;
+    if (had) await steal();
+    await until("this tab to sync", async () => leads(page) && await owner() !== had && await page.evaluate(() => window.pkmSpike.mesh.current()?.map.state === "running"));
     const first = await owner();
+    // Each start of the worker is a new owner: this tells a tab that took over from one that began again.
+    const begun = Date.now(), workers = [];
+    const note = (what) => workers.push(`${Date.now() - begun} ms ${what}`);
+    const follow = (who, worker) => { if (worker.url().includes("mesh-worker")) worker.on("close", () => note(`${who} ended`)); };
+    for (const [who, tab] of [["this tab", page], ["the earlier tab", earlier]]) {
+      for (const worker of tab.workers()) follow(who, worker);
+      tab.on("worker", (worker) => { if (worker.url().includes("mesh-worker")) note(`${who} began`); follow(who, worker); });
+    }
     await steal();
     const second = await until("the other tab to sync", async () => { const now = await owner(); return now !== first && now; });
     for (let n = 0; n < 10; n++) {
       await write(n % 2 ? page : earlier, "Two tabs.md", `line ${n}\n`);
       await sleep(1000);
-      assert.equal(await owner(), second, "one tab runs the device");
+      assert.equal(await owner(), second, `one tab runs the device; line ${n}, ${workers.join(", ")}`);
     }
     await until("the edits of both tabs", async () => await native.read("Two tabs.md") === "line 9\n");
     await earlier.close();

@@ -120,6 +120,19 @@ function removeCandidate(vaultKey: string, id: string) {
   catch { /* The in-memory eligibility has already been consumed. */ }
 }
 
+const STARTED = "frostflake.hearth.started.";
+/** Built-in cards that began by themselves on this device: one somebody stopped since stays stopped. */
+function startedHere(vaultKey: string): string[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(STARTED + vaultKey) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((entry): entry is string => typeof entry === "string") : [];
+  } catch { return []; }
+}
+function rememberStarted(vaultKey: string, id: string) {
+  try { localStorage.setItem(STARTED + vaultKey, JSON.stringify([...startedHere(vaultKey).filter((entry) => entry !== id), id].slice(-400))); }
+  catch { /* Then for this session. */ }
+}
+
 const DECLINED = "frostflake.hearth.declined.";
 /** Said on this device, for a vault Hearth may not write to. */
 function refuseStartersHere(vaultKey: string, refused = true) {
@@ -164,6 +177,7 @@ export function Hearth(props: Props) {
   const { settings, update } = useSettings();
   const dark = useDarkMode();
   const candidates = useRef(new Set(trustedCandidates(vaultKey)));
+  const started = useRef(new Set(startedHere(vaultKey)));
   const [snapshot, setSnapshot] = useState<HearthSnapshot | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
@@ -730,7 +744,9 @@ export function Hearth(props: Props) {
           const rect = dropAt && shown!.id === card.id ? saved.get(card.id)! : places.get(card.id)!;
           return <HearthItem key={card.id} card={card} host={host} session={session}
             style={phone ? inOrder(card.id) : { gridColumn: `${rect.x + 1} / span ${rect.w}`, gridRow: `${rect.y + 1} / span ${rect.h}` }}
-            props={props} persistent={persistent} onError={setError} templateCandidate={candidates.current.has(card.id)} onTemplateAutorun={() => {
+            props={props} persistent={persistent} onError={setError} templateCandidate={candidates.current.has(card.id) || !!card.template && !started.current.has(card.id)} onTemplateAutorun={() => {
+              started.current.add(card.id);
+              if (persistent) rememberStarted(vaultKey, card.id);
               candidates.current.delete(card.id);
               if (persistent) removeCandidate(vaultKey, card.id);
             }}

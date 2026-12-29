@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "../src/attachment-paths.ts";
+import { addressesIn, hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource, noteLinkTarget } from "../src/attachment-paths.ts";
 
 test("remote and scheme sources are never vault paths", () => {
   assert.equal(imageSrcToVaultPath("Daily/n.md", "https://example.invalid/x.png"), null);
@@ -42,4 +42,20 @@ test("image names are recognised by extension", () => {
   }
   assert.ok(!isImageName("doc.pdf"));
   assert.ok(!isImageName("note.md"));
+});
+
+test("a Markdown link to a file leads to its exact place in the vault", () => {
+  assert.equal(noteLinkTarget("Trips/Day.md", "Lake.md"), "/Trips/Lake.md");
+  assert.equal(noteLinkTarget("Trips/Day.md", "../People/Jana%20N.md#Phone%20numbers"), "/People/Jana N.md#Phone numbers");
+  assert.equal(noteLinkTarget("Trips/Day.md", "#Way in"), "#Way in");
+  for (const outside of ["https://example.com", "mailto:a@example.com", "javascript:alert(1)", "../../x.md", ".frostflake/types.json", "", "#"]) {
+    assert.equal(noteLinkTarget("Trips/Day.md", outside), null, outside);
+  }
+});
+
+test("a written address is found without the punctuation around it", () => {
+  const of = (text: string) => addressesIn(text).map(({ from, to, href }) => { assert.equal(text.slice(from, to), href); return href; });
+  assert.deepEqual(of("See https://example.com/a, or (http://example.org/b_(c))."), ["https://example.com/a", "http://example.org/b_(c)"]);
+  assert.deepEqual(of("*https://example.com/x?y=1&z=2#top*"), ["https://example.com/x?y=1&z=2#top"]);
+  assert.deepEqual(of("ahttps://example.com https:// ftp://example.com file:///etc"), []);
 });

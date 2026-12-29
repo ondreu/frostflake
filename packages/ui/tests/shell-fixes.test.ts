@@ -67,8 +67,12 @@ test("in-progress checkboxes are mixed and drawn half full", () => {
 
 test("a picture, a PDF, a sound and a video open inside the app, as a file and in a File object", () => {
   const attachment = source("attachments.tsx");
-  assert.match(attachment, /<audio controls/);
-  assert.match(attachment, /<video controls/);
+  // One player for a note, a canvas card and a file's own tab.
+  assert.match(attachment, /<MediaPage \{\.\.\.props\}/);
+  assert.doesNotMatch(attachment, /<(audio|video)\b/);
+  const player = source("sound-embed.tsx");
+  assert.equal((player.match(/= usePlayer\(/g) ?? []).length, 2);
+  assert.equal((player.match(/<(audio|video)\b/g) ?? []).length, 2);
   assert.match(source("file-tab.tsx"), /lazy\(\(\) => import\("\.\/pdf-page"\)\)/);
   assert.equal((source("editor.tsx").match(/<MediaAttachment\b/g) ?? []).length, 2);
   assert.equal((source("editor.tsx").match(/<File(?:Page|Preview)\b/g) ?? []).length, 2);
