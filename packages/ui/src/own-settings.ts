@@ -105,9 +105,11 @@ class SettingsSet {
     if (!state.settled) {
       state.since ??= Date.now();
       if (heard.length) {
-        // A new device: what is there counts, and here only what was changed since it joined.
         const { since } = state, known = this.names() as string[];
-        state.recs = readRecords(Object.fromEntries(Object.entries(state.recs).filter(([name, rec]) => rec[1] > since || !known.includes(name))));
+        // Nobody there has ever chosen anything, as on a new phone that made the group: then the choices of this one count.
+        if (!heard.some((recs) => known.some((name) => name in recs))) { if (!ownSettingsHere()) this.begin(state); }
+        // A new device: what is there counts, and here only what was changed since it joined.
+        else state.recs = readRecords(Object.fromEntries(Object.entries(state.recs).filter(([name, rec]) => rec[1] > since || !known.includes(name))));
         this.settle(state);
       } else if (!ownSettingsHere() && this.first(me, over, own, state.since)) {
         this.begin(state);

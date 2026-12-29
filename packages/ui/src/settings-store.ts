@@ -256,6 +256,9 @@ const sharedKey = (vaultKey: string | null) => vaultKey === null ? SHARED : `${S
 const NAME = /^[a-z][A-Za-z0-9._-]{0,63}$/;
 const MOST_NAMES = 500, MOST_LETTERS = 60_000;
 
+/** A value nested without end would stop every round that reads it. */
+const shallow = (value: unknown, left = 20): boolean => !value || typeof value !== "object" || (left > 0 && Object.values(value).every((item) => shallow(item, left - 1)));
+
 /** The records in what was kept or sent; anything else in it is left out. */
 export function readRecords(raw: unknown): Record<string, SettingRecord> {
   // Without a prototype: a name is only ever a name.
@@ -264,7 +267,7 @@ export function readRecords(raw: unknown): Record<string, SettingRecord> {
   let left = MOST_NAMES;
   for (const [name, rec] of Object.entries(raw)) {
     if (!NAME.test(name) || !Array.isArray(rec) || rec.length !== 2 || rec[0] === undefined || !Number.isSafeInteger(rec[1]) || rec[1] < 1 || rec[1] > 8.64e15) continue;
-    if (JSON.stringify(rec[0]).length > MOST_LETTERS || left-- <= 0) continue;
+    if (!shallow(rec[0]) || JSON.stringify(rec[0]).length > MOST_LETTERS || left-- <= 0) continue;
     recs[name] = [rec[0], rec[1]];
   }
   return recs;

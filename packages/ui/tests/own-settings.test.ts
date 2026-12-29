@@ -81,6 +81,33 @@ test("a new device takes over what is there, and its defaults change nothing", (
   assert.deepEqual(desk.now(), before);
 });
 
+test("a new phone that makes the group never puts its defaults over the settings of the device that joins", () => {
+  desk.change({ mode: "dark", noteFont: "serif", bodySize: 18, attachmentFolder: "Files", lineMode: "full" });
+  const before = desk.now();
+  phone.on(() => store.saveSettings({}));
+  meet(new Group([PHONE, DESK], { [PHONE]: [DESK] }), phone, desk);
+  assert.deepEqual(desk.now(), before);
+  assert.deepEqual(phone.now(), before);
+});
+
+test("nor does the one of two waiting devices that has none", () => {
+  const all = new Group([DESK, PHONE, TABLET], { [DESK]: [PHONE, TABLET], [PHONE]: [TABLET] });
+  tablet.change({ mode: "dark", dailyFolder: "Journal" });
+  meet(all, tablet, phone);
+  clock += 61_000;
+  meet(all, tablet, phone);
+  for (const device of [tablet, phone]) assert.deepEqual([device.now().mode, device.now().dailyFolder], ["dark", "Journal"]);
+});
+
+test("a value nested without end is left out", () => {
+  meet(two, desk, phone);
+  const deep = "[".repeat(20_000) + "]".repeat(20_000);
+  phone.hear(DESK, new Map([["settings", `{"recs":{"snowDepth":[${deep},5],"mode":["dark",${clock + 5}]}}`]]));
+  phone.round(two);
+  assert.equal(phone.now().mode, "dark");
+  assert.ok(!phone.says.get("settings")!.includes("snowDepth"));
+});
+
 test("what a new device had chosen before gives way, also to a default", () => {
   desk.change({ noteFont: "serif" });
   phone.change({ noteFont: "mono", mode: "dark" });
@@ -95,6 +122,7 @@ test("choices from before they were noted are taken over as well", () => {
 });
 
 test("a new device says nothing of its settings until it has heard the others", () => {
+  desk.change({ noteFont: "serif" });
   phone.change({ mode: "dark" });
   const said = [...phone.round(two).values()].join();
   assert.match(said, /"waits"/);
