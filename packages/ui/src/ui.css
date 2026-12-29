@@ -1150,7 +1150,7 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
   background: var(--panel); color: var(--ink); box-shadow: var(--shadow);
 }
 /* Above the phone's bar and its search field, not over them. */
-body:has(.phone-dock) .update-notice { bottom: calc(88px + var(--safe-bottom, 0px)); }
+body:has(.phone-dock, .phone-bar) .update-notice { bottom: calc(88px + var(--safe-bottom, 0px)); }
 body:has(.phone-foot .phone-find) .update-notice { bottom: calc(152px + var(--safe-bottom, 0px)); }
 .update-notice > div { display: flex; flex: none; gap: var(--space-2); }
 .update-notice button { min-height: var(--control-height); }

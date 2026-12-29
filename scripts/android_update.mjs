@@ -96,13 +96,13 @@ try {
   // Android asks once whether this app may bring new versions, then what to do.
   await pause(4000);
   await shot("android-installer");
-  if (await tap(/^settings$/i, 8)) {
-    await tap(/^allow from this source$/i);
-    await pause(1000);
-    shell("input keyevent KEYCODE_BACK");
+  if (await tap(/^settings$/i, 8)) await tap(/^allow from this source$/i);
+  // Back from there, and yes to the installer, or to the app's own notice when Android went back to that.
+  for (let i = 0; i < 15 && attempt(versionCode) !== 902; i++) {
+    await pause(2500);
+    if (!await tap(/^update$|^install$/i, 2)) shell("input keyevent KEYCODE_BACK");
+    await shot(`android-step-${i}`);
   }
-  assert.ok(await tap(/^update$|^install$/i), "the system's installer asks");
-  for (let i = 0; i < 90 && attempt(versionCode) !== 902; i++) await pause(1000);
   assert.equal(versionCode(), 902);
   assert.match(text(), /Typed at the last moment/, "the notes are there, with what was typed");
   page.close();

@@ -64,13 +64,24 @@ try {
       await page.evaluate((view) => window.updatesAre(view), { ...base, ready });
       await notice.waitFor();
       await page.waitForTimeout(400);
-      const free = await notice.evaluate((element) => {
-        const box = element.getBoundingClientRect(), bar = document.querySelector(".phone-foot")?.getBoundingClientRect();
+      const placed = async (where) => {
+        const free = await notice.evaluate((element) => {
+        const box = element.getBoundingClientRect(), bar = document.querySelector(".phone-foot, .phone-bar")?.getBoundingClientRect();
         return { inside: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight, clear: !bar || box.bottom <= bar.top || box.top >= bar.bottom,
           onTop: [...element.querySelectorAll("button")].every((one) => { const b = one.getBoundingClientRect(); return one.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }) };
       });
-      await shot("notice");
-      assert.deepEqual(free, { inside: true, clear: true, onTop: true }, `${shell} ${mode}: the notice`);
+        await shot(where);
+        assert.deepEqual(free, { inside: true, clear: true, onTop: true }, `${shell} ${mode}: ${where}`);
+      };
+      await placed("notice");
+      if (phone) {
+        await page.locator(".phone-find").click();
+        await page.locator(".mobile-search input").fill("Plan");
+        await page.locator(".mobile-search button", { hasText: "Plan" }).first().click();
+        await page.locator(".phone-bar").waitFor();
+        await page.waitForTimeout(500);
+        await placed("notice-note");
+      }
       await notice.getByRole("button", { name: "Later" }).click();
       assert.equal(await notice.count(), 0, "Later puts it away");
       if (phone) await openPhoneSettings(page); else await page.getByRole("button", { name: "Settings", exact: true }).click();
