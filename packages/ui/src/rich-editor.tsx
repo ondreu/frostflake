@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useImperativeH
 import { BASES } from "./object-shell-model.ts";
 import { findPaths, PathFinder, pathsOf } from "./vault-paths.ts";
 import { createPortal, flushSync } from "react-dom";
-import { Editor, Extension, Mark, Node } from "@tiptap/core";
+import { Editor, Extension, getMarkRange, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
@@ -27,7 +27,7 @@ import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForO
 import { footnoteReads, hasFootnoteText, jumpToFootnote, nextFootnote, planFootnote } from "./footnotes";
 import { dateLink, displayMarkers, findUnit, footnoteDefinitions, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { addedBySave, undoPatches } from "./history";
-import { TaskActions, nextKeptText, sameTask, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
+import { TaskActions, nextKeptText, sameTask, taskEnd, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
 import { PopMenu, type MenuPoint } from "./pop-menu";
 import { TaskObjectBar, checkboxChoices, holdPress, TaskPanel, useTaskStore, type TaskStore } from "./task-parts";
 import { batchNodeViews } from "./node-view-batch";
@@ -76,7 +76,7 @@ import { useDailySettings } from "./ai-daily";
 import { UndoStack, applyPatches } from "./history";
 import { hunksOf, keptMine, movedBy, type Hunk } from "./text-hunks";
 import { planExpandedTable } from "./grid-growth";
-import { textMenus } from "./menu-targets";
+import { EDIT_LINK_EVENT, textMenus } from "./menu-targets";
 import { contentNodes, inlineShortcut, markSpec, plainText, setMark, textAndMarks, toMark, toggleMark, wears } from "./inline-edit";
 import { CellEditor, type CellTools } from "./cell-editor";
 import type { Anchor, PreviewProps } from "./preview";
@@ -149,6 +149,8 @@ type Env = {
   onNote: (note: Snapshot) => void;
   onStatus: (text: string) => void;
   onRecovery: (id: string) => void;
+  /** New tasks become objects: takes those whose lines were just written and left. */
+  tasksWritten?: (tasks: VaultTask[]) => void;
   /** Adds text to the "Your text was not saved" banner. */
   lost: (text: string) => void;
   /**
@@ -814,6 +816,11 @@ const schemaMarks = [
   }),
 ];
 
+/** A web link in the text, or the words that become one. */
+export type LinkPlace = { from: number; to: number; address: string; name: string;
+  /** There is more than words in it, so its name cannot be typed anew. */
+  fixed: boolean };
+
 /** The block of the note an event hit, as its element. */
 function blockElementOf(note: Element, target: EventTarget | null): Element | null {
   let element = target instanceof Element ? target : null;
@@ -1337,6 +1344,12 @@ class NoteController {
       } catch { /* Not this editor's: the plain text says the same. */ }
     }
     const text = event.clipboardData?.getData("text/plain") ?? "";
+    // An address alone is a link; on selected words it is where they lead.
+    const address = /^\s*(https?:\/\/[^\s<>]+)\s*$/i.exec(text)?.[1];
+    if (address && this.inOneBlock(selection) && selection.$from.parent.type.name === "textUnit") {
+      this.insertLink(address, false);
+      return true;
+    }
     if (text) this.insertText(text, selection.from, selection.to);
     else void this.pastePicture(view);
     return true;
@@ -1932,15 +1945,47 @@ class NoteController {
     this.editor.view.focus();
   }
 
-  insertLink(address: string, embed: boolean) {
+  /** The web link the caret is in, or the selected text that would become one. */
+  linkHere(): LinkPlace | null {
+    const { selection, schema } = this.editor.state;
+    if (this.cell || !this.inOneBlock(selection)) return null;
+    const { $from } = selection;
+    const range = getMarkRange($from, schema.marks.link) ?? getMarkRange(this.editor.state.doc.resolve(selection.to), schema.marks.link);
+    if (range && range.from <= selection.from && range.to >= selection.to) {
+      const mark = this.editor.state.doc.nodeAt(range.from)?.marks.find((each) => each.type === schema.marks.link);
+      let fixed = false;
+      this.editor.state.doc.nodesBetween(range.from, range.to, (node) => { if (node.isInline && !node.isText) fixed = true; });
+      return { ...range, address: String(mark?.attrs.href ?? ""), name: this.editor.state.doc.textBetween(range.from, range.to, "", ""), fixed };
+    }
+    // Words of a new name take the place of the old ones; a wikilink, picture or line break among them would be lost.
+    let named = true;
+    this.editor.state.doc.nodesBetween(selection.from, selection.to, (node) => { if (node.isInline && !node.isText) named = false; });
+    return { from: selection.from, to: selection.to, address: "", name: this.editor.state.doc.textBetween(selection.from, selection.to, "", ""), fixed: !named };
+  }
+
+  /** Puts the caret in a link of the text, so it can be changed. */
+  enterLink(link: Element): boolean {
+    const { view } = this.editor;
+    if (!this.env.canWrite || !view.dom.contains(link)) return false;
+    const at = view.posAtDOM(link, 0);
+    if (!getMarkRange(view.state.doc.resolve(at + 1), view.state.schema.marks.link)) return false;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at + 1)));
+    return true;
+  }
+
+  /** `name` is how the link reads; without one it reads as before, or as its address. */
+  insertLink(address: string, embed: boolean, name = "") {
     if (this.cell) { if (embed) this.cell.insert(`![[${address}]]`); else this.cell.link(address); return; }
     const { state, view } = this.editor;
     const { selection } = state;
     if (embed) { this.insertFormatted(`![[${address}]]`); return; }
     if (!this.env.canWrite || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
     const mark = this.mark({ type: "link", href: address.replace(/[\s()<>]/g, (char) => encodeURIComponent(char).replace("(", "%28").replace(")", "%29")) });
-    this.local(selection.empty ? state.tr.replaceSelectionWith(state.schema.text(address, [mark]), false)
-      : state.tr.removeMark(selection.from, selection.to, mark.type).addMark(selection.from, selection.to, mark), true);
+    const { from, to, name: before, fixed } = this.linkHere() ?? { from: selection.from, to: selection.to, name: "", fixed: false };
+    const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+    const words = plain(name) || before || address;
+    this.local(from < to && (fixed || plain(words) === plain(before)) ? state.tr.removeMark(from, to, mark.type).addMark(from, to, mark)
+      : state.tr.replaceWith(from, to, state.schema.text(words, [mark])), true);
     view.focus();
   }
 
@@ -2658,7 +2703,10 @@ class NoteController {
       return this.editor.view.hasFocus() && !(selection instanceof BlockSelection)
         && index >= selection.$from.index(0) && index <= selection.$to.index(0);
     };
-    const ready = (entry: Entry, index: number) => entry.kind === "text" && !!entry.unit?.vaultTask && !typed(index);
+    const written = this.env.tasksWritten;
+    // A line with no words yet stays one to write in until it can be an object.
+    const ready = (entry: Entry, index: number) => entry.kind === "text" && !!entry.unit?.vaultTask && !typed(index)
+      && (!written || !!entry.unit.vaultTask.text.trim());
     if (this.settling || this.editor.isDestroyed || !this.entries.some(ready)) return;
     this.settling = true;
     void this.enqueue(async () => {
@@ -2666,13 +2714,16 @@ class NoteController {
       const { base } = this;
       if (!base || this.composing || this.editor.view.composing) return;
       const { blocks, nodes } = this.capture();
+      const settled: VaultTask[] = [];
       const items = this.entries.map((entry, i): Item => {
         const made = ready(entry, i) && blocks[i].clean ? this.build(entry.unit!, base.bytes) : null;
         if (!made) return { entry, node: nodes[i] };
+        settled.push(entry.unit!.vaultTask!);
         Object.assign(entry, { kind: "atom", map: null, base: null });
         return { entry, node: made.node };
       });
       this.show(items);
+      if (settled.length) written?.(settled);
     }).finally(() => { this.settling = false; });
   }
 
@@ -5703,6 +5754,22 @@ export default function RichEditor(props: PreviewProps) {
     controller.refreshTasks();
   }, [controller, taskTag]);
   const taskActions = useMemo(() => (taskTag === undefined ? null : new TaskActions(host, controller.taskWriter, taskTag)), [host, controller, taskTag]);
+  // Where new tasks are objects, a line becomes one once it was written.
+  const makesObjects = settings.newTasks === "object" && canWrite && !host.cardOnly && !!host.convertTask && !!taskActions;
+  useEffect(() => {
+    if (!makesObjects) return;
+    const { env } = controller;
+    const written = (tasks: VaultTask[]) => void (async () => {
+      let past = 0;
+      for (const task of tasks) {
+        // What is under a task goes with it.
+        if (task.start_byte < past) continue;
+        if (await taskActions!.convert(task)) past = taskEnd(task);
+      }
+    })();
+    env.tasksWritten = written;
+    return () => { if (controller.env.tasksWritten === written) controller.env.tasksWritten = undefined; };
+  });
   // The types can arrive after the text: draw the template's words then.
   const isTemplate = !!templateType;
   useEffect(() => {
@@ -6306,13 +6373,23 @@ export default function RichEditor(props: PreviewProps) {
       ...moving(unit),
     }),
   };
+  const openLink = useRef<(() => void) | null>(null);
   const edgeActions = useCallback(() => edge.current, []);
   const visibleLost = lost?.path === note.path ? lost.text : null;
+  // "Edit link" in a link's menu: the caret goes into it and the bar opens its window.
+  useEffect(() => {
+    const page = root.current;
+    if (!page || !canWrite) return;
+    const edit = (event: Event) => { if (event.target instanceof Element && controller.enterLink(event.target)) openLink.current?.(); };
+    page.addEventListener(EDIT_LINK_EVENT, edit);
+    return () => page.removeEventListener(EDIT_LINK_EVENT, edit);
+  }, [controller, canWrite]);
   const formatActions = {
     mark: (name: FormatMark) => controller.formatMark(name),
     transform: (kind: BlockKindTarget) => controller.formatBlock(kind),
     insertBlock: (source: string) => controller.insertFormatted(source, true),
-    applyLink: (url: string, embed: boolean) => controller.insertLink(url, embed),
+    applyLink: (url: string, embed: boolean, name?: string) => controller.insertLink(url, embed, name),
+    linkHere: () => controller.linkHere(), openLink,
     suggest: host,
     current: controller.currentBlockKind(), active: controller.marksAtSelection(),
     canUndo: controller.canUndo(), canRedo: controller.canRedo(),

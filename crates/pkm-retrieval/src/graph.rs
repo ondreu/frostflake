@@ -7,6 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::backlink_context::{self, BacklinkContext};
 use crate::links::{LinkResolver, Resolved};
@@ -32,9 +33,33 @@ impl NoteLinks {
     pub fn read(text: &str) -> Self {
         Self {
             tags: metadata::tags(text),
-            links: metadata::links(text),
+            links: with_property_links(metadata::links(text), &properties(text)),
         }
     }
+}
+
+/// A note's properties, read only when one of them can hold a link.
+fn properties(text: &str) -> Map<String, Value> {
+    let holds = pkm_syntax::front::block(text).is_some_and(|block| text[block.body].contains("[["));
+    match holds.then(|| metadata::frontmatter(text)).flatten() {
+        Some(metadata::Frontmatter {
+            value: Some(Value::Object(properties)),
+            ..
+        }) => properties,
+        _ => Map::new(),
+    }
+}
+
+/// The links of a note's text and, after them, those of its properties. Each
+/// of the latter has its number among them for a place, and no length.
+pub fn with_property_links(mut links: Vec<Link>, properties: &Map<String, Value>) -> Vec<Link> {
+    let found = metadata::property_links(properties).into_iter().enumerate();
+    links.extend(found.map(|(at, (_, link))| Link {
+        start_byte: at,
+        end_byte: at,
+        ..link
+    }));
+    links
 }
 
 /// A note with its links already read; they are those of this `text`.
@@ -74,7 +99,7 @@ pub struct Edge {
 struct Hit {
     source: u32,
     target: u32,
-    /// Where it is in the note's text.
+    /// Where it is in the note's text; see [`with_property_links`].
     link: std::ops::Range<u32>,
 }
 
@@ -369,15 +394,26 @@ pub fn build_from<N: Notes + ?Sized>(notes: &N, options: &GraphOptions) -> Graph
             .then(|| notes.text(of_note[0].source as usize))
             .flatten();
         let contexts = text.as_deref().map(backlink_context::Contexts::new);
-        edges.extend(shown.into_iter().map(|(target, hit)| {
-            Edge {
-                source,
-                target,
-                context: contexts
-                    .as_ref()
-                    .map(|contexts| contexts.link(hit.link.start as usize, hit.link.end as usize))
-                    .unwrap_or_default(),
+        let of_properties = (shown.iter().any(|(_, hit)| hit.link.is_empty()))
+            .then(|| text.as_deref().map(properties))
+            .flatten()
+            .unwrap_or_default();
+        let in_properties = metadata::property_links(&of_properties);
+        let context = |link: &std::ops::Range<u32>| {
+            if link.is_empty() {
+                let (key, link) = in_properties.get(link.start as usize)?;
+                return Some(backlink_context::in_property(key, link));
             }
+            Some(
+                contexts
+                    .as_ref()?
+                    .link(link.start as usize, link.end as usize),
+            )
+        };
+        edges.extend(shown.into_iter().map(|(target, hit)| Edge {
+            source,
+            target,
+            context: context(&hit.link).unwrap_or_default(),
         }));
     }
     let nodes = keep.into_iter().map(|node| {

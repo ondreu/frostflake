@@ -83,6 +83,18 @@ const cssText = (text: string) => typeof CSS === "undefined" ? text : CSS.escape
 let followed: WeakRef<Element> | null = null;
 
 /** Goes from `from` to the text of a footnote or back to its reference, in the same note. False when it is not there. */
+/** The words of a footnote as they read in the note of `from`, without its number and its way back. */
+export function footnoteWords(from: Element, id: string): string {
+  for (let near = from.parentElement; near; near = near.parentElement) {
+    const found = near.querySelector(`.footnote-def#fn-${cssText(id)}`);
+    if (!found) continue;
+    const copy = found.cloneNode(true) as Element;
+    copy.querySelectorAll(".footnote-label, .footnote-backref").forEach((part) => part.remove());
+    return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+  }
+  return "";
+}
+
 export function jumpToFootnote(from: Element, id: string, to: "text" | "reference"): boolean {
   const selector = to === "text" ? `.footnote-def#fn-${cssText(id)}` : `[data-footnote-ref="${cssText(id)}"]`;
   if (to === "text") {

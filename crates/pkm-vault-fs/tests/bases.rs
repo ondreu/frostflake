@@ -434,7 +434,7 @@ fn the_kept_graph_answers_as_one_read_anew() {
     let write = |path: &str, text: &str| fs::write(root.path().join(path), text).unwrap();
     write(
         "Projects/Valve.md",
-        "---\ntags: [work]\n---\nLinks to [[Pump]] and [[Salary]].\n\nAgain [[Pump|the pump]] here, and [[Nowhere]].\n",
+        "---\ntags: [work]\nparts: [\"[[Pump]]\", \"[[Nobody]]\"]\n---\nLinks to [[Pump]] and [[Salary]].\n\nAgain [[Pump|the pump]] here, and [[Nowhere]].\n",
     );
     fs::write(root.path().join("Projects/bad.md"), b"\xff [[Pump]]").unwrap();
     let mut vault = Vault::open(root.path()).unwrap();
@@ -460,7 +460,7 @@ fn the_kept_graph_answers_as_one_read_anew() {
         let options = GraphOptions::for_app(Some("Projects/Valve.md".into()), 1);
         vault.kept_graph(&options).unwrap().edges.len()
     };
-    assert_eq!(links(&vault), 4);
+    assert_eq!(links(&vault), 6);
     // A link just written, a note that came and one that went are there at once.
     write("Projects/Valve.md", "Only [[Pump]] now, not [[New one]].\n");
     same(&vault, "after a change");

@@ -224,6 +224,55 @@ fn graph_json_carries_context_fields() {
     assert_eq!(edge["context"]["block_end_byte"], 15);
 }
 
+/// A meeting names its people in a property, alone or in a list.
+#[test]
+fn links_in_properties_connect_notes_and_say_which_property() {
+    let notes = [
+        note(
+            "Meetings/Start.md",
+            "---\nattendees:\n  - \"[[Jana]]\"\n  - Petr\n  - \"[[Eva|Evička]]\"\nproject: \"[[Pump]]\"\n---\nWith [[Jana]].\n",
+        ),
+        note("People/Jana.md", "J\n"),
+        note("People/Eva.md", "E\n"),
+        note("Projects/Pump.md", "P\n"),
+    ];
+    let graph = build(
+        &notes,
+        &GraphOptions {
+            center: Some("People/Eva.md".into()),
+            ..GraphOptions::default()
+        },
+    );
+    assert_eq!(
+        edges(&graph),
+        [("Meetings/Start.md".into(), "People/Eva.md".into())]
+    );
+    let context = &graph.edges[0].context;
+    assert_eq!(context.context, "attendees: [[Eva|Evička]]");
+    let mark = context.highlight;
+    assert_eq!(
+        &context.context[mark.byte_start..mark.byte_end],
+        "[[Eva|Evička]]"
+    );
+    let whole = build(&notes, &GraphOptions::default());
+    assert_eq!(
+        whole.edges.len(),
+        4,
+        "the text and the property both name Jana"
+    );
+    let degree = |id: &str| {
+        whole
+            .nodes
+            .iter()
+            .find(|node| node.id == id)
+            .unwrap()
+            .degree
+    };
+    assert_eq!(degree("People/Jana.md"), 1);
+    assert_eq!(degree("Meetings/Start.md"), 3);
+    assert!(whole.nodes.iter().all(|node| !node.ghost));
+}
+
 #[test]
 fn an_embedded_page_or_table_is_no_missing_note() {
     let notes = [note(

@@ -9,7 +9,7 @@ import { openAi } from "./ai-open";
 import { useAiVisible, useSkills } from "./ai-view";
 import { canPaste, copyPicture, pasteInto } from "./menu-clipboard";
 import type { SelectedBytes } from "./ai-selection";
-import { appMenu, embedMenus, linkShapes, openMenu, spokenFor, textMenus, thingMenus } from "./menu-targets";
+import { appMenu, EDIT_LINK_EVENT, embedMenus, linkShapes, openMenu, spokenFor, textMenus, thingMenus } from "./menu-targets";
 import { Icon, type IconName } from "./icons";
 import type { PopItem } from "./pop-menu";
 import { SheetMenu, type SheetItem } from "./phone-sheet";
@@ -45,7 +45,7 @@ type Menu = {
 type Picked = { text: string; before?: string; bytes?: () => Promise<SelectedBytes | null> };
 
 const ICONS: Record<string, IconName | undefined> = {
-  open: "file", openBeside: "panel", openLink: "link", openLinkBeside: "panel", rename: "type", copyPath: "link", copyLink: "link", delete: "trash",
+  open: "file", openBeside: "panel", openLink: "link", openLinkBeside: "panel", rename: "type", copyPath: "link", copyLink: "link", editLink: "type", delete: "trash",
   newNoteHere: "file", newNote: "file", newFolderHere: "folder", newFolder: "folder", newDrawing: "drawing", close: "x", reveal: "folder", showInFolder: "external",
   groupMove: "folder", groupCopy: "link", groupClear: "x", groupDelete: "trash", select: "checkbox",
   create: "plus", moveUp: "arrowUp", moveDown: "arrowDown", typeSettings: "gear",
@@ -164,6 +164,19 @@ function besideOf(target: Element): (() => void) | null {
   return open && address ? () => open(address) : null;
 }
 
+/** Opens what is under the pointer in a tab of its own, which stays behind; null where that is no file. */
+function behindOf(target: Element): (() => void) | null {
+  const menu = appMenu.current;
+  const opener = target.closest<HTMLElement>(`${NOTE_OPENER}, ${INTERNAL_LINK}`);
+  if (!menu?.openBehind || !opener) return null;
+  if (opener.matches(NOTE_OPENER)) {
+    const path = openerPath(opener);
+    return path ? () => menu.openBehind!(path) : null;
+  }
+  const address = opener.dataset.menuLink ?? opener.getAttribute("title") ?? "";
+  return address ? () => menu.openBehind!(address, true) : null;
+}
+
 /** What the menu says about the place under the pointer; null where there is nothing to say. */
 function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "selection"> | null {
   const sheet = !!document.querySelector(".phone-shell");
@@ -203,8 +216,11 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     const address = link.dataset.menuLink ?? (external ? link.getAttribute("href") : link.getAttribute("title")) ?? "";
     const beside = appMenu.current?.openLinkBeside;
     const shapes = (linkShapes.get(link)?.() ?? []).filter((item) => !item.checked).map((item) => ({ ...item, checked: undefined }));
+    const page = external ? link.closest<HTMLElement>(".ProseMirror[contenteditable=true]") : null;
+    const canEdit = !!page && page.contains(link) && !link.closest("[contenteditable=false]");
     if (address) return { title: address, sheet, selection: null, groups: [
-      of(linkMenuItems(external ? "external" : "internal", !!beside && !sheet), (id) => id === "openLink" ? () => link.click()
+      of(linkMenuItems(external ? "external" : "internal", !!beside && !sheet, canEdit), (id) => id === "editLink" ? () => link.dispatchEvent(new CustomEvent(EDIT_LINK_EVENT, { bubbles: true }))
+        : id === "openLink" ? () => link.click()
         : id === "openLinkBeside" ? () => beside!(address) : copy(address)),
       ...groupsOf(shapes), ...copySelected,
     ] };
@@ -311,8 +327,27 @@ export function AppContextMenu({ agent }: { agent?: AgentProps } = {}) {
       event.stopPropagation();
       open();
     };
+    // The middle button too, in a tab behind this one. Its press would start
+    // the browser's scrolling, or on Linux paste the selection into the text.
+    const press = (event: MouseEvent) => {
+      if (event.button === 1 && event.target instanceof Element && behindOf(event.target)) event.preventDefault();
+    };
+    const middle = (event: MouseEvent) => {
+      if (event.button !== 1 || !(event.target instanceof Element)) return;
+      const open = behindOf(event.target);
+      if (!open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      open();
+    };
     window.addEventListener("click", click, true);
-    return () => window.removeEventListener("click", click, true);
+    window.addEventListener("mousedown", press, true);
+    window.addEventListener("auxclick", middle, true);
+    return () => {
+      window.removeEventListener("click", click, true);
+      window.removeEventListener("mousedown", press, true);
+      window.removeEventListener("auxclick", middle, true);
+    };
   }, []);
 
   useEffect(() => {

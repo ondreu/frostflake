@@ -58,12 +58,19 @@ export function overflow(ids: string[], width: number, rest: number, step: numbe
 
 type Menu = "block" | "insert" | "more" | null;
 
-export function FormatBar({ mark, transform, insertBlock, applyLink, attach, comment, footnote, clearMarks,
+/** An address as people type it. */
+export const webAddress = (typed: string): string => /^www\./i.test(typed) ? `https://${typed}` : typed;
+
+export function FormatBar({ mark, transform, insertBlock, applyLink, linkHere, openLink, attach, comment, footnote, clearMarks,
   undo, redo, canUndo, canRedo, openBlockMenu, current, active, suggest }: {
   mark: (name: FormatMark) => void;
   transform: (target: BlockKindTarget) => void;
   insertBlock: (source: string) => void;
-  applyLink: (url: string, embed: boolean) => void;
+  applyLink: (url: string, embed: boolean, name?: string) => void;
+  /** The link the caret is in, or the selected words. */
+  linkHere?: () => { address: string; name: string; fixed?: boolean } | null;
+  /** Set here: opens the link window from elsewhere. */
+  openLink?: { current: (() => void) | null };
   attach?: (files: File[]) => void;
   comment?: () => void;
   /** Adds a footnote at the caret, or goes between one and its text. */
@@ -82,6 +89,8 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
   const [dialog, setDialog] = useState<"link" | "embed" | null>(null);
   const [menu, setMenu] = useState<Menu>(null);
   const [address, setAddress] = useState("");
+  const [name, setName] = useState("");
+  const [fixedName, setFixedName] = useState(false);
   const labelId = useId();
   const file = useRef<HTMLInputElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -108,11 +117,20 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
 
   const { paths } = usePaths(suggest!, dialog === "embed" && suggest ? { endings: EMBEDDED } : null, address);
 
-  const showLink = (mode: "link" | "embed", trigger: HTMLButtonElement) => {
+  const showLink = (mode: "link" | "embed", trigger: HTMLButtonElement | null) => {
     linkTrigger.current = trigger;
-    setAddress("");
+    const here = mode === "link" ? linkHere?.() : null;
+    setAddress(here?.address ?? "");
+    setName(here?.name ?? "");
+    setFixedName(!!here?.fixed);
     setDialog(mode);
   };
+  useEffect(() => {
+    if (!openLink) return;
+    const open = () => showLink("link", linkTrigger.current);
+    openLink.current = open;
+    return () => { if (openLink.current === open) openLink.current = null; };
+  });
   function closeLink() {
     setDialog(null);
     focusLater(() => linkTrigger.current);
@@ -228,12 +246,15 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
         event.preventDefault();
         const url = address.trim();
         if (!url) return;
-        applyLink(url, dialog === "embed");
+        applyLink(dialog === "link" ? webAddress(url) : url, dialog === "embed", dialog === "link" ? name : undefined);
         setDialog(null);
       }}>
       <label id={labelId}>{dialog === "embed" ? t("format.embedPath", "Vault path") : t("format.linkUrl", "Link address")}
         <input autoFocus value={address} onChange={(event) => setAddress(event.currentTarget.value)} />
       </label>
+      {dialog === "link" && !fixedName && <label>{t("format.linkName", "Name")}
+        <input value={name} placeholder={t("format.linkNameHint", "The address itself")} onChange={(event) => setName(event.currentTarget.value)} />
+      </label>}
       {dialog === "embed" && paths && paths.length > 0 && <div className="format-link-paths" role="listbox" aria-label={t("format.embedSuggestions", "Notes to embed")}>
         {paths.filter((path) => /\.(md|canvas|excalidraw|base|png|jpe?g|gif|webp|svg|pdf)$/i.test(path))
           .filter((path) => path.toLowerCase().includes(address.trim().toLowerCase())).slice(0, 8)

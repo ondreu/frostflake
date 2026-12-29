@@ -1117,6 +1117,7 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
 .footnote-ref { font-size: .75em; }
 .footnote-ref a { color: var(--color-accent-ink); text-decoration: none; }
 .footnote-def { font-size: .92em; color: var(--color-text-secondary); border-left: 2px solid var(--color-border-strong); padding-left: var(--space-3); }
+.footnote-card { position: fixed; z-index: 1000; width: max-content; max-width: min(340px, calc(100vw - 24px)); max-height: 170px; overflow: hidden; padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--elevation-dialog); color: var(--color-text); font-size: var(--type-ui); line-height: 1.45; pointer-events: none; animation: fade-in var(--motion-fast, 120ms) var(--ease-ui); }
 .footnote-label { font-family: var(--mono); color: var(--color-text-muted); }
 .footnote-backref { color: var(--color-accent-ink); text-decoration: none; margin-left: var(--space-2); }
 .u-math-inline .katex { font-size: 1.05em; }
