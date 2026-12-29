@@ -210,13 +210,14 @@ test("a delete names the links in properties that break, and not the file's own"
 });
 
 test("a link that YAML would misread stays, and the move says so", async () => {
-  const single = (name: string) => `---\nowner: '[[${name}]]'\n---\n`;
+  // In brackets without quotes a comma ends the name.
+  const single = (name: string) => `---\nowner: [[${name}]]\n---\n`;
   const at = await vault({ "Ada.md": "# Ada\n", "People/Eva.md": "Eva\n", "Map.canvas": MAP, ".Map.canvas.properties.md": single("Ada"), "B.csv": "a\n", ".B.csv.properties.md": single("Map.canvas") }, true);
-  const moved = await at.host.moveNote!("Ada.md", await revision(at, "Ada.md"), "Ada O'Hara.md");
+  const moved = await at.host.moveNote!("Ada.md", await revision(at, "Ada.md"), "O'Hara, Ada.md");
   assert.deepEqual(moved.unlinked, [".Map.canvas.properties.md"]);
   assert.equal(await at.text(".Map.canvas.properties.md"), single("Ada"), "never made unreadable");
   // A canvas moves another way, with the same care.
-  assert.deepEqual((await at.host.moveNote!("Map.canvas", await revision(at, "Map.canvas"), "O'Map.canvas")).unlinked, [".B.csv.properties.md"]);
+  assert.deepEqual((await at.host.moveNote!("Map.canvas", await revision(at, "Map.canvas"), "Map, new.canvas")).unlinked, [".B.csv.properties.md"]);
   assert.equal(await at.text(".B.csv.properties.md"), single("Map.canvas"));
   // Nothing is said when every link followed.
   assert.equal((await at.host.moveNote!("People/Eva.md", await revision(at, "People/Eva.md"), "People/Eve.md")).unlinked, undefined);
@@ -266,4 +267,55 @@ for (const zip of [false, true]) for (const objects of [false, true]) test(`an e
     const text = await to.text(beside);
     assert.equal(objects ? text.replace(/\[\[[^\]]*Ada\]\]/, "[[Ada]]") : text, props);
   }
+});
+
+test("a new file takes no link from the properties of a canvas", async () => {
+  const at = await vault({ "Map.canvas": MAP, ".Map.canvas.properties.md": '---\nwho: "[[Ada]]"\nsee: "[[Parts.csv]]"\n---\n', "Ann's/Ada.md": "", "Ann's/Parts.csv": "a,b\n" });
+  await at.host.createNote!({ title: "Ada" } as never);
+  await at.host.importAttachment!({ name: "Parts.csv", bytes: new TextEncoder().encode("a,b\n"), folder: "A" });
+  assert.equal(await at.text(".Map.canvas.properties.md"), `---\nwho: "[[Ann's/Ada]]"\nsee: "[[Ann's/Parts.csv]]"\n---\n`);
+});
+
+test("a link YAML would read otherwise is left as it is and named", async () => {
+  const at = await vault({ "Map.canvas": MAP, ".Map.canvas.properties.md": "---\nwho: [[Ada]]\nand: '[[Ada]]'\n---\n", "Ada.md": "" });
+  const moved = await move(at, "Ada.md", "O'Hara, Ada.md");
+  assert.deepEqual(moved.unlinked, [".Map.canvas.properties.md"]);
+  assert.equal(await at.text(".Map.canvas.properties.md"), "---\nwho: [[Ada]]\nand: '[[O''Hara, Ada]]'\n---\n");
+});
+
+test("objects that change type bring the links in the properties of a canvas along", async () => {
+  const type = (name: string) => `---\ntype: ${name}\nfrostflake:\n  plural: ${name}s\n---\n# {{title}}\n`;
+  const at = await realVault({
+    ".frostflake/notebook.json": '{"version":1,"kind":"objects"}',
+    "Templates/Book.md": type("Book"), "Templates/Paper.md": type("Paper"),
+    "Books/One.md": "---\ntype: Book\n---\n", "Books/Two.md": "---\ntype: Book\n---\n",
+    "Map.canvas": MAP, ".Map.canvas.properties.md": "---\na: '[[Books/One]]'\nb: [[Books/Two]]\n---\n",
+  }, { folders: true });
+  const mode = { mode: "template" } as const;
+  const one = await at.host.previewTypeChange!("Books/One.md", "Paper", mode);
+  await at.host.applyTypeChange!("Books/One.md", "Paper", mode, one.id);
+  assert.equal(await at.text(".Map.canvas.properties.md"), "---\na: '[[Papers/One]]'\nb: [[Books/Two]]\n---\n");
+  const change = { action: "merge_types", from: "Book", into: "Paper", mapping: {}, add: [] } as const;
+  const two = await at.host.previewBulkChange!(change as never);
+  await at.host.applyBulkChange!(change as never, two.id);
+  assert.equal(await at.text(".Map.canvas.properties.md"), "---\na: '[[Papers/One]]'\nb: [[Papers/Two]]\n---\n");
+});
+
+test("on a disk where both Unicode forms are one file, a rename to the other form keeps the properties", async () => {
+  const { withCompanion } = await import("../../src/companions.ts");
+  const key = (path: string) => path.normalize("NFC").toLowerCase();
+  const disk = new Map<string, [string, Uint8Array]>();
+  const put = (path: string, text: string) => disk.set(key(path), [path, new TextEncoder().encode(text)]);
+  const store = {
+    list: async () => [...disk.values()].map(([path]) => path),
+    readBytes: async (path: string) => disk.get(key(path))?.[1] ?? null,
+    writeIf: async (path: string, bytes: Uint8Array) => { disk.set(key(path), [path, bytes]); },
+    removeIf: async (path: string) => { disk.delete(key(path)); },
+    renameIf: async (from: string, to: string) => { const [, bytes] = disk.get(key(from))!; disk.delete(key(from)); disk.set(key(to), [to, bytes]); },
+  };
+  const from = "Caf\u00e9.canvas", to = "Cafe\u0301.canvas";
+  put(from, MAP);
+  put(`.${from}.properties.md`, PROPS);
+  await withCompanion(store as unknown as Parameters<typeof withCompanion>[0], from, to, () => store.renameIf(from, to));
+  assert.deepEqual([...await store.list()].sort(), [`.${to}.properties.md`, to].sort());
 });

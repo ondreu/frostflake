@@ -171,16 +171,33 @@ fn a_taken_name_is_a_collision_and_writes_nothing() {
 }
 
 #[test]
-fn a_name_that_differs_only_by_case_elsewhere_is_a_collision() {
+fn the_same_name_in_another_folder_is_a_second_object_and_links_keep_theirs() {
     let fixture = fixture();
     fs::create_dir(fixture.root.path().join("Research")).unwrap();
-    fs::write(fixture.root.path().join("Research/ada.md"), "Earlier.\n").unwrap();
+    let root = fixture.root.path();
+    fs::write(root.join("Research/ada.md"), "Earlier.\n").unwrap();
+    fs::write(
+        root.join("Links.md"),
+        "---\nwho: \"[[ada]]\"\n---\n[[Ada|her]] and [[Ada#Top]]\n",
+    )
+    .unwrap();
     let vault = open(&fixture);
-    let error = vault
+    let made = vault
         .create_object("objects-3", "Person", "Ada", NOW, &BTreeMap::new())
-        .unwrap_err();
-    assert_eq!(code(error), "equivalent_exists");
-    assert!(!fixture.root.path().join("People").exists());
+        .unwrap();
+    assert_eq!(made.path, "People/Ada.md");
+    // `People/Ada.md` is shorter, so the bare name would now lead there.
+    assert_eq!(
+        fs::read_to_string(root.join("Links.md")).unwrap(),
+        "---\nwho: \"[[Research/ada]]\"\n---\n[[Research/ada|her]] and [[Research/ada#Top]]\n"
+    );
+    // The same name in the same folder is refused, in any case.
+    for (id, title) in [("objects-4", "Ada"), ("objects-5", "ADA")] {
+        let error = vault
+            .create_object(id, "Person", title, NOW, &BTreeMap::new())
+            .unwrap_err();
+        assert_eq!(code(error), "exists", "{title}");
+    }
 }
 
 #[test]
@@ -531,6 +548,40 @@ fn renaming_a_type_updates_notes_folder_and_base_filter() {
         untouched_before,
         "untouched files stay"
     );
+}
+
+#[test]
+fn renaming_a_type_takes_the_links_of_its_notes_along_and_names_what_stays() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    vault.create_type(book_kind(), false).unwrap();
+    vault
+        .create_object("dune", "Book", "Dune, one", NOW, &vars(&[]))
+        .unwrap();
+    let root = fixture.root.path();
+    let dune = root.join("Books/Dune, one.md");
+    let mut text = fs::read_to_string(&dune).unwrap();
+    text.push_str("\nMe: [[Books/Dune, one]]\n");
+    fs::write(&dune, text).unwrap();
+    fs::write(root.join("Plan.canvas"), r#"{"nodes":[],"edges":[]}"#).unwrap();
+    let hidden = "---\nreads: [[Books/Dune, one]]\n---\n";
+    fs::write(root.join(".Plan.canvas.properties.md"), hidden).unwrap();
+    let (_, revision) = vault.type_template_file("Templates/Book.md").unwrap();
+    let receipt = vault
+        .rename_type("Book", "Volume", &revision, "rename-own", false)
+        .unwrap();
+    let note = fs::read_to_string(root.join("Volumes/Dune, one.md")).unwrap();
+    assert!(note.contains("\nMe: [[Volumes/Dune, one]]\n"), "{note}");
+    // A comma in a bare link would make two entries of it.
+    assert_eq!(
+        fs::read_to_string(root.join(".Plan.canvas.properties.md")).unwrap(),
+        hidden
+    );
+    assert_eq!(
+        receipt.warnings,
+        ["a link to Volumes/Dune, one.md in Plan.canvas could not be updated"]
+    );
+    assert!(receipt.notes_skipped.is_empty(), "{receipt:?}");
 }
 
 #[test]

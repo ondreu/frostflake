@@ -450,12 +450,12 @@ fn moves_of_sheets_canvases_and_bases_are_checked() {
             "Archive/Plant.canvas",
             "conflict",
         ),
-        // A renamed sheet must not share its name with another sheet.
+        // Two sheets in one folder do not share a name.
         (
             "Data/Parts.csv",
             SHEET,
-            "Data/STOCK.csv",
-            "equivalent_exists",
+            "Archive/STOCK.csv",
+            "case_collision",
         ),
         // An unchanged path is skipped.
         ("Data/Parts.csv", SHEET, "Data/Parts.csv", ""),

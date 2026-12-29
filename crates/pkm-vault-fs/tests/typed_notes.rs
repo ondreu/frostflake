@@ -167,10 +167,14 @@ fn a_missing_required_property_rejects_the_batch_before_any_folder_exists() {
 }
 
 #[test]
-fn a_note_of_the_same_name_elsewhere_is_never_duplicated() {
+fn a_note_of_the_same_name_in_the_same_folder_is_never_duplicated() {
     let fixture = fixture();
+    fs::create_dir_all(fixture.root.path().join("Meetings/2026/03")).unwrap();
     fs::write(
-        fixture.root.path().join("Research/2026-03-07 standup.md"),
+        fixture
+            .root
+            .path()
+            .join("Meetings/2026/03/2026-03-07 standup.md"),
         "Earlier.\n",
     )
     .unwrap();
@@ -184,8 +188,11 @@ fn a_note_of_the_same_name_elsewhere_is_never_duplicated() {
     .unwrap();
     let item = &result["items"][0];
     assert_eq!(item["status"], "rejected", "{result}");
-    assert_eq!(item["reason"], "equivalent_exists", "{result}");
-    assert_eq!(item["related_path"], "Research/2026-03-07 standup.md");
+    assert_eq!(item["reason"], "case_collision", "{result}");
+    assert_eq!(
+        item["related_path"],
+        "Meetings/2026/03/2026-03-07 standup.md"
+    );
     assert_eq!(snapshot(fixture.root.path()), before, "no folder or note");
 }
 

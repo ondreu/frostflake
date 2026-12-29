@@ -58,11 +58,8 @@ export function errorSentence(
           ? `${message} Reload the file list and try again.`
           : "That note is not in this vault. Reload the file list and try again.";
       case "exists":
-        return message
-          ? `${message} Choose a different name.`
-          : "A note with this name already exists. Choose a different name.";
-      case "equivalent_exists":
-        return "A note whose name differs only by capitals or accents already exists. Choose a different name.";
+      case "case_collision":
+        return "This folder already has something with this name. Use a different name, or another folder.";
       case "invalid_title":
       case "unsafe_path":
         return "That name cannot be used as a note name. Use letters, numbers and spaces, without / or \\.";

@@ -283,23 +283,22 @@ export const numberedTitle = (title: string, number: number): string =>
 /** The title as it was typed, on one line: only line breaks and blank edges are taken out. */
 export const captureTitle = (title: string): string => title.trim().replace(/\r\n|\r|\n/g, " ");
 
-/** Two names one link could mean: they differ only in capitals, accents or spaces. */
-export const sameName = (path: string): string => path.slice(path.lastIndexOf("/") + 1)
-  .normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/\s+/).join(" ");
+/** One file on every system: the paths differ at most in capitals or in how an accent is stored. */
+const samePath = (path: string): string => path.normalize("NFC").toLowerCase();
 
 /**
  * Where a finished capture goes: `folder`, or where it is, under its title when
  * it still has the name it was saved under and the title gives one; numbered
- * while another note anywhere in the vault has that name. As the core does it.
+ * while the folder has another note of that name. As the core does it.
  */
 export function finishedPath(path: string, title: string, folder: string | null, paths: readonly string[]): string {
   const kept = folder === null ? path : moveTarget(path, folder);
   const name = hasCaptureName(path) ? titleFileName(title) : null;
   if (name === null) return kept;
-  const taken = new Set(paths.filter((other) => other !== path && /\.md$/i.test(other)).map(sameName));
+  const taken = new Set(paths.filter((other) => other !== path).map(samePath));
   for (let number = 1; ; number += 1) {
     const target = capturePath(kept.slice(0, Math.max(0, kept.lastIndexOf("/"))), name, number);
-    if (!taken.has(sameName(target))) return target;
+    if (!taken.has(samePath(target))) return target;
   }
 }
 

@@ -459,7 +459,7 @@ async function objects(browser, viewport, theme) {
       for (let step = 0; step < 5; step += 1) await page.keyboard.press("Backspace");
       await page.keyboard.type("map");
       await page.keyboard.press("Enter");
-      await until("the link in the note", async () => (await text(page, "Notes/Boat.md")).includes(`[[${canvas}]]`));
+      await until("the link in the note", async () => (await text(page, "Notes/Boat.md")).includes(`[[${canvas.split("/").pop()}]]`));
     }, page);
 
     await check("the text under a task is shown and edited", async () => {

@@ -6,10 +6,11 @@ import { TemplatePicker, templateFolder, useTemplates } from "./templates";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { useNotebook } from "./notebook-kind";
-import { createdObjectSentence, createdSentence, directCreateRequest, newObjectTitle, objectErrorMessage, selectCreatedTitle, startingTypeName } from "./objects-model";
+import { createdObjectSentence, createdSentence, objectErrorMessage, selectCreatedTitle, startingTypeName } from "./objects-model";
 import type { NewEntry } from "./object-shell-model.ts";
 import { objectName, templatesOf, typeWord } from "./object-props.ts";
-import { foldersOfVault, numbered } from "./vault-paths.ts";
+import { createUntitled } from "./new-untitled.ts";
+import { foldersOfVault } from "./vault-paths.ts";
 
 // "New object": a button with a type menu for the sidebar, and the dialog
 // that asks for a type, a title, and the type's properties.
@@ -200,7 +201,7 @@ function DayForm({ day, disabled, onDay, onSubmit }: { day: string; disabled: bo
  * selected, and its frontmatter keys are filled in the normal properties card.
  * All writes go through the revision-checked host path.
  */
-export function NewObjectDialog({ host, types, initialType, template, ask = false, canWrite, onClose, onCreated, daily }: {
+export function NewObjectDialog({ host, types, initialType, template, ask = false, canWrite, onClose, onCreated, onCursor, daily }: {
   host: NoteHost;
   types: ObjectType[];
   /** A chosen type creates at once; null first offers the compact type menu. */
@@ -213,6 +214,8 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
   onClose: () => void;
   /** Called with the receipt once the object exists; the caller opens it. */
   onCreated: (receipt: ObjectReceipt, status: string) => void;
+  /** Where to start writing, for an object that has its name already. */
+  onCursor?: (byte: number) => void;
   /** Opens a day's note, made when it is missing. With it a new Daily asks for its day, never for a title. */
   daily?: (day: string) => Promise<void>;
 }) {
@@ -254,10 +257,10 @@ export function NewObjectDialog({ host, types, initialType, template, ask = fals
     setBusy(true);
     setProblem("");
     try {
-      const paths = await numbered(host, newObjectTitle(chosen.name));
-      const request = directCreateRequest(chosen, paths);
-      const receipt = await host.createObject(from ? { ...request, template: from } : request);
-      selectCreatedTitle(request.title, document, window, (fn) => { requestAnimationFrame(fn); });
+      const { receipt, title, named } = await createUntitled(host, chosen, from ? { template: from } : {});
+      // A name that is already right is not what comes next: the template says where to write.
+      if (!named || receipt.cursor_byte == null) selectCreatedTitle(title, document, window, (fn) => { requestAnimationFrame(fn); });
+      else onCursor?.(receipt.cursor_byte);
       onCreated(receipt, objectNotebook ? createdObjectSentence(receipt) : createdSentence(receipt));
     } catch (error) {
       // A refused name or missing template leaves the picker usable for a try

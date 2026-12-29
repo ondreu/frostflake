@@ -128,12 +128,18 @@ function hasLines(note: string, lines: string): boolean {
   return plain(note).includes(plain(lines));
 }
 
+/** Whether the link to the new note stands in the note: its name, with or without other words. */
+function linksTo(note: string, object: string): boolean {
+  const name = object.slice(object.lastIndexOf("/") + 1).replace(/\.md$/, "");
+  return note.includes(`[[${name}]]`) || note.includes(`[[${name}|`);
+}
+
 /** Removes the new note, but only while the task's own line is still in its note. */
 async function takeBack(core: Bytes, store: NoteStore, { path, line, object, revision }: Unfinished) {
   const [note, copy] = [await store.readBytes(path), await store.readBytes(object)];
   if (!note || !copy || core.revision(copy) !== revision) return;
   const text = decoder.decode(note);
-  if (hasLines(text, line) && !text.includes(`[[${object.replace(/\.md$/, "")}`)) await store.removeIf(object, revision);
+  if (hasLines(text, line) && !linksTo(text, object)) await store.removeIf(object, revision);
 }
 
 async function finishConversion(core: Bytes, store: NoteStore) {

@@ -71,6 +71,8 @@ pub struct ObjectCreate {
     pub path: String,
     pub revision: String,
     pub base: BaseOutcome,
+    /// Where the template's `{{cursor}}` was, in bytes from the start.
+    pub cursor_byte: Option<usize>,
 }
 
 pub(crate) fn object_error(code: &'static str, message: impl Into<String>) -> VaultError {
@@ -95,8 +97,7 @@ pub(crate) fn object_kind_error(error: PropertyKindMismatch) -> VaultError {
 /// `object_create_failed` rather than an invented code.
 fn batch_code(reason: &str) -> &'static str {
     match reason {
-        "exists" => "exists",
-        "equivalent_exists" => "equivalent_exists",
+        "exists" | "case_collision" => "exists",
         "equivalent_folder_exists" => "equivalent_folder_exists",
         "out_of_scope" => "out_of_scope",
         "not_a_note" => "unsafe_path",
@@ -618,7 +619,11 @@ impl Vault {
                     continue;
                 }
                 match self.move_note_direct(&path, &target, batch_id) {
-                    Ok(()) => {}
+                    Ok(left) => receipt.warnings.extend(left.into_iter().map(|place| {
+                        let owner = pkm_core::companion::companion_owner(&place);
+                        let place = owner.unwrap_or(place);
+                        format!("a link to {target} in {place} could not be updated")
+                    })),
                     Err(error) => receipt.notes_skipped.push(format!("{path}: {error}")),
                 }
             }
@@ -663,8 +668,14 @@ impl Vault {
     /// plans the move (links included) with the same planner a batch
     /// uses, then renames under the save lock and applies each link
     /// update revision-checked. Works in plain, batch, and recovery
-    /// sessions alike, where a batch move would be refused or fail.
-    fn move_note_direct(&self, path: &str, target: &str, batch_id: &str) -> Result<(), VaultError> {
+    /// sessions alike, where a batch move would be refused or fail. Returns
+    /// the files with a link that could not follow.
+    fn move_note_direct(
+        &self,
+        path: &str,
+        target: &str,
+        batch_id: &str,
+    ) -> Result<Vec<String>, VaultError> {
         let note = self.read_note(path)?;
         let expected = note.revision().to_string();
         let item = BatchItem {
@@ -733,23 +744,28 @@ impl Vault {
                 .or_default()
                 .push(update);
         }
+        // The note has moved whatever happens here, so one that changed
+        // meanwhile is named and the others still follow.
+        let mut left = planned.unwritten;
         for (link_path, updates) in grouped {
-            if link_path == target {
-                continue;
-            }
-            self.apply_link_updates(
+            match self.apply_link_updates(
                 link_path,
                 &updates,
-                (&batch.0, &batch.1),
+                Some((&batch.0, &batch.1)),
                 reason,
                 "link_update",
-            )?;
+            ) {
+                Ok(()) => {}
+                Err(error) if error.is_sync_failed() => return Err(error),
+                Err(_) if left.iter().any(|path| path == link_path) => {}
+                Err(_) => left.push(link_path.to_owned()),
+            }
             crate::crash_point("move_link_updated");
         }
         if let Some((base, text)) = &planned.pinned {
             self.apply_pinned_update(*base, text, (&batch.0, &batch.1), reason)?;
         }
-        Ok(())
+        Ok(left)
     }
 
     /// Removes a type: deletes its template when it is still exactly the
@@ -1151,6 +1167,7 @@ impl Vault {
     }
 
     pub(crate) fn create_file_bytes(&self, path: &str, bytes: &[u8]) -> Result<(), VaultError> {
+        self.keep_links(path)?;
         let (directory, name) = ensure_parent_dir(self, path)?;
         let revision = Note::from_source(String::from_utf8_lossy(bytes).into_owned()).revision();
         let write = || -> Result<(), VaultError> {
@@ -1371,6 +1388,9 @@ impl Vault {
             other => object_error(other.code(), other.to_string()),
         })?;
         let source = self.with_new_dates(planned.source, &now)?;
+        let cursor_byte = planned
+            .cursor_from_end
+            .map(|from_end| source.len() - from_end);
         let request = BatchRequest {
             batch_id: batch_id.to_owned(),
             items: vec![BatchItem {
@@ -1397,6 +1417,7 @@ impl Vault {
             path,
             revision,
             base,
+            cursor_byte,
         })
     }
 
@@ -1551,6 +1572,15 @@ impl Vault {
     pub(crate) fn create_base(&self, path: &str, bytes: &[u8]) -> BaseOutcome {
         let text = String::from_utf8_lossy(bytes).into_owned();
         let revision = Note::from_source(text.clone()).revision().to_string();
+        // A base that is there already is not made, so it takes no links.
+        if matches!(self.read_base_file(path), Ok(None))
+            && let Err(error) = self.keep_links(path)
+        {
+            return BaseOutcome::Failed {
+                path: path.into(),
+                message: error.to_string(),
+            };
+        }
         let write = || -> Result<(), VaultError> {
             let (directory, name) = self.movable_location(Path::new(path))?;
             crate::staging::StagedFile::commit_created(&directory, name, bytes)?;
@@ -1892,15 +1922,7 @@ fn object_from_batch(result: BatchResult) -> Result<(String, String), VaultError
             related_path,
             ..
         } => {
-            // A file at the planned path is `exists`; `equivalent_exists` is
-            // for the same name somewhere else, or a case/Unicode variant.
-            let code = if reason == "equivalent_exists"
-                && related_path.as_deref() == Some(path.as_str())
-            {
-                "exists"
-            } else {
-                batch_code(&reason)
-            };
+            let code = batch_code(&reason);
             let mut error = object_error(code, format!("the object was not created: {reason}"));
             if let VaultError::Object {
                 related_path: slot, ..

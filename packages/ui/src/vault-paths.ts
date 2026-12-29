@@ -4,6 +4,7 @@
 // --test covers it.
 
 import type { NoteHost, PathAsk, PathsFound } from "./host";
+import { linkTarget } from "./link-name.ts";
 import { knownTitles } from "./note-names.ts";
 
 /** Paths in one answer when the question does not say how many, as in the core. */
@@ -84,13 +85,12 @@ export async function numbered(host: Host, name: string): Promise<string[]> {
   }
 }
 
-/** A link to a note by its name; by its whole path when two notes share the name, or nobody can say. */
-export async function noteLink(host: Host, path: string): Promise<string> {
-  const leaf = (of: string) => of.slice(of.lastIndexOf("/") + 1).replace(/\.md$/i, "");
-  const named = await pathsOf(host, { endings: [".md"], names: [leaf(path)] }).catch(() => null);
-  const only = named && named.filter((other) => leaf(other).toLowerCase() === leaf(path).toLowerCase()).length <= 1;
-  return only ? `[[${leaf(path)}]]` : `[[${path.replace(/\.md$/i, "")}|${leaf(path)}]]`;
+/** What a link to a file says between its brackets: its name, with the folder only when the vault has that name twice, or nobody can say. */
+export async function linkTargetOf(host: Host, path: string): Promise<string> {
+  const leaf = path.slice(path.lastIndexOf("/") + 1);
+  return linkTarget(path, await pathsOf(host, { names: [leaf.replace(/\.md$/i, "")] }).catch(() => null));
 }
+export const noteLink = async (host: Host, path: string): Promise<string> => `[[${await linkTargetOf(host, path)}]]`;
 
 /** Which of these files the vault has. */
 export async function pathsThere(host: Host, paths: readonly string[]): Promise<Set<string>> {

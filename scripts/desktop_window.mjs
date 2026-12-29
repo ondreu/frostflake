@@ -1429,11 +1429,11 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.until("return document.querySelectorAll('.new-object-menu button').length > 0");
   await objectsWindow.run("document.querySelector('.new-object-menu button')?.focus()");
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
-  const ada = "People/New Person.md";
+  const ada = "People/Untitled person.md";
   await objectsWindow.until(`return document.querySelector('.note-header[data-path="${ada}"]') !== null`);
   assert.equal(await objectsWindow.run("return document.querySelector('dialog.new-object[open]') !== null"), false,
     "choosing a type creates at once, with no form");
-  await objectsWindow.until("return window.getSelection()?.toString() === 'New Person'");
+  await objectsWindow.until("return window.getSelection()?.toString() === 'Untitled person'");
   const adaText = await readFile(join(objectsVault, ada), "utf8");
   assert.match(adaText, /Active: yes/, "a conditional section renders through Knap on desktop");
   assert.match(adaText, /type: Person\n/);
@@ -1456,7 +1456,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.click(await objectsWindow.css('.side button.new-obj-arrow'));
   await objectsWindow.until("return document.querySelectorAll('.new-object-menu button').length > 0");
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
-  const second = "People/New Person 2.md";
+  const second = "People/Untitled person 2.md";
   await objectsWindow.until(`return document.querySelector('.note-header[data-path="${second}"]') !== null`);
   assert.match(await readFile(join(objectsVault, second), "utf8"), /type: Person\n/);
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Databases']"));
@@ -1473,7 +1473,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
 
   // Rename the type: her type line changes, her folder moves, and the base filter follows.
   await typeCommand("rename_object_type", { type: "Person", new_name: "Contact", expected_revision: await revisionOf(TEMPLATE) });
-  const movedAda = "Contacts/New Person.md";
+  const movedAda = "Contacts/Untitled person.md";
   const movedText = await readFile(join(objectsVault, movedAda), "utf8");
   assert.match(movedText, /type: Contact\n/);
   assert.match(movedText, /company:\n/);

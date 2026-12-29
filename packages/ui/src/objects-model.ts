@@ -270,32 +270,6 @@ export function baseSentence(base: Pick<ObjectBase, "status" | "path" | "message
 }
 
 /**
- * The title of an object created straight from a type. A second note of the
- * same kind gets a number, so a click never fails on an existing file name.
- * `New <type>` is a stable key with an English default, not a sentence in the
- * component.
- */
-export function newObjectTitle(typeName: string, paths: string[] = []): string {
-  const base = t("objects.newTitle", "New {type}", { type: typeName });
-  const taken = new Set(paths.map((path) => (path.split("/").pop() ?? path).replace(/\.md$/i, "").toLowerCase()));
-  if (!taken.has(base.toLowerCase())) return base;
-  let number = 2;
-  while (taken.has(`${base} ${number}`.toLowerCase())) number += 1;
-  return `${base} ${number}`;
-}
-
-/**
- * One revision-checked host request for a direct object: its type and a
- * unique title. No property values are sent, so the type's template renders
- * its own presets and leaves the rest empty for the properties card. The
- * object-aware host path is required here: a note template renderer refuses
- * declared-property variables such as `{% if status %}` (Knap conditionals).
- */
-export function directCreateRequest(type: ObjectType, paths: string[] = []): CreateObjectRequest {
-  return { type: type.name, title: newObjectTitle(type.name, paths) };
-}
-
-/**
  * Selects the note's own title heading once the editor has mounted it, so the
  * person can type the real title straight away. The pending frames cover a
  * note that mounts asynchronously; injecting the DOM keeps this pure enough
@@ -348,8 +322,8 @@ const SENTENCES: Record<string, Sentence> = {
   invalid_template: "The template is not valid:",
   invalid_title: "The title cannot be used as a file name:",
   unsafe_path: "That name or folder would leave the vault or hide the note:",
-  exists: "A note with this name already exists:",
-  equivalent_exists: "A note whose name differs only by capitals or accents already exists:",
+  exists: () => t("error.sameFolder", "This folder already has something with this name. Use a different name, or another folder."),
+  case_collision: () => t("error.sameFolder", "This folder already has something with this name. Use a different name, or another folder."),
   equivalent_folder_exists: "A folder whose name differs only by capitals or accents already exists:",
   property_kind_mismatch: (error) => {
     const sentence = error.message?.trim();

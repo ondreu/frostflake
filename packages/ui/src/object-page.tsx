@@ -13,10 +13,12 @@ import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
 import { isTagsKey } from "./open-tag";
 import { incoming, objectName, linksTo, linkTo, moreLinks, pluralWord, propertyChoice, propertyLabel, typePlural, typeWord, type Linked, type Mention, type Relation } from "./object-props.ts";
-import { declaredRows, newObjectTitle, selectCreatedTitle } from "./objects-model";
+import { declaredRows, selectCreatedTitle } from "./objects-model";
 import type { MediaChoice } from "./add-property";
 import type { Said } from "./said";
-import { numbered, pathsOf } from "./vault-paths.ts";
+import type { Sample } from "./template-variables.ts";
+import { createUntitled } from "./new-untitled.ts";
+import { pathsOf } from "./vault-paths.ts";
 
 // What an object's page shows around its text: its properties in one quiet
 // column under the title, and what links to it below the text.
@@ -32,7 +34,9 @@ const OWN = new Set(["type", "frostflake"]);
 
 type Open = { at: Box } & ({ kind: "value" | "menu"; id: string } | { kind: "property"; key: string } | { kind: "add" });
 
-export function ObjectProperties({ host, type, types, properties, shownAbove, propertyTypes, canWrite, relativeDates, media, onEdit, onOpen, onTypeChanged }: {
+export function ObjectProperties({ host, type, types, properties, shownAbove, propertyTypes, canWrite, relativeDates, media, variables, onEdit, onOpen, onTypeChanged }: {
+  /** The note is a template: its values may be filled in later. */
+  variables?: Sample;
   /** A cover or a picture for this note. */
   media: MediaChoice;
   /** The cover and the picture, which stand above the title, and the tags under it. */
@@ -102,7 +106,7 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
     </div>}
     {open?.kind === "value" && row && <Popover key={row.key} label={row.choice.name} title={phone ? row.choice.name : undefined} anchor={open.at} sheet={phone}
       onClose={() => { const keep = flush.current; close(); keep?.(); }} onDismiss={close}>
-      <ValueEditor host={host} choice={row.choice} kind={editorKind(row.choice.kind, row.value)} value={row.value} flush={flush}
+      <ValueEditor host={host} choice={row.choice} kind={editorKind(row.choice.kind, row.value)} value={row.value} flush={flush} variables={variables}
         onSave={(value, opened) => { close(); if (JSON.stringify(value) !== JSON.stringify(opened)) save(row.key, value); }} /></Popover>}
     {open?.kind === "menu" && row && <Popover label={row.choice.name} title={phone ? row.choice.name : undefined} anchor={open.at} sheet={phone} onClose={close}><div className="bv-menu">
       {row.declared && canShape && ownKey(row.key) && <MenuItem icon="gear" label={t("objects.editProperty", "Edit the property…")} detail={t("objects.inAll", "In all {types}", { types: pluralWord(type) })} onClick={() => setOpen({ kind: "property", key: row.key, at: open.at })} />}
@@ -147,9 +151,8 @@ export function ObjectLinks({ host, path, type, types, refresh, canWrite, onOpen
     if (busy || !host.createObject) return;
     setBusy(true);
     try {
-      const [titles, same] = await Promise.all([numbered(host, newObjectTitle(relation.type.name)), pathsOf(host, { names: [objectName(path)] })]);
-      const title = newObjectTitle(relation.type.name, titles);
-      const made = await host.createObject({ type: relation.type.name, title, properties: { [relation.property.key]: linkTo(path, same) } });
+      const same = await pathsOf(host, { names: [objectName(path)] });
+      const { receipt: made, title } = await createUntitled(host, relation.type, { properties: { [relation.property.key]: linkTo(path, same) } });
       selectCreatedTitle(title, document, window, (fn) => { requestAnimationFrame(fn); });
       onOpen(made.path);
     } catch (problem) { onStatus(errorMessage(problem)); } finally { setBusy(false); }

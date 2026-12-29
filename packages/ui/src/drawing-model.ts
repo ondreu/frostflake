@@ -55,7 +55,7 @@ const CREATE_ATTEMPTS = 50;
 
 /**
  * Creates a drawing in `folder` ("" is the vault root) and returns its
- * snapshot. A taken name (`exists`, or `equivalent_exists` on a case-insensitive
+ * snapshot. A taken name (`exists`, or `case_collision` on a case-insensitive
  * disk) tries the next suffix; any other failure is thrown as it is.
  */
 export async function createDrawing(host: NoteHost, folder: string, name = newDrawingName(new Date())): Promise<Snapshot> {
@@ -66,7 +66,7 @@ export async function createDrawing(host: NoteHost, folder: string, name = newDr
       return await create(joinPath(folder, drawingAttemptName(name, attempt)));
     } catch (error) {
       const failure = error as { kind?: string; code?: string } | null;
-      const taken = failure?.kind === "failed" && (failure.code === "exists" || failure.code === "equivalent_exists");
+      const taken = failure?.kind === "failed" && (failure.code === "exists" || failure.code === "case_collision");
       if (!taken || attempt >= CREATE_ATTEMPTS) throw error;
     }
   }

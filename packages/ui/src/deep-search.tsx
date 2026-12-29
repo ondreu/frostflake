@@ -1,3 +1,4 @@
+import { useApart } from "./file-icon";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { NoteHost, SearchChoice, SearchChoices } from "./host";
 import type { Anchor } from "./preview";
@@ -83,6 +84,7 @@ export function DeepSearch({ host, open, initialQuery = "", active = true, recen
 
   const set = (change: Partial<Filters>) => setFilters((now) => ({ ...now, ...change }));
   const groups = found.groups.map(({ by, hits }) => ({ by, hits: hits.filter(({ path }) => !typeOf || typeOf(path) !== null) })).filter(({ hits }) => hits.length);
+  const apart = useApart(groups.flatMap(({ hits }) => hits.map(({ path }) => path)));
   const asked = !!query.trim() || (criteria !== null && mode !== "meaning");
   const canMean = !!host.searchModel;
 
@@ -149,7 +151,7 @@ export function DeepSearch({ host, open, initialQuery = "", active = true, recen
           <header><h2><Icon name={by === "meaning" ? "spark" : "search"} />{groupLabel(by)}</h2>
             <p>{explained(by, by === "meaning" ? hits.length : Math.max(found.total, hits.length))}</p></header>
           <ul>{hits.map((hit) => {
-            const place = typeOf ? typeOf(hit.path) : folderOf(hit.path);
+            const place = apart(hit.path) ?? (typeOf ? typeOf(hit.path) : folderOf(hit.path));
             return <li key={hit.path}>
               <button type="button" className="deep-hit" data-note-path={hit.path} title={shownPath(hit.path)} onClick={() => open(hit.path, hitPlace(hit))}>
                 <FoundNote hit={hit} query={query} where={[place, !typeOf && hit.note_type, hit.updated].filter(Boolean).join(" · ")} />
