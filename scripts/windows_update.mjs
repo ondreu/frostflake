@@ -9,7 +9,7 @@
 // FOLDER comes from `scripts/update_test_builds.sh FOLDER nsis`.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -25,6 +25,7 @@ const space = await mkdtemp(join(tmpdir(), "ff-update-")), vault = join(space, "
 await mkdir(vault);
 await writeFile(join(vault, "Plan.md"), "# Plan\r\n\r\nFirst line.\r\n");
 
+const log = openSync(join(space, "log"), "a");
 const powershell = (command) => execFileSync("powershell", ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim();
 const program = async () => join(folder, (await readdir(folder)).find((name) => name.endsWith(".exe") && !/uninstall/i.test(name)));
 const versionOf = (path) => powershell(`(Get-Item '${path}').VersionInfo.ProductVersion`);
@@ -37,9 +38,7 @@ async function setUp(installer) {
 async function start(path) {
   end(path);
   await pause(1500);
-  spawn(path, [vault, "--allow-write"], {
-    detached: true, stdio: "ignore", env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333" },
-  }).unref();
+  spawn(path, [vault, "--allow-write"], { detached: true, stdio: ["ignore", log, log] }).unref();
   return openPage(9333);
 }
 const shot = async (page, name) => { if (shots) { await mkdir(shots, { recursive: true }); await writeFile(join(shots, `${name}.png`), await page.shot()); } };
@@ -112,8 +111,17 @@ try {
   assert.deepEqual([(await page.state()).ready, (await page.state()).newest, release.fetched()], [null, "0.0.901", []], "an older version is not even downloaded");
   console.log("PASS older");
   page.close();
+} catch (error) {
+  console.error((await readFile(join(space, "log"), "utf8")).slice(-3000));
+  console.error(powershell("Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'frostflake|pkm|webview' } | Select-Object -First 6 Name, CommandLine | Format-List | Out-String -Width 400"));
+  if (shots) {
+    await mkdir(shots, { recursive: true });
+    powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($p).CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save('${join(shots, "windows-failed.png")}')`);
+  }
+  throw error;
 } finally {
   release.close();
+  closeSync(log);
   if (app) end(app);
   const uninstall = join(folder, "uninstall.exe");
   if (existsSync(uninstall)) spawnSync(uninstall, ["/S"]);

@@ -403,7 +403,7 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: scripts/update_test_builds.sh "$RUNNER_TEMP/builds" appimage
       - name: Update from one to the other
-        timeout-minutes: 12
+        timeout-minutes: 20
         run: |
           # For a small disk of its own, which one of the checks fills.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

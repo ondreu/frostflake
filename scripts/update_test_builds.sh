@@ -34,7 +34,11 @@ for number in 901 902; do
       cp "$target"/debug/bundle/appimage/*.AppImage "$out/Frostflake-$number.AppImage" ;;
     nsis)
       rm -rf "$target/debug/bundle/nsis"
-      npx tauri build --debug --features custom-protocol -b nsis --config "$config"
+      # The check talks to the page through this port. WebView2 does not take it
+      # from the environment of an administrator, which CI is.
+      window=$(node -p 'const { app } = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+        JSON.stringify({ app: { windows: app.windows.map((one) => ({ ...one, additionalBrowserArgs: "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9333" })) } })')
+      npx tauri build --debug --features custom-protocol -b nsis --config "$config" --config "$window"
       cp "$target"/debug/bundle/nsis/*-setup.exe "$out/Frostflake-$number.exe" ;;
     apk)
       apks=src-tauri/gen/android/app/build/outputs/apk
