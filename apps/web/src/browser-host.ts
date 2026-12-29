@@ -3530,7 +3530,7 @@ export function browserHost(
       const written = new Map<string, string>();
       const taken = await store.list();
       const plan = await core.planFolderImport(taken, files.map(([path]) => path));
-      const skipped = [...plan.skipped];
+      const skipped = [...plan.skipped], refused = [...plan.skipped];
       const copied: string[] = [];
       // Looked at once: a folder may have thousands of files.
       const names = new Set(taken.filter((path) => !hidden(path)).map(linkName));
@@ -3545,9 +3545,10 @@ export function browserHost(
       };
       let next = 0;
       for (const [source, bytes] of files) {
-        const skippedEntry = skipped.find(([path]) => path === source);
-        if (skippedEntry) {
-          skipped.splice(skipped.indexOf(skippedEntry), 1);
+        // Once each: it stays in what the user is told.
+        const left = refused.findIndex(([path]) => path === source);
+        if (left >= 0) {
+          refused.splice(left, 1);
           continue;
         }
         const target = plan.copied[next];
