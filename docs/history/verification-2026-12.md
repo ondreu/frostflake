@@ -3400,3 +3400,25 @@ before anything is deleted, and a removal cut short is finished later.
 **Not run**: a real phone, a real camera, a Mac, a Windows PC by hand, the public
 relay, Firefox and Safari. A browser cannot tell whether the file with the
 recovery kit was really kept.
+
+## Updates and the Flatpak (December 29, 2026)
+
+**AppImage** (`desktop_update.mjs`, two debug builds, a release server on the
+same computer): text typed just before the restart is saved, one new process
+runs with the same vault, and what changed is shown. A foreign signature, a
+changed file, a cut download, the app closed in a download, an older version, an
+older version under a new number, a read-only folder and a full disk each leave
+the installed file as it was, byte for byte. The full disk found that the notice
+lost its reason; `update-notice.test.ts` fails without the fix.
+
+**Flatpak** (`flatpak_checks.sh`, the published permissions): a new notebook in
+Documents, a folder from the system's dialog edited to the byte, a change from
+outside, a file saved through the dialog, a key in GNOME's keyring, a restart, a
+link. With `/tmp` allowed as well: video, web embeds and sync with a second device.
+
+**Windows and Android** run in `.github/workflows/updates.yml`; the result is in
+the pull request.
+
+**Not run**: a real phone, a Windows PC by hand, an ARM phone's APK, the real
+signing key and a real GitHub release, a GNOME or KDE session of a user, the
+camera in the Flatpak.
