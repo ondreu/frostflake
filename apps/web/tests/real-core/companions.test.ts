@@ -178,6 +178,14 @@ test("a folder that is imported brings the properties of its files, also of one 
   assert.deepEqual((await at.paths()).filter((path) => path.endsWith(".properties.md")), ["In/.Map 1.canvas.properties.md"]);
 });
 
+test("a folder that is imported says what was left out", async () => {
+  const at = await vault({});
+  const one = new Uint8Array([1]);
+  const { copied, skipped } = await at.host.importFolder!([["In/A.md", one], ["In/.git/config", one], ["In/B.md", one]]);
+  assert.deepEqual(copied, ["In/A.md", "In/B.md"]);
+  assert.deepEqual(skipped.map(([path]) => path), ["In/.git/config"]);
+});
+
 test("deleting for good, cut off anywhere, never leaves a file without its properties", async () => {
   let stopped = true;
   for (let stop = 0; stopped; stop += 1) {

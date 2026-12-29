@@ -15,7 +15,8 @@ import { GROUPS, PRINTED, useBaseRows } from "./use-base-rows.ts";
 import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPanel, LayoutPicker, PropertiesPanel, SortPanel, SummarySelect, type Change } from "./base-panels";
 import { noteEdits, type CellEdit } from "./base-cells.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
-import { editorKind, ValueEditor } from "./base-values";
+import { ValueEditor } from "./base-values";
+import { ValuePopover } from "./value-popover";
 import { companionOwner, hasProperties } from "./companion.ts";
 import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, partlyDone, notConfirmed, undoSteps, forMany, writeProperties, writeProperty, writeView, type UndoStep } from "./base-write.ts";
 import { errorMessage, type BaseLayout, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
@@ -246,12 +247,13 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     if (refused) setNotice({ text: refused, problem: true });
   }
 
-  async function setValues(paths: string[], id: string, value: Json) {
+  /** False when a note did not take it. */
+  async function setValues(paths: string[], id: string, value: Json): Promise<boolean> {
     const notes = notePaths(paths);
     const key = columnProperty(id);
-    if (!key || !canWrite || !notes.length) return;
+    if (!key || !canWrite || !notes.length) return true;
     const edit: PropertyEdit = isBlank(value) ? { remove: [key] } : { set: { [key]: value } };
-    await editNotes(notes.map((path) => ({ path, edit })), (steps) => notes.length > 1 ? t("bases.savedMany", "Changed {count} notes.", { count: steps })
+    return editNotes(notes.map((path) => ({ path, edit })), (steps) => notes.length > 1 ? t("bases.savedMany", "Changed {count} notes.", { count: steps })
       : t("bases.savedOne", "Saved in “{name}”.", { name: rowTitle({ path: notes[0], cells: [] }) }));
   }
 
@@ -448,19 +450,19 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   }
 
   /** Saves what an editor gave, unless the value changed elsewhere while it was open. */
-  async function saveCell(row: Row, id: string, name: string, next: Json) {
+  async function saveCell(row: Row, id: string, name: string, next: Json): Promise<boolean> {
     const wanted = JSON.stringify(next);
     let now = "gone";
     try {
       const found = loaded!.rows.find(row.path) ?? await withRows((rows) => rows.fetch(row.path));
       if (found) now = JSON.stringify(cellOf(fresh!, found.row, id) ?? null);
-    } catch (problem) { setNotice({ text: t("bases.notSaved", "Not saved – {failed}", { failed: errorMessage(problem) }), problem: true }); return; }
+    } catch (problem) { setNotice({ text: t("bases.notSaved", "Not saved – {failed}", { failed: errorMessage(problem) }), problem: true }); return false; }
     if (now !== wanted && now !== JSON.stringify(cellOf(fresh!, row, id) ?? null)) {
       setNotice({ text: t("bases.changedElsewhere", "“{name}” of {note} changed elsewhere, so “{value}” was not saved.",
         { name, note: rowTitle(row), value: Array.isArray(next) ? next.join(", ") : String(next ?? "") }), problem: true });
-      return;
+      return true;
     }
-    void setValues([row.path], id, next);
+    return setValues([row.path], id, next);
   }
 
   /** Every note of the view, on the screen or not. */
@@ -728,12 +730,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         const choice = choices.find((item) => sameColumn(item.id, open.id)) ?? { id: open.id, name: columnProperty(open.id) ?? open.id, kind: "text" as ValueKind, values: [] };
         const value = cellOf(fresh!, open.row, open.id) ?? (definition.groupBy && sameColumn(definition.groupBy, open.id) ? loaded!.rows.groups[loaded!.rows.find(open.row.path)?.group ?? -1]?.key ?? null : null);
         if (!canEdit(open.row, open.id, value)) return null;
-        return pop(choice.name, <ValueEditor host={host} choice={choice} kind={editorKind(choice.kind, value)} value={value} flush={flush} onSave={(next, opened) => {
-          close();
-          const [was, wanted] = [JSON.stringify(opened ?? null), JSON.stringify(next)];
-          if (wanted === was) return;
-          void saveCell(open.row, open.id, choice.name, next);
-        }} />);
+        return <ValuePopover key={`${open.row.path}\n${open.id}`} host={host} choice={choice} value={value} at={open.at} onSave={(next) => saveCell(open.row, open.id, choice.name, next)}
+          onDone={() => setPanel((now) => now === open ? null : now)} />;
       }
       default: return null;
     }

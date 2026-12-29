@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { attachmentFolder } from "../../../packages/ui/src/settings-store.ts";
 import { setPhoneNative, stillOnPhone, type Collected, type TakenPhoto } from "../../../packages/ui/src/phone-native";
 
 // The Android app's half of quick capture that runs in the page. The capture
@@ -12,14 +13,7 @@ type Answer = { type: "photo"; id: string | null } | { type: "capture" } | { typ
 
 const bridge = () => (window as { FrostflakeCapture?: Bridge }).FrostflakeCapture;
 
-/** Settings → Files → attachment folder, which a save without the page needs too. */
-function attachmentFolder(): string | null {
-  try {
-    const folder = JSON.parse(localStorage.getItem("pkm-settings") ?? "null")?.attachmentFolder;
-    return typeof folder === "string" && folder.trim() ? folder.trim() : null;
-  } catch { return null; }
-}
-
+/** A save without the page needs the attachment folder, too. */
 export const collectCaptures = () => invoke<Collected>("collect_captures", { settings: { attachmentFolder: attachmentFolder() } });
 
 /** Offers the native controls to the shared UI. Without the bridge (an old WebView) they are not shown. */

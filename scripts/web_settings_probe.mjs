@@ -101,6 +101,16 @@ try {
     assert.equal(await search.inputValue(), "", `${shell}: Escape clears the search`);
     assert.ok(await root.isVisible(), `${shell}: and Settings stays open`);
 
+    // Folders belong to the notebook: the one saved for the whole device stays for the others.
+    await nav(root).getByRole("button", { name: "Files", exact: true }).click();
+    await root.getByRole("textbox", { name: "Attachment folder" }).fill("Pictures");
+    const folders = await page.evaluate(() => Object.keys(localStorage).filter((name) => name.startsWith("pkm-notebook-settings:")).map((name) => JSON.parse(localStorage[name]).attachmentFolder));
+    assert.deepEqual([folders, (await saved()).attachmentFolder], [["Pictures"], "Files"], `${shell}: the folder is this notebook's`);
+    assert.equal(await root.getByText("On this device, for this vault").count(), 1, `${shell}: and says so`);
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike && document.documentElement.dataset.lineMode);
+    assert.equal(await page.evaluate(async () => (await window.pkmSpike.host.importAttachment({ name: "dot.png", bytes: new Uint8Array([1, 2, 3]) })).path), "Pictures/dot.png", `${shell}: a file goes there`);
+
     // The added settings change the app and are remembered.
     root = await open({});
     const look = () => page.evaluate(() => {

@@ -19,7 +19,7 @@ class Node {
 test("a restart that did not happen says why, in the notice it was asked from", async () => {
   const body = new Node("body"), kept = new Map<string, string>();
   Object.assign(globalThis, {
-    document: { body, removeEventListener() {}, documentElement: new Node(), activeElement: null, addEventListener() {}, querySelectorAll: () => [], createElement: (tag: string) => new Node(tag) },
+    document: { body, removeEventListener() {}, documentElement: new Node(), activeElement: null, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], createElement: (tag: string) => new Node(tag) },
     window: new EventTarget(),
     sessionStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) },
   });

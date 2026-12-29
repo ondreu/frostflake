@@ -150,6 +150,9 @@ const NOTE_OPENER = "[data-open-path], [data-note-path], [data-wikilink]";
 const openerPath = (element: HTMLElement) => element.dataset.openPath ?? element.dataset.notePath ?? element.dataset.wikilink ?? "";
 const INTERNAL_LINK = "[data-menu-link], button.wikilink";
 
+/** The note a link stands in, when that is not the one in the middle. */
+const linksFrom = (element: Element) => element.closest<HTMLElement>("[data-links-from]")?.dataset.linksFrom;
+
 /** Opens what is under the pointer in the side panel; null where that is no note, or there is no side panel. */
 function besideOf(target: Element): (() => void) | null {
   const menu = appMenu.current;
@@ -161,7 +164,7 @@ function besideOf(target: Element): (() => void) | null {
     return open && /\.md$/i.test(path) ? () => open(path) : null;
   }
   const address = opener.dataset.menuLink ?? opener.getAttribute("title") ?? "", open = menu.openLinkBeside;
-  return open && address ? () => open(address) : null;
+  return open && address ? () => open(address, linksFrom(opener)) : null;
 }
 
 /** Opens what is under the pointer in a tab of its own, which stays behind; null where that is no file. */
@@ -174,7 +177,7 @@ function behindOf(target: Element): (() => void) | null {
     return path ? () => menu.openBehind!(path) : null;
   }
   const address = opener.dataset.menuLink ?? opener.getAttribute("title") ?? "";
-  return address ? () => menu.openBehind!(address, true) : null;
+  return address ? () => menu.openBehind!(address, true, linksFrom(opener)) : null;
 }
 
 /** What the menu says about the place under the pointer; null where there is nothing to say. */
@@ -221,7 +224,7 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     if (address) return { title: address, sheet, selection: null, groups: [
       of(linkMenuItems(external ? "external" : "internal", !!beside && !sheet, canEdit), (id) => id === "editLink" ? () => link.dispatchEvent(new CustomEvent(EDIT_LINK_EVENT, { bubbles: true }))
         : id === "openLink" ? () => link.click()
-        : id === "openLinkBeside" ? () => beside!(address) : copy(address)),
+        : id === "openLinkBeside" ? () => beside!(address, linksFrom(link)) : copy(address)),
       ...groupsOf(shapes), ...copySelected,
     ] };
   }

@@ -35,15 +35,23 @@ export function groupPages<T extends { id: string }>(pages: readonly T[]): { id:
 }
 
 const device = t("settings.scope.device", "On this device, for all vaults");
-const vault = t("settings.scope.vault", "Saved in this vault");
+
+/** Where settings are kept; `shared` is said instead while the user has another device that has them, too (`own-settings.ts`). */
+export type Scope = { text: string; shared?: string };
+export const SCOPE = {
+  device: { text: device },
+  vault: { text: t("settings.scope.vault", "Saved in this vault") },
+  travels: { text: device, shared: t("settings.scope.shared", "Shared with your other devices") },
+  notebook: { text: t("settings.scope.notebook", "On this device, for this vault"), shared: t("settings.scope.sharedVault", "For this vault, shared with your other devices") },
+} satisfies Record<string, Scope>;
 
 /** Where a page's settings are kept; a page whose cards differ says it on the cards. */
-export const PAGE_SCOPE: Readonly<Record<string, string>> = {
-  appearance: device, workspace: device, editor: device, files: device,
-  search: device,
-  objects: vault,
+export const PAGE_SCOPE: Readonly<Record<string, Scope>> = {
+  appearance: SCOPE.travels, editor: SCOPE.travels, files: SCOPE.notebook,
+  workspace: { text: device, shared: t("settings.scope.sharedHome", "Home is shared with your other devices") },
+  search: SCOPE.device,
+  objects: SCOPE.vault,
 };
-export const SCOPE = { device, vault } as const;
 
 /** A setting search can open: its row's title and other words people use for it. `wide` rows are not on a phone. */
 export type SettingEntry = { page: string; label: string; words?: string; wide?: boolean;
@@ -51,6 +59,7 @@ export type SettingEntry = { page: string; label: string; words?: string; wide?:
   part?: string };
 
 export const SETTING_ENTRIES: readonly SettingEntry[] = [
+  { page: "appearance", label: t("settings.own", "Use own settings on this device"), words: "share sync same other devices phone computer" },
   { page: "appearance", label: t("settings.theme", "Theme"), words: "dark light mode night system" },
   { page: "appearance", label: t("settings.scheme", "Color scheme"), words: `palette colours ${THEMES.flatMap(({ light, dark }) => [light?.name, dark?.name]).join(" ").replace(/\b(Light|Dark)\b/g, "")}` },
   { page: "appearance", label: t("settings.accent", "Accent"), words: "color colour highlight links buttons" },

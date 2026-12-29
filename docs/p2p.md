@@ -983,8 +983,8 @@ Two things travel on a session's connection without entering the log, because
 every member keeps the log for good and a group may have members that belong to
 other people:
 
-- **Between own devices** (`crates/pkm-mesh/src/private.rs`): the AI setup with
-  its keys, the app's chats, and which devices are the user's. The app gives the
+- **Between own devices** (`crates/pkm-mesh/src/private.rs`): the settings, the
+  AI setup with its keys, the app's chats, and which devices are the user's. The app gives the
   service its records and the devices called own (`set_private`), and takes what
   came (`take_private`). Nothing goes across unless both sides say own.
   What the records mean is the app's matter (`own-sync.ts`). A record past the

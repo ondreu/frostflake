@@ -3540,6 +3540,17 @@ The data-safety review of the properties work (branch `claude/hopeful-einstein-9
 
 `web_properties_probe.mjs` has the last two, and a drawing over a leftover, in the browser on desktop and phone, light and dark. Not checked: moving through the Inbox or the AI assistant does not name links that were left; importing a vault has no YAML check of the links it rewrites, as before.
 
+## December 29, 2026: settings that travel between your own devices
+
+Branch `claude/hopeful-bell-ln2t6g`, in a session container.
+
+- `packages/ui/tests/own-settings.test.ts`, 17 tests over several devices in one process: a new device takes over what is there and its defaults change nothing; the newest change of each setting wins after both were offline; a clock that is ahead; a removed device; folders stay within their notebook; a setting and a value this version does not know are kept and passed on; a device with its own settings; the first device gone for good; devices of one name.
+- `scripts/own_devices.mjs` with the real Linux app and a Chromium of phone size, through a relay on the same machine: serif, full width and comfortable spacing set on the PC before there was a phone were there right after it joined, while the interface size stayed each device's own. The accent went from phone to PC, spacing and theme back; with "Use own settings on this device" nothing went either way, and turning it off took over the shared ones. A text size set on the phone while the PC was off arrived once it was back. After its removal the phone kept what it had and got nothing new.
+- **Found by that run**: the two devices waited for each other, since the map leaves out what came in through the device itself, and the test's map did not. The test now builds the map as `pkm_mesh::map` does; 12 of its tests failed before the fix.
+- **An older fault fixed on the way**: "New drawing" did not use the drawings folder from Settings.
+- `web_settings_probe.mjs`: attachment folders are kept apart for each notebook, on desktop and phone. 40 web probes that use settings, `desktop_welcome.mjs`, `desktop_attachments.mjs`, `desktop_settings_about.mjs` and `desktop_mesh_two_apps.mjs` passed. Three probes failed once with three running side by side and passed on a quiet machine, two of them failing the same way on `main` under that load.
+
+**Not run**: a real phone, the Android app, Firefox and Safari.
 ## Sync through the user's own server (December 29, 2026)
 
 Branch `claude/zen-mayer-3uf3qo`. Design: `docs/p2p.md` ("The user's own server as

@@ -1,5 +1,5 @@
-// Between the user's own devices: the AI setup with its keys, and the chats of
-// this vault. They go straight from device to device inside the mesh's
+// Between the user's own devices: the settings, the AI setup with its keys,
+// and the chats of this vault. They go straight from device to device inside the mesh's
 // encrypted connection (`pkm_mesh::private`), only when both devices say that
 // the other one is their user's own, and never into the vault, whose files and
 // log every member of the group gets. Each device keeps the keys in its own
@@ -7,7 +7,9 @@
 import { chatRecords, chatsMark, subscribeChat, takeChatRecord } from "./ai-chat-store.ts";
 import type { DeviceMap } from "./devices.ts";
 import { OwnAi } from "./own-ai.ts";
+import { OwnSettings } from "./own-settings.ts";
 import { hearOwn, ownMembers, ownText, readOwnList, setOwnView, subscribeOwn } from "./own-devices.ts";
+import { subscribeSettings } from "./settings-store.ts";
 
 export interface OwnSyncHost {
   /** The group's devices, or null while this vault has no group or another window runs its device. */
@@ -34,13 +36,14 @@ export class OwnSync {
   /** What the mesh was given, by name. */
   private told = new Map<string, string>();
   private ai: OwnAi | null = null;
+  private readonly settings: OwnSettings;
   /** Chats that were being answered when they came. */
   private waiting: [string, string][] = [];
   private chats: { mark: unknown; records: Map<string, string>; tooLong: number } | null = null;
   private own = "";
   private readonly host: OwnSyncHost;
   private readonly vault: string;
-  constructor(host: OwnSyncHost, vault: string) { this.host = host; this.vault = vault; }
+  constructor(host: OwnSyncHost, vault: string) { this.host = host; this.vault = vault; this.settings = new OwnSettings(vault); }
 
   async round(): Promise<void> {
     const map = await this.host.devices();
@@ -59,9 +62,10 @@ export class OwnSync {
     const inbox = taken.records.filter(([device]) => from.has(device)).flatMap(([, texts]) => texts);
     for (const [name, text] of inbox) if (name === OWN) hearOwn(map, text);
     const own = [...mine()].sort();
+    const settings = this.settings.round(map, own, taken.records.filter(([device]) => own.includes(device)));
     let tooLong = 0;
     if (own.length) {
-      const now = new Map([[OWN, ownText(map)]]);
+      const now = new Map([[OWN, ownText(map)], ...settings]);
       const name = (device: string) => map.devices.find((item) => item.fingerprint === device)?.name ?? "";
       if (!this.ai) {
         const ai = new OwnAi(map.devices.find((item) => item.status === "this")?.fingerprint ?? "", name);
@@ -105,8 +109,11 @@ export function watchOwnDevices(host: OwnSyncHost, vault: string): () => void {
   // A chat that was answered or deleted goes out at once.
   let mark = chatsMark(vault);
   stops.push(subscribeChat(() => { const now = chatsMark(vault); if (now !== mark) { mark = now; if (!(now as { running: boolean }).running) void look(); } }));
+  // So does a changed setting, once the user has stopped typing or dragging it.
+  let soon = 0;
+  stops.push(subscribeSettings(() => { window.clearTimeout(soon); soon = window.setTimeout(() => void look(), 600); }));
   void look();
-  return () => { over = true; window.clearTimeout(timer); stops.forEach((stop) => stop()); setOwnView({ map: null, says: {}, tooLong: 0 }); };
+  return () => { over = true; window.clearTimeout(timer); window.clearTimeout(soon); stops.forEach((stop) => stop()); setOwnView({ map: null, says: {}, tooLong: 0 }); };
 }
 
 /** One window at a time: they share the settings and the chats. */

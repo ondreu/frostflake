@@ -52,12 +52,12 @@ export type AppMenu = {
   /** Only there when a second page fits beside the first. */
   openBeside?: (path: string) => void;
   /** Opens a file in a tab behind the one that is shown; `link` when it is named as a link names it. */
-  openBehind?: (target: string, link?: boolean) => void;
+  openBehind?: (target: string, link?: boolean, from?: string) => void;
   /** Moves the note of a tab there. */
   moveBeside?: (id: string) => void;
   /** Shows a file or a folder in the system's file manager; left out where there is none. */
   showInFolder?: (path: string) => void;
-  openLinkBeside?: (target: string) => void;
+  openLinkBeside?: (target: string, from?: string) => void;
   tab: (tab: TabRef) => { rename?: () => void; remove?: () => void };
   say: (message: string) => void;
 };

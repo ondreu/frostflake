@@ -6,6 +6,7 @@ import { sha256 } from "./storage.ts";
 import { noteSearch, noticing } from "./note-search.ts";
 import { searchModel } from "./search-model.ts";
 import { removeVectors } from "./search-vectors.ts";
+import { attachmentFolder } from "../../../packages/ui/src/settings-store.ts";
 import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { noteTexts } from "./note-texts.ts";
 import { baseDesk } from "./base-desk.ts";
@@ -963,12 +964,8 @@ export function browserHost(
    * Returned as app.json-shaped text so the one core planner reads both.
    */
   const deviceAttachmentFolderSetting = (): string | null => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("pkm-settings") ?? "null") as
-        { attachmentFolder?: unknown } | null;
-      const folder = typeof saved?.attachmentFolder === "string" ? saved.attachmentFolder.trim() : "";
-      return folder === "" ? null : JSON.stringify({ attachmentFolderPath: folder });
-    } catch { return null; }
+    const folder = attachmentFolder();
+    return folder && JSON.stringify({ attachmentFolderPath: folder });
   };
   /** The task settings file's text; empty when there is none. */
   const taskConfig = async (): Promise<string> => {
@@ -1264,7 +1261,27 @@ export function browserHost(
     if (result.ok && result.revision !== revision) sessions.saved(path, edit.time);
     return { result, at: edit.at };
   };
-  const folders = folderMethods(core, store, onWrite, (from, to) => sessions.moved(from, to));
+  /** The pins of notes in a folder that moved follow it, each in its place. The folder is there already, so a list that
+   *  cannot be written keeps them as missing. In the Trash a note keeps its pin, so Undo needs nothing. */
+  const repinFolder = async (from: string, to: string) => {
+    if (from.startsWith(".trash/") || to.startsWith(".trash/")) return;
+    for (let tries = 0; tries < 3; tries += 1) {
+      try {
+        const text = await pinnedText(store);
+        let next = text;
+        for (const path of pinnedPaths(text)) {
+          if (path !== from && !path.startsWith(`${from}/`)) continue;
+          const now = pinnedPaths(next), there = to + path.slice(from.length);
+          next = core.pinnedPlan(next, "unpin", path) ?? next;
+          if (!now.includes(there)) next = core.pinnedPlan(next, "pin", there, now.indexOf(path)) ?? next;
+        }
+        if (text === null || next === null || next === text) return;
+        await store.writeIf(PINNED_PATH, new TextEncoder().encode(next), core.revision(new TextEncoder().encode(text)));
+        return;
+      } catch { /* changed meanwhile, or no pin list at all */ }
+    }
+  };
+  const folders = folderMethods(core, store, onWrite, (from, to) => { sessions.moved(from, to); return repinFolder(from, to); });
   const host: NoteHost = {
     ...(readOnly ? {} : { ...folders, ...objectNotebookMethods(core, store, onWrite, () => sessions.clear()) }),
     notebookKind: () => notebookKind(core, store),
@@ -3510,7 +3527,7 @@ export function browserHost(
       const written = new Map<string, string>();
       const taken = await store.list();
       const plan = await core.planFolderImport(taken, files.map(([path]) => path));
-      const skipped = [...plan.skipped];
+      const skipped = [...plan.skipped], refused = [...plan.skipped];
       const copied: string[] = [];
       // Looked at once: a folder may have thousands of files.
       const names = new Set(taken.filter((path) => !hidden(path)).map(linkName));
@@ -3525,9 +3542,10 @@ export function browserHost(
       };
       let next = 0;
       for (const [source, bytes] of files) {
-        const skippedEntry = skipped.find(([path]) => path === source);
-        if (skippedEntry) {
-          skipped.splice(skipped.indexOf(skippedEntry), 1);
+        // Once each: it stays in what the user is told.
+        const left = refused.findIndex(([path]) => path === source);
+        if (left >= 0) {
+          refused.splice(left, 1);
           continue;
         }
         const target = plan.copied[next];
