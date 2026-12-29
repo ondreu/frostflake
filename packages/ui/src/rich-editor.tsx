@@ -4073,14 +4073,17 @@ class NoteController {
    * (a note typed into the moment it opens, on a busy machine) goes to no
    * element and is lost.
    */
-  private focusEnd(): void {
+  private focusEnd(opened = false): void {
     const index = this.emptyEnd();
     if (index < 0 || this.editor.isDestroyed) return;
     const { view } = this.editor;
     const target = offsetOf(view.state.doc, index) + 1;
     if (view.state.selection.from !== target || !view.state.selection.empty) {
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, target)).setMeta("frostflake", "local").scrollIntoView());
+      const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, target)).setMeta("frostflake", "local");
+      view.dispatch(opened ? tr : tr.scrollIntoView());
     }
+    // A note opens at its top, with its picture in sight; the first key goes to the caret.
+    if (opened) view.dom.focus({ preventScroll: true });
     view.focus();
   }
 
@@ -4092,7 +4095,7 @@ class NoteController {
   private readyCaret(): void {
     if (!this.env.canWrite) return;
     const ready = () => {
-      if (!this.editor.isDestroyed && this.emptyEnd() >= 0 && !this.editor.view.hasFocus() && this.focusStillWanted() && !this.readsFirst()) this.focusEnd();
+      if (!this.editor.isDestroyed && this.emptyEnd() >= 0 && !this.editor.view.hasFocus() && this.focusStillWanted() && !this.readsFirst()) this.focusEnd(true);
     };
     ready();
     // The view may not be on the page yet.
@@ -5901,6 +5904,11 @@ export default function RichEditor(props: PreviewProps) {
           controller.editor.state.tr.setSelection(Selection.near(controller.editor.state.doc.resolve(pos))));
         controller.editor.view.focus();
       }
+    }
+    // The heading the note is named by is its top: the picture above it stays in sight.
+    if (controller.entries[0]?.unit?.kind === "heading" && target === root.current.querySelector(".ProseMirror .unit")) {
+      target.closest(".doc-scroll")?.scrollTo({ top: 0 });
+      return;
     }
     target.scrollIntoView({ block: "start" });
     target.classList.add("anchored");

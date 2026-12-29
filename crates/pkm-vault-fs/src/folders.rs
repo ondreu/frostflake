@@ -362,37 +362,34 @@ impl Vault {
     fn link_documents(&self, canvases: bool) -> Result<LinkInputs, VaultError> {
         let mut notes = BTreeMap::new();
         let mut paths = Vec::new();
-        visit_files_and_companions(
-            &self.root,
-            &mut |directory, name, path| {
-                // Properties may link to what moves; no link leads to them.
-                if !name.starts_with('.') {
-                    paths.push(path.to_owned());
-                }
-                let canvas = canvases && is_canvas(path);
-                if canvas || extension(path).as_deref() == Some("md") {
-                    let mut file = read_file(directory, OsStr::new(name))?;
-                    let mut bytes = Vec::new();
-                    Read::by_ref(&mut file)
-                        .take(crate::MAX_NOTE_BYTES + 1)
-                        .read_to_end(&mut bytes)?;
-                    if bytes.len() as u64 > crate::MAX_NOTE_BYTES {
-                        // A canvas the app cannot open has no cards it shows.
-                        if canvas {
-                            return Ok(());
-                        }
-                        return Err(VaultError::TooLarge {
-                            size: bytes.len() as u64,
-                            limit: crate::MAX_NOTE_BYTES,
-                        });
+        visit_files_and_companions(&self.root, &mut |directory, name, path| {
+            // Properties may link to what moves; no link leads to them.
+            if !name.starts_with('.') {
+                paths.push(path.to_owned());
+            }
+            let canvas = canvases && is_canvas(path);
+            if canvas || extension(path).as_deref() == Some("md") {
+                let mut file = read_file(directory, OsStr::new(name))?;
+                let mut bytes = Vec::new();
+                Read::by_ref(&mut file)
+                    .take(crate::MAX_NOTE_BYTES + 1)
+                    .read_to_end(&mut bytes)?;
+                if bytes.len() as u64 > crate::MAX_NOTE_BYTES {
+                    // A canvas the app cannot open has no cards it shows.
+                    if canvas {
+                        return Ok(());
                     }
-                    if let Ok(source) = String::from_utf8(bytes) {
-                        notes.insert(path.to_owned(), source);
-                    }
+                    return Err(VaultError::TooLarge {
+                        size: bytes.len() as u64,
+                        limit: crate::MAX_NOTE_BYTES,
+                    });
                 }
-                Ok(())
-            },
-        )?;
+                if let Ok(source) = String::from_utf8(bytes) {
+                    notes.insert(path.to_owned(), source);
+                }
+            }
+            Ok(())
+        })?;
         paths.sort();
         Ok((notes, paths))
     }

@@ -39,6 +39,10 @@ export {
 const AddProperty = lazy(() => import("./add-property").then((module) => ({ default: module.AddProperty })));
 
 type Props = {
+  /** Properties of its own may be added and removed, also where the types own them: the file has no type. */
+  free?: boolean;
+  /** Left out for a file with no place for a cover above its title. */
+  pictures?: boolean;
   properties: Properties;
   /** What the file says; `properties` also holds what a daily note says by its name. */
   stored?: Properties["properties"];
@@ -309,10 +313,10 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
   return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
 }
 
-export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media, onOpen, onUrl, host, stored }: Props) {
+export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media, onOpen, onUrl, host, stored, free = false, pictures }: Props) {
   // In an object notebook a type owns its keys: values are edited here, keys
   // are added, renamed and removed only in Settings → Objects.
-  const schemaLocked = useNotebook() === "objects";
+  const schemaLocked = useNotebook() === "objects" && !free;
   const [adding, setAdding] = useState<Box | null>(null);
   const list = properties.properties;
   const [loadedPaths, setLoadedPaths] = useState<string[] | null>(paths ?? null);
@@ -404,7 +408,7 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
           <Icon name="plus" />{t("properties.add", "Add property")}
         </button>
       )}
-      {canWrite && media && adding && <Suspense fallback={null}><AddProperty at={adding} media={media} properties={list} type={declaredType} onEdit={onEdit} free={!schemaLocked}
+      {canWrite && media && adding && <Suspense fallback={null}><AddProperty at={adding} media={media} pictures={pictures} properties={list} type={declaredType} onEdit={onEdit} free={!schemaLocked}
         onClose={() => setAdding(null)} /></Suspense>}
     </div>
   );

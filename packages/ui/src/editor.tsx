@@ -1719,6 +1719,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }] : []),
     ...(mobilePanels?.(context) ?? []),
   ];
+  /** The properties of an open canvas, drawing or table; a note has its own on its page. */
+  const fileProperties = (onOpen: (path: string) => void) => note && <PropertiesSection><Suspense fallback={null}>
+      <FileProperties key={note.path} host={host} path={note.path} revision={note.revision} refresh={filesVersion} canWrite={canWrite}
+        onOpen={onOpen} onImported={refreshFiles} onChanged={() => {
+          refreshFiles();
+          // A drawing that is a note has another text now.
+          if (/\.md$/i.test(note.path)) void host.readNote(note.path).then((saved) => setNote((current) => current?.path === saved.path ? saved : current), () => {});
+        }} /></Suspense></PropertiesSection>;
   const phoneNote = !!note && noteShown && !activeTab.workbook;
   const templateType = note && objects.types.find((type) => type.template === note.path || type.templates?.includes(note.path));
   const isTemplate = !!templateType;
@@ -2265,13 +2273,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             const markdown = /\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing;
             const sections = <NoteSections host={host} path={note.path} revision={note.revision} refresh={filesVersion}
               onOpen={(next) => void openPath(next)}
-              properties={hasProperties(note.path) && !markdown ? <PropertiesSection><Suspense fallback={null}>
-                <FileProperties key={note.path} host={host} path={note.path} revision={note.revision} refresh={filesVersion} canWrite={canWrite}
-                  onOpen={(next) => void openPath(next)} onImported={refreshFiles} onChanged={() => {
-                    refreshFiles();
-                    // A drawing that is a note has another text now.
-                    if (/\.md$/i.test(note.path)) void host.readNote(note.path).then((saved) => setNote((current) => current?.path === saved.path ? saved : current), () => {});
-                  }} /></Suspense></PropertiesSection>
+              properties={hasProperties(note.path) && !markdown ? fileProperties((next) => void openPath(next))
                 : !markdown ? undefined : view === "source" ? <PropertiesSection host={host} source={note.source} onOpen={(next) => void openPath(next)} />
                 : <PropertiesSection target={setPropertiesTarget} />}
               outline={!markdown ? undefined : <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
@@ -2694,6 +2696,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {mobile && noteSheet && <NoteSheet onClose={() => setNoteSheet(false)}>
             <NoteSections host={host} path={note.path} revision={note.revision} refresh={filesVersion}
               onOpen={(next) => { setNoteSheet(false); void openPath(next); }}
+              properties={hasProperties(note.path) && (!/\.md$/i.test(note.path) || drawing) ? fileProperties((next) => { setNoteSheet(false); void openPath(next); }) : undefined}
               outline={!/\.md$/i.test(note.path) || isCanvas(note.path) || drawing ? undefined
                 : <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
                   onJump={(item) => {

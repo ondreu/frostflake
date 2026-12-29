@@ -1065,6 +1065,8 @@ impl Vault {
                 && let Some(block) = pkm_retrieval::metadata::frontmatter(&source)
                 && let Some(values) = block.value
                 && let Some(value) = values.get(property)
+                // A property nobody filled in is of no wrong kind.
+                && !value.is_null()
                 && !value_fits_kind(value, kind)
                 // A day and a moment stand for each other.
                 && !(matches!(kind, "date" | "datetime")

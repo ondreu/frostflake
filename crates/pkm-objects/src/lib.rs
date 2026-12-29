@@ -2142,6 +2142,18 @@ pub fn further_templates<'a>(
     )
 }
 
+/// `held_on: {{date}}`: a template that puts the day in. YAML reads the braces
+/// as a map in a map.
+fn fills_in_a_date(value: &yaml_rust2::Yaml) -> bool {
+    let only = |value: &yaml_rust2::Yaml| {
+        let map = value.as_hash()?;
+        (map.len() == 1).then(|| map.front().map(|(key, _)| key.clone()))?
+    };
+    only(value)
+        .and_then(|inner| only(&inner))
+        .is_some_and(|name| matches!(name.as_str(), Some("date" | "datetime")))
+}
+
 /// The properties of a compact definition come from plain frontmatter. A
 /// preset is the plain value; an empty value is a variable. Only link targets
 /// need the namespace, because a plain value cannot name a target type.
@@ -2159,11 +2171,15 @@ fn compact_definition(
             || key == "frostflake"
             || !valid_property_key(key)
             || VARIABLES.contains(&key)
-            || matches!(value, yaml_rust2::Yaml::Hash(_))
+            || (matches!(value, yaml_rust2::Yaml::Hash(_)) && !fills_in_a_date(value))
         {
             continue;
         }
-        let (kind, preset) = preset_of(value);
+        let (kind, preset) = if fills_in_a_date(value) {
+            (PropertyKind::Date, None)
+        } else {
+            preset_of(value)
+        };
         properties.push(DefinitionProperty {
             key: key.to_owned(),
             kind,
@@ -2631,6 +2647,10 @@ type: Meeting
 frostflake:
   plural: Meetings
   icon: calendar
+  links:
+    attendees: Person
+  many:
+    attendees: true
   auto:
     created: true
     updated: true

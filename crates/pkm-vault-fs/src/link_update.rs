@@ -156,45 +156,42 @@ impl Vault {
         let mut paths = Vec::new();
         let mut visited: Vec<String> = Vec::new();
         let own = pkm_core::companion::companion_path(from);
-        visit_files_and_companions(
-            &self.root,
-            &mut |directory, name, path| {
-                // Properties may link to what moves; no link leads to them.
-                if !name.starts_with('.') {
-                    paths.push(path.to_owned());
-                } else if own.as_deref() == Some(path) {
-                    return Ok(());
+        visit_files_and_companions(&self.root, &mut |directory, name, path| {
+            // Properties may link to what moves; no link leads to them.
+            if !name.starts_with('.') {
+                paths.push(path.to_owned());
+            } else if own.as_deref() == Some(path) {
+                return Ok(());
+            }
+            let extension = Path::new(name)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(str::to_ascii_lowercase);
+            match extension.as_deref() {
+                Some("md") => {
+                    if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
+                        notes.push((
+                            path.to_owned(),
+                            parsed.source().clone(),
+                            parsed.movable_links.clone(),
+                        ));
+                        visited.push(path.to_owned());
+                    }
                 }
-                let extension = Path::new(name)
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .map(str::to_ascii_lowercase);
-                match extension.as_deref() {
-                    Some("md") => {
-                        if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
-                            notes.push((
-                                path.to_owned(),
-                                parsed.source().clone(),
-                                parsed.movable_links.clone(),
-                            ));
-                            visited.push(path.to_owned());
-                        }
+                Some("canvas") => {
+                    files.push(path.to_owned());
+                    if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
+                        canvases.push((path.to_owned(), parsed.source().clone()));
+                        visited.push(path.to_owned());
                     }
-                    Some("canvas") => {
-                        files.push(path.to_owned());
-                        if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
-                            canvases.push((path.to_owned(), parsed.source().clone()));
-                            visited.push(path.to_owned());
-                        }
-                    }
-                    Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
-                        files.push(path.to_owned());
-                    }
-                    _ => {}
                 }
-                Ok(())
-            },
-        )?;
+                Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
+                    files.push(path.to_owned());
+                }
+                _ => {}
+            }
+            Ok(())
+        })?;
         self.evict_note_cache(&visited)?;
         if from != to {
             notes.retain(|(path, _, _)| path != to);

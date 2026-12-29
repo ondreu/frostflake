@@ -310,7 +310,10 @@ fn property_edits(source: &str, plan: LinkPlan) -> Vec<LinkEdit> {
             .filter_map(|edit| {
                 let open = source[..edit.start_byte].rfind("[[")?;
                 let close = edit.end_byte + source[edit.end_byte..].find("]]")?;
-                let (head, tail) = (&source[open..edit.start_byte], &source[edit.end_byte..close]);
+                let (head, tail) = (
+                    &source[open..edit.start_byte],
+                    &source[edit.end_byte..close],
+                );
                 Some((
                     format!("{head}{}{tail}]]", edit.removed),
                     format!("{head}{}{tail}]]", edit.inserted),
@@ -849,7 +852,7 @@ pub fn plan_folder_links(
         return plan_file_links(&notes, &canvases, &files, from, to);
     }
     let moved = |path: &str| folder_destination(path, from, to);
-    let mut plan = plan_moved_links(notes, paths, &moved);
+    let mut plan = plan_moved_links(notes, paths, &moved, true);
     let moves = paths
         .iter()
         .map(|path| (path.clone(), moved(path)))
@@ -870,11 +873,13 @@ pub fn plan_folder_links(
 }
 
 /// The same for any set of files that move at once: `moved` gives each path
-/// after the move. Edits carry the path after it.
+/// after the move. Edits carry the path after it. Without `properties` the
+/// links in frontmatter are left to the caller.
 pub fn plan_moved_links(
     notes: &[(String, String)],
     paths: &[String],
     moved: &dyn Fn(&str) -> String,
+    properties: bool,
 ) -> LinkPlan {
     let links: Vec<_> = notes
         .iter()
@@ -905,7 +910,7 @@ pub fn plan_moved_links(
         })
         .cloned()
         .collect();
-    let mut plan = plan_mapped_links(&borrowed, &files, moved);
+    let mut plan = plan_note_links(&borrowed, &files, moved, properties);
     let present: std::collections::HashSet<&str> = paths.iter().map(String::as_str).collect();
     let mut occupied = std::collections::HashMap::<&str, Vec<(usize, usize)>>::new();
     for edit in &plan.edits {

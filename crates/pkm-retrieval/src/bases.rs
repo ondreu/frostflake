@@ -128,7 +128,9 @@ impl<'a> RowRef<'a> {
         let markdown = Path::new(&note.path)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
-        let text = if markdown { note.text.as_str() } else { "" };
+        // A canvas, drawing or table comes with the text of its properties.
+        let has_text = markdown || pkm_core::companion::companion_path(&note.path).is_some();
+        let text = if has_text { note.text.as_str() } else { "" };
         let properties = match metadata::frontmatter(text) {
             Some(metadata::Frontmatter {
                 value: Some(Json::Object(object)),

@@ -564,3 +564,25 @@ fn a_link_property_may_hold_several() {
         ["[[Smith, Ada]]", "Bo", "[[C|c, d]]"]
     );
 }
+
+/// The template a new notebook starts with says what the built-in type says.
+#[test]
+fn the_meeting_a_notebook_starts_with_links_to_several_people() {
+    let source = pkm_objects::default_template("Meeting").unwrap().to_owned();
+    let kinds = pkm_objects::definitions_from_templates(&[("Templates/Meeting.md".into(), source)]);
+    let attendees = kinds[0]
+        .properties
+        .iter()
+        .find(|property| property.key == "attendees")
+        .unwrap();
+    assert_eq!(attendees.kind, pkm_objects::PropertyKind::Link);
+    assert_eq!(attendees.target.as_deref(), Some("Person"));
+    assert!(attendees.many);
+    // The day the template fills in is a property of the type, not of one note.
+    let held_on = kinds[0]
+        .properties
+        .iter()
+        .find(|property| property.key == "held_on")
+        .unwrap();
+    assert_eq!(held_on.kind, pkm_objects::PropertyKind::Date);
+}

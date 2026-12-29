@@ -534,7 +534,8 @@ impl<'a> Planner<'a> {
         let vault = self.vault;
         let moves = &self.moves;
         let moved = |path: &str| moves.get(path).map_or(path, String::as_str).to_owned();
-        let links = link_update::plan_moved_links(&vault.notes, &vault.paths, &moved);
+        // `Redirect` below writes the links in properties.
+        let links = link_update::plan_moved_links(&vault.notes, &vault.paths, &moved, false);
         let cards = link_update::plan_moved_cards(&vault.canvases, &vault.paths, moves);
         if let Some(problem) = links.problems.iter().chain(&cards.problems).next() {
             return Err(at("link_problems", &problem.path));

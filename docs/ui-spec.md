@@ -321,8 +321,10 @@ ATX headings outside frontmatter and code, indented by level; a click jumps to
 the heading in the Preview or puts the caret on its line in the Source view;
 the heading being read is marked), Backlinks, Links
 from this note, Similar (from the local embedding index, with the score), and
-Info (kind, folder, words; collapsed by default). Empty sections say so in
-one line. Sections can be hidden and reordered (a checkbox and Up/Down per
+Info (kind, folder, words; collapsed by default). A canvas, a drawing and a
+CSV table have Properties here too, with Undo of the last change (user,
+December 28); nothing is stored until something is filled in. Empty sections
+say so in one line. Sections can be hidden and reordered (a checkbox and Up/Down per
 section) from the panel header's Customise panel… and from Settings →
 Workspace → Side panel; the phone sheet follows the same choice, and a
 hidden section is not fetched. An open attachment (image, PDF, media, text or
@@ -632,7 +634,9 @@ asks for no typed date. The day's name stands once, above its note.
   folders, properties and tags like the Inbox. The day is always read from the
   file name; a matching note without a day in its name belongs to no day, and
   the card says so. A new daily note gets what the rule asks for, and its day as
-  the property `date`; notes that are there already are left alone.
+  the property `date`. A note that is there already is not written to: its day
+  is read from the file name and shown as `date`, and `created` and `updated`
+  from the file, until a person edits that note; then the day is saved with it.
 - **The strip** shows whole days with the month and year above them. An arrow
   opens the day before or after and the strip glides along by that one day; a
   wheel, a drag or a swipe only looks. The month is that of the day in the
@@ -812,6 +816,14 @@ In an object notebook (user, December 22):
   on the phone: a **Cover** and a **Picture** for any note, also when its type
   has neither, then a new property with its name and a tile for each kind. In
   an object notebook that one goes to every object of the type, and says so.
+- **Links in properties** (user, December 28) are shown as the names of the
+  notes, never as `[[…]]`. A link property can **Allow several**: its picker
+  keeps the names as chips, finds an object or makes it, and a list can become
+  one without losing a value. A base shows and filters them and, grouped by
+  them, has a note in the group of every object it names; the note is counted
+  once.
+- **Edit the property** has the same window as a new one: name, a tile for each
+  kind, and what the kind asks for.
 - **Cards and a gallery** draw the same face; they differ in the width of a card. On the phone a
   view keeps its place when its rows are read again.
 - **A gallery** shows the picture (of a File, the file itself), the first page of
@@ -821,6 +833,7 @@ In an object notebook (user, December 22):
 - **Cover and picture** (user, December 26): `cover` (or `banner`) is a band
   above the note; `picture`, `photo`, `logo`, `poster`, `portrait`, `headshot` or
   `avatar` is a tile above the title, over the band's lower edge. Both are
+  large: the band 288px high, the tile 232px (208px and 176px on a phone). Both are
   chosen, never typed: a picture of the vault, an upload or a web address, and
   for a cover also a colour or a ready-made one. An empty one is a quiet "Add
   cover". They are not listed among the properties again. A cover whose shape

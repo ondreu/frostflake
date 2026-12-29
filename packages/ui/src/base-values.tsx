@@ -273,16 +273,24 @@ function NotePicker({ host, name, target, onPick, taken = [], first, onDone, onB
     .sort((a, b) => Number(!leaf(a).toLowerCase().startsWith(query)) - Number(!leaf(b).toLowerCase().startsWith(query)) || leaf(a).localeCompare(leaf(b)))
     .slice(0, 30);
   const making = useRef(false);
-  const picked = (link: string) => { setText(""); setProblem(""); onPick(link); };
-  const choose = (path: string) => void noteLink(host, path).then(picked);
+  // What is typed on while a link is looked up is the next name, and stays.
+  const asked = useRef(Promise.resolve());
+  const latest = useRef({ onPick, onDone });
+  latest.current = { onPick, onDone };
+  const picked = (link: string, typed: string) => { setText((now) => now === typed ? "" : now); setProblem(""); latest.current.onPick(link); };
+  const choose = (path: string) => {
+    setText("");
+    asked.current = asked.current.then(async () => picked(await noteLink(host, path), ""));
+  };
   const canCreate = !!query && !!host.createNote && !paths.some((path) => leaf(path).toLowerCase() === query);
   const create = async () => {
     if (making.current) return;
     making.current = true;
     try {
+      const typed = text;
       const made = target && host.createObject ? await host.createObject({ type: target.name, title: text.trim() })
         : await host.createNote!({ title: text.trim(), folder: "" });
-      picked(`[[${leaf(made.path)}]]`);
+      picked(`[[${leaf(made.path)}]]`, typed);
     } catch (error) {
       setProblem((error as { message?: string } | null)?.message ?? t("bases.noteFailed", "The note could not be created."));
     } finally { making.current = false; }
@@ -294,9 +302,9 @@ function NotePicker({ host, name, target, onPick, taken = [], first, onDone, onB
         if (event.key === "Backspace" && !text) onBack?.();
         if (event.key !== "Enter") return;
         event.preventDefault();
-        if (!query && onDone) onDone();
+        if (!query && onDone) void asked.current.then(() => latest.current.onDone?.());
         else if (shown[0]) choose(shown[0]);
-        else if (canCreate) void create();
+        else if (canCreate) asked.current = asked.current.then(create);
       }} />
     <div className="bv-list">
       {!query && first}
@@ -326,14 +334,18 @@ export function LinksEditor({ host, name, target, items, onChange, onDone }: {
   host: NoteHost; name: string; target?: ObjectType; items: Json[]; onChange: (items: Json[]) => void; onDone?: () => void;
 }) {
   const shown = (item: Json) => typeof item === "string" ? plainLink(item) : String(item);
+  // Two picked in a row both count, also before the first is drawn.
+  const now = useRef(items);
+  now.current = items;
+  const change = (next: Json[]) => { now.current = next; onChange(next); };
   return <div className="bv-menu" data-links onKeyDown={arrows}>
     {items.length > 0 && <div className="bv-tokens" role="group" aria-label={name}>
       {items.map((item, index) => <span key={index} className="bv-chip">{shown(item)}
         <button type="button" aria-label={t("bases.removeNamed", "Remove {name}", { name: shown(item) })}
           onClick={() => onChange(items.filter((_, at) => at !== index))}><Icon name="x" /></button></span>)}</div>}
     <NotePicker host={host} name={t("bases.addTo", "Add to {name}", { name })} target={target} taken={items.map(shown)} onDone={onDone}
-      onBack={() => { if (items.length) onChange(items.slice(0, -1)); }}
-      onPick={(link) => { if (!items.includes(link)) onChange([...items, link]); }} />
+      onBack={() => { if (now.current.length) change(now.current.slice(0, -1)); }}
+      onPick={(link) => { if (!now.current.includes(link)) change([...now.current, link]); }} />
     {onDone && <div className="bv-done"><button type="button" className="secondary" onClick={onDone}>{t("common.done", "Done")}</button></div>}
   </div>;
 }
@@ -343,10 +355,18 @@ function LinksField({ host, choice, value, onSave, flush }: {
 }) {
   const initial = useMemo<Json[]>(() => Array.isArray(value) ? value : isBlank(value) ? [] : [value as Json], []); // eslint-disable-line react-hooks/exhaustive-deps
   const [items, setItems] = useState(initial);
+  const now = useRef(initial);
   const done = useRef(false);
-  const save = () => { if (done.current) return; done.current = true; onSave(items.length ? items : null); };
-  flush.current = () => { if (items !== initial) save(); };
-  return <LinksEditor host={host} name={choice.name} target={choice.target} items={items} onChange={setItems} onDone={save} />;
+  const save = () => { if (done.current) return; done.current = true; onSave(now.current.length ? now.current : null); };
+  flush.current = () => { if (now.current !== initial) save(); };
+  // An object still being made when the window closes is saved when it is there.
+  const open = useRef(true);
+  useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
+  const change = (next: Json[]) => {
+    now.current = next;
+    if (open.current && !done.current) setItems(next); else onSave(next.length ? next : null);
+  };
+  return <LinksEditor host={host} name={choice.name} target={choice.target} items={items} onChange={change} onDone={save} />;
 }
 
 function DateEditor({ value, time, onSave, flush }: {

@@ -138,9 +138,24 @@ fn a_rename_a_move_and_back_take_the_properties_along() {
     let fixture = Fixture::new();
     let vault = fixture.vault();
     for (id, from, to, companion) in [
-        ("a", FILE, "Plans/Site.canvas", "Plans/.Site.canvas.properties.md"),
-        ("b", "Plans/Site.canvas", "Plans/site.canvas", "Plans/.site.canvas.properties.md"),
-        ("c", "Plans/site.canvas", "Archive/Map.canvas", "Archive/.Map.canvas.properties.md"),
+        (
+            "a",
+            FILE,
+            "Plans/Site.canvas",
+            "Plans/.Site.canvas.properties.md",
+        ),
+        (
+            "b",
+            "Plans/Site.canvas",
+            "Plans/site.canvas",
+            "Plans/.site.canvas.properties.md",
+        ),
+        (
+            "c",
+            "Plans/site.canvas",
+            "Archive/Map.canvas",
+            "Archive/.Map.canvas.properties.md",
+        ),
         ("d", "Archive/Map.canvas", FILE, COMPANION),
     ] {
         go(&vault, &move_request(&vault, id, from, to));
@@ -180,7 +195,9 @@ fn two_files_of_one_name_keep_their_own_properties_in_the_trash() {
     let vault = fixture.vault();
     go(&vault, &delete_request(&vault, "a", FILE));
     fixture.write(FILE, CANVAS);
-    vault.create_companion(FILE, "---\nstatus: Done\n---\n").unwrap();
+    vault
+        .create_companion(FILE, "---\nstatus: Done\n---\n")
+        .unwrap();
     go(&vault, &delete_request(&vault, "b", FILE));
     for entry in vault.list_trash().unwrap() {
         let second = entry.trash_path.contains("(2)");
@@ -202,13 +219,13 @@ fn a_file_never_takes_the_properties_another_left_behind() {
     fs::remove_file(fixture.root.path().join(FILE)).unwrap();
     fixture.write("Archive/Plain.canvas", CANVAS);
     fixture.write("Home.md", "home\n");
-    go(&vault, &move_request(&vault, "a", "Archive/Plain.canvas", FILE));
+    go(
+        &vault,
+        &move_request(&vault, "a", "Archive/Plain.canvas", FILE),
+    );
     assert_eq!(fixture.text(COMPANION), None);
     // They are not lost: the Trash lists them.
-    assert_eq!(
-        fixture.holders(),
-        [".trash/Plans/Map.canvas.properties.md"]
-    );
+    assert_eq!(fixture.holders(), [".trash/Plans/Map.canvas.properties.md"]);
     assert_eq!(vault.list_trash().unwrap().len(), 1);
 }
 
@@ -242,7 +259,10 @@ fn a_folder_goes_with_the_properties_of_what_is_in_it() {
 fn links_in_the_properties_follow_a_renamed_note() {
     let fixture = Fixture::new();
     let vault = fixture.vault();
-    go(&vault, &move_request(&vault, "a", "Jana.md", "Jana Nova.md"));
+    go(
+        &vault,
+        &move_request(&vault, "a", "Jana.md", "Jana Nova.md"),
+    );
     assert!(fixture.text(COMPANION).unwrap().contains("[[Jana Nova]]"));
     // Also when the folder of the note moves, and the link has a path.
     fs::create_dir(fixture.root.path().join("People")).unwrap();
@@ -258,7 +278,12 @@ fn links_in_the_properties_follow_a_renamed_note() {
         })
         .unwrap();
     vault.apply_folder(&plan).unwrap();
-    assert!(fixture.text(COMPANION).unwrap().contains("[[Team/Jana Nova]]"));
+    assert!(
+        fixture
+            .text(COMPANION)
+            .unwrap()
+            .contains("[[Team/Jana Nova]]")
+    );
 }
 
 #[test]
@@ -290,9 +315,7 @@ fn a_base_shows_the_file_with_its_properties() {
     fixture.write("All.base", "filters: file.ext == \"canvas\"\nviews:\n  - type: table\n    name: T\n    order: [file.path, status]\n");
     let vault = fixture.vault();
     let shown = |vault: &Vault| {
-        let page = vault
-            .query_base(Some("All.base"), 0, 0, 0)
-            .unwrap();
+        let page = vault.query_base(Some("All.base"), 0, 0, 0).unwrap();
         serde_json::to_string(&page).unwrap()
     };
     let first = shown(&vault);
@@ -317,7 +340,10 @@ fn child() {
     let state = std::env::var("PKM_TEST_COMPANION_STATE").unwrap();
     let vault = Vault::open_with_batch_state(root, state).unwrap();
     match std::env::var("PKM_TEST_COMPANION_WHAT").unwrap().as_str() {
-        "move" => go(&vault, &move_request(&vault, "m", FILE, "Archive/Map.canvas")),
+        "move" => go(
+            &vault,
+            &move_request(&vault, "m", FILE, "Archive/Map.canvas"),
+        ),
         "delete" => go(&vault, &delete_request(&vault, "d", FILE)),
         "many" => drop(vault.trash_many(&[FILE.into()])),
         "restore" => drop(vault.restore_from_trash(&format!(".trash/{FILE}"))),

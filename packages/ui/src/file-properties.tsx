@@ -80,7 +80,7 @@ export default function FileProperties({ host, path, revision, refresh, canWrite
   return <div className="properties-target file-properties">
     {problem && <p role="alert" className="notice">{problem}</p>}
     {properties && <div className="unit k-frontmatter">
-      <PropertiesCard key={path} host={host} properties={{ ...properties, properties: own ?? null }} stored={own} media={media} canWrite={canWrite && !host.cardOnly && !!(host.createCompanion || /\.md$/i.test(path))}
+      <PropertiesCard key={path} free={!declared} pictures={false} host={host} properties={{ ...properties, properties: own ?? null }} stored={own} media={media} canWrite={canWrite && !host.cardOnly && !!(host.createCompanion || /\.md$/i.test(path))}
         relativeDates={settings.relativeDates} declaredType={declared} types={types} loadPaths={loadPaths}
         unknownType={typeof typeName === "string" && types.length > 0 && !declared ? typeName : null}
         propertyTypes={registry.types} onOpen={onOpen} onUrl={(url) => void host.openUrl(url)} onEdit={edit}

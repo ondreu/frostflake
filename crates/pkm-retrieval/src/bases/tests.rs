@@ -108,7 +108,14 @@ fn paged_alike(
                 ..PageAsk::default()
             };
             let found = views.page(&id, &ask).unwrap().row.unwrap();
-            prop_assert_eq!((found.group, found.at, &found.row), (at, place, row));
+            // A note in the groups of several links is found where it stands first.
+            let first = whole.groups.iter().enumerate().find_map(|(at, group)| {
+                let place = group.rows.iter().position(|other| other.path == row.path)?;
+                Some((at, place))
+            });
+            prop_assert!(first <= Some((at, place)));
+            prop_assert_eq!(Some((found.group, found.at)), first);
+            prop_assert_eq!(&found.row, row);
         }
     }
     let ask = PageAsk {
@@ -821,4 +828,26 @@ fn several_links_put_a_note_in_each_group() {
         ada.unwrap().rows[0].fields["who"],
         json!(["[[People/Ada|Ada]]", "[[Bo]]"])
     );
+}
+
+/// The host gives a canvas or table with the text of its properties; what is
+/// in any other file is never read as such.
+#[test]
+fn a_canvas_or_table_shows_the_properties_it_came_with() {
+    let text = "---\nstatus: open\n---\n";
+    let notes = [
+        note("Map.canvas", text),
+        note("Data.csv", text),
+        note("Paper.pdf", text),
+    ];
+    let source =
+        "filters: status == \"open\"\nviews:\n  - type: table\n    order: [file.name, status]\n";
+    let found = Base::parse(source).unwrap().query(0, &notes, 0);
+    let paths: Vec<&str> = found
+        .groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .map(|row| row.path.as_str())
+        .collect();
+    assert_eq!(paths, ["Data.csv", "Map.canvas"]);
 }

@@ -12064,7 +12064,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_task_appends_to_todays_daily_note_without_touching_other_bytes() {
+    async fn add_task_appends_to_todays_daily_note_and_writes_only_its_day() {
         let root = tempfile::tempdir().unwrap();
         let batch = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("Daily")).unwrap();
@@ -12089,9 +12089,11 @@ mod tests {
             .structured_content
             .unwrap();
         assert_eq!(result["path"], json!("Daily/2026-12-10.md"), "{result}");
-        assert_eq!(result["start_byte"], json!(before.len()), "{result}");
+        // An edited daily note also gets its day; nothing else changes.
+        let dated = before.replace("[daily]\r\n", "[daily]\r\ndate: 2026-12-10\r\n");
+        assert_eq!(result["start_byte"], json!(dated.len()), "{result}");
         let after = std::fs::read_to_string(root.path().join("Daily/2026-12-10.md")).unwrap();
-        assert_eq!(after, format!("{before}\r\n- [ ] Call Ada #task\r\n"));
+        assert_eq!(after, format!("{dated}\r\n- [ ] Call Ada #task\r\n"));
     }
 
     #[tokio::test]

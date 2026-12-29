@@ -29,9 +29,11 @@ type Kind = (typeof KINDS)[number];
 const typed = (kind: Kind, value: string): Json => kind === "checkbox" ? value === "true" : kind === "number" ? Number(value.trim() || 0)
   : kind === "list" ? value.split(",").map((item) => item.trim()).filter(Boolean) : value;
 
-export function AddProperty({ at, media, properties, type, types = [], free = false, onEdit, onClose, onTypeChanged }: {
+export function AddProperty({ at, media, pictures = true, properties, type, types = [], free = false, onEdit, onClose, onTypeChanged }: {
   at: Box; media: MediaChoice; properties: readonly [string, Json][];
   type?: ObjectType; types?: readonly ObjectType[];
+  /** A canvas, drawing or table has no place above a title for them. */
+  pictures?: boolean;
   /** The note may have any property, by itself. */
   free?: boolean;
   onEdit: (edit: PropertyEdit) => Promise<unknown>;
@@ -49,7 +51,7 @@ export function AddProperty({ at, media, properties, type, types = [], free = fa
   const [several, setSeveral] = useState(false);
   /** The add is being saved: the form waits for it, so a second property cannot overtake it. */
   const [saving, setSaving] = useState(false);
-  const roles = (["cover", "picture"] as const).flatMap((each) => { const item = mediaPropertyFor(each, properties, type?.properties); return item ? [{ role: each, item }] : []; });
+  const roles = (pictures ? ["cover", "picture"] as const : []).flatMap((each) => { const item = mediaPropertyFor(each, properties, type?.properties); return item ? [{ role: each, item }] : []; });
   const chosen = roles.find((each) => each.role === role)?.item;
   const names = { cover: t("media.cover", "Cover"), picture: t("media.picture", "Picture") };
   const hints = { cover: t("media.coverHint", "A banner above the title"), picture: t("media.pictureHint", "A photo or a logo") };
