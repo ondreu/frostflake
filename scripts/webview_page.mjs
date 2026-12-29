@@ -11,7 +11,10 @@ export async function openPage(port, patience = 60_000) {
       if (target) {
         const socket = new WebSocket(target.webSocketDebuggerUrl);
         await new Promise((open, failed) => { socket.onopen = open; socket.onerror = failed; });
-        return new Page(socket);
+        const page = new Page(socket);
+        // Typing goes nowhere in a window behind others without this.
+        await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+        return page;
       }
     } catch { /* not there yet */ }
     if (Date.now() > until) throw new Error(`no page on port ${port}`);
@@ -67,6 +70,8 @@ class Page {
   async type(text) {
     await this.until("const text = document.querySelector('.preview .ProseMirror'); text?.focus(); return !!text && document.activeElement === text");
     await this.send("Input.insertText", { text });
+    // What never reached the note cannot be lost by it: tell the two apart.
+    await this.until("return document.querySelector('.preview .ProseMirror').textContent.includes(arguments[0])", text.trim());
   }
   async shot() { return Buffer.from((await this.send("Page.captureScreenshot", { format: "png" })).data, "base64"); }
 }
