@@ -16,7 +16,7 @@
 
 /* ---------- above a note's title ---------- */
 .note-media { display: grid; margin-block: var(--space-3) calc(-1 * var(--space-2)); font-family: var(--font-ui); }
-.note-cover { position: relative; height: 176px; border-radius: var(--radius-card); overflow: hidden; background: var(--color-surface-2); isolation: isolate; }
+.note-cover { position: relative; height: 288px; border-radius: var(--radius-card); overflow: hidden; background: var(--color-surface-2); isolation: isolate; }
 .note-cover-face { display: block; width: 100%; height: 100%; object-fit: cover; }
 .note-cover-face[data-fit="contain"] { position: relative; object-fit: contain; }
 .note-cover .media-backdrop { position: absolute; inset: -24px; width: calc(100% + 48px); height: calc(100% + 48px); object-fit: cover; filter: blur(18px) saturate(1.1); opacity: .55; }
@@ -25,10 +25,10 @@
 .note-media-open { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; background: none; }
 .note-media .note-media-open:hover { background: none; }
 .note-media-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--space-3); min-width: 0; }
-.note-picture { position: relative; flex: none; display: grid; width: auto; height: 136px; min-width: 88px; max-width: min(280px, 60%); padding: 0; border: 3px solid var(--color-surface); border-radius: var(--radius-card); background: var(--color-surface-2); overflow: hidden; }
+.note-picture { position: relative; flex: none; display: grid; width: auto; height: 232px; min-width: 120px; max-width: min(440px, 70%); padding: 0; border: 3px solid var(--color-surface); border-radius: var(--radius-card); background: var(--color-surface-2); overflow: hidden; }
 .note-media .note-picture:hover:not(:disabled) { background: var(--color-surface-3); }
-.note-media[data-has-cover] .note-picture { margin: -68px 0 0 var(--space-5); z-index: 2; }
-.note-picture-face { display: block; min-width: 0; height: 130px; max-width: 100%; object-fit: contain; border-radius: calc(var(--radius-card) - 3px); }
+.note-media[data-has-cover] .note-picture { margin: -116px 0 0 var(--space-5); z-index: 2; }
+.note-picture-face { display: block; min-width: 0; height: 226px; max-width: 100%; object-fit: contain; border-radius: calc(var(--radius-card) - 3px); }
 .note-picture-face[data-media="file"], .note-picture-face[data-media="url"] { width: auto; }
 .note-media-add { height: 28px; min-height: 28px; padding-inline: var(--space-3); color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 450; }
 .note-media-add:first-child { margin-inline-start: calc(-1 * var(--space-3)); }
@@ -57,10 +57,10 @@
   .note-media-add { height: var(--target-touch); min-height: var(--target-touch); }
 }
 @media (max-width: 820px) {
-  .note-cover { height: 128px; }
-  .note-picture { height: 112px; }
-  .note-picture-face { height: 106px; }
-  .note-media[data-has-cover] .note-picture { margin: -56px 0 0 var(--space-4); }
+  .note-cover { height: 208px; }
+  .note-picture { height: 176px; }
+  .note-picture-face { height: 170px; }
+  .note-media[data-has-cover] .note-picture { margin: -88px 0 0 var(--space-4); }
 }
 
 /* ---------- choosing one ---------- */

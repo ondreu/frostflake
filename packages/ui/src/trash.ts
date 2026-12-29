@@ -18,14 +18,16 @@ function splitExtension(path: string): [string, string] {
   return [path, ""];
 }
 
-export function trashPathFor(path: string, taken: string[]): string {
+/** `beside`: a second file that goes along, whose place has to be free too. */
+export function trashPathFor(path: string, taken: string[], beside: (path: string) => string | null = () => null): string {
   const base = `${TRASH_FOLDER}/${path}`;
   const folded = new Set(taken.map(fold));
-  if (!folded.has(fold(base))) return base;
+  const free = (candidate: string) => !folded.has(fold(candidate)) && !folded.has(fold(beside(candidate) ?? candidate));
+  if (free(base)) return base;
   const [stem, ext] = splitExtension(path);
   for (let n = 2; ; n++) {
     const candidate = `${TRASH_FOLDER}/${stem} (${n})${ext}`;
-    if (!folded.has(fold(candidate))) return candidate;
+    if (free(candidate)) return candidate;
   }
 }
 

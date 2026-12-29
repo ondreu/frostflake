@@ -63,7 +63,7 @@ test("R2: a wikilink-shaped link value matches the note title", async () => {
   assert.equal(title("[[People/Ada Example|Ada]]"), "Ada Example");
   assert.equal(title("[[People/Ada Example#Ada]]"), "Ada Example");
   const card = src("properties.tsx");
-  expectMatch(card, /suggestions\.includes\(linkValueTitle\(value\)\)/, "the warning compares titles, not raw wikilinks");
+  expectMatch(card, /suggestions\.includes\(linkValueTitle\(item\)\)/, "the warning compares titles, not raw wikilinks");
 });
 
 test("R7: the artifact library uses plain capability copy", async () => {

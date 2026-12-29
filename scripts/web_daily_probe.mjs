@@ -41,12 +41,11 @@ try {
     // It is a Daily, with the dates the app keeps, and they stand among its properties.
     const made = await r.source("Daily/2026-03-04.md");
     for (const line of [/^type: Daily$/m, /^created: .*\d{4}-/m, /^updated: .*\d{4}-/m]) assert.match(made, line);
-    await page.getByText(/^Properties · \d/).first().click();
-    const moments = page.locator(".prop-moment");
-    await moments.first().waitFor();
-    for (const text of await moments.allInnerTexts()) assert.match(text, /\d{4}.*\d:\d{2}/, "the kept dates are readable");
-    assert.equal(await moments.count(), 2);
-    const lefts = await page.locator(".prop-row > dt").evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().left)));
+    const value = (key) => page.locator(`.obj-row[data-key="${key}"] .obj-value`);
+    await value("updated").waitFor();
+    assert.match(await value("date").innerText(), /\b4\b/, "the day is one of its properties");
+    for (const key of ["created", "updated"]) assert.match(await value(key).innerText(), /\d:\d{2}/, "the kept dates are readable");
+    const lefts = await page.locator(".obj-row > .obj-label").evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().left)));
     assert.equal(new Set(lefts).size, 1, `every property begins its own line: ${lefts}`);
     await shot("dates");
     // A day that has its note is opened as it is.

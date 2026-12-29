@@ -594,3 +594,82 @@ fn an_import_stopped_inside_a_file_can_be_finished() {
     assert_eq!(fs::read(destination.join("Two.md")).unwrap(), b"# Two\n");
     assert!(!destination.join(".frostflake-import.part").exists());
 }
+
+const PROPS: &[u8] =
+    b"---\nstatus: Open\nabout: \"[[Page 0123456789abcdef0123456789abcdef]]\"\n---\n";
+const FOLLOWED: &str = "---\nstatus: Open\nabout: \"[[Page]]\"\n---\n";
+const ID: &str = "0123456789abcdef0123456789abcdef";
+
+/// The properties of a canvas, drawing or table are in a hidden note beside it.
+fn with_properties() -> Vec<(String, Vec<u8>)> {
+    [
+        (format!("Page {ID}.md"), b"# Page\n".to_vec()),
+        ("A/Map.canvas".to_owned(), b"{}".to_vec()),
+        ("A/.Map.canvas.properties.md".to_owned(), PROPS.to_vec()),
+        (format!("A/Parts {ID}.csv"), b"a,b\n".to_vec()),
+        (
+            format!("A/.Parts {ID}.csv.properties.md"),
+            b"---\nstatus: Parts\n---\n".to_vec(),
+        ),
+        // Properties without their file, and any other hidden note.
+        ("A/.Gone.canvas.properties.md".to_owned(), PROPS.to_vec()),
+        ("A/.secret.md".to_owned(), b"no\n".to_vec()),
+    ]
+    .into()
+}
+
+#[test]
+fn hidden_properties_come_with_their_file_from_a_folder_and_a_zip() {
+    let files = with_properties();
+    let folder = Fixture::new();
+    for (path, bytes) in &files {
+        folder.write(path, bytes);
+    }
+    let borrowed: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    let zipped = Fixture::new();
+    zipped.write("export.zip", &stored_zip(&borrowed));
+    for source in [folder.path().to_owned(), zipped.path().join("export.zip")] {
+        let out = Fixture::new();
+        let target = out.path().join("New");
+        let plan = plan_import(&source, &target).unwrap();
+        assert_eq!((plan.counts.notes, plan.counts.attachments), (2, 1));
+        let left: Vec<&str> = plan.skipped.iter().map(|skip| skip.path.as_str()).collect();
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(left.contains(&"A/.Gone.canvas.properties.md") && left.contains(&"A/.secret.md"));
+        run_import(&plan).unwrap();
+        let text = |path: &str| fs::read_to_string(target.join(path)).unwrap();
+        assert_eq!(text("A/.Map.canvas.properties.md"), FOLLOWED);
+        // The table lost its id, and its properties went with it.
+        assert_eq!(text("A/Parts.csv"), "a,b\n");
+        assert_eq!(
+            text("A/.Parts.csv.properties.md"),
+            "---\nstatus: Parts\n---\n"
+        );
+        assert!(!target.join("A/.secret.md").exists());
+    }
+}
+
+#[test]
+fn a_file_renamed_by_the_import_keeps_its_own_properties() {
+    let source = Fixture::new();
+    // Two tables whose names are one without their ids.
+    let other = "fedcba9876543210fedcba9876543210";
+    for (id, status) in [(ID, "One"), (other, "Two")] {
+        source.write(&format!("Parts {id}.csv"), status.as_bytes());
+        source.write(
+            &format!(".Parts {id}.csv.properties.md"),
+            format!("---\nstatus: {status}\n---\n").as_bytes(),
+        );
+    }
+    let out = Fixture::new();
+    let target = out.path().join("New");
+    run_import(&plan_import(source.path(), &target).unwrap()).unwrap();
+    for name in ["Parts.csv", "Parts 1.csv"] {
+        let status = fs::read_to_string(target.join(name)).unwrap();
+        let kept = fs::read_to_string(target.join(format!(".{name}.properties.md"))).unwrap();
+        assert_eq!(kept, format!("---\nstatus: {status}\n---\n"), "{name}");
+    }
+}

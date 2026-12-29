@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use pkm_core::companion::companion_path;
 use pkm_retrieval::bases::{CachedNote, Packer, Rows, Views};
 
 use crate::bases::is_template_file;
@@ -59,6 +60,8 @@ struct Known {
 struct Changed {
     path: String,
     stamp: Stamp,
+    /// Of the file, and of the note with its properties where it has one.
+    mark: u64,
     size: u64,
     modified: Option<i64>,
     created: Option<i64>,
@@ -67,6 +70,10 @@ struct Changed {
 fn millis(time: io::Result<SystemTime>) -> Option<i64> {
     let since = time.ok()?.duration_since(UNIX_EPOCH).ok()?;
     i64::try_from(since.as_millis()).ok()
+}
+
+fn split_name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
 fn is_note(path: &str) -> bool {
@@ -85,6 +92,22 @@ fn mark(stamp: &Stamp) -> u64 {
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A file that has no properties.
+fn bare(file: &Changed) -> CachedNote<'_> {
+    static NOTHING: std::sync::LazyLock<serde_json::Map<String, serde_json::Value>> =
+        std::sync::LazyLock::new(serde_json::Map::new);
+    CachedNote {
+        path: &file.path,
+        size: file.size,
+        mtime_ms: file.modified,
+        ctime_ms: file.created,
+        properties: &NOTHING,
+        tags: &[],
+        links: &[],
+        embeds: &[],
+    }
 }
 
 impl BaseRows {
@@ -199,7 +222,7 @@ impl Vault {
             let known = rows.known(path);
             match there {
                 None if known.is_some() => gone.push(path.clone()),
-                Some(file) if known.is_none_or(|(_, known)| known != mark(&file.stamp)) => {
+                Some(file) if known.is_none_or(|(_, known)| known != file.mark) => {
                     new.push(file);
                 }
                 _ => {}
@@ -222,6 +245,19 @@ impl Vault {
             Ok((_, metadata)) if !metadata.is_file() => Ok(None),
             Ok((stamp, metadata)) => Ok(Some(Changed {
                 path: path.to_owned(),
+                mark: match companion_path(name) {
+                    Some(companion) => {
+                        let beside = directory
+                            .symlink_metadata(&companion)
+                            .and_then(|found| Stamp::read_with(directory, &companion, &found));
+                        // Added so that neither can stand in for the other.
+                        mark(&stamp)
+                            .wrapping_mul(31)
+                            .wrapping_add(beside.map_or(0, |stamp| mark(&stamp)))
+                            .max(1)
+                    }
+                    None => mark(&stamp),
+                },
                 stamp,
                 size: metadata.len(),
                 modified: millis(metadata.modified().map(|time| time.into_std())),
@@ -254,7 +290,7 @@ impl Vault {
                     return Ok(None);
                 };
                 if let Some((at, known)) = rows.known(path)
-                    && known == mark(&file.stamp)
+                    && known == file.mark
                 {
                     there[at].store(true, Ordering::Relaxed);
                     return Ok(None);
@@ -337,22 +373,12 @@ impl Vault {
         stop: Stop,
     ) -> Result<Packer, VaultError> {
         let mut packer = Packer::default();
-        let nothing = serde_json::Map::new();
         // Files of one folder follow each other.
         let mut open: Option<(&str, cap_std::fs::Dir)> = None;
         for (file, record) in files.iter().zip(records) {
-            if !is_note(&file.path) {
-                let row = CachedNote {
-                    path: &file.path,
-                    size: file.size,
-                    mtime_ms: file.modified,
-                    ctime_ms: file.created,
-                    properties: &nothing,
-                    tags: &[],
-                    links: &[],
-                    embeds: &[],
-                };
-                packer.add(&row, mark(&file.stamp));
+            let companion = companion_path(&file.path);
+            if companion.is_none() && !is_note(&file.path) {
+                packer.add(&bare(file), file.mark);
                 continue;
             }
             #[cfg(feature = "fill-counters")]
@@ -375,9 +401,19 @@ impl Vault {
                     let Some((_, directory)) = &open else {
                         continue;
                     };
-                    match self.note_facts(directory, name.as_ref(), &file.path, keep)? {
-                        Some(note) => note,
-                        None => continue,
+                    let (name, at) = match &companion {
+                        Some(at) => (split_name(at), at),
+                        None => (name, &file.path),
+                    };
+                    match self.note_facts(directory, name.as_ref(), at, keep) {
+                        Ok(Some(note)) => note,
+                        // Shown without them, not left out.
+                        _ if companion.is_some() => {
+                            packer.add(&bare(file), file.mark);
+                            continue;
+                        }
+                        Ok(None) => continue,
+                        Err(error) => return Err(error),
                     }
                 }
             };
@@ -385,8 +421,8 @@ impl Vault {
             // A note that was changed since is read again by the next look.
             packer.add(
                 &row,
-                if note.stamp == file.stamp {
-                    mark(&file.stamp)
+                if companion.is_some() || note.stamp == file.stamp {
+                    file.mark
                 } else {
                     0
                 },

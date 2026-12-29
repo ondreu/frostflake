@@ -997,20 +997,48 @@ pub(crate) fn visit_files(
     notes_only: bool,
     visit: &mut impl FnMut(&Dir, &str, &str) -> Result<(), VaultError>,
 ) -> Result<(), VaultError> {
+    visit_shown(directory, prefix, access, notes_only, false, visit)
+}
+
+/// The same, with the hidden notes that hold the properties of canvases,
+/// drawings and tables: for what follows links, never for what lists files.
+pub(crate) fn visit_files_and_companions(
+    directory: &Dir,
+    access: &crate::access::Access,
+    visit: &mut impl FnMut(&Dir, &str, &str) -> Result<(), VaultError>,
+) -> Result<(), VaultError> {
+    visit_shown(directory, "", access, false, true, visit)
+}
+
+fn visit_shown(
+    directory: &Dir,
+    prefix: &str,
+    access: &crate::access::Access,
+    notes_only: bool,
+    companions: bool,
+    visit: &mut impl FnMut(&Dir, &str, &str) -> Result<(), VaultError>,
+) -> Result<(), VaultError> {
     for entry in directory.entries()? {
         let entry = entry?;
         let name = entry.file_name();
-        let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
+        let Some(name) = name.to_str().filter(|name| {
+            !name.starts_with('.')
+                || companions && pkm_core::companion::companion_owner(name).is_some()
+        }) else {
             continue;
         };
         let kind = entry.file_type()?;
+        if kind.is_dir() && name.starts_with('.') {
+            continue;
+        }
         let path = format!("{prefix}{name}");
         if kind.is_dir() {
             if !access.may_enter(&path) {
                 continue;
             }
             let child = directory.open_dir_nofollow(name)?;
-            visit_files(&child, &format!("{path}/"), access, notes_only, visit)?;
+            let prefix = format!("{path}/");
+            visit_shown(&child, &prefix, access, notes_only, companions, visit)?;
         } else if kind.is_file()
             && (!notes_only
                 || std::path::Path::new(name)

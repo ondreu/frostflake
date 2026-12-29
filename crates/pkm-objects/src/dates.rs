@@ -14,6 +14,10 @@ pub const UPDATED: &str = "updated";
 /// Both, in the order a new type lists them.
 pub const DATES: [&str; 2] = [CREATED, UPDATED];
 
+/// The type of a day's page, and the property that says which day it is.
+pub const DAILY: &str = "Daily";
+pub const DAY: &str = "date";
+
 /// The property the app keeps under `key`.
 pub fn date_property(key: &str) -> Property {
     Property {
@@ -118,6 +122,7 @@ fn plan_date(source: &str, key: &str, now: &str) -> Option<ByteSplice> {
                 target: None,
                 choices: None,
                 stars: None,
+                many: false,
                 auto: false,
             };
             plan_schema_edit(source, &add).ok()?.splice
@@ -137,6 +142,20 @@ pub fn plan_updated(before: &str, after: &str, now: &str) -> Option<ByteSplice> 
         return None;
     }
     plan_date(after, UPDATED, now)
+}
+
+/// Writes `value` as `created` where a note of a type that keeps it has none.
+pub fn plan_created(source: &str, value: &str) -> Option<ByteSplice> {
+    let blank = value_of(source, CREATED).is_none_or(|found| match found {
+        Yaml::Null => true,
+        found => found.as_str().is_some_and(str::is_empty),
+    });
+    blank.then(|| plan_date(source, CREATED, value)).flatten()
+}
+
+/// Whether two texts say the same under `key`.
+pub fn same_value(left: &str, right: &str, key: &str) -> bool {
+    value_of(left, key) == value_of(right, key)
 }
 
 /// `patches` of `source` (sorted, not overlapping) with one more change that
@@ -160,14 +179,28 @@ pub fn with_splice(source: &str, patches: &[ByteSplice], splice: ByteSplice) -> 
         shift += patch.replacement.len() as isize - (patch.end_byte - patch.start_byte) as isize;
     }
     let mut out = patches.to_vec();
-    out.insert(
-        at,
-        ByteSplice {
-            start_byte: splice.start_byte.wrapping_add_signed(-shift),
-            end_byte: splice.end_byte.wrapping_add_signed(-shift),
-            replacement: splice.replacement,
-        },
-    );
+    let start_byte = splice.start_byte.wrapping_add_signed(-shift);
+    let end_byte = splice.end_byte.wrapping_add_signed(-shift);
+    // Two that start at one byte are refused as overlapping: they become one.
+    if let Some(next) = out.get_mut(at)
+        && next.start_byte == start_byte
+    {
+        next.replacement.insert_str(0, &splice.replacement);
+    } else if let Some(last) = at.checked_sub(1).and_then(|at| out.get_mut(at))
+        && last.start_byte == start_byte
+    {
+        last.end_byte = end_byte;
+        last.replacement.push_str(&splice.replacement);
+    } else {
+        out.insert(
+            at,
+            ByteSplice {
+                start_byte,
+                end_byte,
+                replacement: splice.replacement,
+            },
+        );
+    }
     out
 }
 
@@ -405,6 +438,7 @@ mod tests {
             target: None,
             choices: None,
             stars: None,
+            many: false,
             preset: None,
         })
         .unwrap();

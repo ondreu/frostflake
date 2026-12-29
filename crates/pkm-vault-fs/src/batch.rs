@@ -21,7 +21,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::{
     SAVE_LOCK, Vault, VaultError,
-    search::{fold, visit_files},
+    search::{fold, visit_files, visit_files_and_companions},
 };
 
 #[derive(Clone, Deserialize, JsonSchema, Serialize)]
@@ -654,6 +654,14 @@ pub(crate) enum Prepared {
 
 /// A planned delete: the file's revision before removal and the inbound
 /// links it would break.
+/// See [`Vault::link_holders`].
+struct LinkHolders {
+    notes: Vec<(String, String)>,
+    files: Vec<String>,
+    canvases: Vec<(String, String)>,
+    all_paths: Vec<String>,
+}
+
 pub(crate) struct PlannedDelete {
     pub(crate) base: Revision,
     pub(crate) trash_path: String,
@@ -1226,6 +1234,13 @@ impl Vault {
                     && self.read_movable(&item.path).is_err()
                     && self.read_movable(item.written_path()).is_ok() =>
                 {
+                    self.settle_companion(&item.path, item.written_path());
+                    let mut own_conflicts = self.follow_own_properties(
+                        &item.path,
+                        item.written_path(),
+                        (&request.batch_id, &item.item_id),
+                        reason,
+                    );
                     // The rename happened; finish the link updates still due.
                     let BatchOperation::Move { link_updates, .. } = &item.operation else {
                         unreachable!("matched a move");
@@ -1253,6 +1268,7 @@ impl Vault {
                     };
                     Some(match resumed {
                         Ok((revision, mut link_conflicts)) => {
+                            link_conflicts.append(&mut own_conflicts);
                             link_conflicts.append(&mut pin_conflicts);
                             BatchOutcome::Applied {
                                 revision,
@@ -1296,6 +1312,9 @@ impl Vault {
                             .find(|entry| entry.original_path == item.path)
                             .map(|entry| entry.trash_path)
                     });
+                    if let Some(trash_path) = &trash_path {
+                        self.settle_companion(&item.path, trash_path);
+                    }
                     Some(BatchOutcome::Applied {
                         revision: after_revision.clone(),
                         recovery_id: None,
@@ -1586,7 +1605,7 @@ impl Vault {
                     end: edit.range.end,
                     replacement: edit.replacement,
                 },
-                Some(edit.time),
+                edit.time,
             ),
             None => (prepared, None),
         }
@@ -1680,6 +1699,10 @@ impl Vault {
                 .any(|segment| segment.starts_with('.') && segment != "." && segment != "..")
         };
         match &item.operation {
+            // The properties of a canvas, drawing or table that is there.
+            BatchOperation::Create { .. }
+                if pkm_core::companion::companion_owner(&item.path)
+                    .is_some_and(|owner| self.read_movable(owner).is_ok()) => {}
             BatchOperation::Create { .. } if hidden_segment(&item.path) => {
                 return Err(item.rejected("invalid_note_path", None, None));
             }
@@ -1777,9 +1800,11 @@ impl Vault {
                 source,
                 create_folders,
             } => {
-                if let Some(related) = self
-                    .equivalent_path(name)
-                    .map_err(|error| item.failure(error))?
+                // A companion is named after its file, whatever else is there.
+                if pkm_core::companion::companion_owner(&item.path).is_none()
+                    && let Some(related) = self
+                        .equivalent_path(name)
+                        .map_err(|error| item.failure(error))?
                 {
                     // Name a related note only when this client may read it.
                     let visible = self.access.can_read(&related.path).then_some(related.path);
@@ -1918,6 +1943,54 @@ impl Vault {
         })
     }
 
+    /// Every text this client may read that can hold a link, with the paths
+    /// links and canvas cards lead to.
+    fn link_holders(&self) -> Result<LinkHolders, VaultError> {
+        let mut notes = Vec::new();
+        let mut files = Vec::new();
+        let mut canvases = Vec::new();
+        let mut all_paths = Vec::new();
+        visit_files_and_companions(&self.root, &self.access, &mut |directory, name, path| {
+            // Properties hold links; no link or card leads to them.
+            if !name.starts_with('.') {
+                all_paths.push(path.to_owned());
+            }
+            let extension = Path::new(name)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(str::to_ascii_lowercase);
+            match extension.as_deref() {
+                Some("md") => match crate::load_note(directory, name.as_ref()) {
+                    Ok((note, _)) => notes.push((path.to_owned(), note.source().to_owned())),
+                    Err(VaultError::NotRegularFile) => {}
+                    Err(VaultError::Io(error))
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                        ) => {}
+                    Err(error) => return Err(error),
+                },
+                Some("canvas") => {
+                    files.push(path.to_owned());
+                    if let Ok((note, _)) = crate::load_note(directory, name.as_ref()) {
+                        canvases.push((path.to_owned(), note.source().to_owned()));
+                    }
+                }
+                Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
+                    files.push(path.to_owned());
+                }
+                _ => {}
+            }
+            Ok(())
+        })?;
+        Ok(LinkHolders {
+            notes,
+            files,
+            canvases,
+            all_paths,
+        })
+    }
+
     /// Validates a delete and plans the inbound links it would break.
     /// The file must still be at `expected_revision`; the broken links
     /// come from the shared pure planner over every note this client may
@@ -1947,47 +2020,12 @@ impl Vault {
                 .into(),
             ));
         }
-        let mut notes = Vec::new();
-        let mut files = Vec::new();
-        let mut canvases = Vec::new();
-        let mut all_paths = Vec::new();
-        visit_files(
-            &self.root,
-            "",
-            &self.access,
-            false,
-            &mut |directory, name, path| {
-                all_paths.push(path.to_owned());
-                let extension = Path::new(name)
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .map(str::to_ascii_lowercase);
-                match extension.as_deref() {
-                    Some("md") => match crate::load_note(directory, name.as_ref()) {
-                        Ok((note, _)) => notes.push((path.to_owned(), note.source().to_owned())),
-                        Err(VaultError::NotRegularFile) => {}
-                        Err(VaultError::Io(error))
-                            if matches!(
-                                error.kind(),
-                                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                            ) => {}
-                        Err(error) => return Err(error),
-                    },
-                    Some("canvas") => {
-                        files.push(path.to_owned());
-                        if let Ok((note, _)) = crate::load_note(directory, name.as_ref()) {
-                            canvases.push((path.to_owned(), note.source().to_owned()));
-                        }
-                    }
-                    Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
-                        files.push(path.to_owned());
-                    }
-                    _ => {}
-                }
-                Ok(())
-            },
-        )
-        .map_err(|error| item.failure(error))?;
+        let LinkHolders {
+            notes,
+            files,
+            canvases,
+            all_paths,
+        } = self.link_holders().map_err(|error| item.failure(error))?;
         let broken_links = pkm_retrieval::link_update::plan_broken_links(
             &notes, &files, &canvases, &all_paths, &item.path,
         );
@@ -2048,7 +2086,8 @@ impl Vault {
                 .to_owned();
             (parent_dir, file_name)
         };
-        self.audited(
+        self.bring_companion(path, &trash_path)?;
+        let moved = self.audited(
             crate::audit::PlannedWrite {
                 kind: "delete",
                 batch: Some(batch),
@@ -2078,7 +2117,15 @@ impl Vault {
                 Ok(())
             },
             |_| None,
-        )?;
+        );
+        if let Err(error) = moved {
+            if !error.is_sync_failed() {
+                self.leave_companion(path, &trash_path);
+            }
+            return Err(error);
+        }
+        crate::crash_point("delete_moved");
+        self.settle_companion(path, &trash_path);
         self.write_trash_meta(&trash_path, path);
         // The pin entry for the deleted note, when it was pinned: one
         // audited, revision-checked config write before the outcome is
@@ -2113,47 +2160,12 @@ impl Vault {
         item: &BatchItem,
         deleted: &str,
     ) -> Result<Vec<crate::BrokenLink>, BatchOutcome> {
-        let mut notes = Vec::new();
-        let mut files = Vec::new();
-        let mut canvases = Vec::new();
-        let mut all_paths = Vec::new();
-        visit_files(
-            &self.root,
-            "",
-            &self.access,
-            false,
-            &mut |directory, name, path| {
-                all_paths.push(path.to_owned());
-                let extension = Path::new(name)
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .map(str::to_ascii_lowercase);
-                match extension.as_deref() {
-                    Some("md") => match crate::load_note(directory, name.as_ref()) {
-                        Ok((note, _)) => notes.push((path.to_owned(), note.source().to_owned())),
-                        Err(VaultError::NotRegularFile) => {}
-                        Err(VaultError::Io(error))
-                            if matches!(
-                                error.kind(),
-                                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                            ) => {}
-                        Err(error) => return Err(error),
-                    },
-                    Some("canvas") => {
-                        files.push(path.to_owned());
-                        if let Ok((note, _)) = crate::load_note(directory, name.as_ref()) {
-                            canvases.push((path.to_owned(), note.source().to_owned()));
-                        }
-                    }
-                    Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
-                        files.push(path.to_owned());
-                    }
-                    _ => {}
-                }
-                Ok(())
-            },
-        )
-        .map_err(|error| item.failure(error))?;
+        let LinkHolders {
+            notes,
+            mut files,
+            canvases,
+            mut all_paths,
+        } = self.link_holders().map_err(|error| item.failure(error))?;
         // The deleted path is absent from the vault now, so add it back
         // to the resolver's path set: its inbound links still resolve to
         // it in the before picture, which is what "broken" means.
@@ -2187,6 +2199,7 @@ impl Vault {
                     });
                 }
                 let (directory, name) = self.note_location(Path::new(path))?;
+                self.clear_leftover(path)?;
                 crate::staging::StagedFile::commit_created(
                     &directory,
                     name,

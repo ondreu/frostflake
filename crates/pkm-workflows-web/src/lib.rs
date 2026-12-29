@@ -639,9 +639,28 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
         /// The text of the vault-wide property registry.
         registry: Option<String>,
         now: String,
+        /// The texts that say which notes are daily notes, where the host
+        /// read them for a path that may be one.
+        #[serde(default)]
+        rules: Option<String>,
+        #[serde(default)]
+        daily_notes: Option<String>,
+        #[serde(default)]
+        periodic_notes: Option<String>,
     }
 
     impl Dates {
+        fn day_of(&self, path: &str, source: &str) -> Option<String> {
+            // Unreadable rules are none, as on the native host.
+            let rules = pkm_rules::VaultRules::parse(self.rules.as_deref()).ok();
+            pkm_rules::DailyPlace {
+                rule: rules.as_ref().and_then(|rules| rules.daily.as_ref()),
+                daily_notes: self.daily_notes.as_deref(),
+                periodic_notes: self.periodic_notes.as_deref(),
+            }
+            .day(path, source)
+        }
+
         fn kind_of(&self, source: &str) -> Option<pkm_objects::ObjectType> {
             let name = dates::type_of(source)?;
             let registry: Value = self
@@ -679,15 +698,17 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
             return None;
         }
         let after = dates::apply(source, &patches);
-        let kind = request.kind_of(&after)?;
-        if after == source || !dates::keeps(&kind, dates::UPDATED) {
-            return None;
-        }
-        let splice = dates::plan_updated(source, &after, &request.now)?;
+        let kind = request.kind_of(&after);
+        let day = request.day_of(path, &after);
+        let splice =
+            pkm_rules::plan_saved(source, &after, kind.as_ref(), day.as_deref(), &request.now)?;
+        let saved = dates::apply(&after, std::slice::from_ref(&splice));
         let by = splice.replacement.len() as i64 - (splice.end_byte - splice.start_byte) as i64;
         Some(json!({
             "at": splice.end_byte,
             "by": by,
+            // Whether the save says the time, or only the day of a daily note.
+            "timed": dates::updated_of(&saved).as_ref() == Some(&request.now),
             "patches": dates::with_splice(source, &patches, splice),
         }))
     }

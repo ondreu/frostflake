@@ -181,18 +181,23 @@ export function listCompletions(typed: string, used: readonly string[]): string[
 }
 
 /** One property of the new object, asked for in its own kind. */
-function PropertyField({ property: { key, kind, choices, stars }, value, busy, host, target, used = [], onChange }: {
+function PropertyField({ property: { key, kind, many, choices, stars }, value, busy, host, target, used = [], onChange }: {
   property: ObjectProperty; value: string; busy: boolean; host: NoteHost; target?: ObjectType; onChange: (value: string) => void;
   /** Values other objects have here. */
   used?: readonly string[];
 }) {
   const id = useId();
-  const links = usePaths(host, kind === "link" ? { endings: [".md"], outside: "Templates", folder: target?.folder } : null, value.replace(/^\[\[|\]\]$/g, "")).paths ?? [];
+  const [names, setNames] = useState("");
+  const links = usePaths(host, kind === "link" ? { endings: [".md"], outside: "Templates", folder: target?.folder } : null, (many ? value.split(",").at(-1)! : value).trim().replace(/^\[\[|\]\]$/g, "")).paths ?? [];
   if (kind === "checkbox") return <div className="task-form-field"><span>{key}</span>
     <div className="inbox-toggle"><Toggle label={key} on={value === "true"} onChange={(on) => onChange(String(on))} /></div></div>;
   return <label className="task-form-field"><span>{key}</span>
     {choices?.length && kind === "text" ? <select value={value} disabled={busy} onChange={(event) => onChange(event.currentTarget.value)}>
       <option value="">{t("inbox.empty", "Empty")}</option>{choices.map((choice) => <option key={choice}>{choice}</option>)}</select>
+    : kind === "link" && many ? <><input list={id} disabled={busy} defaultValue={value.replace(/\[\[|\]\]/g, "")} placeholder={t("inbox.pickNotes", "Pick notes, with commas between them")}
+      onInput={(event) => setNames(event.currentTarget.value)}
+      onChange={(event) => onChange(event.currentTarget.value.split(",").map((one) => one.trim()).filter(Boolean).map((one) => one.startsWith("[[") ? one : wikilink(one)).join(", "))} />
+      <datalist id={id}>{listCompletions(names, links.map((path) => path.replace(/\.md$/i, ""))).slice(0, 50).map((one) => <option key={one} value={one} />)}</datalist></>
     : kind === "link" ? <><input list={id} disabled={busy} defaultValue={value.replace(/^\[\[|\]\]$/g, "")} placeholder={t("inbox.pickNote", "Pick a note")}
       onChange={(event) => { const typed = event.currentTarget.value.trim(); onChange(!typed || typed.startsWith("[[") ? typed : wikilink(typed)); }} />
       <datalist id={id}>{links.map((path) => <option key={path} value={path.replace(/\.md$/i, "")} />)}</datalist></>

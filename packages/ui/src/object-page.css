@@ -19,6 +19,7 @@ button.obj-label:hover { background: var(--color-surface-2); }
 .obj-value[data-edit]:hover { background: var(--color-surface-2); }
 .obj-value .bv-link { display: inline; height: auto; min-height: 0; padding: 0; border-radius: 0; background: none; color: var(--color-accent-ink); font: inherit; text-align: start; }
 .obj-value .bv-link:hover { text-decoration: underline; }
+.obj-value .bv-chip { min-height: 0; }
 .obj-value .prop-check { margin: 0; }
 .obj-empty-value { color: var(--color-text-muted); }
 @media (hover: hover) { .obj-row:not(:hover) .obj-value:not(:focus-visible) .obj-empty-value { opacity: .75; } }
@@ -36,6 +37,7 @@ button.obj-label:hover { background: var(--color-surface-2); }
 .obj-link-new { justify-self: start; height: 28px; padding: 0 var(--space-3) 0 var(--space-2); gap: var(--space-2); color: var(--color-accent-ink); font-size: var(--type-meta); }
 @media (pointer: coarse) {
   .obj-row { min-height: 40px; }
+  .obj-value .prop-check { margin-block: -2px; }
   .obj-label, .obj-value, .obj-fold > button:first-child { min-height: 40px; }
   .obj-fold > .obj-add { min-height: 40px; }
   .obj-links li button, .obj-link-new { min-height: var(--target-touch); }

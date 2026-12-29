@@ -86,15 +86,16 @@ async function run(name, settings, phone) {
     await page.locator(".footnote-ref a").hover();
     const card = page.locator(".footnote-card");
     await card.waitFor();
+    // The line is drawn anew under the resting pointer, as an edit or a save does: the words are there again.
+    const reference = await page.locator(".footnote-ref").elementHandle();
+    await page.keyboard.press("Control+Shift+z");
+    await page.waitForFunction((old) => !old.isConnected, reference);
+    await page.keyboard.press("Control+z");
+    await until("the line is back once more", async () => (await stored("Start.md")).includes("See [[Other]] and a fact[^1]."));
+    await page.waitForTimeout(300);
+    await card.waitFor();
     assert.equal(await card.innerText(), "Snow is white, mostly.");
     await shot("footnote");
-    // A save draws the note anew under a mouse that rests: the card is there again.
-    await page.evaluate(() => { window.__reference = document.querySelector(".footnote-ref a"); });
-    await page.keyboard.press("Control+Shift+z");
-    await page.keyboard.press("Control+z");
-    await until("the footnote is drawn anew", () => page.evaluate(() => !window.__reference.isConnected));
-    await page.waitForTimeout(500);
-    assert.equal(await card.count(), 1, "the card stays while the mouse rests on the footnote");
     await page.mouse.move(5, 5);
     await card.waitFor({ state: "detached" });
 

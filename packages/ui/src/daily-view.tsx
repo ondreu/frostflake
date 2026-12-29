@@ -7,7 +7,7 @@ import { errorMessage, type DailyNoteEntry, type DailySettings, type NoteHost, t
 import { Icon } from "./icons";
 import { DateStrip } from "./date-strip.tsx";
 import { openTaskDialog } from "./task-dialog.tsx";
-import { Preview, type Anchor } from "./preview";
+import { Preview, type Anchor, type PreviewProps } from "./preview";
 import { Row, SetCard, Toggle, useSettings } from "./settings";
 import { t } from "./i18n";
 import { useDailySettings } from "./ai-daily";
@@ -53,6 +53,8 @@ type Callbacks = {
   onStatus: (text: string) => void;
   onRecovery: (id: string) => void;
   openPath: (path: string, anchor?: Anchor) => void;
+  /** The vault's types, when a day is an object there. */
+  objects?: PreviewProps["objects"];
   /** A daily note was created: the file list and the counts follow. */
   onCreated: () => void;
 };
@@ -68,7 +70,7 @@ function Problem({ message }: { message: string }) {
 }
 
 /** One day in the editor: opens its note, creating today's when missing; other missing days are offered, not minted. */
-function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onRecovery, openPath, onCreated, version }: Callbacks & {
+function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onRecovery, openPath, onCreated, objects, version }: Callbacks & {
   host: NoteHost; canWrite: boolean; day: string; settings: DailySettings; today: string;
   onInfo: (info: DailyInfo | null) => void;
   /** Counts changes of the vault's files. */
@@ -181,14 +183,14 @@ function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onR
         <p className="crumbs daily-kicker">{dayKicker(day, today)}</p>
         <h1>{dayLabel(day)}</h1>
       </header>
-      <Preview key={note.path} host={host} note={note} canWrite={canWrite}
+      <Preview key={note.path} host={host} note={note} canWrite={canWrite} objects={objects} day={day}
         onNote={setNote} onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
     </article>
   );
 }
 
 /** One day of the outliner: its date, and the note read when the section is drawn, editable in place. */
-function DaySection({ host, canWrite, entry, today, toolbar, onActive, onStatus, onRecovery, openPath }: Omit<Callbacks, "onCreated"> & {
+function DaySection({ host, canWrite, entry, today, toolbar, onActive, onStatus, onRecovery, openPath, objects }: Omit<Callbacks, "onCreated"> & {
   host: NoteHost; canWrite: boolean; entry: DailyNoteEntry; today: string;
   /** The column's one toolbar; null while it serves another day. */
   toolbar: HTMLElement | null;
@@ -213,7 +215,7 @@ function DaySection({ host, canWrite, entry, today, toolbar, onActive, onStatus,
       {error && <p className="instruction" role="alert">{error}</p>}
       {!note && !error && <p className="instruction">Loading…</p>}
       {note && (
-        <Preview key={note.path} host={host} note={note} canWrite={canWrite} toolbarTarget={toolbar}
+        <Preview key={note.path} host={host} note={note} canWrite={canWrite} objects={objects} day={entry.date} toolbarTarget={toolbar}
           onNote={setNote} onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
       )}
     </section>
@@ -221,7 +223,7 @@ function DaySection({ host, canWrite, entry, today, toolbar, onActive, onStatus,
 }
 
 /** Every daily note in one column, newest first; today's note is made first so it is on top. */
-function Outliner({ host, canWrite, settings, today, onStatus, onRecovery, openPath, onCreated }: Callbacks & {
+function Outliner({ host, canWrite, settings, today, onStatus, onRecovery, openPath, onCreated, objects }: Callbacks & {
   host: NoteHost; canWrite: boolean; settings: DailySettings; today: string;
 }) {
   const [entries, setEntries] = useState<DailyNoteEntry[] | null>(null);
@@ -307,7 +309,7 @@ function Outliner({ host, canWrite, settings, today, onStatus, onRecovery, openP
       {entries.map((entry) => (
         <DaySection key={entry.path} host={host} canWrite={canWrite} entry={entry} today={today}
           toolbar={entry.path === shownDay ? toolbar : null} onActive={setActive}
-          onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
+          onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} objects={objects} />
       ))}
       {error && <p className="instruction" role="alert">{error}</p>}
       {next && <div ref={sentinel} className="daily-sentinel" aria-hidden="true" />}

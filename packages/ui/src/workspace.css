@@ -937,7 +937,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .block-ghost { position: fixed; z-index: 80; overflow: hidden; pointer-events: none; margin: 0; padding: 0; background: var(--color-surface); border-radius: var(--radius-card); box-shadow: var(--elevation-dialog); }
 .block-drop-indicator { position: absolute; z-index: 6; height: 2px; margin-top: -1px; background: var(--color-accent-ink); border-radius: var(--radius-pill); pointer-events: none; }
 .properties-target .unit { margin-inline: 0; padding-inline: 0; }
-.properties-target .u-props { grid-template-columns: minmax(0, 0.75fr) minmax(0, 1fr) auto; gap: var(--space-2); padding: var(--space-3); }
+.properties-target .u-props { grid-template-columns: minmax(0, 0.75fr) minmax(0, 1fr) auto; gap: 0 var(--space-2); padding: var(--space-3); }
 
 @media (max-width: 900px) {
   .block-tools { left: -22px; }
@@ -1408,7 +1408,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   color: var(--color-text-secondary); transition: transform .15s ease;
 }
 .phone-shell .preview .phone-properties[open] > summary::after { transform: rotate(90deg); }
-.phone-shell .preview .phone-properties .u-props { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.phone-shell .preview .phone-properties .u-props { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .phone-shell .preview .phone-properties .prop-row {
   display: grid; grid-template-columns: minmax(88px, 35%) minmax(0, 1fr) auto;
   align-items: center; gap: var(--space-2);
@@ -1513,6 +1513,27 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .u-props dd :is(input:not([type="checkbox"]), select) { border-color: transparent; background: transparent; min-height: 28px; }
 .u-props dd :is(input:not([type="checkbox"]), select):hover { background: var(--color-surface-2); }
 .u-props dd :is(input:not([type="checkbox"]), select):focus { border-color: var(--color-focus); background: var(--color-surface); }
+/* Each property is one line of the same height, whatever it holds. Only text that does not fit makes it taller. */
+.u-props { --prop-line: 28px; row-gap: 0; }
+.u-props .prop-row > :is(dt, dd) { min-height: var(--prop-line); }
+.u-props .prop-row > dd { display: grid; align-content: center; }
+.u-props .prop-cell { display: flow-root; min-height: 0; padding-block: var(--space-1); line-height: 20px; }
+.u-props dd :is(.bv-link, .bv-chip, .tag-open) { min-height: 0; height: auto; }
+.u-props .prop-cell .bv-link { display: inline; padding: 0; border-radius: 0; background: none; color: var(--color-accent-ink); font: inherit; text-align: start; }
+.u-props .prop-cell .bv-link:hover { text-decoration: underline; }
+.u-props .prop-remove { height: var(--prop-line); min-height: 0; }
+.u-props .bv-chips { gap: 0 var(--space-4); }
+.u-props dd > .prop-check { margin-inline-start: var(--space-3); }
+.u-props dd > .chips { align-items: center; gap: var(--space-1) var(--space-2); padding-inline-start: var(--space-3); }
+.u-props .chips > :is(.chip, .u-tag) { height: 22px; }
+.u-props .chips .chip-x { position: relative; width: 16px; height: 16px; min-width: 0; min-height: 0; }
+.u-props .chips .chip-input { height: 22px; min-height: 0; }
+@media (pointer: coarse) {
+  .u-props { --prop-line: 44px; }
+  .u-props .prop-cell { padding-block: var(--space-4); }
+  .u-props .chips > :is(.chip, .u-tag) { height: 28px; }
+  .u-props .chips .chip-x::after { content: ""; position: absolute; inset: -14px -8px -14px -14px; }
+}
 @media (prefers-reduced-motion: reduce) { .props-fold > summary::before { transition: none; } }
 .phone-shell .preview .phone-properties > summary::after { content: none; }
 .unit > .tags-after-title { display: block; }
