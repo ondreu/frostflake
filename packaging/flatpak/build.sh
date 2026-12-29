@@ -7,8 +7,9 @@
 #
 #   packaging/flatpak/build.sh PROGRAM VERSION OUT.flatpak
 #
-# Needs flatpak and appstreamcli. The program must be built against a system no
-# newer than the runtime below; the runtime itself is not needed here.
+# Needs flatpak, desktop-file-validate and appstreamcli with its compose addon.
+# The program must be built against a system no newer than the runtime below;
+# the runtime itself is not needed here.
 set -euo pipefail
 [[ $# -eq 3 ]] || { echo "usage: build.sh PROGRAM VERSION OUT.flatpak" >&2; exit 2; }
 program=$(realpath "$1") version=$2 out=$(realpath -m "$3")
