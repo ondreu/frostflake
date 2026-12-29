@@ -33,6 +33,7 @@ mod busy;
 mod canvases;
 mod check;
 mod comments;
+mod companions;
 mod conflicts;
 mod conventions;
 mod daily;
@@ -223,6 +224,9 @@ pub const CRASH_POINTS: &[&str] = &[
     "conflict_note_written",
     "many_staged",
     "many_replaced",
+    "companion_copied",
+    "delete_moved",
+    "deleted_forever",
 ];
 
 #[inline]
@@ -1181,7 +1185,7 @@ impl Vault {
                         replaced,
                     )?
                 },
-                Some(edit.time),
+                edit.time,
             ),
             None => (
                 self.edit_note_as_given(
@@ -1379,6 +1383,14 @@ impl Vault {
         // standalone HTML artifacts and Base definitions (`.base`): text
         // files read and written with the same revision and path rules.
         // The Base definition editor plans byte patches through this path.
+        //
+        // The hidden note with the properties of a canvas, drawing or table
+        // is read and written as a note, but moves only with its file.
+        let owner = path.to_str().and_then(pkm_core::companion::companion_owner);
+        if let (Some(owner), Some(name)) = (owner, path.file_name()) {
+            let (directory, _) = self.location(Path::new(&owner), MOVABLE_EXTENSIONS)?;
+            return Ok((directory, name));
+        }
         self.location(path, &["md", "csv", "canvas", "excalidraw", "html", "base"])
     }
 

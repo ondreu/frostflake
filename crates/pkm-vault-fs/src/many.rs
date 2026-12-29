@@ -383,7 +383,7 @@ impl Vault {
                 &kind_of,
             );
             let (range, replacement, time) = match stamped {
-                Some(edit) => (edit.range, edit.replacement, Some(edit.time)),
+                Some(edit) => (edit.range, edit.replacement, edit.time),
                 None => (range, replacement, None),
             };
             let after = before.apply_edit(before.revision(), range.clone(), &replacement)?;
@@ -658,12 +658,14 @@ impl Vault {
                         return Err(stale(now.revision()));
                     }
                     drop(now);
+                    self.bring_companion(paths[*at], trash_path)?;
                     crate::rename::rename_no_replace(
                         from,
                         OsStr::new(name),
                         folders.get(trash_folder)?,
                         OsStr::new(trash_name),
-                    )?;
+                    )
+                    .inspect_err(|_| self.leave_companion(paths[*at], trash_path))?;
                     crash_point("many_replaced");
                     Ok(Written::confirmed(()))
                 };
@@ -681,6 +683,11 @@ impl Vault {
                 .map(|(at, _, to)| [split(paths[*at]).0, split(to).0])
                 .collect();
             sync_moved(&folders, ends, &mut moved, "delete_directory");
+            for ((at, _, trash_path), moved) in moves.iter().zip(&moved) {
+                if moved.as_ref().is_ok_and(|moved| !moved.unconfirmed) {
+                    self.settle_companion(paths[*at], trash_path);
+                }
+            }
             moved
         });
         let gone: Vec<&str> = moves
@@ -718,6 +725,8 @@ impl Vault {
         let trash_path = pkm_core::trash::free_trash_path(path, |candidate| {
             taken.contains(self, candidate)
                 || trash_meta_path(candidate).is_some_and(|meta| taken.contains(self, &meta))
+                || pkm_core::companion::companion_path(candidate)
+                    .is_some_and(|companion| taken.contains(self, &companion))
         });
         for file in [Some(trash_path.clone()), trash_meta_path(&trash_path)]
             .iter()
@@ -795,12 +804,14 @@ impl Vault {
                 }
                 let (from, from_name) = split(paths[*at]);
                 let (to, to_name) = split(&receipt.path);
+                self.bring_companion(paths[*at], &receipt.path)?;
                 crate::rename::rename_no_replace(
                     folders.get(from)?,
                     OsStr::new(from_name),
                     folders.get(to)?,
                     OsStr::new(to_name),
-                )?;
+                )
+                .inspect_err(|_| self.leave_companion(paths[*at], &receipt.path))?;
                 crash_point("many_replaced");
                 Ok::<_, VaultError>(Written::confirmed(()))
             });
@@ -814,6 +825,7 @@ impl Vault {
         for ((at, receipt, _), moved) in moves.into_iter().zip(moved) {
             // Only once the move is on the disk: it says where the file was.
             if moved.as_ref().is_ok_and(|moved| !moved.unconfirmed) {
+                self.settle_companion(paths[at], &receipt.path);
                 self.remove_trash_meta(paths[at]);
             }
             answers[at] = Some(moved.map(|moved| moved.with(receipt)));

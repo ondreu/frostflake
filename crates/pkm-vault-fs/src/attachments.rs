@@ -10,7 +10,10 @@ use std::{
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
-use pkm_core::file_kind::{FileKind, SNIFF_LEN, classify};
+use pkm_core::{
+    companion::{companion_owner, companion_path},
+    file_kind::{FileKind, SNIFF_LEN, classify},
+};
 
 use sha2::Digest;
 
@@ -385,6 +388,7 @@ impl Vault {
             },
             || {
                 let (directory, name) = self.sync_location(path)?;
+                self.clear_leftover(path)?;
                 let mut staged = crate::staging::StagedFile::new(&directory)?;
                 staged.write_all(bytes)?;
                 crate::durable::sync_file(staged.as_file(), "created_file")?;
@@ -605,7 +609,8 @@ impl Vault {
     /// in this import) gains ` 1`, ` 2`, …. Hidden entries (any segment
     /// starting with `.`, so nothing of `.obsidian/` or `.frostflake/`
     /// comes over) and paths that are not plain relative paths are
-    /// skipped and named; a file over `limit` is skipped as `too_large`.
+    /// skipped and named, but the properties of a canvas, drawing or table go
+    /// where it goes; a file over `limit` is skipped as `too_large`.
     /// Every write goes through the attachment write path (staged,
     /// link-free, audited), so one file cannot follow a link out of the
     /// vault or replace another's bytes.
@@ -614,6 +619,14 @@ impl Vault {
         files: &[(String, Vec<u8>)],
         limit: u64,
     ) -> Result<FolderImportReport, VaultError> {
+        // The properties of a canvas, drawing or table are written after their
+        // file, beside wherever it went; without it they are a hidden file.
+        let given: std::collections::HashSet<&str> =
+            files.iter().map(|(path, _)| path.as_str()).collect();
+        let (companions, files): (Vec<_>, Vec<_>) = files.iter().partition(|(path, _)| {
+            companion_owner(path).is_some_and(|owner| given.contains(owner.as_str()))
+        });
+        let mut written = std::collections::HashMap::new();
         let sources: Vec<String> = files.iter().map(|(path, _)| path.clone()).collect();
         let taken = self.list_files()?;
         let plan = pkm_core::attachments::plan_folder_import(&taken, &sources);
@@ -650,6 +663,20 @@ impl Vault {
             self.check_write(Path::new(target))?;
             self.write_attachment_file(target, bytes)?;
             report.copied.push(target.clone());
+            written.insert(source.as_str(), target.as_str());
+        }
+        for (source, bytes) in companions {
+            let target = companion_owner(source)
+                .and_then(|owner| companion_path(written.get(owner.as_str())?));
+            match target {
+                Some(target) if bytes.len() as u64 <= crate::MAX_NOTE_BYTES => {
+                    self.create_file_bytes(&target, bytes)?;
+                }
+                Some(_) => report
+                    .skipped
+                    .push((source.clone(), "too_large".to_owned())),
+                None => report.skipped.push((source.clone(), "hidden".to_owned())),
+            }
         }
         Ok(report)
     }

@@ -90,6 +90,10 @@ pub fn is_config(path: &str) -> bool {
 pub struct Snapshot {
     pub kind: SourceKind,
     pub entries: Vec<SourceEntry>,
+    /// The hidden notes with the properties of the canvases, drawings and
+    /// tables in `entries` (see [`pkm_core::companion`]). They are never
+    /// notes themselves: each goes where its file goes.
+    pub companions: Vec<SourceEntry>,
     pub skipped: Vec<Skip>,
     /// The settings files of [`is_config`], as text.
     pub configs: Vec<(String, String)>,
@@ -146,7 +150,8 @@ fn collect_dir(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let rel = relative(root, &path);
-        if name.starts_with('.') || system_file(&name) {
+        let companion = pkm_core::companion::companion_owner(&name).is_some();
+        if name.starts_with('.') && !companion || system_file(&name) {
             skip(&rel, "hidden_or_system", skipped);
             continue;
         }
@@ -170,7 +175,8 @@ fn collect_dir(
             skip(&rel, "not_a_file", skipped);
             continue;
         }
-        if out.len() >= MAX_FILES {
+        // Properties stay with their file, also with the last one taken.
+        if out.len() >= MAX_FILES && !companion {
             skip(&rel, "file_limit", skipped);
             continue;
         }

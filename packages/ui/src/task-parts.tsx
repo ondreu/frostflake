@@ -561,7 +561,7 @@ export function TaskToast() {
     return () => window.removeEventListener(NOTICE_EVENT, show);
   }, []);
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || notice.stays) return;
     const timer = window.setTimeout(() => setNotice((current) => (current === notice ? null : current)), notice.undo || notice.problem ? 8000 : 3500);
     return () => window.clearTimeout(timer);
   }, [notice]);

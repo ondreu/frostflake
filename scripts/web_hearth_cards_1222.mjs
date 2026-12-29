@@ -112,11 +112,11 @@ async function journey(name, viewport, phone, colorScheme) {
   assert.equal(await page.locator(".artifact-permission-dialog").count(), 0, `${name}: a built-in card asked for permission`);
   await shot("cards");
 
-  // A tick writes one property and Undo takes it back, to the byte.
+  // A tick writes one property, and the day it edits its own date; Undo takes it back, to the byte.
   await ready("habit");
   await card("habit").getByRole("button", { name: `Tick Read, ${day(0)}` }).click();
   await card("habit").getByText("Streak: 1 day").waitFor();
-  assert.equal(await read(`Daily/${day(0)}.md`), "---\nread: true\n---\nSlept well.\n");
+  assert.equal(await read(`Daily/${day(0)}.md`), `---\nread: true\ndate: ${day(0)}\n---\nSlept well.\n`);
   await toast.getByText("Habit saved.").waitFor();
   await toast.getByRole("button", { name: "Undo" }).click();
   await toast.getByText("Undone.").waitFor();

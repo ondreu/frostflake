@@ -95,6 +95,7 @@ impl Vault {
         let bytes = source.as_bytes();
         let write = || -> Result<(), VaultError> {
             let (directory, name) = self.movable_location(Path::new(&path))?;
+            self.clear_leftover(&path)?;
             crate::staging::StagedFile::commit_created(&directory, name, bytes)?;
             crate::durable::sync_directory_after(&directory, "created_file_directory")?;
             Ok(())

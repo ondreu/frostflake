@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  buildManifest, chooseStoreKind, normalizeDestination, safeRelative,
+  buildManifest, chooseStoreKind, isRead, normalizeDestination, safeRelative,
   stripRootPath, unpackResult,
 } from "../src/import-source.ts";
 
@@ -86,4 +86,10 @@ test("unpackResult splits the JSON prefix from the byte blob", () => {
   assert.deepEqual(result.json, { plan: 1 });
   assert.deepEqual([...result.bytes], [7, 8, 9]);
   assert.throws(() => unpackResult(new Uint8Array(2)), /no result/);
+});
+
+test("the hidden properties of a canvas, drawing or table are read; other hidden notes are not", () => {
+  assert.equal(isRead("Plans/.Map.canvas.properties.md", 40), true);
+  assert.equal(isRead(".Parts.csv.properties.md", 40), true);
+  for (const path of [".secret.md", ".hidden/.Map.canvas.properties.md", ".Note.md.properties.md"]) assert.equal(isRead(path, 40), false, path);
 });
