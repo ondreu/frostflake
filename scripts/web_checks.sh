@@ -6,7 +6,9 @@
 #
 #   scripts/web_checks.sh [--browser chromium|firefox|webkit]
 #
-# CI splits the stages over parallel jobs with --ci-part=build|spike|rest1|rest2|rest3.
+# CI splits the stages over parallel jobs with --ci-part=build|spike|rest1|…|rest6.
+# The rest parts take about as long as each other (about 14 minutes, December 30):
+# every job says at its end how long its checks took.
 # Every stage still runs, exactly once; without --ci-part the whole script runs
 # in sequence (the local gate and the default CI invocation stay unchanged).
 set -euo pipefail
@@ -92,6 +94,9 @@ rest1() {
   probe node scripts/web_mobile.mjs "$@"
   probe node scripts/web_phone_touch.mjs
   probe node scripts/web_editor_polish_probe.mjs "$@"
+}
+
+rest4() {
   strict node --experimental-strip-types --no-warnings scripts/block_writer_property.mjs
   probe node scripts/web_block_editor_probe.mjs --browser chromium
   strict node scripts/web_formula_safety_probe.mjs
@@ -156,6 +161,9 @@ rest2() {
   probe node scripts/web_bases.mjs "$@"
   probe node scripts/web_new_base.mjs "$@"
   probe node scripts/web_large_base_probe.mjs
+}
+
+rest5() {
   probe node scripts/web_type_view_probe.mjs "$@"
   probe node scripts/web_object_shell_probe.mjs
   probe node scripts/web_objects_explorer_probe.mjs
@@ -196,6 +204,9 @@ rest3() {
   probe node scripts/web_writing_probe.mjs
   probe node scripts/web_canvas_cards_probe.mjs
   probe node scripts/web_canvas_graph_probe.mjs
+}
+
+rest6() {
   probe node scripts/web_embeds_look_probe.mjs "$@"
   probe node scripts/web_annotate_probe.mjs
   strict node scripts/web_canvas_conflict_probe.mjs --browser chromium "$@"
@@ -230,12 +241,15 @@ rest3() {
 }
 
 case "$part" in
-  all)   build; spike "$@"; rest1 "$@"; rest2 "$@"; rest3 "$@" ;;
+  all)   build; spike "$@"; rest1 "$@"; rest2 "$@"; rest3 "$@"; rest4 "$@"; rest5 "$@"; rest6 "$@" ;;
   build) build ;;
   spike) spike "$@" ;;
   rest1) rest1 "$@" ;;
   rest2) rest2 "$@" ;;
   rest3) rest3 "$@" ;;
+  rest4) rest4 "$@" ;;
+  rest5) rest5 "$@" ;;
+  rest6) rest6 "$@" ;;
   *) printf 'unknown --ci-part: %s\n' "$part" >&2; exit 2 ;;
 esac
 probes_done
