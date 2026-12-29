@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { DeviceMap, MapDevice } from "../src/devices.ts";
 import { meshSummary } from "../src/devices.ts";
 import { mailboxLine, mailboxProblem, needsCode, type MailboxView } from "../src/mailbox-view.ts";
+import { relayLine } from "../src/relay-setup.ts";
 import { browserGlance, browserSummary, meshGlance } from "../src/sync-view.ts";
 
 const view = (change: Partial<MailboxView> = {}): MailboxView => ({
@@ -50,5 +51,7 @@ test("a browser with a server does not depend on its relay", () => {
   assert.equal(browserGlance(map, null, view()).tone, "ok");
   assert.equal(browserSummary(map, relay, view()).label, "Synced");
   assert.equal(browserSummary(map, relay, view({ state: "offline" })).label, "Relay not reached");
+  assert.match(relayLine(relay, true).text, /nothing syncs here/);
+  assert.match(relayLine(relay, true, true).text, /syncs through your own server/);
   assert.doesNotMatch(browserGlance(map, null, view()).lines.join(" "), /same time/);
 });

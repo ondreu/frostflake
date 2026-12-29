@@ -611,6 +611,7 @@ impl Mesh {
     /// Opens the saved device. `applied` is what the vault last agreed with,
     /// or nothing when this is another vault than the one it was saved for.
     #[wasm_bindgen(constructor)]
+    #[allow(clippy::too_many_arguments)] // each is one part of what the page kept
     pub fn open(
         host: MeshHost,
         secret: Vec<u8>,

@@ -1026,7 +1026,7 @@ const parts = {
     await cardShot(one, "mailbox-wrong");
     await form.getByLabel("Code from the server").fill(newCode());
     await form.getByRole("button", { name: "Connect", exact: true }).click();
-    await until("the server to be on", async () => (await line(one)).startsWith(`On, through ${address}. Last synced`), 60_000);
+    await until("the server to be on", async () => (await line(one)).startsWith(`On, through http://${address}. Last synced`), 60_000);
     await cardShot(one, "mailbox-on");
     assert.equal(await one.locator(".sync-state").textContent(), "Synced", "nobody waits for a device that is off");
     await write(one, "Letter.md", "for the other browser\n");
@@ -1038,7 +1038,7 @@ const parts = {
     // The other needs the address and no code.
     other = await open(b, otherAt);
     assert.equal(await read(other, "Letter.md"), null);
-    await meshSettings(other);
+    await settings(other);
     await use(other, address.replace("127.0.0.1", "http://127.0.0.1"), "");
     await until("the letter", async () => await read(other, "Letter.md") === "for the other browser\n" && await size(other, "Attachments/large.bin") === 3 * 1024 * 1024, 60_000);
     await until("the server to be on", async () => (await line(other)).startsWith("On, through"), 60_000);
@@ -1090,7 +1090,7 @@ const parts = {
     state = join(work, "mailbox-empty");
     await mkdir(state, { mode: 0o700 });
     await serve(port);
-    await meshSettings(other);
+    await settings(other);
     await until("the loss to be told", async () => (await line(other)).includes("no longer knows this notebook"), 60_000);
     await cardShot(other, "mailbox-gone");
     form = await use(other, `http://${address}`, newCode());

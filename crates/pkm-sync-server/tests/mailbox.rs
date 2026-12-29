@@ -82,9 +82,8 @@ impl Host {
     fn backup(&self) -> tempfile::TempDir {
         let copy = tempfile::tempdir().unwrap();
         self.checkpoint();
-        for name in ["mailbox.sqlite3"] {
-            std::fs::copy(self.folder.path().join(name), copy.path().join(name)).unwrap();
-        }
+        let name = "mailbox.sqlite3";
+        std::fs::copy(self.folder.path().join(name), copy.path().join(name)).unwrap();
         copy
     }
 
@@ -937,4 +936,41 @@ async fn a_new_device_gets_everything_from_the_server() {
     all.push(new);
     settle(&host, &mut all).await;
     assert_same(&all);
+}
+
+/// Old bytes are dropped with time (`keep.rs`). When a change that starts from
+/// one of those versions arrives, the device asks for its bytes in its note, and
+/// whoever has them leaves them in the box.
+#[tokio::test]
+async fn bytes_a_device_dropped_come_back_through_the_server() {
+    let host = Host::new();
+    let mut all = group(&["Laptop", "Phone"]);
+    all_connect(&host, &mut all).await;
+    // Not the first version: the history keeps that one.
+    for begun in ["one\n", "one\n\ntwo\n", "one\n\ntwo\n\nthree\n"] {
+        all[0].write("Plan.md", begun);
+    }
+    settle(&host, &mut all).await;
+    // The laptop goes on for long, and cleans up. The phone starts from the old text.
+    for step in 0..100 {
+        all[0].write("Plan.md", &format!("one\n\ntwo\n\nthree, step {step}\n"));
+    }
+    all[0].device.compact(u64::MAX).unwrap();
+    all[1].write("Plan.md", "one from the phone\n\ntwo\n\nthree\n");
+    all[1].round(&host).await.unwrap();
+    all[0].round(&host).await.unwrap();
+    assert!(
+        !all[0].device.replica.missing_content_wants().is_empty(),
+        "the laptop needs the text the phone started from"
+    );
+    settle(&host, &mut all).await;
+    assert_same(&all);
+    for member in &all {
+        assert!(member.device.replica.missing_content_wants().is_empty());
+        assert_eq!(
+            member.read("Plan.md").unwrap(),
+            "one from the phone\n\ntwo\n\nthree, step 99\n"
+        );
+    }
+    assert_eq!(host.parcels(&all[0].device), 0, "and nothing stays behind");
 }

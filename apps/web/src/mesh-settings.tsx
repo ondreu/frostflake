@@ -3,6 +3,7 @@ import { DeviceMapView } from "../../../packages/ui/src/device-map.tsx";
 import { errorMessage } from "../../../packages/ui/src/host.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
 import { OutsideNetwork } from "../../../packages/ui/src/outside-network.tsx";
+import { mailboxWorks } from "../../../packages/ui/src/mailbox-view.ts";
 import { OwnServer } from "../../../packages/ui/src/own-server.tsx";
 import { AddDevice } from "../../../packages/ui/src/pairing.tsx";
 import { SetCard } from "../../../packages/ui/src/settings.tsx";
@@ -57,7 +58,7 @@ export function MeshPage({ rules, setup, pause }: { rules: ReactNode; setup: Syn
     </SetCard>
     {!map.this_removed && (
       <SetCard title={t("sync.relayTitle", "Relay")}>
-        <OutsideNetwork browser host={mesh} refresh={status} />
+        <OutsideNetwork browser server={mailboxWorks(status.mailbox)} host={mesh} refresh={status} />
       </SetCard>
     )}
     {!map.this_removed && (

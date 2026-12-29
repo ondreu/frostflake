@@ -1163,7 +1163,7 @@ pub fn start_mesh(
     );
     // With the same trust as a notebook that syncs through a server alone.
     match pkm_sync_native::mailbox_courier(None) {
-        Ok(courier) => service.use_mailbox(Arc::new(courier)),
+        Ok(courier) => service.use_mailbox(courier),
         Err(error) => log_line!("pkm-desktop: mesh: the user's server: {error}"),
     }
     service.spawn();

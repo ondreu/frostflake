@@ -61,7 +61,7 @@ impl Drop for Host {
 }
 
 fn courier() -> Courier {
-    Arc::new(pkm_sync_native::mailbox_courier(None).unwrap())
+    pkm_sync_native::mailbox_courier(None).unwrap()
 }
 
 struct Place {

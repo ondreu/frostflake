@@ -5,22 +5,24 @@
 // (a damaged and a wrong link are refused); the second has no notebook yet
 // and joins from the start screen, gets the relay with it, and the notes
 // arrive byte for byte. Then one removes the other, and a third app joins by
-// showing the code, which the first types. Codes, keys and links
+// showing the code, which the first types. Last, both use the user's own sync
+// server beside it, and get each other's notes with only one app running at a
+// time. Codes, keys and links
 // are kept in memory only: never logged, never screenshotted.
 //
 //   npm --prefix apps/desktop run build
 //   cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
 //   tauri-driver &   # listens on 127.0.0.1:4444
-//   node scripts/desktop_mesh_two_apps.mjs apps/desktop/src-tauri/target/debug/pkm-desktop target/debug/examples/local_relay
+//   node scripts/desktop_mesh_two_apps.mjs apps/desktop/src-tauri/target/debug/pkm-desktop target/debug/examples/local_relay target/debug/pkm-sync-server
 import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const [desktopBinary, relayBinary] = process.argv.slice(2).map((path) => resolve(path));
-assert.ok(desktopBinary && relayBinary, "usage: desktop_mesh_two_apps.mjs PKM_DESKTOP LOCAL_RELAY");
+const [desktopBinary, relayBinary, serverBinary] = process.argv.slice(2).map((path) => resolve(path));
+assert.ok(desktopBinary && relayBinary && serverBinary, "usage: desktop_mesh_two_apps.mjs PKM_DESKTOP LOCAL_RELAY PKM_SYNC_SERVER");
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 // tauri-driver serves one session at a time. Two windows need two drivers.
 const secondDriver = process.env.TAURI_DRIVER_URL_2 ?? "http://127.0.0.1:4555";
@@ -101,6 +103,7 @@ const sessions = [];
 let secondDriverProcess;
 let secondDriverError = "";
 let relay;
+let server;
 
 async function startSecondDriver() {
   // The first driver owns 4444 and its native WebDriver on 4445; use a
@@ -391,9 +394,76 @@ try {
   }, "Pump.md on the third device", 900);
   assert.ok(!(await readFile(join(workspace, "third-config.log"), "utf8")).includes(shown), "the code is not logged");
 
-  console.log("Two desktop apps paired by a short code through an own relay, from the start screen of the second, synced notes byte for byte, one removed the other, and a third joined by showing the code itself.");
+  console.log("two-app: the user's own server beside it");
+  const serverFolder = join(workspace, "server");
+  await mkdir(serverFolder, { mode: 0o700 });
+  server = spawn(serverBinary, [serverFolder, "serve", "127.0.0.1:0"], { stdio: ["ignore", "ignore", "pipe"] });
+  let said = "";
+  server.stderr.on("data", (chunk) => { said += chunk; });
+  await waitFor(() => /:(\d+)\n/.test(said), "the sync server");
+  const address = `http://127.0.0.1:${said.match(/:(\d+)\n/)[1]}`;
+  const boxCode = execFileSync(serverBinary, [serverFolder, "mailbox-code"], { encoding: "utf8" }).trim();
+  const boxLine = "document.querySelector('.own-server .relay-state p')?.textContent ?? ''";
+  const useServer = async (window, code) => {
+    await window.click(await window.button("Also use my server"));
+    await window.fill(".own-server input[inputmode=url]", address);
+    if (code) await window.fill(".own-server label:nth-of-type(2) input", code);
+    await window.click(await window.button("Connect"));
+  };
+  const works = (window) => window.untilWithin(600, `return (${boxLine}).startsWith('On, through')`);
+  await openSync(third);
+  await third.click(await third.button("Mesh sync"));
+  // Without a code the server takes nobody in, and nothing changes.
+  await useServer(first, "");
+  await first.until("return document.querySelector('.own-server [role=alert]')?.textContent.includes('does not know this device yet')");
+  await first.click(await first.button("Cancel"));
+  await useServer(first, boxCode);
+  await works(first);
+  await useServer(third, "");
+  await works(third);
+  const box = (window) => window.call("POST", "/execute/async", {
+    script: "const done = arguments[0]; window.__TAURI_INTERNALS__.invoke('mesh_mailbox').then(done, () => done(null));", args: [] });
+  /** Two whole visits from now: what was written before is there. */
+  const visited = async (window) => {
+    for (let visit = 0; visit < 2; visit += 1) {
+      const last = (await box(window)).last ?? 0;
+      await waitFor(async () => { const now = await box(window); return now.state === "on" && now.last > last; }, "a visit to the server", 900);
+    }
+  };
+  // From here on only one app runs at a time, and no relay.
+  const quit = async (window) => {
+    sessions.splice(sessions.findIndex(({ id }) => id === window.id), 1);
+    await webdriver(window.url, "DELETE", `/session/${window.id}`);
+  };
+  await quit(third);
+  relay.kill();
+  const apart = Buffer.from("# Apart\r\n\r\nWritten while the other was off.\r\n", "utf8");
+  await writeFile(join(firstVault, "Projects", "Apart.md"), apart);
+  await rm(join(firstVault, "Projects", "Valve.md"));
+  await visited(first);
+  await quit(first);
+  const alone = await launch("third-config", thirdPlaces, secondDriver);
+  await alone.until("return document.querySelector('header .subtitle')?.textContent === 'First notes'");
+  const thirdVault = join(thirdPlaces, "First notes");
+  await waitFor(async () => {
+    try { return (await readFile(join(thirdVault, "Projects", "Apart.md"))).equals(apart); } catch { return false; }
+  }, "the note through the server", 900);
+  await waitFor(async () => !(await readdir(join(thirdVault, "Projects"))).includes("Valve.md"), "the deletion through the server");
+  assert.deepEqual(await readFile(join(thirdVault, "Projects", "Pump.md")), note);
+  // Off again.
+  await openSync(alone);
+  await alone.click(await alone.button("Mesh sync"));
+  await works(alone);
+  await alone.click(await alone.find("xpath", "//div[contains(@class,'own-server')]//button[normalize-space()='Turn off']"));
+  await alone.button("Also use my server");
+  for (const config of ["first-config", "third-config"]) {
+    assert.ok(!(await readFile(join(workspace, `${config}.log`), "utf8")).includes(boxCode), "the server's code is not logged");
+  }
+
+  console.log("Two desktop apps paired by a short code through an own relay, from the start screen of the second, synced notes byte for byte, one removed the other, and a third joined by showing the code itself. Notes and a deletion crossed the user's own server with one app on at a time.");
 } finally {
   relay?.kill();
+  server?.kill();
   for (const { url, id } of sessions) await webdriver(url, "DELETE", `/session/${id}`).catch(() => {});
   if (secondDriverProcess) {
     try { process.kill(-secondDriverProcess.pid, "SIGKILL"); } catch { /* already gone */ }
