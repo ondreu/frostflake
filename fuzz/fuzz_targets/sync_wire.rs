@@ -15,7 +15,8 @@ macro_rules! exercise {
         if let Ok(value) = serde_json::from_slice::<$ty>($data) {
             let again = serde_json::to_vec(&value).expect("serialise accepted value");
             assert!(again.len() <= $data.len() + 4096, "expansion on round-trip");
-            let second: $ty = serde_json::from_slice(&again).expect("re-parse accepted value");
+            let second: $ty =
+                serde_json::from_slice(&again).expect("re-parse accepted value");
             assert_eq!(second, value, "round-trip changed the value");
         }
     }};
@@ -30,11 +31,7 @@ fuzz_target!(|data: &[u8]| {
     exercise!(FileVersions, data);
     exercise!(Epochs, data);
     if let Ok(push) = serde_json::from_slice::<Push>(data) {
-        assert_eq!(
-            push.validate(),
-            push.validate(),
-            "validate must be deterministic"
-        );
+        assert_eq!(push.validate(), push.validate(), "validate must be deterministic");
     }
     // Mesh disk records: damaged bytes refuse; the kept prefix
     // re-reads identically and re-encodes within the input size.

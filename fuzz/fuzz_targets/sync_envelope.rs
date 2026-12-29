@@ -15,23 +15,14 @@ fuzz_target!(|data: &[u8]| {
         file: FileId::from_bytes([data[2]; 16]),
         version: VersionId::from_bytes([data[3]; 16]),
         epoch: KeyEpoch::INITIAL,
-        part: Part::Chunk {
-            index: u32::from_le_bytes([data[4], data[5], data[6], data[7]]),
-        },
+        part: Part::Chunk { index: u32::from_le_bytes([data[4], data[5], data[6], data[7]]) },
     };
     let blob = &data[8..];
     if let Ok(plain) = open(&key, &binding, blob) {
         // Canonical padding: the opened length must fit the bucket.
-        assert_eq!(
-            blob.len(),
-            sealed_len(plain.len()),
-            "non-canonical bucket accepted"
-        );
+        assert_eq!(blob.len(), sealed_len(plain.len()), "non-canonical bucket accepted");
     }
     // Metadata and chunk bindings both take the same path.
-    let meta = Binding {
-        part: Part::Metadata { mode: data[1] },
-        ..binding
-    };
+    let meta = Binding { part: Part::Metadata { mode: data[1] }, ..binding };
     let _ = open(&key, &meta, blob);
 });

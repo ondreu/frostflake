@@ -19,14 +19,8 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(references) = canvas::file_references(source) {
         for reference in &references {
             let text = &source[reference.start..reference.end];
-            assert!(
-                text.starts_with('"'),
-                "file reference must span the JSON string"
-            );
-            assert_eq!(
-                reference.file,
-                serde_json::from_str::<String>(text).unwrap_or_default()
-            );
+            assert!(text.starts_with('"'), "file reference must span the JSON string");
+            assert_eq!(reference.file, serde_json::from_str::<String>(text).unwrap_or_default());
         }
     }
     // One derived card edit: move/retext a fixed id, or none.

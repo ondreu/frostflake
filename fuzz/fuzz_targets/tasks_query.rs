@@ -26,18 +26,14 @@ fuzz_target!(|data: &[u8]| {
     let Ok(query) = parse(source) else {
         return;
     };
-    let tasks = vec![task("A.md", "first task"), task("B.md", "second task")];
+    let tasks = vec![
+        task("A.md", "first task"),
+        task("B.md", "second task"),
+    ];
     let result = evaluate(&query, &tasks, "2026-12-12");
     let again = evaluate(&query, &tasks, "2026-12-12");
-    assert_eq!(
-        result.tasks.len(),
-        again.tasks.len(),
-        "evaluation must be deterministic"
-    );
-    assert!(
-        result.tasks.len() <= tasks.len(),
-        "result exceeds the task set"
-    );
+    assert_eq!(result.tasks.len(), again.tasks.len(), "evaluation must be deterministic");
+    assert!(result.tasks.len() <= tasks.len(), "result exceeds the task set");
     if let Some(limit) = query.limit {
         assert!(result.tasks.len() <= limit, "limit not honoured");
     }

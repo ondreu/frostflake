@@ -52,10 +52,7 @@ fuzz_target!(|data: &[u8]| {
         match tree.to_json(0..source.len(), 4096) {
             Ok(json) => {
                 assert!(json.len() <= 4096, "JSON export exceeded its budget");
-                assert!(
-                    json.starts_with("{\"version\":1,\"nodes\":["),
-                    "bad JSON prefix"
-                );
+                assert!(json.starts_with("{\"version\":1,\"nodes\":["), "bad JSON prefix");
                 assert!(json.ends_with("]}"), "truncated JSON export");
             }
             Err(_) => {}

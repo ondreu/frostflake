@@ -27,11 +27,7 @@ fuzz_target!(|data: &[u8]| {
         // later patches, so out-of-range is exercised too.
         let start = index.wrapping_mul(7).wrapping_add(split as usize) % (source.len() + 3);
         let end = start.saturating_add(index + 1) % (source.len() + 3);
-        let (start, end) = if start <= end {
-            (start, end)
-        } else {
-            (end, start)
-        };
+        let (start, end) = if start <= end { (start, end) } else { (end, start) };
         patches.push(Patch {
             start_byte: start,
             end_byte: end,
