@@ -229,6 +229,9 @@ try {
     const window = first;
     const marked = "return [...document.querySelectorAll('.outside-network input[type=radio]')].map((radio) => radio.checked)";
     assert.deepEqual(await window.run(marked), [false, false, false], "nothing is chosen at first");
+    // The button waits until the code above is taken back; a click before that does nothing.
+    const free = "return document.querySelector('.add-device-start')?.disabled === false";
+    await window.until(free);
     // Off is a choice: another code takes the place of the one on the screen,
     // and stays away from the relay both apps know.
     await window.click(await window.button("Add a device"));
