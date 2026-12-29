@@ -38,7 +38,7 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
   insertBlock: (source: string) => void;
   insertText: (text: string) => void;
   applyLink: (url: string, embed: boolean, name?: string) => void;
-  linkHere?: () => { address: string; name: string } | null;
+  linkHere?: () => { address: string; name: string; fixed?: boolean } | null;
   openLink?: { current: (() => void) | null };
   linkNote: (path: string) => void;
   attach?: (files: File[]) => void;
@@ -158,7 +158,7 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
 
 /** Link to a note by name, or to a web address; embeds take a file of the vault. */
 function LinkSheet({ embed, suggest, here, onUrl, onPath, onClose }: {
-  embed: boolean; suggest?: NoteHost; here?: { address: string; name: string }; onUrl: (url: string, name: string) => void; onPath: (path: string) => void; onClose: () => void;
+  embed: boolean; suggest?: NoteHost; here?: { address: string; name: string; fixed?: boolean }; onUrl: (url: string, name: string) => void; onPath: (path: string) => void; onClose: () => void;
 }) {
   const [text, setText] = useState(here?.address ?? "");
   const [name, setName] = useState(here?.name ?? "");
@@ -177,7 +177,7 @@ function LinkSheet({ embed, suggest, here, onUrl, onPath, onClose }: {
       <input className="sheet-field" autoFocus value={text} onChange={(event) => setText(event.currentTarget.value)} spellCheck={false} autoCapitalize="off"
         aria-label={embed ? t("format.embedPath", "Vault path") : t("format.linkTarget", "Note name or web address")}
         placeholder={embed ? t("format.embedPath", "Vault path") : t("format.linkTarget", "Note name or web address")} />
-      {url && <input className="sheet-field" value={name} onChange={(event) => setName(event.currentTarget.value)}
+      {url && !here?.fixed && <input className="sheet-field" value={name} onChange={(event) => setName(event.currentTarget.value)}
         aria-label={t("format.linkName", "Name")} placeholder={t("format.linkName", "Name")} />}
       <div className="sheet-menu">
         {url && <button type="submit"><Icon name="link" /><span>{t("format.linkTo", "Link to {address}", { address: wanted })}</span></button>}

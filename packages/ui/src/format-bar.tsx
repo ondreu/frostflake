@@ -68,7 +68,7 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, linkHere, o
   insertBlock: (source: string) => void;
   applyLink: (url: string, embed: boolean, name?: string) => void;
   /** The link the caret is in, or the selected words. */
-  linkHere?: () => { address: string; name: string } | null;
+  linkHere?: () => { address: string; name: string; fixed?: boolean } | null;
   /** Set here: opens the link window from elsewhere. */
   openLink?: { current: (() => void) | null };
   attach?: (files: File[]) => void;
@@ -90,6 +90,7 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, linkHere, o
   const [menu, setMenu] = useState<Menu>(null);
   const [address, setAddress] = useState("");
   const [name, setName] = useState("");
+  const [fixedName, setFixedName] = useState(false);
   const labelId = useId();
   const file = useRef<HTMLInputElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -121,6 +122,7 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, linkHere, o
     const here = mode === "link" ? linkHere?.() : null;
     setAddress(here?.address ?? "");
     setName(here?.name ?? "");
+    setFixedName(!!here?.fixed);
     setDialog(mode);
   };
   useEffect(() => {
@@ -250,7 +252,7 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, linkHere, o
       <label id={labelId}>{dialog === "embed" ? t("format.embedPath", "Vault path") : t("format.linkUrl", "Link address")}
         <input autoFocus value={address} onChange={(event) => setAddress(event.currentTarget.value)} />
       </label>
-      {dialog === "link" && <label>{t("format.linkName", "Name")}
+      {dialog === "link" && !fixedName && <label>{t("format.linkName", "Name")}
         <input value={name} placeholder={t("format.linkNameHint", "The address itself")} onChange={(event) => setName(event.currentTarget.value)} />
       </label>}
       {dialog === "embed" && paths && paths.length > 0 && <div className="format-link-paths" role="listbox" aria-label={t("format.embedSuggestions", "Notes to embed")}>

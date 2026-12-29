@@ -817,7 +817,9 @@ const schemaMarks = [
 ];
 
 /** A web link in the text, or the words that become one. */
-export type LinkPlace = { from: number; to: number; address: string; name: string };
+export type LinkPlace = { from: number; to: number; address: string; name: string;
+  /** There is more than words in it, so its name cannot be typed anew. */
+  fixed: boolean };
 
 /** The block of the note an event hit, as its element. */
 function blockElementOf(note: Element, target: EventTarget | null): Element | null {
@@ -1951,9 +1953,14 @@ class NoteController {
     const range = getMarkRange($from, schema.marks.link) ?? getMarkRange(this.editor.state.doc.resolve(selection.to), schema.marks.link);
     if (range && range.from <= selection.from && range.to >= selection.to) {
       const mark = this.editor.state.doc.nodeAt(range.from)?.marks.find((each) => each.type === schema.marks.link);
-      return { ...range, address: String(mark?.attrs.href ?? ""), name: this.editor.state.doc.textBetween(range.from, range.to, "", "") };
+      let fixed = false;
+      this.editor.state.doc.nodesBetween(range.from, range.to, (node) => { if (node.isInline && !node.isText) fixed = true; });
+      return { ...range, address: String(mark?.attrs.href ?? ""), name: this.editor.state.doc.textBetween(range.from, range.to, "", ""), fixed };
     }
-    return { from: selection.from, to: selection.to, address: "", name: this.editor.state.doc.textBetween(selection.from, selection.to, "", "") };
+    // Words of a new name take the place of the old ones; a wikilink, picture or line break among them would be lost.
+    let named = true;
+    this.editor.state.doc.nodesBetween(selection.from, selection.to, (node) => { if (node.isInline && !node.isText) named = false; });
+    return { from: selection.from, to: selection.to, address: "", name: this.editor.state.doc.textBetween(selection.from, selection.to, "", ""), fixed: !named };
   }
 
   /** Puts the caret in a link of the text, so it can be changed. */
@@ -1974,9 +1981,10 @@ class NoteController {
     if (embed) { this.insertFormatted(`![[${address}]]`); return; }
     if (!this.env.canWrite || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
     const mark = this.mark({ type: "link", href: address.replace(/[\s()<>]/g, (char) => encodeURIComponent(char).replace("(", "%28").replace(")", "%29")) });
-    const { from, to, name: before } = this.linkHere() ?? { from: selection.from, to: selection.to, name: "" };
-    const words = name.replace(/\s+/g, " ").trim() || before || address;
-    this.local(words === before ? state.tr.removeMark(from, to, mark.type).addMark(from, to, mark)
+    const { from, to, name: before, fixed } = this.linkHere() ?? { from: selection.from, to: selection.to, name: "", fixed: false };
+    const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+    const words = plain(name) || before || address;
+    this.local(from < to && (fixed || plain(words) === plain(before)) ? state.tr.removeMark(from, to, mark.type).addMark(from, to, mark)
       : state.tr.replaceWith(from, to, state.schema.text(words, [mark])), true);
     view.focus();
   }
@@ -5756,8 +5764,7 @@ export default function RichEditor(props: PreviewProps) {
       for (const task of tasks) {
         // What is under a task goes with it.
         if (task.start_byte < past) continue;
-        past = taskEnd(task);
-        await taskActions!.convert(task);
+        if (await taskActions!.convert(task)) past = taskEnd(task);
       }
     })();
     env.tasksWritten = written;

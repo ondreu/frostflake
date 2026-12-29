@@ -69,6 +69,20 @@ async function run(name, settings, phone) {
     await form.locator('button[type="submit"]').click();
     await until("the link has a name", async () => (await stored("Start.md")).includes("Read here. [The example](https://example.com/a_%28b%29?x=1)"));
 
+    // A wikilink among the selected words stays: the name cannot be typed over it.
+    await page.getByText("and a fact").click();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Shift+End");
+    await page.getByRole("button", { name: /^Link/ }).first().click();
+    await form.waitFor();
+    assert.equal(await form.locator("input").count(), 1, "no name to type");
+    await form.locator("input").first().fill("https://example.com/all");
+    await form.locator('button[type="submit"]').click();
+    await until("the line is a link", async () => (await stored("Start.md")).includes("https://example.com/all"));
+    assert.match(await stored("Start.md"), /See .*\[\[Other\]\].* and a fact.*\[\^1\]/);
+    await page.keyboard.press("Control+z");
+    await until("undo takes it back", async () => (await stored("Start.md")).includes("See [[Other]] and a fact[^1]."));
+
     await page.locator(".footnote-ref a").hover();
     const card = page.locator(".footnote-card");
     await card.waitFor();
