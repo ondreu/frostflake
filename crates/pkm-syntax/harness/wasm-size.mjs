@@ -125,9 +125,12 @@ const TASKS_BROTLI_CAP = 430_000;
 // December 26, 2026: the rows of a base stay packed in this module, which
 // filters, sorts, groups and searches them and gives the window only those it
 // shows, so a large vault no longer fills the page's memory; measured at
-// 2,859,022 raw / 637,809 Brotli bytes. The cap is that
+// 2,859,022 raw / 637,809 Brotli bytes. The cap was that
 // plus 2%. WEB_BROTLI_CAP above is unchanged.
-const WORKFLOWS_BROTLI_CAP = 650_500;
+// Raised from 650,500 on December 29, 2026: the template variables of every
+// type and links that keep their note, measured in a session container at
+// 2,904,378 raw / 651,583 Brotli bytes; the cap is that plus ~1.3%.
+const WORKFLOWS_BROTLI_CAP = 660_000;
 // The lazy template module is fetched on first create or template use. It
 // now carries the typed-create planners, the note-template renderer (Knap),
 // the insert planner and the profile/menu surface. Measured on the Bazzite

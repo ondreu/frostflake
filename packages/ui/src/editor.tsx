@@ -260,6 +260,11 @@ const DAILY: Tab = { id: "daily", label: t("workspace.daily", "Daily"), icon: "c
 const TRASH: Tab = { id: "trash", label: t("trash.title", "Trash"), icon: "trash" };
 const workspaceKey = (vaultKey: string, phone = false) => `frostflake.${phone ? "phone-tabs" : "workspace"}.${vaultKey}`;
 
+/** The canvas that is shown saves itself; it has what is not in the file yet. */
+const saveCanvas = (path: string, format: "svg" | "png") =>
+  window.dispatchEvent(new CustomEvent("frostflake:save-canvas", { detail: { path, format } }));
+const exportName = (format: "svg" | "png") => format === "png" ? t("canvas.exportPng", "Export as PNG") : t("canvas.exportSvg", "Export as SVG");
+
 function fileTab(path: string, icon: IconName, baseView?: number): Tab {
   if (icon === "file" && isArtifactPath(path)) icon = "artifact";
   return { id: `file:${path}`, label: icon === "file" && !NOTE_LIKE.test(path) ? baseName(path) : noteName(path), path, icon, baseView };
@@ -919,6 +924,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       }
       return navigateTab(current, tab, index);
     });
+  }
+
+  /** A tab for the file, behind the one that is shown; a file that has a tab keeps it. */
+  function openBehind(path: string) {
+    const target = path.split("#")[0];
+    setWorkspace((current) => current.tabs.some((tab) => tab.path === target && !tab.workbook) ? current
+      : { ...current, tabs: [...current.tabs, fileTab(target, /\.base$/i.test(target) ? "table" : isDrawingPath(target) ? "drawing" : "file")] });
+    setStatus(t("tab.openedBehind", "{name} is open in another tab.", { name: noteName(target) }));
   }
 
   function goHistory(delta: number) {
@@ -1787,6 +1800,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       { id: "export-pdf", label: t("pdf.command", "Export to PDF…"), icon: "download" as const, onSelect: () => setExportingPdf(true) }] : []),
     { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
     { id: "view-source", label: "Source", icon: "type", checked: view === "source", onSelect: () => setView("source") },
+    ...(isCanvas(note.path) && view === "preview" ? (["png", "svg"] as const).map((format) => (
+      { id: `export-${format}`, label: exportName(format), icon: "download" as const, onSelect: () => saveCanvas(note.path, format) })) : []),
     ...(host.listLocalVersions || host.listNoteVersions ? [{
       id: "history", label: t("history.title", "Version history"), icon: "history" as const,
       onSelect: () => setHistoryPath(note.path),
@@ -1957,6 +1972,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       showInFolder: host.revealInFolder ? (path) => void host.revealInFolder!(path).catch((error) => setStatus(errorMessage(error))) : undefined,
       moveBeside: mobile ? undefined : (id) => void moveBeside(id),
       typeSettings: objectShell ? (name) => { setTypeShown({ name }); settingsBridge.current.open?.("objects"); } : undefined,
+      openBehind: mobile ? undefined : (target, link) => {
+        if (!link) { openBehind(target); return; }
+        void host.resolveLink(note?.path ?? "", target).then((found) => {
+          if (found) openBehind(found.path);
+          else setStatus(t("link.missing", "There is no note named {target}.", { target }));
+        }).catch((error) => setStatus(errorMessage(error)));
+      },
       openLinkBeside: mobile ? undefined : (target) => void host.resolveLink(note?.path ?? "", target).then((found) => {
         if (found) return openBeside(found.path);
         setStatus(t("link.missing", "There is no note named {target}.", { target }));
@@ -2213,6 +2235,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                     setExportingPdf(true);
                   }}><Icon name="download" />{t("pdf.command", "Export to PDF…")}</button>}
+                  {isCanvas(note.path) && view === "preview" && (["png", "svg"] as const).map((format) => <button key={format} type="button" className="secondary"
+                    data-export-canvas={format} onClick={(event) => {
+                      const options = event.currentTarget.closest("details");
+                      if (options) { options.open = false; options.querySelector("summary")?.focus(); }
+                      saveCanvas(note.path, format);
+                    }}><Icon name="download" />{exportName(format)}</button>)}
                   {host.listNoteVersions && host.readNoteVersion && <button type="button" className="secondary"
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");

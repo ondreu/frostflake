@@ -118,7 +118,7 @@ struct Transaction {
 struct TaskMove {
     /// What the caller asked for, so an id is not reused for another task.
     inputs: String,
-    /// The line as it was, and how a link to the new note starts.
+    /// The line as it was, and the link to the new note.
     line: String,
     link: String,
     receipt: ConvertTaskReceipt,
@@ -1120,7 +1120,12 @@ impl Vault {
         let line = before[planned.start_byte..planned.end_byte].to_owned();
         let mut after = before.clone();
         after.replace_range(range, &replacement);
-        let target = planned.path.strip_suffix(".md").unwrap_or(&planned.path);
+        let written = &planned.replacement;
+        let link = written
+            .find("[[")
+            .and_then(|start| Some(&written[start..start + written[start..].find("]]")? + 2]))
+            .unwrap_or(written)
+            .to_owned();
         let transaction = Transaction {
             operation: Operation::Task,
             receipt: ObjectOperationReceipt {
@@ -1130,7 +1135,7 @@ impl Vault {
             task: Some(TaskMove {
                 inputs,
                 line,
-                link: format!("[[{target}"),
+                link,
                 receipt: ConvertTaskReceipt {
                     path: planned.path.clone(),
                     revision: Revision::of(planned.source.as_bytes()).to_string(),
@@ -1610,7 +1615,7 @@ mod tests {
     }
 
     const TASK_NOTE: &str = "\u{feff}# Plan\r\n- [ ] Call Ada #task [due:: 2026-12-30]\r\n  Her number\r\n\r\n  is new.\r\ntail";
-    const TASK_LINKED: &str = "\u{feff}# Plan\r\n- [[Tasks/Call Ada|Call Ada]]\r\ntail";
+    const TASK_LINKED: &str = "\u{feff}# Plan\r\n- [[Call Ada]]\r\ntail";
 
     fn task_vault(root: &Path) -> Vault {
         for folder in ["vault", "state"] {

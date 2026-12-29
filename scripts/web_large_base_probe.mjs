@@ -80,8 +80,10 @@ for (const phone of [false, true]) for (const mode of ["light", "dark"]) {
   await page.evaluate(async ({ count, base, ideas }) => {
     const { store } = window.pkmSpike;
     const encoder = new TextEncoder(), now = new Date();
+    // Every day of this month has notes, today included: a phone's calendar shows today's.
+    const days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
     const files = Array.from({ length: count }, (_, at) => {
-      const due = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(at % 28 + 1).padStart(2, "0")}`;
+      const due = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(at % days + 1).padStart(2, "0")}`;
       return [`Notes/Report ${String(at).padStart(5, "0")}.md`, `---\nstatus: ${["Idea", "In progress", "Done"][at % 3]}\ndue: ${due}\nsize: ${(at * 7919) % count}\n---\nWhat was measured on day ${at}.\n`];
     });
     files.push(["All reports.base", base], ["Ideas.base", ideas]);

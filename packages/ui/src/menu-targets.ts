@@ -9,6 +9,9 @@ import type { PopItem } from "./pop-menu";
 /** What a drawn wiki link can become. */
 export const linkShapes = new WeakMap<Element, () => Exclude<PopItem, "-">[]>();
 
+/** Sent to a web link in a note's text that is to be changed. */
+export const EDIT_LINK_EVENT = "frostflake:edit-link";
+
 /** An embed (an image, a file, a table) and everything its own bar offers. */
 export const embedMenus = new WeakMap<Element, () => PopItem[]>();
 
@@ -48,6 +51,8 @@ export type AppMenu = {
   typeSettings?: (type: string) => void;
   /** Only there when a second page fits beside the first. */
   openBeside?: (path: string) => void;
+  /** Opens a file in a tab behind the one that is shown; `link` when it is named as a link names it. */
+  openBehind?: (target: string, link?: boolean) => void;
   /** Moves the note of a tab there. */
   moveBeside?: (id: string) => void;
   /** Shows a file or a folder in the system's file manager; left out where there is none. */

@@ -15004,7 +15004,7 @@ mod tests {
         assert_eq!(made["path"], "Tasks/Sand hull.md", "{made}");
         assert_eq!(
             std::fs::read_to_string(root.path().join("Boat.md")).unwrap(),
-            "# Boat\r\n- [[Tasks/Sand hull|Sand hull]]\r\nafter\r\n"
+            "# Boat\r\n- [[Sand hull]]\r\nafter\r\n"
         );
         let done = structured(
             &writer

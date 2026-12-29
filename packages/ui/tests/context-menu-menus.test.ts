@@ -33,4 +33,5 @@ test("slice 2: a link's menu fits where the link leads", () => {
   assert.deepEqual(menu.linkMenuItems("internal", true).map((item) => item.id), ["openLink", "openLinkBeside", "copyLink"]);
   assert.deepEqual(menu.linkMenuItems("internal", false).map((item) => item.id), ["openLink", "copyLink"]);
   assert.deepEqual(menu.linkMenuItems("external", true).map((item) => item.label), ["Open in browser", "Copy address"]);
+  assert.deepEqual(menu.linkMenuItems("external", true, true).map((item) => item.id), ["openLink", "copyLink", "editLink"]);
 });

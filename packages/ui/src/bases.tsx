@@ -389,6 +389,9 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const allNotes = !files && fresh.notesOnly;
   // What is searched for is counted as far as it is found.
   const total = loaded.search ? fresh.shown : fresh.total;
+  // More notes than a view can have; a limit of its own is what the user asked for.
+  const cut = !loaded.search && fresh.total > fresh.shown && fresh.shown !== definition.limit
+    ? { most: fresh.shown.toLocaleString(), count: fresh.total.toLocaleString() } : null;
   const count = object ? object.elsewhere ? total === 1 ? t("objects.onePage", "1 page") : t("objects.pages", "{count} pages", { count: total }) : countOf(total, object.type) : allNotes ? (total === 1 ? t("bases.oneNote", "1 note") : t("bases.notes", "{count} notes", { count: total }))
     : (total === 1 ? t("bases.oneFile", "1 file") : t("bases.files", "{count} files", { count: total }));
   const close = () => { setPanel(null); flush.current = null; };
@@ -464,7 +467,9 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     try {
       const paths = await pathsNow(() => asked.current, () => changing.current);
       // Null: another view, search or filter was asked for meanwhile, and they are not its notes.
-      if (paths) setSelected(new Set(paths));
+      if (!paths) return;
+      setSelected(new Set(paths));
+      if (cut) setNotice({ text: t("bases.selectedFirst", "Selected the first {most} of {count}. A filter brings out the others.", cut) });
     } catch (problem) { setNotice({ text: errorMessage(problem), problem: true }); }
   }
   async function copyTable() {
@@ -476,7 +481,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         return { all: here ?? read, shown: rows.result.shown };
       });
       await navigator.clipboard.writeText([markdownHead(fresh!.columns), ...all.map(markdownRow)].join("\n"));
-      setNotice({ text: all.length < shown ? t("bases.copiedFirst", "Copied the first {most} of {count} rows. Export as CSV to have them all.", { most: all.length, count: shown }) : t("bases.copied", "Copied as a table.") });
+      setNotice({ text: cut && all.length < shown ? t("bases.copiedSome", "Copied the first {most} of {count} rows.", { most: all.length.toLocaleString(), count: cut.count }) : all.length < shown ? t("bases.copiedFirst", "Copied the first {most} of {count} rows. Export as CSV to have them all.", { most: all.length, count: shown }) : t("bases.copied", "Copied as a table.") });
     } catch { setNotice({ text: t("bases.copyFailed", "The clipboard is not available."), problem: true }); }
   }
   async function exportCsv() {
@@ -491,7 +496,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         }
         return read;
       });
-      setNotice(null);
+      setNotice(cut ? { text: t("bases.exportedFirst", "The file has the first {most} of {count} rows. A filter brings out the others.", cut) } : null);
       downloadGrid(`${view.name}.csv`, "text/csv;charset=utf-8", parts);
     } catch (problem) { setNotice({ text: errorMessage(problem), problem: true }); }
   }
@@ -585,6 +590,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         : layout === "calendar" ? <CalendarLayout {...layoutProps} />
         : layout === "timeline" ? <TimelineLayout {...layoutProps} /> : <TableLayout {...layoutProps} />}
       {layout !== "calendar" && layout !== "timeline" && loaded.rows.groups.length < fresh.groupCount && <button type="button" className="ghost bv-show-more" onClick={() => void loaded.rows.more(GROUPS).catch(() => refreshRows([]))}>{t("bases.showMoreGroups", "Show more groups")}</button>}
+      {cut && <p className="bv-faint" data-most>{t("bases.most", "Showing the first {most} of {count}. A filter brings out the others.", cut)}</p>}
       {print && fresh.shown > PRINTED && <p className="bv-faint">{t("bases.printed", "The first {most} of {count} rows.", { most: PRINTED, count: fresh.shown })}</p>}
       {embedded && <footer className="bv-faint">{count}</footer>}
 

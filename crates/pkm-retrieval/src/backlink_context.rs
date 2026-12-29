@@ -93,6 +93,28 @@ impl<'a> Contexts<'a> {
     }
 }
 
+/// Context for a link in the property `key`, which is no block: the name and
+/// the link. It names no bytes of the note.
+pub fn in_property(key: &str, link: &crate::metadata::Link) -> BacklinkContext {
+    let written = match &link.alias {
+        Some(alias) => format!("[[{}|{alias}]]", link.target),
+        None => format!("[[{}]]", link.target),
+    };
+    let context = format!("{key}: {written}");
+    let start = context.len() - written.len();
+    BacklinkContext {
+        highlight: Highlight {
+            utf16_start: context[..start].encode_utf16().count(),
+            utf16_end: context.encode_utf16().count(),
+            byte_start: start,
+            byte_end: context.len(),
+        },
+        context,
+        block_start_byte: 0,
+        block_end_byte: 0,
+    }
+}
+
 /// Context for a link range inside an already chosen block content range.
 /// Used by the graph builder, which walks the parsed tree once per note.
 pub fn in_block(

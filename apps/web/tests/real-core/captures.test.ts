@@ -111,3 +111,13 @@ test("a daily note whose name another note has leaves the links to that note alo
   const link = /\[\[([^\]|]+)/.exec(await vault.text("Plan.md"))![1];
   assert.equal((await vault.host.resolveLink("Plan.md", link))?.path, "Archive/Logs/2027-01-05.md");
 });
+
+test("a task that becomes a note leaves the links to a note of its name alone", async () => {
+  const vault = await realVault({ "People/Call Ada.md": "Her number.\n", "Old.md": "See [[Call Ada]].\n", "Plan.md": "- [ ] Call Ada #task\n" });
+  const tasks = await vault.host.listTasks!(await vault.host.taskFilter!());
+  const made = await vault.host.convertTask!(tasks.find(({ path }) => path === "Plan.md")!, "convert-1");
+  assert.equal(await vault.text("Plan.md"), "- [[Call Ada 2]]\n");
+  assert.equal((await vault.host.resolveLink("Plan.md", "Call Ada 2"))?.path, made.path);
+  assert.equal(await vault.text("Old.md"), "See [[Call Ada]].\n");
+  assert.equal((await vault.host.resolveLink("Old.md", "Call Ada"))?.path, "People/Call Ada.md");
+});

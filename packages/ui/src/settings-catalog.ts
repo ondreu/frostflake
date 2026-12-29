@@ -88,6 +88,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "daily", label: t("settings.daily.carryOver", "Carry over unfinished tasks"), words: "daily todo" },
   { page: "tasks", label: t("rules.whichTasks", "Which checkboxes are tasks"), words: "tag filter every checkbox rule" },
   { page: "tasks", label: t("rules.taskTag", "Task tag"), words: "filter #task" },
+  { page: "tasks", label: t("tasks.newTasks", "A new task is"), words: "object line daily note inline page create" },
   { page: "tasks", label: t("tasks.defaultView", "Default task view"), words: "list board matrix kanban" },
   { page: "tasks", label: t("tasks.defaultGroup", "Group the list by"), words: "tasks due priority note status" },
   { page: "tasks", label: t("tasks.defaultSort", "Sort tasks by"), words: "tasks urgency order due priority" },

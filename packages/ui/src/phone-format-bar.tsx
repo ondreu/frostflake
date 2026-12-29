@@ -2,7 +2,7 @@ import { FileIcon, useApart } from "./file-icon";
 import { EMBEDDED } from "./vault-paths.ts";
 import { usePaths } from "./use-paths.ts";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import type { FormatMark } from "./format-bar";
+import { webAddress, type FormatMark } from "./format-bar";
 import type { BlockKindTarget, NoteHost } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor, type IconName } from "./icons";
@@ -30,14 +30,16 @@ const today = () => {
 };
 
 /** The phone's formatting toolbar for the note itself: shown on the keyboard while the note has focus. */
-export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText, applyLink, linkNote, attach, photo, comment, footnote, clearMarks, undo, redo,
+export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText, applyLink, linkHere, openLink, linkNote, attach, photo, comment, footnote, clearMarks, undo, redo,
   canUndo, canRedo, openBlockMenu, current, active = [], suggest, indent, blockAction, canMove, selected, select }: {
   root: RefObject<HTMLElement | null>;
   mark: (name: FormatMark) => void;
   transform: (target: BlockKindTarget) => void;
   insertBlock: (source: string) => void;
   insertText: (text: string) => void;
-  applyLink: (url: string, embed: boolean) => void;
+  applyLink: (url: string, embed: boolean, name?: string) => void;
+  linkHere?: () => { address: string; name: string; fixed?: boolean } | null;
+  openLink?: { current: (() => void) | null };
   linkNote: (path: string) => void;
   attach?: (files: File[]) => void;
   /** Opens the camera; its photo goes to the caret. */
@@ -63,6 +65,12 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
 }) {
   const visible = useFieldFocus((element) => element.classList.contains("ProseMirror") && !!root.current?.contains(element));
   const [sheet, setSheet] = useState<"insert" | "style" | "link" | "embed" | null>(null);
+  useEffect(() => {
+    if (!openLink) return;
+    const open = () => setSheet("link");
+    openLink.current = open;
+    return () => { if (openLink.current === open) openLink.current = null; };
+  });
   const file = useRef<HTMLInputElement>(null);
   const icon = (name: IconName) => <Icon name={name} />;
   const markTool = (name: FormatMark, label: string, glyph: IconName): PhoneTool =>
@@ -142,17 +150,18 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
         <button type="button" className="danger" onClick={() => { blockAction("delete"); close(); }}>{icon("trash")}<span>{t("block.delete", "Delete block")}</span></button>
       </div>
     </PhoneSheet>}
-    {(sheet === "link" || sheet === "embed") && <LinkSheet embed={sheet === "embed"} suggest={suggest} onClose={close}
-      onUrl={(url) => { applyLink(url, false); close(); }}
+    {(sheet === "link" || sheet === "embed") && <LinkSheet embed={sheet === "embed"} suggest={suggest} here={sheet === "link" ? linkHere?.() ?? undefined : undefined} onClose={close}
+      onUrl={(url, name) => { applyLink(url, false, name); close(); }}
       onPath={(path) => { if (sheet === "embed") applyLink(path, true); else linkNote(path); close(); }} />}
   </>;
 }
 
 /** Link to a note by name, or to a web address; embeds take a file of the vault. */
-function LinkSheet({ embed, suggest, onUrl, onPath, onClose }: {
-  embed: boolean; suggest?: NoteHost; onUrl: (url: string) => void; onPath: (path: string) => void; onClose: () => void;
+function LinkSheet({ embed, suggest, here, onUrl, onPath, onClose }: {
+  embed: boolean; suggest?: NoteHost; here?: { address: string; name: string; fixed?: boolean }; onUrl: (url: string, name: string) => void; onPath: (path: string) => void; onClose: () => void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(here?.address ?? "");
+  const [name, setName] = useState(here?.name ?? "");
   const wanted = text.trim();
   const paths = usePaths(suggest!, suggest ? { endings: embed ? EMBEDDED : [".md"] } : null, wanted).paths ?? [];
   const apart = useApart(paths);
@@ -163,12 +172,14 @@ function LinkSheet({ embed, suggest, onUrl, onPath, onClose }: {
   return <PhoneSheet title={title} onClose={onClose}>
     <form onSubmit={(event) => {
       event.preventDefault();
-      if (url) onUrl(/^www\./i.test(wanted) ? `https://${wanted}` : wanted);
+      if (url) onUrl(webAddress(wanted), name);
       else if (found[0]) onPath(found[0]);
     }}>
       <input className="sheet-field" autoFocus value={text} onChange={(event) => setText(event.currentTarget.value)} spellCheck={false} autoCapitalize="off"
         aria-label={embed ? t("format.embedPath", "Vault path") : t("format.linkTarget", "Note name or web address")}
         placeholder={embed ? t("format.embedPath", "Vault path") : t("format.linkTarget", "Note name or web address")} />
+      {url && !here?.fixed && <input className="sheet-field" value={name} onChange={(event) => setName(event.currentTarget.value)}
+        aria-label={t("format.linkName", "Name")} placeholder={t("format.linkName", "Name")} />}
       <div className="sheet-menu">
         {url && <button type="submit"><Icon name="link" /><span>{t("format.linkTo", "Link to {address}", { address: wanted })}</span></button>}
         {found.map((path) => <button key={path} type="button" onClick={() => onPath(path)}>
