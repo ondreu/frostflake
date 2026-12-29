@@ -3491,3 +3491,37 @@ The data-safety review of the properties work (branch `claude/hopeful-einstein-9
 - **A task added** while its daily note is open shows in it at once.
 
 `web_properties_probe.mjs` has the last two, and a drawing over a leftover, in the browser on desktop and phone, light and dark. Not checked: moving through the Inbox or the AI assistant does not name links that were left; importing a vault has no YAML check of the links it rewrites, as before.
+
+## Sync through the user's own server (December 29, 2026)
+
+Branch `claude/zen-mayer-3uf3qo`. Design: `docs/p2p.md` ("The user's own server as
+a mailbox") and `docs/crypto.md` 4.13. Synthetic vaults only.
+
+- `cargo test -p pkm-sync-server --test mailbox`: 21 tests with real devices
+  against the real server and its database, one device at a time. Covered: devices
+  never on together; a round cut before and after every single request; the server
+  emptied, replaced and restored from an old backup without a deleted note coming
+  back; a removed device that can neither log in, read nor add; both ways at once,
+  each change once; a full box that empties again; a device away for months; a
+  parcel changed, swapped or invented on the server; bytes a device dropped that
+  come back through the box.
+- `cargo test -p pkm-mesh-native --test mailbox`: 4 tests with the service of the
+  apps over HTTP, among them a server that hangs and does not hold the app.
+- `web_mesh.mjs --only mailbox`, Chromium, OPFS and IndexedDB: a wrong address, a
+  missing and a wrong code, the right one; a 3 MiB attachment, notes and a
+  deletion between two browsers of which one is ever open, without a relay; no
+  name or text in the server's files; the server restored from an old backup, then
+  emptied and connected again; off, and off after a reload. No code in the console,
+  the page or the readable storage.
+- `web_mesh.mjs --only start,ways,desktop,common` passes as before.
+- `web_sync_page_probe.mjs`: 130 views, both themes on desktop and phone.
+- `desktop_mesh_two_apps.mjs` (CI): two Linux apps exchange a note and a deletion
+  with one on at a time and no relay.
+- The browser's mesh module grew from 1,268,104 to 1,316,704 Brotli bytes, its cap
+  from 1,275,000 to 1,330,000. `WEB_BROTLI_CAP` is unchanged.
+- Found on the way, each with a test that failed before: an address with an open
+  bracket was accepted; two devices kept uploading and deleting the same parcels in
+  turn when a direct session was older than what the other had said since.
+
+Not run: a real phone and the Android app, a server behind a real proxy with its
+own certificate, Firefox and Safari, a box near its 10 GiB.
