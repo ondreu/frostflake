@@ -193,6 +193,15 @@ pub(crate) fn read_mapping(inner: &str) -> Result<Hash, &'static str> {
     }
 }
 
+/// A value the template pre-fills: one of the property's kind, or a pattern
+/// that gives one when an object is made.
+fn preset_value(key: &str, kind: PropertyKind, value: &Value) -> Result<Value, &'static str> {
+    if crate::has_variables(value) && crate::check_default(kind, value) {
+        return Ok(value.clone());
+    }
+    property_value(key, kind, value).map_err(|_| "property_kind_mismatch")
+}
+
 fn add_line(change: &SchemaChange, eol: &str) -> Result<String, &'static str> {
     let SchemaChange::Add {
         key,
@@ -208,7 +217,7 @@ fn add_line(change: &SchemaChange, eol: &str) -> Result<String, &'static str> {
     let Some(value) = preset else {
         return Ok(empty_line(&yaml_key(key), *kind, eol));
     };
-    let value = property_value(key, *kind, value).map_err(|_| "property_kind_mismatch")?;
+    let value = preset_value(key, *kind, value)?;
     Ok(yaml_line(&yaml_key(key), &value, eol))
 }
 
@@ -664,7 +673,7 @@ fn map_type(
             continue;
         }
         let key = yaml_key(&property.key);
-        let line = match property.default.as_ref() {
+        let line = match property.plain_default() {
             Some(value) => yaml_line(&key, value, eol),
             None => empty_line(&key, property.value_kind(), eol),
         };
@@ -761,7 +770,7 @@ pub fn plan_type_frontmatter(
             .iter()
             .find(|entry| property.auto && entry.key == Some(property.key.as_str()))
             .map(|entry| inner[entry.start..entry.end].trim_end_matches(['\r', '\n']));
-        match (kept, property.default.as_ref()) {
+        match (kept, property.plain_default()) {
             (Some(line), _) => {
                 replacement.push_str(line);
                 replacement.push_str(eol);
@@ -1111,8 +1120,7 @@ pub fn plan_template_schema_edit(
         let value = if empty {
             Value::Null
         } else {
-            property_value(key, crate::value_kind(*kind, *many), preset)
-                .map_err(|_| "property_kind_mismatch")?
+            preset_value(key, crate::value_kind(*kind, *many), preset)?
         };
         let current = known
             .and_then(|known| known.preset.as_ref())

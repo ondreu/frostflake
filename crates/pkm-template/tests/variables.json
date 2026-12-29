@@ -1,0 +1,25 @@
+{
+  "title": "Untitled recipe",
+  "type": "Recipe",
+  "platform": "Web",
+  "device": "Firefox on Linux",
+  "cases": [
+    { "now": [2026, 12, 28, 9, 5], "results": {
+      "{{title}}": "Untitled recipe", "{{type}}": "Recipe", "{{date}}": "2026-12-28", "{{time}}": "09.05",
+      "{{time:HH:mm}}": "09:05", "{{time:H:mm}}": "9:05", "{{time:h:mm A}}": "9:05 AM", "{{time:HH.mm}}": "09.05",
+      "{{datetime}}": "2026-12-28T09:05", "{{datetime:YYYY-MM-DD HH:mm}}": "2026-12-28 09:05", "{{datetime:D. M. YYYY H:mm}}": "28. 12. 2026 9:05",
+      "{{datetime:DD/MM/YYYY HH:mm}}": "28/12/2026 09:05",
+      "{{year}}": "2026", "{{date:YY}}": "26", "{{month}}": "12", "{{day}}": "28", "{{weekday}}": "Monday", "{{week}}": "53",
+      "{{date:MMMM}}": "December", "{{date:MMM}}": "Dec", "{{date:M}}": "12", "{{date:MMMM YYYY}}": "December 2026", "{{date:YYYY-MM}}": "2026-12",
+      "{{date:D}}": "28", "{{date:ddd}}": "Mon", "{{date:D. M. YYYY}}": "28. 12. 2026", "{{date:DD.MM.YYYY}}": "28.12.2026",
+      "{{date:D MMMM YYYY}}": "28 December 2026", "{{date:MMMM D, YYYY}}": "December 28, 2026", "{{date:dddd, D MMMM}}": "Monday, 28 December",
+      "{{date:DD/MM/YYYY}}": "28/12/2026", "{{date:MM/DD/YYYY}}": "12/28/2026", "{{date:YYYYMMDD}}": "20261228",
+      "{{yesterday}}": "2026-12-27", "{{tomorrow}}": "2026-12-29", "{{tomorrow:dddd, D MMMM}}": "Tuesday, 29 December",
+      "{{platform}}": "Web", "{{device}}": "Firefox on Linux", "{{cursor}}": "",
+      "Week {{week}}, {{ weekday }}": "Week 53, Monday" } },
+    { "now": [2027, 1, 1, 0, 30], "results": {
+      "{{week}}": "53", "{{yesterday}}": "2026-12-31", "{{yesterday:D. M. YYYY}}": "31. 12. 2026", "{{time:h:mm A}}": "12:30 AM", "{{time:hh:mm A}}": "12:30 AM", "{{date:D/M}}": "1/1" } },
+    { "now": [2028, 2, 28, 12, 0], "results": { "{{tomorrow}}": "2028-02-29", "{{week}}": "09", "{{time:h:mm A}}": "12:00 PM" } },
+    { "now": [2024, 12, 30, 23, 59], "results": { "{{week}}": "01", "{{weekday}}": "Monday", "{{time:h:mm A}}": "11:59 PM", "{{tomorrow:YYYY}}": "2024" } }
+  ]
+}

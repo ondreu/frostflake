@@ -302,7 +302,11 @@ export type ObjectBaseStatus = "created" | "unchanged" | "base_modified" | "fail
 export type ObjectBase = { status: ObjectBaseStatus; path: string; revision?: string; message?: string };
 
 /** A created object: its vault path, its revision, and what happened to the type's base. */
-export type ObjectReceipt = { path: string; revision: string; base: ObjectBase };
+export type ObjectReceipt = {
+  path: string; revision: string; base: ObjectBase;
+  /** Where the template says to start writing, when it says so. */
+  cursor_byte?: number | null;
+};
 
 /** What `createObject` asks for: the type, the title, and declared property values as text. */
 export type CreateObjectRequest = { type: string; title: string; properties?: Record<string, string>; template?: string };
@@ -320,6 +324,9 @@ export type CreateObjectTypeRequest = {
   base?: string;
   properties?: ObjectProperty[];
   body?: string;
+  /** How its files are named; the title when left out. */
+  file_name?: string;
+  view?: ObjectBaseView;
   dry_run?: boolean;
 };
 
@@ -455,8 +462,8 @@ export type RulePreview = { count: number; finished: number; undated: number; pa
 /** One capture of the Inbox listing, as `listInbox` returns it. */
 export type InboxEntry = { path: string; source: string; created: string; preview: string; /** Its `title` property, else its file name. */ title?: string };
 
-/** Edits a move of a note needs in the notes that link to it. */
-export type LinkEdits = { edits: { path: string; start_byte: number; end_byte: number; inserted: string }[] };
+/** Edits a move of a note needs in the notes that link to it, and the links that cannot follow (`path` is empty where this app may not look). */
+export type LinkEdits = { edits: { path: string; start_byte: number; end_byte: number; inserted: string }[]; problems?: { path: string }[]; unwritten?: { path: string }[] };
 
 /** The captures grouped by source, newest first, as `listInbox` returns them. */
 export type InboxGroup = { source: string; notes: InboxEntry[] };
@@ -1079,6 +1086,8 @@ export type TypeChangePlan = {
   /** Properties the new type does not have: they stay in the note. */
   kept: string[];
   links: FolderLinkEdit[];
+  /** Links in properties that cannot be written and stay as they are. */
+  unwritten?: FolderLinkProblem[];
 };
 export type BulkPick = "keep" | "other" | "both";
 /** Which objects of a type a split takes. */
@@ -1499,7 +1508,7 @@ export interface NoteHost {
   /**
    * Creates an object of `type` through the shared core: the note at the
    * type's folder and file name, its properties, and the type's base.
-   * Throws `{code}`: unknown_type, exists, equivalent_exists, out_of_scope,
+   * Throws `{code}`: unknown_type, exists, out_of_scope,
    * missing_template, invalid_template, invalid_title, unsafe_path.
    */
   createObject?(request: CreateObjectRequest): Promise<ObjectReceipt>;
@@ -1508,7 +1517,7 @@ export interface NoteHost {
    * bytes as MCP `create_note`): the vault profile's Note type places it,
    * or `templatePath` renders that vault template instead, with `body`
    * appended after it. Throws `{kind: "failed", code}`: exists,
-   * equivalent_exists, invalid_title, unsafe_path, template_missing,
+   * invalid_title, unsafe_path, template_missing,
    * template_folder_missing, read_only.
    */
   createNote?(request: CreateNoteRequest): Promise<NoteReceipt>;
@@ -2133,11 +2142,11 @@ export function errorMessage(error: unknown): string {
         + "Run pkm-mcp with --check for details.";
     }
     // A wrapped core failure can carry its own code inside the message
-    // (for example "item note: the note was not created: equivalent_exists;
+    // (for example "item note: the note was not created: exists;
     // nothing was written"). Never let that vocabulary reach the UI.
     if (result.code === "type_error" || /[a-z]+_[a-z_]+|item note/i.test(result.message)) {
-      if (/equivalent_exists|case_collision|\bexists\b|already exists/i.test(result.message)) {
-        return t("error.nameTaken", "A note with this name already exists. Choose another name.");
+      if (/case_collision|\bexists\b|already exists/i.test(result.message)) {
+        return t("error.sameFolder", "This folder already has something with this name. Use a different name, or another folder.");
       }
       return t("error.writeRefused", "That change could not be made. Try again with a different name.");
     }

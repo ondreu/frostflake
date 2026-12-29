@@ -1,4 +1,4 @@
-import { FileIcon } from "./file-icon";
+import { FileIcon, useApart } from "./file-icon";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { NoteHost } from "./host";
 import { habitKeys, habitSource, MAX_HABITS, type Habit } from "./hearth-habit-template";
@@ -35,6 +35,7 @@ export function NoteChooser({ host, recent = [], value, onPick, artifacts = fals
     const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
     return (paths ?? []).filter((path) => words.every((word) => `${path} ${shownName(path)}`.toLocaleLowerCase().includes(word))).slice(0, 60);
   }, [paths, query]);
+  const apart = useApart(shown);
   return <div className="hearth-notes">
     <label className="hearth-library__search"><Icon name="search" /><span className="visually-hidden">{label}</span>
       <input type="search" autoFocus value={query} placeholder={artifacts ? t("hearth.findArtifact", "Find an artifact") : t("hearth.findNote", "Find a note")} aria-controls="hearth-note-list" aria-label={label}
@@ -56,7 +57,7 @@ export function NoteChooser({ host, recent = [], value, onPick, artifacts = fals
       {shown.map((path, index) => <li key={path} id={`hearth-note-${index}`} role="option" aria-selected={index === active} data-chosen={path === value || undefined}
         onPointerMove={() => setActive(index)} onClick={() => onPick(path)}>
         <FileIcon path={path} /><span>{shownName(path)}</span>
-        <small>{path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}</small>
+        <small>{apart(path) ?? (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "")}</small>
       </li>)}
     </ul>
   </div>;

@@ -407,19 +407,19 @@ try {
   await home.locator('nav[aria-label="Files"] button[title="Archive"]').waitFor();
   await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone.png") });
   await (await openCreate(home)).getByRole("menuitem", { name: "Person", exact: true }).click();
-  const graceNote = "People/New Person.md";
+  const graceNote = "People/Untitled person.md";
   await home.locator(`.phone-doc .note-header[data-path="${graceNote}"]`).waitFor({ state: "attached" });
   assert.equal(await home.getByRole("dialog", { name: "New object" }).count(), 0,
     "the phone type pick creates at once, with no form");
-  await home.waitForFunction(() => window.getSelection()?.toString() === "New Person", null, { timeout: 15_000 });
+  await home.waitForFunction(() => window.getSelection()?.toString() === "Untitled person", null, { timeout: 15_000 });
   await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone-new.png") });
   const grace = (await bytes(home, graceNote)).toString("utf8");
   assert.match(grace, /^---\ntype: Person\n/);
   assert.match(grace, /\ncompany:\n/, "empty values stay for the properties card");
   assert.match(grace, /\nmet:\n/);
   assert.match(grace, /\nactive: true\n/);
-  assert.match(grace, /\n# New Person\n/);
-  await home.getByText("Created People/New Person.md.").waitFor();
+  assert.match(grace, /\n# Untitled person\n/);
+  await home.getByText("Created People/Untitled person.md.").waitFor();
   assert.deepEqual(objects.page.errors, []);
   await objects.context.close();
 

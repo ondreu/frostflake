@@ -18,12 +18,12 @@ test("typing [[ suggests notes and picking replaces the partial link", () => {
   const items = suggest!("x [[Me", 6, context, false);
   assert.equal(items[0]?.label, "Weekly", "a note matches its path");
   assert.deepEqual(items[0] && { from: items[0].from, to: items[0].to, insert: items[0].insert },
-    { from: 2, to: 6, insert: "[[Meetings/Weekly]]" });
+    { from: 2, to: 6, insert: "[[Weekly]]" });
   const picked = (grid as unknown as {
     acceptSuggestion?: (value: string, item: { insert: string; from: number; to: number; caret?: number }) => string;
   }).acceptSuggestion;
   assert.equal(typeof picked, "function", "the model applies a picked suggestion");
-  assert.equal(picked!("x [[Me", items[0]!), "x [[Meetings/Weekly]]");
+  assert.equal(picked!("x [[Me", items[0]!), "x [[Weekly]]");
 });
 
 test("typing # suggests vault tags and the column suggests used values", () => {

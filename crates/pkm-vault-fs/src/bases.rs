@@ -173,6 +173,7 @@ impl Vault {
         view: usize,
     ) -> Result<crate::NoteReceipt, VaultError> {
         let path = &self.new_base_path(path)?;
+        self.refuse_case_collision(path)?;
         // Over the same rows the automatic query evaluates.
         let base = Base::automatic(&self.base_rows(None, &|| false)?.0);
         let source = base.automatic_view_source(view).ok_or_else(|| {

@@ -65,6 +65,9 @@ pub struct TypeChangePlan {
     /// Properties the new type does not have; they stay in the note.
     pub kept: Vec<String>,
     pub links: Vec<crate::LinkEdit>,
+    /// Links in properties that cannot be written and stay as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unwritten: Vec<crate::LinkProblem>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -119,7 +122,7 @@ struct Transaction {
 struct TaskMove {
     /// What the caller asked for, so an id is not reused for another task.
     inputs: String,
-    /// The line as it was, and how a link to the new note starts.
+    /// The line as it was, and the link to the new note.
     line: String,
     link: String,
     receipt: ConvertTaskReceipt,
@@ -751,7 +754,10 @@ impl Vault {
             after: Some(after),
         });
         for (path, edits) in edits {
-            validate_path(path)?;
+            // The hidden note with the properties of a canvas, drawing or
+            // table follows like any other; no other hidden file does.
+            let owner = pkm_core::companion::companion_owner(path);
+            validate_path(owner.as_deref().unwrap_or(path))?;
             let before = self.read_change(path)?.ok_or_else(stale)?;
             for link in link_plan.edits.iter().filter(|link| link.path == path) {
                 if before.get(link.start_byte..link.end_byte) != Some(link.removed.as_str()) {
@@ -790,6 +796,7 @@ impl Vault {
             },
             kept,
             links: link_plan.edits,
+            unwritten: link_plan.unwritten,
         };
         let mut files: Vec<_> = changes.iter().map(|change| change.path.clone()).collect();
         if let Some(relocation) = &relocation {
@@ -1013,11 +1020,13 @@ impl Vault {
                 return Err(error(code, "The File object path is already taken."));
             }
         }
+        for path in [attachment, &wrapper] {
+            self.keep_links_locked(path)?;
+        }
         let (parent, _) = attachment
             .rsplit_once('/')
             .ok_or(VaultError::InvalidNotePath)?;
         let directory = self.folder_directory(parent, true)?;
-        self.clear_leftover(attachment)?;
         let mut staged = crate::staging::StagedFile::new(&directory)?;
         staged.write_all(bytes)?;
         crate::durable::sync_file(staged.as_file(), "created_file")?;
@@ -1135,7 +1144,12 @@ impl Vault {
         let line = before[planned.start_byte..planned.end_byte].to_owned();
         let mut after = before.clone();
         after.replace_range(range, &replacement);
-        let target = planned.path.strip_suffix(".md").unwrap_or(&planned.path);
+        let written = &planned.replacement;
+        let link = written
+            .find("[[")
+            .and_then(|start| Some(&written[start..start + written[start..].find("]]")? + 2]))
+            .unwrap_or(written)
+            .to_owned();
         let transaction = Transaction {
             operation: Operation::Task,
             receipt: ObjectOperationReceipt {
@@ -1145,7 +1159,7 @@ impl Vault {
             task: Some(TaskMove {
                 inputs,
                 line,
-                link: format!("[[{target}"),
+                link,
                 receipt: ConvertTaskReceipt {
                     path: planned.path.clone(),
                     revision: Revision::of(planned.source.as_bytes()).to_string(),
@@ -1343,6 +1357,8 @@ impl Vault {
                     .path
                     .rsplit_once('/')
                     .ok_or(VaultError::InvalidNotePath)?;
+                // Nothing refuses any more: what an earlier file left goes.
+                self.clear_leftover(&binary.path)?;
                 staged.commit_new(OsStr::new(name))?;
                 let directory = self.folder_directory(parent, false)?;
                 crate::durable::sync_directory_after(&directory, "created_directory")?;
@@ -1625,7 +1641,7 @@ mod tests {
     }
 
     const TASK_NOTE: &str = "\u{feff}# Plan\r\n- [ ] Call Ada #task [due:: 2026-12-30]\r\n  Her number\r\n\r\n  is new.\r\ntail";
-    const TASK_LINKED: &str = "\u{feff}# Plan\r\n- [[Tasks/Call Ada|Call Ada]]\r\ntail";
+    const TASK_LINKED: &str = "\u{feff}# Plan\r\n- [[Call Ada]]\r\ntail";
 
     fn task_vault(root: &Path) -> Vault {
         for folder in ["vault", "state"] {

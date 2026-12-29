@@ -177,7 +177,7 @@ Agents draw through `crates/pkm-mcp`, with the same core as the app.
   elements are left out.
 - **`create_drawing`** `{ path, elements, batch_id?, now?, dry_run? }` writes
   a new `.excalidraw.md` (or `.excalidraw`) file in the plugin's saved shape.
-  A taken path is refused (`exists`, `equivalent_exists`) and never
+  A taken path is refused (`exists`, `case_collision`) and never
   overwritten.
 - **`edit_drawing`** `{ path, expected_revision, ops, batch_id?, now?, reason?, dry_run? }`
   applies `add` (`element`), `update` (`id` and the fields to change), and

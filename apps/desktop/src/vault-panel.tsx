@@ -104,11 +104,10 @@ const outcomeLabel = { applied: "Saved", skipped: "Skipped", rejected: "Rejected
 const reasonLabel: Record<string, string> = {
   conflict: "The note has changed. Reload the latest version.",
   recovery_required: "Review the saved versions.",
-  equivalent_exists: "A file of this kind with the same name already exists.",
-  equivalent_candidate: "A file of this kind with a similar name and different accents already exists.",
+  case_collision: "This folder already has a file with this name.",
   task_exists: "The note already contains this task.",
   unchanged: "The content is unchanged.",
-  exists: "A file already exists at that path.",
+  exists: "This folder already has a file with this name.",
   folder_not_found: "The target folder does not exist.",
   links_changed: "Links changed since the preview. Preview the move again.",
   link_problems: "Some links cannot be kept pointing at this file.",

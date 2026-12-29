@@ -249,7 +249,9 @@ fn an_object_renders_the_template_and_lands_in_its_folder() {
     let planned = plan(&set, "Person", "Ada Lovelace", PERSON_TEMPLATE, &no_vars()).unwrap();
     assert_eq!(planned.path, "People/Ada Lovelace.md");
     assert!(
-        planned.source.starts_with("---\ntype: Person\ncompany: \n"),
+        planned
+            .source
+            .starts_with("---\ntype: Person\ncompany: \"\"\n"),
         "{}",
         planned.source
     );
@@ -272,7 +274,7 @@ fn declared_properties_the_template_omits_get_defaults_or_empty_values() {
     let frontmatter = planned.source.split("---\n").nth(1).unwrap();
     assert_eq!(
         frontmatter,
-        "type: Person\ncompany: \nmet:\nactive: true\nrating:\nroles: []\nproject:\n"
+        "type: Person\ncompany: \"\"\nmet:\nactive: true\nrating:\nroles: []\nproject:\n"
     );
 }
 
@@ -348,7 +350,7 @@ fn caller_values_are_written_by_the_kind_of_their_property() {
     let frontmatter = planned.source.split("---\n").nth(1).unwrap();
     assert_eq!(
         frontmatter,
-        "type: Person\ncompany: \nmet: 2026-03-01\nactive: false\nrating: 4.5\nroles:\n  - lead\n  - author\nproject:\n"
+        "type: Person\ncompany: \"\"\nmet: 2026-03-01\nactive: false\nrating: 4.5\nroles:\n  - lead\n  - author\nproject:\n"
     );
     // A value of the wrong kind is refused, never written as text.
     let mut odd = BTreeMap::new();
@@ -439,10 +441,8 @@ fn an_unknown_variable_and_a_broken_rendered_frontmatter_are_refused() {
     let set = person();
     let error = plan(&set, "Person", "Ada", "{{nope}}\n", &no_vars()).unwrap_err();
     assert_eq!(error.code(), "invalid_template");
-    let mut vars = BTreeMap::new();
-    vars.insert("company".to_owned(), "Acme: Inc".to_owned());
-    let template = "---\ncompany: {{company}}\n---\n";
-    let error = plan(&set, "Person", "Ada", template, &vars).unwrap_err();
+    let template = "---\ncompany: [{{company}}\n---\n";
+    let error = plan(&set, "Person", "Ada", template, &no_vars()).unwrap_err();
     assert_eq!(error.code(), "invalid_template");
 }
 
@@ -618,4 +618,103 @@ fn an_explicit_base_still_wins_over_the_derived_one() {
     )
     .unwrap();
     assert_eq!(set.get("Book").unwrap().base, "Lists/Reading.base");
+}
+
+// ------------------------------------------------- variables in a template
+
+fn meeting(source: &str) -> pkm_objects::ObjectType {
+    pkm_objects::definition_of(source)
+        .unwrap()
+        .into_type("Templates/Meeting.md", &[])
+        .unwrap()
+}
+
+fn plan_own(source: &str, title: &str) -> pkm_objects::PlannedObject {
+    let kind = meeting(source);
+    let template = ObjectTemplate {
+        kind: &kind,
+        source,
+    };
+    plan_object(template, title, NOW, &no_vars()).unwrap()
+}
+
+#[test]
+fn a_value_with_a_colon_or_a_quote_stays_one_text_in_the_frontmatter() {
+    let mut vars = BTreeMap::new();
+    vars.insert("company".to_owned(), "Acme: \"Inc\"".to_owned());
+    let template = "---\ncompany: {{company}}\nnote: \"About {{title}}\"\n---\n";
+    let planned = plan(&person(), "Person", "Ada \"A\"", template, &vars).unwrap();
+    let front = planned.source.split("---").nth(1).unwrap();
+    let yaml = &yaml_rust2::YamlLoader::load_from_str(front).unwrap()[0];
+    assert_eq!(yaml["company"].as_str(), Some("Acme: \"Inc\""));
+    assert_eq!(yaml["note"].as_str(), Some("About Ada \"A\""));
+}
+
+#[test]
+fn a_given_list_replaces_the_whole_list_of_the_template() {
+    let mut vars = BTreeMap::new();
+    vars.insert("roles".to_owned(), "lead".to_owned());
+    let template = "---\nroles:\n  - old\n  - older\ncompany: Acme\n---\n";
+    let planned = plan(&person(), "Person", "Ada", template, &vars).unwrap();
+    assert!(
+        planned.source.contains("roles:\n  - lead\ncompany: Acme\n"),
+        "{}",
+        planned.source
+    );
+}
+
+#[test]
+fn defaults_with_variables_are_properties_and_are_filled_in() {
+    let source = "---\ntype: Meeting\nfrostflake:\n  plural: Meetings\nheld_on: {{date}}\nnext: \"{{tomorrow}}\"\nsubject: \"{{type}} on {{weekday}}\"\n---\n# {{title}}\n\n{{date:D. M. YYYY}}\n\n{{cursor}}\nEnd\n";
+    let kind = meeting(source);
+    let kinds: Vec<_> = kind
+        .properties
+        .iter()
+        .map(|property| (property.key.as_str(), property.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("held_on", PropertyKind::Date),
+            ("next", PropertyKind::Date),
+            ("subject", PropertyKind::Text)
+        ]
+    );
+    let planned = plan_own(source, "Standup");
+    assert_eq!(
+        planned.source,
+        "---\ntype: Meeting\nheld_on: 2026-03-07\nnext: 2026-03-08\nsubject: Meeting on Saturday\n---\n# Standup\n\n7. 3. 2026\n\n\nEnd\n"
+    );
+    assert_eq!(planned.cursor_from_end, Some("\nEnd\n".len()));
+    // A default the template no longer holds is filled in all the same.
+    let bare = ObjectTemplate {
+        kind: &kind,
+        source: "# {{title}}\n",
+    };
+    let planned = plan_object(bare, "Standup", NOW, &no_vars()).unwrap();
+    assert!(planned.source.contains("held_on: 2026-03-07\n"));
+}
+
+#[test]
+fn a_file_name_pattern_is_kept_in_the_template_and_used() {
+    let mut set = pkm_objects::default_types();
+    let index = set.types.iter().position(|kind| kind.name == "Meeting");
+    let before = set.types.swap_remove(index.unwrap());
+    let source = pkm_objects::generated_template(&before);
+    assert_eq!(meeting(&source).file_name, "{{date}} {{title}}");
+    let mut next = before.clone();
+    next.file_name = "{{type}} {{date}}".into();
+    let source = pkm_objects::sync_template(&source, &before, &next);
+    assert_eq!(meeting(&source).file_name, "{{type}} {{date}}");
+    // It names the object by itself; a second one that day gets a number.
+    assert_eq!(plan_own(&source, "").path, "Meetings/Meeting 2026-03-07.md");
+    let second = plan_own(&source, "Meeting 2026-03-07 2");
+    assert_eq!(second.path, "Meetings/Meeting 2026-03-07 2.md");
+    assert!(second.source.contains("# Meeting 2026-03-07 2\n"));
+    next.file_name = "{{title}}".into();
+    let plain = pkm_objects::sync_template(&source, &meeting(&source), &next);
+    assert!(!plain.contains("file_name"), "{plain}");
+    // One that names no file falls back to the title.
+    let odd = source.replace("{{type}} {{date}}", "a/{{nope}}");
+    assert_eq!(meeting(&odd).file_name, "{{title}}");
 }

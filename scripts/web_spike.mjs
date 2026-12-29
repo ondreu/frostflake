@@ -2873,14 +2873,14 @@ async function seeded(kind, url) {
 
     // Keep the entire folder-notebook plan pinned independently of Welcome.
     // Its seven starting types keep `created` and `updated`; books and people
-    // have a picture, and their views include a gallery and a calendar.
+    // have a picture, and their views include a gallery.
     const folderPlan = await page.evaluate(() => window.pkmSpike.core.seedPlan("2026-12-20"));
     const folderHash = createHash("sha256");
     for (const { path, source } of folderPlan.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
       folderHash.update(`${path}\0${Buffer.from(source).toString("base64")}\n`);
     }
     assert.equal(folderPlan.length, 29);
-    assert.equal(folderHash.digest("hex"), "6f3dcbb3bc384fc39f2bdaa371a432c8c87586aebcb665de80559390feecc376");
+    assert.equal(folderHash.digest("hex"), "2ef21cbdf7b06b54fb7ccba8c92ce7d731b470a101b293bb4b80b4941de7deb4");
     report.rendering.push({ seeded: kind, files: plan.length });
     await context.close();
   } finally {
@@ -3800,16 +3800,16 @@ async function objects(kind, url) {
     // selected for rename, no title/frontmatter form in between.
     await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "Choose what to create", exact: true }).click();
     await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Book", exact: true }).click();
-    await page.locator('.note-header[data-path="Books/New Book.md"]').waitFor({ state: "attached" });
+    await page.locator('.note-header[data-path="Books/Untitled book.md"]').waitFor({ state: "attached" });
     assert.equal(await page.getByRole("dialog", { name: "New object" }).count(), 0,
       "choosing a type creates at once instead of opening a form");
-    await page.waitForFunction(() => window.getSelection()?.toString() === "New Book", null, { timeout: 5000 });
+    await page.waitForFunction(() => window.getSelection()?.toString() === "Untitled book", null, { timeout: 5000 });
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-new.png") });
-    const dune = await storeText("Books/New Book.md");
+    const dune = await storeText("Books/Untitled book.md");
     assert.match(dune, /type: Book\n/);
     assert.match(dune, /author:\n/, "empty keys are left for the properties card");
     assert.match(dune, /status: to-read\n/, "the template preset is kept");
-    assert.match(dune, /# New Book\n/);
+    assert.match(dune, /# Untitled book\n/);
     assert.match(dune, /## Summary\n/);
     assert.match(dune, /Status: to-read/, "a conditional section renders through Knap on web");
     assert.ok(!dune.includes("frostflake:"), "definition keys never leak into objects");
@@ -3821,7 +3821,7 @@ async function objects(kind, url) {
     await objectsNav.getByRole("button", { name: "Book" }).click();
     const grid = page.locator("table.bv-table");
     await grid.waitFor();
-    assert.ok((await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path))).includes("Books/New Book.md"));
+    assert.ok((await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path))).includes("Books/Untitled book.md"));
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-explorer.png") });
 
     // Property-type picker: pick Number for rating on Dune; the registry file
@@ -3831,14 +3831,14 @@ async function objects(kind, url) {
     await explorer.getByRole("button", { name: "Databases" }).click();
     await page.getByRole("navigation", { name: "Databases" }).getByRole("button", { name: "Book" }).click();
     await page.locator("table.bv-table").waitFor();
-    await page.locator('tr[data-path="Books/New Book.md"] button.base-open').click();
-    await page.locator('.note-header[data-path="Books/New Book.md"]').waitFor();
-    const before = await storeText("Books/New Book.md");
+    await page.locator('tr[data-path="Books/Untitled book.md"] button.base-open').click();
+    await page.locator('.note-header[data-path="Books/Untitled book.md"]').waitFor();
+    const before = await storeText("Books/Untitled book.md");
     await page.getByLabel("rating type").selectOption("number");
     await page.waitForFunction(() => document.querySelector('[aria-label="rating type"]')?.value === "number");
     const registry = await storeText(".obsidian/types.json");
     assert.match(registry, /"rating": "number"/);
-    assert.equal(await storeText("Books/New Book.md"), before, "picking a type rewrites no note");
+    assert.equal(await storeText("Books/Untitled book.md"), before, "picking a type rewrites no note");
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-properties.png") });
     assert.deepEqual(page.errors, []);
     await context.close();
